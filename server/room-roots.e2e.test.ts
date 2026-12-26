@@ -141,7 +141,7 @@ async function play({ session, dir, own: ofThisTest }: ServerTurn, test: (f: any
     const ready = (name: string) => join(dir, `${name}.ready`);
     const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     try {
-      await test({ api, cli, bot, clive, dataDir, url, script, room, post, roomView, bots, db, roots, roomRoots, eventsOf, turns, turn, own, messages, chips, said, final,
+      await test({ api, cli, bot, clive, dataDir, url, script, room, post, roomView, bots, db, roots, roomRoots, eventsOf, turns, turn, own, ofThisTest, messages, chips, said, final,
         gate, open, ready, settle, restart });
     } catch (error) {
       const summary = {
@@ -578,6 +578,9 @@ it("R8 runs a chained @mention as a root of its own, with the hop recorded", () 
   expect(mentioned.parentId).toBeUndefined();
   expect(f.db().assignments).toHaveLength(2);
   expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1"]);
+  const booked = () => jsonLines(join(f.dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`)).filter((row) => row.turnId && f.ofThisTest(row));
+  await expect.poll(() => booked().length, { timeout: 15_000 }).toBe(2);
+  expect(booked().map((row) => [row.botId, row.parent])).toEqual([[f.clive.id, undefined], [mira.id, { threadId: room.threadId, turnId: booked()[0].turnId }]]);
   expect(nothingLive(f)).toEqual([]);
   expect((await f.roomView(room.id))).toMatchObject({ working: false, busyBotId: null });
 }), hostTimeout(60_000));

@@ -114,7 +114,7 @@ afterAll(async () => {
 
 it("usage tells an Admin and the Owner how much Rui used, never on what", async () => {
   for (const [who, token] of [["an Admin", admin], ["the Owner", owner]] as const) {
-    for (const groupBy of ["bot", "model", "user", "day", "engine", "routine", "department"]) {
+    for (const groupBy of ["bot", "model", "user", "day", "engine", "routine", "department", "customer"]) {
       const answer = await team.as(token, "GET", `/api/usage?groupBy=${groupBy}`);
       expect(answer.status).toBe(200);
       expect(leaksIn(JSON.stringify(answer.body)), `${who}: usage by ${groupBy}`).toEqual([]);
@@ -122,9 +122,9 @@ it("usage tells an Admin and the Owner how much Rui used, never on what", async 
     const csv = await text(token, "/api/usage.csv");
     expect(csv.status).toBe(200);
     expect(leaksIn(csv.text), `${who}: the export`).toEqual([]);
-    const ruiRows = csv.text.trim().split("\n").filter((line) => line.endsWith(`,${RUI.email}`));
+    const ruiRows = csv.text.trim().split("\n").filter((line) => line.endsWith(`,${RUI.email},`));
     expect(ruiRows, "each of his turns is still a row with his address").toHaveLength(3);
-    for (const row of ruiRows) expect(row.split(",").at(-3), "and names no conversation").toBe("");
+    for (const row of ruiRows) expect(row.split(",").at(-4), "and names no conversation").toBe("");
     expect(ruiRows.filter((row) => row.includes(",Private routine,")), "his routine's run says only that").toHaveLength(1);
 
     const byRoutine = await usage(token, "routine");

@@ -17,6 +17,7 @@ import { authorizeExternalRuntime, externalRuntimeIsActive, type ExternalRuntime
 import { z } from "zod";
 import { DEFAULT_REBUILD_BYTES } from "./context-rebuild.ts";
 import { claudeCompactionDisabled, createConversationCompaction } from "./host/conversation-compaction.ts"; import { createResumeCheck, createSessionHandoffs, latestCompaction, codexSessionRoute } from "./host/resume-check.ts";
+import { createRefusedModelRetry } from "./host/refused-model-retry.ts";
 import { compactionReading, knownContextWindow } from "./context-budget.ts"; import { accountCompactWindow } from "./drivers/claude-account-window.ts";
 import { RoomContextTracker, roomCompactTokens, roomResetNote } from "./room-context.ts";
 import { createRoomTranscript, GROUP_CONTEXT_MESSAGES } from "./host/room-transcript.ts"; import { admitRoomThread, askedRoomThreadId, createRoomPostEligibility, roomPostThread, titlePostThread } from "./host/room-post-thread.ts"; import { createRoomPlanStore } from "./room-plan-store.ts"; import { createInternalRoomPlanRoutes } from "./routes/room-plan.ts";
@@ -193,7 +194,7 @@ import { appendUsage, completedTurnRows, createSessionTurnModels, flushUsageLedg
 import { createTraceRecorder } from "./usage-trace/recorder.ts";
 import { GroupUsageReader } from "./group-thread-usage.ts";
 import { ledgerCost } from "./model-prices.ts";
-import type { PriceList } from "./prices.ts";
+import type { SellPrices } from "./prices.ts";
 import type { RequestAuth } from "./request-auth.ts"; import { desktopParent } from "./parent-port.ts";
 import { adminAuditPlan, auditsWebhookCreation, type AuditPlan } from "./admin-audit-plan.ts"; import { departmentGrants, type DepartmentGrant } from "./department-grants.ts";
 import { onKeyRejectionChange } from "./key-rejections.ts";
@@ -480,7 +481,7 @@ import { isScriptThread } from "./routine-script-thread.ts";
 import { connectorAccessDecision, describeConnectorScopes } from "../shared/connector-scopes.ts";
 import { bindThreadLogCapProvider, threadLogCapOrDefault } from "./thread-log-rotation.ts";
 import { settleDirectRoot } from "./host/direct-settlement.ts";
-import { createTunnelRequestHandler, doorBaseUrl, startWebhookIngress } from "./webhook-ingress.ts"; import { createBotApiHost } from "./bot-api-host.ts"; import { BotApiManager } from "./bot-api.ts"; import { BOT_API_PARTS, BOT_API_REFUSAL, BOT_API_TOOLS, botApiRouteRefused } from "./bot-api-fence.ts";
+import { createTunnelRequestHandler, doorBaseUrl, startWebhookIngress } from "./webhook-ingress.ts"; import { createBotApiHost } from "./bot-api-host.ts"; import { cookieKeptFromOtherPorts, ownAddressMatcher } from "./platform/app-admin.ts"; import { pairCommand } from "./cli-invocation.ts"; import { createCustomersRoutes } from "./routes/customers.ts"; import { tenantsUsedHere } from "./license-tenants.ts"; import { BotApiManager } from "./bot-api.ts"; import { BOT_API_PARTS, BOT_API_REFUSAL, BOT_API_TOOLS, botApiRouteRefused } from "./bot-api-fence.ts";
 import { addressFor } from "./webhook-address.ts";
 import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
 import { WebhookManager } from "./webhooks.ts"; import { createQueueHost } from "./automation-queue-host.ts"; import { codeDeliveryRefused, eventRouter } from "./routine-events.ts";
@@ -510,7 +511,7 @@ import {
   ProviderTurnGenerationRegistry,
   RetiredTurnRegistry,
   guardTurnDispatch,
-  isTurnEventQuarantined, TURN_ENDED_REFUSAL,
+  isTurnEventQuarantined, stoppedTurnsReported, TURN_ENDED_REFUSAL,
 } from "./turn-dispatch-guard.ts";
 import { createGracefulShutdown } from "./graceful-shutdown.ts"; import { publishListenUrl } from "./listen-url.ts";
 import { acquireDataDirLeaseForProcess, releaseOnceAtExit } from "./data-dir-lease.ts"; import { markEngineRunClean, startEngineRecords } from "./engine-records.ts";
@@ -573,8 +574,8 @@ import { createBotFrames, takesFrame, type BotFrameForm } from "./host/bot-frame
 import { PhoneSecretBridge, PhoneSecretSubmissionRegistry } from "./phone-secret.ts";
 // Keep these two last, so loading the route table leaves module start-up order as is.
 import { gzipTunnelReplies, json, onJsonBody, parsedBodyOf, readBody } from "./harness/http.ts";
-import { holdBodyDeadline } from "./body-deadline.ts";
-import { isLinkedId } from "./bot-link/protocol.ts"; import { createNoAiNotice } from "./host/no-ai-notice.ts"; import { PASS, ROUTES, dispatchRoutes } from "./routes/table.ts"; import { createBotLinkHost } from "./host/bot-link-host.ts"; import { createLinkLimits, linkAppWriteRefused, linkHandOnRefusal, linkRouteRefused } from "./bot-link/far-side.ts"; import { createOwnerLineage } from "./bot-link/owner-lineage.ts"; import { followRoomMentions, roomRepliesLeft, reserveRoomReply, ROOM_MENTION_HOPS } from "./host/bot-link-rooms.ts"; import { standInWriteRefusal } from "./host/stand-in-guard.ts"; import { isBotLinkHeldPath, linkSessionRefusal } from "./routes/bot-link.ts"; import { createSecretCards } from "./host/secret-cards.ts"; import { createInternalCredentialRequestRoutes, createSecretCardRoutes } from "./routes/secret-cards.ts"; import { applyIncludedPagesMessage, pagesAccess, pagesNotOffered } from "./pages/access.ts"; import { createPublishedPages } from "./pages/service.ts"; import { createInternalToolRoutes } from "./routes/internal-tools.ts"; import { createHelperSuggestionRoutes } from "./routes/helper-suggestion.ts"; import { createXConnectorRoutes } from "./routes/x-connector.ts"; import { createMoveFreeze, switchAutomationsOff } from "./move-freeze.ts"; import { createMoveFreezeRoutes } from "./routes/move-freeze.ts"; import { createMoveWaits } from "./move-waits.ts"; import { createRestartHold } from "./restart-hold.ts"; import { assertBotHere, botMoveRefusal, createBotMoves } from "./bot-moves.ts"; import { arrivalsFile, desktopMainMover, mcpServersHere, staysOnCloud, thisComputerOwner } from "./move-back.ts"; import { createBotMoveRoutes } from "./routes/bot-moves.ts"; import { createTeamMoveIn, moveInRefusal } from "./team-move-in.ts"; import { createConfigReloadRoutes } from "./routes/config-reload.ts"; import { installConfigReloadSignal } from "./config-reload.ts";
+import { allowLongUpload, holdBodyDeadline, paceUploads } from "./body-deadline.ts";
+import { isLinkedId } from "./bot-link/protocol.ts"; import { createNoAiNotice } from "./host/no-ai-notice.ts"; import { PASS, ROUTES, dispatchRoutes } from "./routes/table.ts"; import { createBotLinkHost } from "./host/bot-link-host.ts"; import { createLinkLimits, linkAppWriteRefused, linkHandOnRefusal, linkRouteRefused } from "./bot-link/far-side.ts"; import { createOwnerLineage } from "./bot-link/owner-lineage.ts"; import { followRoomMentions, roomRepliesLeft, reserveRoomReply, ROOM_MENTION_HOPS } from "./host/bot-link-rooms.ts"; import { standInWriteRefusal } from "./host/stand-in-guard.ts"; import { isBotLinkHeldPath, linkSessionRefusal } from "./routes/bot-link.ts"; import { createSecretCards } from "./host/secret-cards.ts"; import { createInternalCredentialRequestRoutes, createSecretCardRoutes } from "./routes/secret-cards.ts"; import { applyIncludedPagesMessage, pagesAccess, pagesNotOffered } from "./pages/access.ts"; import { anotherBotsPage, createPublishedPages } from "./pages/service.ts"; import { createInternalToolRoutes } from "./routes/internal-tools.ts"; import { createHelperSuggestionRoutes } from "./routes/helper-suggestion.ts"; import { createXConnectorRoutes } from "./routes/x-connector.ts"; import { createMoveFreeze, switchAutomationsOff } from "./move-freeze.ts"; import { createMoveFreezeRoutes } from "./routes/move-freeze.ts"; import { createMoveWaits } from "./move-waits.ts"; import { createRestartHold } from "./restart-hold.ts"; import { assertBotHere, botMoveRefusal, createBotMoves } from "./bot-moves.ts"; import { arrivalsFile, desktopMainMover, mcpServersHere, staysOnCloud, thisComputerOwner } from "./move-back.ts"; import { createBotMoveRoutes } from "./routes/bot-moves.ts"; import { createTeamMoveIn, moveInRefusal } from "./team-move-in.ts"; import { createConfigReloadRoutes } from "./routes/config-reload.ts"; import { installConfigReloadSignal } from "./config-reload.ts";
 import { createHostedSlackRoutes } from "./routes/hosted-slack.ts";
 import { createBotPresetRoutes } from "./routes/bot-presets.ts"; import { createWorkspaceBannerRoutes, workspaceBannerStore, workspaceBannerSummary } from "./routes/workspace-banner.ts";
 import { createBotMemoryRoutes } from "./routes/bot-memory.ts"; import { createBotLibraryRoutes } from "./routes/bot-library.ts";
@@ -658,7 +659,7 @@ import { createWebhookRoutes } from "./routes/webhooks.ts"; import { createRemot
 import { withScopeHint } from "./connector-scope-hint.ts"; import { accountsByApp, withAccountHint } from "./connector-account-hint.ts";
 import { connectorFileDeps, connectorFileScope, prepareConnectorFiles, withMissingFileHint } from "./connector-files.ts";
 import { createConnectorCards } from "./host/connector-cards.ts";
-import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { startEngineSessionSweep } from "./host/engine-session-sweep.ts"; import { createLateToolResults } from "./host/late-tool-results.ts"; import { internalBodyRefusal } from "./host/internal-body-ids.ts";
+import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { startEngineSessionSweep } from "./host/engine-session-sweep.ts"; import { createLateToolResults } from "./host/late-tool-results.ts"; import { internalBodyRefusal } from "./host/internal-body-ids.ts"; import { InternalCapabilities } from "./internal-auth.ts";
 import { onThreadMade, onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { bearerForGrants, createEnginePrestart, prestartClosed } from "./engine-prestart.ts"; import { createPreparedThreads } from "./prepared-threads.ts"; import { prestartAllowed } from "./drivers/session-idle.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
 
 const PORT = Number(process.env.OMB_PORT || process.env.OGB_PORT || 8799);
@@ -880,7 +881,7 @@ function sharedMembership(): boolean {
 function requesterOf(auth: RequestAuth): Requester { if (auth.kind === "loopback") return auth.trust === "service" ? { kind: "service" } : { kind: "here" }; const name = messageSender(auth)?.name; return { kind: "session", key: actorKey(auth), ...(name ? { name } : {}), owner: CLOUD_HOME !== null ? cloudOwnerSession(auth) : auth.scopes.includes("admin") || auth.session.audience === "own" }; }
 function workspaceTeam(): boolean { return sharedMembership() || sharedSignIn(signInAllowList()); }
 function reactorFor(auth: RequestAuth): Reactor { return workspaceReactor(requesterOf(auth), workspaceTeam()); }
-function speakerFor(auth: RequestAuth): string | null { return speakerViewer(requesterOf(auth), isMultiPersonWorkspace({ shared: sharedMembership(), signIn: sharedSignIn(signInAllowList()), others: sessions.hasOtherPeople() }), workspaceTeam()); }
+function severalPeople(): boolean { return isMultiPersonWorkspace({ shared: sharedMembership(), signIn: sharedSignIn(signInAllowList()), others: sessions.hasOtherPeople() }); } function speakerFor(auth: RequestAuth): string | null { return speakerViewer(requesterOf(auth), severalPeople(), workspaceTeam()); }
 
 const cardRequesterKey = createCardRequester(() => store);
 
@@ -1345,14 +1346,14 @@ function adminAuditRows(
   return rows;
 }
 
-function operatorPrices(): PriceList | null {
-  return entitled("billing") && cfg.billing?.prices && Object.keys(cfg.billing.prices).length ? cfg.billing.prices : null;
+function operatorPrices(): SellPrices | null {
+  return entitled("billing") && cfg.billing?.prices && Object.keys(cfg.billing.prices).length ? { prices: cfg.billing.prices, currency: cfg.billing.currency ?? "USD" } : null;
 }
 
 const postTurnHook = createPostTurnHook({ config: () => cfg.postTurnHook, offTheGrid: () => currentPrivacy().offTheGrid === true, log: (line) => console.warn(line) }); const askedBy = createAskedBy({ people: () => teamOwners.people?.list() ?? null, privateTo: teamHost.privateTo });
-const attributeUsage = createUsageAttribution({ section: (botId) => store.bot(botId)?.section, threadTrigger: (threadId) => turnTriggers.get(threadId), routineWriter: (id) => askedBy.emailOf(cloudRoutineAuthors?.writer(id)) }); const teamLayoutOn = () => CLOUD_TEAM !== null && cfg.features?.teamLayout !== false; setBudgetRefusal((resetsAt) => (teamLayoutOn() ? limitLine({ period: "month", resetsAt }, appLanguage()) : null)); const usageCapGate = createUsageCapGate({ teamLayout: teamLayoutOn, dataDir: DATA_DIR, caps: () => cfg.usageCaps, botName: (botId) => store.bot(botId)?.name, language: () => appLanguage(), log: (line) => console.log(line), tellAdmins: createLimitNotice({ people: () => teamOwners.people?.list() ?? [], inbox: () => teamMessages.inbox, language: personLanguages.forLine }), reached: () => broadcast({ kind: "config", ...configStatus() }), notice: (aboutBotId, title, body) => { const bot = store.bot(aboutBotId ?? "") ?? store.bots[0]; if (bot) broadcast({ kind: "notify", notification: logNotification(buildSpendNotification({ id: bot.id, name: bot.name }, bot.threadId, { title, body })) }, { adminOnly: true }); } }); const threadStanding = (botId: string, threadId: string): ThreadStanding => { const owner = directRequestOwners.get(threadId); return { unattended: isUnattended(botId, threadId), automation: owner?.automation, origin: owner?.origin?.kind }; }; const routineTriggerOf = (threadId: string) => { const run = activeRoutineRunForThread(threadId); return run ? run.triggerSource ?? (run.manual ? "manual" : "schedule") : undefined; }; function bookTurnUsage(row: Omit<UsageRow, "at" | "costSource">, tokensReported = true, notificationThreadId = row.threadId, trace = usageTrace.settle(row.threadId)): void {
+const usageAttribution = createUsageAttribution({ section: (botId) => store.bot(botId)?.section, tenant: (botId) => botApiManager.platform(botId)?.tenant, threadTrigger: (threadId) => turnTriggers.get(threadId), routineWriter: (id) => askedBy.emailOf(cloudRoutineAuthors?.writer(id)) }); const teamLayoutOn = () => CLOUD_TEAM !== null && cfg.features?.teamLayout !== false; setBudgetRefusal((resetsAt) => (teamLayoutOn() ? limitLine({ period: "month", resetsAt }, appLanguage()) : null)); const usageCapGate = createUsageCapGate({ teamLayout: teamLayoutOn, dataDir: DATA_DIR, caps: () => cfg.usageCaps, botName: (botId) => store.bot(botId)?.name, language: () => appLanguage(), log: (line) => console.log(line), tellAdmins: createLimitNotice({ people: () => teamOwners.people?.list() ?? [], inbox: () => teamMessages.inbox, language: personLanguages.forLine }), reached: () => broadcast({ kind: "config", ...configStatus() }), notice: (aboutBotId, title, body) => { const bot = store.bot(aboutBotId ?? "") ?? store.bots[0]; if (bot) broadcast({ kind: "notify", notification: logNotification(buildSpendNotification({ id: bot.id, name: bot.name }, bot.threadId, { title, body })) }, { adminOnly: true }); } }); const threadStanding = (botId: string, threadId: string): ThreadStanding => { const owner = directRequestOwners.get(threadId); return { unattended: isUnattended(botId, threadId), automation: owner?.automation, origin: owner?.origin?.kind }; }; const routineTriggerOf = (threadId: string) => { const run = activeRoutineRunForThread(threadId); return run ? run.triggerSource ?? (run.manual ? "manual" : "schedule") : undefined; }; function bookTurnUsage(row: Omit<UsageRow, "at" | "costSource">, tokensReported = true, notificationThreadId = row.threadId, trace = usageTrace.settle(row.threadId)): void {
   const cost = tokensReported || row.costUsd !== null ? ledgerCost(row, operatorPrices()) : { costUsd: null };
-  const booked = attributeUsage({ ...row, ...cost, billing: row.billing ?? openCodeBilling(row) ?? registry.lastSnapshot(row.instanceId)?.billing, ...trace, at: new Date().toISOString() });
+  const booked = usageAttribution.booked({ ...row, ...cost, billing: row.billing ?? openCodeBilling(row) ?? registry.lastSnapshot(row.instanceId)?.billing, ...trace, at: new Date().toISOString() });
   // The append is async; noteSpend counts the row from memory until it lands, so the cap check sees it.
   const written = appendUsage(DATA_DIR, booked); noteSpend(DATA_DIR, booked, written); postTurnHook.settleWhen(written, usageRecordOf(booked));
   const state = spendState(cfg, DATA_DIR);
@@ -1615,7 +1616,7 @@ const MAX_CREATED_BOTS_PER_TURN = 4;
 const MAX_CREATED_BOT_INSTRUCTIONS = 4_000;
 // Only an orphan backstop: normal terminal paths revoke a capability synchronously.
 const INTERNAL_CAPABILITY_ORPHAN_MS = 30 * 24 * 60 * 60_000;
-const internalCapabilities = new Map<string, InternalCapability>(); const lateToolResults = createLateToolResults();
+const internalCapabilities = new InternalCapabilities<InternalCapability>(); const lateToolResults = createLateToolResults();
 const activeInternalGenerationByThread = new Map<string, string>();
 const turnCallSignals = createTurnCallSignals(internalCapabilityIsActive);
 const internalGenerationByProviderTurn = new ProviderTurnGenerationRegistry();
@@ -1793,7 +1794,7 @@ function internalCapabilityIsActive(capability: InternalCapability): boolean {
 }
 const MAX_COMMS_DEPTH = 1;
 const BOT_LIMIT = workspaceBotLimit(process.env, SELF_HOSTED); if (BOT_LIMIT.ignored) console.warn(`bot limit: ${BOT_LIMIT.ignored}`);
-const MAX_WORKSPACE_BOTS = BOT_LIMIT.limit;
+const MAX_WORKSPACE_BOTS = BOT_LIMIT.limit, BOT_LIMIT_RAISABLE = SELF_HOSTED && !DESKTOP_MANAGED;
 const phoneProxyPath = SPAWNED_PROXIES.phone;
 
 const researchAvailability = createResearchAvailability({ credential: () => researchCredential(cfg.treg?.key) }); researchAvailability.available(); const localVmAvailability = createLocalVmAvailability(() => containerRuntimeStatus()); // at once, sharing Local VM recovery's read: a turn's tools never change once known
@@ -2332,13 +2333,13 @@ function clearDirectTurnDispatch(threadId: string, claimId: string): void {
 }
 
 const compactionControllers = new Map<string, { generation: string; controller: AbortController }>();
-const EXTENSION_ORIGINS = extensionOrigins(process.env.OMB_EXTENSION_IDS);
+const EXTENSION_ORIGINS = extensionOrigins(process.env.OMB_EXTENSION_IDS); const ownAddress = ownAddressMatcher(() => [publicUrl(), FALLBACK_PUBLIC_URL, tailnetShare.origin()], PORT);
 const chromeLink = createChromeLinkHost({
   place: { team: CLOUD_TEAM !== null, hosted: HOSTED_WORKSPACE, desktop: DESKTOP_MANAGED, personalCloud: CLOUD_PERSONAL, cloudHome: Boolean(CLOUD_HOME), cloudHomeLender: CLOUD_HOME_LENDER },
   placeVersion: serverVersion(), environmentId: ENVIRONMENT_ID, extensionOrigins: () => EXTENSION_ORIGINS, ownServer: () => ownHome.ownServer(), sharedComputers: () => sharedComputersEnabled(cfg), sessions, store: { messagesFor: (threadId) => store.messagesFor(threadId), bot: (id) => store.bot(id) ?? undefined },
   routines: () => routines?.listRoutines() ?? [], routineAuthored: (routine) => (cloudRoutineAuthors ?? phones.routineAuthors)?.authored(routine.id, routine) === true,
   cloudLendingTurn: (turn) => cloudLendingTurn(turn), cloudLendingRefusal: (turn) => cloudLendingRefusal(turn), cloudLendingRefusalForBot: (turn) => cloudLendingRefusalForBot(turn), cloudCardAnswerer, ownWindowLine, typingSession: turnTypingSession, typingComputer: (session) => deviceLinks.activeLinks(CLOUD_HOME_LENDER).find((link) => link.session === session)?.computerId ?? null,
-  downloadStopped: (bot, threadId) => {
+  ownPages: { kept: tenantsUsedHere, has: ownAddress }, downloadStopped: (bot, threadId) => {
     void stopThreadForPerson(bot.id, threadId).catch((error) => console.warn("could not stop a bot after a download in the person's Chrome", error));
     const text = serverLine(threadLanguage(threadId), "server.mausbot.downloadStopped", { bot: bot.name });
     store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } });
@@ -2860,7 +2861,7 @@ const wireBot = (bot: BotRecord, onlyThreadId?: string): WireBot => {
     : { ...rest, approvalMode: approvalModeFor(rest) };
   const awaiting = threadsAwaitingTeammates(), main = botMainThread(bot.id);
   return { ...visible, waitingForTeammates: awaiting.has(bot.threadId) && !threadBusy(bot.id, bot.threadId),
-    mainThreadId: main,
+    mainThreadId: main, mainThreadChosen: main !== undefined && main === bot.mainThreadChoice,
     avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle(tasks.filter((task) => (onlyThreadId === undefined || task.threadId === onlyThreadId) && !preparedThreads.hidden(task.threadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
 };
 
@@ -3832,7 +3833,7 @@ const questionRouting = createQuestionRouting({ store, handedInUnproven, active:
   answerLive: async (threadId, requestId, text) => await answerRequest(threadId, botForThread(store.botByThread(threadId)?.id ?? "", threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", settleSignIns: (node) => signInSettle.answeredElsewhere(node),
   keptPrivate: (node, requester) => keptPrivate({ child: teamHost.privateTo(node.threadId), parent: teamHost.privateTo(requester.threadId) }),
   steer: async (threadId, text) => canSteerThread(threadId) ? steerThread(threadId, text) : "refused", mayReach: outsideLineage.mayReach, answeredByBot: (id) => coordinator.answeredByBot(id), wentToPerson: (id) => coordinator.wentToPerson(id), recordBotAnswer: (id, botId) => coordinator.recordBotAnswer(id, botId), farSide: (threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) || linkLimits.held(threadId) !== null, levelOf: (botId, threadId) => roomTurnLevels.forRequest(threadId, botId, () => sourceApprovalMode(botId, threadId)) });
-let rememberApiReply: ((botId: string, threadId: string) => void) | undefined;
+let apiWorkChanged: ((botId: string, threadId: string) => void) | undefined;
 const remoteTeammates = new RemoteTeammates(); const remoteHandoff = createRemoteHandoff({ teammates: remoteTeammates, coordinator: () => coordinator, localBots: () => store.bots, botName: (id) => store.bot(id)?.name, outside: (threadId) => (outsideLineage.handsNoLevel(threadId) ? OUTSIDE_STAYS_HERE : undefined), file: join(DATA_DIR, "remote-teammate-work.json"), log: (line) => console.error(line) }); const handoffFiles = createHandoffFiles({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, botName: (id) => store.bot(id)?.name, node: (id) => coordinator.node(id), children: (id) => coordinator.children(id), discard: deleteAttachment, threadsReferencing, changes: (listener) => store.onChange(listener), log: (line) => console.error(line),
   worksInOwnFolder: (botId, threadId) => turnsRunInOwnFolder(botId, threadId, store.taskByThread(botId, threadId)?.cwd, store.bot(botId)?.cwd, Boolean(store.groupByThread(threadId))), vmHome: (botId) => localVmMode(cfg) === "per-bot" ? perBotLocalVmTarget(botId).workspaceDir : null, withheld: (child, parent) => Boolean(roomHandoffProblem(child, parent)) || keptPrivate({ child: teamHost.privateTo(child.threadId), parent: teamHost.privateTo(parent.threadId) }) });
 const validateModelProposal = (selection: ModelSelection, current?: BotRecord): string | null => {
@@ -3875,7 +3876,7 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
         oneOnOneGoals.changed(threadId);
         settleTrackedRequest(threadId); scheduleFailoverRestore(0);
         const bot = store.botByThread(threadId);
-        if (bot) { rememberApiReply?.(bot.id, threadId); botFrames.send(bot, threadId); }
+        if (bot) { apiWorkChanged?.(bot.id, threadId); botFrames.send(bot, threadId); }
       }
       // Node changes are the release signal for messages parked behind a settled coordination, and a turn the board waits on may have ended.
       if (directThreadIds.size > 0) drainQueuedSends(); pokeBoard();
@@ -3958,7 +3959,6 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
         });
       }
       markInternalTurn(node.threadId);
-      usageTrace.expect(node.threadId, { node: node.id, ...(resumed ? { resumed } : {}) });
       if (resumed && !group) {
         const asking = coordinator.children(node.id).filter(child => child.question !== undefined);
         const settledFrom = [...new Set((asking.length ? asking : coordinator.children(node.id)).map(child => ownThreads.name(node, child) ?? store.bot(child.botId)?.name ?? "Teammate"))];
@@ -4474,7 +4474,7 @@ const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecrets
       }
       broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() });
       break;
-    case "bot": {
+    case "bot": { if (change.threadId === undefined) threadPages.tellDeletions();
       const bot = store.bot(change.botId);
       if (bot) botFrames.send(bot, change.threadId, pageIfThreadChanged(bot.id, bot.threadId));
       if (bot) syncEveryoneWith({ store, roomAudienceConflict, answersWhenCalled: teamLayoutOn }, bot); if (bot) for (const group of store.groups.filter((candidate) => candidate.memberIds.includes(bot.id))) settleRoomFloor(group);
@@ -4635,7 +4635,7 @@ function streamJson(client: SseClient, event: ReplayFrame, ownGroups?: OwnGroupF
   if (base === null || !payload || !wants(client, kind, event.frames) || !teamOwners.reaches(client.ask, payload) || !streamFor(client, event.person)) return null;
   const selected = (CLOUD_TEAM || SELF_HOSTED) && kind === "config" && event.clientJson !== null
     ? configForAccess(payload as ReturnType<typeof configStatus>, client.admin, CLOUD_TEAM ? client.person : client.profileSession) : memberPayload(client, payload, ownGroups);
-  if (!selected) return null;
+  if (!selected) return null; const cut = threadPages.cut(client, selected === payload && !client.admin ? memberFramePayload(payload) : selected); if (cut) return numberedJson(cut, seq);
   if (selected === payload) return base;
   const cached = projected?.get(selected);
   if (cached !== undefined) return cached;
@@ -4727,6 +4727,7 @@ async function answerRequestNow(
     });
   }
   if (outcome === "unavailable") {
+    watchdog.requestSettled(threadId, requestId);
     const messageId = askMessageByRequest.get(`${threadId}:${requestId}`);
     if (notificationMessageId !== undefined && messageId !== notificationMessageId) return outcome;
     const thread = store.messagesFor(threadId);
@@ -4737,6 +4738,8 @@ async function answerRequestNow(
     if (existing?.card && !existing.card.answered && !persistentQuestion) {
       store.patchMessage(threadId, existing.id, { card: { ...existing.card, answered: "unavailable", dismissed: true } });
     }
+    const asker = store.botByThread(threadId)?.id ?? groupSpeakers.get(threadId)?.botId;
+    if (asker && !persistentQuestion) turnRequestSettled(store, asker, threadId, requestId); // no card is left to answer
     if (messageId) askMessageByRequest.delete(`${threadId}:${requestId}`);
     if (!persistentQuestion && !existing?.card?.answered) store.appendMessage(threadId, {
       role: "bot",
@@ -4833,10 +4836,10 @@ const providerLabel = (provider: string): string => {
 
 // Rewritten by every dispatch, so a quiet turn never silences the next one.
 const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId) || checkWork.holds(threadId), queuedFollowUp: hasQueuedPersonMessage }); const personWaits = createPersonWaits({ store, notify, cardsSince: cardRowsSince, waitingElsewhere: askCards.showWaitingOnCardChip, waitSettled: askCards.settleWaitingOnCardChip, waitResumed: askCards.reopenWaitingOnCardChip, heldElsewhere: (threadId) => signInResume.holds(threadId) });
-const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "turn-failed", "incident"]); /** Show and tell's own conversation (POST /api/bots/:id/tasks `quiet`). */ const quietTask = (threadId: string): boolean => { const owner = store.botByThread(threadId); return Boolean(owner && store.taskByThread(owner.id, threadId)?.quiet); };
+const botsBeingDeleted = new Set<string>(); const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "turn-failed", "incident"]); /** Show and tell's own conversation (POST /api/bots/:id/tasks `quiet`). */ const quietTask = (threadId: string): boolean => { const owner = store.botByThread(threadId); return Boolean(owner && store.taskByThread(owner.id, threadId)?.quiet); };
 
 function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean }) {
-  if (notification && QUIET_TURN_NEWS.has(notification.kind) && (quietTurnThreads.has(notification.threadId) || quietTask(notification.threadId))) return;
+  if (notification && QUIET_TURN_NEWS.has(notification.kind) && (botsBeingDeleted.has(notification.botId) || quietTurnThreads.has(notification.threadId) || quietTask(notification.threadId))) return;
   const routed = notification && teamMessages.route(notification, how); if (routed) broadcast({ kind: "notify", notification: logNotification(routed) }); teamAway.notified(notification, routed, how);
 }
 
@@ -4891,7 +4894,7 @@ const watchdog = new TurnWatchdog({
     if (bot && routineRun?.target !== "bot") {
       reportIncident({ kind: "stalled", bot, threadId: turn.threadId, detail: cause });
     }
-    settleDirectFollowup(stalledGeneration, { ok: false, text: stalled, stalled: true, stallNoticeId: stallRow?.id, cleanEngineExit: reason === "engine-exited" && turn.runningTools?.size === 0 && turn.waitingOnHuman === false && turn.waitingOnComputer === false });
+    settleDirectFollowup(stalledGeneration, { ok: false, text: stalled, stalled: true, stallNoticeId: stallRow?.id, cleanEngineExit: reason === "engine-exited" && turn.runningTools?.size === 0 && turn.openRequests?.size === 0 && turn.waitingOnComputer === false });
     turnUsage.delete(turn.threadId);
     turnContext.delete(turn.threadId);
     roomStallCompletions.stall(turn.threadId, cause);
@@ -4944,11 +4947,8 @@ watchdog.start(); const roomLimits = createRoomLimitTakeover({ store, turnStops,
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
   turnStops.note(event);
-  if (event.type === "request.opened") watchdog.setWaitingOnHuman(event.threadId, true);
-  else if (event.type === "request.resolved") watchdog.setWaitingOnHuman(event.threadId, false);
-  else if (event.type === "turn.wait_started") watchdog.setWaitingOnComputer(event.threadId, true);
-  else if (event.type === "turn.wait_ended") watchdog.setWaitingOnComputer(event.threadId, false);
-  else if (event.type === "turn.completed") {
+  if (watchdog.noteWait(event)) return;
+  if (event.type === "turn.completed") {
     watchdog.settle(event.threadId);
     revokeInternalCapabilityForProviderEvent(event);
     if (event.turnId && store.botByThread(event.threadId)) {
@@ -5346,7 +5346,7 @@ function ingestEngineHook(capability: Pick<InternalCapability, "botId" | "thread
     const digests = sinceFreshStart(store.activePath(threadId)).filter((m) => m.kind === "digest" && m.digest).slice(-DIGESTS_AFTER_COMPACTION);
     chip(`context compacted — re-sent the last ${digests.length} digest${digests.length === 1 ? "" : "s"}`);
     if (!digests.length) return { ok: true };
-    const context = digests.map((m) => digestPromptLine(m.digest!, m.from?.name ?? store.bot(m.digest!.botId)?.name ?? bot?.name ?? "the bot")).join("\n");
+    const context = digests.map((m) => digestPromptLine(m.digest!, m.from?.name ?? store.bot(m.digest!.botId)?.name ?? bot?.name ?? "the bot", botApiThread(threadId))).join("\n");
     return { ok: true, context };
   }
   if (name === "PostToolUseFailure") return shellTimeoutHookResult(payload);
@@ -5484,7 +5484,7 @@ let routines: RoutineManager | null = null;
 const automationReports = createAutomationReports({ store, routines: () => routines, busy: threadBusy, wrote: markTaskContextExternallyUpdated, brief: (run, turnId) => proactive.runSettled(run, turnId), threadLanguage, notes: { has: (id) => refusedLending.notes.has(id) || noTerminal.notes.has(id), take: (id, language) => [refusedLending.notes.take(id, language), noTerminal.notes.take(id, language)].filter(Boolean).join("\n\n") || null },
   notify: (kind, bot, threadId, detail, run) => notify(buildNotification(kind, bot, threadId, detail, { avatarUrl: bot.avatarUrl, routine: isScheduledRun(run), pushLine: routineRunPushLine(run) }), { routine: true }) });
 const proactive = createProactive({ store, cfg, composio, registry, dataDir: DATA_DIR, ideas: (botId) => memoryUpkeep.ideas(botId), ...firstHourHooks.proactive, team: Boolean(HOSTED_WORKSPACE || CLOUD_TEAM), frozen: moveFreeze.frozen, routines: () => routines, routineModel: (routine) => routineRunModel(routine, { ...routineModelChecks, threadModel: turnSelection, givesWay: modelGivesWay, continued: (r) => { const thread = previousEventThread(routines?.listRuns() ?? [], { id: "", routineId: r.id, botId: r.botId }); return thread && store.taskByThread(r.botId, thread) ? thread : null; } }), mainThread: botMainThread, threadBusy, notify, helpers: { decider, extractor }, cloud: Boolean(CLOUD_HOME || HOSTED_WORKSPACE || CLOUD_TEAM),
-  engineName: (instanceId) => engineName(instanceId), hostTimeZone: () => (CLOUD_HOME ? undefined : hostTimeZone()), decide: (row) => appendDecision(DATA_DIR, row), stale: shouldIgnoreProviderEvent, release: (threadId) => watchdog.setWaitingOnHuman(threadId, false),
+  engineName: (instanceId) => engineName(instanceId), hostTimeZone: () => (CLOUD_HOME ? undefined : hostTimeZone()), decide: (row) => appendDecision(DATA_DIR, row), stale: shouldIgnoreProviderEvent, release: (threadId, requestId) => watchdog.requestSettled(threadId, requestId),
   owned: (routine) => { (cloudRoutineAuthors ?? phones.routineAuthors)?.record(routine.id, routine); if (CLOUD_OWNER_KEY) cloudRoutineAuthors?.wrote(routine.id, CLOUD_OWNER_KEY); }, needsYou: () => needsYouNow({ bots: store.bots, groups: store.groups, routines, parked: coordinator.active(), webhooks, engines: registry.instances().map((instance) => ({ instanceId: instance.instanceId, snapshot: registry.lastSnapshot(instance.instanceId) })), activePathBackTo: (threadId, messageIds) => store.activePathBackTo(threadId, messageIds) }, { admin: true, thread: () => true, routine: () => true }) });
 let calendarCalls: CalendarCallManager | null = null;
 const localVmOwnerBusy = (botId: string) => store.bot(botId)?.busy === true;
@@ -6125,7 +6125,7 @@ async function localVmInventoryPayload() {
   return { instances, maxInstances: localVmMaxInstances(cfg), available: true, problem: null };
 }
 
-const usageTrace = createTraceRecorder({ dataDir: DATA_DIR }); bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) usageTrace.observe(event); });
+const usageTrace = createTraceRecorder({ dataDir: DATA_DIR, began: ({ threadId, turnId, parent, tenant }) => usageAttribution.began({ botId: store.botByThread(threadId)?.id ?? groupSpeakers.get(threadId)?.botId, turnId, parent, tenant }) }); bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) usageTrace.observe(event); });
 bus.subscribe(createSubagentMessages(store, { repairInterrupted: true, ignore: shouldIgnoreProviderEvent, requestMessageId: (event) => outputRequestMessageId(event.threadId, event.turnId) }).onEvent);
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
@@ -6372,13 +6372,13 @@ bus.subscribe((event: RuntimeEvent) => {
         );
         // Security: a never-list command is denied in place of any automatic allow.
         if (denyAtSafetyFloor({ event, requestId, bot: asker, adapter: instance?.adapter, isCurrent, say: pushMessage,
-          release: () => watchdog.setWaitingOnHuman(event.threadId, false) })) break;
+          release: () => watchdog.requestSettled(event.threadId, requestId) })) break;
         // The chip is written only AFTER the provider takes the answer.
         void (async () => {
           const outcome = await deliverFullAccessApproval(instance?.adapter, event.threadId, requestId, event.turnId, isCurrent);
           if (!isCurrent()) return;
           if (outcome !== "allowed-once") {
-            watchdog.setWaitingOnHuman(event.threadId, false);
+            watchdog.requestSettled(event.threadId, requestId);
             if (outcome !== "unavailable") pushMessage({ role: "bot", kind: "activity", tool: undeliveredApprovalTool(outcome, verdict.source, threadLanguage(event.threadId)) });
             return;
           }
@@ -6442,7 +6442,7 @@ bus.subscribe((event: RuntimeEvent) => {
       if (asker) {
         const card = store.messagesFor(event.threadId).find((candidate) => candidate.id === message.id)?.card;
         if (card && !card.answered) {
-          turnWaitsOnPerson(store, asker.id, event.threadId, event.requestId ?? "", Boolean(bot));
+          if (event.blocking !== false) turnWaitsOnPerson(store, asker.id, event.threadId, event.requestId ?? "", Boolean(bot));
           if (event.requestId) askCards.showWaitingOnPersonChip(event.threadId, event.requestId, asker, permission ? "approval" : "answer");
           const notificationBot = (routineRun && routineSourceOwner(routineRun)?.bot) || asker;
           notify(buildNotification(
@@ -6749,13 +6749,7 @@ function handoffOpener(capability: Pick<InternalCapability, "botId" | "threadId"
 }
 
 /** Read before the runtime settles the run's turn (the fold runs ahead of settleDirectCoordination), so its children tell. */
-function runtimeWorkPending(threadId: string): boolean {
-  if (coordinator.outstandingFor(threadId).length > 0) return true;
-  return coordinator.active().some(root => !root.parentId && !root.groupId && root.threadId === threadId
-    && (root.status === "waiting" || root.status === "resume"
-      || ((root.status === "source" || root.status === "running")
-        && coordinator.children(root.id).some(child => child.reply !== "none" && child.createdAt >= (root.startedAt ?? 0)))));
-}
+function runtimeWorkPending(threadId: string): boolean { return coordinator.workPending(threadId); }
 
 const { reportIncident, incidentRefused, retryThread } = createChiefNotices({
   store, notify, threadBusy, botAtThreadCapacity, startTurn, quietThread: (_botId, threadId) => proactive.fence.confines(threadId) || botApiThread(threadId), privateThread: (threadId) => teamHost.ownTurn(threadId), confined: outsideLineage.confinedWork, threadLanguage,
@@ -6815,13 +6809,13 @@ function markTaskContextExternallyUpdated(bot: BotRecord, threadId: string): voi
 
 function directContext(bot: BotRecord, threadId: string, messages: Message[]): ContextMessage[] {
   const messagesById = new Map(store.messagesFor(threadId).map(message => [message.id, message]));
-  const userName = userNameFor(threadId), labels = lineLabels(threadId);
+  const userName = userNameFor(threadId), labels = lineLabels(threadId), outside = botApiThread(threadId);
   const newestReports = newestAutomationLines(messages);
   return messages.filter(isContextMessage).map(m => ({
     id: m.id, role: m.role === "user" || m.roomRequest?.phase === "request" ? "user" : "assistant",
     text: m.kind === "compaction" ? ""
       : m.roomRequest?.phase === "result" ? teammateReportContext(m.roomRequest.id, bot.id)
-        : m.kind === "digest" && m.digest ? digestPromptLine(m.digest, m.from?.name ?? bot.name)
+        : m.kind === "digest" && m.digest ? digestPromptLine(m.digest, m.from?.name ?? bot.name, outside)
           : m.peerAsk ? peerLineText(m.peerAsk.name, m.text ?? "", "delivered")
             : m.roomRequest?.phase === "request" || (m.role !== "user" && m.from) ? peerReplayText(m, m.from?.name ?? "unknown teammate", transcriptText(m, messagesById, userName))
               : m.automation ? automationContextText(m.automation, m.at, transcriptText(m, messagesById, userName))
@@ -6854,6 +6848,7 @@ const compactConversation = createConversationCompaction({
 });
 
 const handoffs = createSessionHandoffs(store);
+const refusedModel = createRefusedModelRetry({ store, botForThread, requestOwners: directRequestOwners, handoffs, sessionConfigFor });
 const roomSessions = createRoomSessions({ settings: () => cfg.context, messagesFor: (threadId) => store.messagesFor(threadId) });
 const nativeCompactTokens = (instance: { driverKind: string; instanceId: string }, model: string | null | undefined) => instance.driverKind === "claudeAgent" ? Number(accountCompactWindow(cfg.instances?.[instance.instanceId], model)) : undefined;
 
@@ -7391,6 +7386,7 @@ async function beginTurn(
     || Boolean(opts?.unattended || opts?.cardContinuation || opts?.peerAsk || opts?.coordination || opts?.compactOnly || opts?.computerSelectionContinuation);
   const keepSelection = automated || turnSelection !== bot.modelSelection || opts?.meetingWork === true;
   let { model, effort, variant, quickModel } = checkedDirectRoute(turnSelection !== bot.modelSelection ? { ...bot, modelSelection: turnSelection } : bot, task, store.activePath(threadId), resolvedImages, instance, keepSelection, quickFallback.refused(instance.instanceId));
+  const retryOn = refusedModel.retryOn(bot, task, instance.instanceId, { model, quickModel, peerAsk: Boolean(opts?.peerAsk) });
 
   let userMessage = opts?.userMessage;
   if (opts?.editedMessageId) {
@@ -8158,6 +8154,8 @@ async function beginTurn(
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
       // Before sendTurn: an adapter may emit the whole turn before it resolves.
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
+      const waitedFor = routines?.waitTenantOf(directRequestOwners.get(threadId)?.automationRunId);
+      usageTrace.dispatching(threadId, opts?.coordination ? { node: opts.coordination.id, resumed: opts.coordination.resumed } : waitedFor ? { tenant: waitedFor } : undefined);
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(runsOnOwnSubscription(instanceId) ? undefined : limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace)), opensNoFiles = !worksInWorkspace || guestConfined || linkLimited;
       const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
@@ -8191,16 +8189,10 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
-      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => {
-        store.patchMessage(threadId, userMessage.id, { quickModel: undefined });
-        if (strictResume && instance.driverKind === "codex") {
-          handoffs.dispatching(threadId, dispatchClaimId, {
-            model: bot.modelSelection.model || null,
-            effort: bot.modelSelection.effort ?? null,
-            config: sessionConfigFor(bot, instance.driverKind, bot.modelSelection.model, bot.modelSelection.effort)(liveBot?.soul ?? bot.soul),
-          });
-        }
-      } } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
+      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), retryOn ? { model, own: retryOn, onFallback: () => refusedModel.runsAgain(bot, retryOn, {
+        threadId, generation: dispatchClaimId, quickMessageId: quickModel ? userMessage.id : undefined,
+        codexSoul: strictResume && instance.driverKind === "codex" ? { soul: liveBot?.soul ?? bot.soul } : undefined,
+      }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
       if (dispatch.cancelled) {
@@ -8520,7 +8512,7 @@ async function stopBotForEmergencyApprovalDowngrade(botId: string): Promise<void
 
 const engineName = (engine: string) => engineLabel(engine, registry.get(engine) ?? undefined);
 const scheduleFailoverRestore = createFailoverRestoreScheduler({ restoreReady: () => limitFailovers.restoreReady(), nextResetAt: () => limitFailovers.nextResetAt() });
-const limitClock = new LimitResetClock({ file: join(DATA_DIR, "limit-holds.json"), accounts: () => planAccountsFromInstances(instanceConfigs(cfg)), cli: planUsageFromEngines((id) => registry.get(id)), onChange: () => { routines?.retimeLimitResets(); scheduleFailoverRestore(0); }, waiting: () => Boolean(routines?.routineWhere((routine) => routine.enabled && routine.schedule.type === "limit_reset")) || limitFailovers.waiting(), onHoldReleased: (engine, heldUntil) => { limitFailovers.recoverHold(engine, heldUntil); scheduleFailoverRestore(0); } }); const limitTakeover = createLimitTakeover({ file: join(DATA_DIR, "limit-notices.json"), holdsFile: join(DATA_DIR, "limit-takeover-holds.json"), configs: () => instanceConfigs(cfg), context: selectionContext, blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model), resetAt: (engine, model) => limitClock.resetAt(engine, model), meterOnly: (engine, model) => limitClock.meterOnly(engine, model), holdScope: (engine, model) => limitClock.holdScope(engine, model), enabled: () => quotaSwitchEnabled(), where: CLOUD_HOME ? "on the Cloud" : "on this computer", cloud: CLOUD_HOME !== null, team: CLOUD_TEAM?.name, signedOutNow: (id) => registry.knownSnapshot(id)?.authenticated === false, signedOutNoticed: () => registry.forgetSnapshots(), botsOn: (id) => store.bots.filter((bot) => !bot.hidden && bot.modelSelection.instanceId === id), engineName, engines: () => selectableInstances(registry.instances().map((engine) => ({ instanceId: engine.instanceId, driverKind: engine.driverKind, displayName: engine.displayName, enabled: engine.enabled, access: registry.access(engine.instanceId), models: engine.models, snapshot: registry.knownSnapshot(engine.instanceId) ?? { state: "unavailable" as const, reason: "not read yet" }, capabilities: engine.adapter.capabilities }))), chosen: (botId) => chosenBackups(store.bot(botId), cfg.automaticRecovery), signedOutChosen: (botId) => { const bot = store.bot(botId); return bot ? startupBackups(bot, cfg.automaticRecovery) : []; }, tell: (about, text) => notify(buildNoticeNotification(about, store.bot(about.id)?.threadId ?? "", text)), record: (failover) => { limitFailovers.record(failover); scheduleFailoverRestore(0); perf.noteFailover(failover.threadId, failover.why === "signed-out" ? "signed-out" : "limit"); }, released: (engine, model, until) => { limitFailovers.recoverHold(engine, until, model); scheduleFailoverRestore(0); } }); const cloudSignIn = createCloudSignInRows({ cloud: CLOUD_HOME !== null, team: CLOUD_TEAM?.name, store, engineName }); const signInResume = createSignInResumeHost({ dataDir: DATA_DIR, store, registry, held: cloudSignIn.waitRecorded, released: cloudSignIn.waitDropped, takeover: limitTakeover, engineName, startTurn, replyTarget: resolveReplyTarget, startupRead: enginesRead, busy: (botId, threadId) => threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId), atCapacity: (botId, threadId) => botAtThreadCapacity(botId, threadId), personWaiting: (threadId) => personWaits.waiting().some((wait) => wait.threadId === threadId) });
+const limitClock = new LimitResetClock({ file: join(DATA_DIR, "limit-holds.json"), accounts: () => planAccountsFromInstances(instanceConfigs(cfg)), cli: planUsageFromEngines((id) => registry.get(id)), freeOfPlanLimit: (engine, model) => registry.get(engine)?.freeOfPlanLimit?.(model) === true, onChange: () => { routines?.retimeLimitResets(); scheduleFailoverRestore(0); }, waiting: () => Boolean(routines?.routineWhere((routine) => routine.enabled && routine.schedule.type === "limit_reset")) || limitFailovers.waiting(), onHoldReleased: (engine, heldUntil) => { limitFailovers.recoverHold(engine, heldUntil); scheduleFailoverRestore(0); } }); const limitTakeover = createLimitTakeover({ file: join(DATA_DIR, "limit-notices.json"), holdsFile: join(DATA_DIR, "limit-takeover-holds.json"), configs: () => instanceConfigs(cfg), context: selectionContext, blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model), resetAt: (engine, model) => limitClock.resetAt(engine, model), meterOnly: (engine, model) => limitClock.meterOnly(engine, model), holdScope: (engine, model) => limitClock.holdScope(engine, model), enabled: () => quotaSwitchEnabled(), where: CLOUD_HOME ? "on the Cloud" : "on this computer", cloud: CLOUD_HOME !== null, team: CLOUD_TEAM?.name, signedOutNow: (id) => registry.knownSnapshot(id)?.authenticated === false, signedOutNoticed: () => registry.forgetSnapshots(), botsOn: (id) => store.bots.filter((bot) => !bot.hidden && bot.modelSelection.instanceId === id), engineName, engines: () => selectableInstances(registry.instances().map((engine) => ({ instanceId: engine.instanceId, driverKind: engine.driverKind, displayName: engine.displayName, enabled: engine.enabled, access: registry.access(engine.instanceId), models: engine.models, snapshot: registry.knownSnapshot(engine.instanceId) ?? { state: "unavailable" as const, reason: "not read yet" }, capabilities: engine.adapter.capabilities }))), chosen: (botId) => chosenBackups(store.bot(botId), cfg.automaticRecovery), signedOutChosen: (botId) => { const bot = store.bot(botId); return bot ? startupBackups(bot, cfg.automaticRecovery) : []; }, tell: (about, text) => notify(buildNoticeNotification(about, store.bot(about.id)?.threadId ?? "", text)), record: (failover) => { limitFailovers.record(failover); scheduleFailoverRestore(0); perf.noteFailover(failover.threadId, failover.why === "signed-out" ? "signed-out" : "limit"); }, released: (engine, model, until) => { limitFailovers.recoverHold(engine, until, model); scheduleFailoverRestore(0); } }); const cloudSignIn = createCloudSignInRows({ cloud: CLOUD_HOME !== null, team: CLOUD_TEAM?.name, store, engineName }); const signInResume = createSignInResumeHost({ dataDir: DATA_DIR, store, registry, held: cloudSignIn.waitRecorded, released: cloudSignIn.waitDropped, takeover: limitTakeover, engineName, startTurn, replyTarget: resolveReplyTarget, startupRead: enginesRead, busy: (botId, threadId) => threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId), atCapacity: (botId, threadId) => botAtThreadCapacity(botId, threadId), personWaiting: (threadId) => personWaits.waiting().some((wait) => wait.threadId === threadId) });
 const limitFailovers = new LimitFailovers({ file: join(DATA_DIR, "limit-failovers.json"), blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model), signedOut: (engine) => limitTakeover.stillSignedOut(engine), modelHeld: (engine, model) => limitTakeover.modelHeld({ instanceId: engine, model }) !== null, modelHeldUntil: (engine, model) => limitTakeover.modelHeld({ instanceId: engine, model })?.until ?? null, engineName, roomSince: (engine, model, since) => !runsOnOwnSubscription(engine) && limitClock.roomSince(engine, model, since), recheck: () => limitClock.recheck(), threadModel: (botId, threadId) => store.projectBotForTask(botId, threadId)?.modelSelection ?? null, note: (threadId, line, text) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${line}`, ok: true, ...(text ? { nameCode: text.key, nameParams: text.params } : {}) } }), switchBack: ({ botId, threadId, from, to }) => { if (workspaceMaintenance.active || moveFreeze.frozen() || restartHold.held() || threadBusy(botId, threadId)) return false; const current = store.projectBotForTask(botId, threadId), checked = current ? checkedTaskModelSwitch(current, from, false, false, true) : null; return Boolean(checked?.ok && store.switchTaskModel(botId, threadId, checked.selection, false, false, { ...hostedModels?.resetTask(to, checked.selection), rewound: true })); } });
 scheduleFailoverRestore(0);
 let rememberEventReport: ((run: RoutineRun, threadId: string) => void) | undefined;
@@ -8869,7 +8861,8 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           }
           // Invalidate every bot-callable bearer before the first asynchronous teardown step.
           for (const task of store.tasks(bot.id)) revokeInternalCapabilitiesForThread(task.threadId);
-          await interruptAllDirectThreads(bot.id);
+          botsBeingDeleted.add(bot.id); await interruptAllDirectThreads(bot.id);
+          await stoppedTurnsReported(() => store.tasks(bot.id).some(({ busy, threadId }) => busy && liveTurnByThread.has(threadId)));
           for (const task of store.tasks(bot.id)) {
             purgeTurnAttachmentsForThread(task.threadId);
             clearTurnDigestState(task.threadId);
@@ -8915,7 +8908,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
         }
         return deletionResponse(200, { ok: true, ...(notice ? { notice } : {}) });
       } finally {
-        if (claimedLocalVmTarget) localVmLifecycleBusy.delete(claimedLocalVmTarget.key);
+        botsBeingDeleted.delete(bot.id); if (claimedLocalVmTarget) localVmLifecycleBusy.delete(claimedLocalVmTarget.key);
         releaseComputerLifecycle();
         releasePhoneSecretMutation();
       }
@@ -9187,8 +9180,8 @@ const webhooks = new WebhookManager({
   },
   resolvePostThread: automationDestinations.postThread, ...createWebhookRoomPost({ store, cfg, roomTalks }) });
 let webhookBase: string | undefined;
-const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (botId) => store.bot(botId)?.name ?? "the bot" }); const botApi = createBotApiHost({ store, manager: botApiManager, stopPlatformTurn: (botId, threadId) => interruptDirectThread(botId, threadId), actsAsOwner: { available: botApiAsOwnerAvailable, refusal: (auth) => !botApiAsOwnerAvailable() ? "A key can act as the owner only on a server one person uses (no members and at most one admin, named by address), not on a team's Cloud or a shared or hosted workspace." : (sharedWorkspaceFullAccessEnabled() ? auth.scopes.includes("admin") : ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth)) || (auth.kind === "loopback" && auth.trust !== "service" && auth.scopes.includes("admin") && !CLOUD_HOME)) ? null : "Only this server's owner can let a key act as them." }, startTurn, threadBusy, awaitingTeammates: threadId => coordinator.awaitingTeammateThreads().has(threadId), rootStatus: id => coordinator.node(id)?.status, canStart: canAdmitDirectTurn, canConfine: (botId) => registry.get(store.bot(botId)?.modelSelection.instanceId ?? "")?.adapter.capabilities.guestTurns === "confined", discard: (botId, threadId) => { store.deleteTask(botId, threadId); }, included: () => !cloudPlanTier.starter(), opened: (threadId) => { if (CLOUD_OWNER_KEY) threadStarters.set(threadId, CLOUD_OWNER_KEY); }, hooksBaseUrl: () => webhookBase ?? webhookIngressStatus().baseUrl, manageRefusal: (auth, botId) => auth.scopes.includes("admin") || (CLOUD_TEAM && levelOf(auth, botId) === "edit") ? null : refusalFor(store.bot(botId)?.name ?? "this bot", "edit").error, claimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); return workspaceMaintenance.request(); }, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) });
-rememberApiReply = botApi.rememberReply;
+const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (botId) => store.bot(botId)?.name ?? "the bot" }); const botApi = createBotApiHost({ store, manager: botApiManager, stopPlatformTurn: (botId, threadId) => interruptDirectThread(botId, threadId), actsAsOwner: { available: botApiAsOwnerAvailable, refusal: (auth) => !botApiAsOwnerAvailable() ? "A key can act as the owner only on a server one person uses (no members and at most one admin, named by address), not on a team's Cloud or a shared or hosted workspace." : (sharedWorkspaceFullAccessEnabled() ? auth.scopes.includes("admin") : ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth)) || (auth.kind === "loopback" && auth.trust !== "service" && auth.scopes.includes("admin") && !CLOUD_HOME)) ? null : "Only this server's owner can let a key act as them." }, startTurn, threadBusy, awaitingTeammates: threadId => coordinator.awaitingTeammateThreads().has(threadId), rootStatus: id => coordinator.node(id)?.status, canStart: canAdmitDirectTurn, places: (botId) => maxConcurrentChildThreads(cfg, botThreadsHost(cloudPlanTier.starter()), store.bot(botId)), settling: (botId, threadId) => { const bot = (threadId && store.projectBotForTask(botId, threadId)) || store.bot(botId), grant = bot?.approvalGrant; return !!bot && (restartHold.held() || (!!grant && (!grant.threadOnly || grant.threadId === threadId)) || providerInstancesChanging.has(bot.modelSelection.instanceId) || providerTransitionForTurn(bot, undefined, threadId) !== null || boatLifecycleBusyBots.has(botId)); }, canConfine: (botId) => registry.get(store.bot(botId)?.modelSelection.instanceId ?? "")?.adapter.capabilities.guestTurns === "confined", discard: (botId, threadId) => { store.deleteTask(botId, threadId); }, included: () => !cloudPlanTier.starter(), opened: (threadId) => { if (CLOUD_OWNER_KEY) threadStarters.set(threadId, CLOUD_OWNER_KEY); }, hooksBaseUrl: () => webhookBase ?? webhookIngressStatus().baseUrl, manageRefusal: (auth, botId) => auth.scopes.includes("admin") || (CLOUD_TEAM && levelOf(auth, botId) === "edit") ? null : refusalFor(store.bot(botId)?.name ?? "this bot", "edit").error, claimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); return workspaceMaintenance.request(); }, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) });
+apiWorkChanged = botApi.workChanged; ROUTES.push(createCustomersRoutes({ botApi, ownAddress, botAtOwnPage: () => chromeLink.links.botAtOwnPage(), signedIn: (auth) => auth.kind !== "session" || sessions.isLive(auth.session.id), botName: (botId) => store.bot(botId)?.name, engines: () => registry.instances().filter((instance) => instance.adapter.capabilities.guestTurns === "confined").map((instance) => instance.instanceId), routes: () => ROUTES, signInCommand: () => LOOPBACK.trust === "service" ? undefined : pairCommand(), sandboxed: () => botBox.enabled() || botBox.refusing() }));
 const appTriggers = createAppTriggerHost({ store, webhooks, canChooseEventThread: automationDestinations.canChooseEventThread, webhookBase: () => webhookIngressStatus().baseUrl, routines: () => routines!, botState: unattendedDispatchState, timeZone: routineTimeZone, emit: (frame) => { broadcast(frame); starterRoutineWake?.emitted(frame); }, connectionMode: () => composio.connectionMode(cfg),
   access: composio.brokerAccess, connectedApps: () => composio.connectedServices(cfg), visibleBot: (auth, botId) => visibleTo(viewerFor(auth)).bot(botId),
   audit: (row) => appendDecision(DATA_DIR, { ...row, decision: "auto-approved", source: "routine" }) });
@@ -10035,6 +10028,7 @@ async function runClaimedGroupMemberTurn(
         window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, roomPick + attachmentsForBox(withAttachmentContents(body, !worksInWorkspace || roomGuestConfined || roomLinkLimited), cwd, { botId: readyBot.id, threadId }) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
       });
       if (allowlistOversized && appServersInScope(roomToolScope, integrations)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: noticeTool("chat.notice.appAllowlistOversized", { name: readyBot.name }, { ok: true }) });
+      usageTrace.dispatching(threadId, orchestration?.roomHandoffId ? { node: orchestration.roomHandoffId, resumed: orchestration.resumed } : triggerReply?.turnId ? { parent: { threadId, turnId: triggerReply.turnId } } : undefined);
       guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn(linkLimits.input(roomLinkSays, instance, {
         ...roomSession.send,
         threadId,
@@ -10157,7 +10151,7 @@ async function runClaimedGroupMemberTurn(
     return false;
   }
   const resent = orchestration || cardContinuation || oneTimeInputTaken || outcome !== "settled" || isCancelled?.() ? undefined : await roomLimits.resendOnce(threadId, bot, preparedApprovalMode, turnCompleted, roomSpeaker?.since ?? 0,
-    () => runGroupMemberTurn(groupId, threadId, bot.id, hop, spoken, undefined, onDispatchError, isCancelled, onProviderHandshakeStarted, onProviderHandshakeSettled, skillAuthoringClaim, undefined, operation)); if (resent !== undefined) return resent;
+    () => runGroupMemberTurn(groupId, threadId, bot.id, hop, spoken, undefined, onDispatchError, isCancelled, onProviderHandshakeStarted, onProviderHandshakeSettled, skillAuthoringClaim, undefined, operation, 0, triggerReply)); if (resent !== undefined) return resent;
 
   if (
     !orchestration &&
@@ -10191,7 +10185,7 @@ async function runClaimedGroupMemberTurn(
         onProviderHandshakeSettled,
         skillAuthoringClaim,
         undefined,
-        operation,
+        operation, 0, triggerReply,
       );
     } finally {
       summaryReasks.delete(reaskKey);
@@ -10239,7 +10233,6 @@ async function runClaimedGroupMemberTurn(
         if (verdict === "skip") { noteGroupTurn(spoken, next.id); continue; }
       }
       if (!reserveRoomReply(operation ?? spoken)) { roomMemberLock.release(next.id, threadId); break; }
-      if (providerTurnId) usageTrace.expect(threadId, { parent: { threadId, turnId: providerTurnId } });
       if (!(await runGroupMemberTurn(
         groupId, threadId, next.id, hop + 1,
         spoken,
@@ -10820,8 +10813,8 @@ function connectorThread(botId: string, threadId: string) {
   return null;
 }
 function directChatOf(botId: string, threadId: string): boolean { const source = connectorThread(botId, threadId); return source !== null && !source.group; } /** Which conversations a turn in `threadId` may see; `lent`: it may use the lent Mac, so only owner-only ones. */ function turnSeesThread(threadId: string, lent: boolean): (id: string) => boolean { return (id) => !preparedThreads.hidden(id) && !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(threadId)(id) : lent ? cloudOwnerOnlyThread(id) : true); }
-function waitTurnChecks(capability: InternalCapability, sender: BotRecord): Pick<WaitRouteContext, "sourceRefusal" | "assignmentId" | "continuationAllowed" | "hostRefusal" | "guest" | "setBy" | "lends" | "peer" | "thread" | "elsewhere" | "threadTarget" | "automationAllowed"> { const { threadId } = capability, place = () => { const turn = turnPlaces.get(threadId); return turn?.botId === sender.id ? turn.place : null; }, assignmentId = () => handedAssignment(capability.roomHandoffId ?? directCoordinationSettlers.get(capability.generation)?.nodeId, (id) => coordinator.node(id)), continuationAllowed = waitContinuationCheck(capability, { active: internalCapabilityIsActive, request: (id) => directRequestOwners.get(id), run: activeRoutineRunForThread, store });
-  return { automationAllowed: (id) => { const routine = routines?.routineById(id); return Boolean(routine?.enabled && routine.botId === sender.id && routine.schedule.type === "event" && routine.script && (!routine.sourceThreadId || readableByThreadAudience(threadId, threadReadableFrom(threadId))(routine.sourceThreadId))); }, threadTarget: (target, request) => threadWaitHost.target(threadId, target, request), assignmentId, continuationAllowed, sourceRefusal: (op, assignment) => { const source = connectorThread(sender.id, threadId); return waitSourceRefusal({ owned: source !== null, room: Boolean(source?.group), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), waitContinuation: continuationAllowed(), outsideDriven: eventTurn(threadId), personStarted: turnOrigin(capability).kind === "user", guest: cloudGuestDriven(threadId), op, assignmentId: assignment, cloudHome: Boolean(CLOUD_HOME) }); }, hostRefusal: () => hostWaitRefusal({ cloudHome: Boolean(CLOUD_HOME), hosted: HOSTED_WORKSPACE, guest: cloudGuestDriven(threadId), place: place() }), guest: () => cloudGuestDriven(threadId), lends: () => checkBackLends(capability) && !sessions.guestMaySignIn(), setBy: () => CLOUD_HOME ? waitSetBy({ personStarted: turnOrigin(capability).kind === "user", guest: cloudGuestDriven(threadId) || botApiThread(threadId), outsideDriven: eventTurn(threadId), run: activeRoutineRunForThread(threadId), continuation: continuationAllowed(), ownerOnly: () => cloudOwnerOnlyThread(threadId) || ownerSpokeOnly(store.messagesFor(threadId), cloudThreadStarters(threadId), cloudProvenOwnerPerson, cloudCardAnswerer) }) : undefined, peer: (name) => findWaitPeer(reachablePeers(store.bots, sender), sender.id, name), thread: (id) => watchedThreads.named(sender, threadId, id, turnSeesThread(threadId, !CLOUD_TEAM && cloudLendingView(capability))), elsewhere: placesElsewhere.explain }; }
+function waitTurnChecks(capability: InternalCapability, sender: BotRecord): Pick<WaitRouteContext, "sourceRefusal" | "assignmentId" | "continuationAllowed" | "hostRefusal" | "guest" | "setBy" | "lends" | "tenant" | "peer" | "thread" | "elsewhere" | "threadTarget" | "automationAllowed"> { const { threadId } = capability, place = () => { const turn = turnPlaces.get(threadId); return turn?.botId === sender.id ? turn.place : null; }, assignmentId = () => handedAssignment(capability.roomHandoffId ?? directCoordinationSettlers.get(capability.generation)?.nodeId, (id) => coordinator.node(id)), continuationAllowed = waitContinuationCheck(capability, { active: internalCapabilityIsActive, request: (id) => directRequestOwners.get(id), run: activeRoutineRunForThread, store });
+  return { automationAllowed: (id) => { const routine = routines?.routineById(id); return Boolean(routine?.enabled && routine.botId === sender.id && routine.schedule.type === "event" && routine.script && (!routine.sourceThreadId || readableByThreadAudience(threadId, threadReadableFrom(threadId))(routine.sourceThreadId))); }, threadTarget: (target, request) => threadWaitHost.target(threadId, target, request), assignmentId, continuationAllowed, sourceRefusal: (op, assignment) => { const source = connectorThread(sender.id, threadId); return waitSourceRefusal({ owned: source !== null, room: Boolean(source?.group), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), waitContinuation: continuationAllowed(), outsideDriven: eventTurn(threadId), personStarted: turnOrigin(capability).kind === "user", guest: cloudGuestDriven(threadId), op, assignmentId: assignment, cloudHome: Boolean(CLOUD_HOME) }); }, hostRefusal: () => hostWaitRefusal({ cloudHome: Boolean(CLOUD_HOME), hosted: HOSTED_WORKSPACE, guest: cloudGuestDriven(threadId), place: place() }), guest: () => cloudGuestDriven(threadId), lends: () => checkBackLends(capability) && !sessions.guestMaySignIn(), tenant: usageAttribution.tenantOf(liveTurnByThread.get(threadId)), setBy: () => CLOUD_HOME ? waitSetBy({ personStarted: turnOrigin(capability).kind === "user", guest: cloudGuestDriven(threadId) || botApiThread(threadId), outsideDriven: eventTurn(threadId), run: activeRoutineRunForThread(threadId), continuation: continuationAllowed(), ownerOnly: () => cloudOwnerOnlyThread(threadId) || ownerSpokeOnly(store.messagesFor(threadId), cloudThreadStarters(threadId), cloudProvenOwnerPerson, cloudCardAnswerer) }) : undefined, peer: (name) => findWaitPeer(reachablePeers(store.bots, sender), sender.id, name), thread: (id) => watchedThreads.named(sender, threadId, id, turnSeesThread(threadId, !CLOUD_TEAM && cloudLendingView(capability))), elsewhere: placesElsewhere.explain }; }
 
 const roomPostEligibility = createRoomPostEligibility({ roomTalks });
 
@@ -11365,7 +11358,7 @@ function configStatus() {
     openai: keyStatus(cfg.openai?.key),
     openrouter: keyStatus(cfg.openrouter?.key),
     fleet: { available: fleetAvailable(fleetSocketPath()) }, toolGroups: availableToolGroups({ meetings: boat.boatConfigured(cfg), data: dataEngine.installed(), images: true, email: emailHost.available() }),
-    edition: editionForSettings(editionStatus()), ...botSandboxField(botBox.sandboxStatus()),
+    ...(tenantsUsedHere() ? { customers: true as const } : {}), edition: editionForSettings(editionStatus()), ...botSandboxField(botBox.sandboxStatus()),
     budgets: {
       ...(cfg.budgets?.monthlyUsd !== undefined ? { monthlyUsd: cfg.budgets.monthlyUsd } : {}),
       ...(cfg.budgets?.warnAtPercent !== undefined ? { warnAtPercent: cfg.budgets.warnAtPercent } : {}),
@@ -11444,7 +11437,7 @@ function configForAccess(status: ReturnType<typeof configStatus>, admin: boolean
   if (admin) return CLOUD_TEAM ? { ...status, profile, onboarding, ...(status.browserEngine ? { browserEngine: { ...status.browserEngine, proxyEditable: session?.teamRole === "owner" } } : {}) } : own ? { ...status, profile, ownProfile: true as const } : status;
   // Client sessions get configured-or-not only: no SSH alias, email, browser partition id or sign-in list.
   return {
-    ...withoutKeyHints(status),
+    ...withoutKeyHints(status), customers: undefined,
     edition: { edition: status.edition.edition, features: status.edition.features },
     signIn: { admins: [], members: [] }, live: liveSettingsForClient(status.live), everyBotRules: undefined,
     vps: { configured: status.vps.configured, sshAlias: "", servers: [], memoryGb: status.vps.memoryGb, cpus: status.vps.cpus }, box: { ...withoutKeyHints(status.box), signIn: undefined },
@@ -11783,7 +11776,7 @@ ROUTES.push(createThreadRoutes({
 ROUTES.push(createBotCreateRoutes({
   store, cfg, presetStore, orgInstallStatuses,
   hostedWorkspace: HOSTED_WORKSPACE, hostedFullAccessRefusal: HOSTED_FULL_ACCESS_REFUSAL, desktopManaged: DESKTOP_MANAGED, newBotComputer: (selection) => newBotWorksOn({ desktopApp: DESKTOP_MANAGED && !CLOUD_HOME && !HOSTED_WORKSPACE && desktopComputer.connection() !== null, platform: process.platform, providerSupportsLocal: registry.get(selection.instanceId)?.adapter.capabilities.localComputerMcp === true }),
-  maxWorkspaceBots: MAX_WORKSPACE_BOTS, paused: (botId) => starterAwake.isPaused(botId), cloudOwnerKey: CLOUD_OWNER_KEY,
+  maxWorkspaceBots: MAX_WORKSPACE_BOTS, botLimitRaisable: BOT_LIMIT_RAISABLE, paused: (botId) => starterAwake.isPaused(botId), cloudOwnerKey: CLOUD_OWNER_KEY,
   hostedModels, cloudRoutineAuthors,
   makeRefusal: (auth) => teamRules?.makeRefusal(auth) ?? null, routines: () => routines, movesIn: (auth) => Boolean(botMoves) && !teamMoveIn && Boolean(cloudSendOwner(auth)), arrivalRefusal: (teamId) => botMoves?.arrivalRefusal(teamId) ?? null,
   storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot, team: CLOUD_TEAM && teamOwners.people ? { name: CLOUD_TEAM.name, people: teamOwners.people } : null,
@@ -11854,7 +11847,7 @@ const teamMoveIn = CLOUD_TEAM ? createTeamMoveIn({ makeRefusal: (auth) => teamRu
 if (CLOUD_TEAM) teamHost.adoptServerProfile(sessions.list().flatMap((session) => session.email ? [session.email] : []));
 const defaultGroupsDeps: DefaultGroupsDeps = { store, roomAudienceConflict, answersWhenCalled: teamLayoutOn, afterChange: (group) => broadcast({ kind: "group", group: publicGroupState(group) }), everyoneRestored: () => broadcast({ kind: "departmentMeta", departmentMeta: readDepartmentMeta() }) }; const sidebarRoutes = createSidebarSectionRoutes({ openRefusal: (auth, department) => teamRules?.openRefusal(auth, department) ?? null, store, teamComputers, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle, wireBot, visibleFor: (auth) => visibleTo(viewerFor(auth)), renamed: (from, to) => (to ? botHolds.rename(from, to) : botHolds.forget("department", from)), broadcastDepartmentMeta: () => broadcast({ kind: "departmentMeta", departmentMeta: readDepartmentMeta() }), mayManage: mayManageDepartment, mayEditBot: (auth, botId) => ownerOrAdmin(auth) || levelOf(auth, botId) === "edit", peopleChanged: (section) => { if (!CLOUD_TEAM) return; forgetVisibility(); for (const bot of store.bots) if (sectionContextKey(bot.section) === section && !bot.hidden) broadcast({ kind: "bot", bot: wireBot(bot) }); for (const group of store.groups) if (sectionContextKey(group.section) === section) broadcast({ kind: "group", group: publicGroupState(group) }); broadcast({ kind: "sections", sections: store.sections }); audienceChanged(); }, syncDefaultGroups: (section) => syncExistingDefaultGroups(defaultGroupsDeps, section) }); ROUTES.push(teamPresence.routes, sidebarRoutes, signInBackupRoutes, createPresenceRoutes({ isOwner: ownerOrAdmin, heard: (auth, language) => personLanguages.heard(auth.kind === "session" ? actorKey(auth) : THIS_COMPUTER, language), sawChat: (_auth, threadId, typing) => { if (!store.botByThread(threadId)) return; if (typing) enginePrestart.typedIn(threadId); sawThread(threadId); }, active: async (source, zone, language) => { const answer = await proactive.brief.active(source, zone, language); firstHourHooks.arrived(); return answer; }, ...(CLOUD_TEAM ? { member: (auth) => { noAiNotice.flush(); return teamMessages.arrived(auth); } } : {}) }), createMeRoutes({ team: CLOUD_TEAM, session: (auth) => (auth.kind === "session" ? auth.session : null), welcome: teamWelcome, profile: teamHost.memberProfile, save: teamHost.saveMemberProfile, seed: teamHost.seedMemberProfile, seeded: teamHost.seededFields, changed: () => broadcast({ kind: "config", ...configStatus() }), names: SELF_HOSTED ? { store: personNames, shownAs: sessionPersonName } : null, own: SELF_HOSTED ? { read: (session) => teamHost.ownProfile(session), save: (session, patch) => teamHost.saveOwnProfile(session, patch) } : null }), teamAway.routes, createTeamPhoneRoutes({ team: CLOUD_TEAM, sessions, publicBase: (req, auth) => pairingLinkBase(publicUrl(), auth.kind === "session" ? requestOrigin(req) : null) }), createMemberCodeRoutes({ sessions }), createShareComputerRoutes({ port: PORT, sessions, lan: lanShare, tailnetOrigin: () => tailnetShare.origin(), lanAddresses: () => reachableAddresses().lan, lanAllowed: !CLOUD_HOME && !HOSTED_WORKSPACE && !CLOUD_TEAM, remoteRefusal: () => managedPolicy.remoteAccessRefusal() ?? null }),
   createTeamRulesRoutes({ rules: teamRules, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }), changed: () => broadcast({ kind: "config", ...configStatus() }) }), createTeamConnectionRoutes({ brought: (slug) => connectionHealth.brought("app", slug), host: teamConnections, cfg: () => cfg, composio, policy: managedPolicy, publicOrigin: CLOUD_HOME?.publicOrigin ?? null, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) }), createSignInCardRoutes({ settle: signInSettle.settle, saveLogin: (botId, threadId, messageId, body, auth) => CLOUD_TEAM && !auth.scopes.includes("admin") ? Promise.resolve({ status: 403 as const, body: memberLoginRefusal(CLOUD_TEAM) }) : saveLoginFromCard(botId, threadId, messageId, body), saveTarget: signInSaveTarget, threadVisible: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), vault: createSignInVaultChoices({ logins, cardBots: (id) => botLogins.cardBots(id), settle: signInSettle.settle, openCard: (botId, threadId, messageId) => { const card = signInMessage(botId, threadId, messageId)?.signIn; return card && card.place === "browser" && !card.superseded && !card.answeredInChat && !card.stopped && !signInOutcome(card) ? card : null; } }) })); const appSuggestions = createAppSuggestions({ dataDir: DATA_DIR, store, configured: () => composio.configured(cfg), catalog: () => composio.listToolkits(cfg), services: async (live) => live ? composio.connectedServices(cfg) : (await composio.sharedConnectedInventory(cfg)).services, offerable: (slug) => !managedPolicy.appRefusal(slug) && !managedConnectorUnavailableReason(composio.connectionMode(cfg), slug) && !teamConnections.personApps().includes(slug), pickAvailable: () => appPickAvailable(cfg), decider }); ROUTES.push(createAppSuggestionRoutes(appSuggestions)); const settingsApps = createSettingsApps({ host: teamConnections, composio, policy: managedPolicy });
-composio.holdPersonalKeyWhile(() => composioProjectShared() || sessions.hasGuests()); ROUTES.push(createConnectorListingRoutes({ cfg: () => cfg, composio, managedHost: DESKTOP_MANAGED || CLOUD_HOME !== null, own: (auth, services) => settingsApps.status(auth, services, true) }), createComposioUserRoutes({ cfg: () => cfg, shared: composioProjectShared, mode: composio.connectionMode, state: composioUsersState, switchUser: (current, userId) => switchComposioUser(current, userId, { shared: composioProjectShared }), rediscover: (current) => rediscoverComposioUser(current, { shared: composioProjectShared }), organizations: personalComposioOrganizations, chooseOrganization: choosePersonalComposioOrganization, signIn: createComposioSignIn(), personalHeld: () => sessions.hasGuests(), switched: () => void routineHolds?.connections("added") })); composio.rememberCatalogIn(DATA_DIR); composio.onCatalogChange(() => broadcast({ kind: "apps-catalog" }, { adminOnly: true })); const githubSignIn = createGithubSignIn({ dataDir: DATA_DIR, team: Boolean(CLOUD_TEAM), vault: logins, tools: createGhTools({ dataDir: DATA_DIR, personalAllowed: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !botBox.enabled() }), remember: (token) => heldSecrets.remember(token, "password") }); provideGithubSignIn(githubSignIn); ROUTES.push(createGithubSignInRoutes({ signIn: githubSignIn, team: Boolean(CLOUD_TEAM), addAppRefusal: teamRules?.addAppRefusal })); const githubSignInCards = createGithubSignInCards({ store, signIn: githubSignIn, team: Boolean(CLOUD_TEAM), turnPerson: (threadId, generation) => teamConnections.turnPerson(threadId, generation), language: threadLanguage, threadVisible: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), resume: (threadId, resumeKey) => void maybeResumeConnectors(threadId, resumeKey), release: (threadId, messageId) => releaseCardNode(threadId, messageId, "The connection request was dismissed") }); provideGithubSignInCards(githubSignInCards); ROUTES.push(createGitCredentialRoutes({ port: PORT, enabled: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !CLOUD_TEAM && !botBox.enabled() }));
+composio.holdPersonalKeyWhile(() => composioProjectShared() || sessions.hasGuests()); ROUTES.push(createConnectorListingRoutes({ cfg: () => cfg, composio, managedHost: DESKTOP_MANAGED || CLOUD_HOME !== null, own: (auth, services) => settingsApps.status(auth, services, true) }), createComposioUserRoutes({ cfg: () => cfg, shared: composioProjectShared, mode: composio.connectionMode, state: composioUsersState, switchUser: (current, userId) => switchComposioUser(current, userId, { shared: composioProjectShared }), rediscover: (current) => rediscoverComposioUser(current, { shared: composioProjectShared }), organizations: personalComposioOrganizations, chooseOrganization: choosePersonalComposioOrganization, signIn: createComposioSignIn(), personalHeld: () => sessions.hasGuests(), switched: () => void routineHolds?.connections("added") })); composio.rememberCatalogIn(DATA_DIR); composio.onCatalogChange(() => broadcast({ kind: "apps-catalog" }, { adminOnly: true })); const githubSignIn = createGithubSignIn({ dataDir: DATA_DIR, team: Boolean(CLOUD_TEAM), vault: logins, tools: createGhTools({ dataDir: DATA_DIR, personalAllowed: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !botBox.enabled() }), remember: (token) => heldSecrets.remember(token, "password") }); provideGithubSignIn(githubSignIn); ROUTES.push(createGithubSignInRoutes({ signIn: githubSignIn, team: Boolean(CLOUD_TEAM), addAppRefusal: teamRules?.addAppRefusal })); const githubSignInCards = createGithubSignInCards({ store, signIn: githubSignIn, team: Boolean(CLOUD_TEAM), turnPerson: (threadId, generation) => teamConnections.turnPerson(threadId, generation), language: threadLanguage, threadVisible: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), resume: (threadId, resumeKey) => void maybeResumeConnectors(threadId, resumeKey), release: (threadId, messageId) => releaseCardNode(threadId, messageId, "The connection request was dismissed") }); provideGithubSignInCards(githubSignInCards); ROUTES.push(createGitCredentialRoutes({ port: PORT, enabled: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !CLOUD_TEAM && !botBox.enabled(), dir: join(DATA_DIR, "github", "git-credential") }));
 ROUTES.push(createRoomHoldRoutes({
   group: (id) => store.group(id),
   groupFor: personRooms.groupForAuth,
@@ -11990,10 +11983,10 @@ ROUTES.push(createBrowserSiteRoutes({
   signOut: (target, site) => signOutOfSites(target, site),
 }));
 ROUTES.push(createBrowserEvidenceRoutes({ evidence: browserEvidence.attach({ onChange: (listener) => store.onChange(listener), threadExists: (id) => Boolean(threadOwner(id)) }), threadExists: (id) => Boolean(threadOwner(id)) }));
-const loginRoutes = botLogins.routes((id) => Boolean(store.bot(id))); ROUTES.push(createLoginRoutes(loginRoutes), createVaultMaskedRoutes({ logins: loginRoutes, secrets: logins, reader: vaultReaders.viewer, scrubbers: heldSecretSources }), createVaultRoutes({ logins: loginRoutes, secrets: logins, linked: () => botLogins.linkedSecrets(), keys: mcpKeys, reader: vaultReaders.viewer }));
+const loginRoutes = botLogins.routes((id) => Boolean(store.bot(id))); ROUTES.push(createLoginRoutes(loginRoutes), createVaultMaskedRoutes({ logins: loginRoutes, secrets: logins, reader: vaultReaders.viewer, scrubbers: heldSecretSources }), createVaultRoutes({ logins: loginRoutes, secrets: logins, linked: () => botLogins.linkedSecrets(), keys: mcpKeys, reader: vaultReaders.viewer, teamCloud: CLOUD_TEAM !== null }));
 const privateRecords = createPrivateRecords({ visibleFor: (auth) => visibleTo(viewerFor(auth)), botExists: (id) => Boolean(store.bot(id)), routine: (id) => routines?.routineHeld(id) }); const includedHosting = createIncludedHosting({ credential: () => hostingCredential(), dataDir: DATA_DIR, warn: (line) => console.warn(line) }), appPublisher = createAppPublisher({ hosting: includedHosting, botName: (id) => store.bot(id)?.name ?? "", botFolder: workspaceDir, home: homedir(), env: process.env }); ROUTES.push(createPublishedAppsRoutes({ visibleFor: (auth) => visibleTo(viewerFor(auth)), apps: createPublishedApps({ included: { hosting: includedHosting, publisher: appPublisher }, bots: () => store.bots, rooms: () => store.groups, messages: (threadId) => store.messagesFor(threadId), folders: (bot) => [...new Set([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)].flatMap((threadId) => liveRoots(threadId, bot.id) ?? []))], ownFolder: (botId, threadId) => join(TASK_WORKSPACES_DIR, botId, threadId), pages: () => publishedPages.store.list(), unpublishPage: (pageId) => publishedPages.publisher.unpublish({ pageId }), netlifyToken: (botId, auth, threadId) => savedNetlifyToken(logins, botId, CLOUD_TEAM && !threadId ? null : vaultReaders.turn(threadId ?? ""), auth.kind === "session" ? actorKey(auth) : null), ownChat: (auth, threadId) => auth.kind === "session" && teamHost.privateTo(threadId) === personKey(auth.session), home: homedir(), env: process.env }) })); ROUTES.push(createUsageRoutes({
-  dataDir: DATA_DIR, prices: operatorPrices,
-  budget: () => spendState(cfg, DATA_DIR), caps: (auth) => (auth.scopes.includes("admin") ? usageCapGate.view() : null), onPlan: (instanceId) => registry.lastSnapshot(instanceId)?.billing === "subscription",
+  dataDir: DATA_DIR, prices: () => operatorPrices()?.prices ?? null,
+  budget: () => spendState(cfg, DATA_DIR), caps: (auth) => (auth.scopes.includes("admin") ? usageCapGate.view() : null), onPlan: (instanceId) => registry.lastSnapshot(instanceId)?.billing === "subscription", hasTenants: () => botApiManager.platformTenants().some(Boolean),
   currency: () => cfg.billing?.currency ?? "USD",
   recorder: usageTrace, messages: (threadId) => store.messagesFor(threadId), heldValues: () => heldSecrets.values(), liveBot: (threadId) => {
     const bot = store.botByThread(threadId) ?? store.bot(groupSpeakers.get(threadId)?.botId ?? "");
@@ -12104,7 +12097,7 @@ const browserViews = createBrowserViews({
   },
 });
 ROUTES.push(...browserViews.routes);
-const internalToolRoutes = createInternalToolRoutes({ botUsage: { dataDir: DATA_DIR, guestDriven: cloudGuestDriven, caps: () => cfg.usageCaps, onPlan: (id) => registry.lastSnapshot(id)?.billing === "subscription", readableFrom: (threadId) => readableByThreadAudience(threadId, threadReadableFrom(threadId)), crossThreadReads: () => Boolean(CLOUD_HOME || ownHome.ownServer()), canReadCapTotals: () => Boolean(ownHome.ownServer() || (CLOUD_PERSONAL && cloudHome?.solo())) && !sessions.hasChatOnlyAccess(), knownThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)) }, engineLimits: { instances: () => registry.instances(), configs: () => instanceConfigs(cfg), status: (instanceId) => registry.knownSnapshot(instanceId), load: (accounts) => loadPlanUsage({ accounts, cli: planUsageFromEngines((id) => registry.get(id)) }), audienceOf: (threadId) => teamHost.audienceOf(threadId), guestDriven: cloudGuestDriven, dataDir: DATA_DIR }, helpers: { decider, extractor }, whatChanged: { dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, messages: (threadId) => store.messagesFor(threadId) }, notifications: { bot: (id) => store.bot(id), team: sharedMembership, broadcast }, xResearch: { credential: () => researchCredential(cfg.treg?.key), botEnabled: (botId) => store.bot(botId)?.xResearch !== false, cloudHome: CLOUD_HOME !== null, researchOff: () => researchAvailability.refused() }, appPublisher }); const waitRoutes = createWaitRoutes({ enqueueEvent: (id, event) => routines!.enqueueEvent(id, event), waits: botWaits, cloudHome: Boolean(CLOUD_HOME), sleeps: Boolean(CLOUD_HOME) && CLOUD_TEAM === null }); ROUTES.push(createXConnectorRoutes({ credential: () => researchCredential(cfg.treg?.key), included: () => xCredential(), unavailable: () => xResearchStatus().unavailable === true }));
+const internalToolRoutes = createInternalToolRoutes({ botUsage: { dataDir: DATA_DIR, guestDriven: cloudGuestDriven, caps: () => cfg.usageCaps, onPlan: (id) => registry.lastSnapshot(id)?.billing === "subscription", readableFrom: (threadId) => readableByThreadAudience(threadId, threadReadableFrom(threadId)), crossThreadReads: () => Boolean(CLOUD_HOME || ownHome.ownServer()), canReadCapTotals: () => Boolean(ownHome.ownServer() || (CLOUD_PERSONAL && cloudHome?.solo())) && !sessions.hasChatOnlyAccess(), knownThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), openedAt: (botId, threadId) => (store.taskByThread(botId, threadId) ?? store.groupByThread(threadId)?.tasks?.find((task) => task.threadId === threadId))?.createdAt }, engineLimits: { instances: () => registry.instances(), configs: () => instanceConfigs(cfg), status: (instanceId) => registry.knownSnapshot(instanceId), load: (accounts) => loadPlanUsage({ accounts, cli: planUsageFromEngines((id) => registry.get(id)) }), audienceOf: (threadId) => teamHost.audienceOf(threadId), guestDriven: cloudGuestDriven, dataDir: DATA_DIR }, helpers: { decider, extractor }, whatChanged: { dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, messages: (threadId) => store.messagesFor(threadId) }, notifications: { bot: (id) => store.bot(id), team: sharedMembership, broadcast }, xResearch: { credential: () => researchCredential(cfg.treg?.key), botEnabled: (botId) => store.bot(botId)?.xResearch !== false, cloudHome: CLOUD_HOME !== null, researchOff: () => researchAvailability.refused() }, appPublisher }); const waitRoutes = createWaitRoutes({ enqueueEvent: (id, event) => routines!.enqueueEvent(id, event), waits: botWaits, cloudHome: Boolean(CLOUD_HOME), sleeps: Boolean(CLOUD_HOME) && CLOUD_TEAM === null }); ROUTES.push(createXConnectorRoutes({ credential: () => researchCredential(cfg.treg?.key), included: () => xCredential(), unavailable: () => xResearchStatus().unavailable === true }));
 
 // Live calls: the client holds the WebRTC audio; the key never leaves the harness, which creates the session.
 function liveBotFor(botId: string): LiveBot {
@@ -12404,7 +12397,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (browser && !wantsCookie) return json(res, 400, { error: "a browser sign-in sets this browser's cookie; send cookie: true", code: "pairing_bad_request" satisfies PairingErrorCode });
       const installation = typeof body?.installation === "string" ? body.installation : undefined;
       const verifier = typeof body?.verifier === "string" ? body.verifier : undefined;
-      const result = sessions.exchange({ code, label, attemptId, browser, cookie: wantsCookie, installation, verifier, fromExtension: EXTENSION_ORIGINS.has(String(req.headers.origin ?? "").toLowerCase()), ...pairingWireFromRequest(req) });
+      const result = sessions.exchange({ code, label, attemptId, browser, cookie: wantsCookie && cookieKeptFromOtherPorts(requestOrigin(req)) ? "guarded" : wantsCookie, installation, verifier, fromExtension: EXTENSION_ORIGINS.has(String(req.headers.origin ?? "").toLowerCase()), ...pairingWireFromRequest(req) });
       if (!result.ok) {
         console.warn(`pairing refused from ${requestSource(req)}: ${result.error}`);
         return json(res, result.status, { ...refusalBody(result), code: result.code });
@@ -12479,7 +12472,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     if (!gate.auth) return json(res, gate.status, { error: gate.error, ...userErrorFields(gate), ...(gate.code ? { code: gate.code } : {}) });
     if (cloudPower && gate.auth.kind === "session") cloudPower.request(path, req.headers, res); // someone using a Cloud home keeps it awake
-    const auth = gate.auth;
+    const auth = gate.auth; allowLongUpload(req);
     if (HOSTED_WORKSPACE && auth.kind === "session") {
       const failure = workspaceAccess
         ? await workspaceAccess.authorize(req, auth)
@@ -12596,11 +12589,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (path.startsWith("/api/internal/")) {
       const internalCapability: InternalCapability | null = authorizedInternalCapability(req.headers.authorization) ?? lateToolResults.endedTurnCapability(req.headers.authorization);
       if (!internalCapability) {
-        return json(res, 401, { error: "unauthorized" });
+        return json(res, 401, { error: internalCapabilities.refusal(req.headers.authorization, `${method} ${path}`) });
       }
       const internalSender = store.bot(internalCapability.botId);
       if (!internalSender) {
-        return json(res, 401, { error: "unauthorized" });
+        return json(res, 401, { error: "unauthorized: this bot no longer exists" });
       }
       if (internalCapability.generation === EXTERNAL_RUNTIME_GENERATION && !externalRuntimeMayCall(method, path)) {
         return json(res, 403, { error: "an external runtime can only list its peers, hand them work with coordinate_bots and read assignment_status" });
@@ -12655,7 +12648,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       };
       const editRefusal = (botId: string) => CLOUD_TEAM ? profileEditRight.edit(internalCapability, botId) : null, setupRefused = changesSetup(method, path) ? editRefusal(internalSender.id) : null; if (setupRefused) return json(res, 403, { error: setupRefused });
       const botFolders = async () => ({ roots: messageFileRootsForThread(internalSender.id, internalCapability.threadId).filter((root) => root !== ATTACHMENTS_DIR), vmWorkspace: (await attachmentVmForTurn(internalCapability))?.workspaceDir ?? null }); const mediaToolTurn = { method, path, res, json, readBody: readInternalBody, folders: botFolders, threadId: internalCapability.threadId, requireActive: requireActiveInternalCapability, speaker: store.groupByThread(internalCapability.threadId) ? { botId: internalSender.id, name: internalSender.name, color: internalSender.color } : undefined, show: async (saved: string) => { const { attachment } = await saveTurnFile(internalCapability, internalSender.id, await attachmentVmForTurn(internalCapability), saved, undefined, false); return attachment.kind === "file" ? attachment : null; }, personTurn: turnOrigin(internalCapability).kind === "user" || (Boolean(roomRun(internalCapability.generation)?.requestMessageId) && guestDrivenTurns.get(internalCapability.threadId) !== internalCapability.generation) };
-      if (await lentMcp.route({ method, path, req, res, json, turn: internalCapability, readBody: readInternalBody }) !== PASS || await internalToolRoutes({ method, path, url, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || (computerAsks && await computerAsks.internal({ method, path, res, json, turn: internalCapability, readBody: readInternalBody }) !== PASS) || await cloudComputerResets.internal({ method, path, res, json, editRefusal, sender: internalSender, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await meetingsHost.internal({ method, path, res, json, readBody: readInternalBody, bot: internalSender, threadId: internalCapability.threadId, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await imageTools.internal(mediaToolTurn) !== PASS || await videoTools.internal(mediaToolTurn) !== PASS || await speechTools.internal({ ...mediaToolTurn, bot: () => botForThread(internalSender.id, internalCapability.threadId) ?? internalSender }) !== PASS || await share.tool({ method, path, res, json, readBody: readInternalBody, bot: internalSender, threadId: internalCapability.threadId, roots: messageFileRootsForThread(internalSender.id, internalCapability.threadId).filter((root) => root !== ATTACHMENTS_DIR), makeRefusal: teamRules?.turnMakeRefusal(internalCapability) ?? null, actsForAdmin: teamConnections.actsForAdmin(internalCapability.threadId, internalCapability.generation), ...(CLOUD_TEAM ? { sees: (botId: string) => profileEditRight.sees(internalCapability, botId) } : {}), githubPerson: teamConnections.turnPerson(internalCapability.threadId, internalCapability.generation), actingName: CLOUD_TEAM ? teamHost.personName(actingPeople.requester(internalCapability.threadId, internalCapability.generation)) : undefined, personMessage: turnOrigin(internalCapability).kind === "user" ? store.messagesFor(internalCapability.threadId).find((line) => line.role === "user" && line.id === (directRequestOwners.get(internalCapability.threadId)?.messageId ?? roomRun(internalCapability.generation)?.requestMessageId))?.text ?? null : null, post: (text, template) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return source ? store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, template, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id : null; } }) !== PASS) return; const callSignal = turnCallSignals.signal(internalCapability, res); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: callSignal, folders: botFolders, ...(CLOUD_TEAM ? { pageRefusal: (page) => { const own = turnPeople.author(internalCapability); return own && page.cards.length && page.cards.every((card) => teamHost.privateTo(card.threadId) === own) ? null : editRefusal(page.botId) ?? editRefusal(internalSender.id); } } : {}), post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle, bot: internalSender })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return;
+      if (await lentMcp.route({ method, path, req, res, json, turn: internalCapability, readBody: readInternalBody }) !== PASS || await internalToolRoutes({ method, path, url, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || (computerAsks && await computerAsks.internal({ method, path, res, json, turn: internalCapability, readBody: readInternalBody }) !== PASS) || await cloudComputerResets.internal({ method, path, res, json, editRefusal, sender: internalSender, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await meetingsHost.internal({ method, path, res, json, readBody: readInternalBody, bot: internalSender, threadId: internalCapability.threadId, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await imageTools.internal(mediaToolTurn) !== PASS || await videoTools.internal(mediaToolTurn) !== PASS || await speechTools.internal({ ...mediaToolTurn, bot: () => botForThread(internalSender.id, internalCapability.threadId) ?? internalSender }) !== PASS || await share.tool({ method, path, res, json, readBody: readInternalBody, bot: internalSender, threadId: internalCapability.threadId, roots: messageFileRootsForThread(internalSender.id, internalCapability.threadId).filter((root) => root !== ATTACHMENTS_DIR), makeRefusal: teamRules?.turnMakeRefusal(internalCapability) ?? null, actsForAdmin: teamConnections.actsForAdmin(internalCapability.threadId, internalCapability.generation), ...(CLOUD_TEAM ? { sees: (botId: string) => profileEditRight.sees(internalCapability, botId) } : {}), githubPerson: teamConnections.turnPerson(internalCapability.threadId, internalCapability.generation), actingName: CLOUD_TEAM ? teamHost.personName(actingPeople.requester(internalCapability.threadId, internalCapability.generation)) : undefined, personMessage: turnOrigin(internalCapability).kind === "user" ? store.messagesFor(internalCapability.threadId).find((line) => line.role === "user" && line.id === (directRequestOwners.get(internalCapability.threadId)?.messageId ?? roomRun(internalCapability.generation)?.requestMessageId))?.text ?? null : null, post: (text, template) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return source ? store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, template, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id : null; } }) !== PASS) return; const callSignal = turnCallSignals.signal(internalCapability, res); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: callSignal, folders: botFolders, pageRefusal: CLOUD_TEAM ? (page) => { const own = turnPeople.author(internalCapability); return own && page.cards.length && page.cards.every((card) => teamHost.privateTo(card.threadId) === own) ? null : editRefusal(page.botId) ?? editRefusal(internalSender.id); } : (page) => anotherBotsPage(page, internalSender.id, severalPeople()), post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle, bot: internalSender })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return;
       const delegatedThisTurn = (taskId: string) => {
         (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
       };
@@ -13649,7 +13642,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 429, { error: `You can create at most ${MAX_CREATED_BOTS_PER_TURN} bots in one turn. Use the team you have before adding more.` });
         }
         if (store.bots.length >= MAX_WORKSPACE_BOTS) {
-          return json(res, 409, { error: botLimitRefusal(MAX_WORKSPACE_BOTS) });
+          return json(res, 409, { error: botLimitRefusal(MAX_WORKSPACE_BOTS, BOT_LIMIT_RAISABLE) });
         }
         const fields = createBotFields(body, chief, store.bots);
         if ("error" in fields) return json(res, fields.status, { error: fields.error });
@@ -13687,7 +13680,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (internalCapability.createdBots >= MAX_CREATED_BOTS_PER_TURN) {
           return json(res, 429, { error: `You can create at most ${MAX_CREATED_BOTS_PER_TURN} bots in one turn. Use the team you have before adding more.` });
         }
-        if (store.bots.length >= MAX_WORKSPACE_BOTS) return json(res, 409, { error: botLimitRefusal(MAX_WORKSPACE_BOTS) });
+        if (store.bots.length >= MAX_WORKSPACE_BOTS) return json(res, 409, { error: botLimitRefusal(MAX_WORKSPACE_BOTS, BOT_LIMIT_RAISABLE) });
         const recheck = body.copyFromBotId === undefined ? fields : createBotFields(body, chief, store.bots); if ("error" in recheck) return json(res, recheck.status, { error: recheck.error }); const duplicate = store.bots.find(
           (candidate) =>
             !candidate.hidden &&
@@ -14122,7 +14115,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   }
 };
 
-const server = createServer(IDLE_HTTP_SERVER, handleRequest);
+const server = createServer(IDLE_HTTP_SERVER, handleRequest); if (!CLOUD_TEAM) paceUploads(server);
 upgrades.attach(server, handleRequest);
 
 moveFreeze.hold(() => calendarCalls.start(), () => calendarCalls.stop());
@@ -14228,7 +14221,7 @@ const TUNNEL_SOCKET = process.env.OMB_TUNNEL_SOCKET?.trim() || null;
 let tunnelListener: ReturnType<typeof createServer> | null = null;
 if (TUNNEL_SOCKET) {
   if (process.platform !== "win32") rmSync(TUNNEL_SOCKET, { force: true });
-  const handleTunnelRequest = createTunnelRequestHandler({ webhook: webhookIngress?.handle, app: async (req, res) => { await handleRequest(req, res); } }); tunnelListener = createServer(IDLE_HTTP_SERVER, gzipTunnelReplies(handleTunnelRequest));
+  const handleTunnelRequest = createTunnelRequestHandler({ webhook: webhookIngress?.handle, app: async (req, res) => { await handleRequest(req, res); } }); tunnelListener = createServer(IDLE_HTTP_SERVER, gzipTunnelReplies(handleTunnelRequest)); if (!CLOUD_TEAM) paceUploads(tunnelListener);
   upgrades.attach(tunnelListener, handleRequest);
   tunnelListener.listen(TUNNEL_SOCKET, () => {
     console.log(`openmausbot tunnel listener on ${TUNNEL_SOCKET}`);

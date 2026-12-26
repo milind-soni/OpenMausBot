@@ -1,6 +1,7 @@
 // Why a tenant's chat run failed, on a real server with real engine drivers: a provider that refuses the key, has no such
 // model or is out of quota, and an engine that is not installed. The SDK's backend client reads a code and nothing else.
-import { createServer } from "node:http";
+// And an answer of two steps whose second one never comes.
+import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -58,6 +59,70 @@ it("gives the backend a code for each cause, and neither it nor a session any of
       expect(seen).not.toHaveProperty("failure");
       const said = JSON.stringify([run, seen, await client.list(), await client.events()]);
       for (const secret of ["sk-fix", "provider.example.test", "private question", dataDir, "no-such-claude", "HTTP", "exceeded"]) expect(said).not.toContain(secret);
+    }
+  } finally { await fixture.close(); await closeUpstream(); }
+}, hostTimeout(200_000));
+
+const chunk = (delta: object, finish_reason: string | null = null) =>
+  `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: "stand-in", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+const stream = (res: ServerResponse) => res.writeHead(200, { "content-type": "text/event-stream" });
+const finish = (res: ServerResponse, words: string) => stream(res).end(chunk({ role: "assistant", content: words }) + chunk({}, "stop") + "data: [DONE]\n\n");
+/** What the stand-in provider does when the bot, having said "Let me look." and used a tool, asks it again. By the model asked for. */
+const SECOND_STEPS: Record<string, (res: ServerResponse) => void> = {
+  answers: (res) => finish(res, "It leaves on Monday."),
+  refuses: (res) => res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "Bad request" } })),
+  breaks(res) {
+    stream(res).write(chunk({ role: "assistant", content: "It leaves on " }));
+    setTimeout(() => res.destroy(), 100);
+  },
+};
+
+it("calls an answer that broke off failed, not its first words the answer, and goes on in the conversation", async () => {
+  const asked: string[] = [];
+  const upstream = createServer(async (req, res) => {
+    let raw = "";
+    for await (const part of req) raw += part;
+    if (!raw) return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: Object.keys(SECOND_STEPS).map((id) => ({ id })) }));
+    asked.push(raw);
+    const { model, messages, tools } = JSON.parse(raw);
+    if (messages.at(-1).role === "tool") return SECOND_STEPS[model]!(res);
+    if (messages.at(-1).content.includes("And then?")) return void finish(res, "Going on.");
+    stream(res).end(chunk({ role: "assistant", content: "Let me look." }) +
+      chunk({ tool_calls: [{ index: 0, id: "look", type: "function", function: { name: tools[0].function.name, arguments: "{}" } }] }) + chunk({}, "tool_calls") + "data: [DONE]\n\n");
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const closeUpstream = async () => { upstream.closeAllConnections(); await new Promise<void>((resolve) => upstream.close(() => resolve())); };
+  const fixture = await launchVerificationServer(process.env).catch(async (error) => { await closeUpstream(); throw error; });
+  const { url } = fixture.info;
+  const admin = async (method: string, path: string, body: object) => {
+    const response = await fetch(url + path, { method, headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const value = await response.json() as any;
+    expect(response.ok, `${path}: ${JSON.stringify(value)}`).toBe(true);
+    return value;
+  };
+  try {
+    await admin("PATCH", "/api/config", { openaiCompat: { key: "sk-fixture-secret-key", url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1`, model: "answers" } });
+    for (const [model, end] of [
+      ["answers", { status: "completed", reply: "Let me look.\n\nIt leaves on Monday." }],
+      ["refuses", { status: "failed", failure: "internal" }], ["breaks", { status: "failed", failure: "internal" }],
+    ] as const) {
+      const { bot } = await admin("POST", "/api/bots", { id: `tenant-bot-${model}`, settings: { name: "Piper", modelSelection: { instanceId: "openaiCompat", model } } });
+      const path = `/api/bots/${bot.id}/bot-api`;
+      await admin("POST", path, { enabled: true });
+      const { endpoint, key: token } = await admin("POST", path + "/platform", { action: "enable", tenant: "north" });
+      const client = createPlatformClient({ endpoint, token, tenant: "north" });
+      const ended = async (id: string) => {
+        await expect.poll(async () => (await client.get(id)).status, { timeout: hostTimeout(40_000), interval: 50 }).not.toBe("running");
+        const { status, reply, failure } = await client.get(id) as any;
+        return { status, reply, failure };
+      };
+      const run = await client.send({ ...context, message: "When does it leave?" }, { idempotencyKey: "first" });
+      expect(await ended(run.id), model).toEqual({ reply: undefined, failure: undefined, ...end });
+      const next = await client.send({ ...context, message: "And then?", parentId: run.id }, { idempotencyKey: "next" });
+      expect(await ended(next.id), model).toMatchObject({ status: "completed", reply: "Going on." });
+      expect(asked.at(-1), model).toContain("When does it leave?");
+      // The customer could have the bot repeat what it is told about its earlier turn.
+      expect(asked.at(-1), model).not.toContain("Bad request");
     }
   } finally { await fixture.close(); await closeUpstream(); }
 }, hostTimeout(200_000));

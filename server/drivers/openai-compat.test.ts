@@ -8,6 +8,7 @@ import { buildTurnContext, replaysNatively } from "../turn-context.ts";
 import { instanceConfigs } from "../config.ts";
 import { forgetKey, noteKeyRejected } from "../key-rejections.ts";
 import { BUNDLED_MODEL_MANIFEST } from "../model-manifest/bundled.ts";
+import { fastModelFor } from "../turn-route.ts";
 import { OpenAICompatDriver, servesLocalModel } from "./openai-compat.ts";
 import { flushNativeLogs } from "./native.ts";
 
@@ -173,6 +174,7 @@ describe("OpenAICompatDriver", () => {
     expect(listed).toContain(inst.models.default);
     const retired = BUNDLED_MODEL_MANIFEST.retired!.flatMap((row) => row.models);
     expect(listed.filter((id) => retired.includes(id))).toEqual([]);
+    expect(fastModelFor(inst.models, inst.models.default)).toBe("gpt-6-luna");
     await inst.dispose();
   });
 

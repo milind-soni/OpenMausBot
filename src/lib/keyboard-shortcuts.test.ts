@@ -49,6 +49,29 @@ describe("keyboard-shortcuts", () => {
     expect(isSidebarToggle({ ...chord, metaKey: false })).toBe(false);
     expect(isSidebarToggle({ ...chord, shiftKey: true })).toBe(false);
     expect(isSidebarToggle({ ...chord, defaultPrevented: true })).toBe(false);
+    expect(isSidebarToggle({ ...chord, isComposing: true })).toBe(false);
+  });
+
+  it("ignores ⌘\\ and Ctrl+\\ while a modal dialog is open or focus is inside a dialog", () => {
+    const chord = { key: "\\", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false, isComposing: false };
+    vi.stubGlobal("Element", Target);
+    try {
+      for (const selector of ["dialog", "[role=dialog]", "[role=alertdialog]"]) {
+        const target = new Target(selector);
+        expect(isSidebarToggle({ ...chord, target })).toBe(false);
+        expect(isSidebarToggle({ ...chord, metaKey: false, ctrlKey: true, target })).toBe(false);
+      }
+      vi.stubGlobal("document", {
+        querySelector: (selector: string) => selector.includes('aria-modal="true"') ? new Target("[role=dialog]") : null,
+      });
+      expect(isSidebarToggle({ ...chord, target: new Target() })).toBe(false);
+      expect(isSidebarToggle({ ...chord, metaKey: false, ctrlKey: true, target: new Target() })).toBe(false);
+      vi.stubGlobal("document", { querySelector: () => null });
+      expect(isSidebarToggle({ ...chord, target: new Target() })).toBe(true);
+      expect(isSidebarToggle({ ...chord, metaKey: false, ctrlKey: true, target: new Target() })).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("lists Start fresh with its chord and a catalogued description", () => {

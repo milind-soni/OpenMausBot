@@ -35,6 +35,7 @@ export function classifyTurn(signals: TurnSignals): TurnTier {
 }
 
 const FAST = /(^|[-_/. ])(haiku|flash|mini|nano|lite|small|fast|instant|spark|turbo|air)(?=$|[-_/. \d])/i;
+const isFast = (option: ModelCatalog["options"][number]) => option.quick !== undefined || FAST.test(option.id);
 
 const vendor = (id: string) => {
   const m = /^(gpt|claude|gemini|glm|deepseek|grok|qwen|mistral|llama|composer|kimi)/i.exec(id);
@@ -46,11 +47,11 @@ export function fastModelFor(catalog: ModelCatalog | undefined, current: string,
   if (!catalog) return undefined;
   const currentOption = catalog.options.find((option) => option.id === current);
   if (!currentOption || currentOption.custom) return undefined;
-  if (FAST.test(current)) return current;
+  if (isFast(currentOption)) return current;
   const provider = currentOption.provider;
   const currentVendor = vendor(current);
   const pick = catalog.options.find((option) => {
-    if (option.custom || refused.has(option.id) || !FAST.test(option.id)) return false;
+    if (option.custom || refused.has(option.id) || !isFast(option)) return false;
     if (provider || option.provider) return option.provider === provider;
     const optionVendor = vendor(option.id);
     if (currentVendor || optionVendor) return optionVendor === currentVendor;
@@ -97,8 +98,8 @@ export function routeTurn(input: RouteInput): RouteResult {
   }
   const option = input.catalog?.options.find((candidate) => candidate.id === fast);
   if (option?.contextWindow && (input.contextTokens ?? 0) > option.contextWindow * QUICK_CONTEXT_SHARE) return { ...keep, tier };
-  // Effort and variant belong to the configured model; the quick model runs on its engine's defaults.
-  return { tier, model: fast, quickModel: option?.label ?? fast };
+  // Effort and variant belong to the configured model; the quick model runs at its own quick level or its engine's default.
+  return { tier, model: fast, ...option?.quick, quickModel: option?.label ?? fast };
 }
 
 /** Routines, webhooks, peer turns, card continuations and unattended runs pass `automated`. */

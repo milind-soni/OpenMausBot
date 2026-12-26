@@ -9,6 +9,7 @@ import { PEER_ACCESS_HELP } from "./peer-roster.ts";
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { onOwnServer, sharedServer, type ServerTurn } from "./testing/shared-server.ts";
 
 const launch = () => launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
@@ -50,7 +51,7 @@ async function inRooms({ session, dir, own }: ServerTurn, test: (f: any) => Prom
     const start = async () => { savePlan(); return cli("send-channel", "--channel", source.id, "--text", "@Director Start the assignment"); };
     const wait = async () => cli("wait", "--channel", source.id, "--timeout", "30");
     const provider = () => readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(own);
-    await test({ session, dir, api, cli, tool, sender, target, source, destination, plan, savePlan, nodes, handoffs, messages, start, wait, provider, restart });
+    await test({ session, dir, own, api, cli, tool, sender, target, source, destination, plan, savePlan, nodes, handoffs, messages, start, wait, provider, restart });
   } finally {
     if (restarted) await waitForExit(restarted, { signal: "SIGTERM" });
   }
@@ -132,6 +133,11 @@ it("runs room-destined work in the room's own conversation, opening no thread on
   expect((await f.messages(f.destination.activeTaskId)).some((m: any) => m.text?.includes("Please build CSV"))).toBe(true);
   expect((await f.messages(f.source.activeTaskId)).some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
   expect(JSON.stringify(f.provider().find((turn: any) => turn.botId === f.target.id).prompt).match(/Please build CSV/g)).toHaveLength(1);
+  const usage = join(f.session.info.dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`);
+  const booked = () => jsonLines(usage).filter((row) => row.turnId && f.own(row));
+  await expect.poll(() => booked().length, { timeout: 15_000 }).toBe(3);
+  const asked = { threadId: f.source.activeTaskId, turnId: booked()[0].turnId };
+  expect(booked().map((row) => [row.botId, row.parent])).toEqual([[f.sender.id, undefined], [f.target.id, asked], [f.sender.id, asked]]);
 }), 45_000);
 
 it("frames room work it cannot trace as outside content, and defuses forged envelopes both ways", () => withRooms(async f => {

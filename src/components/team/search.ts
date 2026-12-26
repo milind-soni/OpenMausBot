@@ -76,12 +76,12 @@ export function findByName(items: readonly Named[], typed: string): Named[] {
 
 const NO_NAME = [UNTITLED, MAIN_THREAD_TITLE, SHARED_CHAT_TITLE];
 
-/** The conversation a found line is from, by the name this page gives it. Nothing for one without a name of its own, or named
- * after the line itself. */
+/** The conversation a found line is from, by the name this page gives it, or as the server names one this page's lists leave
+ * out, such as a finished automation run. Nothing for one without a name of its own, or named after the line itself. */
 export function conversationOf(hit: SearchHit, bots: readonly Bot[], groups: readonly Group[]): string | undefined {
   const bot = bots.find((one) => one.id === hit.botId), of = bot?.tasks?.find((task) => task.threadId === hit.threadId);
   if (bot && of && conversationKind(bot, of) === "everyone") return t("task.sharedChat");
-  const title = (of ?? groups.find((one) => one.id === hit.groupId)?.tasks?.find((task) => task.threadId === hit.threadId))?.title;
+  const title = (of ?? groups.find((one) => one.id === hit.groupId)?.tasks?.find((task) => task.threadId === hit.threadId))?.title ?? hit.task;
   return title && !NO_NAME.includes(title) && !hit.snippet.startsWith(title.replace(/…$/, "")) ? title : undefined;
 }
 

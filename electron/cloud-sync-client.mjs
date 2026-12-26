@@ -1,13 +1,16 @@
 // The desktop's calls to My Cloud's /api/sync for Files, with the Cloud sign-in the app window already holds (main passes
 // session.defaultSession.fetch). Uploads go in resumable parts; downloads resume a partial file.
+import { createHash } from "node:crypto";
 import { closeSync, createWriteStream, openSync, readSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { BACKGROUND_HEADERS, CloudAsleepError, asleepAnswer } from "./cloud-power.mjs";
-import { CHUNK_BYTES, MIN_CHUNK_BYTES } from "./cloud-sync-rules.mjs";
+import { CHUNK_BYTES, MIN_CHUNK_BYTES, TOGETHER_FILES } from "./cloud-sync-rules.mjs";
 
 // Slowest connection a transfer is given time for, in bytes per millisecond (32 KB/s).
 const SLOWEST = 32;
+/** Longest first line of an answer with files together: true or false for each. */
+const TOGETHER_LINE = 10 * TOGETHER_FILES;
 const tooSlow = () => new Error("The connection to My Cloud is too slow for this file right now; it will carry on next time.");
 
 function readPart(fd, position, length) {
@@ -40,6 +43,8 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
   let chunk = chunkBytes;
   /** Bytes My Cloud last said it has free for small files sent together; 0 when it can't take them that way. */
   let room = 0;
+  /** Whether My Cloud gives small files together, as far as this pass knows. */
+  let fetching = false;
   const call = async (method, path, { body, raw, headers = {}, signal, timeoutMs = 60_000 } = {}) => {
     if (power?.asleep()) throw new CloudAsleepError();
     const response = await fetchImpl(`${origin}${path}`, {
@@ -76,9 +81,11 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
     async summary() {
       const summary = await json("GET", "/api/sync");
       room = summary?.together === true ? Math.max(0, summary.disk.freeBytes - summary.disk.reserveBytes) : 0;
+      fetching = summary?.fetchTogether === true;
       return summary;
     },
     roomTogether: () => room,
+    fetchesTogether: () => fetching,
     register: (input) => json("POST", "/api/sync/folders", { body: input }).then((result) => result.folder),
     unregister: (folderId, keepCloudCopy) => json("DELETE", `/api/sync/folders/${id(folderId)}?keepCloudCopy=${keepCloudCopy ? 1 : 0}`),
     files: (folderId) => json("GET", `/api/sync/folders/${id(folderId)}/files`).then((result) => result.files),
@@ -161,6 +168,44 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
       });
       room = answers.some((answer) => answer?.full) ? 0 : Math.max(0, room - raw.length);
       return answers;
+    },
+    /** Small files in one request, each given as soon as it has arrived whole and is what was asked for, so a connection
+     * lost on the way costs only what had not arrived. A file not given, for whatever reason, is one for `download`. */
+    async *downloadTogether(folderId, files) {
+      if (!fetching) return;
+      const bytes = files.reduce((sum, { size }) => sum + size, 0);
+      let response = null;
+      try {
+        response = await call("POST", `/api/sync/folders/${id(folderId)}/fetch-together`, { body: { files: files.map(({ path, sha256 }) => ({ path, sha256 })) }, timeoutMs: 60_000 + Math.ceil(bytes / SLOWEST) });
+        if (!response.ok) throw new SyncHttpError(response.status, null);
+        let arrived = Buffer.alloc(0), here = null, next = 0;
+        for await (const chunk of response.body) {
+          arrived = Buffer.concat([arrived, chunk]);
+          if (!here) {
+            const end = arrived.indexOf("\n");
+            if (end > TOGETHER_LINE || (end < 0 && arrived.length > TOGETHER_LINE)) throw new Error("not an answer with files");
+            if (end < 0) continue;
+            here = JSON.parse(arrived.toString("utf8", 0, end));
+            if (!Array.isArray(here) || here.length !== files.length || here.some((there) => typeof there !== "boolean")) throw new Error("not an answer with files");
+            arrived = arrived.subarray(end + 1);
+          }
+          for (; next < files.length; next++) {
+            if (here[next] !== true) continue;
+            const file = files[next];
+            if (arrived.length < file.size) break;
+            const content = arrived.subarray(0, file.size);
+            if (createHash("sha256").update(content).digest("hex") !== file.sha256) throw new Error("not the file asked for");
+            arrived = arrived.subarray(file.size);
+            yield { file, content };
+          }
+          if (next === files.length && arrived.length) throw new Error("more than was asked for");
+        }
+        if (!here || next < files.length) throw new Error("the answer ended early");
+      } catch (error) {
+        if (error instanceof CloudAsleepError) throw error;
+        fetching = false;
+        await response?.body?.cancel().catch(() => {});
+      }
     },
     /** What arrived stays in `temporary`, so a download that timed out carries on from there next time. */
     async download(folderId, path, temporary, size = 0) {

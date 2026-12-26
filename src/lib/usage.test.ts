@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 
-import { botUsage, cachedInput, headlineTokens, tokensColumnLabel, contextDetail, contextShare, costCaption, formatTaskTokens, formatTokens, formatUsd, uncachedInput, lastTurnDetail, sumUsage, usageChip, usageDetail } from "./usage";
+import { botUsage, cachedInput, headlineTokens, tokensColumnLabel, contextDetail, contextShare, costCaption, formatTaskTokens, formatTokens, formatUsd, uncachedInput, lastTurnDetail, moneyText, sumUsage, usageChip, usageDetail } from "./usage";
 
 describe("usage formatting", () => {
   it("keeps output independent of the input headline, including a fully cached turn", () => {
@@ -43,6 +43,12 @@ describe("usage formatting", () => {
     expect(formatTaskTokens(999_949)).toBe("999.9k");
     expect(formatTaskTokens(999_950)).toBe("1M");
     expect(formatTaskTokens(123_456_789)).toBe("123.5M");
+  });
+
+  it("prints an amount in the operator's currency, and only the number when that currency can't be read", () => {
+    expect([702.5, 0.0042, 0].map((amount) => moneyText(amount, "INR"))).toEqual(["₹702.50", "₹0.0042", "₹0.00"]);
+    expect(moneyText(702.5, "JPY")).toBe("¥703");
+    expect([1702.5, 0.0042, 0].map((amount) => moneyText(amount, "XXX"))).toEqual(["1,702.50", "0.0042", "0.00"]);
   });
 
   it("keeps small dollar amounts visible", () => {

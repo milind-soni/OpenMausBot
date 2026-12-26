@@ -255,6 +255,11 @@ it.skipIf(!layer)("routes identical subject, resource and request IDs to differe
     const worker = createPlatformClient({ endpoint: north.endpoint, tenant: "north", token: north.workerKey });
     expect((await worker.work()).runs).toEqual([]);
     await expect(worker.get(one.id)).rejects.toMatchObject({ status: 403 });
+    expect(await north.install("pause")).toMatchObject({ tenant: "north", paused: true });
+    await expect(a.list()).rejects.toMatchObject({ status: 403, code: "paused" });
+    expect((await b.list()).runs).toHaveLength(1);
+    expect(await north.install("resume")).toMatchObject({ paused: false });
+    expect((await a.list()).runs).toHaveLength(1);
     const fresh = await north.install("rotate");
     await expect(monitor.health()).rejects.toMatchObject({ status: 401 });
     await north.install("disable");

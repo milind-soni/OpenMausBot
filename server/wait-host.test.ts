@@ -102,13 +102,23 @@ describe("the store side of waits", () => {
       botId: "bot-1", runOn: "maus", deliveryId: "w1", receivedAt: NOW, eventSource: "wait", resultsThreadId: "t-1" });
     host.followUp({ ...wait, followUp: "Deploy it.", lends: true });
     expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitLends: true });
+    host.followUp({ ...wait, followUp: "Deploy it.", tenant: "north" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitTenant: "north" });
     host.followUp({ ...wait, followUp: "Deploy it." });
-    expect(enqueue.mock.lastCall![0]).not.toHaveProperty("waitLends");
+    for (const kept of ["waitLends", "waitTenant"]) expect(enqueue.mock.lastCall![0]).not.toHaveProperty(kept);
     elsewhere.followUp({ ...wait, followUp: "Deploy it." });
     expect(enqueue.mock.lastCall![0]).not.toHaveProperty("resultsThreadId");
     expect(waitRunChat({ botId: "bot-1", resultsThreadId: "t-1" }, () => true, (threadId) => threadId === "t-1")).toBe("t-1");
     expect(waitRunChat({ botId: "bot-1", resultsThreadId: "t-1" }, () => true, () => false)).toBeNull();
     expect(waitRunChat({ botId: "bot-1", resultsThreadId: "room" }, () => false, () => true)).toBeNull();
+  });
+
+  it("keeps the customer a wait was for, and lets that follow-up join the chat only where any other may", () => {
+    host.followUp({ ...wait, followUp: "Deploy it.", tenant: "north", setBy: "person" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ waitTenant: "north", waitSetBy: "person", resultsThreadId: "t-1" });
+    elsewhere.followUp({ ...wait, followUp: "Deploy it.", tenant: "north", setBy: "person" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ waitTenant: "north", waitSetBy: "person" });
+    expect(enqueue.mock.lastCall![0]).not.toHaveProperty("resultsThreadId");
   });
 
   it("hands the follow-up whose turn set the wait, and nothing when no record says", () => {

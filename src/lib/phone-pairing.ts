@@ -1,6 +1,7 @@
 import type { CloudAccountState } from "../../electron/cloud-account.mjs";
 import { teamPlan } from "../../electron/cloud-team-plan.mjs";
 import { cloudPlanView } from "./cloud-plan";
+import { CUSTOMERS_LINK } from "./connect-link";
 import type { Action } from "@/state/store";
 import { scrollWithin } from "./scroll-within";
 
@@ -68,10 +69,12 @@ export function takePairOnOpen(): boolean {
   return asked;
 }
 
-/** Where a page signed in by the app goes next: the phone pairing, back to a path of this same server, or a linked thread. */
+/** Where a page signed in by the app goes next: the phone pairing, the SDK customers, back to a path of this same server, or
+ * a linked thread. */
 export function pairedDestination(search: string): string {
   const params = new URLSearchParams(search);
   if (params.get("desktop-settings") === "phone") return params.get("pair") === "open" ? "/?desktop-settings=phone&pair=open" : "/?desktop-settings=phone";
+  if (params.get("connect") === "customers") return CUSTOMERS_LINK;
   const next = params.get("next");
   if (next && /^\/(?!\/)/.test(next) && !next.startsWith("/pair") && !/[\\\s]/.test(next)) return next;
   const thread = params.get("thread");

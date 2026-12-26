@@ -91,6 +91,8 @@ const assignmentSchema = z.object({
 
 export interface RuntimeStore {
   readonly path: string;
+  /** Another number after every write of an assignment, and after one was undone. */
+  revision(): number;
   get(id: string): Assignment | undefined;
   /** Direct children, createdAt order. */
   children(id: string): Assignment[];
@@ -285,7 +287,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
     pruneRows: db.prepare("DELETE FROM assignments WHERE root_id = ?"),
   };
 
-  let depth = 0;
+  let depth = 0, revision = 0;
   function transaction<T>(fn: () => T): T {
     if (depth > 0) {
       const savepoint = `runtime_${depth}`;
@@ -296,6 +298,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
         db.exec(`RELEASE ${savepoint}`);
         return result;
       } catch (error) {
+        revision += 1;
         db.exec(`ROLLBACK TO ${savepoint}`);
         db.exec(`RELEASE ${savepoint}`);
         throw error;
@@ -308,6 +311,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
       db.exec("COMMIT");
       return result;
     } catch (error) {
+      revision += 1;
       db.exec("ROLLBACK");
       throw error;
     } finally { depth = 0; }
@@ -323,6 +327,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
 
   return {
     path,
+    revision: () => revision,
     get(id) {
       const row = statements.get.get(id) as Row | undefined;
       return row ? readAssignment(row) : undefined;
@@ -366,12 +371,14 @@ export function openRuntimeStore(path: string): RuntimeStore {
     },
     insert(a, event) {
       transaction(() => {
+        revision += 1;
         statements.insert.run(a.id, ...columns(a));
         writeEvent(a.id, event);
       });
     },
     update(a, event) {
       transaction(() => {
+        revision += 1;
         const changes = statements.update.run(...columns(a), a.id).changes;
         if (changes === 0) throw new Error(`runtime.db: assignment ${a.id} does not exist`);
         if (event) writeEvent(a.id, event);
@@ -406,6 +413,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
       return transaction(() => {
         const roots = (statements.prunable.all(before) as Row[]).map(row => String(row.id));
         let removed = 0;
+        revision += 1;
         for (const rootId of roots) {
           statements.pruneEvents.run(rootId);
           statements.pruneInbox.run(rootId);

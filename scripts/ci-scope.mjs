@@ -67,7 +67,7 @@ export const RENDERER_TESTS_ELSEWHERE = [
   "server/index.test.ts",
   "server/model-providers-docs.test.ts",
   "server/task-timeline.test.ts",
-  "server/thread-page-frames.e2e.test.ts",
+  "server/thread-page-frames.e2e.test.ts", "server/automation-runs-off-list.e2e.test.ts", "server/thread-pages-team.e2e.test.ts",
 ];
 
 /** The vitest files a pull request runs on Linux when it runs no full Linux
@@ -126,7 +126,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-send-move.e2e.test.ts",
       "server/cloud-send-rooms.e2e.test.ts",
       "server/cloud-send-routine-merge.e2e.test.ts",
-      "server/cloud-send-store.e2e.test.ts",
+      "server/cloud-send-store.e2e.test.ts", "server/cloud-send-together.e2e.test.ts",
       "server/cloud-send.e2e.test.ts",
       "server/cloud-sync",
       "server/cloud-team-asker-owns.e2e.test.ts",

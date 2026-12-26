@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -56,13 +56,9 @@ describe("a Codex app-server's launch contract", () => {
 
   it("computes what can change outside OpenMausBot, config.toml, the CLI and the login, exactly as the contract does", () => {
     const home = mkdtempSync(join(tmpdir(), "omb-identity-"));
-    // Real sign-ins are far apart. These two would share one tick of a coarse file clock (Windows), so each gets its own time.
-    const write = (account: string, at: number) => {
-      writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: account, access_token: "t" } }));
-      utimesSync(join(home, "auth.json"), at, at);
-    };
+    const write = (account: string) => writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: account, access_token: "t" } }));
     writeFileSync(join(home, "config.toml"), "model = \"a\"\n");
-    write("account-1", 1_700_000_000);
+    write("account-1");
     const env = { PATH: "/nowhere", CODEX_HOME: home, SECRET: "not part of it" };
     const made = (login: string | null) => JSON.parse(codexSpawnContract({ cli: "codex-not-installed", args: [], env, cwd: "/work", box: {}, thread: {}, login }));
     const inputs = codexIdentityInputs("codex-not-installed", env, true);
@@ -70,7 +66,8 @@ describe("a Codex app-server's launch contract", () => {
     const before = codexOutsideIdentity(inputs);
     expect(before).toEqual({ config: made(codexOwnLogin(true, env)).config, cli: made(null).cli, login: made(codexOwnLogin(true, env)).login });
     expect(before.login).not.toBeNull();
-    write("account-2", 1_700_000_060);
+    // Another length too: Windows can give two files written right after each other the same time.
+    write("another-account");
     expect(codexOutsideIdentity(inputs)).toEqual({ ...before, login: codexOwnLogin(true, env) });
     expect(codexOutsideIdentity(inputs).login).not.toBe(before.login);
     writeFileSync(join(home, "config.toml"), "model = \"b\"\n");

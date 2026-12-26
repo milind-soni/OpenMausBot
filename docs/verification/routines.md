@@ -142,8 +142,10 @@ The final startup JSON includes the server `url`, `previewUrl`, `pepperId`,
 
 On a personal server or personal Cloud, an existing routine without an explicit
 destination keeps posting to its last report chat while that chat is available.
-When it needs a new destination, it uses the bot's main thread. A chosen
-destination takes precedence while available.
+When it needs a new destination, it uses the bot's main thread. Setting a main
+thread (**Set as main thread**) moves such a routine there, and its editor then
+names **The bot's main thread** instead of the last chat. A chosen destination
+takes precedence while available.
 
 The chat you chose stays main while it is open. If a bot has no saved main
 thread, or you clear, archive or delete its main thread, the bot picks the
