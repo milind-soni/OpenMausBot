@@ -2,7 +2,7 @@
 // hashes cached by size and modified time (index.db), and the trash. Bot output folders are not stored: they are the
 // conversation folders under task-workspaces that hold a file.
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { createReadStream, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, type Stats } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { writeFileAtomic } from "./atomic.ts";
@@ -18,7 +18,7 @@ export interface SyncFolder {
   pcPath?: string;
   botId?: string;
   threadId?: string;
-  /** A bot folder: when it last changed (the folder and what sits directly in it). */
+  /** A bot folder in the whole list: when it last changed (the folder and what sits directly in it). */
   newestMs?: number;
   /** A copy of a folder lent to My Cloud: kept in the data folder, out of every bot's box, so only shared_computer
    * reaches it, with lending's own rules (server/lent-copies.ts). */
@@ -40,6 +40,9 @@ type FileRow = { path: string; size: number; mtime: number; sha256: string };
 type TrashRow = { id: string; folder: string; path: string; size: number; deleted_at: number; cloud_path: string | null };
 const trashEntryOf = (row: TrashRow): TrashEntry => ({ id: row.id, folderId: row.folder, path: row.path, size: row.size, deletedAt: row.deleted_at });
 
+/** A listing killed halfway hashes at most this much again. */
+const LISTING_SAVE_MS = 1_000;
+
 const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const pcKey = (path: string) => WINDOWS_PATH.test(path) ? path.replaceAll("\\", "/").toLowerCase() : path;
@@ -54,6 +57,14 @@ function directories(dir: string): string[] {
 }
 
 const gone = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
+/** Also a path whose folder is a file by now. */
+const noLonger = (error: unknown) => gone(error) || (error as NodeJS.ErrnoException)?.code === "ENOTDIR";
+
+/** A regular, singly linked file's stat; undefined for anything sync does not carry. */
+function fileStat(path: string): Stats | undefined {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  return stat?.isFile() && stat.nlink === 1 ? stat : undefined;
+}
 
 /** Regular, singly linked files under `root` as wire paths. Skips links, sync's skip list and names that cannot travel.
  * Only a folder that is not there reads as empty: any other error is thrown, so nothing reads as deleted unproven. */
@@ -68,8 +79,8 @@ export function* walk(root: string, prefix = ""): Generator<{ path: string; size
     if (skipped(entry.name, entry.isDirectory()) || !validWirePath(path)) continue;
     if (entry.isDirectory()) { yield* walk(root, path); continue; }
     if (!entry.isFile()) continue;
-    const stat = lstatSync(join(root, ...path.split("/")), { throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.nlink !== 1) continue;
+    const stat = fileStat(join(root, ...path.split("/")));
+    if (!stat) continue;
     yield { path, size: stat.size, mtimeMs: stat.mtimeMs };
   }
 }
@@ -81,13 +92,17 @@ function botFolder(base: string, botId: string, threadId: string): SyncFolder | 
   let holdsFile = true;
   try { holdsFile = !walk(cloudPath).next().done; } catch {}
   if (!holdsFile) return undefined;
-  // When it last changed, cheaply: the folder and what sits directly in it (the desktop takes only recent work).
+  return { id: `bot-${botId}-${threadId}`, kind: "bot", botId, threadId, cloudPath };
+}
+
+/** When a folder last changed, cheaply: the folder and what sits directly in it (the desktop takes only recent work). */
+function newestMsOf(cloudPath: string): number {
   let newestMs = 0;
   try {
     newestMs = lstatSync(cloudPath).mtimeMs;
     for (const name of readdirSync(cloudPath)) newestMs = Math.max(newestMs, lstatSync(join(cloudPath, name), { throwIfNoEntry: false })?.mtimeMs ?? 0);
   } catch {}
-  return { id: `bot-${botId}-${threadId}`, kind: "bot", botId, threadId, cloudPath, newestMs };
+  return newestMs;
 }
 
 export function readFolders(dataDir: string): SyncFolder[] {
@@ -133,12 +148,15 @@ export class CloudSyncStore {
 
   botFolders(): SyncFolder[] {
     const base = this.botRoot();
-    return directories(base).flatMap((botId) => directories(join(base, botId)).flatMap((threadId) => botFolder(base, botId, threadId) ?? []));
+    return directories(base).flatMap((botId) => directories(join(base, botId)).flatMap((threadId) => {
+      const folder = botFolder(base, botId, threadId);
+      return folder ? [{ ...folder, newestMs: newestMsOf(folder.cloudPath) }] : [];
+    }));
   }
 
   folders(): SyncFolder[] { return [...this.pcFolders(), ...this.botFolders()]; }
 
-  /** The first folder of `folders()` with this id, without reading any other conversation's folder. */
+  /** The first folder of `folders()` with this id, without its `newestMs` or a look at any other conversation's folder. */
   folder(id: string): SyncFolder | undefined {
     const pc = this.pcFolders().find((folder) => folder.id === id);
     if (pc) return pc;
@@ -200,20 +218,29 @@ export class CloudSyncStore {
       cached.set(row.path, { path: row.path, size: row.size, mtimeMs: row.mtime, sha256: row.sha256 });
     }
     const files: SyncFile[] = [];
-    for (const entry of walk(folder.cloudPath)) {
-      const hit = cached.get(entry.path);
-      cached.delete(entry.path);
-      if (hit && hit.size === entry.size && hit.mtimeMs === entry.mtimeMs) { files.push(hit); continue; }
-      let sha256: string;
-      try { sha256 = await sha256File(join(folder.cloudPath, ...entry.path.split("/"))); } catch (error) {
-        if (gone(error)) continue;
-        throw error;
+    let hashed: SyncFile[] = [], outdated: SyncFile[] = [], savedAt = this.now();
+    const save = () => {
+      this.saveListed(folder, hashed, outdated);
+      hashed = []; outdated = []; savedAt = this.now();
+    };
+    try {
+      for (const entry of walk(folder.cloudPath)) {
+        const hit = cached.get(entry.path);
+        cached.delete(entry.path);
+        if (hit && hit.size === entry.size && hit.mtimeMs === entry.mtimeMs) { files.push(hit); continue; }
+        if (hit) outdated.push(hit);
+        let sha256: string;
+        try { sha256 = await sha256File(join(folder.cloudPath, ...entry.path.split("/"))); } catch (error) {
+          if (gone(error)) continue;
+          throw error;
+        }
+        const file = { ...entry, sha256 };
+        hashed.push(file);
+        files.push(file);
+        if (this.now() - savedAt >= LISTING_SAVE_MS) save();
       }
-      const file = { ...entry, sha256 };
-      this.remember(folder, file);
-      files.push(file);
-    }
-    for (const path of cached.keys()) this.forget(folder, path);
+      outdated = [...outdated, ...cached.values()];
+    } finally { save(); }
     return files;
   }
 
@@ -235,6 +262,28 @@ export class CloudSyncStore {
 
   forget(folder: SyncFolder, path: string): void {
     this.db.prepare("DELETE FROM files WHERE folder = ? AND path = ?").run(folder.id, path);
+  }
+
+  /** Keeps what a listing hashed, in one commit and never across an await. Other requests write rows while it hashes:
+   * a row that is not the one the listing read stays, and a file that is not the one it hashed gets none. */
+  private saveListed(folder: SyncFolder, hashed: SyncFile[], outdated: SyncFile[]): void {
+    if (!hashed.length && !outdated.length) return;
+    if (folder.kind === "pc" && !this.pcFolders().some(({ id }) => id === folder.id)) return;
+    const drop = this.db.prepare("DELETE FROM files WHERE folder = ? AND path = ? AND size = ? AND mtime = ? AND sha256 = ?");
+    const add = this.db.prepare("INSERT OR IGNORE INTO files VALUES (?, ?, ?, ?, ?)");
+    this.db.exec("BEGIN");
+    try {
+      for (const file of outdated) drop.run(folder.id, file.path, file.size, file.mtimeMs, file.sha256);
+      for (const file of hashed) {
+        let stat: Stats | undefined;
+        try { stat = fileStat(join(folder.cloudPath, ...file.path.split("/"))); } catch (error) { if (!noLonger(error)) throw error; }
+        if (stat?.size === file.size && stat.mtimeMs === file.mtimeMs) add.run(folder.id, file.path, file.size, file.mtimeMs, file.sha256);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   bytesByKind(): { pc: number; bot: number } {
