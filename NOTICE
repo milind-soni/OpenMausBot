@@ -154,6 +154,14 @@ proprietary software, not open source, used under Cursor's Terms of Service,
 https://cursor.com/terms-of-service. The desktop app ships it unmodified with
 its platform package; it is not covered by this project's license.
 
+The GitHub Copilot engine (server/drivers/copilot/) runs GitHub's
+@microsoft/copilot-sdk, https://github.com/microsoft/copilot-sdk, Copyright
+GitHub, Inc., used under the MIT License (third_party/copilot-sdk/LICENSE). The
+Copilot CLI it starts is the person's own install and does not ship with the
+app. The engine adapts the Copilot provider of an MIT-licensed project,
+Copyright 2026 T3 Tools Inc., used under the MIT License
+(third_party/t3-code/LICENSE).
+
 The Pointer helper (native/pointer) links WhisperKit, Copyright 2024 Argmax,
 Inc., used under the MIT License (third_party/whisperkit/LICENSE), with
 portions derived from swift-transformers, Copyright 2022 Hugging Face SAS, used

@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs } from "../../config.ts";
 import type { ProviderDriver, RuntimeEvent } from "../../contracts.ts";
@@ -12,10 +12,10 @@ import { replyProblems } from "../../harness/text-items.testkit.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents } from "../../testing/events.ts";
 import { caseTokens, LIVE_REPLY_CASES, liveReplyScripts } from "../../testing/live-reply-cases.ts";
+import { CopilotAgentDriver } from "../copilot/driver.ts";
 import type { AcpConfig } from "./core.ts";
 import { ClineAgentDriver } from "./cline.ts";
 import { CommandCodeAgentDriver } from "./command-code.ts";
-import { CopilotAgentDriver } from "./copilot.ts";
 import { CustomAcpDriver } from "./custom.ts";
 import { DeepSeekAgentDriver } from "./deepseek.ts";
 import { DroidAgentDriver } from "./droid.ts";
@@ -45,8 +45,12 @@ beforeAll(() => {
   scratch = mkdtempSync(join(tmpdir(), "omb-live-reply-acp-"));
   scripts = join(scratch, "scripts.json");
   writeFileSync(scripts, JSON.stringify(liveReplyScripts()));
+  vi.stubEnv("OMB_COPILOT_TEST_SDK", fileURLToPath(new URL("../../testing/fake-copilot-sdk.ts", import.meta.url)));
 });
-afterAll(async () => { await removeTempDir(scratch); });
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await removeTempDir(scratch);
+});
 
 describe.each(ENGINES.map((driver) => ({ driver, kind: driver.driverKind })))("$kind streams each reply message under its own id", ({ driver }) => {
   it.each(CASES.map((entry) => ({ entry, name: entry.name })))("$name", async ({ entry }) => {

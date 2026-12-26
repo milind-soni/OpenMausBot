@@ -54,4 +54,19 @@ describe("GitHub Copilot sign-in", () => {
     expect(html).toContain("Sign in to GitHub");
     expect(html).toContain("Prefer a terminal?");
   });
+
+  it.each([
+    ["an account GitHub signed in", "login", "or sign in with a different account.", true],
+    // A token leaves nothing to sign in to here.
+    ["a token's account", "api-key", "or use a token from a different account.", false],
+  ] as const)("says %s has no Copilot plan, links the plans, and offers another account only where that can help", (_whose, method, ending, switches) => {
+    const html = render({
+      ...signedOut, ...(method === "login" ? {} : { authentication: undefined }),
+      snapshot: { ...signedOut.snapshot, paidPlanRequired: method, account: { email: "octo" }, authenticationUnavailableReason: "This GitHub account cannot use GitHub Copilot." },
+    }, desktop);
+    expect(html).toContain(`This GitHub account has no GitHub Copilot plan. Sign up for one, ask your company for access, ${ending}`);
+    expect(html).toContain('href="https://github.com/features/copilot"');
+    expect(html).not.toContain("Grok Build");
+    expect(html.includes("Switch account")).toBe(switches);
+  });
 });

@@ -13,6 +13,7 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 
 const CLAUDE: CliPlan = { driverKind: "claudeAgent", name: "Claude Code", cli: "claude", npm: "@anthropic-ai/claude-code", selfUpdate: ["update"], installer: "npm install -g @anthropic-ai/claude-code" };
 const GEMINI: CliPlan = { driverKind: "geminiAgent", name: "Gemini CLI", cli: "gemini", npm: "@google/gemini-cli", installer: "npm install -g @google/gemini-cli" };
+const COPILOT: CliPlan = { driverKind: "copilotAgent", name: "GitHub Copilot CLI", cli: "copilot", npm: "@github/copilot", programUpdate: ["--no-auto-update", "update"], installer: "npm install -g @github/copilot" };
 const KIMI: CliPlan = { driverKind: "kimiAgent", name: "Kimi Code", cli: "kimi", npm: "@moonshot-ai/kimi-code", installer: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash" };
 
 function facts(over: Partial<InstallFacts> & { files?: string[]; readOnly?: string[] } = {}): InstallFacts {
@@ -49,6 +50,7 @@ describe("cliPlans", () => {
     expect(plans.get("geminiAgent")?.selfUpdate).toBeUndefined();
     expect(plans.get("qwenAgent")).toMatchObject({ npm: "@qwen-code/qwen-code" });
     expect(plans.get("kimiAgent")).toMatchObject({ npm: "@moonshot-ai/kimi-code" });
+    expect(plans.get("copilotAgent")).toEqual(COPILOT);
     for (const absent of ["antigravityAgent", "grokBuild", "droidAgent", "openai-compat"]) expect(plans.has(absent), absent).toBe(false);
   });
 });
@@ -84,8 +86,20 @@ describe("cliInstallOf", () => {
       .toEqual({ kind: "manual", command: "brew upgrade gemini-cli" });
     expect(cliInstallOf(CLAUDE, "/opt/homebrew/bin/claude", "/opt/homebrew/Cellar/claude-code/2.1.290/libexec/lib/node_modules/@anthropic-ai/claude-code/cli.js", false, facts()))
       .toMatchObject({ kind: "self", command: "claude update", fallback: "brew upgrade claude-code" });
-    expect(cliInstallOf({ ...GEMINI, driverKind: "copilotAgent", npm: "@github/copilot" }, "/usr/local/bin/copilot", "/usr/local/Caskroom/copilot-cli/1.0.100/copilot", false, facts()))
+    expect(cliInstallOf(COPILOT, "/usr/local/bin/copilot", "/usr/local/Caskroom/copilot-cli/1.0.100/copilot", false, facts()))
       .toEqual({ kind: "brew", program: "/usr/local/bin/brew", name: "copilot-cli", command: "brew upgrade --cask copilot-cli" });
+  });
+
+  it("runs the update command of the vendor's own program, and leaves a package manager's copy to that manager", () => {
+    const program = "/Users/a/.local/bin/copilot";
+    expect(cliInstallOf(COPILOT, program, program, false, facts()))
+      .toEqual({ kind: "self", program, args: ["--no-auto-update", "update"], command: "copilot --no-auto-update update" });
+    expect(cliInstallOf(COPILOT, "/Users/a/builds/copilot", "/Users/a/builds/copilot", true, facts()))
+      .toEqual({ kind: "manual", command: "/Users/a/builds/copilot --no-auto-update update" });
+    expect(cliInstallOf(COPILOT, "/opt/homebrew/bin/copilot", "/opt/homebrew/lib/node_modules/@github/copilot/npm-loader.js", false, facts()))
+      .toMatchObject({ kind: "npm", command: "npm install -g @github/copilot@latest" });
+    expect(cliInstallOf(COPILOT, "/x/node_modules/.bin/copilot", "/x/node_modules/@github/copilot/npm-loader.js", false, facts()))
+      .toEqual({ kind: "manual", command: "npm install -g @github/copilot@latest" });
   });
 
   it("only shows the command for package managers it does not run", () => {
@@ -277,9 +291,8 @@ describe("createCliUpdates", () => {
 
   it("upgrades a cask alone, without Homebrew's dependents check", async () => {
     const ran: Array<{ program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }> = [];
-    const copilot: CliPlan = { driverKind: "copilotAgent", name: "GitHub Copilot CLI", cli: "copilot", npm: "@github/copilot" };
     const updates = createCliUpdates({
-      plans: [copilot],
+      plans: [COPILOT],
       instances: () => [{ instanceId: "copilot", driverKind: "copilotAgent", cli: "copilot", version: "1.0.100" }],
       latest: async () => "1.0.106",
       locate: () => ({ found: "/opt/homebrew/bin/copilot", real: "/opt/homebrew/Caskroom/copilot-cli/1.0.100/copilot" }),

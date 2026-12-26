@@ -14,10 +14,14 @@ it("moves one bot and one conversation between Claude, GitHub Copilot and a cust
     return result;
   };
   const cli = (...args: string[]) => runControlOmb([...args, "--url", url]) as Promise<any>;
-  const prompts = (file: string) => {
-    const path = join(dataDir, `${file}.prompts.jsonl`);
+  const lines = (file: string): any[] => {
+    const path = join(dataDir, file);
     return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
   };
+  /** The model of every message Copilot was sent. */
+  const copilotModels = () => lines("copilot-calls.jsonl").reduce<{ model?: string; sent: Array<string | undefined> }>(({ model, sent }, { call, modelId }) =>
+    call === "switchTo" ? { model: modelId, sent } : { model, sent: call === "send" ? [...sent, model] : sent }, { sent: [] }).sent;
+  const customPrompts = () => lines("custom-acp-launch.json.prompts.jsonl");
   const turn = async (botId: string, threadId: string, text: string) => {
     await cli("send", "--bot", botId, "--task", threadId, "--text", text);
     expect((await cli("wait", "--bot", botId, "--task", threadId, "--timeout", "25")).status).toBe("settled");
@@ -27,7 +31,7 @@ it("moves one bot and one conversation between Claude, GitHub Copilot and a cust
       .find((entry: any) => entry.instanceId === "githubCopilot");
     expect(copilot).toMatchObject({ driverKind: "copilotAgent", access: "subscription", snapshot: { state: "available" } });
     expect(copilot.snapshot.authenticated).toBe(true);
-    expect(copilot.models.options.map((option: any) => option.id)).toEqual(["auto", "claude-haiku-4.5", "gpt-5.6-luna"]);
+    expect(copilot.models.options.map((option: any) => option.id)).toEqual(["auto", "gpt-5.4", "claude-haiku-4.5"]);
     const custom = (await api("POST", "/api/instances/myAgent/refresh-models", {})).instances
       .find((entry: any) => entry.instanceId === "myAgent");
     expect(custom.models.options).toEqual(expect.arrayContaining([
@@ -43,36 +47,38 @@ it("moves one bot and one conversation between Claude, GitHub Copilot and a cust
     await turn(bot.id, thread, "on claude");
 
     // The bot's own engine, as the picker saves it with no conversation open.
-    await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "githubCopilot", model: "gpt-5.6-luna" } });
+    await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "githubCopilot", model: "gpt-5.4" } });
     await turn(bot.id, thread, "on copilot");
-    expect(prompts("copilot-launch.json").at(-1)).toMatchObject({ model: "gpt-5.6-luna" });
+    expect(copilotModels().at(-1)).toBe("gpt-5.4");
     // The strict route checks the id against the refreshed catalog.
     await api("PATCH", `/api/bots/${bot.id}/model`, { instanceId: "githubCopilot", model: "claude-haiku-4.5" });
     await api("PATCH", `/api/bots/${bot.id}/model`, { instanceId: "githubCopilot", model: "not-offered" }, 400);
     await turn(bot.id, thread, "on haiku");
-    expect(prompts("copilot-launch.json").at(-1)).toMatchObject({ model: "claude-haiku-4.5" });
+    expect(copilotModels().at(-1)).toBe("claude-haiku-4.5");
 
     // One conversation, as the picker saves it with that conversation open.
     await api("PATCH", `/api/bots/${bot.id}/tasks/${thread}`, { modelSelection: { instanceId: "myAgent", model: "fixture-deep" } });
     await turn(bot.id, thread, "on custom");
-    expect(prompts("custom-acp-launch.json").at(-1)).toMatchObject({ model: "fixture-deep" });
+    expect(customPrompts().at(-1)).toMatchObject({ model: "fixture-deep" });
 
     await api("PATCH", `/api/bots/${bot.id}/tasks/${thread}`, { modelSelection: claude });
-    const copilotTurns = prompts("copilot-launch.json").length, customTurns = prompts("custom-acp-launch.json").length;
+    const copilotTurns = copilotModels().length, customTurns = customPrompts().length;
     await turn(bot.id, thread, "back on claude");
-    expect(prompts("copilot-launch.json")).toHaveLength(copilotTurns);
-    expect(prompts("custom-acp-launch.json")).toHaveLength(customTurns);
+    expect(copilotModels()).toHaveLength(copilotTurns);
+    expect(customPrompts()).toHaveLength(customTurns);
     await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: claude });
     const saved = (await api("GET", "/api/bots")).bots.find((row: any) => row.id === bot.id);
     expect(saved.modelSelection).toMatchObject({ instanceId: "claude", model: claude.model });
     const messages = (await api("GET", `/api/threads/${thread}/messages?limit=50`)).messages;
-    expect(messages.filter((message: any) => message.role === "bot" && message.text?.includes("hello from fake acp")).length).toBeGreaterThanOrEqual(3);
+    expect(messages.filter((message: any) => message.role === "bot" && message.kind === "text" && message.turnId).map((message: any) => message.text)).toEqual([
+      "hello from fake claude", "Hello from Copilot", "Hello from Copilot", "hello from fake acp", "hello from fake claude",
+    ]);
   } finally {
     await fixture.close();
   }
 }, 120_000);
 
-/** Verifies routine create and update calls through Copilot's scoped launcher-owned MCP server. */
+/** Verifies routine create and update calls through the MCP server of the bot's own chat. */
 async function createAndUpdateRoutineThroughCopilotTools() {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, undefined, ["copilot"]);
   const { url, dataDir, logPath } = fixture.info;
@@ -91,28 +97,15 @@ async function createAndUpdateRoutineThroughCopilotTools() {
   };
   try {
     expect((await cli("doctor")).ok).toBe(true);
-    const calls = join(dataDir, "copilot-calls.json");
-    const wrapper = join(dataDir, "copilot-fixture.mjs");
-    writeFileSync(wrapper, [
-      "#!/usr/bin/env node",
-      'process.env.FAKE_ACP_MODE = "mcp-calls";',
-      `process.env.FAKE_ACP_MCP_CALLS_FILE = ${JSON.stringify(calls)};`,
-      `await import(${JSON.stringify(new URL("./testing/fake-acp-cli.ts", import.meta.url).href)});`,
-    ].join("\n"), { mode: 0o700 });
-    await api("PATCH", "/api/instances/githubCopilot", { cli: wrapper });
     const bot = (await cli("new-bot", "--name", "Copilot routines")).bot;
     const threadId = bot.activeTaskId;
     await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "githubCopilot", model: "auto" } });
     const schedule = { type: "cron", expression: "0 9 1 * *", timeZone: "UTC" };
     const turn = async (text: string, args: object) => {
-      writeFileSync(calls, JSON.stringify([{ server: "agents", name: "trigger", arguments: args }]));
+      writeFileSync(join(dataDir, "copilot.json"), JSON.stringify({ turns: { [text]: [{ mcp: "agents", call: "trigger", args }] } }));
       await cli("send", "--bot", bot.id, "--task", threadId, "--text", text);
       expect((await cli("wait", "--bot", bot.id, "--task", threadId, "--timeout", "25")).status).toBe("settled");
-      const messages = await cli("messages", "--bot", bot.id, "--task", threadId);
-      const launch = JSON.parse(readFileSync(join(dataDir, "copilot-launch.json"), "utf8"));
-      expect(launch.argv).toContain("--additional-mcp-config");
-      expect(launch.mcpServers).toEqual([]);
-      evidence.push({ messages });
+      evidence.push({ messages: await cli("messages", "--bot", bot.id, "--task", threadId) });
     };
     await turn("Create a monthly report routine.", { action: "create", when: "schedule", name: "Copilot report",
       instructions: "Summarize synthetic fixture activity without external services.", schedule });
@@ -132,4 +125,4 @@ async function createAndUpdateRoutineThroughCopilotTools() {
   }
 }
 
-it("creates and updates a routine through Copilot's launcher-owned tools", createAndUpdateRoutineThroughCopilotTools, 90_000);
+it("creates and updates a routine through the tools of a Copilot chat", createAndUpdateRoutineThroughCopilotTools, 90_000);

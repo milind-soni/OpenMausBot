@@ -437,7 +437,7 @@ export function PlanUsage() {
                           </div>
                         ))}
                       </div>
-                    ) : (
+                    ) : (provider.weekly.available || provider.fiveHour.available || provider.extra.length === 0) && (
                       <AccountWindows weekly={provider.weekly} fiveHour={provider.fiveHour} now={now} />
                     )}
                     {provider.driver === "codex" && provider.codexCredits === true && (

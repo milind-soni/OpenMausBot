@@ -398,9 +398,9 @@ export async function launchVerificationServer(
       } } : {}),
       ...(extraProviders.includes("copilot") ? { githubCopilot: {
         driver: "copilotAgent", displayName: "Verification Copilot",
+        // Only its version is asked: the engine runs on the stand-in for GitHub's SDK.
         config: { cli: fileURLToPath(new URL("../server/testing/fake-acp-cli.ts", import.meta.url)) },
-        environment: { FAKE_ACP_MODELS: "auto,claude-haiku-4.5,gpt-5.6-luna", FAKE_ACP_REJECT_STDIO_MCP: "1",
-          FAKE_ACP_DUMP: join(dataDir, "copilot-launch.json") },
+        environment: { FAKE_ACP_VERSION: "GitHub Copilot CLI 1.0.129.", FAKE_COPILOT: join(dataDir, "copilot.json"), FAKE_COPILOT_LOG: join(dataDir, "copilot-calls.jsonl") },
       } } : {}),
       // A real OpenCode the recipe downloaded and verified itself; it runs in this fixture's temporary home.
       ...(extraProviders.includes("opencode") && parentEnv.OMB_VERIFY_OPENCODE_CLI ? { opencode: {
@@ -424,6 +424,10 @@ export async function launchVerificationServer(
 
   const log = openSync(logPath, "a", 0o600);
   const childEnv = verificationServerEnvironment(parentEnv, dataDir, port);
+  if (extraProviders.includes("copilot")) {
+    writeFileSync(join(dataDir, "copilot.json"), "{}");
+    childEnv.OMB_COPILOT_TEST_SDK = fileURLToPath(new URL("../server/testing/fake-copilot-sdk.ts", import.meta.url));
+  }
   // Opt-in live Local VM fixture: keep the temporary home and fake engine,
   // granting only the explicitly selected machine connection and static UI.
   if (localVm) Object.assign(childEnv, {

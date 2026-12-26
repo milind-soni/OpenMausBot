@@ -408,6 +408,8 @@ export interface ProviderSnapshot {
   /** Signed in, by a sign-in or a key set on the server, to an account whose plan cannot run this engine here (Grok
    * Build on a Free account): `authenticationUnavailableReason` says so in English for clients that do not know this. */
   paidPlanRequired?: "login" | "api-key";
+  /** Ready only on models of the person's own, set up in the engine's CLI: its own account would add the rest. */
+  ownModelsOnly?: true;
   state: "available" | "unavailable";
   reason?: string;
   /** `reason` as a code the desktop app translates; the English `reason` stays for everyone else. */
@@ -730,7 +732,9 @@ export interface ProviderInstance {
    * by reading its stored login. */
   readonly readPlanUsage?: () => Promise<unknown>;
   readonly adapter: ProviderAdapter;
-  snapshot(): Promise<ProviderSnapshot>;
+  /** `fresh`: something that can change the status happened, or a person asked again. An answer kept from before then does
+   * not do. */
+  snapshot(options?: { fresh?: boolean }): Promise<ProviderSnapshot>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */
   generateText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
   /** A warm tool-free conversation, where the engine can keep one. */

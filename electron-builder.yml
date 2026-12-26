@@ -87,6 +87,9 @@ extraResources:
   # carries its license text, so the upstream file travels here.
   - from: third_party/onepassword-sdk/LICENSE
     to: licenses/1password-sdk-LICENSE.txt
+  # GitHub's Copilot SDK (MIT), bundled into the server; its npm package carries no license text either.
+  - from: third_party/copilot-sdk/LICENSE
+    to: licenses/copilot-sdk-LICENSE.txt
   - from: dist
     to: ui
   - from: dist-server

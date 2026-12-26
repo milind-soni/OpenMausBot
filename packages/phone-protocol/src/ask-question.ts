@@ -115,6 +115,7 @@ function parseQuestion(value: unknown): AskQuestion | null {
     options,
     // only meaningful beside options: with none, free text is the only answer
     ...(value.custom === false && options.length ? { custom: false as const } : {}),
+    ...(value.optional === true ? { optional: true } : {}),
   };
 }
 
