@@ -234,9 +234,6 @@ export function namesTeammate(target: Pick<RosterMember, "id" | "name">, raw: st
   return target.id === wanted || startsId(target.id, wanted) || foldedName(target.name) === foldedName(wanted) || looseName(target.name) === looseName(wanted);
 }
 
-/** Their audiences alone would let `from` reach `target`, whatever its own list of peers says. */
-export const reachesInAudience = (from: RosterMember, target: RosterMember): boolean => sameAudience(audienceOf(from), audienceOf(target));
-
 /** The teammate `raw` names when `from` may not reach it. A person's own MausBot is never named to anyone else, nor a bot
  * `hides` keeps from `from`. */
 export function unreachableTeammate<T extends RosterMember>(bots: readonly T[], from: RosterMember, raw: string, hides?: (bot: T) => boolean): T | null {
@@ -471,7 +468,7 @@ export function peerRosterSystemPrompt(team: readonly RosterMember[], self?: Pic
 }
 
 export interface LivePeer extends RosterMember {
-  lastActivityAt?: number;
+  tasks?: readonly { createdAt: number; updatedAt?: number }[];
 }
 
 export interface LivePeerRoster {
@@ -482,10 +479,14 @@ export interface LivePeerRoster {
 
 export const LIVE_PEER_ROSTER_MAX = 12;
 
+/** When any of the bot's threads last moved: the store raises `updatedAt` with each message it keeps. */
+const lastActivityAt = ({ tasks = [] }: LivePeer): number =>
+  tasks.reduce((newest, thread) => Math.max(newest, thread.updatedAt ?? thread.createdAt), 0);
+
 export function livePeerRoster(team: readonly LivePeer[], cap = LIVE_PEER_ROSTER_MAX): LivePeerRoster {
   const ranked = team
     .filter(peer => peerStatus(peer.activity, peer.busy) !== "unavailable")
-    .map(peer => ({ peer, tier: peerStatus(peer.activity, peer.busy) === "working" ? 0 : 1, at: peer.lastActivityAt ?? 0 }))
+    .map(peer => ({ peer, tier: peerStatus(peer.activity, peer.busy) === "working" ? 0 : 1, at: lastActivityAt(peer) }))
     .sort((a, b) => a.tier - b.tier || b.at - a.at);
   const named = ranked.map(entry => entry.peer);
   return {

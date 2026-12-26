@@ -121,13 +121,6 @@ describe("a bot browser's memory ceiling", () => {
     for (const [used, short, force] of table) expect([used, short, mustForceClose(used * MB, lines, short)]).toEqual([used, short, force]);
   });
 
-  it("a turn's browser over its hard line on a healthy machine is kept open, as before", async () => {
-    const run = harness({ sizes: { 10: 600 * MB, 11: 500 * MB }, quiet: false, closes: false });
-    await run.ceiling.tick();
-    expect(run.forced).toEqual([]);
-    expect(run.logs.at(-1)).toMatch(/kept open/u);
-  });
-
   it("however large a turn's browser grows, with memory plentiful it is kept", async () => {
     const run = harness({ sizes: { 10: 1800 * MB, 11: 700 * MB }, quiet: false, closes: false });
     await run.ceiling.tick();

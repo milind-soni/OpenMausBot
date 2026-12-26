@@ -12,7 +12,7 @@ import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { ThemeTool } from "../themes/tool.ts";
 import { cardElsewhere, cardNotInRoom, cardShownStatus, SETTINGS_CARDS } from "./cards.ts";
 import type { TakenPicture } from "./picture-file.ts";
-import { advancedOnlyPlace, findPlaces, placePath, placesList } from "./places.ts";
+import { advancedOnlyPlace, findPlaces, namePlacesFor, placePath, placesList } from "./places.ts";
 import { findSettings, personOnly, type SettingEntry, type WritableEntry } from "./registry.ts";
 
 export const TOOL = "app_settings";
@@ -68,6 +68,7 @@ export interface AppSettingsDeps {
   entries: readonly SettingEntry[];
   /** Non-null when the turn is the owner's own (phones.turnOwner); null on a Team Cloud or hosted workspace. */
   turnOwner(turn: Turn): string | null;
+  ownerAfterPeer?(turn: Turn): boolean;
   /** Why turnOwner is null (phones.turnOwnerRefusalWords), for the refusal's words only; turnOwner stays the guard. */
   ownerRefusal?(turn: Turn): TurnOwnerRefusal | "chat-only-device" | null;
   guestDriven(threadId: string): boolean;
@@ -79,6 +80,8 @@ export interface AppSettingsDeps {
   language(threadId: string): string | undefined;
   /** The person's own themes; absent where the server offers none. */
   themes?: ThemeTool;
+  /** Whether this Team Cloud shows the simple team layout. */
+  teamLayout?(): boolean;
   /** For a setting that takes a picture file: stores the file the bot names, or says why not. */
   pictures?: { take(turn: Turn, path: string): Promise<TakenPicture>; discard(avatarUrl: string): void };
   /** Settings cards: whether a card's control exists on this server's own computer, and whether its setting is known to be on (null when the server cannot tell). Absent: no cards here. */
@@ -89,6 +92,7 @@ export interface AppSettingsDeps {
 
 export function createAppSettings(deps: AppSettingsDeps) {
   const { store, entries } = deps;
+  if (deps.teamLayout) namePlacesFor(deps.teamLayout);
   const undoable = new Map<string, Undoable>();
   const writes = new Map<string, number>();
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
@@ -170,7 +174,9 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (!bot) return refuse(404, "This bot no longer exists.");
     if (entry.tier === "owner-only") return refuse(403, personOnly(entry.label, entry.where));
     const notOwner = notOwners(turn);
-    if (notOwner) {
+    const returnedOwner = notOwner === "someone-else" && entry.tier === "safe" && entry.where !== "about-you" && entry.id !== "engines"
+      && !deps.automated?.(turn) && !deps.connectorThread(bot.id, turn.threadId)?.group && deps.ownerAfterPeer?.(turn);
+    if (notOwner && !returnedOwner) {
       const refused = notOwner === "shared" ? "Bots can't change settings on this server." : "Settings change only in the owner's own conversation.";
       return refuse(403, `${refused} Nothing changed; you may still read settings. ${whyNotOwners(notOwner, placePath(entry.where), entry.where === "bot-settings")}`);
     }

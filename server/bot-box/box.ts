@@ -290,6 +290,12 @@ export interface StartOptions {
   codeRoots?: readonly string[];
   engineRoots?: readonly string[];
   log?: (line: string) => void;
+  /** Self-hosted servers: the owner's `browserEngine.egress.allow`, which the egress gate honours in place of the
+   * Cloud policy, and the server's own listening ports the list never opens. A Cloud home passes neither. */
+  egressAllow?: () => readonly string[] | undefined;
+  ownPorts?: Pick<ReadonlySet<number>, "has">;
+  /** A server someone runs themselves, not the desktop app: the log says what a missing box means there. */
+  selfHosted?: boolean;
   /** Overrides for tests. */
   detect?: (env: Record<string, string | undefined>) => BoxDetection;
 }
@@ -386,6 +392,7 @@ export class BotBox {
     if (this.required || this.startFailed) log(`bot box: ${this.required ? "REQUIRED" : "found"} but it could not start (${reason}): every bot's command is refused until it can, because ${REFUSAL_WHY[reason ?? "not-cloud"]}.`);
     else if (this.shown && reason === "podman") log("bot box: off (podman): bots run beside the server, able to read its settings and keys. Under Podman the sandbox is tried only with OMB_BOT_BOX=1 in server.env.");
     else if (this.shown && reason !== "switched-off") log(`bot box: off (${reason}): bots run beside the server, able to read its settings and keys. On a server installed with deploy/install.sh, run the install command again to turn the sandbox on.`);
+    else if (this.started?.selfHosted && reason !== "switched-off") log(`bot box: off (${reason}): bots run beside the server, able to read its settings and keys. On Linux with bubblewrap, OMB_BOT_BOX=required turns the sandbox on.`);
     else log(`bot box: off (${reason})`);
   }
 
@@ -395,7 +402,7 @@ export class BotBox {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const egressSocket = join(dir, "egress.sock"), harnessSocket = join(dir, "harness.sock"), brokerSocket = join(dir, "broker.sock");
     for (const socket of [egressSocket, harnessSocket, brokerSocket]) rmSync(socket, { force: true });
-    this.egress = await openBoxEgressGate({ socketPath: egressSocket, upstream: networkRoute });
+    this.egress = await openBoxEgressGate({ socketPath: egressSocket, upstream: networkRoute, allow: options.egressAllow, ownPorts: options.ownPorts });
     this.harness = await openHarnessGate({ socketPath: harnessSocket, port: options.port });
     this.credentials = await openCredentialBroker({ socketPath: brokerSocket });
     this.seccompFile = writeSeccompFile(dir);

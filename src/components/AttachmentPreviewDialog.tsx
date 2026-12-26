@@ -9,10 +9,14 @@ import {
   LoaderCircle,
   RotateCcw,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { smallPictureBeneath } from "@/lib/small-picture";
 import {
   canonicalDownloadFilename,
   previewKeyAction,
@@ -20,7 +24,7 @@ import {
   type PreviewImage,
 } from "./AttachmentPreview";
 import { CopyImageButton } from "./CopyImageButton";
-import { usePreviewZoom } from "./preview-zoom";
+import { PREVIEW_ZOOM_MAX, usePreviewZoom } from "./preview-zoom";
 
 export function AttachmentPreviewDialog({
   image,
@@ -39,6 +43,7 @@ export function AttachmentPreviewDialog({
   const current = items[activeIndex] ?? image;
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
+  useBackLayer(1, onClose);
   const [loadedSources, setLoadedSources] = useState<Set<string>>(() => new Set());
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -58,11 +63,14 @@ export function AttachmentPreviewDialog({
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      const action = previewKeyAction(event.key, items.length);
+      const action = event.metaKey || event.ctrlKey || event.altKey ? null : previewKeyAction(event.key, items.length);
       if (action) {
         event.preventDefault();
         event.stopPropagation();
         if (action === "close") closeRef.current();
+        else if (action === "zoom-in") zoom.step(1);
+        else if (action === "zoom-out") zoom.step(-1);
+        else if (action === "zoom-reset") zoom.reset();
         else navigate(action === "previous" ? -1 : 1);
         return;
       }
@@ -92,10 +100,11 @@ export function AttachmentPreviewDialog({
       window.removeEventListener("keydown", onKey);
       previousFocus?.focus();
     };
-  }, [items.length, navigate]);
+  }, [items.length, navigate, zoom.step, zoom.reset]);
 
   const loaded = loadedSources.has(current.src);
   const failed = failedSource === current.src;
+  const small = smallPictureBeneath(current.src);
   const retry = () => {
     setFailedSource(null);
     setLoadedSources((sources) => {
@@ -120,7 +129,7 @@ export function AttachmentPreviewDialog({
         tabIndex={-1}
         className="animate-pop-in flex h-full max-h-[900px] w-full max-w-[1200px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-black/70 shadow-2xl outline-none"
       >
-        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 bg-black/45 px-4 py-3">
+        <header className="flex shrink-0 flex-col gap-1 border-b sm:flex-row sm:items-center sm:justify-between sm:gap-4 border-white/10 bg-black/45 px-4 py-3">
           <div className="min-w-0">
             <div className="truncate text-[13px] font-medium text-white">{current.name}</div>
             <div className="text-[11px] text-white/50">
@@ -129,7 +138,37 @@ export function AttachmentPreviewDialog({
                 : t("attach.imagePreview")}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
+            <button
+              type="button"
+              onClick={zoom.scale === 1 ? undefined : () => zoom.step(-1)}
+              aria-disabled={zoom.scale === 1}
+              className="flex size-9 items-center justify-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white aria-disabled:pointer-events-none aria-disabled:opacity-40"
+              aria-label={t("attach.zoomOut")}
+              title={t("attach.zoomOut")}
+            >
+              <ZoomOut size={17} />
+            </button>
+            <button
+              type="button"
+              onClick={zoom.scale === 1 ? undefined : zoom.reset}
+              aria-disabled={zoom.scale === 1}
+              className="h-9 min-w-12 rounded-lg px-1.5 text-[12px] tabular-nums text-white/65 hover:bg-white/10 hover:text-white aria-disabled:pointer-events-none"
+              aria-label={t("attach.zoomReset")}
+              title={t("attach.zoomReset")}
+            >
+              {Math.round(zoom.scale * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={zoom.scale >= PREVIEW_ZOOM_MAX ? undefined : () => zoom.step(1)}
+              aria-disabled={zoom.scale >= PREVIEW_ZOOM_MAX}
+              className="flex size-9 items-center justify-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white aria-disabled:pointer-events-none aria-disabled:opacity-40"
+              aria-label={t("attach.zoomIn")}
+              title={t("attach.zoomIn")}
+            >
+              <ZoomIn size={17} />
+            </button>
             <CopyImageButton key={current.src} src={current.src} name={current.name} />
             {current.downloadUrl && (
               <a
@@ -187,14 +226,16 @@ export function AttachmentPreviewDialog({
             <img
               key={`${current.src}:${attempt}`}
               ref={zoom.image}
-              style={zoom.style}
+              style={!loaded && small ? { ...zoom.style, ...small } : zoom.style}
+              draggable={false}
               src={current.src}
               alt={current.name}
               onLoad={() => setLoadedSources((sources) => new Set(sources).add(current.src))}
               onError={() => setFailedSource(current.src)}
               className={cn(
-                "block max-h-full max-w-full rounded-lg object-contain shadow-2xl transition-opacity duration-150",
-                loaded ? "opacity-100" : "opacity-0",
+                "block max-h-full max-w-full rounded-lg object-contain shadow-2xl",
+                !small && "transition-opacity duration-150",
+                loaded || small ? "opacity-100" : "opacity-0",
               )}
             />
           )}

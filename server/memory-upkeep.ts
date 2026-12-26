@@ -59,7 +59,8 @@ export function upkeepEnabled(bot: Pick<UpkeepBot, "memoryUpkeep" | "memoryEnabl
 export interface UpkeepDeps {
   bots: () => readonly UpkeepBot[];
   bot: (id: string) => UpkeepBot | undefined;
-  engine: (botId: string) => UpkeepEngine | null;
+  /** `asker`: the one person whose words this call reads. */
+  engine: (botId: string, asker?: string) => UpkeepEngine | null;
   busy: (botId: string) => boolean;
   addToAboutMe: (from: { botId: string; botName: string }, texts: readonly string[]) => number;
   sourceLabel: (botId: string, threadId: string) => string;
@@ -452,7 +453,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const refused: CaptureReport = { at, added: 0, topics: 0, aboutMe: 0, note: "this conversation no longer feeds the bot's memory" };
     const conversations = [...byThread.values()].filter((conversation) => allowed(conversation.threadId));
     if (!conversations.length) return refused;
-    const engine = deps.engine(id);
+    const askers = new Set(conversations.flatMap(({ turns }) => turns.map((turn) => turn.asker))), asker = askers.size === 1 ? [...askers][0] : undefined;
+    const engine = deps.engine(id, asker);
     if (!engine?.generateText) {
       const report = { at, added: 0, topics: 0, aboutMe: 0, note: NO_TEXT_ENGINE };
       record(id, { lastCapture: report });
@@ -502,7 +504,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     });
     const learned = filed.filter((item) => item.aboutMe).map((item) => item.candidate.text);
     const aboutMe = learned.length && learnsAboutMe(bot) ? deps.addToAboutMe({ botId: id, botName: bot.name }, learned) : 0;
-    const organized = await organize(id);
+    const organized = await organize(id, asker);
     const report: CaptureReport = { at, added, topics, aboutMe, organized };
     if (cancelled(started)) return report;
     record(id, { lastCapture: report });
@@ -576,9 +578,9 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     },
   });
 
-  async function organize(botId: string): Promise<number> {
+  async function organize(botId: string, asker?: string): Promise<number> {
     const started = generation;
-    const engine = deps.engine(botId);
+    const engine = deps.engine(botId, asker);
     if (!engine?.generateText) return 0;
     const today = memoryDate(now());
     const core = new Set(loaded().bots[botId]?.core ?? []);

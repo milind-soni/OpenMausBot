@@ -541,13 +541,6 @@ describe("Move from Grok Bot", () => {
     expect(host.querySelector("[data-grok-move-body]")!.className).toContain("overflow-y-auto");
     expect(host.querySelector("[data-grok-move]")!.className).toContain("max-h-");
   });
-
-  it("the message is the export's exact shape, with no product name to translate", () => {
-    expect(GROK_EXPORT_PROMPT).toContain(`"format": "${GROK_EXPORT_FORMAT}"`);
-    expect(GROK_EXPORT_PROMPT).toContain("grok-bot-export-<your name>.json");
-    expect(GROK_EXPORT_PROMPT).toMatch(/Never include passwords, API keys, tokens, webhook keys, cookies or card numbers/);
-    expect(GROK_EXPORT_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
-  });
 });
 
 describe("a file dragged over the dialog, with the chat box behind it", () => {

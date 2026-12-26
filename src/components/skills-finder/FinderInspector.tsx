@@ -2,9 +2,11 @@ import { AlertTriangle, Copy, FilePlus2, FolderOpen, Pencil, Save, Trash2, X } f
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 import { t } from "@/lib/i18n";
-import type { WorkspaceSkillItem } from "../../../shared/workspace-skills";
+import type { SkillDeviceEntry, SkillScope, WorkspaceSkillItem } from "../../../shared/workspace-skills";
 import { Switch } from "../SettingsPrimitives";
 import { readSkillFileApi } from "./finder-api";
+import type { FinderBotSummary } from "./finder-model";
+import { InspectorScopeEditor } from "./InspectorScopeEditor";
 import { SkillFileTree } from "./SkillFileTree";
 
 const WIDTH_PREF_KEY = "omb-skills-finder-inspector-w";
@@ -25,12 +27,16 @@ export function FinderInspector({
   locationLabel,
   selectedFile,
   botContextId,
+  bots = [],
+  departments = [],
+  devices = [],
   pluginSkills,
   busy,
   startEditing,
   onClearStartEditing,
   onSelectFile,
   onToggleEnabled,
+  onUpdateScope,
   onSaveFile,
   onSaveError,
   onCreateFile,
@@ -47,12 +53,16 @@ export function FinderInspector({
   locationLabel: string;
   selectedFile: string;
   botContextId?: string;
+  bots?: readonly FinderBotSummary[];
+  departments?: readonly string[];
+  devices?: readonly SkillDeviceEntry[];
   pluginSkills: readonly WorkspaceSkillItem[];
   busy: boolean;
   startEditing?: boolean;
   onClearStartEditing?: () => void;
   onSelectFile: (file: string) => void;
   onToggleEnabled: (skill: WorkspaceSkillItem) => void;
+  onUpdateScope?: (skill: WorkspaceSkillItem, nextScope: SkillScope) => void;
   onSaveFile: (skill: WorkspaceSkillItem, path: string, content: string) => Promise<void>;
   /** A save that fails after the person moved to another file: the inspector no longer shows that file. */
   onSaveError?: (message: string) => void;
@@ -169,14 +179,14 @@ export function FinderInspector({
       aria-label={t("skillsFinder.inspectorAria")}
       data-finder-inspector={skill.id}
       style={{ width }}
-      className="relative flex shrink-0 flex-col overflow-hidden border-s border-edge bg-panel max-md:fixed max-md:inset-y-0 max-md:end-0 max-md:z-40 max-md:!w-[min(380px,92vw)] max-md:shadow-xl"
+      className="relative flex shrink-0 flex-col overflow-hidden border-s border-edge bg-panel max-md:!w-full md:max-lg:!w-[40%] lg:max-w-[45%]"
     >
       <div
         role="separator"
         aria-orientation="vertical"
         aria-label={t("skillsFinder.inspectorAria")}
         onPointerDown={startResize}
-        className="absolute inset-y-0 start-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/35 max-md:hidden"
+        className="absolute inset-y-0 start-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/35 max-lg:hidden"
       />
       <div className="flex items-start gap-2 border-b border-hairline/40 px-4 py-3">
         <div className="min-w-0 flex-1">
@@ -246,6 +256,17 @@ export function FinderInspector({
           </div>
         )}
 
+        <InspectorScopeEditor
+          key={skill.id}
+          skill={skill}
+          scopeLabel={locationLabel}
+          bots={bots}
+          departments={departments}
+          devices={devices}
+          busy={busy}
+          onUpdateScope={onUpdateScope}
+        />
+
         <section className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium text-ink-tertiary">{t("skillsFinder.files")}</span>
@@ -294,6 +315,7 @@ export function FinderInspector({
               <button
                 type="button"
                 data-finder-edit
+                disabled={loading}
                 onClick={() => setEditing(true)}
                 className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink"
               >
@@ -329,6 +351,7 @@ export function FinderInspector({
           ) : editing ? (
             <textarea
               dir="auto"
+              data-finder-unsaved={saving || draft !== content ? "" : undefined}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {

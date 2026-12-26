@@ -59,15 +59,16 @@ export function useThreadPresence(threadId: string | null | undefined): { here: 
   }, [team, threadId, emails]);
 }
 
-type PresenceView = Pick<AppState, "activeView" | "selectedId" | "bots" | "groups" | "newChat"> & {
+type PresenceView = Pick<AppState, "activeView" | "selectedId" | "bots" | "groups" | "newChat" | "skillsFinder"> & {
   feed?: boolean;
   panel?: Pick<NonNullable<AppState["forkPanel"]>, "kind" | "ownerId" | "threadId"> | null;
 };
 
 /** The conversation in front of the person when it is one others can read too: a team bot's shared chat or a group
- * chat. Null for a private chat, a blank new chat, a member's own MausBot, and anywhere that is not a chat. */
+ * chat. Null for a private chat, a blank new chat, a member's own MausBot, a chat the Skills window lies over, and
+ * anywhere that is not a chat. */
 export function sharedThreadOf(state: PresenceView): string | null {
-  if (state.activeView !== "chat") return null;
+  if (state.skillsFinder || state.activeView !== "chat") return null;
   const group = state.groups.find((one) => one.id === state.selectedId);
   if (group && state.feed) {
     const panel = state.panel;
@@ -76,7 +77,7 @@ export function sharedThreadOf(state: PresenceView): string | null {
   }
   if (group) return group.threadId;
   const bot = state.bots.find((one) => one.id === state.selectedId);
-  if (!bot || bot.defaultBot?.person || state.newChat?.botId === bot.id) return null;
+  if (!bot || bot.defaultBot?.person || bot.yourAccess === "view" || state.newChat?.botId === bot.id) return null;
   const threadId = bot.switchingTo ?? bot.threadId;
   return bot.tasks?.find((task) => task.threadId === threadId)?.private === true ? null : threadId;
 }

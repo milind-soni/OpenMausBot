@@ -10,7 +10,7 @@ import { OTHER_COMPUTER, STDERR_TAIL_CHARS, STDOUT_TAIL_CHARS, UNKNOWN_PROCESS }
 import { appToolCall, AppToolRefused } from "../connector-app-tools.ts";
 import { toolData } from "../connected-reads.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
-import { unsafeFileNameProblem } from "../skill-folder.ts";
+import { unsafeConversationFileNameProblem } from "../skill-folder.ts";
 import { runComputerStep } from "./computer-step.ts";
 import type { DeskReach } from "./desk-caller.ts";
 import type { ExecResult, JobExecutors, JobFinished, JobStatus, StepExecutors } from "./runner.ts";
@@ -32,7 +32,7 @@ function writeInside(cwd: string, path: string, content: string): ExecResult {
   if (!inside || !isInside(root, target)) return { ok: false, error: FILE_OUTSIDE };
   // Containment alone is not enough: `NUL` opens a device and stores nothing, and `report.txt:notes` writes an NTFS
   // alternate stream that the person's own tools do not show - both inside the folder, both reported as written.
-  for (const part of inside.split(sep)) if (unsafeFileNameProblem(part)) return { ok: false, error: FILE_NAME };
+  for (const part of inside.split(sep)) if (unsafeConversationFileNameProblem(part)) return { ok: false, error: FILE_NAME };
   const dir = dirname(target);
   // Check the deepest existing ancestor before creating folders so a symlinked directory cannot escape mkdirSync.
   for (let cur = dir; cur !== root;) {

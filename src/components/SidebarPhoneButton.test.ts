@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   deriveSidebarPhoneStatus,
-  phoneSettingsAction,
   SIDEBAR_PHONE_RECENT_MS,
   SidebarPhoneStatusButton,
   type SidebarPhoneStatus,
@@ -104,15 +103,6 @@ describe("sidebar phone status", () => {
       kind: "recent",
       label: "Device active recently",
       connectedCount: 0,
-    });
-  });
-
-  it("opens Settings directly on the internal Remote access section, at the phone pairing", () => {
-    expect(phoneSettingsAction()).toEqual({
-      type: "toggleAppSettings",
-      open: true,
-      section: "phone",
-      phonePairing: true,
     });
   });
 });

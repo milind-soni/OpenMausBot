@@ -23,7 +23,7 @@ vi.mock("@/lib/after-paint", () => ({ afterPaint: (callback: () => void) => {
   };
 } }));
 vi.mock("@/lib/cloud-guest", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/cloud-guest")>(), useReactor: () => "user" }));
-vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => true, setAdvancedMode: vi.fn() }));
+vi.mock("@/lib/interface-mode", () => ({ readAdvancedMode: () => true, useAdvancedMode: () => true, setAdvancedMode: vi.fn() }));
 
 class FixtureEventSource {
   static opened: FixtureEventSource[] = [];
@@ -177,6 +177,7 @@ describe("switching between two long chats", () => {
   it("mounts no part that only a hover, focus or right-click shows", async () => {
     const { byName } = await switchTo("a");
     for (const name of HOVER_ONLY) expect(byName.get(name) ?? 0, name).toBe(0);
+    expect(byName.get("ChatContextMenu") ?? 0).toBe(0);
     expect(byName.get("MessageActions")).toBe(48);
     expect(byName.get("ForkLinks"), "only the message a conversation was forked from").toBe(1);
     expect(document.querySelector('[data-mid="a-answer-22"] [data-testid="fork-links"]')?.textContent).toContain("Fork");

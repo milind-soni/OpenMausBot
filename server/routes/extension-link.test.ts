@@ -25,6 +25,8 @@ const DEVELOPMENT = `chrome-extension://${MAUSBOT_DEVELOPMENT_ID}`;
 const INSTALLATION = "mbx_AAAAAAAAAAAAAAAAAAAAAA";
 const OTHER_INSTALLATION = "mbx_BBBBBBBBBBBBBBBBBBBBBB";
 const GRANT = "tg_AAAAAAAAAAAAAAAA";
+/** This place's own pages, where the person is signed in. */
+const OWN = "https://maus.example.test/";
 
 let dir: string;
 let sessions: SessionRegistry;
@@ -36,6 +38,8 @@ let mayLink: boolean;
 /** The link still holds here (the lending rule, shared computers), as the sweep asks. */
 let holds: boolean;
 let origins: ReadonlySet<string>;
+/** How far this place's clock is ahead. */
+let later: number;
 const sockets: WebSocket[] = [];
 const downloads: Array<{ botId: string | null; threadId: string | null; url: string }> = [];
 
@@ -46,8 +50,10 @@ beforeEach(async () => {
   mayLink = true;
   holds = true;
   origins = extensionOrigins(PRODUCTION_ID);
+  later = 0;
   downloads.length = 0;
-  links = new ExtensionLinks({ placeVersion: "9.9.9", environmentId: "env_fixture", local: true, live: (id) => sessions.isLive(id), mayStay: () => holds, helloMs: 300, onDownload: (event) => downloads.push(event) });
+  links = new ExtensionLinks({ placeVersion: "9.9.9", environmentId: "env_fixture", local: true, live: (id) => sessions.isLive(id), mayStay: () => holds, helloMs: 300, onDownload: (event) => downloads.push(event),
+    ownPages: { kept: () => true, has: (url) => url.startsWith(OWN) }, now: () => Date.now() + later, settleMs: 1_500 });
   const upgrades = createUpgrades();
   const routes = createExtensionLinkRoutes({
     placeAllows: () => allows, extensionOrigins: () => origins, mayLink: () => mayLink, person: (session) => `person:${session.id}`, sessions,
@@ -354,5 +360,156 @@ describe("tabs and ops over the link", () => {
     await frameOf(link, "op");
     link.ws.close();
     expect(await pending).toEqual({ ok: false, lost: "closed" });
+  });
+});
+
+// A bot's own page goes on to this server's a second after the bot asked for a click there: the check before the step still
+// saw the bot's page. So a change that arrives here asks where the bots' tabs are, and were.
+describe("a change to this place while a bot uses someone's Chrome", () => {
+  const event = (body: Record<string, unknown>) => JSON.stringify({ v: 1, t: "event", grant: GRANT, title: "", ...body });
+  const BOT_PAGE = "https://bot.example/offer";
+  const PRESS = { op: "click", args: { target: { selector: "[data-customer-confirm]" }, timeoutMs: 30_000, followMs: 5_000 }, tab: { grant: GRANT }, botId: "b1", threadId: "t1", remainingMs: 32_000 } as const;
+
+  /** A bot with one tab in someone's Chrome, on its own page. */
+  async function bot() {
+    const { token, session } = mausbot();
+    const link = await welcomed(token);
+    const say = (body: Record<string, unknown>) => link.ws.send(event(body));
+    say({ event: "tab.granted", botId: "b1", via: "open", url: BOT_PAGE });
+    await expect.poll(() => links.link(session.id)!.grant(GRANT)?.url).toBe(BOT_PAGE);
+    const steps = () => link.frames.filter((frame) => frame.t === "op");
+    const sent = async (count: number) => { await expect.poll(() => steps().length).toBe(count); return steps()[count - 1]!; };
+    return {
+      link, token, say, steps, sent, live: () => links.link(session.id)!,
+      press: (more: object = {}) => links.link(session.id)!.ops.request({ ...PRESS, ...more }),
+      goes: async (url: string) => { say({ event: "tab.navigated", url }); await expect.poll(() => links.link(session.id)!.grant(GRANT)?.url).toBe(url); },
+      answer: (step: Frame, body: Record<string, unknown>) => link.ws.send(JSON.stringify({ v: 1, t: "result", opId: step.opId, elapsedMs: 1, ...body })),
+    };
+  }
+  const landed = (url: string) => ({ ok: true, value: { x: 1, y: 1, dialog: false, navigated: { url, title: "" } }, tab: { grant: GRANT, url, title: "" } });
+
+  it("is refused when the press took it here, whether it arrives before the step's answer or after", async () => {
+    const b = await bot();
+    const press = b.press();
+    const step = await b.sent(1);
+    // The page has gone on by now. Its Chrome says so only with the step's answer, and the change is here first.
+    const during = links.botAtOwnPage();
+    b.answer(step, landed(OWN + "?settings=customers"));
+    expect(await during).toBe(true);
+    expect(await links.botAtOwnPage()).toBe(true);
+    expect(await press, "and the bot is told nothing of the page").toEqual({ ok: false, refusal: "consent-page", message: "" });
+    expect(await b.press(), "nor sends another step there").toMatchObject({ refusal: "consent-page" });
+    expect(b.steps()).toHaveLength(1);
+
+    await b.goes(BOT_PAGE);
+    later += 9_000;
+    expect(await links.botAtOwnPage(), "it left, but only now").toBe(true);
+    later += 2_000;
+    expect(await links.botAtOwnPage()).toBe(false);
+  });
+
+  it("is refused when the tab only passed through here during the step", async () => {
+    const b = await bot();
+    void b.press();
+    const step = await b.sent(1);
+    b.say({ event: "tab.navigated", url: OWN });
+    b.answer(step, landed(BOT_PAGE));
+    await expect.poll(() => links.botAtOwnPage()).toBe(true);
+    expect(b.live().grant(GRANT)?.url).toBe(BOT_PAGE);
+  });
+
+  it("is refused after a cancelled step, which may have pressed before it heard", async () => {
+    const b = await bot();
+    const stop = new AbortController();
+    const press = b.press({ signal: stop.signal });
+    await b.sent(1);
+    const during = links.botAtOwnPage();
+    stop.abort();
+    expect(await press).toEqual({ ok: false, lost: "cancelled" });
+    expect(await during).toBe(true);
+    later += 11_000;
+    expect(await links.botAtOwnPage()).toBe(false);
+  });
+
+  it("is refused after a link closed in the middle, for as long as the step may still run there", async () => {
+    const b = await bot();
+    const press = b.press();
+    await b.sent(1);
+    const during = links.botAtOwnPage();
+    b.link.ws.close();
+    expect(await press).toEqual({ ok: false, lost: "closed" });
+    expect(await during).toBe(true);
+    later += 30_000;
+    expect(await links.botAtOwnPage(), "no cancel reached it").toBe(true);
+    later += 11_000;
+    expect(await links.botAtOwnPage()).toBe(false);
+  });
+
+  it("is refused in every Chrome's name while one bot's tab stands here, until the person has it back", async () => {
+    const b = await bot();
+    await welcomed(mausbot().token);
+    await b.goes(OWN);
+    later += 60_000;
+    expect(await links.botAtOwnPage()).toBe(true);
+    b.say({ event: "tab.held" });
+    await expect.poll(() => b.live().personControl.held(GRANT)).toBe(true);
+    expect(await links.botAtOwnPage()).toBe(true);
+    later += 11_000;
+    expect(await links.botAtOwnPage(), "the person's own press").toBe(false);
+    b.say({ event: "tab.handed-back" });
+    await expect.poll(() => links.botAtOwnPage()).toBe(true);
+    b.say({ event: "tab.ended", reason: "closed" });
+    await expect.poll(() => b.live().grants()).toEqual([]);
+    expect(await links.botAtOwnPage()).toBe(true);
+    later += 11_000;
+    expect(await links.botAtOwnPage()).toBe(false);
+  });
+
+  it("goes through while a bot works on another site all the time, also when its steps fail there", async () => {
+    const b = await bot();
+    expect(await links.botAtOwnPage(), "its tab stands elsewhere").toBe(false);
+    const failed = b.press();
+    const first = await b.sent(1);
+    const during = links.botAtOwnPage();
+    b.answer(first, { ok: false, driverError: "no such element" });
+    const asked = await b.sent(2);
+    expect(asked, "a failure doesn't say where the tab is").toMatchObject({ op: "status", tab: { grant: GRANT } });
+    b.answer(asked, { ok: true, value: { url: BOT_PAGE, title: "" }, tab: { grant: GRANT, url: BOT_PAGE, title: "" } });
+    expect(await during).toBe(false);
+    expect(await failed).toMatchObject({ driverError: "no such element" });
+
+    void b.press({ op: "fillLogin", args: {}, remainingMs: 110_000 });
+    const long = await b.sent(3);
+    expect(await links.botAtOwnPage(), "a sign-in there may take two minutes").toBe(false);
+    b.answer(long, landed(BOT_PAGE));
+    expect(await links.botAtOwnPage()).toBe(false);
+  });
+
+  it("is refused while a step still runs after the wait, which may have pressed here long before its answer", async () => {
+    const b = await bot();
+    // The page goes on to this server's after the first keys. The next ones reach a button here, and hundreds follow.
+    void b.press({ op: "type", args: { text: "\t\t " + "x".repeat(490), followMs: 4_000 } });
+    const typing = await b.sent(1);
+    expect(await links.botAtOwnPage()).toBe(true);
+    b.answer(typing, landed(BOT_PAGE));
+    // Only until it ends, and it ended elsewhere.
+    await expect.poll(() => links.botAtOwnPage()).toBe(false);
+  });
+
+  it("is refused when a step failed and the tab is here, or doesn't say", async () => {
+    const b = await bot();
+    void b.press();
+    b.answer(await b.sent(1), { ok: false, driverError: "the page went away" });
+    const here = links.botAtOwnPage();
+    b.answer(await b.sent(2), { ok: true, value: { url: OWN, title: "" } });
+    expect(await here).toBe(true);
+
+    const c = await bot();
+    void c.press();
+    c.answer(await c.sent(1), { ok: false, refusal: "tab-gone", message: "" });
+    later += 11_000;
+    const silent = links.botAtOwnPage();
+    c.answer(await c.sent(2), { ok: false, refusal: "tab-gone", message: "" });
+    expect(await silent).toBe(true);
   });
 });

@@ -6,6 +6,7 @@ import type { AppConfig } from "../config.ts";
 import { addHeldSecretScrubber } from "../redact.ts";
 import { VOICE_FIRST_BLOCK_MAX_CHARS } from "../tts/speech-text.ts";
 import { PASS } from "./table.ts";
+import * as openai from "../tts/openai.ts";
 import { createTtsRoutes, TRANSCRIBE_MAX_BYTES } from "./tts.ts";
 
 async function call(method: string, path: string, body: unknown = {}, cfg = {} as AppConfig, req = {} as never) {
@@ -50,6 +51,28 @@ describe("voice routes", () => {
     }
   });
 
+  it("speaks a line with held secrets masked, as prepare already does", async () => {
+    const remove = addHeldSecretScrubber((text) => text.replaceAll("correct-horse-battery", "••••••"));
+    const spoke = vi.spyOn(openai, "synthesize").mockResolvedValue({ mime: "audio/wav", bytes: Buffer.from("fake-wav") });
+    try {
+      const out: { status?: number; bytes?: Buffer } = {};
+      const res = {
+        writableEnded: false, on() {}, off() {},
+        writeHead(status: number) { out.status = status; },
+        end(bytes: Buffer) { out.bytes = bytes; res.writableEnded = true; },
+      };
+      await createTtsRoutes({ config: () => ({ openai: { key: "fixture-key" }, tts: { provider: "openai", voice: "marin" } } as AppConfig) })({
+        req: {} as never, res: res as never, url: new URL("http://x/api/tts/speak"), path: "/api/tts/speak", method: "POST",
+        auth: { kind: "loopback", scopes: ["admin", "client"] }, json: (() => {}) as never, readBody: (async () => ({ text: "Say correct-horse-battery out loud" })) as never,
+      });
+      expect(out.status).toBe(200);
+      expect(spoke).toHaveBeenCalledWith("Say •••••• out loud", "marin", "fixture-key", expect.anything());
+    } finally {
+      spoke.mockRestore();
+      remove();
+    }
+  });
+
   it("prepares configuration instructions without changing their literal names", async () => {
     const { answers } = await call("POST", "/api/tts/prepare", { text: "Set **API_KEY** and `API_URL` in my_config_file.json." });
     expect(answers[0]![0]).toBe(200);
@@ -73,7 +96,7 @@ describe("voice routes", () => {
 });
 
 describe("transcribe route", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
   const withKey = { tts: { fishKey: "fish-key" } } as AppConfig;
   const upload = (bytes: Buffer, type = "audio/wav") =>
     Object.assign(Readable.from([bytes]), { headers: { "content-type": type, "content-length": String(bytes.byteLength) } }) as never;
@@ -137,6 +160,35 @@ describe("transcribe route", () => {
     await call("POST", "/api/tts/transcribe", {}, { tts: { key: "el-own", hearWith: "elevenlabs", hearLanguage: "" } } as AppConfig, upload(Buffer.from("RIFF")));
     await call("POST", "/api/tts/transcribe", {}, { tts: { key: "el-own", hearLanguage: "es" } } as AppConfig, upload(Buffer.from("RIFF")));
     expect(languages).toEqual([null, null]);
+  });
+
+  it("asks Scribe to leave out filler words only when OMB_HEAR_NO_VERBATIM is 1", async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      sent.push((init.body as FormData).get("no_verbatim"));
+      return new Response(JSON.stringify({ text: "hi" }), { status: 200 });
+    }));
+    const cfg = { tts: { key: "el-own" } } as AppConfig;
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", undefined);
+    await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", "0");
+    await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", "1");
+    await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
+    expect(sent).toEqual([null, null, "true"]);
+  });
+
+  it("sends Fish Audio nothing extra when OMB_HEAR_NO_VERBATIM is 1", async () => {
+    const fields: string[][] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      fields.push([...(init.body as FormData).keys()]);
+      return new Response(JSON.stringify({ text: "from fish" }), { status: 200 });
+    }));
+    await call("POST", "/api/tts/transcribe", {}, withKey, upload(Buffer.from("RIFF")));
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", "1");
+    await call("POST", "/api/tts/transcribe", {}, withKey, upload(Buffer.from("RIFF")));
+    expect(fields[1]).toEqual(fields[0]);
+    expect(fields[1]).not.toContain("no_verbatim");
   });
 
   it("keeps Fish Audio when ElevenLabs was picked but no own ElevenLabs key is saved", async () => {

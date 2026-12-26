@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { OPEN_TEAM_RULES } from "../shared/team-rules";
 import { initialState, type Action, type AppState, type Bot, type Message } from "./state/store";
 
 const text: Message = { id: "m1", role: "user", kind: "text", text: "hello", at: 1 };
@@ -94,4 +95,60 @@ it("sends one request for presses made before the first settles", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   await press();
   expect(startFreshCalls()).toHaveLength(2);
+});
+
+it("leaves the shortcut alone while a modal dialog is open or focus is inside a dialog", async () => {
+  const modal = document.createElement("div");
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  const input = document.createElement("input");
+  modal.append(input);
+  document.body.append(modal);
+  try {
+    const inside = new KeyboardEvent("keydown", { key: "K", metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(inside);
+    await Promise.resolve();
+    expect(inside.defaultPrevented).toBe(false);
+
+    const onWindow = new KeyboardEvent("keydown", { key: "K", metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(onWindow);
+    await Promise.resolve();
+    expect(onWindow.defaultPrevented).toBe(false);
+    expect(startFreshCalls()).toHaveLength(0);
+  } finally {
+    modal.remove();
+  }
+
+  const nativeDialog = document.createElement("dialog");
+  nativeDialog.setAttribute("open", "");
+  document.body.append(nativeDialog);
+  try {
+    await press();
+    expect(startFreshCalls()).toHaveLength(0);
+  } finally {
+    nativeDialog.remove();
+  }
+
+  const alertDialog = document.createElement("div");
+  alertDialog.setAttribute("role", "alertdialog");
+  const button = document.createElement("button");
+  alertDialog.append(button);
+  document.body.append(alertDialog);
+  try {
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "K", metaKey: true, shiftKey: true, bubbles: true }));
+    await Promise.resolve();
+    expect(startFreshCalls()).toHaveLength(0);
+  } finally {
+    alertDialog.remove();
+  }
+});
+
+it("⌘N makes a new bot, but not for a member of a team where only admins do", async () => {
+  await press({ key: "n", shiftKey: false });
+  expect(dispatched).toContainEqual({ type: "newBot" });
+  dispatched = [];
+  state = { ...state, config: { teamRules: { ...OPEN_TEAM_RULES, makeBots: "admins" } } as unknown as AppState["config"] };
+  rerender();
+  await press({ key: "n", shiftKey: false });
+  expect(dispatched).not.toContainEqual({ type: "newBot" });
 });

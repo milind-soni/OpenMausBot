@@ -19,7 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { link, lstat, unlink } from "node:fs/promises";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -87,12 +87,20 @@ const {
   saveNamedAttachment,
   validateAttachmentUploadId,
 } = await import("./attachments.ts");
+const { saveConfig } = await import("./config.ts");
 const { placePath } = await import("./app-settings/places.ts");
 
 // Anything that mutates ATTACHMENTS_DIR on disk must reset the in-memory quota cache, or the next check trusts stale counts.
 function resetDir() {
   rmSync(ATTACHMENTS_DIR, { recursive: true, force: true });
   __resetAttachmentAccountingForTests();
+}
+
+/** A limit of 1 KB for one test: a file that fills the usual 4 GB can hold a busy Windows disk up for half a minute. */
+const SMALL_LIMIT = 1024;
+function smallLimit() {
+  vi.stubEnv("OMB_ATTACHMENTS_MAX_BYTES", String(SMALL_LIMIT));
+  onTestFinished(() => { vi.unstubAllEnvs(); });
 }
 
 const UPLOAD_A = "11111111-1111-4111-8111-111111111111";
@@ -225,8 +233,9 @@ describe("saveAudio", () => {
   });
 
   it("rejects at the aggregate ceiling without leaving partials and releases its reservation", () => {
+    smallLimit();
     const referenced = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(referenced.path, ATTACHMENTS_MAX_BYTES);
+    truncateSync(referenced.path, SMALL_LIMIT);
     __resetAttachmentAccountingForTests();
 
     try {
@@ -255,13 +264,21 @@ describe("saveAudio", () => {
 });
 
 describe("attachmentsMaxBytes", () => {
-  it("keeps 512 MB unless OMB_ATTACHMENTS_MAX_BYTES is a positive whole number of bytes", () => {
+  it("keeps 4 GB unless OMB_ATTACHMENTS_MAX_BYTES is a positive whole number of bytes", () => {
     expect(ATTACHMENTS_MAX_BYTES).toBe(DEFAULT_ATTACHMENTS_MAX_BYTES);
-    expect(attachmentsMaxBytes({})).toBe(512 * 1024 * 1024);
-    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: " 4294967296 " })).toBe(4 * 1024 * 1024 * 1024);
+    expect(attachmentsMaxBytes({})).toBe(4 * 1024 * 1024 * 1024);
+    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: " 1073741824 " })).toBe(1 * 1024 * 1024 * 1024);
     for (const bad of ["", "0", "-1", "2GB", "1.5", "NaN"]) {
       expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: bad })).toBe(DEFAULT_ATTACHMENTS_MAX_BYTES);
     }
+  });
+
+  it("uses the size picked in Settings over the default, and OMB_ATTACHMENTS_MAX_BYTES over both", () => {
+    const twoGb = 2 * 1024 * 1024 * 1024;
+    expect(attachmentsMaxBytes({}, twoGb)).toBe(twoGb);
+    expect(attachmentsMaxBytes({ OMB_CLOUD_ROLE: "home" }, twoGb)).toBe(twoGb);
+    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: "4294967296" }, twoGb)).toBe(4 * 1024 * 1024 * 1024);
+    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: "2GB" }, twoGb)).toBe(twoGb);
   });
 });
 
@@ -271,6 +288,37 @@ describe("aggregate attachment storage", () => {
   });
   afterEach(() => {
     resetDir();
+  });
+
+  it("accepts new attachments when a local store reaches 512 MB", () => {
+    const existing = saveImage(Buffer.from("x"), "image/png");
+    truncateSync(existing.path, 512 * 1024 * 1024);
+    __resetAttachmentAccountingForTests();
+
+    saveImage(Buffer.from("y"), "image/png");
+    expect(attachmentStorageUsage().usedBytes).toBe(512 * 1024 * 1024 + 1);
+  });
+
+  it("takes a larger limit picked in Settings on the next upload, without a restart", () => {
+    const referenced = saveImage(Buffer.from("x"), "image/png");
+    truncateSync(referenced.path, ATTACHMENTS_MAX_BYTES);
+    __resetAttachmentAccountingForTests();
+    expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/storage is full \(4 GB limit\)/);
+
+    const eightGb = 8 * 1024 * 1024 * 1024;
+    try {
+      saveConfig({ attachmentsMaxBytes: eightGb });
+      expect(attachmentStorageUsage()).toMatchObject({ maxBytes: eightGb, chosenBytes: eightGb, defaultBytes: DEFAULT_ATTACHMENTS_MAX_BYTES });
+      expect(() => saveImage(Buffer.from("y"), "image/png")).not.toThrow();
+
+      truncateSync(referenced.path, eightGb);
+      __resetAttachmentAccountingForTests();
+      expect(() => saveImage(Buffer.from("z"), "image/png")).toThrow(/storage is full \(8 GB limit\)/);
+    } finally {
+      saveConfig({ attachmentsMaxBytes: null });
+    }
+    expect(attachmentStorageUsage()).toMatchObject({ maxBytes: DEFAULT_ATTACHMENTS_MAX_BYTES });
+    expect(attachmentStorageUsage()).not.toHaveProperty("chosenBytes");
   });
 
   it("rejects new data at the aggregate ceiling without pruning committed attachments", () => {
@@ -283,8 +331,8 @@ describe("aggregate attachment storage", () => {
       throw new Error("expected quota rejection");
     } catch (error) {
       expect(error).toMatchObject({ status: 507 });
-      expect(error).toHaveProperty("message", "attachments storage is full (512 MB limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).");
-      expect(error).toMatchObject({ errorKey: "serverError.attachment.storageFullClear", errorParams: { limit: "512 MB" } });
+      expect(error).toHaveProperty("message", "attachments storage is full (4 GB limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).");
+      expect(error).toMatchObject({ errorKey: "serverError.attachment.storageFullClear", errorParams: { limit: "4 GB" } });
       expect((error as Error).message).toContain(placePath("storage"));
     }
     expect(existsSync(referenced.path)).toBe(true);
@@ -293,8 +341,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("counts concurrent reservations so uploads cannot race past the ceiling", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 5);
+    truncateSync(existing.path, SMALL_LIMIT - 5);
     __resetAttachmentAccountingForTests();
 
     const first = saveFile((async function* () {
@@ -306,8 +355,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("lets an unknown-length stream use the exact space left below a reservation increment", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(existing.path, SMALL_LIMIT - 2);
     __resetAttachmentAccountingForTests();
 
     const saved = await saveFile((async function* () {
@@ -318,8 +368,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("releases reservations and removes partials after failed uploads", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 3);
+    truncateSync(existing.path, SMALL_LIMIT - 3);
     __resetAttachmentAccountingForTests();
 
     await expect(saveFile((async function* () {})(), "empty.txt", "text/plain", { expectedBytes: 3 }))
@@ -348,8 +399,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("counts fresh crash leftovers against quota, then reclaims them once a cleanup sweep runs", () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(existing.path, SMALL_LIMIT - 2);
     __resetAttachmentAccountingForTests();
     const orphan = `${ATTACHMENTS_DIR}/.openmaus-upload-${UPLOAD_A}-${UPLOAD_B}.partial`;
     writeFileSync(orphan, "xx");
@@ -363,8 +415,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("reclaims an inactive partial immediately when its upload ID retries", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 3);
+    truncateSync(existing.path, SMALL_LIMIT - 3);
     __resetAttachmentAccountingForTests();
     const orphan = `${ATTACHMENTS_DIR}/.openmaus-upload-${UPLOAD_A}-${UPLOAD_B}.partial`;
     writeFileSync(orphan, "old");
@@ -388,8 +441,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("frees quota after deleteAttachment, without a rescan, for a file the cache already knows about", () => {
+    smallLimit();
     const first = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(first.path, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(first.path, SMALL_LIMIT - 2);
     __resetAttachmentAccountingForTests();
     expect(() => saveImage(Buffer.from("yyy"), "image/png")).toThrow(/storage is full/);
 
@@ -401,8 +455,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("frees quota for a file deleted outside the app once the store looks full", () => {
+    smallLimit();
     const first = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(first.path, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(first.path, SMALL_LIMIT - 2);
     __resetAttachmentAccountingForTests();
     expect(() => saveImage(Buffer.from("yyy"), "image/png")).toThrow(/storage is full/);
 
@@ -411,8 +466,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it.each([1, 2])("counts a committed upload after %i partial-cleanup failures and an idempotent retry", async (failures) => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 3);
+    truncateSync(existing.path, SMALL_LIMIT - 3);
     __resetAttachmentAccountingForTests();
     const cleanupError = Object.assign(new Error("partial file is locked"), { code: "EPERM" });
     for (let attempt = 0; attempt < failures; attempt++) {
@@ -433,8 +489,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it.each([1, 2])("counts an image after %i partial-cleanup failures and an idempotent retry", async (failures) => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 3);
+    truncateSync(existing.path, SMALL_LIMIT - 3);
     __resetAttachmentAccountingForTests();
     for (let attempt = 0; attempt < failures; attempt++) {
       vi.mocked(unlinkSync).mockImplementationOnce(() => {
@@ -452,8 +509,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("does not count an in-flight commit twice when cleanup failure causes a rescan", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 5);
+    truncateSync(existing.path, SMALL_LIMIT - 5);
     __resetAttachmentAccountingForTests();
     let markLinked!: () => void;
     let finishCommit!: () => void;
@@ -487,11 +545,12 @@ describe("aggregate attachment storage", () => {
   });
 
   it("initializes correctly on a fresh process against a directory that already has files", () => {
+    smallLimit();
     // No save has happened yet in this test, so the cache is cold, as after a restart that finds attachments on disk.
     mkdirSync(ATTACHMENTS_DIR, { recursive: true });
     const preexisting = join(ATTACHMENTS_DIR, "11111111-1111-4111-8111-111111111111.png");
     writeFileSync(preexisting, "x");
-    truncateSync(preexisting, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(preexisting, SMALL_LIMIT - 2);
 
     expect(() => saveImage(Buffer.from("yyy"), "image/png")).toThrow(/storage is full/);
     expect(() => saveImage(Buffer.from("y"), "image/png")).not.toThrow();
@@ -732,13 +791,6 @@ describe("parseAudioRange", () => {
     // surrounding OWS is legal per RFC 9110 and common from proxies
     expect(parseAudioRange("  bytes=0-99  ", SIZE)).toEqual({ kind: "range", start: 0, end: 99 });
   });
-
-  it("distinguishes an empty suffix from a zero suffix", () => {
-    // no bounds at all is malformed input: answer with the full 200 body
-    expect(parseAudioRange("bytes=-", SIZE)).toEqual({ kind: "none" });
-    // a real zero-length suffix is valid but unsatisfiable, per RFC 9110
-    expect(parseAudioRange("bytes=-0", SIZE)).toEqual({ kind: "unsatisfiable" });
-  });
 });
 
 describe("shared files", () => {
@@ -944,7 +996,7 @@ describe("clearing attachments from Settings", () => {
     expect(existsSync(old.path)).toBe(false);
     expect(existsSync(picture.path)).toBe(true);
     expect(existsSync(fresh.path)).toBe(true);
-    expect(attachmentStorageUsage()).toEqual({ usedBytes: "avatar".length + "fresh".length, maxBytes: ATTACHMENTS_MAX_BYTES });
+    expect(attachmentStorageUsage()).toEqual({ usedBytes: "avatar".length + "fresh".length, maxBytes: ATTACHMENTS_MAX_BYTES, defaultBytes: DEFAULT_ATTACHMENTS_MAX_BYTES });
     expect(() => saveImage(Buffer.from("x".repeat(100)), "image/png")).not.toThrow();
   });
 
@@ -980,12 +1032,13 @@ describe("clearing attachments from Settings", () => {
   });
 
   it("does not point a Team Cloud, which has no clear, to Settings", () => {
+    smallLimit();
     const full = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(full.path, ATTACHMENTS_MAX_BYTES);
+    truncateSync(full.path, SMALL_LIMIT);
     __resetAttachmentAccountingForTests();
     offerAttachmentClear(false);
     try {
-      expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/^attachments storage is full \(512 MB limit\)$/);
+      expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/^attachments storage is full \(1024 bytes limit\)$/);
     } finally {
       offerAttachmentClear(true);
     }

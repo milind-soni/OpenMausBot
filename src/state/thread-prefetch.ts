@@ -100,5 +100,3 @@ export function createThreadPrefetch(host: ThreadPrefetchHost) {
     reading: () => reading.size,
   };
 }
-
-export type ThreadPrefetch = ReturnType<typeof createThreadPrefetch>;

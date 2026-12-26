@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { Notification } from "../../shared/notification.ts";
-import { ADA, key, BEN, CLEO, session, teamInbox } from "../testing/team-inbox-fixture.ts";
+import { ADA, key, BEN, CARL, CLEO, session, teamInbox } from "../testing/team-inbox-fixture.ts";
 import { PERSON_INBOX_FILE } from "./person-inbox.ts";
 
 const fixtures: Array<ReturnType<typeof teamInbox>> = [];
@@ -127,7 +127,7 @@ describe("asks routed to a person", () => {
     const f = fixture();
     f.bots.find((bot) => bot.id === "reporter")!.tasks.push({ threadId: "rep-shared", title: "Weekly numbers" });
     const asked = f.store.appendMessage("rep-shared", { role: "bot", kind: "options", text: "Run a command?", card: card("req-1") });
-    const sent = f.team.route(ask("reporter", "Reporter", "rep-shared"));
+    const sent = f.team.route({ ...ask("reporter", "Reporter", "rep-shared"), denial: { threadId: "rep-shared", requestId: "req-1", messageId: asked.id } });
     const inbox = f.inboxOf(BEN);
     expect(sent).toEqual({ kind: "approval", botId: "bens-chief", botName: "Ben's Chief", threadId: inbox.threadId, title: "Reporter needs approval", body: "Run: rm -rf ./build", forPerson: key(BEN.email) });
     const copy = f.lines(inbox.threadId)[0]!;
@@ -139,6 +139,12 @@ describe("asks routed to a person", () => {
     f.store.patchMessage("rep-shared", asked.id, { card: { ...card("req-1"), answered: "allow" } });
     expect(f.lines(inbox.threadId)[0]!.card).toMatchObject({ answered: "allow" });
     expect(f.notified).toEqual([]);
+  });
+
+  it("names the group for an ask a bot made there", () => {
+    const f = fixture();
+    f.team.route(ask("reporter", "Reporter", "room-thread", "question"));
+    expect(f.lines(f.inboxOf(BEN).threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Reporter" }, origin: { threadId: "room-thread", title: "Launch" } } });
   });
 
   it("leaves an ask in the person's own chat where they are, an Admins' ask and anything not an ask as they are", () => {
@@ -174,10 +180,13 @@ describe("asks routed to a person", () => {
     expect(f.lines(inbox.threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Scout" }, origin: { threadId: "ben-private" } } });
   });
 
-  it("does nothing off a team", () => {
+  it("keeps the approval and its Deny action outside a team", () => {
     const f = fixture({ team: false });
-    const one = ask("reporter", "Reporter", "rep-main");
-    expect(f.team.route(one)).toBe(one);
+    const denial = { threadId: "rep-main", requestId: "req", messageId: "card" };
+    const one = { ...ask("reporter", "Reporter", "rep-main"), denial };
+    const routed = f.team.route(one);
+    expect(routed).toBe(one);
+    expect(routed?.denial).toEqual(denial);
   });
 });
 
@@ -311,6 +320,16 @@ describe("the inbox as its panel lists it", () => {
   };
   const tabs = (f: ReturnType<typeof fixture>) => Object.fromEntries((f.team.inbox.view(key(BEN.email))?.rows ?? []).map((row) => [row.text, row.tab]));
 
+  it("is there at a teammate's first look, with a MausBot made once for whoever has none, and never for someone who left", () => {
+    const f = fixture({ noChiefFor: [BEN.email], makesOwnBots: true });
+    const made = f.bots.length;
+    const first = f.team.inbox.view(key(BEN.email));
+    expect(first).toEqual({ botId: `own-${BEN.email}`, threadId: null, rows: [], anchor: null });
+    expect(f.team.inbox.view(key(BEN.email))).toEqual(first);
+    expect(f.team.inbox.view(key(CARL.email))).toBeNull();
+    expect(f.bots).toHaveLength(made + 1);
+  });
+
   it("puts an open ask under Needs you, news under For your info, and what is settled or done under Done", () => {
     const f = fixture();
     f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");
@@ -384,6 +403,26 @@ describe("the inbox itself", () => {
     expect(f.team.inbox.personOf("brief-chat")).toBeNull();
     expect(f.inboxOf(BEN).bot.id).toBe("reporter");
     expect(JSON.parse(readFileSync(join(f.dataDir, PERSON_INBOX_FILE), "utf8")).homes[key(BEN.email)].botId).toBe("reporter");
+  });
+
+  it("forgets that a bot was shared once its reader no longer sees it, and never counts it again", () => {
+    let taken = false;
+    const f = fixture({ hidden: (email, botId) => taken && email === BEN.email && botId === "scout" }), ben = key(BEN.email);
+    const tell = () => f.team.inbox.deliver(ben, { kind: "notice", reason: "shared", from: { name: "Cleo", email: CLEO.email }, origin: { botId: "scout", threadId: "scout-main" }, text: "Cleo shared Scout with you.", title: "Scout is shared with you", notify: "done" });
+    tell();
+    f.team.inbox.deliver(ben, { kind: "notice", from: { name: "Scout", botId: "scout" }, origin: { botId: "scout", threadId: "scout-main" }, text: "Scout could not finish.", title: "Scout", notify: "turn-failed" });
+    f.team.inbox.dropUnshared();
+    const lines = () => f.team.inbox.view(ben)!.rows.map((row) => row.text), changes = f.changed.length;
+    expect(lines()).toEqual(["Scout could not finish.", "Cleo shared Scout with you."]);
+    taken = true;
+    f.team.inbox.dropUnshared();
+    expect([lines(), f.team.inbox.unseen(ben).length, f.changed.length]).toEqual([["Scout could not finish."], 1, changes + 1]);
+    taken = false;
+    f.restart();
+    expect([lines(), f.team.inbox.unseen(ben).length], "even when they get the bot back").toEqual([["Scout could not finish."], 1]);
+    tell();
+    taken = true;
+    expect(f.team.inbox.unseen(ben), "whoever took it away").toHaveLength(1);
   });
 
   it("forgets a person who left, and a deleted inbox", () => {

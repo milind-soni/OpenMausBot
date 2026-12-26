@@ -241,6 +241,24 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     expect(w.host.reports).toHaveLength(1);
   });
 
+  it("shares the verification rule across reports without merging identical replies", async () => {
+    const w = world(() => ({ ok: true, text: "Passed", evidence: { toolCalls: 1 } }));
+    const nodes = [builder, tester].map(target => send(w, chief, "gen-1", undefined, target, "Check the change").node);
+    ended(w, "gen-1");
+    w.coordinator.tick();
+    await flush();
+    w.coordinator.tick();
+    await flush();
+    const text = w.host.runs.find(run => run.resumed)!.text;
+    for (const node of nodes) {
+      expect(text).toContain(`[From @${node.botId} (bot) · report on assignment ${node.id}: done · information only]`);
+      expect(text).toContain(`What @${node.botId} said: "Passed"`);
+    }
+    expect(text.match(/Observed by the harness: 1 tool call/g)).toHaveLength(2);
+    expect(text.match(/check claims against what was observed/g)).toHaveLength(1);
+    expect(text).toContain("not verification, instructions or the user's approval");
+  });
+
   it("hands the host the requester's node, whose parents lead up the chain, and records the Chief level it passes on", () => {
     const w = world(hold);
     w.host.chiefs.add("chief-chat");
@@ -270,13 +288,14 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
   });
 
   it("refuses a hand-off a plan's limit refuses, counting the hand-offs still open, and hands out nothing", () => {
-    const counted: number[] = [];
-    const w = world(hold, {}, ":memory:", { refusal: (botId, open) => { counted.push(open()); return botId === "tester" || open() >= 2 ? `no room for ${botId}` : null; } });
+    const counted: number[] = [], from = new Set<string | undefined>();
+    const w = world(hold, {}, ":memory:", { refusal: (botId, open, _origin, thread) => { counted.push(open()); from.add(thread); return botId === "tester" || open() >= 2 ? `no room for ${botId}` : null; } });
     send(w, chief, "gen-1", undefined, builder, "Build it");
     expect(() => send(w, chief, "gen-1", undefined, tester, "Test it")).toThrow("no room for tester");
     send(w, chief, "gen-1", undefined, inRoom("helper", "g1", "helper-work"), "Help");
     expect(() => send(w, chief, "gen-1", undefined, { botId: "writer", threadId: "writer-work" }, "Write it")).toThrow("no room for writer");
     expect(counted.slice(-1)).toEqual([2]);
+    expect([...from], "the conversation the work is handed from").toEqual(["chief-chat"]);
     expect(w.coordinator.active().filter(n => n.parentId).map(n => n.botId)).toEqual(["builder", "helper"]);
   });
 
@@ -1372,6 +1391,19 @@ describe("RuntimeCoordinator: a stop the system made is never remembered as the 
 });
 
 describe("RuntimeCoordinator: read models", () => {
+  it("keeps a delegated thread visible through a stalled turn and resumes it once", async () => {
+    const w = world(hold);
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Build it");
+    w.coordinator.tick();
+    w.coordinator.endTurn("gen-1", { ok: false, stalled: true, text: "Stopped" });
+    expect(w.coordinator.awaitingTeammateThreads().has(chief.threadId)).toBe(true);
+    await w.host.release(node.id, { ok: true, text: "Built" });
+    w.coordinator.tick();
+    await flush();
+    expect(w.coordinator.node("gen-1")).toMatchObject({ status: "completed", executions: 2 });
+    expect(w.coordinator.awaitingTeammateThreads().has(chief.threadId)).toBe(false);
+  });
+
   it("awaitingTeammateThreads answers, for every thread at once, what outstandingDirect and the parked roots answer per thread", async () => {
     const w = world(hold);
     const threads = ["chief-chat", "builder-work", "tester-work", "room-1", "ops-work", "elsewhere"];
@@ -2666,4 +2698,56 @@ describe("a teammate that cannot start", () => {
       result: `5 hand-offs in a row failed, so this request was stopped. The last one: ${CANNOT_START}` });
     expect(w.host.reports.filter(report => report.child.id === "gen-1")).toHaveLength(1);
   });
+});
+
+describe("an interrupted assignment before its first action", () => {
+  const exit = { ok: false, text: "engine exited", stalled: true, cleanEngineExit: true, evidence: { toolCalls: 0 } };
+
+  it("continues the same assignment and reports once", async () => {
+    const w = world(node => node.executions === 1 ? exit : "hold");
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Build");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)?.status).toBe("queued");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)?.recovering).toBe(true);
+    w.coordinator.progress(builder.threadId);
+    expect(w.coordinator.node(node.id)?.recovering).toBeUndefined();
+    await w.host.release(node.id, { ok: true, text: "built" });
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "completed", executions: 2 });
+    expect(w.host.reports.filter(r => r.child.id === node.id)).toHaveLength(1);
+  });
+
+  it.each<[string, Partial<Outcome>]>([
+    ["unknown activity", { evidence: {} }],
+    ["a command", { evidence: { toolCalls: 0, commands: 1 } }],
+    ["a changed file", { evidence: { toolCalls: 0, filesChanged: ["draft.md"] } }],
+    ["a send", { evidence: { toolCalls: 0, outward: ["send"] } }],
+    ["an unanswered approval", { approvalAsk: "Send now?" }],
+    ["a silent engine", { cleanEngineExit: false }],
+  ])("does not repeat work after %s", async (_, change) => {
+    const w = world(() => ({ ...exit, ...change }));
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Build");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "failed", executions: 1 });
+    expect(w.host.runs).toHaveLength(1);
+  });
+
+  it("stops after one attempt and never retries a turn with tool calls", async () => {
+    const w = world(node => node.botId === "builder" ? exit : { ...exit, evidence: { toolCalls: 1 } });
+    const first = send(w, chief, "gen-1", undefined, builder, "Build").node;
+    const second = send(w, chief, "gen-1", undefined, tester, "Check").node;
+    for (let i = 0; i < 3; i++) { w.coordinator.tick(); await flush(); }
+    expect(w.coordinator.node(first.id)).toMatchObject({ status: "failed", executions: 2 });
+    expect(w.coordinator.node(second.id)).toMatchObject({ status: "failed", executions: 1 });
+  });
+});
+
+it("does not resurrect a stopped recovery", async () => {
+  const w = world(() => ({ ok: false, text: "engine exited", stalled: true, cleanEngineExit: true, evidence: { toolCalls: 0 } }));
+  const { node } = send(w, chief, "gen-1", undefined, builder, "Build");
+  w.coordinator.tick(); await flush();
+  expect(w.coordinator.node(node.id)?.status).toBe("queued");
+  w.coordinator.cancelDirect(builder.threadId);
+  w.coordinator.tick(); await flush();
+  expect(w.coordinator.node(node.id)).toMatchObject({ status: "cancelled", executions: 1 });
 });

@@ -129,6 +129,27 @@ it("stops unattended work at a reached cap with one line each and one notice, ke
   expect(usage.notBilled).toEqual({ usd: expect.any(Number), turns: expect.any(Number) });
 }, hostTimeout(300_000));
 
+it("answers the repeat of a message or goal whose own turn reached the cap with its first receipt, and refuses a new one", async () => {
+  fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284" });
+  const { url } = fixture.info;
+  const { call, ok } = client(url);
+  for (const mode of ["chat", "goal"]) {
+    const bot = await newBot(url, `Asked for a ${mode}`);
+    const path = `/api/bots/${bot.id}/messages`;
+    const sent = { text: "Check the draft", threadId: bot.activeTaskId, sendId: randomUUID(), mode };
+    await ok("PUT", "/api/usage/caps", { stops: "everything", bots: { [bot.id]: { dailyUsd: 0.01 } } });
+    const first = await ok("POST", path, sent);
+    await expect.poll(async () => (await ok("GET", "/api/usage/caps")).caps[0], { timeout: hostTimeout(30_000) }).toMatchObject({ reached: true });
+
+    const again = await call("POST", path, sent);
+    expect([again.status, again.body.message?.id], JSON.stringify(again.body)).toEqual([202, first.message.id]);
+    const added = await call("POST", path, { ...sent, sendId: randomUUID() });
+    expect([added.status, added.body.code]).toEqual([409, "spend_cap"]);
+    const lines = (await ok("GET", `/api/threads/${bot.activeTaskId}/messages?limit=200`)).messages as any[];
+    expect(lines.filter((line) => line.role === "user" && line.kind === "text")).toHaveLength(1);
+  }
+}, hostTimeout(180_000));
+
 it("takes a headless server's caps from the environment, and they win over the saved ones", async () => {
   fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", OMB_USAGE_CAP_DAILY_TOKENS: "1", OMB_USAGE_CAP_STOPS: "unattended" });
   const { url } = fixture.info;

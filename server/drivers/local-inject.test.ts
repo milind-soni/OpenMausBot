@@ -16,10 +16,8 @@ import { ensureHermesInjectProvider } from "./acp/hermes.ts";
 import { ensureQwenInjectModel } from "./acp/qwen.ts";
 import {
   applyClaudeInject,
-  applyOpenAIInject,
   codexLocalProviderArgs,
   decodeInjectId,
-  encodeInjectId,
   contextWindowsFromPs,
   loadedIdsFromPayloads,
   LOCAL_HOSTS,
@@ -35,18 +33,6 @@ afterEach(() => {
 });
 
 describe("inject ids", () => {
-  it("round-trips a host and API id", () => {
-    expect(decodeInjectId(encodeInjectId("omlx", "GLM-5.2-fp8"))).toEqual({
-      host: "omlx",
-      model: "GLM-5.2-fp8",
-    });
-  });
-
-  it("rejects official cloud slugs", () => {
-    expect(decodeInjectId("claude-sonnet-5")).toBeNull();
-    expect(decodeInjectId("gpt-5.6-sol")).toBeNull();
-  });
-
   it("decodes a Rapid-MLX model id", () => {
     expect(decodeInjectId("rapid_mlx::mlx-community/Qwen3.5-4B-MLX-4bit")).toEqual({
       host: "rapid_mlx",
@@ -442,16 +428,6 @@ describe("mergeLocalInject", () => {
     expect(downloaded).toMatchObject({ custom: true, contextWindow: 131072 });
     expect(downloaded?.loaded).toBeUndefined();
     expect(catalog.options.some((option) => option.id.includes("@") || option.id.includes("vector-model") || option.id.includes("acme/router"))).toBe(false);
-  });
-});
-
-describe("applyOpenAIInject", () => {
-  it("points an OpenAI-compatible CLI at the local host", () => {
-    const env: Record<string, string | undefined> = {};
-    const applied = applyOpenAIInject(env, "omlx::MiniMax-M3-4bit");
-    expect(applied).toEqual({ model: "MiniMax-M3-4bit", injected: true });
-    expect(env.OPENAI_BASE_URL).toBe("http://127.0.0.1:8080/v1");
-    expect(env.OPENAI_API_KEY).toBe("omlx");
   });
 });
 

@@ -1,4 +1,4 @@
-import { clip, peerName } from "./peer-roster.ts";
+import { clip } from "./peer-roster.ts";
 
 /** An indeterminate follow-up may already be in the running turn. It must not be sent again. */
 export type PeerDeliveryOutcome = "queued" | "injected" | "indeterminate" | "failed";
@@ -36,9 +36,6 @@ export function peerDeliveryReceipt(receipt: PeerDeliveryReceipt): PeerDeliveryR
   };
 }
 
-const named = (receipt: PeerDeliveryReceipt): string =>
-  peerName(receipt.botName ?? "") || peerName(receipt.botId) || "teammate";
-
 /** The coordinate call refused only to say there is nothing left for its message to do: it had a refusal, and every
  * refusal's own words came from a receipt that said so. One part's instruction to finish is not the whole call's
  * verdict, and a receipt that said anything else keeps the call a failure. */
@@ -74,11 +71,4 @@ export async function withTargetsHere<Call extends { botIds: string[] }>(call: C
   return { status: ok ? 200 : rest.status, body: { ...restBody, receipts: [...receipts, ...theirs],
     ...(ok ? { message: [mine, rest.body.message].filter(Boolean).join(" "), ...(notSent.length ? { notSent: notSent.join("; ") } : {}) } : { error: errors.join("; ") }),
     ...(instructionOnly ? { instructionOnly: true } : {}) } };
-}
-
-export function renderPeerDeliveryReceipts(receipts: readonly PeerDeliveryReceipt[]): string {
-  if (!receipts.length) return "";
-  const line = (receipt: PeerDeliveryReceipt) => `${named(receipt)}: ${receipt.outcome} — ${receipt.detail}`;
-  if (receipts.length === 1) return `Delivery to ${line(receipts[0]!)}`;
-  return ["Delivery receipts:", ...receipts.map(receipt => `- ${line(receipt)}`)].join("\n");
 }

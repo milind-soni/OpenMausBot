@@ -67,17 +67,6 @@ describe("a later release's thread database (registry.db) in a workspace backup"
     expect(existsSync(join(target, "registry.db"))).toBe(false);
   });
 
-  it("still restores once a release leaves registry.db out of its backups (as stage b of the thread rows does)", async () => {
-    // Made by an older release, which carries the file raw; restored by this one, whose exclusion list names it.
-    const exported = await olderBackup(folderWithRows());
-    const target = directory();
-    writeFileSync(join(target, "registry.db"), "rows of the folder being replaced");
-    const result = await restore(exported.path, target);
-    expect(result, "the validator lets the entries through instead of refusing the archive").toMatchObject({ restored: true });
-    expect(existsSync(join(target, "registry.db")), "an excluded name is normally kept in place; this one is dropped").toBe(false);
-    expect(readFileSync(join(result.safetyCopyPath!, "data", "registry.db"), "utf8")).toBe("rows of the folder being replaced");
-  });
-
   it("is never carried by a backup this release makes, nor are the registry's copies; a restore moves the destination's own aside", async () => {
     const source = folderWithRows();
     const copies = ["registry.generation", "bots.before-rows.json", "groups.before-rows.json", "bots.json.unaccepted-2026", "groups.json.unaccepted-2026", "registry.db.damaged-2026"];

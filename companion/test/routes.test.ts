@@ -175,7 +175,6 @@ describe("what the app may do", () => {
     ["GET", "/api/threads/th_1/export"],
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
-    ["GET", "/api/bots/bot_123/skills"],
     ["GET", "/api/bots/bot_123/quick-actions"],
     ["POST", "/api/attachments"],
     ["GET", "/api/attachments/avatar-123.webp"],
@@ -246,6 +245,7 @@ describe("what the app may do", () => {
     ["PATCH", "/api/mcp/servers/warehouse"],
     ["POST", "/api/mcp/servers/warehouse/test"],
     ["POST", "/api/mcp/servers/warehouse/sign-in"],
+    ["DELETE", "/api/mcp/servers/warehouse/sign-in"],
     ["GET", "/api/mcp/servers/warehouse/sign-in/0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"],
     ["POST", "/api/mcp/servers/warehouse/sign-in/0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"],
     ["GET", "/api/webhooks"],
@@ -382,7 +382,7 @@ describe("what it may not", () => {
       ["PUT", "/api/mcp/servers/warehouse"],
       ["DELETE", "/api/mcp/servers/warehouse"],
       ["POST", "/api/mcp/servers/warehouse/sign-out"],
-      ["DELETE", "/api/mcp/servers/warehouse/sign-in"],
+      ["DELETE", "/api/mcp/servers/Warehouse/sign-in"],
       ["POST", "/api/mcp/servers/Warehouse/test"],
       ["POST", "/api/mcp/servers/warehouse/sign-in/not-a-flow"],
       ["GET", "/api/mcp/servers/../config"],
@@ -1040,4 +1040,15 @@ describe("browser control", () => {
     expect(allowed("GET", "/api/bots/b1/browser/live?x=1")).toBe(false);
     expect(isBrowserControlAccess("GET", "/api/bots/b1/browser/live/extra")).toBe(false);
   });
+});
+
+it("limits paired speech to direct posts and the room audience and send routes", () => {
+  for (const [method, path] of [["POST", "/api/bots/a/point-destination"], ["POST", "/api/bots/a/speech"], ["GET", "/api/groups/r/speech"], ["POST", "/api/groups/r/speech"]]) {
+    expect(ask(method, path, false)?.status).toBe(401);
+    expect(allowed(method, path)).toBe(true);
+    expect(allowed(method, path + "/extra")).toBe(false);
+  }
+  expect(allowed("GET", "/api/bots/a/point-destination")).toBe(false);
+  expect(allowed("GET", "/api/bots/a/speech")).toBe(false);
+  expect(allowed("DELETE", "/api/groups/r/speech")).toBe(false);
 });

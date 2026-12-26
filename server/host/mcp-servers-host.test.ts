@@ -279,11 +279,19 @@ it("starts a server with its key read from the Vault, tells a bot the item keeps
   expect(JSON.stringify(cfg.mcpServers)).not.toContain("sk_fake-mounted");
   expect(started.find((line) => line.startsWith("stripe:"))).toContain(`vault:${secret.id}`);
   expect(host.mounted(IRIS).plain).toEqual({ command: "npx", args: ["plain-mcp"], env: { TOKEN: "plain-value" } });
+  expect(await host.current(IRIS, "stripe")).toEqual(mounted.stripe);
+  for (const name of ["gone", "constructor"]) expect(await host.current(IRIS, name), name).toBeUndefined();
   expect(Object.keys(host.mounted(PAUL))).toEqual(["plain"]);
+  expect(await host.current(PAUL, "stripe")).toBeUndefined();
+  expect(await host.current({ ...PAUL, toolScope: { allow: ["mcp:plain:*"] } }, "plain")).toEqual(mounted.plain);
+  expect(await host.current({ ...PAUL, toolScope: { deny: ["mcp:plain:*"] } }, "plain"), "left out by the bot's tool selection").toBeUndefined();
   expect(host.off(PAUL)).toEqual([{ name: "stripe", error: expect.stringContaining("kept to other bots"), key: true }]);
   expect(host.listing({ name: "stripe" })).toEqual({ name: "stripe" });
   vault.removeSecret(secret.id);
   expect(host.mounted(IRIS).stripe).toBeUndefined();
+  expect(await host.current(IRIS, "stripe")).toBeUndefined();
+  (cfg.mcpServers!.plain as { enabled?: boolean }).enabled = false;
+  expect(await host.current(IRIS, "plain"), "turned off").toBeUndefined();
   expect(host.off(IRIS)).toEqual([{ name: "stripe", error: expect.stringContaining("no longer in the Vault"), key: true }]);
   expect(host.listing({ name: "stripe" })).toEqual({ name: "stripe", keyOff: true });
   expect(told.join()).not.toContain("doesn't start");
@@ -418,26 +426,4 @@ it("still forgets the sign-in when forgetting the server's Vault items fails", (
   const host = createMcpServersHost({ dataDir: data, cfg: () => cfg, persist: (next) => { cfg.mcpServers = next; }, bots: () => [IRIS], startsServers: () => true, boxed: () => false, policy: (servers) => servers, tell: () => {}, keys, forgetSignIn: (name) => forgotten.push(name) });
   expect(() => host.botDeleted("iris")).toThrow("vault write failed");
   expect(forgotten).toEqual(["linear_iris"]);
-});
-
-it("gives every bot the memory servers beside its own list, under the organisation's policy", () => {
-  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-memory-"));
-  dirs.push(data);
-  const cfg = { mcpServers: { notes: { command: "npx", args: ["-y", "@x/notes-mcp"], enabled: true } } } as AppConfig;
-  const memory = { type: "http" as const, url: "https://api.hindsight.ai/mcp/mausbot-rosa/", headers: { Authorization: "Bearer hsk_x" } };
-  let blocked = false;
-  const host = createMcpServersHost({
-    dataDir: data,
-    cfg: () => cfg,
-    persist: () => {},
-    bots: () => [ROSA],
-    startsServers: () => true,
-    boxed: () => false,
-    policy: (servers) => (blocked ? Object.fromEntries(Object.entries(servers).filter(([name]) => name !== "hindsight-memory")) : servers),
-    tell: () => {},
-    memory: (bot) => ({ "hindsight-memory": { ...memory, url: `https://api.hindsight.ai/mcp/mausbot-${bot.id}/` } }),
-  });
-  expect(host.mounted(ROSA), "Rosa's own list is empty, and memory is still hers").toEqual({ "hindsight-memory": memory });
-  blocked = true;
-  expect(host.mounted(ROSA)).toEqual({});
 });

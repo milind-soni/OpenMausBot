@@ -2,11 +2,13 @@
 
 import { newId } from "./contracts.ts";
 import { chatFollowups, saveChatFollowup, settleChatFollowups, type FollowupPayload } from "./message-db.ts";
+import { reorderChatFollowups } from "./followup-reorder.ts";
 import { drainCoalesceHead } from "./admission.ts";
 import { spokenLineFields } from "./live-call-record.ts";
 import { workOriginSchema, type WorkOrigin } from "./peer-provenance.ts";
 import type { BotQueuedMessages, ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { BotRecord, Message } from "./store.ts";
+import { isTurnCommand } from "./turn-commands.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 
 export interface SteerStore {
@@ -47,10 +49,11 @@ interface QueueEntry {
     rowId?: string;
     /** Bot ids picked from the @ list. */
     mentions?: string[];
+    tagAnswers?: true;
   }>;
 }
 
-export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions">;
+export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions" | "tagAnswers">;
 
 const queues = new Map<string, QueueEntry>();
 
@@ -58,6 +61,8 @@ export interface HeldSteerQueue {
   botId: string;
   threadId: string;
   items: QueueEntry["items"];
+  /** The whole queue's order when these left it, so restored lines return to their places among those that stayed. */
+  order: string[];
 }
 
 /** Placement hints stored beside a follow-up payload; rows from older builds do not carry them. */
@@ -133,7 +138,7 @@ export function queueSteeredMessage(
   botId: string,
   threadId: string,
   text: string,
-  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; aheadOfOthers?: string } = {},
+  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; tagAnswers?: true; aheadOfOthers?: string } = {},
 ): QueuedSteer {
   const id = newId();
   const entry = queues.get(threadId) ?? { botId, items: [] };
@@ -160,6 +165,7 @@ export function queueSteeredMessage(
     ...(options.relay ? { relay: options.relay } : {}),
     ...(options.rowId ? { rowId: options.rowId } : {}),
     ...(options.mentions?.length ? { mentions: options.mentions } : {}),
+    ...(options.tagAnswers ? { tagAnswers: true as const } : {}),
   };
   const placed: PlacedPayload = {
     ...item,
@@ -215,6 +221,7 @@ export function drainSteeredMessages(
 ): void {
   // deleting only the entry being visited is safe under Map iteration
   for (const [threadId, entry] of queues) {
+    if (steering.has(threadId)) continue;
     const bot = store.projectBotForTask
       ? store.projectBotForTask(entry.botId, threadId)
       : store.bot(entry.botId);
@@ -271,7 +278,8 @@ export function drainSteeredMessages(
         appended.map((message) => message.id),
         // One unattended line makes the turn unattended: a person's words in the group cannot re-attend a bot's own.
         group.some((item) => item.unattended === true),
-        { trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin, ...(mentions.length ? { mentions } : {}) },
+        { trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin, ...(mentions.length ? { mentions } : {}),
+          ...(group.some((item) => item.tagAnswers) ? { tagAnswers: true as const } : {}) },
       );
     } catch (error) { console.warn("steer-queue: queued dispatch threw", error); running = Promise.reject(error); }
     void Promise.resolve(running).then(
@@ -286,8 +294,12 @@ function coalesceIdentity(item: QueueEntry["items"][number]): string {
   if (item.peerAsk?.incident) return "incident";
   if (item.peerAsk) return `peer:${item.peerAsk.botId}:${item.unattended === true ? "unattended" : "attended"}:${JSON.stringify(item.origin ?? null)}`;
   if (item.unattended === true) return "unattended";
+  // Joined to other lines, a command is no longer one.
+  if (isTurnCommand(item.text)) return `command:${item.messageId}`;
+  const mode = item.tagAnswers ? "tags:" : "";
   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
-  return item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person;
+  const source = mode + (item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person);
+  return item.fromApp ? JSON.stringify(["app", item.fromApp.messageId, source]) : source;
 }
 
 export function queuedSteeredMessage(
@@ -308,6 +320,37 @@ export function queuedSteerSender(botId: string, threadId: string, queueId: stri
   return item.sender ? { sender: item.sender } : {};
 }
 
+export function queuedSteerSenders(botId: string, threadId: string): Array<{ queueId: string; sender?: ResolvedSender }> | null {
+  const entry = queues.get(threadId);
+  if (!entry || entry.botId !== botId) return null;
+  const visible = entry.items.filter((item) => !item.rowId);
+  if (!visible.length) return null;
+  return visible.map((item) => (item.sender ? { queueId: item.messageId, sender: item.sender } : { queueId: item.messageId }));
+}
+
+export function reorderSteeredMessages(botId: string, threadId: string, orderedIds: readonly string[]): boolean {
+  const entry = queues.get(threadId);
+  if (!entry || entry.botId !== botId || !orderedIds.length) return false;
+  const hidden = entry.items.filter((item) => Boolean(item.rowId));
+  const visible = entry.items.filter((item) => !item.rowId);
+  const byId = new Map(visible.map((item) => [item.messageId, item]));
+  const seen = new Set<string>();
+  const front: QueueEntry["items"] = [];
+  for (const id of orderedIds) {
+    if (seen.has(id)) return false;
+    const item = byId.get(id);
+    if (!item) return false;
+    seen.add(id);
+    front.push(item);
+  }
+  const rest = visible.filter((item) => !seen.has(item.messageId));
+  const items = [...hidden, ...front, ...rest];
+  reorderChatFollowups("bot", botId, threadId, items.map((item) => item.messageId));
+  queues.set(threadId, { botId: entry.botId, items });
+  changed();
+  return true;
+}
+
 export function cancelSteeredMessage(botId: string, messageId: string, expectedThreadId?: string): boolean {
   for (const [threadId, entry] of queues) {
     if (entry.botId !== botId || (expectedThreadId !== undefined && threadId !== expectedThreadId)) continue;
@@ -322,23 +365,65 @@ export function cancelSteeredMessage(botId: string, messageId: string, expectedT
   return false;
 }
 
-/** The entry leaves first, so a racing settle cannot also dispatch these words; the caller must restore or settle it. */
-export function holdSteeredQueue(botId: string, threadId: string, queueId: string): HeldSteerQueue | null {
+/** Tells the model something with a line that already waits: `note` goes after the person's words, never on their chip or row. */
+export function noteQueuedMessage(threadId: string, queueId: string, note: string): void {
+  const item = queues.get(threadId)?.items.find((candidate) => candidate.messageId === queueId);
+  if (item) item.prompt = `${item.prompt}\n\n${note}`;
+}
+
+const steering = new Map<string, number>();
+
+/** An engine may never answer a steer: the queue then goes on without the lines in flight. */
+export const STEER_HOLD_MS = 30_000;
+
+/** Runs `steer` with the thread's queue held back: a turn that ends meanwhile would run a command that stayed behind ahead of
+ * the lines in flight. The caller drains the queue after; `drain` runs it when no answer came in STEER_HOLD_MS. */
+export async function withQueueHeldBack<T>(threadId: string, drain: () => void, steer: () => Promise<T>): Promise<T> {
+  let held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
+    const left = steering.get(threadId)! - 1;
+    if (left) steering.set(threadId, left);
+    else steering.delete(threadId);
+  };
+  steering.set(threadId, (steering.get(threadId) ?? 0) + 1);
+  const late = setTimeout(() => { release(); drain(); }, STEER_HOLD_MS);
+  late.unref?.();
+  try { return await steer(); } finally {
+    clearTimeout(late);
+    release();
+  }
+}
+
+/** The entry leaves first, so a racing settle cannot also dispatch these words; the caller must restore or settle it.
+ * Lines that `stays` picks keep waiting in the queue; when it picks every line, `items` is empty and nothing left. */
+export function holdSteeredQueue(botId: string, threadId: string, queueId: string,
+  stays: (item: QueueEntry["items"][number]) => boolean = () => false): HeldSteerQueue | null {
   const entry = queues.get(threadId);
   if (!entry || entry.botId !== botId || !entry.items.some((item) => item.messageId === queueId)) return null;
-  settleChatFollowups(entry.items.map((item) => item.messageId), "dispatching");
-  queues.delete(threadId);
+  const order = entry.items.map((item) => item.messageId);
+  const staying = entry.items.filter(stays), items = entry.items.filter((item) => !staying.includes(item));
+  if (!items.length) return { botId, threadId, items, order };
+  settleChatFollowups(items.map((item) => item.messageId), "dispatching");
+  if (staying.length) queues.set(threadId, { botId, items: staying });
+  else queues.delete(threadId);
   changed();
-  return { botId, threadId, items: entry.items };
+  return { botId, threadId, items, order };
 }
 
 export function restoreHeldSteeredQueue(held: HeldSteerQueue): void {
+  if (!held.items.length) return;
   const existing = queues.get(held.threadId);
   if (existing && existing.botId !== held.botId) throw new Error("queued task belongs to another bot");
   settleChatFollowups(held.items.map((item) => item.messageId), "pending");
+  const place = (item: QueueEntry["items"][number]) => {
+    const at = held.order.indexOf(item.messageId);
+    return at < 0 ? held.order.length : at;
+  };
   queues.set(held.threadId, {
     botId: held.botId,
-    items: existing ? [...held.items, ...existing.items] : held.items,
+    items: existing ? [...held.items, ...existing.items].sort((a, b) => place(a) - place(b)) : held.items,
   });
   changed();
 }

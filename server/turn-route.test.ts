@@ -69,6 +69,15 @@ const mixed: ModelCatalog = {
   ],
 };
 
+const openAIKey: ModelCatalog = {
+  default: "gpt-6.2-sol",
+  options: [
+    { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
+    { id: "gpt-6-luna", label: "gpt-6-luna", quick: { variant: "none" } },
+    { id: "gpt-5.4-mini", label: "gpt-5.4-mini" },
+  ],
+};
+
 describe("fastModelFor", () => {
   it("finds the engine's quick variant", () => {
     expect(fastModelFor(claude, "claude-opus-5")).toBe("claude-haiku-4-5");
@@ -87,6 +96,12 @@ describe("fastModelFor", () => {
   it("keeps a model that is already fast, and gives up without a catalog", () => {
     expect(fastModelFor(claude, "claude-haiku-4-5")).toBe("claude-haiku-4-5");
     expect(fastModelFor(undefined, "claude-opus-5")).toBeUndefined();
+  });
+
+  it("takes a small model the engine points out by itself, and keeps a bot already on it", () => {
+    expect(fastModelFor(openAIKey, "gpt-6.2-sol")).toBe("gpt-6-luna");
+    expect(fastModelFor(openAIKey, "gpt-6-luna")).toBe("gpt-6-luna");
+    expect(fastModelFor(openAIKey, "gpt-6.2-sol", new Set(["gpt-6-luna"]))).toBe("gpt-5.4-mini");
   });
 
   it("does not treat two absent provider identities from different model families as compatible", () => {
@@ -134,6 +149,12 @@ describe("routeTurn", () => {
 
   it("moves a simple line of a conversational bot to the quick model", () => {
     expect(routeTurn(base)).toEqual({ tier: "simple", model: "claude-haiku-4-5", quickModel: "Claude Haiku 4.5" });
+  });
+
+  it("runs a simple line at the quick model's own level", () => {
+    const onKey = { ...base, model: "gpt-6.2-sol", effort: undefined, variant: "high", catalog: openAIKey };
+    expect(routeTurn(onKey)).toEqual({ tier: "simple", model: "gpt-6-luna", variant: "none", quickModel: "gpt-6-luna" });
+    expect(routeTurn({ ...onKey, model: "gpt-6-luna" })).toEqual({ tier: "simple", model: "gpt-6-luna", variant: "high" });
   });
 
   it("keeps the configured model and effort for complex work", () => {

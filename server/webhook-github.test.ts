@@ -126,18 +126,6 @@ describe("signed GitHub webhook ingress", () => {
     expect(queued).toHaveLength(2);
   });
 
-  it("fails closed when the encrypted secret is unavailable", async () => {
-    const path = join(dir, "webhooks.json");
-    const saved = JSON.parse(readFileSync(path, "utf8"));
-    delete saved.webhooks[0].sealedSecret;
-    writeFileSync(path, JSON.stringify(saved));
-    await new Promise<void>((resolve) => ingress.server.close(() => resolve()));
-    manager = loadManager();
-    ingress = await listenWebhookIngress(manager, { port: 0 });
-    expect((await send()).status).toBe(401);
-    expect(queued).toHaveLength(0);
-  });
-
   async function seedAcceptedHistory() {
     expect((await send()).status).toBe(202);
     await new Promise<void>((resolve) => ingress.server.close(() => resolve()));

@@ -4,14 +4,19 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TraceGroup, TraceStep, TraceTool, TraceTurn } from "../../shared/usage-trace.ts";
 import { monthKey, type UsageRow } from "../usage-ledger.ts";
-import { groupRuns, linkTurns, summarizeRoot, traceTurn } from "./build.ts";
-import { ledgerRows } from "./ledger.ts";
+import { HeldSecrets } from "../vault-store.ts";
+import { createTurnTree, groupRuns, summarizeRoot, traceTurn } from "./build.ts";
 import { createTraceService } from "./service.ts";
 import { appendSpans, flushSpans, type SpanRecord } from "./spans.ts";
 
 const T0 = Date.UTC(2026, 9, 22, 9, 0, 0);
 const iso = (ms: number) => new Date(T0 + ms).toISOString();
 const noBot = () => null;
+const linkTurns = (rows: UsageRow[], ...live: Parameters<ReturnType<typeof createTurnTree>["roots"]>) => {
+  const tree = createTurnTree();
+  rows.forEach(tree.add);
+  return tree.roots(...live);
+};
 
 function row(fields: Partial<UsageRow> & Pick<UsageRow, "threadId" | "botId">): UsageRow {
   return {
@@ -102,24 +107,6 @@ describe("trace tree", () => {
 describe("trace service", () => {
   const dirs: string[] = [];
   afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
-
-  it("reads only the ledger lines added since the last read, once, however many requests overlap", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omb-trace-ledger-"));
-    dirs.push(dataDir);
-    mkdirSync(join(dataDir, "usage"), { recursive: true });
-    const ledger = join(dataDir, "usage", `${monthKey(new Date(T0))}.jsonl`);
-    const add = (n: number) => { for (let index = 0; index < n; index += 1) appendFileSync(ledger, JSON.stringify(timed(`t-${Math.random()}`, "bot", "x", 0, 10)) + "\n"); };
-    const range: [string, number, number] = [dataDir, T0 - 60_000, T0 + 60_000];
-    add(3);
-    expect(await ledgerRows(...range)).toHaveLength(3);
-    add(2);
-    appendFileSync(ledger, '{"half a line');
-    const [first, second] = await Promise.all([ledgerRows(...range), ledgerRows(...range)]);
-    expect([first.length, second.length]).toEqual([5, 5]);
-    appendFileSync(ledger, '", "x": 1}\n');
-    add(1);
-    expect(await ledgerRows(...range)).toHaveLength(6);
-  });
 
   it("builds a 500-span trace from disk in well under 100 ms and pages the runs list", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "omb-trace-service-"));
@@ -228,5 +215,25 @@ describe("trace service", () => {
     const title = page.roots[0]!.title;
     expect(title).not.toContain(password.slice(0, 40));
     expect(title.length).toBeLessThanOrEqual(140);
+  });
+
+  it("masks a held value the sample cuts even when a custom word overlaps the part that is shown", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-trace-title-word-"));
+    dirs.push(dataDir);
+    mkdirSync(join(dataDir, "usage"), { recursive: true });
+    appendFileSync(join(dataDir, "usage", `${monthKey(new Date(T0))}.jsonl`), JSON.stringify(timed("bot", "bot", "t1", 0, 5_000)) + "\n");
+    // The sample ends 40 characters into the password, and a custom word sits inside those 40.
+    const password = "AbCdEf0123456789".repeat(4);
+    const word = password.slice(8, 28);
+    const removeWord = new HeldSecrets({ version: 0, secretValuesFor: () => [], wordValuesFor: () => [word] }).attach();
+    try {
+      const service = createTraceService({
+        dataDir, recorder: { liveTurns: () => [] }, liveBot: () => null, now: () => T0 + 10_000,
+        messages: () => [{ id: "m1", role: "user", kind: "text", text: `Check ${" ".repeat(514)}${password}`, at: T0 - 100 }],
+        heldValues: () => [password],
+      });
+      const page = await service.list({ from: new Date(T0), to: new Date(T0 + 10_000) }, { offset: 0, limit: 10 }, () => true);
+      expect(page.roots[0]!.title).not.toContain(password.slice(0, 8));
+    } finally { removeWord(); }
   });
 });

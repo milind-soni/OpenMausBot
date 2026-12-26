@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
+import { LONG_TEXT } from "../testing/slow-stream.ts";
 import { createPlaceProxy, frameForBot, listenPlacePort, parsePlaceSession, placedPath, placedRequest, relayFrames, type PlaceProxy } from "./place-proxy.ts";
 
 const TOKEN = "omb_sess_test-token-0123456789";
@@ -224,6 +225,19 @@ describe("the conversation of a My Cloud bot, through this computer's server", (
 });
 
 describe("the bot's live stream", () => {
+  it("passes every frame on to a page slower than My Cloud, long text outside ASCII included", async () => {
+    const count = 150;
+    streamTo = (res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (let id = 0; id < count; id++) res.write(`id: s:${id}\ndata: ${JSON.stringify({ kind: "message", threadId: "t1", message: { id: `m${id}`, role: "bot", kind: "text", text: LONG_TEXT } })}\n\n`);
+      res.end();
+    };
+    const answer = await ask("/api/places/cloud/events?bot=cloud%3Ascout", { signal: AbortSignal.timeout(20_000) });
+    await new Promise((done) => setTimeout(done, 1_000)); // the page is busy, and the sockets between them fill up
+    const text = await answer.text();
+    expect([...text.matchAll(/^id: s:(\d+)$/gm)].map((match) => Number(match[1]))).toEqual(Array.from({ length: count }, (_, id) => id));
+  }, 30_000);
+
   it("passes each of the bot's frames on as it arrives, in the page's ids, and nothing of My Cloud's other bots", async () => {
     let more!: () => void;
     const later = new Promise<void>((done) => { more = done; });
@@ -842,6 +856,15 @@ describe("what the panel of a bot open in place reads of its place", () => {
     expect(await codeOf(await ask("/api/places/cloud/routines/r1", { method: "PATCH", body: JSON.stringify({ botId: "cloud:ledger" }) }))).toBe("place_unsupported");
     expect(seen.filter(({ method }) => method !== "GET").map(({ method, url, body }) => `${method} ${url} ${body}`)).toEqual([
       `POST /api/routines ${JSON.stringify({ botId: "scout", title: "Trains", groupId: null })}`, `PATCH /api/routines/r1 ${JSON.stringify({ enabled: false })}`, "POST /api/routines/r1/run {}", "DELETE /api/routines/r1 ",
+    ]);
+  });
+
+  it("hands a Run now's own args to the place as the page wrote them, and an empty body for one that has none", async () => {
+    const args = { env: "staging", threadId: "cloud:someone-elses" };
+    expect((await ask("/api/places/cloud/routines/r1/run", { method: "POST", body: JSON.stringify({ args }) })).status).toBe(200);
+    expect((await ask("/api/places/cloud/routines/r1/run", { method: "POST" })).status).toBe(200);
+    expect(seen.filter(({ method }) => method !== "GET").map(({ method, url, body }) => `${method} ${url} ${body}`)).toEqual([
+      `POST /api/routines/r1/run ${JSON.stringify({ args })}`, "POST /api/routines/r1/run {}",
     ]);
   });
 

@@ -1,12 +1,14 @@
 import { join } from "node:path";
+import { ENGINE_RECOVERY, cleanExit } from "./host/engine-recovery.ts";
 
 import type { BeginTurnRequest, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffLimit, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
 import { eventOrigin, OUTSIDE_EVENT, type WorkOrigin } from "./peer-provenance.ts";
-import { composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
+import { composeEnvelope, composeQuestion, composeReports, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
 import { handoffLimits } from "./runtime/handoff-limits.ts";
 import { Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
+import { pendingWork } from "./runtime/work-pending.ts";
 import { outwardChoice, outwardOnly, personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
@@ -121,6 +123,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.cards !== undefined) node.cards = a.cards;
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
+  if (a.sourceMessageId !== undefined) node.sourceMessageId = a.sourceMessageId;
   if (a.parentId !== undefined) node.parentId = a.parentId;
   if (groupId !== undefined) node.groupId = groupId;
   if (a.batchKey !== undefined) node.requestBatchKey = a.batchKey;
@@ -158,9 +161,12 @@ const JOIN_POLL_MS = 1_000;
 const JOINED_NOTE = "Another teammate asked this a moment ago, so it was answered once, for both of you:";
 
 export class RuntimeCoordinator implements Coordinator {
+  private readonly awaitingRecoveryProgress = new Set<string>();
+  private readonly recoveryChanged: (() => void) | undefined;
   private readonly host: CoordinatorHost;
   private readonly handoffLimit: HandoffLimit | undefined;
   private readonly store: RuntimeStore;
+  private readonly pending: () => ReadonlySet<string>;
   private readonly runtime: Runtime;
   private readonly legacyFile: string | undefined;
   private readonly legacyDir: string | undefined;
@@ -178,6 +184,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   constructor(options: CoordinatorOptions) {
     this.host = options.host;
+    this.recoveryChanged = options.wrote;
     this.handoffLimit = options.handoffLimit;
     this.legacyDir = options.dataDir === ":memory:" ? undefined : options.dataDir;
     this.legacyFile = this.legacyDir === undefined ? undefined : join(this.legacyDir, "room-handoffs.json");
@@ -186,6 +193,7 @@ export class RuntimeCoordinator implements Coordinator {
     this.log = options.log ?? ((line) => console.error("coordinator:", line));
     const store = openRuntimeStore(options.dataDir === ":memory:" ? ":memory:" : join(options.dataDir, "runtime.db"));
     this.store = options.wrote ? announcingWrites(store, options.wrote) : store;
+    this.pending = pendingWork(this.store);
     this.runtime = new Runtime(this.store, this.runner(), {
       clock: { now: () => this.now(), monotonic: () => performance.now() },
       limits: { depth: 4, requests: REQUESTS_PER_ROOT, executions: EXECUTIONS_PER_ROOT, turnStallMs: TURN_STALL_MS, inputWaitMs: PARKED_LIMIT_MS, inputRemindMs: PARKED_REMIND_MS, ...handoffLimits(), ...options.runtimeLimits },
@@ -316,7 +324,7 @@ export class RuntimeCoordinator implements Coordinator {
     const existing = siblings.findLast(c => c.assignee.botId === target.botId && c.assignee.destination.groupId === target.groupId && c.brief === brief && c.mode === mode
       && (!own || c.assignee.destination.threadId === target.threadId));
     if (existing && !(rework && isTerminal(existing))) return { node: view(existing, parent), duplicate: true };
-    const limited = this.handoffLimit?.refusal(target.botId, () => this.live().filter(a => a.parentId !== undefined).length, parent.origin.kind === "person" ? "user" : "outside");
+    const limited = this.handoffLimit?.refusal(target.botId, () => this.live().filter(a => a.parentId !== undefined).length, parent.origin.kind === "person" ? "user" : "outside", source.threadId);
     if (limited) throw new Error(limited);
     if (mode === "work" && !rework && !own && siblings.some(c => c.mode === "work" && kindOf(c.assignee.destination.groupId, parent) === kind &&
       c.assignee.destination.groupId === target.groupId && c.assignee.botId === target.botId && c.status === "completed")) throw new Error(ALREADY_COMPLETED);
@@ -397,6 +405,11 @@ export class RuntimeCoordinator implements Coordinator {
       .map(({ a, parent }) => view(a, parent));
   }
 
+  workPending(threadId: string): boolean {
+    this.ready();
+    return this.pending().has(threadId);
+  }
+
   runningIn(threadId: string): HandoffView[] {
     this.ready();
     return this.store.all({ nonTerminal: true, assigneeThreadId: threadId }).map(a => this.project(a)).filter(n => n.status === "running");
@@ -419,6 +432,7 @@ export class RuntimeCoordinator implements Coordinator {
       level: req.level,
       ...(opener?.requester.kind === "external_runtime" ? { reply: "poll" as const } : {}),
       ...(req.goalRunId ? { goalRunId: req.goalRunId } : {}),
+      ...(!address.groupId && !opener && req.origin?.kind === "user" && req.sourceMessageId ? { sourceMessageId: req.sourceMessageId } : {}),
     });
     return this.project(row);
   }
@@ -673,7 +687,10 @@ export class RuntimeCoordinator implements Coordinator {
 
   progress(threadId: string): void {
     this.ready();
-    for (const n of this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) this.runtime.progress(n.id);
+    for (const n of this.store.all({ nonTerminal: true, assigneeThreadId: threadId })) if (n.status === "running") {
+      this.runtime.progress(n.id);
+      if (this.awaitingRecoveryProgress.delete(n.id)) this.recoveryChanged?.();
+    }
   }
 
   held(threadId: string, why: string): void {
@@ -701,7 +718,11 @@ export class RuntimeCoordinator implements Coordinator {
         const node = this.project(a);
         return host.busy(node) ? host.holdReason?.(node) ?? false : true;
       },
-      run: (a, input, signal) => this.run(a, input, signal),
+      run: (a, input, signal) => {
+        if (!a.parentId || (a.restart !== "rerun" && input.continuation?.note !== ENGINE_RECOVERY)) return this.run(a, input, signal);
+        this.awaitingRecoveryProgress.add(a.id);
+        return this.run(a, input, signal).finally(() => this.awaitingRecoveryProgress.delete(a.id));
+      },
       park: (a, question, restored) => host.park(this.project(a), question, restored),
       remind: (a, closesAt) => host.remind?.(this.project(a), closesAt),
       report: (a, parent) => host.report(view(a, parent), parent && this.project(parent)),
@@ -750,7 +771,10 @@ export class RuntimeCoordinator implements Coordinator {
     })));
     const body = resumed
       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
-        settled.map(child => composeReport(child.delivered ? withheldAs(child, child.delivered.withheld) : this.readable(child, a, node), this.host.names(view(child, a), node))),
+        composeReports(settled.map(child => ({
+          assignment: child.delivered ? withheldAs(child, child.delivered.withheld) : this.readable(child, a, node),
+          names: this.host.names(view(child, a), node),
+        }))),
         asked.map(child => composeQuestion(this.readable(child, a, node), this.host.names(view(child, a), node))),
         settled.flatMap(child => child.status === "failed" && child.fault ? [{ fault: child.fault, who: this.host.names(view(child, a), node).assignee }] : []),
         limits)
@@ -767,6 +791,9 @@ export class RuntimeCoordinator implements Coordinator {
     if (result.cards) return { kind: "needs_input", question: result.cards.question, cards: result.cards.ids, ...evidence(result) };
     const question = root ? undefined : handoffQuestion(result);
     if (!root && a.origin.kind === "person" && result.approvalAsk && !result.stalled && question === undefined) return { kind: "needs_input", question: result.approvalAsk, ...evidence(result) };
+    if (!root && !node.groupId && a.mode === "work" && !result.approvalAsk && a.executions === 1 && cleanExit(result) && !this.store.children(a.id).length) {
+      return { kind: "continue", text: result.text, note: ENGINE_RECOVERY, ...evidence(result) };
+    }
     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...(result.failure ? { failure: result.failure } : {}), ...evidence(result) };
     const currentParent = a.parentId ? this.store.get(a.parentId) : undefined;
     if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, currentParent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
@@ -866,7 +893,9 @@ export class RuntimeCoordinator implements Coordinator {
   }
 
   private project(a: Assignment): HandoffView {
-    return view(a, a.parentId ? this.store.get(a.parentId) : undefined);
+    const node = view(a, a.parentId ? this.store.get(a.parentId) : undefined);
+    if (node.status === "running" && this.awaitingRecoveryProgress.has(a.id)) node.recovering = true;
+    return node;
   }
 }
 

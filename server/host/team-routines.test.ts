@@ -20,19 +20,20 @@ function fixture(team = true) {
   ];
   const writers = new Map<string, string>();
   const opened: Array<[string, string, string]> = [];
+  const listed: Routine[] = [];
   const deps: TeamRoutinesDeps = {
     team,
     privateTo: (threadId) => starters.get(threadId) ?? null,
     task: (_botId, threadId) => tasks.find((task) => task.threadId === threadId),
     ownBot: (botId) => (botId === "bobs-mausbot" ? bob : null),
-    routines: () => null,
+    routines: () => ({ listRoutines: () => listed }) as never,
     authors: { forget: () => {}, wrote: (id, person) => { writers.set(id, person); }, writer: (id) => writers.get(id), remove: () => {} },
     withWriter: (_writer, work) => work(),
     tasks: () => tasks,
     openChat: (botId, title, person) => { opened.push([botId, title, person]); starters.set("new-chat", person); return "new-chat"; },
     threadRefusal: () => "On this Cloud you can only change conversations you started.",
   };
-  return { host: createTeamRoutines(deps), writers, opened, tasks };
+  return { host: createTeamRoutines(deps), writers, opened, tasks, listed };
 }
 const routine = (fields: Partial<Routine>) => ({ id: "r1", name: "Standup", botId: "scout", ...fields }) as Routine;
 
@@ -47,6 +48,13 @@ describe("createTeamRoutines", () => {
     writers.set("r1", CLOUD_OUTSIDE_KEY);
     expect(host.opener(routine({}))).toBe(CLOUD_OUTSIDE_KEY);
     expect(fixture(false).host.opener(routine({}))).toBeNull();
+  });
+
+  it("gives a template the shared places' routines, and nobody's own", () => {
+    const { host, listed } = fixture();
+    listed.push(routine({ id: "shared", resultsThreadId: "main" }), routine({ id: "asked-in-private", sourceThreadId: "bob-chat" }),
+      routine({ id: "reports-in-private", resultsThreadId: "bob-chat" }), routine({ id: "his-mausbot", botId: "bobs-mausbot" }));
+    expect(host.forTemplates().map((one) => one.id)).toEqual(["shared"]);
   });
 
   it("moves results that sit outside where the routine lives, a shared one's old private results chat included", () => {

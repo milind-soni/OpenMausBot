@@ -1,3 +1,6 @@
+import { acpLimitFacts } from "../drivers/acp/failure-words.ts";
+import { classifyOpenCodeError, openCodeLimitFacts } from "../drivers/acp/opencode-go.ts";
+import { LIMIT_WORDS } from "../drivers/acp/quiet-status.ts";
 import { chosenBackups } from "../automatic-recovery.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +13,7 @@ import type { InstanceConfigMap } from "../contracts.ts";
 import { LimitFailovers } from "../limit-failover.ts";
 import { LimitResetClock, UNNAMED_LIMIT_MS } from "../limit-resets.ts";
 import { parseCodexUsage, parseOpenCodeUsage } from "../plan-usage.ts";
-import { MODEL_HOLD_MS, SIGNED_OUT_RECHECK_MS, SIGNED_OUT_REPEAT_MS, createLimitTakeover, signedOutStop, type LimitTakeoverDeps, type TakeoverEngine } from "./limit-takeover.ts";
+import { MODEL_HOLD_MS, SIGNED_OUT_RECHECK_MS, SIGNED_OUT_REPEAT_MS, createLimitTakeover, quotaBot, signedOutStop, type LimitTakeoverDeps, type TakeoverEngine } from "./limit-takeover.ts";
 
 const NOW = Date.parse("2026-10-27T10:00:00Z");
 const HOUR = 3_600_000;
@@ -267,6 +270,32 @@ describe("a model's own limit", () => {
     eventId: "e", provider: "claudeAgent", createdAt: new Date(NOW).toISOString(), threadId: "t1",
     type: "runtime.error", message: "limit", limit, ...(limitResetsAt ? { limitResetsAt } : {}),
   }) as RuntimeEvent;
+
+  it("checks a routed image model's hold without changing the thread's primary model", () => {
+    const image = on("claude", "claude-sonnet-5");
+    const bot = { ...KAI, modelSelection: on("codex", "gpt-6"), approvalMode: "ask" as const };
+    const { instance } = takeover({ chosen: () => [bot.modelSelection] });
+    const options = { ownSubscription: false, startupRecovery: false };
+    instance.noteRuntimeEvent(bot.id, image, error("model", NOW + HOUR));
+    const routed = quotaBot(bot, image);
+    expect(instance.routineBackup(routed, "model", options)).toBe(true);
+    expect(instance.routineBackup(routed, "model", { ...options, ownSubscription: true })).toBe(false);
+    expect(routed.approvalMode).toBe(bot.approvalMode);
+    expect(bot.modelSelection.instanceId).toBe("codex");
+    expect(instance.routineBackup(quotaBot(bot, undefined), "model", options)).toBe(false);
+  });
+
+  it("offers a routine quota retry only when its thread can start on a backup", () => {
+    const modelSelection = on("claude", "claude-sonnet-5");
+    const bot = { ...KAI, modelSelection };
+    const { instance } = takeover({ chosen: () => [on("codex", "gpt-6")] });
+    expect(instance.routineBackup(bot, "signed-out", { ownSubscription: false, startupRecovery: false })).toBe(true);
+    expect(instance.routineBackup(bot, "model", { ownSubscription: false, startupRecovery: false })).toBe(false);
+    instance.noteRuntimeEvent(bot.id, modelSelection, error("model", NOW + HOUR));
+    expect(instance.routineBackup(bot, "model", { ownSubscription: false, startupRecovery: false })).toBe(true);
+    expect(instance.routineBackup(bot, "model", { ownSubscription: true, startupRecovery: true })).toBe(false);
+    expect(instance.routineBackup({ ...bot, modelSelection: on("codex", "gpt-6") }, "model", { ownSubscription: false, startupRecovery: false })).toBe(false);
+  });
 
   it("starts a no-backup bot's turn on its own model while that model is held, and a bot with a backup on the same AI's default", () => {
     const opus = on("claude", "claude-sonnet-5");
@@ -726,10 +755,14 @@ describe("an AI that is signed out", () => {
     ]);
   });
 
-  it("names a Team Cloud by its own name in the sign-out notice", () => {
-    const { instance } = takeover({ where: "on the Cloud", cloud: true, team: "Northwind" });
+  it("on a team says only what carries on, by the team's name, and never which other bots wait", () => {
+    const payroll = { id: "payroll", name: "Layoff plan", modelSelection: CLAUDE_ON };
+    const { instance, told } = takeover({ where: "on the Cloud", cloud: true, team: "Northwind", botsOn: () => [payroll] as never });
     signedOut(instance);
-    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" })).toBe("Claude isn't signed in on Northwind yet. Sign in in Settings → AI to use it.");
+    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" })).toBeNull();
+    expect(told).toEqual([]);
+    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out", backup: on("codex", "gpt-6") }))
+      .toBe("Claude isn't signed in on Northwind yet, so Kai is using Codex meanwhile. Sign in in Settings → AI to use Claude.");
   });
 
   it("picks no AI by itself for it, so with no backup chosen the AI is tried as usual", () => {
@@ -835,4 +868,73 @@ describe("a conversation moved off Codex while its window was full", () => {
     clock.noteUsage(rolling({ hasCredits: true, unlimited: false, balance: "12.50" }));
     expect(failovers.restore("kai", "t1")).toBe(false);
   });
+});
+
+describe("a thread whose image turn uses another model", () => {
+  function imageTurn() {
+    const dir = freshDir();
+    const original = on("claude", "claude-sonnet-5");
+    const image = on("codex", "gpt-6");
+    const backup = on("opencode", "go-default");
+    const state = { current: backup, held: true, notes: [] as string[] };
+    const restart = () => new LimitFailovers({
+      file: join(dir, "limit-failovers.json"), now: () => NOW,
+      blockedUntil: (id, model) => state.held && id === image.instanceId && model === image.model ? NOW + HOUR : null,
+      threadModel: () => state.current,
+      switchBack: ({ from }) => { state.current = from; return true; },
+      note: (_, line) => state.notes.push(line), engineName: id => id,
+    });
+    const moves = restart();
+    const { instance, told } = takeover({ record: row => moves.record(row), meterOnly: id => id === image.instanceId }, dir);
+    instance.carriedOn(KAI, "image", image, backup, { scope: "engine", restoreTo: original });
+    return { state, original, backup, restart, told, instance };
+  }
+
+  it("checks the image quota but restores the thread selection after restart", () => {
+    const { state, original, restart, told } = imageTurn();
+    expect(told[0]?.text).toContain("Codex");
+    const moves = restart();
+    expect(moves.restore("kai", "image")).toBe(false);
+    state.held = false;
+    expect(moves.restore("kai", "image")).toBe(true);
+    expect(state.current).toEqual(original);
+    expect(state.notes[0]).toBe("codex's limit has reset, so this conversation is back on claude.");
+  });
+
+  it("keeps the first hold and restore target across another fallback", () => {
+    const { state, original, backup, restart, instance } = imageTurn();
+    state.current = on("other", "other-model");
+    instance.carriedOn(KAI, "image", backup, state.current, { scope: "signed-out" });
+    const moves = restart();
+    expect(moves.restore("kai", "image")).toBe(false);
+    state.held = false;
+    expect(moves.restore("kai", "image")).toBe(true);
+    expect(state.current).toEqual(original);
+  });
+
+  it("leaves a manual switch alone", () => {
+    const { state, restart } = imageTurn();
+    state.current = on("manual", "picked");
+    state.held = false;
+    expect(restart().restore("kai", "image")).toBe(false);
+    expect(state.current).toEqual(on("manual", "picked"));
+    expect(restart().list()).toEqual([]);
+  });
+});
+
+it("keeps another OpenCode provider available after a weekly/monthly limit refusal", () => {
+  const from = on("opencode", "zai-coding-plan/glm-5.4");
+  const backup = on("opencode", "cline-pass/glm-5.3-flash");
+  const { instance } = takeover({
+    engines: () => [engine("opencode", "opencode", [from.model, backup.model])],
+    chosen: () => [backup],
+  });
+  const message = "[1310][Weekly/Monthly Limit Exhausted. Your limit will reset tomorrow]";
+  const error = { code: -32603, message, data: { errorName: "APIError" } };
+  const facts = acpLimitFacts({
+    error, message, code: classifyOpenCodeError(error), words: LIMIT_WORDS,
+    scope: (resolve) => resolve(from.model), limitFacts: openCodeLimitFacts,
+  });
+  expect(instance.weighBackups("kai", from, facts?.limit).backups).toEqual([backup]);
+  expect(facts?.limitModels).toEqual([from.model]);
 });

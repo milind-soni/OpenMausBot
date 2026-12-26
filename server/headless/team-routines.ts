@@ -69,8 +69,15 @@ export interface ReconcileRoutinesDeps {
   write(path: string, init: RequestInit): Promise<any>;
 }
 
-const findRoutine = (routines: Rec[], botId: string, name: string) =>
-  routines.find((routine) => routine.target === "bot" && routine.botId === botId && key(routine.name) === key(name));
+function findRoutine(routines: Rec[], botId: string, name: string): Rec | undefined {
+  const matches = routines.filter((routine) => routine.target === "bot" && routine.botId === botId && key(routine.name) === key(name));
+  const plain = matches.filter((routine) => routine.schedule?.type === "cron" && !routine.script && !routine.checks?.length);
+  if (matches.length && !plain.length) {
+    throw new HeadlessError(`team apply cannot manage routine "${name}": it has a script, checks or a schedule that is not cron`, EXIT.failed,
+      "choose a different name or edit it in Automations");
+  }
+  return plain.find((routine) => !whyNotInTeamFile(routine)) ?? plain[0];
+}
 
 export async function reconcileRoutines(deps: ReconcileRoutinesDeps): Promise<void> {
   const desiredRoutines = deps.routines;

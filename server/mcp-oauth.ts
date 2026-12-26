@@ -8,9 +8,9 @@ import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleAnswer, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, isRelayEndpoint, isRelayRecord, relayMetadata, type GoogleRequest, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import { RelayBackoff, RelayError, relayRefusal } from "./google-sign-in-relay.ts";
 import { McpOAuthStore, type McpOAuthRecord } from "./mcp-oauth-store.ts"; import { SIGN_IN_LOCK_ERROR, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts"; import { USER_ERROR } from "./user-errors.ts";
-import { httpsOrigin, MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument } from "./mcp-client-metadata.ts";
+import { httpsOrigin, MCP_OAUTH_CALLBACK_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl } from "./mcp-client-metadata.ts";
 import { publicMcpUrl } from "./mcp-public-url.ts";
-export { MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument };
+export { MCP_OAUTH_CALLBACK_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { postForm, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
 
@@ -61,6 +61,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** A token a server refused is renewed at most this often: one refused right after a renewal is not an expired one. */
 const REFUSED_RENEW_MS = 60_000;
 const CALLBACK_PATH = MCP_OAUTH_CALLBACK_PATH;
+/** OAuth authorization codes are opaque and provider-defined; keep one finite limit for both callback paths. */
+const MAX_AUTHORIZATION_CODE_LENGTH = 8_192;
 const DISCARDED = "discarded";
 
 /** A registration response is a small JSON document: read it through a cap, so a hostile or broken
@@ -482,18 +484,29 @@ export class McpOAuthManager {
     return this.renewable(name, record) ? null : record.tokens.expiresAt;
   }
 
+  /** When the person signed in, for a sign-in that holds `access` and can be renewed (0: signed in before this was kept):
+   * the same through every renewal, another once they sign in again. Null for any other. */
+  renewableSince(name: string, url: string, access: string): number | null {
+    [name, url] = this.keyOf(name, url);
+    const record = this.store.get(name, url);
+    if (record?.state !== "signed-in" || record.tokens?.access !== access || !this.renewable(name, record)) return null;
+    return record.signedInAt ?? 0;
+  }
+
   /** The server refused this sign-in's token on a real call (HTTP 401): it is refreshed now, or, when nothing can refresh
-   * it, the sign-in has ended. A token refused again right after a refresh is left as it is. */
-  async tokenRefused(name: string, url: string): Promise<McpTokenRefusal> {
+   * it, the sign-in has ended. A token refused again right after a refresh is left as it is. `refused`: the token that
+   * call carried; when the sign-in holds another by now, that one is as good as a refresh. */
+  async tokenRefused(name: string, url: string, refused?: string): Promise<McpTokenRefusal> {
     // Per entry, not per sign-in: one Google service refusing says nothing yet about the others that share it.
     const entry = JSON.stringify([name, url]);
     [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
     if (!record || record.state !== "signed-in" || !record.tokens) return record?.state === "needs-sign-in" ? "ended" : "unknown";
+    if (refused !== undefined && refused !== record.tokens.access) return "refreshed";
     const renewed = this.renewedAfterRefusal.get(entry);
     if (renewed !== undefined && Date.now() - renewed < REFUSED_RENEW_MS) return "again";
-    this.renewedAfterRefusal.set(entry, Date.now());
     const { outcome } = await this.renew(name, record, true);
+    if (outcome === "refreshed") this.renewedAfterRefusal.set(entry, Date.now());
     return outcome === "refreshed" ? "refreshed" : outcome === "rejected" || outcome === "expired" ? "ended" : "unknown";
   }
 
@@ -865,7 +878,7 @@ export class McpOAuthManager {
       || [...params.keys()].some((key) => params.getAll(key).length !== 1)
       || !sameSecret(params.get("state") ?? "", flow.state)
       || (params.has("iss") && params.get("iss") !== flow.meta.issuer)
-      || !((params.get("code") && !params.has("error") && params.get("code")!.length <= 4096)
+      || !((params.get("code") && !params.has("error") && params.get("code")!.length <= MAX_AUTHORIZATION_CODE_LENGTH)
         || (params.get("error") && !params.has("code")))) {
       throw new McpSignInError("This redirect URL does not belong to the current sign-in. Copy the complete URL and try again.", 400);
     }
@@ -879,7 +892,7 @@ export class McpOAuthManager {
   private async complete(flow: Flow, params: URLSearchParams): Promise<string | null> {
     if (params.has("error")) return "Sign-in was not approved.";
     const code = params.get("code");
-    if (!code || code.length > 4096) return "The sign-in did not return a code. Start again.";
+    if (!code || code.length > MAX_AUTHORIZATION_CODE_LENGTH) return "The sign-in did not return a code. Start again.";
     try {
       const answer = await this.post(flow.name, flow.meta.tokenEndpoint, {
         grant_type: "authorization_code",
@@ -914,6 +927,7 @@ export class McpOAuthManager {
         tokenEndpoint: flow.meta.tokenEndpoint,
         ...(flow.meta.revocationEndpoint ? { revocationEndpoint: flow.meta.revocationEndpoint } : {}),
         tokens,
+        signedInAt: Date.now(),
         ...(google?.account ? { account: google.account } : {}),
       });
       return null;
@@ -947,6 +961,11 @@ export function withoutPendingSignIn(
     !isUrlServer(server) || manager.authState(name, server.url) !== "needs-sign-in"));
 }
 
+/** A server's saved headers with the sign-in's token as their Authorization. */
+export const signedInHeaders = (headers: Record<string, string>, token: string): Record<string, string> => ({
+  ...Object.fromEntries(Object.entries(headers).filter(([key]) => key.toLowerCase() !== "authorization")), Authorization: `Bearer ${token}`,
+});
+
 export async function withMcpSignIn(
   servers: Record<string, McpServerSpec>,
   manager: McpOAuthManager,
@@ -956,8 +975,7 @@ export async function withMcpSignIn(
       if (!isUrlServer(server) || manager.authState(name, server.url) !== "signed-in") return [name, server];
       const token = await manager.accessToken(name, server.url);
       if (!token) return null;
-      const headers = Object.fromEntries(Object.entries(server.headers).filter(([key]) => key.toLowerCase() !== "authorization"));
-      return [name, { ...server, headers: { ...headers, Authorization: `Bearer ${token}` } }];
+      return [name, { ...server, headers: signedInHeaders(server.headers, token) }];
     },
   ));
   const out: Record<string, McpServerSpec> = {};

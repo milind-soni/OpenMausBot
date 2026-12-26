@@ -130,11 +130,6 @@ describe("with the switch put back", () => {
 });
 
 describe("Advanced mode back, as shipped", () => {
-  it("ships with the switch off", async () => {
-    vi.resetModules();
-    expect((await vi.importActual<typeof import("./simple-only")>("./simple-only")).SIMPLE_ONLY).toBe(false);
-  });
-
   it.each(["due", "seen"])("puts a browser the move found on Advanced (%s) back on it once, with word that it is back, and keeps a later switch to Simple", async (look) => {
     values.set("omb-new-look", look);
     values.set("omb-skin", "lagoon");

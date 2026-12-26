@@ -3,10 +3,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { ATOMIC_TEMP } from "../atomic.ts";
 import type { DoctorContext } from "./types.ts";
-
-/** atomic.ts writeWhole's temp file, `<file>.<pid>.<uuid>.tmp`, exactly; nothing else is ever taken for one. */
-const ATOMIC_TEMP = /^(.+)\.([1-9]\d{0,9})\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 
 export type LeftoverTemp = { name: string; path: string; of: string; pid: number; mtimeMs: number };
 

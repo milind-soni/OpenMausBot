@@ -3,12 +3,21 @@
 // Env knobs: FAKE_OPENCODE_USAGE_MODE ok (default) | unsupported | fail | bad-json
 //   FAKE_OPENCODE_USAGE_JSON  what the usage read prints in ok mode
 //   FAKE_OPENCODE_USAGE_ARGS  path for { args, env } written on each call
+//   FAKE_OPENCODE_USAGE_VERSION  printed for --version (default "opencode 1.19.4")
 import { writeFileSync } from "node:fs";
 
+if (process.argv.includes("--version")) {
+  process.stdout.write(`${process.env.FAKE_OPENCODE_USAGE_VERSION ?? "opencode 1.19.4"}\n`);
+  process.exit(0);
+}
 if (process.env.FAKE_OPENCODE_USAGE_ARGS) {
   writeFileSync(process.env.FAKE_OPENCODE_USAGE_ARGS, JSON.stringify({
     args: process.argv.slice(2),
-    env: { OPENCODE_DISABLE_MODELS_FETCH: process.env.OPENCODE_DISABLE_MODELS_FETCH, HOME: process.env.HOME },
+    env: {
+      OPENCODE_DISABLE_MODELS_FETCH: process.env.OPENCODE_DISABLE_MODELS_FETCH,
+      HOME: process.env.HOME,
+      ...(process.env.OPENCODE_CONFIG_CONTENT !== undefined ? { OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT } : {}),
+    },
   }));
 }
 const mode = process.env.FAKE_OPENCODE_USAGE_MODE ?? "ok";

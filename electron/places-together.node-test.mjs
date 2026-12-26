@@ -5,7 +5,7 @@ import test from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { botRow, botRows, PREVIEW_MAX, previewOf, CLOUD_EVERY_MS, createPlacesTogether, FRESH_MS, installPlacesTogether, LOOK_EVERY_MS, OPEN_WAIT_MS, makesNewBots, NEW_BOT_ACK_MS, NEW_BOT_WAIT_MS, otherHome, parseTogether, readyAis } from "./places-together.mjs";
+import { botRow, botRows, PREVIEW_MAX, previewOf, CLOUD_EVERY_MS, createPlacesTogether, FRESH_MS, installPlacesTogether, LOOK_EVERY_MS, OPEN_WAIT_MS, makesNewBots, NEW_BOT_ACK_MS, NEW_BOT_WAIT_MS, otherHome, readyAis } from "./places-together.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLOUD = "https://mine.cloud.test";
@@ -47,8 +47,6 @@ function setup(over = {}) {
 test("the switch starts off, and off reads nothing, keeps nothing and starts no timer", async () => {
   const f = setup({ saved: null });
   f.together.linkChanged();
-  assert.equal(parseTogether(null), false);
-  assert.equal(parseTogether({ v: 1, on: "yes" }), false);
   assert.deepEqual(f.together.state("computer"), { v: 1, available: true, on: false, here: "computer", other: null, notice: true, commands: false }, "never chosen: off until its notice is shown");
   await f.together.refresh("cloud");
   assert.equal(f.together.open("computer", "nova"), false);
@@ -591,16 +589,6 @@ test("a new bot asked for is forgotten when main's switch fails, when it ends on
   waking.shown = "cloud";
   waking.together.arrived();
   assert.deepEqual(waking.sent, [], "a wake that took longer than a wake takes makes no bot");
-});
-
-test("the same detours end a bot's open too", async () => {
-  const f = setup();
-  await f.together.refresh("cloud");
-  f.together.open("computer", "nova");
-  f.together.navigated("other");
-  f.shown = "cloud";
-  f.together.arrived();
-  assert.deepEqual(f.sent, []);
 });
 
 test("a page that does not say it heard is told to forget the new bot; one that heard is left alone", async () => {

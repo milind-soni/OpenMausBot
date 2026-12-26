@@ -4,10 +4,12 @@ import { type Bot } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { botUsage, costCaption, formatTokens, formatUsd, hasFiniteCost, headlineTokens, tokensColumnLabel, usageDetail } from "@/lib/usage";
 import { useStoreDispatch } from "@/state/store-select";
+import { useEveryThread } from "@/state/use-left-out-threads";
 
 export function UsageSection({ bot, bare = false }: { bot: Bot; bare?: boolean }) {
   const dispatch = useStoreDispatch();
-  const usage = botUsage(bot);
+  const usage = botUsage(bot), whole = useEveryThread(bot);
+  if (!whole) return null;
 
   if (usage.turns === 0) {
     return (

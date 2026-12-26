@@ -1,5 +1,8 @@
 // The token requests every MCP sign-in makes (server/mcp-oauth.ts): a form POST with the app's client proof, and the tokens
 // out of its answer. Also used for MausBot's own Google app through the sign-in relay, which takes the same requests.
+import { AsyncLocalStorage } from "node:async_hooks";
+import { subscribe } from "node:diagnostics_channel";
+
 import type { McpOAuthTokens } from "./mcp-oauth-store.ts";
 
 export type TokenAuthMethod = "none" | "client_secret_post" | "client_secret_basic";
@@ -14,6 +17,19 @@ export interface ClientAuth {
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_TOKEN_RESPONSE_BYTES = 256 * 1024;
+
+/** Whether a token request reached the wire. Node's fetch (undici) announces each request it creates and the moment its
+ * headers are written; a request created but never written was never seen by the server, whatever ended it (a timeout
+ * while a stalled host was still connecting, say). A fetch that announces nothing is treated as maybe sent. */
+interface Attempt { requests: Set<object>; written: boolean }
+const attempts = new AsyncLocalStorage<Attempt>();
+const open = new Set<Attempt>();
+const unsent = new WeakSet<object>();
+subscribe("undici:request:create", (message) => { attempts.getStore()?.requests.add((message as { request: object }).request); });
+subscribe("undici:client:sendHeaders", (message) => {
+  const { request } = message as { request: object };
+  for (const attempt of open) if (attempt.requests.has(request)) attempt.written = true;
+});
 
 /** RFC 6749 §2.3.1: Basic credentials are form-encoded first. */
 const formEncoded = (value: string) => new URLSearchParams({ v: value }).toString().slice(2);
@@ -72,13 +88,23 @@ export async function postForm(
     fields.client_id = client.id;
     if (client.method === "client_secret_post" && client.secret) fields.client_secret = client.secret;
   }
-  const response = await fetchImpl(url, {
-    method: "POST",
-    headers,
-    body: new URLSearchParams(fields).toString(),
-    redirect: "error",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  const attempt: Attempt = { requests: new Set(), written: false };
+  open.add(attempt);
+  let response: Response;
+  try {
+    response = await attempts.run(attempt, () => fetchImpl(url, {
+      method: "POST",
+      headers,
+      body: new URLSearchParams(fields).toString(),
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }));
+  } catch (error) {
+    if (attempt.requests.size > 0 && !attempt.written && typeof error === "object" && error !== null) unsent.add(error);
+    throw error;
+  } finally {
+    open.delete(attempt);
+  }
   const { body, tooLarge, unreadable } = await readBoundedJson(response);
   return { status: response.status, body, retryAfter: response.headers.get("retry-after"), ...(tooLarge ? { tooLarge } : {}), ...(unreadable ? { unreadable } : {}) };
 }
@@ -86,6 +112,7 @@ export async function postForm(
 /** Failures before the connection opened: the request never left, so nothing was presented. */
 const NOT_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "UND_ERR_CONNECT_TIMEOUT"]);
 export function neverSent(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && unsent.has(error)) return true;
   const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
   return typeof code === "string" && NOT_CONNECTED.has(code);
 }

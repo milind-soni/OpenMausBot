@@ -124,7 +124,10 @@ it.runIf(posix)("Payroll writes a record from Mira's private chat, and the page 
   expect(record).toMatchObject({ kind: "file", canDelete: false, last: { action: "added", bot: "Payroll" } });
   expect(record.last?.person).toMatch(/mira/i);
   // The conversation itself never goes there.
-  expect((await list(olive, "")).entries.map((entry) => entry.name).sort()).toEqual(["handbook.md", "payroll"]);
+  const top = (await list(olive, "")).entries;
+  expect(top.map((entry) => entry.name)).toEqual(["payroll", "handbook.md"]);
+  expect(top.map((entry) => entry.last), "a folder says what happened in it, and that it was not to the folder").toMatchObject([{ action: "added", bot: "Payroll", inside: true }, { action: "uploaded" }]);
+  expect(top[1]!.last).not.toHaveProperty("inside");
 }, hostTimeout(120_000));
 
 it.runIf(posix)("a bot nobody let edit is told the folder is read-only for it", async () => {

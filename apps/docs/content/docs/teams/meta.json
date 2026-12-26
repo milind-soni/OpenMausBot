@@ -1,0 +1,13 @@
+{
+  "title": "Teams",
+  "root": true,
+  "pages": [
+    "index",
+    "bots",
+    "who-sees-what",
+    "apps",
+    "work",
+    "admin",
+    "slack"
+  ]
+}

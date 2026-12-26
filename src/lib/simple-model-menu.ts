@@ -5,6 +5,7 @@ import { modelOptionLabel } from "./model-label";
 import { filterCustomModels, partitionCustomModels, suggestedModels } from "./custom-models";
 import { engineDisplayName, isCustomOnly, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail } from "./engine-rail";
 import { favoriteKey, favoriteModels, favoritesFirst, splitFavorites } from "./favorite-models";
+import { hiddenModels, modelBaseId, splitHiddenModels } from "./hidden-models";
 import { localModelDetail } from "./local-model";
 import { displayModelLabel, shortModelLabel } from "./model-friendly";
 import { choiceIsSelected, modelChoices, takesTypedModels, type ModelChoice } from "./model-choices";
@@ -87,6 +88,8 @@ export interface SimpleMenu {
   follow: boolean;
   /** Starred models from every provider, newest first, shown above the provider groups. */
   favorites: MenuFavorite[];
+  /** Models hidden on this device, offered at the bottom for a one-click return. */
+  hidden: MenuFavorite[];
   groups: MenuGroup[];
   search: boolean;
   query: string;
@@ -111,6 +114,8 @@ export interface SimpleMenuInput {
   paged?: boolean;
   hiddenSignedOut?: number;
   hiddenSignInForOwn?: ReadonlySet<string>;
+  /** Models hidden on this device. */
+  hidden?: ReadonlySet<string>;
   /** A menu with no reasoning row of its own lists one row per Antigravity thinking level, so the level stays selectable. */
   expandVariants?: boolean;
 }
@@ -149,12 +154,22 @@ export function repeatedModelLabels(options: readonly ModelOption[]): Set<string
   return repeated;
 }
 
-function listedModels(instance: InstanceInfo, expandVariants: boolean) {
+function listedModels(instance: InstanceInfo, expandVariants: boolean, hidden: ReadonlySet<string>, keepId?: string) {
   const signedOut = !isCustomOnly(instance) && needsSignIn(instance);
   const own = signedOut ? [] : instance.models.options.filter((option) => !option.custom);
-  const local = partitionCustomModels(instance.models.options.filter((option) => option.custom));
+  const localOptions = instance.models.options.filter((option) => option.custom);
   const listed = expandVariants ? modelChoices(instance, own) : own;
-  return { signedOut, own: listed, all: [...listed, ...local.pinned, ...local.rest] };
+  const official = splitHiddenModels(listed, instance.instanceId, hidden, keepId);
+  const localSplit = splitHiddenModels(localOptions, instance.instanceId, hidden, keepId);
+  const local = partitionCustomModels(localSplit.visible);
+  const seen = new Set<string>();
+  const hiddenOptions = [...official.hidden, ...localSplit.hidden].filter((option) => {
+    const id = modelBaseId(option);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  return { signedOut, own: official.visible, all: [...official.visible, ...local.pinned, ...local.rest], hiddenOptions };
 }
 
 function localFrom(rows: readonly MenuModelRow[], mixed: boolean): number | null {
@@ -197,7 +212,8 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
 
 export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
   const { listed, selection, bot, expanded, probing, expandVariants = false } = input;
-  const models = new Map(listed.map((instance) => [instance.instanceId, listedModels(instance, expandVariants)]));
+  const hidden = input.hidden ?? hiddenModels();
+  const models = new Map(listed.map((instance) => [instance.instanceId, listedModels(instance, expandVariants, hidden, selection.instanceId === instance.instanceId ? selection.model : undefined)]));
   const { subscription, api, custom } = splitEngineRail(listed);
   const ordered = [...subscription, ...api, ...custom];
   const current = ordered.find((instance) => instance.instanceId === selection.instanceId);
@@ -215,14 +231,15 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     return pick === undefined ? { ...ai, meta: t(signedOut ? "model.signInRequired" : "model.simple.noModels") } : { ...ai, pick };
   });
   const pinned: MenuFavorite[] = [];
+  const hiddenRows: MenuFavorite[] = [];
 
   function groupBody(instance: InstanceInfo, provider: string, label: string): MenuGroupBody | null {
     if (instance.policy) return query ? null : { kind: "policy", organization: instance.policy.organizationName, ...(instance.policy.team ? { team: true } : {}) };
     if (needsCli(instance)) return query ? null : { kind: "setUp" };
-    const { signedOut, own, all } = models.get(instance.instanceId)!;
-    if (all.length === 0) return query ? null : signedOut ? { kind: "signIn" } : { kind: "empty", loading: input.refreshing === instance.instanceId };
+    const { signedOut, own, all, hiddenOptions } = models.get(instance.instanceId)!;
+    if (all.length === 0 && hiddenOptions.length === 0) return query ? null : signedOut ? { kind: "signIn" } : { kind: "empty", loading: input.refreshing === instance.instanceId };
     const currentSelection = instance.instanceId === selection.instanceId ? selection : undefined;
-    const repeated = repeatedModelLabels(all);
+    const repeated = repeatedModelLabels([...all, ...hiddenOptions]);
     const botSelection = bot.follows === false && bot.selection.instanceId === instance.instanceId ? bot.selection : undefined;
     const row = (option: ModelChoice): MenuModelRow => {
       const detail = localModelDetail(option.local);
@@ -237,6 +254,11 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
         blocked: option.orgBlocked === true || option.needsCliUpdate !== undefined,
       };
     };
+    for (const option of query ? filterCustomModels(hiddenOptions, query) : hiddenOptions) {
+      const built = row(option);
+      const rowWithProvider = built.route || listed.length < 2 ? built : { ...built, route: label };
+      hiddenRows.push({ instance, row: rowWithProvider });
+    }
     const mixed = own.length > 0 && own.length < all.length;
     if (!query) {
       for (const option of splitFavorites(all, instance.instanceId).favorites) {
@@ -285,6 +307,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     ais,
     follow: !query && bot.follows === false,
     favorites,
+    hidden: hiddenRows,
     groups,
     search,
     query,
