@@ -429,9 +429,6 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal, onAbort: () =
 export type AppAccounts = Partial<Record<ReadApp, string>>;
 
 export interface ConnectedReadDeps {
-  /** Null when connected apps are not set up here; else which of the read apps are connected, or "pending" while one is
-   * being connected and cannot be read yet. */
-  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
   /** The account to read for each app with several connected (Composio refuses a read that names none then); an app
    *  with one is left out, and its reads name no account. Asked once per session, with the bot the session reads for. */
   accounts?(botId?: string): Promise<AppAccounts>;
@@ -469,10 +466,10 @@ export interface MailBodySession extends ReadSession {
 }
 
 export interface ConnectedReads {
-  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
   /** `botId`: the bot the reads are for, so an account limit of its own picks the account. `named`: the account to read
-   * per app, chosen by the caller; an app it leaves out reads the one the lookup picks. */
-  session(botId?: string, named?: AppAccounts): ReadSession;
+   * per app, chosen by the caller; an app it leaves out reads the one the lookup picks. `found`: the caller has looked
+   * already, so nothing is looked up; an app `named` leaves out reads the account given here, its only one, or names none. */
+  session(botId?: string, named?: AppAccounts, found?: AppAccounts): ReadSession;
 }
 
 // A 50-email page is past the connected-apps service's size limit and comes back shortened; 20 fits, and a page that
@@ -486,10 +483,10 @@ type AccountPin = { accounts?: Promise<AppAccounts> };
 
 const appOf = (slug: string): ReadApp => (slug.startsWith("GMAIL_") ? "gmail" : slug.startsWith("OUTLOOK_") ? "outlook" : "googlecalendar");
 
-export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedReads, "session"> & { session(botId?: string, named?: AppAccounts): MailBodySession } {
+export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?: string, named?: AppAccounts, found?: AppAccounts): MailBodySession } {
   const readTimeoutMs = deps.readTimeoutMs ?? READ_TIMEOUT_MS;
 
-  function session(botId?: string, named: AppAccounts = {}): MailBodySession {
+  function session(botId?: string, named: AppAccounts = {}, found?: AppAccounts): MailBodySession {
     let opened: Promise<string | undefined> | undefined;
     let accounts: Promise<AppAccounts> | undefined;
 
@@ -510,7 +507,9 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
     async function call(slug: string, args: Record<string, unknown>, options: { signal?: AbortSignal; gone?: (toolError: string) => boolean; shortened?: boolean; pin?: AccountPin } = {}): Promise<unknown> {
       const { gone, shortened, pin, signal = AbortSignal.timeout(readTimeoutMs) } = options;
       const app = appOf(slug);
-      let account: string | undefined = Object.hasOwn(named, app) ? named[app] : undefined;
+      const chosen: string | undefined = Object.hasOwn(named, app) ? named[app] : undefined;
+      const only = chosen === undefined ? found?.[app] : undefined;
+      let account = chosen ?? only;
       try {
         signal.throwIfAborted();
         opened ??= open(signal).catch((error: unknown) => {
@@ -518,7 +517,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
           throw error;
         });
         const transport = await opened;
-        if (account === undefined) {
+        if (account === undefined && !found) {
           // A failed lookup reads as the fallback (no account named, unless the bot is limited to some) and is asked again
           // on the next read, not kept for the session.
           const lookup = pin?.accounts ?? (accounts ??= deps.accounts?.(botId).catch((): AppAccounts => {
@@ -543,7 +542,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
         if (shortened && error instanceof ShortenedAnswerError) return SHORTENED;
         if (signal.aborted) throw new SourceError(app, `${slug} did not answer within ${Math.round(readTimeoutMs / 1000)} seconds`);
         // Only the tool's own refusal points at the named account; a relay hiccup (HTTP 5xx) is a later try.
-        throw new SourceError(app, errorText(error), account !== undefined && error instanceof ToolAnswerError);
+        throw new SourceError(app, errorText(error), account !== only && error instanceof ToolAnswerError);
       }
     }
 
@@ -665,5 +664,5 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
     };
   }
 
-  return { connected: () => deps.connected(), session };
+  return { session };
 }

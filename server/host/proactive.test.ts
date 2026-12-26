@@ -99,7 +99,7 @@ describe("the watch's checks", () => {
     expect(s.reads).toEqual([]);
   });
 
-  it("read the newest active account of an app with several, and name no account for an app with one", async () => {
+  it("read the newest active account of an app with several, and name the only one of an app with one", async () => {
     const s = setup({ services: {
       gmail: { connected: true, accounts: [{ id: "ca_expired", status: "EXPIRED" }, { id: "ca_newest", status: "ACTIVE" }, { id: "ca_older", status: "ACTIVE" }] },
       googlecalendar: { connected: true, accounts: [{ id: "ca_cal", status: "ACTIVE" }] },
@@ -108,7 +108,7 @@ describe("the watch's checks", () => {
     const gmail = s.reads.flatMap((slug, index) => (slug.startsWith("GMAIL_") ? [s.accounts[index]] : []));
     expect(gmail.length).toBeGreaterThan(0);
     expect(new Set(gmail)).toEqual(new Set(["ca_newest"]));
-    expect(s.reads.flatMap((slug, index) => (slug.startsWith("GOOGLECALENDAR_") ? [s.accounts[index]] : []))).not.toContain("ca_cal");
+    expect(new Set(s.reads.flatMap((slug, index) => (slug.startsWith("GOOGLECALENDAR_") ? [s.accounts[index]] : [])))).toEqual(new Set(["ca_cal"]));
   });
 
   it("read only an account the bot's limit allows, and name it even for an app with one account", async () => {
@@ -137,24 +137,10 @@ describe("the watch's checks", () => {
     expect(new Set(gmail)).toEqual(new Set(["ca_gone"]));
   });
 
-  it("still name an allowed account when the account lookup fails", async () => {
-    let calls = 0;
+  it("take what is connected and the accounts to read from one lookup, and read nothing while it fails", async () => {
+    let lookups = 0;
     const s = setup({ connectedServices: async () => {
-      if (calls++) throw new Error("composio down");
-      return { gmail: { connected: true, accounts: [{ id: "ca_newest", status: "ACTIVE" }, { id: "ca_older", status: "ACTIVE" }] }, googlecalendar: { connected: false } };
-    } });
-    const limited: ConnectorScopes = { apps: { gmail: "read" }, accounts: { gmail: ["ca_older"] } };
-    s.store.patchBot(s.chief.id, { connectorScopes: limited });
-    await s.proactive.checks.check(s.proactive.ensureWatch()!, { manual: true });
-    const gmail = s.reads.flatMap((slug, index) => (slug.startsWith("GMAIL_") ? [s.accounts[index]] : []));
-    expect(gmail.length).toBeGreaterThan(0);
-    expect(new Set(gmail)).toEqual(new Set(["ca_older"]));
-  });
-
-  it("ask for the accounts again after a failed lookup instead of keeping its fallback for the session", async () => {
-    let calls = 0;
-    const s = setup({ connectedServices: async () => {
-      if (++calls === 2) throw new Error("composio down");
+      if (++lookups === 1) throw new Error("composio down");
       return {
         gmail: { connected: true, accounts: [{ id: "ca_newest", status: "ACTIVE" }, { id: "ca_older", status: "ACTIVE" }] },
         googlecalendar: { connected: true, accounts: [{ id: "ca_cal_newest", status: "ACTIVE" }, { id: "ca_cal_older", status: "ACTIVE" }] },
@@ -162,10 +148,14 @@ describe("the watch's checks", () => {
     } });
     const limited: ConnectorScopes = { apps: { gmail: "read", googlecalendar: "read" }, accounts: { gmail: ["ca_older"] } };
     s.store.patchBot(s.chief.id, { connectorScopes: limited });
-    await s.proactive.checks.check(s.proactive.ensureWatch()!, { manual: true });
-    const named = (prefix: string) => s.reads.flatMap((slug, index) => (slug.startsWith(prefix) ? [s.accounts[index]] : []));
-    expect(new Set(named("GMAIL_"))).toEqual(new Set(["ca_older"]));
-    expect(named("GOOGLECALENDAR_")).toContain("ca_cal_newest");
+    const watch = s.proactive.ensureWatch()!;
+    await s.proactive.checks.check(watch, { manual: true });
+    expect(s.reads).toEqual([]);
+    await s.proactive.checks.check(watch, { manual: true });
+    expect(lookups).toBe(2);
+    const named = (prefix: string) => new Set(s.reads.flatMap((slug, index) => (slug.startsWith(prefix) ? [s.accounts[index]] : [])));
+    expect(named("GMAIL_")).toEqual(new Set(["ca_older"]));
+    expect(named("GOOGLECALENDAR_")).toEqual(new Set(["ca_cal_newest"]));
   });
 
   it("belong to the main agent only: a briefing routine of another bot reads nothing", async () => {
@@ -175,6 +165,23 @@ describe("the watch's checks", () => {
       checks: ["mail"], deliver: "brief" });
     expect(await s.proactive.checks.check(routine, { manual: true })).toEqual({});
     expect(s.reads).toEqual([]);
+  });
+});
+
+describe("the brief's own reads", () => {
+  it.each([["ca_older", false], ["ca_gone", true]])("name %s of the accounts its bot is limited to (the accounts can't be looked up: %s)", async (account, down) => {
+    const s = setup({ connectedServices: async () => {
+      if (down) throw new Error("composio down");
+      return { gmail: { connected: true, accounts: [{ id: "ca_newest", status: "ACTIVE" }, { id: "ca_older", status: "ACTIVE" }] } };
+    } });
+    const limited: ConnectorScopes = { apps: { gmail: "read" }, accounts: { gmail: ["ca_gone", "ca_older"] } };
+    s.store.patchBot(s.chief.id, { connectorScopes: limited });
+    s.proactive.ensureWatch();
+    const at = Date.now();
+    writeFileSync(join(s.dirOf(), "brief.json"), JSON.stringify({ version: 1, important: [{ messageId: "m1", threadId: "t1", at, judgedAt: at, needsReply: true }], dismissed: [], preps: [] }));
+    await s.make().brief.active("desktop", "UTC");
+    expect(s.reads).toEqual(["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]);
+    expect(s.accounts).toEqual([account]);
   });
 });
 

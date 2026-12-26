@@ -12,7 +12,6 @@ function relay(answers: Record<string, (args: Record<string, unknown>) => { succ
   const frames: Array<{ method: string; session?: string; slug?: string; args?: Record<string, unknown>; item?: Record<string, unknown> }> = [];
   let sessions = 0;
   const deps = {
-    connected: async () => ({ gmail: true, googlecalendar: true }),
     relay: async (payload: unknown, session: string | undefined) => {
       const frame = payload as { method: string; params?: { arguments?: { tools?: Array<Record<string, unknown>> } } };
       const item = frame.params?.arguments?.tools?.[0];
@@ -178,6 +177,18 @@ describe("a check's reads", () => {
     expect(asked).toBe(1);
     for (const frame of frames.filter((one) => one.slug?.startsWith("GMAIL_"))) expect(frame.item!.account).toBe("ca_newest");
     for (const frame of frames.filter((one) => one.slug?.startsWith("GOOGLECALENDAR_"))) expect(frame.item).not.toHaveProperty("account");
+  });
+
+  it("looks nothing up once the caller has: it names the only account the caller found, and is not told apart from others when it fails", async () => {
+    const refused = () => ({ successful: false, error: "Backend error 500" });
+    const { deps, frames } = relay({ GMAIL_GET_PROFILE: refused, GOOGLECALENDAR_LIST_CALENDARS: refused, OUTLOOK_LIST_MESSAGES: () => ({ successful: true, data: { value: [] } }) });
+    const accounts = async () => { throw new Error("asked for the accounts"); };
+    const session = createConnectedReads({ ...deps, accounts, fallbackAccounts: () => ({ outlook: "ca_fallback" }) })
+      .session("bot-1", { gmail: "ca_named" }, { gmail: "ca_named", googlecalendar: "ca_only" });
+    expect(await session.address().catch((error: unknown) => error)).toMatchObject({ app: "gmail", severalAccounts: true });
+    expect(await session.events(0, 1).catch((error: unknown) => error)).toMatchObject({ app: "googlecalendar", severalAccounts: false });
+    await session.outlookEmails(0, 1);
+    expect(frames.filter((one) => one.slug).map((one) => one.item!.account)).toEqual(["ca_named", "ca_only", undefined]);
   });
 
   it("asks again for the account after a failed lookup, and a relay error is not blamed on the named account", async () => {
