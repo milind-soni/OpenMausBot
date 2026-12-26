@@ -30,7 +30,8 @@ export function pageMessage(message: Message): Message | Record<string, unknown>
   if (!tool || message.kind !== "activity" || message.relay || message.roomRequest || message.comm || message.threadRef) return slim;
   const output = tool.output;
   if (output === undefined || output.length <= TOOL_OUTPUT_PREVIEW) return slim;
-  return { ...slim, tool: { ...tool, output: toolResultPrefix(output, TOOL_OUTPUT_PREVIEW), clipped: true } };
+  // Copied: a slice keeps the whole output it was cut from in memory, for as long as the page is kept (snapshot-tail.ts).
+  return { ...slim, tool: { ...tool, output: structuredClone(toolResultPrefix(output, TOOL_OUTPUT_PREVIEW)), clipped: true } };
 }
 
 /** A conversation's messages one page at a time (newest first when `before` is absent), and the page around one message. */

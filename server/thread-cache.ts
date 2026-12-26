@@ -38,8 +38,8 @@ export function approxBytes(value: unknown, depth = 0): number {
 
 /** Of the transcripts' budget, what the branches kept for open cards may hold, and what the ends kept for unread marks may. */
 const KEPT_PATHS_SHARE = 1 / 16;
-/** And what the newest rows kept for lists may. */
-const KEPT_TAILS_SHARE = 1 / 8;
+/** And what the newest rows kept for lists may: those that find no room are read twice for every page. */
+const KEPT_TAILS_SHARE = 1 / 4;
 
 interface Entry { state: ThreadState; usedAt: number; bytes: number }
 
