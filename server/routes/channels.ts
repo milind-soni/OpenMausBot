@@ -104,7 +104,7 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
   groupIsWorking(group: GroupRecord): boolean;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   readCursor(threadId: string): { lastReadMessageId?: string };
-  prepareArchiveRead?(auth: RequestAuth, threadId: string): (() => void) | undefined;
+  prepareArchiveRead?(auth: RequestAuth, threadId: string): import("../host/archive-read.ts").ArchiveCommit | undefined;
   /** A person opened this room (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
   /** A Team Cloud: marks the room read or unread for this person alone and answers the room as they see it; null where a
@@ -344,6 +344,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       };
       const before = { ...(existing.owner ? { owner: existing.owner } : {}), ...(existing.closedAt !== undefined ? { closedAt: existing.closedAt } : {}) };
       const markRead = typeof patch.archivedAt === "number" && existing.archivedAt === undefined && deps.prepareArchiveRead?.(auth, m[2]);
+      if (markRead) patch.archiveReadId = markRead.archiveReadId;
       const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], patch) : existing;
       if (!task) return json(res, 404, { error: "no such channel task" });
       if (markRead) markRead();

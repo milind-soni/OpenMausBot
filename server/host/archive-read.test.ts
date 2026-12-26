@@ -6,6 +6,8 @@ import type { Store } from "../store.ts";
 import { createArchiveRead } from "./archive-read.ts";
 
 function fixture() {
+  const journal = { prepare: vi.fn(() => "generation"), finish: vi.fn() };
+  let archiveReadId: string | undefined = "generation";
   let latest = "report";
   const seen = vi.fn(), pending = vi.fn(() => false), patchTask = vi.fn();
   const store = {
@@ -13,16 +15,16 @@ function fixture() {
     activePath: () => [{ id: latest }],
     groupByThread: () => undefined,
     botByThread: () => ({ id: "bot" }),
-    taskByThread: () => ({ archivedAt: 123 }),
+    taskByThread: () => ({ archivedAt: 123, archiveReadId }),
     patchTask,
   } as unknown as Store;
   const { prepareArchiveRead } = createArchiveRead({
-    archiveRecipient: () => undefined, inbox: { archiveItems: () => [], archiveSeen: vi.fn() },
+    journal, archiveRecipient: () => undefined, inbox: { archiveItems: () => [], archiveSeen: vi.fn() },
     store, pending, seen, personRooms: { reads: null }, team: false, live: () => true,
     soleViewer: () => true, privateTo: () => null,
   });
   const commit = prepareArchiveRead({ kind: "loopback", desktopViewer: true, scopes: [] }, "task")!;
-  return { commit, pending, patchTask, seen, reply: () => { latest = "reply"; } };
+  return { journal, invalidate: () => { archiveReadId = undefined; }, commit, pending, patchTask, seen, reply: () => { latest = "reply"; } };
 }
 
 it("leaves an open request unread", () => {
@@ -59,10 +61,10 @@ it("marks only the archiver's room copies present before the archive save", () =
     newestMessageId: () => "report",
     activePath: () => [{ id: "report" }],
     groupByThread: () => ({ id: "room" }),
-    groupTaskByThread: () => ({ archivedAt: 123 }),
+    groupTaskByThread: () => ({ archivedAt: 123, archiveReadId: "room-generation" }),
   } as unknown as Store;
   const { prepareArchiveRead } = createArchiveRead({
-    archiveRecipient: () => reader, store, pending: () => false, seen, inbox: { archiveItems, archiveSeen },
+    journal: { prepare: () => "room-generation", finish: vi.fn() }, archiveRecipient: () => reader, store, pending: () => false, seen, inbox: { archiveItems, archiveSeen },
     personRooms: { reads: { unreadRevision: () => revision } as never, personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
     team: true, live: () => true, soleViewer: () => false, privateTo: () => null,
   });
@@ -76,4 +78,26 @@ it("marks only the archiver's room copies present before the archive save", () =
   revision = "manual-unread";
   stale();
   expect(archiveSeen).toHaveBeenCalledTimes(1);
+});
+
+it("binds the snapshot to the archive and ignores a manual unread before commit", () => {
+  const { journal, invalidate, commit, patchTask, seen } = fixture();
+  expect(commit.archiveReadId).toBe("generation");
+  expect(journal.prepare).toHaveBeenCalledWith({
+    threadId: "task", newest: "report", cursor: "report",
+    target: { kind: "bot", id: "bot" }, viewer: { kind: "sole" },
+  });
+  invalidate();
+  commit();
+  expect(patchTask).not.toHaveBeenCalled();
+  expect(seen).not.toHaveBeenCalled();
+  expect(journal.finish).toHaveBeenCalledWith("generation");
+});
+
+it("keeps the snapshot when inbox persistence fails", () => {
+  const { journal, commit, seen } = fixture();
+  seen.mockImplementation(() => { throw new Error("storage"); });
+  expect(commit).toThrow("storage");
+  expect(journal.prepare).toHaveBeenCalledOnce();
+  expect(journal.finish).not.toHaveBeenCalled();
 });

@@ -4,7 +4,12 @@ import type { Store } from "../store.ts";
 import type { PersonInbox } from "./person-inbox.ts";
 import type { createPersonRooms } from "./room-reads.ts";
 
+import { sameArchive, type archiveJournal, type ArchiveSnapshot } from "./archive-journal.ts";
+
+export type ArchiveCommit = (() => void) & { archiveReadId: string };
+
 interface ArchiveReadDeps {
+  journal: Pick<ReturnType<typeof archiveJournal>, "prepare" | "finish">;
   store: Pick<Store, "activePath" | "newestMessageId" | "groupByThread" | "groupTaskByThread" | "markGroupThreadUnread" | "botByThread" | "taskByThread" | "patchTask">;
   personRooms: Pick<ReturnType<typeof createPersonRooms>, "personMarkRoom" | "personMarkThread" | "reads">;
   team: boolean;
@@ -25,31 +30,48 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     return newest ? { lastReadMessageId: newest } : {};
   }
 
-  function prepareArchiveRead(auth: RequestAuth, threadId: string): (() => void) | undefined {
+  function prepareArchiveRead(auth: RequestAuth, threadId: string): ArchiveCommit | undefined {
     if (auth.kind === "loopback" && (!auth.desktopViewer || deps.team)) return;
     if (auth.kind === "session" && !deps.live(auth.session.id)) return;
     if (!deps.team && !deps.soleViewer(auth)) return;
+    const person = auth.kind === "session" ? personKey(auth.session) : undefined;
     const recipient = deps.team ? deps.archiveRecipient(auth) : undefined;
     const items = recipient ? deps.inbox.archiveItems(recipient, threadId) : [];
-    const newest = store.newestMessageId(threadId);
-    const cursor = readCursor(threadId);
-    const person = deps.team && auth.kind === "session" ? personKey(auth.session) : undefined;
-    const revision = () => person ? personRooms.reads?.unreadRevision(store.groupByThread(threadId)?.id, person, threadId) : undefined;
-    const initialRevision = revision();
-    // Saving the archive can synchronously publish a new reply or request.
-    const unchanged = () => revision() === initialRevision && newest === store.newestMessageId(threadId)
-      && cursor.lastReadMessageId === readCursor(threadId).lastReadMessageId && !deps.pending(threadId);
-    return () => {
+    function snapshot(): ArchiveSnapshot | undefined {
+      const room = store.groupByThread(threadId);
+      const bot = room ? undefined : store.botByThread(threadId);
+      if (!room && !bot) return;
+      return {
+        threadId, newest: store.newestMessageId(threadId), cursor: readCursor(threadId).lastReadMessageId,
+        target: room ? { kind: "room", id: room.id } : { kind: "bot", id: bot!.id },
+        viewer: deps.team && person
+          ? { kind: "team", person, recipient, items, revision: personRooms.reads?.unreadRevision(room?.id, person, threadId) }
+          : { kind: "sole", person },
+      };
+    }
+    const saved = snapshot();
+    if (!saved) return;
+    const archiveReadId = deps.journal.prepare(saved);
+    const cursor = saved.cursor ? { lastReadMessageId: saved.cursor } : {};
+    const unchanged = () => {
+      if (deps.pending(threadId) || (auth.kind === "session" && !deps.live(auth.session.id))) return false;
+      if (deps.team ? deps.archiveRecipient(auth) !== recipient : !deps.soleViewer(auth)) return false;
+      const current = snapshot();
+      if (!current) return false;
+      const task = current.target.kind === "room" ? store.groupTaskByThread(current.target.id, threadId)
+        : store.taskByThread(current.target.id, threadId);
+      return task && sameArchive(archiveReadId, saved, { ...current, archivedAt: task.archivedAt, archiveReadId: task.archiveReadId });
+    };
+    const apply = () => {
       if (!unchanged()) return;
       const room = store.groupByThread(threadId);
       if (room) {
-        if (store.groupTaskByThread(room.id, threadId)?.archivedAt === undefined) return;
         if (deps.team) {
           if (!personRooms.personMarkRoom?.(auth, room, false, threadId, "archive")) return;
         } else store.markGroupThreadUnread(room.id, threadId, false, cursor.lastReadMessageId);
       } else {
         const bot = store.botByThread(threadId);
-        if (!bot || store.taskByThread(bot.id, threadId)?.archivedAt === undefined) return;
+        if (!bot) return;
         if (!personRooms.personMarkThread?.(auth, threadId, false, "archive")) {
           if (deps.team && (auth.kind !== "session" || deps.privateTo(threadId) !== personKey(auth.session))) return;
           store.patchTask(bot.id, threadId, { unread: false, ...cursor });
@@ -59,6 +81,10 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
       if (!deps.team) deps.seen(auth, threadId);
       else if (recipient && items.length) deps.inbox.archiveSeen(recipient, threadId, items);
     };
+    return Object.assign(() => {
+      apply();
+      deps.journal.finish(archiveReadId);
+    }, { archiveReadId });
   }
 
   return { readCursor, prepareArchiveRead };
