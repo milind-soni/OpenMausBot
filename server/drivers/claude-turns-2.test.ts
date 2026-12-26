@@ -600,7 +600,12 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       const { argv } = JSON.parse(readFileSync(dump, "utf8"));
       expect(argv[argv.indexOf("--autocompact") + 1]).toBe("200000");
       if (route === "bot" || route === "folder") {
-        const usage = fx.recorder.events.find(e => e.type === "thread.token-usage.updated");
+        const events = fx.recorder.events.filter(e => e.threadId === "t-custom");
+        const readings = events.filter(e => e.type === "thread.token-usage.updated");
+        const usage = readings.at(-1);
+        expect(readings[0]?.contextWindow).toBe(200_000);
+        expect(usage?.contextWindow).toBe(200_000);
+        expect(events.indexOf(usage!)).toBeLessThan(events.findIndex(e => e.type === "turn.completed"));
         const model = "claude-opus-5-6";
         const window = contextWindowFor(model, { default: model, options: [{ id: model, label: model, contextWindow: 1_000_000 }] }, usage?.contextWindow);
         expect(foldBackstop(window, 1_000_000)).toBe(190_000);
