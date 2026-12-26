@@ -1,6 +1,7 @@
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Store } from "../store.ts";
+import type { PersonInbox } from "./person-inbox.ts";
 import type { createPersonRooms } from "./room-reads.ts";
 
 interface ArchiveReadDeps {
@@ -11,6 +12,8 @@ interface ArchiveReadDeps {
   soleViewer(auth: RequestAuth): boolean;
   privateTo(threadId: string): string | null | undefined;
   pending(threadId: string): boolean;
+  inbox: Pick<PersonInbox, "archiveItems" | "archiveSeen">;
+  archiveRecipient(auth: RequestAuth): string | undefined;
   seen(auth: RequestAuth, threadId: string): void;
 }
 
@@ -26,6 +29,8 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     if (auth.kind === "loopback" && (!auth.desktopViewer || deps.team)) return;
     if (auth.kind === "session" && !deps.live(auth.session.id)) return;
     if (!deps.team && !deps.soleViewer(auth)) return;
+    const recipient = deps.team ? deps.archiveRecipient(auth) : undefined;
+    const items = recipient ? deps.inbox.archiveItems(recipient, threadId) : [];
     const newest = store.newestMessageId(threadId);
     const cursor = readCursor(threadId);
     // Saving the archive can synchronously publish a new reply or request.
@@ -47,7 +52,9 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
           store.patchTask(bot.id, threadId, { unread: false, ...cursor });
         }
       }
-      if (unchanged()) deps.seen(auth, threadId);
+      if (!unchanged()) return;
+      if (!deps.team) deps.seen(auth, threadId);
+      else if (recipient && items.length) deps.inbox.archiveSeen(recipient, threadId, items);
     };
   }
 

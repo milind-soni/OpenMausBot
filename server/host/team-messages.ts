@@ -470,6 +470,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     pass,
     ask,
     inbox,
+    archiveRecipient: (auth: RequestAuth) => sessionPerson(auth)?.key,
     noteReach,
     ownerChoices,
     workCandidates(threadId: string) {

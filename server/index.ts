@@ -4055,6 +4055,7 @@ const groupUsageReader = new GroupUsageReader(DATA_DIR, () => store.groups.lengt
 try { groupUsageReader.refresh(); } catch {}
 const { readCursor, prepareArchiveRead } = createArchiveRead({
   store, personRooms, team: Boolean(CLOUD_TEAM), live: id => sessions.isLive(id), soleViewer: auth => !severalPeople() && (!CLOUD_PERSONAL || cloudOwnerSession(auth)),
+  inbox: teamMessages.inbox, archiveRecipient: teamMessages.archiveRecipient,
   privateTo: teamHost.privateTo, seen: teamMessages.seen, pending: id => coordinator.awaitingAnswer(id) || Boolean(openPersonCard(id)) || teamMessages.inbox.openAsks(id) > 0 || teamMessages.inbox.waiting(id).length > 0,
 });
 function publicGroupState(record: GroupRecord): WireGroup {

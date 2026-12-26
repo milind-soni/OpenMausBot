@@ -1,3 +1,6 @@
+import type { WireGroup } from "../../shared/wire.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { personKey } from "../person-key.ts";
 import { expect, it, vi } from "vitest";
 import type { Store } from "../store.ts";
 import { createArchiveRead } from "./archive-read.ts";
@@ -14,6 +17,7 @@ function fixture() {
     patchTask,
   } as unknown as Store;
   const { prepareArchiveRead } = createArchiveRead({
+    archiveRecipient: () => undefined, inbox: { archiveItems: () => [], archiveSeen: vi.fn() },
     store, pending, seen, personRooms: {}, team: false, live: () => true,
     soleViewer: () => true, privateTo: () => null,
   });
@@ -42,5 +46,29 @@ it("stops at the original cursor if a reply arrives while saving it", () => {
   patchTask.mockImplementation(reply);
   commit();
   expect(patchTask).toHaveBeenCalledWith("bot", "task", { unread: false, lastReadMessageId: "report" });
+  expect(seen).not.toHaveBeenCalled();
+});
+
+it("marks only the archiver's room copies present before the archive save", () => {
+  const reader = personKey({ id: "reader", email: "reader@example.invalid" });
+  const ids = ["original"];
+  const archiveItems = vi.fn(() => [...ids]), archiveSeen = vi.fn(), seen = vi.fn();
+  const auth = { kind: "session", session: { id: "reader", email: "reader@example.invalid" } } as RequestAuth;
+  const store = {
+    newestMessageId: () => "report",
+    activePath: () => [{ id: "report" }],
+    groupByThread: () => ({ id: "room" }),
+    groupTaskByThread: () => ({ archivedAt: 123 }),
+  } as unknown as Store;
+  const { prepareArchiveRead } = createArchiveRead({
+    archiveRecipient: () => reader, store, pending: () => false, seen, inbox: { archiveItems, archiveSeen },
+    personRooms: { personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
+    team: true, live: () => true, soleViewer: () => false, privateTo: () => null,
+  });
+  const commit = prepareArchiveRead(auth, "source")!;
+  ids.push("later");
+  commit();
+  expect(archiveItems).toHaveBeenCalledWith(reader, "source");
+  expect(archiveSeen).toHaveBeenCalledWith(reader, "source", ["original"]);
   expect(seen).not.toHaveBeenCalled();
 });
