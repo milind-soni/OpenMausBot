@@ -208,10 +208,11 @@ describe("what a workflow may do with the token", () => {
     ["behind", true], ["identical", true], ["ahead", false], ["diverged", false], ["unknown", false], ["api-error", false],
   ] as const)("the package tag guard enforces the main comparison for %s", (status, allowed) => {
     const workflow = parse(textOf("npm-package.yml"));
-    const pack = workflow.jobs["pack-and-prove"];
-    const guard = pack.steps.find((step: { name: string }) => step.name === "Check the tagged commit is on main");
-    expect(workflow.jobs["publish-npm"].needs).toBe("pack-and-prove");
-    expect(guard.if).toBe("startsWith(github.ref, 'refs/tags/')");
+    const { steps } = workflow.jobs["publish-npm"];
+    const named = (name: string) => steps.findIndex((step: { name?: string }) => step.name === name);
+    const guard = steps[named("Check the tagged commit is on main")];
+    expect(named("Check the tagged commit is on main")).toBeLessThan(named("Publish to npm"));
+    expect(guard.if).toBeUndefined();
     expect(guard["continue-on-error"]).toBeUndefined();
     const stub = `gh() {
       [[ "$*" == "api repos/fixture/repo/compare/main...abc123 --jq .status" ]] || exit 2

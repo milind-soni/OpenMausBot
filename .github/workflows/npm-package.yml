@@ -29,19 +29,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # A release tag must point at reviewed code: a commit main already contains. The checkout is shallow, so ask
-      # GitHub to compare instead of walking history: "behind" or "identical" means main contains the commit.
-      - name: Check the tagged commit is on main
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
-          case "$status" in
-            behind|identical) echo "$GITHUB_REF_NAME ($GITHUB_SHA) is on main" ;;
-            *) echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main (compared with main: $status). Tag a commit on main."; exit 1 ;;
-          esac
       - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -107,7 +94,8 @@ jobs:
           name: npm-package
           path: release/npm/openmausbot-*.tgz
           if-no-files-found: error
-          retention-days: 1
+          # GitHub lets a run wait up to 30 days for its approval.
+          retention-days: 30
 
   publish-npm:
     name: publish to npm
@@ -121,6 +109,18 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # Only a commit that main contains is published. This runs after the approval, because a release commit reaches
+      # main after its tag. "behind" or "identical" means main contains it.
+      - name: Check the tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            behind|identical) echo "$GITHUB_REF_NAME ($GITHUB_SHA) is on main" ;;
+            *) echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main (compared with main: $status). Bring it onto main, then run this job again."; exit 1 ;;
+          esac
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24

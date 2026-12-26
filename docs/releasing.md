@@ -152,6 +152,13 @@ only to the canonical release. It is not a desktop updater artifact; the
 mirror checks permit that one extra file while still verifying the complete,
 byte-identical desktop asset set.
 
+The npm publish waits for your approval in the `npm-release` environment, which
+takes only `v*` tags. **Approve it once the release commit is on `main`**: the
+job refuses a commit that `main` doesn't contain. If you approved too early, run
+the failed job again after the commit lands. The package's trusted publisher on
+npmjs.com must name the same environment: workflow `npm-package.yml`,
+environment `npm-release`.
+
 ## SDK package on npm
 
 `@mausbot/sdk` (`packages/mausbot-sdk`) is released on its own, separately from
