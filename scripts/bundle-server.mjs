@@ -50,6 +50,8 @@ const ENTRY_POINTS = [
   "text-changes.worker.ts",
   "lending-memory.worker.ts",
   "pictures/small-picture-process.ts",
+  // Files' walks of many folders (cloud-sync-walk-thread.ts)
+  "cloud-sync-walk.worker.ts",
   // the `openmausbot` command
   "openmausbot.ts",
   "pair-cli.ts",

@@ -9,7 +9,7 @@
 // thread is fenced like any other API thread, and the key can't go on in it.
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
-import { runFailure, type FailureCode } from "./platform/failure.ts";
+import { answered, runFailure, type FailureCode } from "./platform/failure.ts";
 import { createPlatformHost, type PlatformDeps } from "./platform/host.ts";
 import { registerTenantSources } from "./license-tenants.ts";
 import { PlatformError, refuse } from "./platform/actions.ts";
@@ -48,7 +48,12 @@ const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-own
 const INSTALLATION_CHANGE = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover", "pause", "resume"]),
   tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() });
 
+/** A misspelled `thread` would be dropped like any unknown field and silently open a new conversation. */
+const misspelledThread = z.never({ error: 'is not a field: send "thread" to go on in a conversation' }).optional();
 const callSchema = z.object({
+  // First, so the 400 names the field even when another one is invalid too.
+  thread_id: misspelledThread,
+  threadId: misspelledThread,
   message: z.string().min(1).max(BOT_API_MAX_MESSAGE_CHARS),
   image: z.object({
     mime: z.enum(["image/jpeg", "image/png"]),
@@ -74,7 +79,7 @@ export interface BotApiTurnOptions {
 }
 
 export interface BotApiHostDeps {
-  store: Pick<Store, "bot" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf" | "activePath">;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf" | "activePath">;
   startTurn(botId: string, text: string, opts: BotApiTurnOptions): Promise<unknown>;
   threadBusy(botId: string, threadId: string): boolean;
   awaitingTeammates?(threadId: string): boolean;
@@ -351,9 +356,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           finishCall(botId, threadId!, userMessage.id, owned, outcome);
           if (!bind) return;
           platform.turnEnded(botId, Date.now() - receivedAt);
-          platform.changed(botId);
+          void platform.messageEnded(botId, userMessage.id);
         },
-        onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); if (bind) platform.changed(botId); },
+        onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); if (bind) void platform.messageEnded(botId, userMessage.id); },
       });
     } catch (error) {
       markRunning(botId, threadId, false);
@@ -423,9 +428,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (!lines.some(line => line.id === messageId && line.via === "api" && line.role === "user")) return { status: "failed" };
     const segment = replySegment(lines, messageId);
     if (pendingCard(segment)) return { status: "operator_required" };
-    if (deps.threadBusy(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
-    const reply = replyText(segment);
-    return reply ? { status: "completed", reply } : { status: "failed", failure: runFailure(segment) };
+    if (working(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
+    const reply = replyText(segment) || undefined;
+    const end = task.botApiRoot?.messageId === messageId ? deps.rootStatus?.(task.botApiRoot.id) : undefined;
+    return answered(segment, end === "failed" || end === "cancelled") ? { status: "completed", reply } : { status: "failed", reply, failure: runFailure(segment) };
   }
 
   const platform = createPlatformHost({
@@ -461,9 +467,16 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       await deps.stopPlatformTurn(botId, thread);
     },
   });
+  function conversationChanged(botId: string | undefined, threadId: string) {
+    if (botId && deps.store.taskByThread(botId, threadId)?.botApiPlatform) platform.conversationChanged(botId, threadId);
+  }
   deps.store.onChange(change => {
-    if (change.type !== "bot.deleted") return;
-    try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
+    if (change.type === "bot.deleted") {
+      try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
+    } else if (change.type === "bot" && change.threadId) conversationChanged(change.botId, change.threadId);
+    else if ((change.type === "message" || change.type === "message.patch") && change.message.card) {
+      conversationChanged(deps.store.botByThread(change.threadId)?.id, change.threadId);
+    }
   });
 
   registerTenantSources({ held: platform.tenants });
@@ -726,5 +739,13 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, installation, overview: platform.overview, sendTest, retry, working, rememberReply, close: platform.close };
+  return {
+    manager, door, routes, installation, overview: platform.overview, sendTest, retry, working,
+    /** What the coordinator still has to do in this conversation changed, or is done. */
+    workChanged(botId: string, threadId: string) {
+      rememberReply(botId, threadId);
+      conversationChanged(botId, threadId);
+    },
+    close: platform.close,
+  };
 }

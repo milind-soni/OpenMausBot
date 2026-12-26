@@ -229,6 +229,9 @@ export interface Coordinator {
   poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] };
   /** Non-terminal work the conversation in this thread is waiting on, rooms included. */
   outstandingFor(threadId: string): HandoffView[];
+  /** The conversation waits on work it handed out, or its own direct turn will be resumed. Cheap to ask for thousands of
+   * conversations in a row. */
+  workPending(threadId: string): boolean;
   /** Running assignments whose turn happens in this thread; reads only that thread's rows, so it stays cheap to ask often. */
   runningIn(threadId: string): HandoffView[];
   beginTurn(req: BeginTurnRequest): HandoffView;

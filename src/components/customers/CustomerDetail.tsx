@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 import { Loader2 } from "lucide-react";
 import type { ChangeCustomerRequest, Customer, CustomerBot, CustomerChanged, CustomerTest } from "../../../shared/customers";
 import { cn } from "@/lib/cn";
-import { ACCESS_WORD, activityLine, botProblem, changeCustomers, customerAccess, failureWords, refusalCodeWords, refusalWords, type Access } from "@/lib/customers";
+import { ACCESS_WORD, activityLine, answerLost, botProblem, changeCustomers, customerAccess, failureWords, refusalCodeWords, refusalWords, type Access } from "@/lib/customers";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
@@ -32,7 +32,7 @@ function Ask({ customer, title, action, danger = false, busy, error, onClose, on
   const [text, setText] = useState("");
   const typed = text.trim();
   return (
-    <SettingsDialog title={title} onClose={() => { if (!busy) onClose(); }} footer={<>
+    <SettingsDialog title={title} busy={busy} returnTo="[data-customer-stop], [data-customer-start]" onClose={() => { if (!busy) onClose(); }} footer={<>
       <button type="button" className="ui-button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
       <button type="submit" form={form} data-customer-confirm="" className={danger ? "ui-button !bg-danger !text-danger-ink disabled:opacity-40" : "ui-button ui-button-primary"} disabled={busy || typed !== customer}>{action}</button>
     </>}>
@@ -48,11 +48,13 @@ function Ask({ customer, title, action, danger = false, busy, error, onClose, on
 }
 
 const POLL_MS = 1_000;
+/** The longest wait before an answer that got lost is asked for again; the first is a second, and each one doubles. */
+const LOST_POLL_MS = 16_000;
 
-function TestMessage({ customer, bots, settled }: { customer: string; bots: readonly CustomerBot[]; settled: () => boolean }) {
+/** `message` is its customer's: what was typed is still there when a stopped bot is on again. */
+function TestMessage({ customer, bots, settled, load, message, setMessage }: { customer: string; bots: readonly CustomerBot[]; settled: () => boolean; load: () => void; message: string; setMessage: (message: string) => void }) {
   const able = bots.filter((bot) => bot.state === "on");
   const [botId, setBotId] = useState("");
-  const [message, setMessage] = useState("");
   const [sent, setSent] = useState<string | null>(null);
   const [result, setResult] = useState<CustomerTest | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,15 +65,28 @@ function TestMessage({ customer, bots, settled }: { customer: string; bots: read
     if (!sent) return;
     let live = true;
     let timer = 0;
-    const ask = () => void api<CustomerTest>(`/api/customers/test/${sent}`).then((next) => {
-      if (!live) return;
+    let wait = POLL_MS;
+    const ask = () => void api<CustomerTest>(`/api/customers/test/${sent}`, { timeoutMs: LOST_POLL_MS }).then((next) => {
       if (!next.status) throw new Error("answer cut off");
+      if (!live) return;
       setResult(next);
-      if (next.status === "running") timer = window.setTimeout(ask, POLL_MS);
-    }).catch((failure: unknown) => { if (live) { setResult(null); setError(refusalWords(failure, t("customers.error.other"))); } });
+      wait = POLL_MS;
+      if (next.status === "running") timer = window.setTimeout(ask, wait);
+    }).catch((failure: unknown) => {
+      if (!live) return;
+      // The bot goes on answering, and costs money, whether or not this page hears of it.
+      if (answerLost(failure)) {
+        timer = window.setTimeout(ask, wait);
+        wait = Math.min(wait * 2, LOST_POLL_MS);
+        return;
+      }
+      setResult(null);
+      setError(refusalWords(failure));
+      load();
+    });
     ask();
     return () => { live = false; window.clearTimeout(timer); };
-  }, [sent]);
+  }, [sent, load]);
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
@@ -84,7 +99,8 @@ function TestMessage({ customer, bots, settled }: { customer: string; bots: read
       setSent(id);
     } catch (failure) {
       setResult(null);
-      setError(refusalWords(failure, t("customers.error.other")));
+      setError(refusalWords(failure, t("customers.error.testLost")));
+      load();
     }
   };
 
@@ -96,7 +112,7 @@ function TestMessage({ customer, bots, settled }: { customer: string; bots: read
             {able.length > 1 && <Select aria-label={t("customers.test.bot")} value={bot?.botId} disabled={running} onChange={(event) => setBotId(event.target.value)}>
               {able.map((one) => <option key={one.botId} value={one.botId}>{one.name}</option>)}
             </Select>}
-            <input className={cn(SETTINGS_INPUT, "h-7 min-w-[12rem] flex-1 touch:min-h-10")} aria-label={t("customers.test.title")} placeholder={t("customers.test.hello")} value={message} maxLength={2_000} disabled={running} onChange={(event) => setMessage(event.target.value)} />
+            <input className={cn(SETTINGS_INPUT, "h-7 min-w-[12rem] flex-1 touch:min-h-10")} aria-label={t("customers.test.title")} placeholder={t("customers.test.hello")} value={message} maxLength={2_000} readOnly={running} onChange={(event) => setMessage(event.target.value)} />
             <button type="submit" className="ui-button" disabled={running || !message.trim()}>{t("customers.test.send")}</button>
           </div>
           {running && <p role="status" className="flex items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary"><Loader2 size={14} aria-hidden="true" className="motion-safe:animate-spin" />{t("customers.test.waiting")}</p>}
@@ -115,13 +131,16 @@ type Asking = { kind: "stop" | "start" | "remove" } | { kind: "keys"; bot: Custo
 /** `twin`: another customer whose ID differs only in capital letters. `settled`: use-settled-view.ts. `load` reads the list again. */
 export function CustomerDetail({ customer, twin, locked, settled, load, onChanged }: { customer: Customer & { id: string }; twin: string | null; locked: boolean; settled: () => boolean; load: () => void; onChanged: (changed: CustomerChanged) => void }) {
   const [asking, setAsking] = useState<Asking | null>(null);
+  const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { id, bots } = customer;
   const access = customerAccess(bots);
   const nameOf = (botId: string) => bots.find((bot) => bot.botId === botId)?.name ?? botId;
   const serverOnly = bots.every((bot) => bot.detached);
-  const canStop = access !== "off" && !serverOnly, canStart = access !== "on" && !serverOnly;
+  /** The bots Turn on changes: one stopped keeps its keys, one on hold gets new ones. */
+  const toStart = bots.filter((bot) => bot.state !== "on" && !bot.detached), newKeys = toStart.some((bot) => bot.state === "hold");
+  const canStop = access !== "off" && !serverOnly;
   const run = async (request: ChangeCustomerRequest) => {
     if (!settled()) return;
     setBusy(true);
@@ -135,8 +154,7 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
       }
       onChanged(changed);
     } catch (failure) {
-      const newKeys = request.action === "keys" || request.action === "resume" && bots.some((bot) => bot.state === "hold");
-      setError(refusalWords(failure, newKeys ? t("customers.error.lostKeys") : undefined));
+      setError(refusalWords(failure, request.action === "keys" || request.action === "resume" && newKeys ? t("customers.error.lostKeys") : undefined));
       load();
     } finally {
       setBusy(false);
@@ -150,7 +168,7 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
   const dialog = { customer: id, busy, error, onClose: () => { setAsking(null); setError(null); } };
 
   return <>
-    {twin && <p data-customer-twin="" className="px-4 text-[13px] leading-[18px] text-ink-secondary">{t("customers.twin", { other: twin })}</p>}
+    {twin && <p data-customer-twin="" className="break-words px-4 text-[13px] leading-[18px] text-ink-secondary">{t("customers.twin", { other: twin })}</p>}
     <SettingsGroup label={t(bots.length === 1 ? "customers.bot.one" : "customers.bot.many")} block="customer-bots">
       <SettingsRows icons>
         {bots.map((bot) => {
@@ -164,14 +182,14 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
         })}
       </SettingsRows>
     </SettingsGroup>
-    {!locked && bots.some((bot) => bot.state === "on") && <TestMessage customer={id} bots={bots} settled={settled} />}
+    {!locked && bots.some((bot) => bot.state === "on") && <TestMessage customer={id} bots={bots} settled={settled} load={load} message={message} setMessage={setMessage} />}
     <SettingsGroup label={t("customers.access.title")} block="customer-access">
       <SettingsRows>
         <SettingRow title={t(ACCESS_WORD[access])} subtitle={t(access === "on" ? "customers.access.on" : access === "partly" ? "customers.access.partly" : access === "off" ? "customers.access.off" : serverOnly ? "customers.bot.detached" : "customers.access.hold")}
           message={error && !asking ? <span role="alert" className="text-danger">{error}</span> : undefined}>
           {!locked && <>
             {canStop && <button type="button" data-customer-stop="" className="ui-button ui-button-sm" disabled={busy} onClick={() => ask({ kind: "stop" })}>{t("customers.stop.action")}</button>}
-            {canStart && <button type="button" data-customer-start="" className="ui-button ui-button-sm" disabled={busy} onClick={() => ask({ kind: "start" })}>{t("customers.start.action")}</button>}
+            {toStart.length > 0 && <button type="button" data-customer-start="" className="ui-button ui-button-sm" disabled={busy} onClick={() => ask({ kind: "start" })}>{t("customers.start.action")}</button>}
           </>}
         </SettingRow>
         {!locked && <SettingRow title={t("customers.remove.action")} subtitle={t("customers.remove.line")}>
@@ -183,8 +201,8 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
       <p>{t("customers.stop.effect")}</p><p>{t("customers.stop.keeps")}</p><p>{t("customers.stop.own")}</p>
     </Ask>}
     {asking?.kind === "start" && <Ask {...dialog} title={t("customers.start.title", { customer: id })} action={t("customers.start.action")} onConfirm={() => void run({ action: "resume", customer: id })}>
-      {bots.some((bot) => bot.state !== "hold") && <p>{t("customers.start.effect")}</p>}
-      {bots.some((bot) => bot.state === "hold" && !bot.detached) && <p>{t("customers.start.newKeys")}</p>}
+      {toStart.some((bot) => bot.state === "off") && <p>{t(newKeys ? "customers.start.same" : "customers.start.effect")}</p>}
+      {newKeys && <p>{t("customers.start.newKeys")}</p>}
     </Ask>}
     {asking?.kind === "keys" && <Ask {...dialog} title={t("customers.keys.replaceTitle", { bot: asking.bot.name })} action={t("customers.keys.replace")} onConfirm={() => void run({ action: "keys", customer: id, botId: asking.bot.botId })}>
       <p>{t(asking.bot.paused || access === "off" ? "customers.keys.replaceStopped" : asking.bot.state === "hold" ? "customers.keys.replaceHold" : "customers.keys.replaceEffect")}</p>

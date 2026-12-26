@@ -434,6 +434,20 @@ Desktop-only for now (needs the Mac/Linux app):
 
 - dictation/voice, controlling the host desktop
 
+### Show and tell on a Mac connected to a Linux server
+
+If **Show and tell** is missing from Settings, check the Mac app version
+first. Version 0.1.216 doesn't offer it for self-hosted servers. Update
+the Mac app to 0.1.217 or later.
+
+1. In the Mac app, select your server using its HTTPS address at the site
+   root (for example, `https://bots.example.com/`).
+2. Sign in to the server. A public page or a guest session won't work.
+3. Check with the server administrator that `features.pointAndAsk` is
+   `true` in the server's configuration.
+4. Turn on **Show and tell** in the Mac app's Settings. If macOS asks
+   for Accessibility access, grant it to the app on your Mac.
+
 ## Ways in, in detail
 
 `npx openmausbot start` (or plain `npx openmausbot`) is the guided start. It
@@ -1638,7 +1652,7 @@ engine reports none), and who asked: the email a person signed in with, the
 device label otherwise, a routine, another bot, or this computer. No message
 text is stored. **Settings → Usage → History** shows a period grouped by bot,
 model, person, day or engine, and **Export CSV** downloads one line per turn.
-From the next release, a server that runs bots for customers through the SDK
+From 0.1.218, a server that runs bots for customers through the SDK
 also shows [what each customer costs](platform-admin.md#what-each-customer-costs-you).
 Owners can read the same over the API:
 
@@ -1921,11 +1935,16 @@ million tokens by model id, `driver/model`, or `default`, and History and the
 CSV export gain a **billable** column next to the provider's cost. In the CSV
 that column is always called `billable_usd`, so that imports keep working; the
 last column, `billable_currency`, says which currency it is in. For an
-engine that reports no cost, a price you set for that exact model also
-replaces the list price in its estimate; `default` is used only for models
-the list does not know. Both are plain settings in `config.json` (`budgets`,
-`billing`) and through `PUT /api/config`. `billing.currency` is a three-letter
-code such as `INR`; without it, your prices are in US dollars.
+engine that reports no cost, the cost stays the estimate from the vendor's
+list price, so you can compare what you pay with what you charge. A price you
+set for a model at or below its list price counts as the cost instead, because
+nobody charges less than they pay: use it for a negotiated rate, or `0` for a
+model on your own server. If only its input or only its output rate is below
+the list, the list price counts. For a model the list does not know, your
+price for it, or `default`, is the cost. Both are plain settings in
+`config.json` (`budgets`, `billing`) and through `PUT /api/config`.
+`billing.currency` is a three-letter code such as `INR`; without it, your
+prices are in US dollars.
 
 Costs, the spend limit and the usage caps are in US dollars. So sell prices
 in another currency only fill the billable column: estimates keep to the list
@@ -2083,6 +2102,10 @@ call. Set `teammateSkills` in `config.json` to decide how:
 Any other value leaves `"apply"`, with one line in the log. The refusal and
 the card apply from the lead bot's next call, without a restart; the lead bot's
 list of tools drops the action from its next conversation or engine restart.
+Approved skills from the shared Skills Library follow the same setting one at
+a time: a lead bot can turn one on or off for a teammate who has it assigned
+or opted out, without replacing the rest of the teammate's assignments. A
+later change by the person in that bot's Skills settings takes precedence.
 In Advanced mode, the owner or an admin also finds it as "Lead bot can change
 teammates' skills" under Settings → You and your bots → Limits, and can ask a
 bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin

@@ -447,7 +447,7 @@ describe("CI outputs", () => {
       "server/cloud-send-move.e2e.test.ts",
       "server/cloud-send-rooms.e2e.test.ts",
       "server/cloud-send-routine-merge.e2e.test.ts",
-      "server/cloud-send-store.e2e.test.ts",
+      "server/cloud-send-store.e2e.test.ts", "server/cloud-send-together.e2e.test.ts",
       "server/cloud-send.e2e.test.ts",
       "server/cloud-sync",
       "server/cloud-team-asker-owns.e2e.test.ts",
@@ -917,8 +917,9 @@ describe("jobs that load only part of the server", () => {
     const starts = loaded.filter((file) => /\.[cm]?[jt]sx?$/.test(file)
       && /\b(?:spawn|spawnSync|fork|execFile|execFileSync)\(\s*process\.execPath|\bnew Worker\(/.test(readFileSync(join(ROOT, file), "utf8")));
     // setup.ts loads message-db (and its search worker) only when a test file does, so the driver's tests do not.
-    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts"]);
+    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts", "server/cloud-sync-walk-thread.ts"]);
     expect(loaded).toContain("server/browser/cdp/testing/hold-chrome.ts");
+    expect(loaded).toContain("server/cloud-sync-walk.worker.ts");
     expect(loaded).not.toContain("server/message-search.worker.ts");
     expect(reach["browser-driver"]("server/index.ts")).toBe(false);
   });

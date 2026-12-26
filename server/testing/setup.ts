@@ -30,6 +30,9 @@ delete process.env.CODEX_HOME;
 delete process.env.GROK_HOME;
 // Pi turns copy from the person's Pi agent folder ($PI_CODING_AGENT_DIR or ~/.pi/agent): keep it in the throwaway home.
 delete process.env.PI_CODING_AGENT_DIR;
+// Deleting TZ does not bring the computer's zone back on Windows (Node 24): a test that changes TZ and restores it would
+// leave its own zone to the rest of the file, unless there is a name to restore.
+process.env.TZ ??= Intl.DateTimeFormat().resolvedOptions().timeZone;
 // The canonical event log's bounds are server settings; a developer's shell must not shrink a test bus's queue.
 for (const name of ["OMB_EVENT_LOG_BATCH_LINES", "OMB_EVENT_LOG_QUEUE_BYTES", "OMB_EVENT_LOG_QUEUE_EVENTS", "OMB_EVENT_LOG_DRAIN_THREADS"]) delete process.env[name];
 // No server in a test downloads the project's announcement cards; its tests hand the store a fake fetch.

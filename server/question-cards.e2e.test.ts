@@ -23,7 +23,7 @@ const TOKEN = `ops_fake-team-${randomBytes(8).toString("hex")}`;
 
 type Card = { requestId?: string; requestType?: string; options?: string[]; subtitle?: string; answered?: string; answeredText?: string; stopped?: boolean };
 type Row = { id: string; role: string; kind: string; at: number; text?: string; card?: Card; replyToId?: string; tool?: { name: string };
-  inbox?: { kind: string; from: { name: string }; origin?: { threadId: string } } };
+  inbox?: { kind: string; from: { name: string }; origin?: { threadId: string } }; threadRef?: { botId: string; threadId: string; questionRequestId?: string } };
 type Task = { threadId: string; title: string; inbox?: true; openedBy?: { botId: string } };
 type Bot = { id: string; name: string; threadId: string; busy?: boolean; activity?: string; tasks?: Task[] };
 type Frame = { kind: string; notification?: { kind: string; botId: string; threadId: string; title: string; body: string; forPerson?: string } };
@@ -228,3 +228,35 @@ it("closes the open question as stopped when Cleo stops Ledger's work, in its ch
   await until(async () => (await messages(inbox)).find((line) => line.card?.requestId === row.card!.requestId)?.card?.stopped === true);
   await until(idle);
 }, hostTimeout(120_000));
+
+it("names Ledger's question in a chat of Scout's the team shares: Cleo, whom it asks, can answer it there, Ben only gets the link, and her answer settles every place", async () => {
+  const ben = (await team.pair({ email: "ben@acme.test", role: "member" })).token!;
+  for (const bot of [scout, ledger]) expect((await team.as(cleo, "PUT", `/api/bots/${bot.id}/access`, { everyone: "chat", people: {} })).status).toBe(200);
+  script(scout.id, ...handOn("QC5"));
+  script(ledger.id, askWithCard("QC5"));
+  const sinceQC5 = Date.now(), shared = scout.threadId;
+  await say(scout, shared, "QC5-JOB: Have Ledger apply the fix to the pricing page.");
+  const { work, row } = await cardIn(sinceQC5, (card) => card.subtitle === QUESTION);
+  const requestId = row.card!.requestId!;
+  const linkFor = async (token: string) => (((await team.as(token, "GET", `/api/threads/${shared}/messages?limit=200`)).body.messages ?? []) as Row[]).find((line) => line.threadRef?.threadId === work && line.tool && line.at >= row.at);
+  await until(async () => Boolean(await linkFor(cleo)));
+  for (const token of [cleo, ben]) expect((await linkFor(token))!.threadRef).toMatchObject({ botId: ledger.id, threadId: work, questionRequestId: requestId });
+  // The page draws the question for whoever has it in their inbox (ThreadChip.tsx), and the link for everyone else.
+  const inboxOf = async (token: string) => (await team.as(token, "GET", "/api/inbox")).body as { threadId: string | null; rows?: Array<{ tab: string; card?: Card; origin?: { botId: string; threadId: string } }> };
+  const asked = async (token: string) => ((await inboxOf(token)).rows ?? []).filter((line) => line.card?.requestId === requestId);
+  await until(async () => (await asked(cleo)).length > 0);
+  expect(await asked(cleo)).toMatchObject([{ tab: "needs-you", origin: { botId: ledger.id, threadId: work } }]);
+  expect(await asked(ben)).toEqual([]);
+  const answer = { requestId, behavior: "answer", message: CHOICES[0] };
+  expect((await team.as(ben, "POST", `/api/threads/${work}/respond`, answer)).status, "Ben can't answer for her").toBe(403);
+  expect((await team.as(ben, "POST", `/api/threads/${shared}/respond`, answer)).body, "the chat with the link has no question to answer").toMatchObject({ outcome: "unavailable" });
+  expect((await messages(work)).find((line) => line.id === row.id)!.card!.answered).toBeUndefined();
+
+  expect((await team.as(cleo, "POST", `/api/threads/${(await inboxOf(cleo)).threadId}/respond`, answer)).status).toBe(200);
+  await until(async () => (await messages(shared)).some((line) => line.text === "QC5-L-DONE: Ledger is done."));
+  expect((await messages(work)).filter((line) => line.role === "bot" && line.text === `QC5-B: Done with: ${CHOICES[0]}`)).toHaveLength(1);
+  expect((await messages(work)).find((line) => line.id === row.id)!.card).toMatchObject({ answered: "answer", answeredText: CHOICES[0] });
+  expect((await asked(cleo)).map((line) => line.tab)).toEqual(["done"]);
+  expect((await linkFor(cleo))!.tool!.name).not.toContain("Waiting on");
+  await until(idle);
+}, hostTimeout(150_000));
