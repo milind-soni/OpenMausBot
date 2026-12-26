@@ -51,6 +51,8 @@ const bubble = (text: string) => [...host.querySelectorAll<HTMLElement>("[data-m
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // Tests run at a loopback address, where a page needs no network.
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://team.example/");
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   localStorage.clear();
   setLocale("en");
@@ -261,7 +263,6 @@ describe("a chat in the team layout", () => {
     expect(q('[role="alert"]')?.textContent).toContain("Couldn't rename it.");
   });
   it("says that something did not go through in one plain line, and nothing while the browser is offline", async () => {
-    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://team.example/");
     const chat = triage([says("m1", "bot", "Done.")]), lost = "TypeError: Failed to fetch", said = () => q('[role="alert"]')?.textContent;
     await draw(chat, true, {}, lost);
     expect(said()).toBe("That didn't work. Try again.");

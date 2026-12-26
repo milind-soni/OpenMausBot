@@ -56,6 +56,8 @@ const names = () => all("[data-said-name]").map((one) => one.textContent);
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // Tests run at a loopback address, where a page needs no network.
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://team.example/");
   work = [];
   vi.stubGlobal("fetch", (input: RequestInfo | URL) => String(input).includes("/api/board") ? Promise.resolve(new Response(JSON.stringify({ items: work, you: "p_ada" }), { headers: { "content-type": "application/json" } })) : String(input).includes("/threads/summary")
     ? Promise.resolve(new Response(JSON.stringify(summaries ? { threads: summaries } : { error: "no" }), { status: summaries ? 200 : 500, headers: { "content-type": "application/json" } }))
@@ -207,7 +209,6 @@ describe("a group's feed", () => {
     expect(host.textContent).not.toMatch(/thread/i);
   });
   it("shows no work while the browser is offline, in its place nothing else", async () => {
-    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://team.example/");
     await feed([summary("a", { replies: 2, lastReplyAt: NOW })], { tasks: [{ threadId: "a", title: "a", createdAt: 1, working: true } as GroupTask] });
     expect(q("[data-turn-status]")?.textContent).toBe("Typing…");
     await act(async () => { window.dispatchEvent(new Event("offline")); });
@@ -233,7 +234,6 @@ describe("a group's feed", () => {
     expect(drawn.map((row) => row.querySelector("[data-said-name]")?.textContent ?? null)).toEqual(rows.slice(-40).map((_, at) => [null, "Eve", "Dan"][at % 3]));
   });
   it("offers another try when it could not be read, and reads it again once the browser is back online", async () => {
-    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://team.example/");
     await feed(null);
     expect(q("[role=alert]")!.textContent).toBe("Couldn't load this group chat. Try again");
     await act(async () => { window.dispatchEvent(new Event("offline")); });
