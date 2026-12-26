@@ -37,6 +37,14 @@ export function checkBrowserProfileChange(bot: GuardedBot | null | undefined, re
   return { ok: false, status: 400, error: UNKNOWN_PROFILE };
 }
 
+export const OWN_CHROME_REFUSAL = "Choose your own Chrome for a bot on your computer.";
+
+/** Security: a profile with `browser` set works in the person's own running Chrome, signed in as them, so a paired phone
+ * never newly chooses one. */
+export function newlyChoosesOwnChrome(requested: unknown, current: string | null | undefined, profiles: readonly Pick<BrowserProfile, "id" | "browser">[] | undefined): boolean {
+  return requested !== current && Boolean(profiles?.some((profile) => profile.id === requested && profile.browser));
+}
+
 /** Accepts a profile id or its name (case-insensitive); "" is the bot's own browser. */
 export function resolveBrowserProfile(input: string, profiles: readonly Pick<BrowserProfile, "id" | "name">[]): { ok: true; id: string } | { ok: false; error: string } {
   const wanted = input.trim();

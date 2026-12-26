@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { importedSkillRequest } from "./skill-request-card.ts";
+import { importedSkillRequest, skillRequestData } from "./skill-request-card.ts";
+import { learnSource } from "./skill-learn.ts";
+import { REVIEW_SOURCE } from "./skill-review.ts";
 import { fakeGitHub } from "./testing/fake-github.ts";
 
 const SKILL = (name: string) => `---\nname: ${name}\ndescription: Does ${name} things.\n---\n\n# ${name}\n`;
@@ -112,5 +114,28 @@ describe("importedSkillRequest", () => {
     expect(raw.every((call) => call.headers.get("authorization") === null)).toBe(true);
     expect(JSON.stringify(body)).not.toContain(token);
     expect(calls.every((call) => !call.url.includes(token))).toBe(true);
+  });
+});
+
+describe("skillRequestData", () => {
+  const staged = (source: string) => ({
+    id: "stage-1", action: "update" as const, name: "pdf", gist: "Notes the form step.", source,
+    files: [{ path: "SKILL.md", content: SKILL("pdf") }, { path: "references/forms.md", content: "# Forms\n" }],
+    sha256: "a".repeat(64), referencesSha256: "b".repeat(64), warnings: [],
+  });
+  const previous = { preview: SKILL("old"), source: "conversation" };
+
+  it("leaves the SKILL.md out of the automatic review's own receipt, keeping what Undo and Share use", () => {
+    const receipt = skillRequestData({ botId: "b", threadId: "t", staged: staged(learnSource(REVIEW_SOURCE)), applied: true, previous });
+    expect(receipt.preview).toBeUndefined();
+    expect(receipt.references).toBeUndefined();
+    expect(receipt).toMatchObject({ name: "pdf", gist: "Notes the form step.", sha256: "a".repeat(64), referencesSha256: "b".repeat(64), previous });
+  });
+
+  it("still shows the whole SKILL.md on a review's proposal, and on a receipt for a change the bot made itself", () => {
+    expect(skillRequestData({ botId: "b", threadId: "t", staged: staged(learnSource(REVIEW_SOURCE)) }).preview).toBe(SKILL("pdf"));
+    const own = skillRequestData({ botId: "b", threadId: "t", staged: staged("conversation"), applied: true, previous });
+    expect(own.preview).toBe(SKILL("pdf"));
+    expect(own.references).toEqual([{ path: "references/forms.md", content: "# Forms\n" }]);
   });
 });

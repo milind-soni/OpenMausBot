@@ -3,6 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { isMcpSkillSource } from "./mcp-skills.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { fetchSkillFromSource, type SkillImportSignIn } from "./skill-fetch.ts";
+import { learnSource } from "./skill-learn.ts";
+import { REVIEW_SOURCE } from "./skill-review.ts";
 import { isSkillReferencePath, MAX_SKILL_REFERENCES, STAGED_SKILL_REFERENCE_MAX_BYTES } from "./skill-storage.ts";
 import { listSkills, readSkillFile, readSkillReferences, STAGED_GIST_MAX, type StagedSkillWrite } from "./skills.ts";
 import type { SkillRequestCardData } from "../shared/skill-request.ts";
@@ -71,6 +73,8 @@ export function skillRequestData(args: {
   shared?: SkillRequestCardData["shared"];
   applied?: boolean;
 }): SkillRequestCardData {
+  // Nobody approves the automatic review's own receipt, so it carries no SKILL.md: a phone shows it as one line.
+  const shown = !(args.applied && args.staged.source === learnSource(REVIEW_SOURCE));
   return {
     version: 1,
     requestId: args.requestId ?? randomUUID(),
@@ -82,9 +86,9 @@ export function skillRequestData(args: {
     ...(args.staged.from ? { from: args.staged.from } : {}),
     gist: args.staged.gist,
     source: args.staged.source,
-    preview: args.staged.files.find((file) => file.path === "SKILL.md")?.content ?? "",
+    ...(shown ? { preview: args.staged.files.find((file) => file.path === "SKILL.md")?.content ?? "" } : {}),
     sha256: args.staged.sha256,
-    ...skillRequestReferences(args.staged),
+    ...(shown ? skillRequestReferences(args.staged) : args.staged.referencesSha256 ? { referencesSha256: args.staged.referencesSha256 } : {}),
     warnings: args.staged.warnings,
     createdAt: Date.now(),
     ...(args.applied ? { ...(args.previous ? { previous: args.previous } : {}), ...(args.shared ? { shared: args.shared } : {}) } : {}),

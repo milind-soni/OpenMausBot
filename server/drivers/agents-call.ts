@@ -32,7 +32,7 @@ import { callComputerAskTool, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-
 import { callMediaTool, MEDIA_TOOL_NAMES } from "./agents-media-tools.ts";
 import { callHostingTool, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { callMeetingTool, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
-import { callHindsightTool, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts";
+import { callHindsightTool, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts"; import { CALL_PHONE_TOOL_NAMES, callPhoneTool } from "./agents-call-phone-tool.ts";
 import { callMausBotTool, MAUSBOT_TOOL_NAMES } from "./agents-mausbot-tools.ts";
 import { callPageTool, PAGE_TOOL_NAMES } from "./agents-pages-tools.ts";
 import { callHomeWidgetTool, HOME_WIDGET_TOOL_NAMES } from "./agents-home-widget-tools.ts";
@@ -222,6 +222,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (HOSTING_TOOL_NAMES.has(name)) return callHostingTool(name, args, context);
   if (MEETING_TOOL_NAMES.has(name)) return callMeetingTool(name, args, context);
   if (HINDSIGHT_TOOL_NAMES.has(name)) return callHindsightTool(name, args, context);
+  if (CALL_PHONE_TOOL_NAMES.has(name)) return callPhoneTool(args, context);
   if (MAUSBOT_TOOL_NAMES.has(name)) return callMausBotTool(name, args, context);
   if (PAGE_TOOL_NAMES.has(name)) return callPageTool(name, args, context);
   if (HOME_WIDGET_TOOL_NAMES.has(name)) return callHomeWidgetTool(name, args, context);

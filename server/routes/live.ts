@@ -8,6 +8,7 @@ import { LIVE_STANDBY_IDLE_SECONDS_MAX, LIVE_STANDBY_IDLE_SECONDS_MIN } from "..
 import { LiveCallBusyError, type LiveCallController } from "../live-call-controller.ts";
 import { LIVE_CODEX_REFUSAL } from "../live-access.ts";
 import { RELAY_POLL_MS } from "../live-fish.ts";
+import { companionDeviceId } from "../request-credentials.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 export interface LiveRouteDeps {
@@ -74,14 +75,8 @@ const settingsBody = z.object({
   historyTotalChars: z.number().int().min(500).max(60_000).optional(),
 }).strict();
 
-const DEVICE_ID = /^[\w-]{1,128}$/;
-
-/** The companion sends its own id for the phone that authenticated, never one the phone chose. */
-function companionDevice(req: IncomingMessage): string | undefined {
-  if (req.headers["x-openmausbot-companion"] !== "1") return undefined;
-  const device = req.headers["x-openmausbot-companion-device"];
-  return typeof device === "string" && DEVICE_ID.test(device) ? device : undefined;
-}
+const companionDevice = (req: IncomingMessage): string | undefined =>
+  req.headers["x-openmausbot-companion"] === "1" ? companionDeviceId(req.headers) : undefined;
 
 async function bodyOf(req: IncomingMessage, readBody: RouteContext["readBody"]): Promise<unknown> {
   try {

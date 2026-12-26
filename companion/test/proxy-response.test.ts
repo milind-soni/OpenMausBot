@@ -100,12 +100,14 @@ describe("preparing a harness response for a device", () => {
     }
   });
 
-  it("requires the host to enable computer access for viewer and preview requests", async () => {
+  it("requires the host to enable computer access for viewers, previews and what a computer does", async () => {
     cloudDesktopAccess = false;
     try {
-      for (const path of ["computer/join", "computer/screenshot", "local-computer/screenshot", "local-computer/join"]) {
-        const { status, text } = await device(`/api/bots/b1/${path}`, "POST");
-        expect(status).toBe(403);
+      for (const path of ["bots/b1/computer/join", "bots/b1/computer/screenshot", "bots/b1/local-computer/screenshot", "bots/b1/local-computer/join",
+        "bots/b1/computer/provision", "bots/b1/computer/sleep", "bots/b1/computer/remove", "bots/b1/computer/recovery",
+        "computers/boxes/box_1/open", "computers/boxes/box_1/take-back"]) {
+        const { status, text } = await device(`/api/${path}`, "POST");
+        expect(status, path).toBe(403);
         expect(text).toContain("enable it in OpenMausBot");
         expect(text).toContain("Settings → Remote access");
       }

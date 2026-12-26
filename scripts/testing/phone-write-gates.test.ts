@@ -29,8 +29,10 @@ const FIELDS = [
   "avatarUrl", "aboutMe", "name", "email",
   "offTheGrid", "usageData", "dailyCheckin", "offTheGridForcedBy",
   "skillBurger", "threadTabs", "teamLayout", "suggestedReplies", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
-  "roomMemoryCapture", "skillAuthoring",
+  "roomMemoryCapture", "skillAuthoring", "skillReview", "skillReviewSteps", "shareLearnedSkills", "autoRecall", "eventLogRetentionDays", "eventLogMaxBytes", "maxConcurrentPerBot",
   "primary", "fallback", "provider", "maxPerTurn", "complexity", "dailyUsd", "voice", "playbackRate", "admins",
+  "callPauseMs", "everyReply", "fishModel", "hearWith", "hearLanguage", "customEndpoint", "azureEndpoint",
+  "backup", "openrouterModel", "openrouterApi", "workersAiAccountId", "jobs", "customBaseUrl", "customModel", "customApi", "openrouterBaseUrl", "workersAiBaseUrl",
   "toString", "__proto__", "constructor", "Key", "key ",
 ];
 const VALUES: unknown[] = [
@@ -49,12 +51,21 @@ const ENTRIES: unknown[] = [
   { key: "k", apiKey: "k" }, { key: "k", everyClaudeBot: false }, { key: "k", everyClaudeBot: "no" }, { everyClaudeBot: false },
   { key: "k", headers: { "x-a": "b" } }, { key: "k", provider: "fireworks" }, { apiKey: "k", providerKeys: { OPENAI_API_KEY: "x" } },
   { key: "k", enabled: true }, { enabled: true, key: "k" }, { enabled: true, url: HTTPS }, { enabled: true, bank: "b" }, { enabled: "yes" },
+  268435456, 268435455, 1099511627776, 1099511627777, 8589934592.5, "Office PC", ` ${"n".repeat(63)} `, "n".repeat(64),
+  { eventLogRetentionDays: 30, eventLogMaxBytes: 262144 }, { eventLogRetentionDays: 3651 }, { eventLogMaxBytes: 262143 }, { eventLogMaxBytes: 4294967297 },
+  { eventLogRetentionDays: null, eventLogMaxBytes: null }, { eventLogRetentionDays: 30, maxConcurrentPerBot: 2 },
+  { enabled: true, replaceMemory: true, bank: "shared" }, { bank: "perBot" }, { replaceMemory: "yes" },
   { avatarUrl: "a", aboutMe: "b" }, { avatarUrl: "a", name: "n" }, { aboutMe: "x", email: "someone@example.com" },
   { offTheGrid: true, usageData: false, dailyCheckin: true }, { offTheGrid: true, pointAndAsk: true },
   { skillBurger: true, threadTabs: false, suggestedReplies: true, skillsLibrary: true, promotions: false }, { threadTabs: true, offTheGrid: true },
   { primary: null, provider: null, fallback: { provider: "custom", model: "m" }, maxPerTurn: 3, complexity: "low" },
   { provider: "xai", model: "m", maxPerTurn: 4, dailyUsd: 10 }, { provider: null, model: null }, { primary: { provider: "a" }, key: "k" },
   { primary: { provider: "a", model: "m", url: HTTPS } }, { primary: [] }, { fallback: "openai" }, { maxPerTurn: 2, customUrl: HTTPS },
+  { enabled: true, backup: { instanceId: "codex", model: "m" } }, { enabled: false }, { backup: "codex" },
+  { provider: "openrouter", openrouterModel: "a/b", openrouterApi: "decisions" }, { jobs: { roomRouting: true, meetingRouting: false } }, { jobs: { roomRouting: "on" } },
+  { jobs: { evil: true } }, { workersAiAccountId: "0123456789abcdef0123456789abcdef" }, { provider: "custom", customBaseUrl: HTTPS }, { customKey: "k" },
+  { workersAiToken: "k" }, { openrouterKey: "k" }, { providerKeys: { VENICE_API_KEY: "k" } }, { providerKeys: { A_KEY: "a", B_KEY: "b" } }, { providerKeys: { OMB_X_KEY: 5 } },
+  { profile: { computer: "local" } }, { profile: { computer: "vm" }, skills: [] }, { profile: { computer: "vm" }, key: "k" },
 ];
 /** One of each kind of write, allowed and not, to combine across sections. */
 const SEEDS: Array<[string, unknown]> = [
@@ -64,7 +75,8 @@ const SEEDS: Array<[string, unknown]> = [
   ["profile", { aboutMe: "x" }], ["profile", { name: "n" }], ["profile", {}], ["privacy", { usageData: false }], ["privacy", { usageData: "no" }],
   ["features", { threadTabs: true }], ["features", { pointAndAsk: true }], ["imageGen", { maxPerTurn: 2 }], ["imageGen", { key: "k" }],
   ["imageGen", { provider: "custom" }], ["videoGen", { dailyUsd: 5 }], ["videoGen", { key: "k" }], ["tts", { key: "k" }], ["tts", { voice: "v" }],
-  ["decider", { key: "k" }], ["live", { key: "k" }], ["treg", { key: "k" }], ["signIn", { admins: ["a@b.c"] }], ["everyBotRules", "be kind"],
+  ["decider", { key: "k" }], ["decider", { enabled: true }], ["automaticRecovery", { enabled: false }], ["opencodeGo", { providerKeys: { A_KEY: "k" } }],
+  ["live", { key: "k" }], ["treg", { key: "k" }], ["signIn", { admins: ["a@b.c"] }], ["everyBotRules", "be kind"],
 ];
 
 const leaves = (fields: string[]) => SECTIONS.flatMap((section) => fields.flatMap((field) => VALUES.map((value) => own([[section, own([[field, value]])]]))));
@@ -74,6 +86,8 @@ const SHAPES: Body[] = [
   ...SEEDS.flatMap((first) => SEEDS.filter((second) => second[0] !== first[0]).map((second) => own([first, second]))),
   own([["privacy", { usageData: true }], ["features", { threadTabs: true }], ["profile", { aboutMe: "x" }]]),
   own([["imageGen", { maxPerTurn: 2 }], ["videoGen", { dailyUsd: 5 }], ["hindsight", { enabled: true }]]),
+  own([["threads", { eventLogRetentionDays: 30 }], ["attachmentsMaxBytes", null]]), own([["attachmentsMaxBytes", null], ["computerName", "PC"]]),
+  own([["hindsight", { bank: "shared" }], ["threads", { eventLogRetentionDays: 30 }]]), own([["computerName", "PC"], ["profile", { aboutMe: "x" }]]),
   own([["mistral", { key: "k" }], ["openai", { key: "k" }], ["minimax", { key: "k" }]]),
   own([["mistral", { key: "k" }], ["openai", { key: "k" }], ["hindsight", { key: "k" }]]),
 ];
@@ -183,14 +197,14 @@ const BOT_FIELDS = [
   "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers", "cwd", "browser", "recordBrowserSteps", "xResearch", "composio",
   "connectorScopes", "computer", "cloudBackend", "visibility", "checkWork", "memoryModel", "cacheKeepWarm", "maxThreads", "mainThreadChoice",
   "name", "title", "description", "soul", "notifications", "modelSelection", "requireAvailableModel", "projects", "playbooks", "assignedSkills",
-  "threadId", "connectorTools", "toolsOff", "speakReplies", "voiceNotes", "voiceNoteEveryReply", "liveOverride", "liveVoice", "phoneApps",
-  "browserProfile", "teamFilesEdit", "vpsAlias", "autoStartVps", "outbound", "chiefOfStaff", "reportsTo", "imageModelSelection",
+  "threadId", "connectorTools", "toolsOff", "speakReplies", "voiceNotes", "voiceNoteEveryReply", "mayCallPhone", "liveOverride", "liveVoice", "phoneApps",
+  "browserProfile", "teamFilesEdit", "vpsAlias", "autoStartVps", "outbound", "chiefOfStaff", "managedSections", "acknowledgePeerScope", "reportsTo", "imageModelSelection",
   "memoryUpkeep", "memoryLearnAboutMe", "departmentId", "archived", "isDefault", "instructions",
   "toString", "constructor", "__proto__", "Computer", "computer ", "",
 ];
 const BOT_VALUES: unknown[] = ["cloud", "vm", "browser", "off", "local", "this", "box", "vps", "", null, true, 0, ["vps"], { kind: "vm" }];
 const BOT_BODIES: Body[] = [
-  null, "x", 5, [], [{ unread: true }], {},
+  null, "x", 5, [], [{ unread: true }], {}, own([["mayCallPhone", false]]),
   ...BOT_FIELDS.flatMap((field) => (/^(?:computer|cloudBackend)\s*$/i.test(field) ? BOT_VALUES : ["x", null]).map((value) => own([[field, value]]))),
   ...[["computer", "local"], ["cloudBackend", "aws"], ["toolsOff", ["browser"]], ["vpsAlias", "gamma"]].flatMap((first, index, bad) =>
     [...bad, ["unread", true], ["computer", "vm"], ["cloudBackend", "vps"], ["name", "n"]].filter((second) => second[0] !== first[0])

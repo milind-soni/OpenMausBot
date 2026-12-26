@@ -360,6 +360,21 @@ describe("PhoneSecretSubmissionRegistry", () => {
     expect(registry.hasGroup("group-1")).toBe(false);
   });
 
+  it("claims a bot with every room it is in, or nothing", () => {
+    const registry = new PhoneSecretSubmissionRegistry();
+    const rooms = [{ id: "group-1", memberIds: ["bot-1", "bot-2"] }, { id: "group-2", memberIds: ["bot-1"] }, { id: "group-3", memberIds: ["bot-2"] }];
+    const busy = registry.claimMutation({ groupId: "group-2" })!;
+    expect(registry.claimBotDeletion("bot-1", rooms)).toBeNull();
+    registry.claimMutation({ groupId: "group-1" })!();
+    busy();
+
+    const release = registry.claimBotDeletion("bot-1", rooms)!;
+    for (const scope of [{ botId: "bot-1" }, { groupId: "group-1" }, { groupId: "group-2" }]) expect(registry.claimMutation(scope)).toBeNull();
+    expect(registry.claimMutation({ groupId: "group-3" })).toBeTypeOf("function");
+    release();
+    expect(registry.claimBotDeletion("bot-1", [])).toBeTypeOf("function");
+  });
+
   it("refuses a submission while an overlapping structural mutation is claimed", async () => {
     const registry = new PhoneSecretSubmissionRegistry();
     const release = registry.claimMutation({ threadId: "thread-1" });

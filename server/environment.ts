@@ -164,6 +164,8 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
       ...(input.desktopManaged ? {} : { install: serverInstall() }),
       emailSignIn: input.emailSignIn === true,
+      // The phone app signs in by emailed code too (POST /api/auth/email/app-verify with platform ios or android).
+      ...(input.emailSignIn === true ? { phoneEmail: 1 as const } : {}),
       jobs: true,
       // Never advertised where no extension is trusted: OMB_EXTENSION_IDS unset trusts none.
       ...((input.desktopManaged && input.extensionLogin === true) || input.extensionTrusted === true || input.emailApp === true || input.hostedApp === true || input.link === true ? {

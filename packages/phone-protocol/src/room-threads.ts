@@ -70,6 +70,13 @@ export interface RoomThreadSummariesResponse {
   threads: RoomThreadSummary[];
 }
 
+/** POST /api/groups/:id/read. No `threadId`: the room's main thread (a DM's only one). `unread: true` marks that one room
+ * thread unread instead (never a DM; computers advertising `capabilities.roomUnread`, older ones mark it read). */
+export interface RoomReadBody {
+  threadId?: string;
+  unread?: true;
+}
+
 export const ROOM_THREAD_FIRST_CHARS = 400;
 export const ROOM_THREAD_REPLIERS = 5;
 export const ROOM_THREAD_LATEST = 2;

@@ -78,11 +78,11 @@ const UPDATE_APP = { error: "update_app" } as const;
 
 const PAIRING_SESSION_PATHS = new Set(["POST /api/pair", "GET /api/health"]);
 
-/** Requests whose body carries a provider key or an engine server's token. */
-const KEY_CARRYING = /^(?:POST \/api\/bots\/[\w-]+\/bot-api(?:\/new-key)?|POST \/api\/github\/sign-in\/token|POST \/api\/webhooks(?:\/[\w-]+\/rotate)?|PUT \/api\/config|POST \/api\/keys\/test|POST \/api\/instances\/(?:openai-compat|claude-endpoint|codex-endpoint)|PATCH \/api\/instances\/[\w.-]+\/(?:claude|codex)-endpoint)$/;
+/** Requests whose body or answer carries a provider key, an engine server's token, a webhook's credential, or another server's bot key. */
+const KEY_CARRYING = /^(?:POST \/api\/bots\/[\w-]+\/bot-api(?:\/new-key)?|POST \/api\/github\/sign-in\/token|POST \/api\/webhooks(?:\/[\w-]+\/rotate)?|POST \/api\/trigger-recipes|POST \/api\/remote-teammates|PUT \/api\/config|POST \/api\/keys\/test|POST \/api\/instances\/(?:openai-compat|claude-endpoint|codex-endpoint)|PATCH \/api\/instances\/[\w.-]+\/(?:claude|codex)-endpoint)$/;
 
-/** Requests whose body can carry a Vault secret's value or a login's password. */
-const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+)$/;
+/** Requests whose body can carry a Vault secret's value, a login's password or an app connection's secret. */
+const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|POST \/api\/vault\/masked\/words|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+|POST \/api\/email\/accounts|POST \/api\/icloud-calendar|POST \/api\/telegram|PUT \/api\/mcp\/google|POST \/api\/mcp\/servers|PUT \/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31})$/;
 
 const RELEASE_VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?$/;
 
@@ -325,14 +325,21 @@ export function createProxyHandler(options: ProxyOptions) {
     // threads: the forks, title and side-question routes.
     // notices: a paired phone may read the notification history and the announcements.
     // agentCards: the burst, check-back, saved-steps, draft and put-back-files routes are open to a paired phone.
-    // botDepth: a bot's settings history and undo, the prompt preview, the Bot API, library skills and Skill Burgers.
+    // botDepth: 1 a bot's settings history and undo, the prompt preview, the Bot API, library skills and Skill Burgers; 2 also using a skill on every bot and /refine.
     // integrations: a hosted bot's Slack link, Composio users, the VPS computers list, and the image and video models.
     // templates: the community and organization template libraries and adding a template as new bots (never a folder, backup or publish).
     // ownerSettings: a room's responder, turns and folder, a bot's signed-in sites, About me and the privacy and optional-feature switches.
     // githubSignIn: the owner's GitHub sign-in routes.
     // storage: the attachments store's size and its clear.
-    // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, ...writeLists } };
+    // botAccess: a bot's tool budget, the connected apps' tools, copying app access to other bots with undo, and who a bot reports to.
+    // botLifecycle: duplicating a bot on the computer (POST /api/bots/:id/duplicate) and archiving a Chief of Staff.
+    // planUsage: each subscription's 5-hour and weekly window (GET /api/plan-usage).
+    // vault: 2 the masked words' list and adding one.
+    // roomUnread: POST /api/groups/:id/read takes {unread: true, threadId}; older desktops mark that thread read.
+    // files: an "Only you" page opens signed in, through a one-time link (`POST /api/published-pages/:id/open`).
+    // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks;
+    // 4 trigger recipes and the owner's automation folders.
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 4, templates: 1, botAccess: 1, botLifecycle: 1, planUsage: 1, vault: 2, composer: 1, pause: 1, roomMeetings: 1, rooms: 1, roomUnread: 1, files: 1, departments: 1, connections: 1, computers: 1, ring: 1, ...writeLists } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan", settings?: string): void {
     const target = requestTarget(req.url);

@@ -15,6 +15,7 @@ export type BotPatch = Partial<
     | "description"
     | "soul"
     | "notifications"
+    | "mayCallPhone"
     | "cloudBackend"
     | "autoStartVps"
     | "vpsAlias"

@@ -2,7 +2,7 @@ import { userError, userErrorFields } from "../user-errors.ts";
 import { hostedWorkspaceConfiguration } from "../enterprise.ts";
 import { runsElsewhere, type McpConfig, type McpConfigDeps, type McpConfigResult } from "../host/mcp-config.ts";
 import { McpOAuthError, McpSignInError, mcpCallbackOrigin } from "../mcp-oauth.ts";
-import { isRemoteMcpServer, mcpServerBody, mcpServerNotFound, mcpServerServes, parseMcpServerMutation, parseMcpServersImport, parseStoredMcpServer, type StoredMcpServer } from "../mcp-registry.ts";
+import { isRemoteMcpServer, mcpServerBody, mcpServerNotFound, mcpServerServes, parseMcpServerMutation, parseMcpServersImport, parseStoredMcpServer, type StoredMcpServer, type StoredRemoteMcpServer } from "../mcp-registry.ts";
 import type { McpProbeResult } from "../mcp-probe.ts";
 import { isVaultItemId } from "../vault/mcp-keys.ts";
 import { personKey } from "../person-key.ts";
@@ -42,6 +42,23 @@ function pairedDeviceList<T extends object>(body: T): T | { servers: unknown[] }
 }
 
 const PAIRED_DEVICE_COMMAND = "Add a server that runs a program on your computer itself.";
+const PAIRED_DEVICE_NEW_URL = "Type the server's full address, its headers and its client secret again.";
+
+/** Every header and client secret the server will send came typed in this body, none a saved value or a Vault pointer. */
+function typedAgain(fields: Record<string, unknown>, server: { headers?: Record<string, string>; oauth?: { clientSecret?: string } }): boolean {
+  const typed = (value: unknown, saved: string) => typeof value === "string" && value === saved && !value.startsWith("vault:");
+  const headers = (fields.headers ?? {}) as Record<string, unknown>;
+  const oauth = (fields.oauth ?? {}) as Record<string, unknown>;
+  return Object.entries(server.headers ?? {}).every(([key, value]) => typed(headers[key], value)) && (server.oauth?.clientSecret === undefined || typed(oauth.clientSecret, server.oauth.clientSecret));
+}
+
+/** A phone is shown only a server's origin, so an edit without the rest would silently drop what the person never saw. */
+function dropsUnseen(before: StoredRemoteMcpServer, after: StoredRemoteMcpServer): boolean {
+  const from = new URL(before.url), to = new URL(after.url);
+  return (Object.keys(before.headers ?? {}).length > 0 && Object.keys(after.headers ?? {}).length === 0)
+    || (before.oauth?.clientSecret !== undefined && after.oauth?.clientSecret === undefined)
+    || (from.origin === to.origin && to.pathname + to.search === "/" && from.pathname + from.search !== "/");
+}
 
 /** The Vault items a server arriving in a move may read its `vault:<id>` keys from.
  * Security: only where whoever may change servers owns every Vault item; on a Team Cloud or a hosted workspace an admin
@@ -285,6 +302,9 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       const parsed = parseMcpServerMutation(name, fields, existing.server);
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       if (pairedDevice && !(isRemoteMcpServer(existing.server) && isRemoteMcpServer(parsed.server))) return json(res, 403, { error: PAIRED_DEVICE_COMMAND });
+      // Security: a kept header, client secret or Vault pointer would follow a phone's new URL to a host it chose.
+      if (pairedDevice && isRemoteMcpServer(existing.server) && isRemoteMcpServer(parsed.server) && (dropsUnseen(existing.server, parsed.server)
+        || (parsed.server.url !== existing.server.url && !typedAgain(fields, parsed.server)))) return json(res, 403, { error: PAIRED_DEVICE_NEW_URL });
       return answer(res, json, config.replace(name, parsed.server, vaultKeys(body)), list);
     }
     return PASS;

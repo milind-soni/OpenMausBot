@@ -302,7 +302,7 @@ describe("the private network", () => {
     const network = privateNetwork({ routes: routes({}) }, "custom-name")!;
     expect(network.state).toBe("custom-name");
     expect(networkShort(network)).toBe("Needs a .ts.net name");
-    expect(networkLine(network)).toContain("Pair the device over Same Wi-Fi instead.");
+    expect(networkLine(network)).toContain("Pair the device over Same Wi-Fi instead. The phone app connects without HTTPS only to a .ts.net name");
   });
 });
 

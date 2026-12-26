@@ -1,4 +1,5 @@
 import { groupDisplayName } from "@/lib/group-name";
+import type { RoomReadBody } from "../../../shared/room-threads";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { t } from "@/lib/i18n";
@@ -89,7 +90,7 @@ export function RoomFeedView({ group }: { group: Group }) {
       ...room,
       onMarkUnread: (threadId) => {
         leave(threadId);
-        void api(`/api/groups/${group.id}/read`, { method: "POST", body: JSON.stringify({ threadId, unread: true }) })
+        void api(`/api/groups/${group.id}/read`, { method: "POST", body: JSON.stringify({ threadId, unread: true } satisfies RoomReadBody) })
           .catch((error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) }));
       },
       onDelete: (task) => { leave(task.threadId); room.onDelete(task); },

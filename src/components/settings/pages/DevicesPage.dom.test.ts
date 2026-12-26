@@ -650,8 +650,41 @@ describe("Add a device, in the page", () => {
     expect($("[data-add-panel] [data-pair-panel=phone] [data-pair-qr]")).not.toBeNull();
     expect($("[data-pairing-code]")?.textContent).toBe("482913");
     expect($("[data-add-panel] [data-copy-link]")).not.toBeNull();
+    expect($("[data-pair-tailscale]")).toBeNull();
     expect(layers()).toBe(0);
     expect(requests).not.toContain("POST /api/auth/pairing");
+  });
+
+  it("offers Pair using Tailscale beside a Wi-Fi code while Tailscale is on, and its code dials the tailnet name", async () => {
+    companion = {
+      ...companion, lan: "192.168.1.5", hosts: ["192.168.1.5"],
+      routes: { ...companion.routes!, tailscale: { on: true, since: NOW, name: "ada.tail1.ts.net", computers: false } },
+      endpoints: [{ url: "http://ada.tail1.ts.net:8810", kind: "tailnet", priority: 100 }, { url: "http://192.168.1.5:8810", kind: "lan", priority: 200 }],
+    };
+    let codes = 0;
+    bridge.pairing.mockImplementation(async (open: boolean, token?: string) => {
+      // Each code its own token; closing one by its token leaves a newer code open.
+      if (open) companion = { ...companion, pairing: { code: "482913", token: `omb_pair_${String(++codes).repeat(43)}`, expiresAt: NOW + 600_000 } };
+      else if (!token || companion.pairing?.token === token) companion = { ...companion, pairing: null };
+      return companion;
+    });
+    const copied: string[] = [];
+    vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (text: string) => { copied.push(text); });
+    const dialed = () => new URL(copied.at(-1)!.replace("openmausbot://", "https://")).searchParams;
+    await render();
+    await click("[data-add-group=phones]");
+    await click("[data-add-panel] [data-copy-link]");
+    // The Wi-Fi code itself never carries the tailnet route.
+    expect(dialed().get("address")).toBe("192.168.1.5:8810");
+    expect(dialed().get("hosts") ?? "").not.toContain("ts.net");
+    expect($("[data-pair-tailscale]")?.textContent).toBe("Pair using Tailscale");
+    await click("[data-pair-tailscale]");
+    // A fresh code for Tailscale: the Wi-Fi code's credential is never reused for it.
+    expect(bridge.pairing.mock.calls).toEqual([[true], [true]]);
+    await click("[data-add-panel] [data-copy-link]");
+    expect(dialed().get("address")).toBe("ada.tail1.ts.net:8810");
+    expect(dialed().get("hosts")).toBe("ada.tail1.ts.net");
+    expect($("[data-pair-tailscale]")).toBeNull();
   });
 
   it("offers Copy link and until when the encrypted QR works, which has no code to type", async () => {
