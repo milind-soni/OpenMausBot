@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -32,7 +33,7 @@ function mount() {
   document.body.append(launcher, host);
   launcher.focus();
   root = createRoot(host);
-  const backRef = createRef<() => void>();
+  const backRef = createRef<(leaving?: boolean) => void>();
   flushSync(() => root!.render(createElement(SkillsFinderPage, { backRef })));
   const dialog = document.querySelector<HTMLElement>('[role="dialog"][data-skills-finder]')!;
   return { launcher, dialog, dispatch, backRef };
@@ -112,7 +113,7 @@ describe("Skills Finder window", () => {
   });
 
   it("keeps shortcuts inside the window and protects an unsaved editor on dismissal", async () => {
-    const { dialog, dispatch } = mount();
+    const { dialog, dispatch, backRef } = mount();
     const outside = vi.fn();
     window.addEventListener("keydown", outside);
     try {
@@ -134,7 +135,8 @@ describe("Skills Finder window", () => {
     dialog.focus();
     press("Escape");
     expect(document.activeElement).toBe(editor);
-    expect(dispatch).not.toHaveBeenCalled();
+    flushSync(() => backRef.current!(true));
+    expect(dispatch, "a chat link waits for unsaved text as well").not.toHaveBeenCalled();
     flushSync(() => button('[data-finder-inspector] [aria-label="Close"]').click());
     expect(dialog.querySelector("textarea")?.value).toBe("Unsaved");
     const cancel = button("[data-finder-save]").previousElementSibling as HTMLButtonElement;
@@ -153,6 +155,20 @@ describe("Skills Finder window", () => {
     expect(dispatch).not.toHaveBeenCalled();
     flushSync(() => backRef.current!());
     expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
+  });
+
+  it("closes at once for a chat link, with the prompt that is open in it", () => {
+    const { backRef, dispatch } = mount();
+    press("n", { ctrlKey: true });
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    flushSync(() => backRef.current!(true));
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
+  });
+
+  it("is on the level of Settings, so Settings opened from the app's menu is in front of it", () => {
+    const { dialog } = mount();
+    const settings = /\.glass-popup-frame \{[^}]*z-index: (\d+)/.exec(readFileSync("src/styles.css", "utf8"))![1];
+    expect(dialog.parentElement!.className.split(" ")).toContain(`z-${settings}`);
   });
 
   it("closes a nested prompt first and only dismisses on the backdrop", () => {

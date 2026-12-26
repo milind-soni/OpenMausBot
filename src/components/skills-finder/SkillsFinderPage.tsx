@@ -76,7 +76,7 @@ function readViewPref(): FinderViewMode {
   }
 }
 
-export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: string | null; backRef?: Ref<() => void> }) {
+export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: string | null; backRef?: Ref<(leaving?: boolean) => void> }) {
   const { bots, sections } = useStoreSelector((s) => ({ bots: s.bots, sections: s.sections }), sameFields);
   const dispatch = useStoreDispatch();
   const visibleBots = useMemo(() => bots.filter((b) => !b.hidden), [bots]);
@@ -635,8 +635,9 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
 
   const dialog = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const pendingEditor = () => dialog.current?.querySelector<HTMLElement>("[data-finder-unsaved]");
   const focusPendingEditor = () => {
-    const editor = dialog.current?.querySelector<HTMLElement>("[data-finder-unsaved]");
+    const editor = pendingEditor();
     editor?.focus();
     return Boolean(editor);
   };
@@ -650,7 +651,9 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
     if (focusPendingEditor()) return;
     dispatch({ type: "closeSkills" });
   };
-  useImperativeHandle(backRef, () => () => {
+  // `leaving`: a chat link or a notification leads elsewhere, so what is open in the window goes with it; unsaved text stays.
+  useImperativeHandle(backRef, () => (leaving) => {
+    if (leaving && !busy && !pendingEditor()) return dispatch({ type: "closeSkills" });
     if (collisionItem && !busy) return closeCollision();
     if (pluginReview && !busy) return closePluginReview();
     if (prompt && !busy) return setPrompt(null);

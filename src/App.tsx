@@ -215,13 +215,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, config);
-  const finderBack = useRef<(() => void) | null>(null);
-  const dismissFinder = useCallback(() => {
-    if (finderBack.current) finderBack.current();
+  const finderBack = useRef<((leaving?: boolean) => void) | null>(null);
+  const dismissFinder = useCallback((leaving?: boolean) => {
+    if (finderBack.current) finderBack.current(leaving);
     else dispatch({ type: "closeSkills" });
   }, [dispatch]);
-  useExternalChatLinks({ hydrated, read: store.state }, dispatch, dismissFinder);
-  useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch, dismissFinder);
+  const leaveFinder = useCallback(() => dismissFinder(true), [dismissFinder]);
+  useExternalChatLinks({ hydrated, read: store.state }, dispatch, leaveFinder);
+  useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch, leaveFinder);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);

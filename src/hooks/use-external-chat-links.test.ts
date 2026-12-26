@@ -82,6 +82,19 @@ describe("useExternalChatLinks", () => {
     ]);
   });
 
+  it("asks the Skills window to close first, and opens the link once it has", () => {
+    vi.stubGlobal("window", {});
+    fixture.link = "openmausbot://bot/scout";
+    const dispatch = vi.fn(), dismissFinder = vi.fn();
+    fixture.effects = [];
+    useExternalChatLinks({ ...loaded, skillsFinder: {} }, dispatch, dismissFinder);
+    fixture.effects.forEach((effect) => effect());
+    expect(dismissFinder).toHaveBeenCalledOnce();
+    expect(dispatch).not.toHaveBeenCalled();
+    render(loaded, dispatch);
+    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "select", id: "scout" }, { type: "revealThread", threadId: "scout-main" }]);
+  });
+
   it("opens a bot's link as its row would: at its main thread while threads are hidden", () => {
     vi.stubGlobal("window", {});
     fixture.link = "openmausbot://bot/scout";

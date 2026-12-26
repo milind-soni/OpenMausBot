@@ -2,6 +2,8 @@ import type { ReactNode, RefObject } from "react";
 import { t } from "@/lib/i18n";
 import { Layer } from "../Layer";
 
+/** On the level of Settings, like every window of the app: of two, the one opened later is in front. Settings, a new Cloud
+ * or a new bot can be asked for from the app's menu while this one is open. */
 export function FinderWindow({ dialog, expanded, onClose, children }: {
   dialog: RefObject<HTMLDivElement | null>;
   expanded: boolean;
@@ -12,7 +14,7 @@ export function FinderWindow({ dialog, expanded, onClose, children }: {
     <Layer modal>
       <div
         data-thread-overlay
-        className="ui-scrim fixed inset-0 z-[80] flex items-center justify-center [-webkit-app-region:no-drag]"
+        className="ui-scrim fixed inset-0 z-50 flex items-center justify-center [-webkit-app-region:no-drag]"
         onMouseDown={(event) => {
           if (event.target !== event.currentTarget || event.button !== 0) return;
           event.preventDefault();
