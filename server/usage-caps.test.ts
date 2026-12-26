@@ -145,16 +145,22 @@ describe("an SDK customer's own caps", () => {
 
     const caps = { north: { monthlyUsd: 3.5 }, south: { monthlyUsd: 5 } };
     expect(reached(caps, "north")).toEqual([]);
-    const booked = { ...row("2026-09-15T11:59:00.000Z", "helper", 0.5), tenant: "north" };
-    noteUsage(dataDir, booked, appendUsage(dataDir, booked));
+    // Booked, and not in the file yet: each row counts for its own bot and customer, and one of last month for nobody.
+    const booked = [
+      { ...row("2026-09-15T11:59:00.000Z", "helper", 0.5), tenant: "north" },
+      { ...row("2026-09-15T11:59:01.000Z", "b", 0.25), tenant: "south" },
+      { ...row("2026-08-31T23:59:59.000Z", "helper", 16), tenant: "north" },
+    ];
+    for (const one of booked) noteUsage(dataDir, one, appendUsage(dataDir, one));
     for (const look of ["first", "second"]) {
       const { server, bots, customers } = usageTotals(dataDir, now);
-      expect([server, bots.get("helper"), customers.get("north")].map(({ month }) => month), `${look} look before the row is in the file`)
-        .toEqual([{ usd: 15.5, tokens: 7_500 }, { usd: 0.5, tokens: 1_500 }, { usd: 3.5, tokens: 4_500 }]);
+      expect([server, bots.get("helper"), bots.get("b"), customers.get("north"), customers.get("south")].map(({ month }) => month.usd), `${look} look`).toEqual([15.75, 0.5, 2.25, 3.5, 4.25]);
     }
     expect(reached(caps, "north")).toEqual(["customer:north:month:usd"]);
     await flushUsageLedger(dataDir);
     resetUsageTotalsForTests();
+    // In the file before its append is known to have landed: counted once.
+    noteUsage(dataDir, booked[0]!, new Promise(() => {}));
     expect([reached(caps, "north"), reached(caps, "south"), reached(caps, "west"), reached(caps), reached(undefined, "north")]).toEqual([["customer:north:month:usd"], [], [], [], []]);
     expect(north().month).toEqual({ usd: 3.5, tokens: 4_500 });
   });

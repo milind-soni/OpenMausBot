@@ -1129,8 +1129,17 @@ it("ends what waits for a place at once when a cap is reached, and goes on from 
   expect(await send("four")).toMatchObject({ status: "failed", failure: "usage_limit" });
   expect(await h.call("b1", apiKey, { message: "five" })).toMatchObject({ status: 429, body: { error: expect.stringContaining("reached a usage cap") } });
   expect(h.fake.bots.get("b1")!.tasks).toHaveLength(1);
+  // The bot went on working in a conversation while a message for it waited: that message is told once the work is done.
+  options.capped = false;
+  const behind = await send("six", waiting[0]!.id);
+  const [conversation] = h.fake.bots.get("b1")!.tasks;
+  conversation!.busy = options.capped = true;
+  expect(await send("seven")).toMatchObject({ status: "failed", failure: "usage_limit" });
+  expect((await client.get(behind.id)).status).toBe("starting");
+  h.fake.idle(conversation!.threadId);
+  expect(await ended(behind.id)).toMatchObject({ status: "failed", failure: "usage_limit" });
   options.full = options.capped = false;
-  expect(await ended((await send("six", waiting[0]!.id)).id)).toMatchObject({ status: "completed", reply: "hello" });
+  expect(await ended((await send("eight", behind.id)).id)).toMatchObject({ status: "completed", reply: "hello" });
   h.host.close();
 });
 
