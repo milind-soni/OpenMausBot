@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import type { AppConfig } from "../config.ts";
 import { addHeldSecretScrubber } from "../redact.ts";
+import { LONG_PACKET, oggSilence, readPages, writePage } from "../testing/ogg-pages.ts";
 import { VOICE_FIRST_BLOCK_MAX_CHARS } from "../tts/speech-text.ts";
 import { PASS } from "./table.ts";
 import { createTtsRoutes, TRANSCRIBE_MAX_BYTES } from "./tts.ts";
@@ -234,6 +235,108 @@ describe("transcribe route", () => {
   });
 });
 
+describe("a compressed recording", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const fishCfg = { tts: { fishKey: "fish-key" } } as AppConfig;
+  const elevenCfg = { tts: { key: "el-own" } } as AppConfig;
+  const deepseekCfg = { deepseek: { key: "ds-key" }, tts: { provider: "deepseek" } } as AppConfig;
+  const heard: Array<{ url: string; name: string; type: string; bytes: Buffer }> = [];
+  const service = (...statuses: number[]) => {
+    heard.length = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      const form = init.body as FormData;
+      const file = (form.get("audio") ?? form.get("file")) as File;
+      heard.push({ url, name: file.name, type: file.type, bytes: Buffer.from(await file.arrayBuffer()) });
+      const status = statuses[heard.length - 1] ?? 200;
+      return new Response(JSON.stringify(status === 200 ? { text: "words" } : { message: `no ${status}` }), { status });
+    }));
+  };
+  const send = async (bytes: Buffer, cfg: AppConfig, type = "audio/ogg") => {
+    const req = Object.assign(Readable.from([bytes]), { headers: { "content-type": type, "content-length": String(bytes.byteLength) } }) as never;
+    return (await call("POST", "/api/tts/transcribe", {}, cfg, req)).answers;
+  };
+  const wavSeconds = (bytes: Buffer) => (bytes.length - 44) / 32_000;
+
+  it.each([["Fish Audio", fishCfg, /\/v1\/asr$/], ["ElevenLabs", elevenCfg, /\/speech-to-text$/]] as const)("goes to %s as it came", async (_name, cfg, url) => {
+    service();
+    const recording = oggSilence(2);
+    expect(await send(recording, cfg, "audio/ogg; codecs=opus")).toEqual([[200, { text: "words" }]]);
+    expect(heard).toEqual([{ url: expect.stringMatching(url), name: "speech.ogg", type: "audio/ogg", bytes: recording }]);
+  });
+
+  it("is unpacked for DeepSeek, whose own length limit still holds", async () => {
+    service();
+    expect(await send(oggSilence(2), deepseekCfg)).toEqual([[200, { text: "words" }]]);
+    expect(heard).toEqual([expect.objectContaining({ url: expect.stringMatching(/\/tools\/asr$/), name: "speech.wav", type: "audio/wav" })]);
+    expect(wavSeconds(heard[0]!.bytes)).toBe(2);
+    service();
+    expect((await send(oggSilence(121), deepseekCfg))[0]![0]).toBe(413);
+    expect(heard).toEqual([]);
+  });
+
+  it.each([400, 415, 422])("is sent once more as WAV when the service refuses the file with a %s", async (status) => {
+    for (const cfg of [fishCfg, elevenCfg]) {
+      service(status);
+      expect(await send(oggSilence(2), cfg)).toEqual([[200, { text: "words" }]]);
+      expect(heard.map(({ name, type }) => [name, type])).toEqual([["speech.ogg", "audio/ogg"], ["speech.wav", "audio/wav"]]);
+      expect(wavSeconds(heard[1]!.bytes)).toBe(2);
+      service(status, status);
+      expect((await send(oggSilence(2), cfg))[0]![0]).toBe(502);
+      expect(heard).toHaveLength(2);
+    }
+  });
+
+  it.each([401, 402, 403, 413, 429, 500, 503])("is not sent again after a %s", async (status) => {
+    for (const cfg of [fishCfg, elevenCfg]) {
+      service(status);
+      expect((await send(oggSilence(1), cfg))[0]![0]).toBe(502);
+      expect(heard).toHaveLength(1);
+    }
+  });
+
+  it("is not sent again when the service cannot be reached", async () => {
+    const offline = vi.fn(async () => { throw new Error("offline"); });
+    vi.stubGlobal("fetch", offline);
+    expect((await send(oggSilence(1), fishCfg))[0]).toEqual([502, expect.objectContaining({ errorKey: "serverError.voice.fishTranscribeConnection" })]);
+    expect(offline).toHaveBeenCalledOnce();
+  });
+
+  it("may be as long as the page records, also when it has to be unpacked", async () => {
+    service(400);
+    expect(await send(oggSilence(300.032), fishCfg)).toEqual([[200, { text: "words" }]]);
+    expect(wavSeconds(heard[1]!.bytes)).toBeCloseTo(300.032, 3);
+  });
+
+  it("is refused by how long it plays, before anything is unpacked or sent", async () => {
+    service();
+    const [head, tags] = readPages(oggSilence(1)).map((page) => writePage(page)) as [Buffer, Buffer];
+    const packets = Array<Uint8Array>(255).fill(LONG_PACKET);
+    const pages = Array.from({ length: 120 }, (_, i) => writePage({ sequence: i + 2, position: 960, lacing: packets.map((packet) => packet.length), body: Buffer.concat(packets) }));
+    const anHour = Buffer.concat([head, tags, ...pages]);
+    expect(anHour.length).toBeLessThan(100_000);
+    for (const cfg of [fishCfg, elevenCfg, deepseekCfg]) {
+      expect((await send(anHour, cfg))[0]![0]).toBe(413);
+      expect((await send(oggSilence(302), cfg))[0]![0]).toBe(413);
+    }
+    expect(heard).toEqual([]);
+  });
+
+  it("is refused when it is not one, or too many bytes", async () => {
+    service();
+    expect(await send(Buffer.from("OggS"), fishCfg)).toEqual([[400, { error: "invalid_ogg_opus" }]]);
+    expect((await send(Buffer.alloc(TRANSCRIBE_MAX_BYTES + 1), fishCfg))[0]![0]).toBe(413);
+    expect(heard).toEqual([]);
+  });
+
+  it("leaves a WAV recording as it was: sent once, refused or not", async () => {
+    service(400);
+    expect((await send(wav(1), fishCfg, "audio/wav"))[0]![0]).toBe(502);
+    service();
+    expect(await send(wav(1), fishCfg, "audio/wav")).toEqual([[200, { text: "words" }]]);
+    expect(heard).toEqual([expect.objectContaining({ name: "speech.wav", type: "audio/wav", bytes: wav(1) })]);
+  });
+});
+
 it("keeps the English network refusal and its translation fields", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
   try {
@@ -402,11 +505,11 @@ function wav(seconds: number, rate = 16_000, bits = 16): Buffer {
 describe("phone voice memos", () => {
   afterEach(() => vi.unstubAllGlobals());
   const config = () => ({ tts: { fishKey: "test" } } as AppConfig);
-  const memo = async (data?: Buffer, provider = "fish", canTranscribeMemo = () => true, settings = config) => {
+  const memo = async (data?: Buffer, provider = "fish", canTranscribeMemo = () => true, settings = config, type = "audio/wav") => {
     const answers: Array<[number, unknown]> = [];
     const path = "/api/tts/voice-memo";
     await createTtsRoutes({ config: settings, canTranscribeMemo })({
-      req: Object.assign(Readable.from(data ? [data] : []), { headers: { "content-type": "audio/wav" } }) as never,
+      req: Object.assign(Readable.from(data ? [data] : []), { headers: { "content-type": type } }) as never,
       res: { setHeader() {}, on() {}, off() {}, writableEnded: false } as never,
       method: data ? "POST" : "GET", path, url: new URL(`http://x${path}?provider=${provider}`),
       auth: { kind: "loopback", companionDevice: "device", scopes: ["admin", "client"] },
@@ -440,6 +543,7 @@ describe("phone voice memos", () => {
     }))?.[0]).toBe(409);
     expect((await memo(Buffer.from("invalid")))?.[0]).toBe(400);
     expect((await memo(Buffer.alloc(TRANSCRIBE_MAX_BYTES + 1)))?.[0]).toBe(413);
+    expect((await memo(oggSilence(1), "fish", () => true, config, "audio/ogg"))?.[0]).toBe(400);
     expect(send).not.toHaveBeenCalled();
   });
 });

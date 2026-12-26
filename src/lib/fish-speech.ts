@@ -1,8 +1,10 @@
 // Take turns and dictation where the Mac's speech helper does not exist: the page records the mic, trims silence, and
 // the harness sends each clip to Fish Audio. It speaks the same five-method contract as window.ogb's speech bridge.
 import { api, ApiError } from "@/state/api";
+import { RECORDING_MAX_MS } from "../../shared/ogg-opus";
 import { t } from "./i18n";
 import { chosenMicrophoneMissing, openMicrophone } from "./microphone";
+import { encodeOggOpus } from "./opus-recording";
 import { createScreenWake } from "./screen-wake";
 
 /** `maxMs`: the longest one manual recording runs before it is heard; call turns keep their own cap. */
@@ -21,7 +23,6 @@ const SPEECH_FRAMES = 3;
 const LEAD_MS = 400;
 const TAIL_MS = 400;
 const CALL_TURN_MAX_MS = 60_000;
-const MANUAL_MAX_MS = 5 * 60_000;
 const UPLOAD_TIMEOUT_MS = 70_000;
 
 export function rms(frame: Float32Array): number {
@@ -33,7 +34,7 @@ export function rms(frame: Float32Array): number {
 export type Heard = "waiting" | "speaking" | "done" | "empty";
 
 /** `endpointMs` set: quiet that long after speech ends the turn. Unset: only the cap ends it. */
-export function createEndpointer(endpointMs: number | undefined, frameMs = FRAME_MS, manualMaxMs = MANUAL_MAX_MS) {
+export function createEndpointer(endpointMs: number | undefined, frameMs = FRAME_MS, manualMaxMs = RECORDING_MAX_MS) {
   const cap = endpointMs === undefined ? manualMaxMs : CALL_TURN_MAX_MS;
   let loud = 0;
   let quiet = 0;
@@ -154,15 +155,27 @@ function micFailure(error: unknown): End {
   return { code: 1, reason: "microphone-failed" };
 }
 
+const transcribe = (body: Uint8Array<ArrayBuffer>, type: "audio/ogg" | "audio/wav", signal: AbortSignal) =>
+  api<{ text?: string }>("/api/tts/transcribe", { method: "POST", body, headers: { "content-type": type }, signal, timeoutMs: UPLOAD_TIMEOUT_MS });
+
+/** Compressed where the browser can and the server takes it (one from before Ogg Opus answers 400), else as WAV. */
+async function transcribeSmallest(frames: Float32Array[], signal: AbortSignal) {
+  const compressed = await encodeOggOpus(frames, SAMPLE_RATE);
+  signal.throwIfAborted();
+  if (compressed) {
+    try {
+      return await transcribe(compressed, "audio/ogg", signal);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 400) throw error;
+      signal.throwIfAborted();
+    }
+  }
+  return transcribe(encodeWav(frames), "audio/wav", signal);
+}
+
 async function upload(gen: number, frames: Float32Array[], abort: AbortController) {
   try {
-    const { text } = await api<{ text?: string }>("/api/tts/transcribe", {
-      method: "POST",
-      body: encodeWav(frames),
-      headers: { "content-type": "audio/wav" },
-      signal: abort.signal,
-      timeoutMs: UPLOAD_TIMEOUT_MS,
-    });
+    const { text } = await transcribeSmallest(frames, abort.signal);
     if (gen !== generation) return;
     session = { phase: "idle" };
     screenWake.release();

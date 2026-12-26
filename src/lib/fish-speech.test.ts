@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const sent = vi.hoisted(() => ({ api: vi.fn() }));
+const sent = vi.hoisted(() => ({ api: vi.fn(), encode: vi.fn() }));
+vi.mock("./opus-recording", () => ({ encodeOggOpus: sent.encode }));
 vi.mock("@/state/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/state/api")>()), api: sent.api }));
 
 import { ApiError } from "@/state/api";
@@ -127,6 +128,8 @@ describe("Fish Audio listener", () => {
     ends.length = 0;
     sent.api.mockReset();
     sent.api.mockResolvedValue({ text: "hello bot" });
+    sent.encode.mockReset();
+    sent.encode.mockResolvedValue(null);
     getUserMedia = vi.fn(async () => stream());
     wakeReleaseHandlers = [];
     wakeRelease = vi.fn(async () => {
@@ -317,6 +320,54 @@ describe("Fish Audio listener", () => {
     await fishSpeech.speechFinish();
     await settle();
     expect(ends).toEqual([{ code: 1, reason: "transcribe-failed", message: "Fish Audio rejected that API key." }]);
+  });
+
+  const types = () => sent.api.mock.calls.map(([, init]) => init.headers["content-type"]);
+  const dictate = async () => {
+    await fishSpeech.speechStart();
+    feed(loud, 5);
+    await fishSpeech.speechFinish();
+    await settle();
+  };
+
+  it("sends the recording compressed where the browser can", async () => {
+    const ogg = new Uint8Array([1, 2, 3]);
+    sent.encode.mockResolvedValue(ogg);
+    await dictate();
+    expect(types()).toEqual(["audio/ogg"]);
+    expect(sent.api.mock.calls[0]![1].body).toBe(ogg);
+    expect(lines).toEqual([{ partial: false, text: "hello bot" }]);
+  });
+
+  it("sends WAV to a server that does not take the compressed one", async () => {
+    sent.encode.mockResolvedValue(new Uint8Array(3));
+    sent.api.mockRejectedValueOnce(new ApiError("content-type must be audio/wav", 400));
+    await dictate();
+    expect(types()).toEqual(["audio/ogg", "audio/wav"]);
+    expect(new TextDecoder().decode(sent.api.mock.calls[1]![1].body.slice(0, 4))).toBe("RIFF");
+    expect(lines).toEqual([{ partial: false, text: "hello bot" }]);
+    expect(ends).toEqual([{ code: 0, reason: "completed" }]);
+  });
+
+  it.each([401, 402, 409, 413, 429, 502])("does not send again after a %s", async (status) => {
+    sent.encode.mockResolvedValue(new Uint8Array(3));
+    sent.api.mockRejectedValue(new ApiError("no", status));
+    await dictate();
+    expect(types()).toEqual(["audio/ogg"]);
+    expect(ends).toEqual([{ code: 1, reason: "transcribe-failed", message: "no" }]);
+  });
+
+  it("sends nothing when stopped while the recording is being compressed", async () => {
+    let encoded!: (value: Uint8Array) => void;
+    sent.encode.mockImplementationOnce(() => new Promise((resolve) => { encoded = resolve; }));
+    await fishSpeech.speechStart();
+    feed(loud, 5);
+    await fishSpeech.speechFinish();
+    await fishSpeech.speechStop();
+    encoded(new Uint8Array(3));
+    await settle();
+    expect(sent.api).not.toHaveBeenCalled();
+    expect({ lines, ends }).toEqual({ lines: [], ends: [] });
   });
 
   it("holds a wake lock while listening and releases it when the turn ends", async () => {

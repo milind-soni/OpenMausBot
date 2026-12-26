@@ -3,6 +3,7 @@
 import { elevenLabsProviderApi } from "../included-services.ts";
 import { userErrorThrown } from "../user-errors.ts";
 import { readAudioBody } from "./audio-body.ts";
+import { recordingName, transcribeFailure, type RecordingMime } from "./audio-refused.ts";
 
 const MODEL = "eleven_flash_v2_5";
 // Flash v2.5 has no Thai, Bengali, Hebrew, Georgian, Armenian, Gujarati, Punjabi, Telugu, Kannada or Malayalam; Eleven v3
@@ -206,13 +207,13 @@ export function synthesize(text: string, voiceId: string, key: string, api: stri
 }
 
 /** Speech-to-text with Scribe, for listening where no Fish Audio key is saved. Only the person's own key comes here. */
-export async function transcribe(audio: Uint8Array, mime: string, key: string, api: string, language?: string, noVerbatim = false): Promise<string> {
+export async function transcribe(audio: Uint8Array, mime: RecordingMime, key: string, api: string, language?: string, noVerbatim = false): Promise<string> {
   const form = new FormData();
   form.append("model_id", HEARING_MODEL);
   if (language) form.append("language_code", language);
   if (noVerbatim) form.append("no_verbatim", "true");
   form.append("tag_audio_events", "false");
-  form.append("file", new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), "speech.wav");
+  form.append("file", new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), recordingName(mime));
   let res: Response;
   try {
     res = await fetch(`${api}/speech-to-text`, {
@@ -226,6 +227,6 @@ export async function transcribe(audio: Uint8Array, mime: string, key: string, a
     throw userErrorThrown("serverError.voice.elevenLabsTranscribeConnection");
   }
   const body = await safeJson(res);
-  if (!res.ok) throw new Error(message(res.status, "hearing you", body, "Speech to Text"));
+  if (!res.ok) throw transcribeFailure(res.status, message(res.status, "hearing you", body, "Speech to Text"));
   return typeof body?.text === "string" ? body.text.trim() : "";
 }

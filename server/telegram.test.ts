@@ -8,7 +8,8 @@ import { telegramFormat } from "./telegram-format.ts";
 import { telegramReply } from "./host/telegram-reply.ts";
 import type { Message } from "./store.ts";
 import { telegramMessage } from "./telegram-messages.ts";
-import { voiceWav, MAX_VOICE_BYTES } from "./telegram-voice.ts";
+import { telegramVoice, voiceWav, MAX_VOICE_BYTES } from "./telegram-voice.ts";
+import { oggSilence } from "./testing/ogg-pages.ts";
 import { telegramStore, type TelegramAccount } from "./telegram-store.ts";
 
 const token = "123456789:abcdefghijklmnopqrstuvwxyz123456789";
@@ -241,6 +242,29 @@ it("rejects malformed and oversized voice notes before decoding", async () => {
   const signal = new AbortController().signal;
   await expect(voiceWav(Buffer.from("OggS"), signal)).rejects.toThrow("Invalid");
   await expect(voiceWav(Buffer.alloc(MAX_VOICE_BYTES + 1), signal)).rejects.toThrow("Invalid");
+});
+
+it("sends a voice note as it came, unpacked only where it must be, and none over two minutes", async () => {
+  const signal = new AbortController().signal;
+  const heard: string[] = [];
+  let refuse = false;
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    const form = init.body as FormData;
+    heard.push(((form.get("audio") ?? form.get("file")) as File).name);
+    return refuse && heard.length === 1 ? Response.json({ message: "invalid_audio" }, { status: 400 }) : Response.json({ text: "hello" });
+  }));
+  cleanup.push(() => vi.unstubAllGlobals());
+  const fish = telegramVoice(() => ({ tts: { fishKey: "k" } }) as never);
+  const deepseek = telegramVoice(() => ({ deepseek: { key: "k" }, tts: { provider: "deepseek" } }) as never);
+  expect(await fish.hear(oggSilence(2), signal)).toBe("hello");
+  expect(await deepseek.hear(oggSilence(2), signal)).toBe("hello");
+  expect(heard.splice(0)).toEqual(["speech.ogg", "speech.wav"]);
+  refuse = true;
+  expect(await fish.hear(oggSilence(2), signal)).toBe("hello");
+  expect(heard.splice(0)).toEqual(["speech.ogg", "speech.wav"]);
+  await expect(fish.hear(oggSilence(120.1), signal)).rejects.toThrow("Voice limit");
+  await expect(fish.hear(oggSilence(125), signal)).rejects.toThrow("Voice limit");
+  expect(heard).toEqual([]);
 });
 
 it("isolates blocked destinations and drops delayed group answers after access is revoked", async () => {
