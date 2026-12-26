@@ -18,4 +18,24 @@ export const GroupCall = lazyScreen("GroupCall", async () => (await import("./Gr
 export const SearchResults = lazyScreen("SearchResults", async () => (await import("./SearchResults")).SearchResults);
 export const NewRoomPanel = lazyScreen("NewRoomPanel", async () => (await import("./SidebarNewRoomPanel")).NewRoomPanel);
 export const AboutDialog = lazyScreen("AboutDialog", async () => (await import("./AboutDialog")).AboutDialog);
+// A team's own layout: its pages and its sheets.
+export const AppsPage = lazyScreen("AppsPage", async () => (await import("./team/AppsPage")).AppsPage);
+export const TeamPage = lazyScreen("TeamPage", async () => (await import("./team/TeamPage")).TeamPage);
+export const WorkPanel = lazyScreen("WorkPanel", async () => (await import("./team/WorkPanel")).WorkPanel);
+export const ShareSheet = lazyScreen("ShareSheet", async () => (await import("./team/ShareSheet")).ShareSheet);
+export const ShareConversationSheet = lazyScreen("ShareConversationSheet", async () => (await import("./team/ShareConversationSheet")).ShareConversationSheet);
+export const CreateBotDialog = lazyScreen("CreateBotDialog", async () => (await import("./team/CreateBotDialog")).CreateBotDialog);
+export const CreateGroupDialog = lazyScreen("CreateGroupDialog", async () => (await import("./team/CreateGroupDialog")).CreateGroupDialog);
 export const SignOutConfirm = lazyScreen("SignOutConfirm", async () => (await import("./settings/SignOutConfirm")).SignOutConfirm);
+export const WaitingCards = lazyScreen("WaitingCards", async () => (await import("./inbox/WaitingCards")).WaitingCards);
+export const TeamDirect = lazyScreen("TeamDirect", async () => (await import("./team/TeamDirect")).TeamDirect);
+export const ConnectHere = lazyScreen("ConnectHere", async () => (await import("./team/ConnectHere")).ConnectHere);
+
+const AFTER_LAUNCH_MS = 2_000;
+
+/** What a team's first screen shows is fetched beside its data; what a tap from there shows, once launch is over. */
+export function preloadTeamViews(): () => void {
+  void WaitingCards.preload().catch(() => {});
+  const later = setTimeout(() => { for (const view of [TeamDirect, ConnectHere]) void view.preload().catch(() => {}); }, AFTER_LAUNCH_MS);
+  return () => clearTimeout(later);
+}

@@ -1,40 +1,40 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "@/lib/i18n";
-import { setNewBotNameAsker, type NewBotAnswer, type NewBotAudience } from "@/lib/new-bot";
+import { setNewBotNameAsker, type NewBotAnswer, type NewBotAudience, type NewBotLook } from "@/lib/new-bot";
 import { imeComposing } from "@/lib/send-key";
+import { useTeamShell } from "@/lib/team-shell";
 import { useStoreSelector } from "@/state/store-select";
 import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile";
+import { CreateBotDialog } from "./lazy-views";
 import { Select } from "./Select";
 
-type Question = { department: string | undefined; answer: (value: NewBotAnswer | null) => void };
+type Question = { department: string | undefined; look?: NewBotLook; answer: (value: NewBotAnswer | null) => void };
 
-/** New bot on a team: the bot's name and who can use it, asked before it is made. Inside a department it is that
- * department's by default. */
 export function NewBotNameHost() {
   const [question, setQuestion] = useState<Question | null>(null);
+  const teamShell = useTeamShell();
+  useEffect(() => {
+    setNewBotNameAsker((department, look) => new Promise((resolve) => setQuestion({ department, look, answer: resolve })));
+    return () => setNewBotNameAsker(null);
+  }, []);
+  if (!question) return null;
+  const close = () => setQuestion(null);
+  return teamShell ? <CreateBotDialog department={question.department} look={question.look} onAnswer={question.answer} onClose={close} />
+    : <NewBotNameDialog department={question.department} onAnswer={(value) => { close(); question.answer(value); }} />;
+}
+
+/** Inside a department the bot is that department's by default. */
+function NewBotNameDialog({ department, onAnswer: done }: { department: string | undefined; onAnswer: (value: NewBotAnswer | null) => void }) {
   const [name, setName] = useState("");
-  const [audience, setAudience] = useState<NewBotAudience>("me");
+  const [audience, setAudience] = useState<NewBotAudience>(department ? "department" : "me");
   const teamName = useStoreSelector((state) => state.config?.team?.name);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    setNewBotNameAsker((department) => new Promise((resolve) => {
-      setName("");
-      setAudience(department ? "department" : "me");
-      setQuestion({ department, answer: resolve });
-    }));
-    return () => setNewBotNameAsker(null);
-  }, []);
-  const open = question !== null;
-  useEffect(() => {
-    if (!open) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     input.current?.focus();
     return () => { if (opener?.isConnected) opener.focus(); };
-  }, [open]);
-  if (!question) return null;
-  const { department } = question;
-  const done = (value: NewBotAnswer | null) => { setQuestion(null); question.answer(value); };
+  }, []);
   const create = () => { if (name.trim()) done({ name: name.trim(), audience }); };
   return createPortal(
     <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) done(null); }}>

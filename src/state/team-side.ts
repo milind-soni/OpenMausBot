@@ -127,20 +127,20 @@ export function savedTeamSide(team: TeamChats | null = teamChats(), storage: Sid
 
 /** The side the sidebar shows: the one this page moved to, else the one the person last chose. */
 export function teamSide(team: TeamChats | null = teamChats(), storage: SideStorage | null = deviceStorage()): TeamSide {
-  if (!team) return "me";
+  if (!team || team.oneList) return "me";
   return shown?.page === pageOf(team) ? shown.side : savedTeamSide(team, storage);
 }
 
 /** Shows a side without keeping it: for a conversation that came on screen without the person asking for it. */
 export function showTeamSide(side: TeamSide, team: TeamChats | null = teamChats()): void {
-  if (!team || teamSide(team) === side) return;
+  if (!team || team.oneList || teamSide(team) === side) return;
   shown = { page: pageOf(team), side };
   changed();
 }
 
 /** The person's own choice, kept for next time: they pressed the switch, or opened a conversation of that side. */
 export function setTeamSide(side: TeamSide, team: TeamChats | null = teamChats(), storage: SideStorage | null = deviceStorage()): void {
-  if (!team) return;
+  if (!team || team.oneList) return;
   const key = keyOf(team), moves = teamSide(team, storage) !== side;
   try { if (key && storage && savedTeamSide(team, storage) !== side) storage.setItem(key, side); } catch {}
   if (!moves) return;

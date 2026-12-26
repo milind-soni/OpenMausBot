@@ -246,6 +246,14 @@ describe("GitHub through the connection", () => {
     expect(asked).toBeGreaterThan(0);
   });
 
+  it("the share tool makes no bot from a link for someone the team's rules keep from making bots", async () => {
+    const repo = fakeGithubRepo({ owner: "acme", repo: "private" });
+    const { call } = setup({ github: { ok: true, relay: repo.relay } });
+    const link = "https://github.com/acme/private/tree/main/reporter";
+    expect(await call({ action: "import", url: link }, { personMessage: `import ${link}`, actsForAdmin: false, makeRefusal: "Only admins of Acme can make bots." }))
+      .toEqual({ status: 403, body: { error: "Only admins of Acme can make bots." } });
+  });
+
   it("the share tool publishes only to a repository the person named, for the team's admins", async () => {
     const repo = fakeGithubRepo({ owner: "acme", repo: "playbooks" });
     const { call } = setup({ github: connected(repo) });

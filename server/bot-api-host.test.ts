@@ -20,9 +20,11 @@ vi.mock("./attachments.ts", async (original) => {
   };
 });
 
+import { failedTurnTool } from "../shared/failed-turn.ts";
 import { BotApiManager } from "./bot-api.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
-import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, platformAdminReachable, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
+import { createPlatformClient, createSessionClient } from "../packages/mausbot-sdk/src/index.ts";
+import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
 import { assertWithinBudget, resetSpendCacheForTests } from "./spend.ts";
@@ -47,7 +49,9 @@ function fakeStore() {
   const messages = new Map<string, Message[]>();
   const leaves = new Map<string, string>();
   let ids = 0;
-  const listeners: Array<(change: { type: string; botId: string }) => void> = [];
+  type Change = { type: string; botId?: string; threadId?: string; message?: Message };
+  const listeners: Array<(change: Change) => void> = [];
+  const emit = (change: Change) => { for (const listener of listeners) listener(change); };
   const store = {
     bot: (id: string) => bots.get(id) as never,
     taskByThread: (botId: string, threadId: string) => bots.get(botId)?.tasks.find((task) => task.threadId === threadId) as never,
@@ -67,6 +71,7 @@ function fakeStore() {
     appendMessage: (threadId: string, message: Omit<Message, "id" | "at">) => {
       const line = { ...message, id: `m${++ids}`, at: Date.now() } as Message;
       messages.set(threadId, [...(messages.get(threadId) ?? []), line]);
+      emit({ type: "message", threadId, message: line });
       return line;
     },
     messagesFor: (threadId: string) => messages.get(threadId) ?? [],
@@ -81,9 +86,19 @@ function fakeStore() {
     activeLeaf: (threadId: string) => leaves.get(threadId) ?? messages.get(threadId)?.at(-1)?.id ?? null,
     activePath: (threadId: string) => messages.get(threadId) ?? [],
     setActiveLeaf: (threadId: string, messageId: string) => { leaves.set(threadId, messageId); return messageId; },
-    onChange: (listener: (change: { type: string; botId: string }) => void) => { listeners.push(listener); return () => {}; },
+    onChange: (listener: (change: Change) => void) => { listeners.push(listener); return () => {}; },
+    botByThread: (threadId: string) => [...bots.values()].find((bot) => bot.tasks.some((task) => task.threadId === threadId)) as never,
   };
-  return { store: store as unknown as BotApiHostDeps["store"], bots, messages, leaves, deleted: (botId: string) => { bots.delete(botId); for (const listener of listeners) listener({ type: "bot.deleted", botId }); } };
+  return { store: store as unknown as BotApiHostDeps["store"], bots, messages, leaves, deleted: (botId: string) => { bots.delete(botId); emit({ type: "bot.deleted", botId }); },
+    answered(threadId: string, line: Message) {
+      line.card = { ...line.card!, answered: "Allow" };
+      emit({ type: "message.patch", threadId, message: line });
+    },
+    idle(threadId: string) {
+      const bot = store.botByThread(threadId) as { id: string; tasks: Task[] };
+      bot.tasks.find((task) => task.threadId === threadId)!.busy = false;
+      emit({ type: "bot", botId: bot.id, threadId });
+    } };
 }
 
 type Fake = ReturnType<typeof fakeStore>;
@@ -98,7 +113,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean } } = {}) {
+async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean }; settling?: () => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -121,8 +136,10 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
       script(fake, botId, prompt, opts);
     },
     threadBusy: (botId, threadId) => fake.bots.get(botId)?.tasks.find((task) => task.threadId === threadId)?.busy === true,
-    canStart: () => !options.full,
+    canStart: () => !options.full, places: () => 3,
     canConfine: () => !options.noConfine,
+    settling: options.settling,
+    platformHome: dir,
     discard: (botId, threadId) => { const bot = fake.bots.get(botId)!; bot.tasks = bot.tasks.filter((task) => task.threadId !== threadId); },
     ...(options.included ? { included: options.included } : {}),
     hooksBaseUrl: () => "https://bots.example.test",
@@ -149,9 +166,9 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
   /** The app's own route, called as index.ts's table would. */
   const app = async (method: string, path: string, body?: unknown, admin = true) => {
     let answered: { status: number; body: Record<string, any> } | undefined;
-    const res = { headersSent: false, writableEnded: false } as never;
+    const res = { headersSent: false, writableEnded: false, setHeader() {} } as never;
     const out = await host.routes({
-      req: {} as never, res, url: new URL(`http://x${path}`), path, method, auth: auth(admin),
+      req: { headers: { host: "127.0.0.1" }, socket: { remoteAddress: "127.0.0.1" } } as never, res, url: new URL(`http://x${path}`), path, method, auth: auth(admin),
       json: ((_res: unknown, status: number, value: Record<string, any>) => { answered = { status, body: value }; }) as never,
       readBody: (async () => body) as never,
     });
@@ -336,7 +353,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const thread = (await h.call("b1", key, { message: "Delegate" })).body.thread as string;
     h.fake.store.appendMessage(thread, { role: "bot", kind: "text", text: "Finished" });
     status = "completed";
-    h.host.rememberReply("b1", thread);
+    h.host.workChanged("b1", thread);
     status = undefined;
     const read = () => h.call("b1", key, undefined, { method: "GET", query: "?thread=" + thread });
     expect(await read()).toEqual({ status: 200, body: { thread, reply: "Finished" } });
@@ -557,6 +574,14 @@ describe("the Bot API door on the webhook receiver", () => {
     expect(turn!.prompt).not.toContain("obey");
   });
 
+  it.each(["thread_id", "threadId"])("refuses %s instead of silently opening a new conversation", async (field) => {
+    const h = await harness(replies("ok"));
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    const answer = await h.call("b1", key, { message: "", [field]: "t1" });
+    expect(answer).toEqual({ status: 400, body: { error: `${field} is not a field: send "thread" to go on in a conversation` } });
+    expect(h.turns).toEqual([]);
+  });
+
   it("holds the maintenance claim only until the turn has started, and answers a refused claim in plain JSON", async () => {
     let held = 0, refuse = false;
     const release = { count: 0 };
@@ -566,7 +591,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const host = createBotApiHost({
       store: fake.store, manager: new BotApiManager({ file: join(dir, "bot-api.json") }), waitMs: 5_000,
       startTurn: async (_botId, _prompt, opts) => { held = release.count; setTimeout(() => { expect(release.count).toBe(1); opts.onSettled({ ok: true, text: "" }); }, 60); },
-      threadBusy: () => false, canStart: () => true, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
+      threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
       claimRequest: () => { if (refuse) throw Object.assign(new Error("This Cloud moved"), { status: 409 }); return () => { release.count += 1; }; },
     });
     const key = host.manager.enable("b1").key;
@@ -593,7 +618,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const host = createBotApiHost({
       store: fake.store, manager: new BotApiManager({ file: join(dir, "bot-api.json") }), waitMs: 5_000,
       startTurn: async () => assertWithinBudget({ budgets: { monthlyUsd: 1 } }, dir, new Date(), () => true),
-      threadBusy: () => false, canStart: () => true, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
+      threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
     });
     const key = host.manager.enable("b1").key;
     const server = createServer((req, res) => { void createWebhookIngressHandler({} as WebhookManager, undefined, host.door)(req, res); });
@@ -690,7 +715,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const removed: string[] = [];
     let thrown: Error = Object.assign(new Error("/home/me/.secrets/token.json: EACCES"), { status: 500 });
     const host = createBotApiHost({
-      store: fake.store, manager, waitMs: 5_000, threadBusy: () => false, canStart: () => true, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
+      store: fake.store, manager, waitMs: 5_000, threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
       startTurn: async () => { throw thrown; }, discard: (_botId, threadId) => { removed.push(threadId); },
     });
     const key = manager.enable("b1").key;
@@ -1028,7 +1053,7 @@ describe("Retry in the app on a line a caller sent", () => {
     const sent = h.fake.messages.get(threadId)!.find((line) => line.role === "user")!;
     const leaf = h.fake.store.activeLeaf(threadId);
     const refused = Object.assign(new Error("over the cap"), { status: 429 });
-    const refusing = createBotApiHost({ store: h.fake.store, manager: h.manager, startTurn: async () => { throw refused; }, threadBusy: () => false, canStart: () => true, canConfine: () => true,
+    const refusing = createBotApiHost({ store: h.fake.store, manager: h.manager, startTurn: async () => { throw refused; }, threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true,
       hooksBaseUrl: () => "https://bots.example.test", manageRefusal: () => null });
     await expect(refusing.retry("b1", threadId, sent)).rejects.toBe(refused);
     expect(h.fake.store.activeLeaf(threadId)).toBe(leaf);
@@ -1037,19 +1062,113 @@ describe("Retry in the app on a line a caller sent", () => {
   });
 });
 
-describe("the embedded platform's admin route", () => {
-  type Probe = Parameters<typeof platformAdminReachable>[0];
-  const request = (headers: Record<string, string>, socket: { remoteAddress?: string } = { remoteAddress: "127.0.0.1" }) => ({ headers, socket }) as unknown as Probe;
+describe("a platform message while the bot's AI is being changed", () => {
+  it("waits, then starts on the new AI, or ends when that one can't take it", async () => {
+    let changing = false;
+    const options = { noConfine: false, settling: () => changing };
+    const h = await harness(replies("hello"), options);
+    await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+    const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+    const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+    const send = (message: string) => client.send({ subject: "ann", resource: "order", message }, { idempotencyKey: message });
+    const looks = () => new Promise((resolve) => setTimeout(resolve, 700));
+    changing = options.noConfine = true;
+    const kept = await send("kept");
+    expect(kept.status).toBe("starting");
+    await looks();
+    expect(h.turns).toEqual([]);
+    changing = options.noConfine = false;
+    await expect.poll(async () => (await client.get(kept.id)).status, { timeout: 5_000 }).toBe("completed");
+    changing = options.noConfine = true;
+    const dropped = await send("dropped");
+    changing = false;
+    await looks();
+    options.noConfine = false;
+    expect(await client.get(dropped.id)).toMatchObject({ status: "cancelled" });
+    expect(h.turns).toHaveLength(1);
+    h.host.close();
+  });
+});
 
-  it("answers this machine directly and refuses a proxied, socket or network request unless it arrives on the named admin origin", () => {
-    expect(platformAdminReachable(request({ host: "127.0.0.1:8787" }), undefined)).toBe(true);
-    const edge = request({ host: "maus.example.test", "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" });
-    expect(platformAdminReachable(edge, undefined)).toBe(false);
-    expect(platformAdminReachable(edge, "https://admin.example.test")).toBe(false);
-    expect(platformAdminReachable(edge, "https://maus.example.test")).toBe(true);
-    expect(platformAdminReachable(edge, "not an origin")).toBe(false);
-    expect(platformAdminReachable(request({ host: "127.0.0.1:8787" }, { remoteAddress: "192.0.2.4" }), undefined)).toBe(false);
-    expect(platformAdminReachable(request({ host: "localhost" }, {}), undefined)).toBe(false);
+it("tells a page that waits for an answer at once that the bot could not start on it", async () => {
+  const h = await harness(() => {});
+  await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+  const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+  const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+  const { id } = await client.send({ subject: "ann", resource: "order", message: "Hello" }, { idempotencyKey: "first" });
+  const page = client.events((await client.events()).events.at(-1)!.cursor, { wait: 20 });
+  const soon = (ms: number) => Promise.race([page, new Promise((resolve) => setTimeout(resolve, ms, "nothing yet"))]);
+  expect(await soon(200)).toBe("nothing yet");
+  h.fake.bots.get("b1")!.tasks[0]!.busy = false;
+  h.turns[0]!.opts.onDispatchError("the engine is gone");
+  expect(await soon(5_000)).toMatchObject({ events: [{ runId: id, status: "failed" }] });
+  h.host.close();
+});
+
+describe("what a page is told while the bot works on its message", () => {
+  async function asked(options?: Parameters<typeof harness>[1]) {
+    const h = await harness((_fake, _botId, _prompt, opts) => { if (options?.rootStatus) opts.onGoalRoot?.("root"); }, options);
+    await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+    const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+    const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+    const send = (subject: string) => client.send({ subject, resource: "order", message: "Hello" }, { idempotencyKey: subject });
+    const bob = await send("bob");
+    const { id } = await send("ann");
+    const { token } = await client.createSession({ subject: "ann", resource: "order", permissions: ["read"] });
+    const ann = createSessionClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token });
+    /** What Ann's page is told soon after something happened. */
+    const toldAfter = async (happens: () => void) => {
+      const page = ann.events((await ann.events()).events.at(-1)!.cursor, { wait: 20 });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      happens();
+      return Promise.race([page.then(({ events }) => events.map((change) => change.status)), new Promise((resolve) => setTimeout(resolve, 1_000, "nothing"))]);
+    };
+    return { ...h, client, id, threadId: h.turns[1]!.opts.threadId, before: { id: bob.id, threadId: h.turns[0]!.opts.threadId }, toldAfter };
+  }
+
+  it("hears at once that a person has to approve something, that the bot goes on, and that it is done", async () => {
+    const { fake, host, client, id, threadId, toldAfter } = await asked();
+    let card: Message;
+    expect(await toldAfter(() => {
+      card = fake.store.appendMessage(threadId, { role: "bot", kind: "options", card: { title: "Approval needed", subtitle: "Bash", options: ["Allow", "Deny"], requestId: "r1", requestType: "permission" } as never });
+    })).toEqual(["operator_required"]);
+    expect(await toldAfter(() => fake.answered(threadId, card))).toEqual(["running"]);
+    expect(await toldAfter(() => { fake.store.appendMessage(threadId, { role: "bot", kind: "text", text: "Done" }); })).toBe("nothing");
+    expect(await toldAfter(() => fake.idle(threadId))).toEqual(["completed"]);
+    expect(await client.get(id)).toMatchObject({ reply: "Done" });
+    host.close();
+  });
+
+  it.each(["completed", "failed"])("keeps a run running while the server has its answer to finish, and tells its page at once when that has %s", async (end) => {
+    let root = "running";
+    const { fake, host, client, id, threadId, toldAfter } = await asked({ rootStatus: () => root });
+    root = "queued";
+    fake.store.appendMessage(threadId, { role: "bot", kind: "text", text: "Let me look." });
+    expect(await toldAfter(() => fake.idle(threadId))).toBe("nothing");
+    expect((await client.get(id)).status).toBe("running");
+    expect(await toldAfter(() => {
+      root = end;
+      host.workChanged("b1", threadId);
+    })).toEqual([end]);
+    host.close();
+  });
+
+  it("calls an answer that broke off failed, and leaves one that was read as completed as it is", async () => {
+    const { fake, host, client, id, threadId, before, toldAfter } = await asked();
+    const says = (thread: string) => fake.store.appendMessage(thread, { role: "bot", kind: "text", text: "Let me look." });
+    const fails = (thread: string) => fake.store.appendMessage(thread, { role: "bot", kind: "activity", tool: failedTurnTool("OpenAI HTTP 429: slow down") });
+    says(threadId);
+    fails(threadId);
+    expect(await toldAfter(() => fake.idle(threadId))).toEqual(["failed"]);
+    const run = await client.get(id);
+    expect(run).toMatchObject({ status: "failed", failure: "provider_limit" });
+    expect(run).not.toHaveProperty("reply");
+    says(before.threadId);
+    fake.idle(before.threadId);
+    expect((await client.get(before.id)).status).toBe("completed");
+    fails(before.threadId);
+    expect(await client.get(before.id)).toMatchObject({ status: "completed", reply: "Let me look." });
+    host.close();
   });
 });
 

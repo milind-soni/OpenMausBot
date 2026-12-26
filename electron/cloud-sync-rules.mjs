@@ -7,6 +7,10 @@ export const RESERVE_BYTES = 1024 ** 3;
 export const cloudReserveBytes = (totalBytes) => Math.max(2 * 1024 ** 3, Math.ceil(totalBytes * 0.15));
 export const CHUNK_BYTES = 16 * 1024 ** 2;
 export const MIN_CHUNK_BYTES = 512 * 1024;
+/** The most content one POST /api/sync/folders/<id>/together carries: two at once still arrive in time at 32 KB/s. */
+export const TOGETHER_FILES = 64;
+export const TOGETHER_BYTES = 512 * 1024;
+export const TOGETHER_FILE_BYTES = 256 * 1024;
 export const QUIET_MS = 2_000;
 export const TRASH_DAYS = 30;
 

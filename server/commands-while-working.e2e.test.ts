@@ -78,6 +78,21 @@ it("runs a queued command that replies to an earlier message", async () => {
   expect(prompts()[1]!.prompt).toContain("quoted excerpt");
 }, hostTimeout(90_000));
 
+it("runs a queued command that replies to an earlier message and carries a picture", async () => {
+  const { send, rows, finish, swarmCard, prompts } = await workingBot("Picture");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const uploaded = await fetch(`${session.info.url}/api/attachments`, { method: "POST", headers: { "content-type": "image/png", origin: session.info.url }, body: png });
+  const { path } = await uploaded.json() as { path: string };
+  expect(path).toBeTruthy();
+  const first = (await rows()).find((row) => row.text === "FIRST-JOB");
+  await send(`/swarm TWO-PARTS\n\n<attached-image path="${path}" name="plan.png" />`, { replyToId: first.id, followUp: "queue" });
+  finish();
+  await swarmCard();
+  await expect.poll(() => prompts().length, { timeout: hostTimeout(20_000) }).toBe(2);
+  expect(prompts()[1]!.prompt).toContain("quoted excerpt");
+  expect(prompts()[1]!.prompt).toContain(path);
+}, hostTimeout(90_000));
+
 it("coaches a /setup sent while the bot works, once its own turn starts", async () => {
   const { send, finish, prompts } = await workingBot("Setup");
   expect((await send("/setup sort my inbox", { followUp: "steer" })).queued).toBe(true);
@@ -93,5 +108,27 @@ it("keeps a queued command queued when it is asked to join the running turn", as
   expect(joined.queued).toBe(true);
   expect(joined.steered).toBeUndefined();
   finish();
+  await swarmCard();
+}, hostTimeout(90_000));
+
+it.each(["before", "after"])("steers an ordinary message queued %s a command, which keeps waiting for its own turn", async (place) => {
+  const { bot, threadId, send, rows, finish, swarmCard } = await workingBot(`Beside ${place}`);
+  const lines = place === "before" ? ["one more thing", "/swarm TWO-PARTS"] : ["/swarm TWO-PARTS", "one more thing"];
+  const ids: string[] = [];
+  for (const line of lines) ids.push((await send(line, { followUp: "queue" })).queueId);
+  const ordinary = ids[lines.indexOf("one more thing")];
+  const joined = await api("POST", `/api/bots/${bot.id}/queue/${ids[0]}/steer`, { threadId });
+  expect(joined).toMatchObject({ steered: true, queueIds: [ordinary] });
+  finish();
+  await swarmCard();
+  const texts = (await rows()).filter((row) => row.kind === "text").map((row) => row.text);
+  expect(texts).toContain("First done. + steered: one more thing");
+  expect(texts.filter((text) => text === "/swarm TWO-PARTS")).toHaveLength(1);
+}, hostTimeout(90_000));
+
+it("runs a queued command once the running turn is stopped for it", async () => {
+  const { bot, threadId, send, swarmCard } = await workingBot("Stopped");
+  await send("/swarm TWO-PARTS", { followUp: "queue" });
+  await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId });
   await swarmCard();
 }, hostTimeout(90_000));

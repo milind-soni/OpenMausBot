@@ -1,0 +1,218 @@
+---
+title: Bot API
+description: Send messages and receive replies over HTTP.
+---
+
+Every bot can have an address and a key. Your app sends it a message and gets the reply.
+
+```sh
+curl "$VERA_URL" \
+  -H "Authorization: Bearer $VERA_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"message": "Check this line: the spring workshop is on 14 March and costs £40."}'
+```
+
+```json
+{
+  "reply": "The date is right. The price is wrong: the workshop costs £45, not £40.",
+  "thread": "6a1fc2d4-749a-4f7a-a5ac-c997a2a2d1af"
+}
+```
+
+Vera knows the real price because the bot’s instructions say it.
+
+## Get the address and the key
+
+<Steps>
+<Step>
+Click the bot’s picture at the top of its chat, then the gear.
+</Step>
+<Step>
+Open **Connect** and turn on **Let apps talk to this bot**.
+</Step>
+<Step>
+Press **Copy**. You get a `curl` command with the bot’s address and key in it, ready to run.
+</Step>
+</Steps>
+
+<Shot name="bot-api" alt="Vera’s Connect page: Let apps talk to this bot is on, with the command to copy" />
+
+The key starts with `bak_` and shows only this once. If you lose it, **New key** makes another, and the old one stops working.
+
+| MausBot runs in | The address works |
+|---|---|
+| The desktop app | On this computer only |
+| MausBot Cloud | From anywhere. The Starter plan has no Bot API. |
+| Your own server | Wherever your [server’s address](/docs/self-hosting/networking) works |
+
+<Callout type="warn" title="Keep the key on your server">
+Whoever has it can learn everything in the bot’s instructions and memory. Never put it in a web page or a phone app. Browsers can’t call the address directly anyway.
+</Callout>
+
+## Know what a call can do
+
+The bot answers from its instructions and its memory. It has no tools: it can’t open files, browse, run commands or use your apps. So write what it must know into its instructions.
+
+Each call opens a conversation you can read in the app, marked **Sent through the Bot API**.
+
+The bot’s AI must be Claude, Codex, or one you use with an API key.
+
+### Let calls do real work
+
+Turn on **Acts as me** under the key. Calls then run as if you had sent the message yourself: with the bot’s tools, at the bot’s own [access level](/docs/bots/approvals). Anyone who has the key can make the bot do anything that level allows.
+
+Only the owner can turn this on, and only where nobody else signs in: the desktop app, MausBot Cloud for one person, or a server you use alone. A new key starts without it.
+
+## Send a message
+
+`POST` a JSON body:
+
+| Field | What it is |
+|---|---|
+| `message` | What to tell the bot, up to 20,000 characters. Required. |
+| `thread` | The `thread` from an earlier answer, to continue that conversation |
+| `wait` | How many seconds to wait for the reply, 0 to 300. The default is 50. |
+| `image` | One picture up to 5 MB: `{ "mime": "image/png", "base64": "…" }`. Or `image/jpeg`. |
+
+To ask something else in the same conversation:
+
+```sh
+curl "$VERA_URL" \
+  -H "Authorization: Bearer $VERA_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"message": "And how many seats are there?", "thread": "6a1fc2d4-749a-4f7a-a5ac-c997a2a2d1af"}'
+```
+
+## Wait for a long answer
+
+A reply that takes longer than `wait` comes back as `202`:
+
+```json
+{ "thread": "862216a9-3c02-4087-acfd-aab2b4b7956c", "status": "working" }
+```
+
+Keep the `X-Bot-Api-Request` header of that answer. Then ask with `GET`, until you get a `reply`:
+
+```sh
+curl "$VERA_URL?thread=862216a9-3c02-4087-acfd-aab2b4b7956c&request_id=6a6cc983-02c4-4f06-a662-1f429de98cd8" \
+  -H "Authorization: Bearer $VERA_KEY"
+```
+
+| `status` | What to do |
+|---|---|
+| `working` | Ask again in a few seconds. This doesn’t count toward your limit. |
+| `needs_approval` | The bot waits for you. Answer in the app, then ask again. |
+
+The whole exchange in code:
+
+<Tabs items={['JavaScript', 'Python']}>
+<Tab value="JavaScript">
+
+```js
+const url = process.env.VERA_URL;
+const headers = {
+  Authorization: `Bearer ${process.env.VERA_KEY}`,
+  "Content-Type": "application/json",
+};
+
+export async function askVera(message, thread) {
+  const sent = await fetch(url, { method: "POST", headers, body: JSON.stringify({ message, thread }) });
+  let answer = await sent.json();
+  if (!sent.ok) throw new Error(`${sent.status}: ${answer.error}`);
+
+  const request_id = sent.headers.get("X-Bot-Api-Request");
+  while (answer.status === "working") {
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    const next = await fetch(`${url}?${new URLSearchParams({ thread: answer.thread, request_id })}`, { headers });
+    answer = await next.json();
+    if (!next.ok) throw new Error(`${next.status}: ${answer.error}`);
+  }
+  return answer;
+}
+
+const { reply, thread } = await askVera("Check this line: the spring workshop is on 14 March and costs £40.");
+console.log(reply);
+console.log((await askVera("And how many seats are there?", thread)).reply);
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+import json, os, time
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+URL = os.environ["VERA_URL"]
+HEADERS = {"Authorization": f"Bearer {os.environ['VERA_KEY']}", "Content-Type": "application/json"}
+
+def call(url, body=None):
+    data = json.dumps(body).encode() if body else None
+    with urlopen(Request(url, data, HEADERS)) as response:
+        return json.load(response), response.headers["X-Bot-Api-Request"]
+
+def ask_vera(message, thread=None):
+    body = {"message": message}
+    if thread:
+        body["thread"] = thread
+    answer, request_id = call(URL, body)
+    while answer.get("status") == "working":
+        time.sleep(5)
+        query = urlencode({"thread": answer["thread"], "request_id": request_id})
+        answer, _ = call(f"{URL}?{query}")
+    return answer
+
+first = ask_vera("Check this line: the spring workshop is on 14 March and costs £40.")
+print(first["reply"])
+print(ask_vera("And how many seats are there?", first["thread"])["reply"])
+```
+
+</Tab>
+</Tabs>
+
+There is no streaming. To watch a reply being written on your own server, use [`openmausbot events`](/docs/developers/cli#work).
+
+## Get files from the bot
+
+If the bot sends files, the answer lists up to eight:
+
+```json
+{
+  "reply": "Here is the poster.",
+  "thread": "6a1fc2d4-749a-4f7a-a5ac-c997a2a2d1af",
+  "attachments": [
+    { "message": "f5c9678e-3307-4fac-be79-8735a5dcf502", "index": 0, "kind": "image", "mime": "image/png", "name": "poster.png" }
+  ]
+}
+```
+
+Download one with `GET`, adding `message_id` and `attachment_index` from that entry:
+
+```sh
+curl "$VERA_URL?thread=6a1fc2d4-749a-4f7a-a5ac-c997a2a2d1af&message_id=f5c9678e-3307-4fac-be79-8735a5dcf502&attachment_index=0" \
+  -H "Authorization: Bearer $VERA_KEY" -o poster.png
+```
+
+If you have the `request_id`, add it too. Without it you get files of the latest reply only.
+
+## Handle errors
+
+An error is `{ "error": "…" }`, with the reason in words. A conversation that is still working answers `409` with its `thread` and `"status": "working"` instead.
+
+| Status | What went wrong | What to do |
+|---|---|---|
+| `400` | The JSON or a field is wrong, or the picture isn’t a real PNG or JPEG | Read `error` |
+| `401` | The key is wrong or was replaced | Use the newest key |
+| `403` | The Bot API is off for this bot, its AI can’t take calls, or the plan doesn’t include it | Read `error` |
+| `404` | The API has no such conversation, request or file | Leave out `thread` to start again |
+| `409` | This conversation is still working, or the bot has too much to do | Wait, then try again |
+| `413` | The body is too large | Send a smaller picture |
+| `415` | The `Content-Type: application/json` header is missing | Add it |
+| `429` | Too many calls, or the bot reached a spending limit | Wait a minute, or as long as `Retry-After` says |
+| `502` | The bot couldn’t answer | Open the conversation in the app to see why |
+
+## Limits
+
+- Ten messages a minute for each key.
+- 50 unanswered calls at a time for each bot.
+- `thread` continues only conversations that the API started, never your own chats.

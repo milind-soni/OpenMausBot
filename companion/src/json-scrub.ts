@@ -176,7 +176,9 @@ export function createJsonScrubber(): JsonScrubber {
         fail(stack.length ? `unexpected ${JSON.stringify(char)}` : "data after the value");
       }
     }
-    return out.join("");
+    const text = out.join("");
+    out = []; // the next chunk may never come, and the pieces weigh more than the text
+    return text;
   };
 
   return {

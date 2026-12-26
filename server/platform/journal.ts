@@ -2,16 +2,23 @@ import { closeSync, constants, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Change, Run, Scope, Status } from "../../packages/mausbot-sdk/src/index.ts";
+import type { FailureCode } from "./failure.ts";
 
 export type Entry = {
   run: Run;
   thread?: string;
   messageId?: string;
+  /** Why this chat run failed. Kept beside the run, not in it, so only a reader that may see it is given it. */
+  failure?: FailureCode;
   signalKey?: string;
   finished?: { key: string; receipt: string; outcome: string }[];
   claimKey?: string;
   reviewAfterFinish?: boolean;
 };
+
+const KIND = "json_extract(data,'$.run.kind')";
+/** Up to this many runs of a user are looked up one by one. With more, going through everyone's in order finds theirs sooner. */
+const FEW_RUNS = 1_000;
 
 export function openJournal(home: string, notify: (installation: string, run: Run) => void) {
   const directory = join(home, "platform-v1");
@@ -37,6 +44,9 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
     ' installation TEXT NOT NULL, status TEXT NOT NULL, at INTEGER NOT NULL);' +
     'CREATE INDEX IF NOT EXISTS feed ON changes(installation,cursor);' +
     'CREATE INDEX IF NOT EXISTS by_run ON changes(runId);');
+  // For `activity` alone, and the first time it reads every run. Without it (a full disk, a file in use) the list is only slower.
+  try { db.exec(`CREATE INDEX IF NOT EXISTS answered ON runs(installation,updated,state,${KIND}) WHERE state IN ('completed','failed')`); }
+  catch { console.error("Could not index the platform journal"); }
 
   function commit(write: () => void) {
     db.exec("BEGIN IMMEDIATE");
@@ -52,6 +62,8 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
   const decode = (row: { data: unknown }) => JSON.parse(String(row.data)) as Entry;
   const scopeQuery = (scope?: Scope) => scope ? " AND r.subject=? AND r.resource=?" : "";
   const args = (scope?: Scope) => scope ? [scope.subject, scope.resource] : [];
+  const hasFewRuns = (installation: string, scope: Scope) =>
+    !db.prepare("SELECT 1 FROM runs r WHERE installation=?" + scopeQuery(scope) + " LIMIT 1 OFFSET ?").get(installation, ...args(scope), FEW_RUNS);
   return {
     close: () => db.close(),
     binding(bot: string) { return db.prepare("SELECT tenant FROM bindings WHERE bot=?").get(bot)?.tenant; },
@@ -90,6 +102,28 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       const pending = total - ["failed", "completed", "expired", "cancelled", "rejected"].reduce((n, state) => n + (counts[state] ?? 0), 0);
       return { counts, total, pending, failedLastHour: Number(failed?.n), oldestApprovedMs: age("approved"), oldestExecutingMs: age("executing") };
     },
+    /** What each installation did since `since`: its latest change, the chat runs answered and failed, and whether a step is
+     * executing. Counted from indexes alone, never the runs' text. */
+    activity(since: number) {
+      const counted = db.prepare(`SELECT state,count(*) n FROM runs WHERE installation=? AND updated>=? AND state IN ('completed','failed') AND ${KIND}='message' GROUP BY state`);
+      const latest = db.prepare("SELECT max(updated) at FROM runs WHERE installation=?");
+      const executing = db.prepare("SELECT 1 FROM runs WHERE installation=? AND state='executing' LIMIT 1");
+      return db.prepare("SELECT i.id,i.bot,b.tenant FROM installations i LEFT JOIN bindings b ON b.bot=i.bot").all().map(row => {
+        const id = String(row.id), at = latest.get(id)?.at;
+        const counts = Object.fromEntries(counted.all(id, since).map(one => [String(one.state), Number(one.n)]));
+        return { id, bot: String(row.bot), tenantHash: row.tenant === null ? undefined : String(row.tenant), lastActivityAt: at === null ? undefined : Number(at),
+          answers: counts.completed ?? 0, failures: counts.failed ?? 0, executing: !!executing.get(id) };
+      });
+    },
+    lastFailure(installation: string) {
+      const row = db.prepare(`SELECT data FROM runs WHERE installation=? AND state='failed' AND ${KIND}='message' ORDER BY updated DESC LIMIT 1`).get(installation);
+      return row && decode({ data: row.data }).failure;
+    },
+    /** The latest verified backup, which covers every installation. */
+    backupAt() {
+      const at = db.prepare("SELECT max(backupAt) at FROM protection").get()?.at;
+      return typeof at === "number" ? at : undefined;
+    },
     remove(bot: string) { db.prepare("DELETE FROM installations WHERE bot=?").run(bot); },
     /** The tenant (hashed) of each installation here, null for one without; a binding outlives its installation. */
     tenants() {
@@ -116,7 +150,9 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
     },
     continued: (id: string) => !!db.prepare("SELECT 1 FROM runs WHERE parent=?").get(id),
     recent(installation: string, scope?: Scope) {
-      return db.prepare("SELECT data FROM runs r WHERE installation=?" + scopeQuery(scope) + " ORDER BY updated DESC, rowid DESC LIMIT 25")
+      // The plus keeps SQLite from walking the index on `updated`, which holds everyone's runs.
+      const updated = scope && hasFewRuns(installation, scope) ? "+updated" : "updated";
+      return db.prepare("SELECT data FROM runs r WHERE installation=?" + scopeQuery(scope) + " ORDER BY " + updated + " DESC, rowid DESC LIMIT 25")
         .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
     },
     work(installation: string) {
@@ -127,7 +163,7 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       return Number(db.prepare("SELECT max(cursor) AS latest FROM changes WHERE installation=?").get(installation)?.latest ?? 0);
     },
     active(installation: string, scope?: Scope) {
-      return db.prepare("SELECT data FROM runs r WHERE installation=? AND state IN ('starting','running','operator_required','waiting','review','approved')" + scopeQuery(scope))
+      return db.prepare("SELECT data FROM runs r INDEXED BY active WHERE installation=? AND state IN ('starting','running','operator_required','waiting','review','approved')" + scopeQuery(scope))
         .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
     },
     capacity(installation: string, now: number) {
@@ -152,7 +188,7 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       const run = { ...entry.run, status, updatedAt: at };
       commit(() => {
         const result = db.prepare("UPDATE runs SET data=?,state=?,updated=?,parent=? WHERE installation=? AND id=? AND state=?")
-          .run(JSON.stringify({ ...entry, run }), status, at, run.kind === "message" && (status !== "failed" || entry.messageId) ? run.parentId ?? null : null, installation, run.id, previous);
+          .run(JSON.stringify({ ...entry, run }), status, at, run.kind === "message" && (entry.messageId || !["failed", "cancelled"].includes(status)) ? run.parentId ?? null : null, installation, run.id, previous);
         if (!result.changes) throw new Error("Stale platform transition");
         record(installation, run);
       });
@@ -160,8 +196,12 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       notify(installation, run);
     },
     events(installation: string, after: number, scope?: Scope): Change[] {
-      return db.prepare("SELECT c.cursor,c.runId,c.status,c.at FROM changes c JOIN runs r ON r.id=c.runId WHERE c.installation=? AND c.cursor>?" +
-        scopeQuery(scope) + " ORDER BY c.cursor LIMIT 100").all(installation, after, ...args(scope)) as Change[];
+      // SQLite reads the tables of a CROSS JOIN in the order they are written.
+      const source = scope && hasFewRuns(installation, scope)
+        ? "runs r CROSS JOIN changes c ON c.runId=r.id WHERE r.installation=?"
+        : "changes c CROSS JOIN runs r ON r.id=c.runId WHERE c.installation=?";
+      return db.prepare("SELECT c.cursor,c.runId,c.status,c.at FROM " + source + " AND c.cursor>?" + scopeQuery(scope) + " ORDER BY c.cursor LIMIT 100")
+        .all(installation, after, ...args(scope)) as Change[];
     },
   };
 }

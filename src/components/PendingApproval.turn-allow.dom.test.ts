@@ -3,12 +3,12 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Message } from "@/state/store";
+import { inStore } from "@/testing/in-store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn() }));
-vi.mock("@/state/store-select", async (original) => ({ ...await original<typeof import("@/state/store-select")>(), useStoreDispatch: () => fixture.dispatch }));
+const dispatch = vi.fn();
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 
-import { pendingApprovals, PendingApprovalActions } from "./PendingApproval";
+import { pendingApprovals, PendingApprovalActions, type Pending } from "./PendingApproval";
 
 const bot = { id: "bot-1", name: "Scout" } as Bot;
 const message = (card: Partial<NonNullable<Message["card"]>> = {}): Message => ({
@@ -32,7 +32,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  fixture.dispatch.mockReset();
+  dispatch.mockReset();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -44,22 +44,21 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+const draw = (pending: Pending) => act(async () => root.render(inStore(
+  createElement(PendingApprovalActions, { pending, bot, threadId: "thread-1", onCancelTurn: () => {} }), { dispatch },
+)));
+
 describe("PendingApprovalActions turn-scoped allow", () => {
   it("renders Allow for this request and dispatches allowTurn without always/alwaysAllow", async () => {
     const pending = pendingApprovals([message({ allowSession: true })])[0]!;
-    await act(async () => root.render(createElement(PendingApprovalActions, {
-      pending,
-      bot,
-      threadId: "thread-1",
-      onCancelTurn: () => {},
-    })));
+    await draw(pending);
     const buttons = [...container.querySelectorAll("button")];
     const allowTurnBtn = buttons.find((btn) => btn.textContent === "Allow for this request");
     expect(allowTurnBtn).toBeTruthy();
 
     await act(async () => allowTurnBtn!.click());
-    expect(fixture.dispatch).toHaveBeenCalledTimes(1);
-    expect(fixture.dispatch.mock.calls[0]![0]).toMatchObject({
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0]![0]).toMatchObject({
       type: "decideRequest",
       threadId: "thread-1",
       requestId: "request-turn-1",
@@ -72,12 +71,7 @@ describe("PendingApprovalActions turn-scoped allow", () => {
 
   it("omits Allow for this request when allowTurn is absent", async () => {
     const pending = pendingApprovals([message({ allowTurn: undefined })])[0]!;
-    await act(async () => root.render(createElement(PendingApprovalActions, {
-      pending,
-      bot,
-      threadId: "thread-1",
-      onCancelTurn: () => {},
-    })));
+    await draw(pending);
     const buttons = [...container.querySelectorAll("button")];
     expect(buttons.find((btn) => btn.textContent === "Allow for this request")).toBeUndefined();
   });

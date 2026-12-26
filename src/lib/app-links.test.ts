@@ -79,4 +79,16 @@ describe("a link the server supplies", () => {
     expect(opened.mock.calls.map(([url]) => url)).toEqual(["https://example.com/key", "http://127.0.0.1:4100/api/published-pages/x/", "mailto:a@b.c"]);
     expect(opened).toHaveBeenCalledWith("https://example.com/key", "_blank", "noopener,noreferrer");
   });
+
+  it("opens only an Obsidian note link in a browser, as the desktop app does, never another Obsidian action", async () => {
+    const opened = vi.fn();
+    vi.stubGlobal("window", { open: opened, location: { href: "http://127.0.0.1:4100/chat" } });
+    const note = "obsidian://open?vault=botbrain&file=agents%2Fchief";
+    await openExternalLink(note);
+    await openExternalLink("obsidian://advanced-uri?vault=botbrain&commandid=editor%3Asave-file");
+    await openExternalLink("obsidian://new?vault=botbrain&file=x&content=hi");
+    await openExternalLink("obsidian://open?path=%2Fhome%2Fada%2Fsecret.md");
+    await openExternalLink("obsidian://open?vault=botbrain&file=..%2Fsecret");
+    expect(opened.mock.calls.map(([url]) => url)).toEqual([note]);
+  });
 });

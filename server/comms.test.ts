@@ -96,6 +96,11 @@ describe("roomResponders", () => {
     expect(roomResponders("@everyone hello", members, { kind: "mentions" })).toEqual(members);
   });
 
+  it("leaves the bots alone when everyone means the people, and still hears a bot's name", () => {
+    expect(roomResponders("@everyone lunch at 12", members, { kind: "mentions" }, [], false)).toEqual([]);
+    expect(roomResponders("@everyone and @Milind", members, { kind: "mentions" }, [], false)).toEqual([members[1]]);
+  });
+
   it("reads @all as @everyone, unless a member has that name", () => {
     const mentionsOnly = { kind: "mentions" } as const;
     expect(roomResponders("@all hello", members, mentionsOnly)).toEqual(members);

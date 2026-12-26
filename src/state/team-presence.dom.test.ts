@@ -63,6 +63,7 @@ describe("the conversation the server is told about", () => {
     expect(sharedThreadOf(state())).toBe("scout-main");
     expect(sharedThreadOf(state({ bots: [bot({ threadId: "ben-own" })] }))).toBeNull();
     expect(sharedThreadOf(state({ bots: [bot({ defaultBot: { person: BEN.email } })] }))).toBeNull();
+    expect(sharedThreadOf(state({ bots: [bot({ yourAccess: "view" })] })), "the server hears of presence only from someone who may chat").toBeNull();
     expect(sharedThreadOf(state({ selectedId: "g1", groups: [{ id: "g1", threadId: "room-1" }] as AppState["groups"] }))).toBe("room-1");
     const feed = { ...state({ selectedId: "g1", groups: [{ id: "g1", threadId: "main", tasks: [{ threadId: "side" }] }] as AppState["groups"] }), feed: true };
     expect(sharedThreadOf(feed)).toBeNull();

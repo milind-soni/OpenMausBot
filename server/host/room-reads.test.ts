@@ -5,14 +5,22 @@ import { expect, it } from "vitest";
 
 import type { WireGroup } from "../../shared/wire.ts";
 import { personKey } from "../person-key.ts";
-import { createPersonRooms, createRoomReads, roomUnreadFor, stillHeldUnread } from "./room-reads.ts";
+import { createPersonRooms, createRoomReads, newestSaid, roomUnreadFor, stillHeldUnread } from "./room-reads.ts";
 
+const noRoom = { groupByThread: () => null, markGroupThreadUnread: () => null };
 const path = [{ id: "m1", role: "user" }, { id: "m2", role: "bot" }, { id: "m3", role: "user" }];
 
 it("is unread for a person only while a bot's line follows where they read up to", () => {
   expect(roomUnreadFor(path, "m2", true)).toBe(false);
   expect(roomUnreadFor(path, "m1", false)).toBe(true);
   expect(roomUnreadFor(path, undefined, true), "never opened: the room's own mark").toBe(true);
+});
+
+it("has nothing unread for someone new in what was said before they joined", () => {
+  const said = [{ id: "m1", role: "bot", at: 10 }, { id: "m2", role: "user", at: 20, sender: { id: "ben", name: "Ben" } }];
+  const seen = (joinedAt: number, person?: string) => roomUnreadFor(said, undefined, true, { joinedAt, person });
+  expect([seen(21, "ada"), seen(15, "ada"), seen(15, "ben"), seen(15), seen(5)]).toEqual([false, true, false, false, true]);
+  expect(roomUnreadFor(said, undefined, false, { joinedAt: 5 }), "the room's own mark still decides").toBe(false);
 });
 
 it("counts only a bot's replies, not its tool or status lines", () => {
@@ -33,9 +41,9 @@ it("holds a conversation marked unread with it open until a reply follows the me
 
 it("reads a line no longer on the path as read up to the last message at or before it", () => {
   const timed = [{ id: "m1", role: "user", at: 1 }, { id: "m2", role: "bot", at: 2 }, { id: "m4", role: "bot", at: 4 }];
-  expect(roomUnreadFor(timed, "edited", true, () => 3), "only the reply after it is unread").toBe(true);
-  expect(roomUnreadFor(timed, "edited", true, () => 5)).toBe(false);
-  expect(roomUnreadFor(timed, "gone", true, () => undefined), "a line gone from the room reads as read").toBe(false);
+  expect(roomUnreadFor(timed, "edited", true, { atOf: () => 3 }), "only the reply after it is unread").toBe(true);
+  expect(roomUnreadFor(timed, "edited", true, { atOf: () => 5 })).toBe(false);
+  expect(roomUnreadFor(timed, "gone", true, { atOf: () => undefined }), "a line gone from the room reads as read").toBe(false);
 });
 
 it("keeps each person's line apart and across a restart", () => {
@@ -76,7 +84,7 @@ it("keeps a person's background fork unread after they read the room's main conv
     { threadId: "main", unread: true }, { threadId: "fork", unread: true },
   ] } as WireGroup;
   const rooms = createPersonRooms({ reads, store: () => ({
-    activePath: (threadId) => paths.get(threadId) ?? [], messagesFor: (threadId) => paths.get(threadId) ?? [], botByThread: () => null,
+    activePath: (threadId) => paths.get(threadId) ?? [], messagesFor: (threadId) => paths.get(threadId) ?? [], botByThread: () => null, ...noRoom,
   }), newestMessageId: (threadId) => paths.get(threadId)?.at(-1)?.id,
   shared: () => false, wireBot: () => null, publicGroupState: () => group, broadcast: () => {},
   });
@@ -95,7 +103,7 @@ it("publishes a room mark and its read line only after they save together", () =
   const reads = createRoomReads(dir);
   const frames: unknown[] = [];
   const rooms = createPersonRooms({
-    reads, store: () => ({ activePath: () => path, messagesFor: () => path, botByThread: () => null }),
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, botByThread: () => null, ...noRoom }),
     shared: () => false, wireBot: () => null, newestMessageId: () => "m3",
     publicGroupState: (room) => room as never, broadcast: (frame) => frames.push(frame),
   });
@@ -122,7 +130,7 @@ it("reads a bot's shared chat per person, leaves a private chat's one mark alone
   const frames: Array<{ person: string }> = [];
   const rooms = createPersonRooms({
     reads: createRoomReads(dir),
-    store: () => ({ activePath: () => thread, messagesFor: () => thread, botByThread: () => ({ id: "scout" }) }),
+    store: () => ({ activePath: () => thread, messagesFor: () => thread, botByThread: () => ({ id: "scout" }), ...noRoom }),
     shared: (threadId) => threadId === "main",
     wireBot: (id) => ({ id }),
     newestMessageId: () => "m4",
@@ -165,7 +173,7 @@ it("shows a person's mark on a shared chat with no reply before its newest one a
   const thread: Array<{ id: string; role: string }> = [];
   const rooms = createPersonRooms({
     reads: createRoomReads(dir),
-    store: () => ({ activePath: () => thread, messagesFor: () => thread, botByThread: () => ({ id: "scout" }) }),
+    store: () => ({ activePath: () => thread, messagesFor: () => thread, botByThread: () => ({ id: "scout" }), ...noRoom }),
     shared: (threadId) => threadId === "main",
     wireBot: (id) => ({ id }),
     newestMessageId: () => thread.at(-1)?.id,
@@ -190,7 +198,7 @@ type Line = { id: string; role: string; kind?: string; at: number };
 function sharedChat(path: Line[], written: Line[] = [...path]) {
   const rooms = createPersonRooms({
     reads: createRoomReads(mkdtempSync(join(tmpdir(), "room-reads-"))),
-    store: () => ({ activePath: () => path, messagesFor: () => written, botByThread: () => ({ id: "scout" }) }),
+    store: () => ({ activePath: () => path, messagesFor: () => written, botByThread: () => ({ id: "scout" }), ...noRoom }),
     shared: (threadId) => threadId === "main",
     wireBot: (id) => ({ id }),
     newestMessageId: () => path.at(-1)?.id,
@@ -237,4 +245,37 @@ it("ends a mark on a shared chat by when a reply was written, not by its clock",
   untimed.rooms.personMarkThread!(ada, "main", true);
   untimed.insert(0, { id: "old", role: "bot", at: 0 });
   expect(untimed.rooms.personHeldUnread!(ada, "main"), "any reply written after the mark, even one dated long before").toBe(false);
+});
+
+it("counts a colleague's words as news to everybody but their writer", () => {
+  const dir = mkdtempSync(join(tmpdir(), "room-reads-"));
+  const lines = [{ id: "m1", role: "user", kind: "text", text: "Dates are fixed", sender: { id: "ada", name: "Ada" }, at: 1 }];
+  const room = { id: "room", threadId: "t", unread: false, tasks: [{ threadId: "t", unread: false }] } as unknown as WireGroup;
+  const reads = createRoomReads(dir);
+  const rooms = createPersonRooms({
+    reads, shared: () => false, wireBot: () => null, newestMessageId: () => lines.at(-1)?.id, publicGroupState: () => room, broadcast: () => {},
+    store: () => ({ activePath: () => lines, messagesFor: () => lines, botByThread: () => null, groupByThread: () => ({ id: "room" }),
+      markGroupThreadUnread: () => { room.tasks![0]!.unread = true; } }),
+  });
+  const unread = (person: string) => rooms.groupForPerson(room, person).unread;
+  const wrote = (line: (typeof lines)[number]) => rooms.personWrote({ type: "message", threadId: "t", message: line });
+  wrote(lines[0]!);
+  expect([unread("ada"), unread("bob")]).toEqual([false, true]);
+  reads.read("room", "bob", "m1", "t");
+  lines.push({ id: "m2", role: "user", kind: "text", text: "Good", sender: { id: "bob", name: "Bob" }, at: 2 });
+  wrote(lines[1]!);
+  expect([unread("ada"), unread("bob")]).toEqual([true, false]);
+  expect(rooms.groupForPerson(room, "bob").said).toEqual({ text: "Good", at: 2, id: "bob", name: "Bob" });
+});
+
+it("finds the newest thing said in any of a room's conversations, past what the server and a tool wrote", () => {
+  const from = { botId: "scout", name: "Scout", color: "blue" };
+  expect(newestSaid([
+    [{ id: "a", role: "user", kind: "text", text: "Older", at: 1, sender: { id: "ada", name: "Ada" } }],
+    [{ id: "b", role: "bot", kind: "text", text: "Here it is", at: 3, from },
+      { id: "c", role: "user", kind: "text", text: "[brief] Give a clear result", at: 4, sender: { name: "Handoff" } },
+      { id: "d", role: "bot", kind: "activity", at: 5, from },
+      { id: "e", role: "bot", kind: "text", text: "thinking", turnId: "t1", at: 6, from }],
+  ])).toEqual({ text: "Here it is", at: 3, botId: "scout", name: "Scout" });
+  expect(newestSaid([[]])).toBeNull();
 });

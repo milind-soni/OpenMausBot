@@ -9,8 +9,9 @@ import { botOpensTo, openBot, openThread, type Action, type AppState, type Bot, 
 import { useStoreSelector } from "@/state/store-select";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useStoreRef } from "@/state/store-ref";
+import { useLinkedThreads } from "@/state/use-left-out-threads";
 import { t } from "@/lib/i18n";
-import { parseBotRefUrl, parseThreadRefUrl, resolveThreadRefAddress, splitThreadRefsForDisplay, type ThreadRefCandidate } from "@/lib/thread-refs";
+import { parseBotRefUrl, parseThreadRefUrl, resolveThreadRefAddress, splitThreadRefsForDisplay, threadLinksIn, type ThreadRefCandidate } from "@/lib/thread-refs";
 
 export interface ThreadRefsValue {
   threads: ThreadRefCandidate[];
@@ -153,6 +154,7 @@ export function ThreadRefText({ text, peers, everyone = false }: {
   text: string; peers?: readonly MentionPeer[]; everyone?: boolean;
 }) {
   const { threads, currentBotId } = useThreadRefs();
+  useLinkedThreads(useMemo(() => threadLinksIn(text), [text]));
   const spans = useMemo(() => splitThreadRefsForDisplay(text, threads, currentBotId), [text, threads, currentBotId]);
   const plain = (run: string, key: number) =>
     peers ? <MentionText key={key} text={run} peers={peers} everyone={everyone} /> : <Fragment key={key}>{run}</Fragment>;

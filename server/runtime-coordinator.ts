@@ -8,6 +8,7 @@ import { handoffLimits } from "./runtime/handoff-limits.ts";
 import { Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
+import { pendingWork } from "./runtime/work-pending.ts";
 import { outwardChoice, outwardOnly, personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
@@ -165,6 +166,7 @@ export class RuntimeCoordinator implements Coordinator {
   private readonly host: CoordinatorHost;
   private readonly handoffLimit: HandoffLimit | undefined;
   private readonly store: RuntimeStore;
+  private readonly pending: () => ReadonlySet<string>;
   private readonly runtime: Runtime;
   private readonly legacyFile: string | undefined;
   private readonly legacyDir: string | undefined;
@@ -191,6 +193,7 @@ export class RuntimeCoordinator implements Coordinator {
     this.log = options.log ?? ((line) => console.error("coordinator:", line));
     const store = openRuntimeStore(options.dataDir === ":memory:" ? ":memory:" : join(options.dataDir, "runtime.db"));
     this.store = options.wrote ? announcingWrites(store, options.wrote) : store;
+    this.pending = pendingWork(this.store);
     this.runtime = new Runtime(this.store, this.runner(), {
       clock: { now: () => this.now(), monotonic: () => performance.now() },
       limits: { depth: 4, requests: REQUESTS_PER_ROOT, executions: EXECUTIONS_PER_ROOT, turnStallMs: TURN_STALL_MS, inputWaitMs: PARKED_LIMIT_MS, inputRemindMs: PARKED_REMIND_MS, ...handoffLimits(), ...options.runtimeLimits },
@@ -400,6 +403,11 @@ export class RuntimeCoordinator implements Coordinator {
       .flatMap(parent => this.store.children(parent.id).filter(a => !isTerminal(a) && a.reply !== "none").map(a => ({ a, parent })))
       .sort((x, y) => x.a.createdAt - y.a.createdAt)
       .map(({ a, parent }) => view(a, parent));
+  }
+
+  workPending(threadId: string): boolean {
+    this.ready();
+    return this.pending().has(threadId);
   }
 
   runningIn(threadId: string): HandoffView[] {
@@ -679,7 +687,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   progress(threadId: string): void {
     this.ready();
-    for (const n of this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) {
+    for (const n of this.store.all({ nonTerminal: true, assigneeThreadId: threadId })) if (n.status === "running") {
       this.runtime.progress(n.id);
       if (this.awaitingRecoveryProgress.delete(n.id)) this.recoveryChanged?.();
     }

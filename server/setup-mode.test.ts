@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   connectedAppsForSetup,
   expandSetupTurnText,
+  firstJobPrompt,
   parseSetupCommand,
   setupModeActive,
   setupSystemPrompt,
@@ -220,5 +221,22 @@ describe("setupSystemPrompt connected apps", () => {
       expect(text, name).toContain("never ask for a password or code in chat");
       expect(text, name).toContain("Gmail and other Google accounts only connect through connected apps: Google blocks sign-in in your browser.");
     }
+  });
+});
+
+describe("firstJobPrompt", () => {
+  it("has the bot take the job from one sentence, with no questions first", () => {
+    for (const prompt of [firstJobPrompt({ team: false }), firstJobPrompt({ team: true })]) {
+      expect(prompt.startsWith("\n\n")).toBe(true);
+      for (const part of ["propose_profile now, once", "title, two to five words", "description, one line", "soul, under 120 words", "Ask nothing first", "never more than one"]) expect(prompt).toContain(part);
+      expect(prompt).toContain("like a hello or a question about what you can do, change nothing");
+      expect(prompt).not.toContain("at most four questions");
+    }
+  });
+
+  it("keeps the maker's private details out of a bot the team shares", () => {
+    expect(firstJobPrompt({ team: true })).toContain("leave out anything private about this person");
+    expect(firstJobPrompt({ team: false })).not.toContain("team");
+    expect(firstJobPrompt({ team: true, chief: true })).toContain("keep your Chief duties");
   });
 });

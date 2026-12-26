@@ -13,6 +13,7 @@ import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
 import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, readSkillFrontmatter, replaceSkillFrontmatterName, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER } from "../shared/skill-md.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 import { replaySkillRenameRecovery, skillRenameRecoveryPending, writeSkillRenameRecovery, type RenameRecoveryBot, type SkillRenameRecovery } from "./skill-rename-recovery.ts";
+import { endChiefOverrides, libraryChiefChoices, saveLibraryChiefChoice } from "./library-chief-choices.ts";
 import { DEPARTMENT_SKILLS_FILE, parseDepartmentAssignments, readDepartmentSkills, setSkillDepartments, type DepartmentSkills } from "./department-skills.ts";
 
 export function skillsLibraryEnabled(cfg: AppConfig): boolean {
@@ -365,49 +366,32 @@ export function librarySkillOptOuts(botId: string, dataDir: string = DATA_DIR): 
   return noLibraryOptOuts(path, "not a list of skill names");
 }
 
-export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boolean): void {
+export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boolean, dataDir: string = DATA_DIR): void {
   if (!isSkillName(name)) return;
-  const path = libraryOptOutPath(botId, DATA_DIR);
+  const path = libraryOptOutPath(botId, dataDir);
   if (!path) return;
-  const names = new Set(librarySkillOptOuts(botId));
+  const names = new Set(librarySkillOptOuts(botId, dataDir));
   if (names.has(name) === optedOut) return;
   if (optedOut) names.add(name);
   else names.delete(name);
-  mkdirSync(join(DATA_DIR, "skill-state", botId), { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileAtomic(path, `${JSON.stringify([...names].sort(), null, 2)}\n`, { mode: 0o600 });
 }
 
-const libraryChiefSchema = z.record(z.string(), z.boolean());
-const libraryChiefPath = (botId: string, dataDir: string) => libraryOptOutPath(botId, dataDir)?.replace(/library-opt-out\.json$/, "library-chief.json") ?? null;
-
-/** Library skills a Chief of Staff turned on (true) or off (false) for this bot, each only where it differs from what the
- * bot gets from every bot or its department. The bot's own assignment and opt-out, the person's, win over these. */
-export function libraryChiefChoices(botId: string, dataDir: string = DATA_DIR): ReadonlyMap<string, boolean> {
-  const path = libraryChiefPath(botId, dataDir);
-  if (!path) return new Map();
-  try {
-    const parsed = libraryChiefSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
-    if (parsed.success) return new Map(Object.entries(parsed.data).filter(([name]) => isSkillName(name)));
-  } catch {}
-  return new Map();
-}
-
-/** A Chief's choice for one bot; a choice that matches what the bot inherits is dropped, so turning it back undoes it. */
+/** A Chief of Staff's choice for one bot: over the person's own assignment or opt-out where there is one, else over what the
+ * bot gets from every bot or its department. A choice that matches what holds without it is dropped, so turning it back undoes it. */
 export function setLibraryChiefChoice(bot: LibraryBot, name: string, on: boolean, dataDir: string = DATA_DIR): void {
-  const path = libraryChiefPath(bot.id, dataDir);
-  if (!path || !isSkillName(name)) return;
   const root = skillsLibraryRoot(dataDir);
+  const own = bot.assignedSkills?.includes(name) ? true : librarySkillOptOuts(bot.id, dataDir).has(name) ? false : undefined;
   const inherited = readSkillLibraryIndex(root)[name]?.everyBot === true || readDepartmentSkills(root).forSection(bot.section).has(name);
-  const choices = new Map(libraryChiefChoices(bot.id, dataDir));
-  if (on === inherited) choices.delete(name);
-  else choices.set(name, on);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileAtomic(path, `${JSON.stringify(Object.fromEntries([...choices].sort()), null, 2)}\n`, { mode: 0o600 });
+  const choice = own === undefined ? on : on ? "on" : "off";
+  saveLibraryChiefChoice(bot.id, name, on === (own ?? inherited) ? null : choice, dataDir);
 }
 
 export interface LibraryBot {
   id: string;
   section?: string;
+  assignedSkills?: readonly string[];
 }
 
 export type LibraryGrant = "assigned" | "everyBot" | "department";
@@ -419,7 +403,7 @@ export interface LibraryGrantOptions {
 }
 
 /** Why `bot` has a library skill, or null. An explicit assignment wins over the bot's own opt-out, and both over a Chief of
- * Staff's choice; every bot and the bot's department pass a skill on unless one of those says otherwise. */
+ * Staff's choice, every bot and the bot's department, unless the Chief changed that assignment or opt-out since. */
 export function libraryGrantFor(
   bot: LibraryBot,
   assigned: Iterable<string>,
@@ -430,10 +414,10 @@ export function libraryGrantFor(
   const chief = libraryChiefChoices(bot.id, dataDir);
   const department = departments.forSection(bot.section);
   return (skill) => {
-    if (explicit.has(skill.name)) return "assigned";
-    if (optedOut.has(skill.name)) return null;
     const chosen = chief.get(skill.name);
-    if (chosen !== undefined) return chosen ? "assigned" : null;
+    if (explicit.has(skill.name)) return chosen === "off" ? null : "assigned";
+    if (optedOut.has(skill.name)) return chosen === "on" ? "assigned" : null;
+    if (typeof chosen === "boolean") return chosen ? "assigned" : null;
     if (skill.everyBot) return "everyBot";
     return department.has(skill.name) ? "department" : null;
   };
@@ -461,12 +445,11 @@ export function unassignLibrarySkill(
 ): { unassigned: true; assignedSkills?: string[] } | { absent: true } {
   if (!isSkillName(name)) return { absent: true };
   const listing = listLibrarySkills().find((skill) => skill.name === name);
-  if (!listing || libraryGrantFor(bot, assigned ?? [])(listing) === null) return { absent: true };
+  if (!listing || (!assigned?.includes(name) && libraryGrantFor(bot, [])(listing) === null)) return { absent: true };
+  endChiefOverrides(bot.id, [name]);
   const remaining = assigned?.filter((skill) => skill !== name) ?? [];
   // Only persist a per-bot opt-out when a wider grant (everyBot, department, or chief choice) would otherwise still apply.
-  if (libraryGrantFor(bot, remaining)(listing) !== null) {
-    setLibrarySkillOptOut(bot.id, name, true);
-  }
+  if (libraryGrantFor(bot, remaining)(listing) !== null) setLibrarySkillOptOut(bot.id, name, true);
   return assigned?.includes(name)
     ? { unassigned: true, assignedSkills: remaining }
     : { unassigned: true };
