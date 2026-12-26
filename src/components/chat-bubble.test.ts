@@ -90,6 +90,15 @@ describe("the time under a run's last bubble", () => {
     expect(layout.timeBelow).toEqual([true, false, true]);
   });
 
+  it("keeps a time when the bot changes", () => {
+    const items = [
+      one(text("b1", 1)), one(text("b2", 2, { from: { botId: "pepper", name: "Pepper", color: "green" } })),
+      one(text("b3", 3, { from: { botId: "scout", name: "Scout", color: "blue" } })),
+    ];
+    const layout = simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: null });
+    expect(layout.timeBelow).toEqual([false, true, true]);
+  });
+
   it("keeps one time for a run of plain bubbles", () => {
     const layout = simpleRowLayout([one(text("b1", 1)), one(text("b2", 2))], { botId: "pepper", showToolCalls: false, unreadIds: null });
     expect(layout.timeBelow).toEqual([false, true]);
