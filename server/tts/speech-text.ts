@@ -86,21 +86,36 @@ function shortenPaths(text: string, limit = Infinity): string {
   return out.slice(0, limit);
 }
 
+function linkEnd(text: string, start: number): number | undefined {
+  let depth = 1;
+  let literalEnd = "";
+  for (let at = start; at < text.length; at++) {
+    const char = text.charAt(at);
+    if (char === "\\") {
+      at++;
+    } else if (literalEnd) {
+      if (char === literalEnd) literalEnd = "";
+    } else if (at === start && char === "<") {
+      literalEnd = ">";
+    } else if (depth === 1 && (char === '"' || char === "'") && /\s/.test(text.charAt(at - 1))) {
+      literalEnd = char;
+    } else if (char === "(") {
+      depth++;
+    } else if (char === ")") {
+      depth--;
+      if (!depth) return at + 1;
+    }
+  }
+}
+
 function speakLinks(text: string, kind: "image" | "link"): string {
-  const labels = kind === "image" ? /!\[([^\]]*)(\]\()?/g : /\[([^\]]+)(\]\()?/g;
+  const labels = kind === "image" ? /!\[([^\]]*)(\]\([ \t\n\r]*)?/g : /\[([^\]]+)(\]\([ \t\n\r]*)?/g;
   let result = "";
   let cursor = 0;
   for (let match; (match = labels.exec(text));) {
     if (!match[2]) continue;
-    let depth = 1;
-    let end = labels.lastIndex;
-    while (depth && end < text.length) {
-      const char = text[end++];
-      if (char === "\\") end++;
-      else if (char === "(") depth++;
-      else if (char === ")") depth--;
-    }
-    if (depth) break;
+    const end = linkEnd(text, labels.lastIndex);
+    if (end === undefined) break;
     result += text.slice(cursor, match.index);
     const label = match[1]!;
     if (kind === "image") {
