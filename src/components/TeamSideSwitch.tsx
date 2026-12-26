@@ -134,10 +134,13 @@ export function FollowConversationSide({ bot, group }: { bot?: Bot; group?: Grou
   const side: TeamSide | null = readers && bot && !group ? listedSide(bot, bot.threadId) : readers;
   const shown = group?.threadId ?? bot?.threadId;
   const person = team?.person;
+  const followedHere = useRef<string | null>(null);
   useEffect(() => {
-    const chat = group?.id ?? bot?.id;
-    // Under the Skills window the conversation is not on screen: this follows it once the window is closed.
-    if (covered || !team || team.oneList || !person || !side || !shown || !chat) return;
+    const chat = group?.id ?? bot?.id, now = JSON.stringify([team?.teamId, person, shown, side, bot?.switchingTo]);
+    // Under the Skills window the conversation is not on screen: what changed there is followed once the window is closed.
+    if (covered || followedHere.current === now) return;
+    followedHere.current = now;
+    if (!team || team.oneList || !person || !side || !shown || !chat) return;
     const state = latest.current.state();
     const justMade = known.size > 0 && !known.has(shown);
     known = new Set([...state.bots.flatMap((each) => (each.tasks ?? []).map((task) => task.threadId)), ...state.groups.map((each) => each.threadId)]);

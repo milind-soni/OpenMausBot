@@ -268,6 +268,16 @@ describe("the switch follows the conversation by the message box", () => {
     expect(savedTeamSide()).toBe("me");
   });
 
+  it("leaves the side chosen on a phone's list, which opens nothing, when the Skills window was only open for a while", () => {
+    const own = bot({ threadId: "ada-own" });
+    box(acme({ bots: [own, MINE] }), { bot: own });
+    act(() => setTeamSide("team"));
+    box(acme({ bots: [own, MINE], skillsFinder: {} }), { bot: own });
+    box(acme({ bots: [own, MINE] }), { bot: own });
+    expect(checked()).toBe("team");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
   it("stays in a conversation that is shared while it is on screen, and shows its new side", () => {
     const own = bot({ threadId: "ada-own" });
     box(acme({ bots: [own, MINE] }), { bot: own });
