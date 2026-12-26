@@ -789,6 +789,42 @@
               "maxLength": 60
             }
           },
+          "renameTeams": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "to": {
+                  "type": "string",
+                  "maxLength": 60
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ]
+            }
+          },
+          "deleteEmptyTeams": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "sectionOrder": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
           "operations": {
             "type": "array",
             "items": {
@@ -862,7 +898,6 @@
                     },
                     "fallback": {
                       "type": "array",
-                      "maxItems": 5,
                       "items": {
                         "type": "object",
                         "additionalProperties": false,
@@ -897,8 +932,7 @@
           }
         },
         "required": [
-          "reason",
-          "operations"
+          "reason"
         ]
       }
     },
