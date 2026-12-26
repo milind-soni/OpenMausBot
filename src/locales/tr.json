@@ -4426,7 +4426,7 @@
   "usage.prices.modelPlaceholder": "model id, driver/model veya default",
   "usage.prices.add": "Model ekle",
   "usage.prices.remove": "Bu fiyatı kaldır",
-  "usage.prices.hint": "default adlı bir satır, listede olmayan tüm modelleri fiyatlandırır. Önbelleğe alınan girdi boş bırakıldığında girdi tarifesine geri döner. Maliyet bildirmeyen sağlayıcılar için, burada bir model için belirlenen fiyat, maliyet tahminindeki liste fiyatının ve harcama limitinin yerini alır.",
+  "usage.prices.hint": "default adlı bir satır, listede olmayan tüm modelleri fiyatlandırır. Önbelleğe alınan girdi boş bırakıldığında girdi tarifesine geri döner. Maliyet bildirmeyen sağlayıcılar için maliyet, liste fiyatlarından tahmin edilir. Bir model için burada ABD doları cinsinden belirlenen fiyat, modelin liste fiyatından yüksek değilse veya modelin liste fiyatı yoksa bunun yerine kullanılır. Harcama limiti de aynı maliyeti kullanır.",
   "usage.prices.otherCurrency": "{currency} cinsinden fiyatlar bunu yapmaz: maliyetler ve harcama limiti ABD dolarıdır. Bu durumda liste fiyatı olmayan bir modelin bilinen bir maliyeti olmaz ve harcama limiti onu saymaz.",
   "usage.prices.invalid": "{model} için sayıları kontrol edin: fiyatlar 0 veya daha fazla olmalıdır.",
   "usage.prices.currencyInvalid": "Para birimi USD gibi üç harfli bir kod olmalıdır.",
