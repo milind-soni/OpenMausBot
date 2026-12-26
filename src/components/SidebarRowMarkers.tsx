@@ -38,6 +38,17 @@ export function AvatarCornerDot({ activity, large }: { activity: Exclude<RowActi
     className={cn("absolute -right-0.5 -bottom-0.5 rounded-full border-2 border-panel", tone, large ? "size-3" : "size-2.5")} />;
 }
 
+/** Working, on a full row's avatar or a room's mark. No live region: turns come and go. */
+export function AvatarWorkingDot({ large }: { large: boolean }) {
+  return <span data-testid="working-dot" className={cn("absolute -right-0.5 -bottom-0.5 rounded-full border-2 border-panel", ACTIVITY.working.tone, large ? "size-3" : "size-2.5")} />;
+}
+
+/** The unread dot on a collapsed row, kept off the corners the Live call badge and the Chief's crown hold. Physical
+ * sides, like those badges, which do not mirror right to left. */
+export function IconsUnreadDot({ onLiveCall = false, chief = false }: { onLiveCall?: boolean; chief?: boolean }) {
+  return <span className={cn("pointer-events-none absolute size-2 rounded-full border border-panel bg-accent", !onLiveCall ? "right-1 top-1" : chief ? "left-1 top-1/2 -translate-y-1/2" : "left-1 top-1")} />;
+}
+
 export type RowDotState = "waiting" | "working" | "failed" | "unread";
 
 /** `phone`: the states a phone's row says here too; it keeps working and failed on the avatar, and waiting amber. */
