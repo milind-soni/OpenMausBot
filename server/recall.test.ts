@@ -6,7 +6,7 @@ import { citationAttachment, serializeCitation } from "../src/lib/citations.ts";
 import { DATA_DIR } from "./config.ts";
 import { deleteMemoryDoc, writeMemoryDoc } from "./memory-store.ts";
 import { closeMessageDb, recallMatchTerm, recallTerms } from "./message-db.ts";
-import { cachedArchiveBots } from "./recall-notes.ts";
+import { cachedArchiveBots, noteSnippet } from "./recall-notes.ts";
 import { archivePassages, buildRecall, enoughMatches, memoryPassages, RECALL_CLOSE, RECALL_OPEN, recallQuery, renderRecall, topicPassages } from "./recall.ts";
 import { appendMemoryLog, searchMemoryFiles, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
@@ -193,6 +193,34 @@ describe("recall from memory files", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("keeps complete characters at the cutoff of a query", () => {
+    const query = "Mosaic travel ".padEnd(499, "x");
+    expect(recallQuery(query + "😀more")).toBe(query);
+    expect(recallQuery(query.slice(1) + "😀more")).toBe(query.slice(1) + "😀");
+  });
+
+  it.each(["\udc00hello there", "hello there\ud800"])("preserves a lone surrogate in an uncut query %j", (query) => {
+    expect(recallQuery(query)).toBe(query);
+  });
+
+  it("preserves lone surrogates at both edges of a clipped passage", () => {
+    const passage = "\udc00".padEnd(40, "a") + "mosaic".padEnd(239, "b") + "\ud800";
+    expect(noteSnippet("x" + passage + "y", ["mosaic"])).toBe("…" + passage + "…");
+  });
+
+  it("keeps complete characters at the cutoff of a named topic", () => {
+    const body = "Details ".padEnd(599, "x");
+    writeMemoryTopic(BOT, "mosaic.md", body + "😀more");
+    expect(topicPassages(BOT, "Mosaic")[0]?.snippet).toBe(body + "…");
+  });
+
+  it("keeps complete characters on both edges of an archived passage", () => {
+    const middle = "a".repeat(38) + " Mosaic Travel " + "b".repeat(225);
+    const note = "x".repeat(50) + "😀" + middle + "😀" + "z".repeat(50);
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · " + note + " · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "Mosaic Travel")[0]?.snippet).toBe("…" + middle + "…");
   });
 
   it("brings back a live entry MEMORY.md moved to the archive, never a struck, expired or retired one", () => {
