@@ -17,6 +17,8 @@ export interface SwitchableSkill {
   text: string | null;
   source?: string;
   description?: string;
+  /** What the person themselves chose about it on this bot; nothing when it has it from every bot, its department or a Chief. */
+  ownChoice?: "on" | "off";
 }
 
 export interface SkillSwitchTarget {
@@ -30,9 +32,10 @@ export interface SkillSwitchTarget {
   gist: string;
 }
 
-/** Digest of a skill's kind and full SKILL.md: what an approval or an Undo binds to. */
-export function skillContentSha256(skill: Pick<SwitchableSkill, "kind"> & { text: string }): string {
-  return createHash("sha256").update(`${skill.kind}\0${skill.text}`).digest("hex");
+/** Digest of a skill's kind, the person's own choice and the full SKILL.md: what an approval or an Undo binds to, so neither
+ * acts once the person has changed the skill themselves. */
+export function skillContentSha256(skill: Pick<SwitchableSkill, "kind" | "ownChoice"> & { text: string }): string {
+  return createHash("sha256").update(`${skill.kind}\0${skill.ownChoice ? `${skill.ownChoice}\0` : ""}${skill.text}`).digest("hex");
 }
 
 /** Refuses what a bot may not change on its own card, before any card is shown. */
@@ -62,7 +65,7 @@ export function skillSwitchTarget(
   return {
     preview,
     sha256: createHash("sha256").update(preview).digest("hex"),
-    contentSha256: skillContentSha256({ kind: skill.kind, text: skill.text }),
+    contentSha256: skillContentSha256({ ...skill, text: skill.text }),
     ...(skill.source ? { source: redactSecretsInText(skill.source) } : {}),
     gist: redactSecretsInText(skill.description ?? "").replace(/\s+/g, " ").trim().slice(0, STAGED_GIST_MAX),
   };

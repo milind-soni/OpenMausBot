@@ -31,6 +31,22 @@ function setup(t, options = {}) {
   return { dir, state, local, cloud, folder, share, outputs, write, read, trashed, marked };
 }
 
+/** A bot's work comes down by the same rules whether files share a request or go one at a time. */
+function bothWays(name, work) {
+  for (const together of [true, false]) test(`bots' work, ${together ? "files together" : "one at a time"}: ${name}`, async (t) => {
+    const s = setup(t, { together });
+    await work(t, s);
+    assert.equal(s.cloud.calls.some(([kind]) => kind === "downloadTogether"), together);
+  });
+}
+/** Every file's content from My Cloud arrives as `change` returns it, whichever way it comes. */
+function arrivesAs(s, change) {
+  const { download, downloadTogether } = s.cloud.client;
+  s.cloud.client.download = async (folderId, path, temporary, size) => { const sent = await download(folderId, path, temporary, size); writeFileSync(temporary, change(path, readFileSync(temporary))); return sent; };
+  s.cloud.client.downloadTogether = async function* (folderId, files) { for await (const { file, content } of downloadTogether(folderId, files)) yield { file, content: change(file.path, content) }; };
+  return () => { Object.assign(s.cloud.client, { download, downloadTogether }); };
+}
+
 test("shared: this computer's files go to My Cloud, a second pass sends nothing, and a bot's change there is replaced", async (t) => {
   const s = setup(t);
   s.write("brief.docx", "v1");
@@ -111,40 +127,39 @@ test("shared: a full My Cloud leaves the rest waiting, smallest first", async (t
   assert.equal(s.cloud.get("f1", "small.txt"), "12345");
 });
 
-test("bots' work: new files come down marked as downloaded; nothing here is deleted, and agent configs never come", async (t) => {
-  const s = setup(t);
+bothWays("new files come down marked as downloaded; nothing here is deleted, and agent configs never come", async (t, s) => {
   s.cloud.put("f1", "report.md", "v1");
+  s.cloud.put("f1", "notes/plan.md", "plan");
   s.cloud.put("f1", ".mcp.json", "{\"mcpServers\":{}}");
   s.cloud.put("f1", ".Claude/settings.json", "{}");
   s.cloud.put("f1", "node_modules/x/index.js", "x");
   await s.outputs();
   assert.equal(s.read("report.md"), "v1");
-  assert.deepEqual(readdirSync(s.local).sort(), ["report.md"]);
-  assert.equal(s.marked.length, 1);
+  assert.equal(s.read("notes/plan.md"), "plan");
+  assert.deepEqual(readdirSync(s.local).sort(), ["notes", "report.md"]);
+  assert.equal(s.marked.length, 2);
   // Removed on My Cloud: still here.
   s.cloud.folders.get("f1").files.delete("report.md");
   await s.outputs();
   assert.equal(s.read("report.md"), "v1");
 });
 
-test("bots' work: waits for the local disk reserve, then downloads when it fits", async (t) => {
-  const s = setup(t);
-  s.cloud.put("f1", "report.md", "v1");
+bothWays("waits for the local disk reserve, then downloads when it fits", async (t, s) => {
+  for (const path of ["report.md", "notes.md"]) s.cloud.put("f1", path, "v1");
   const waiting = await s.outputs({ freeBytes: () => GB + 1 });
   assert.equal(waiting.status, "waiting");
-  assert.equal(waiting.waitingBytes, 2);
-  assert.equal(existsSync(join(s.local, "report.md")), false);
-  assert.deepEqual(s.cloud.calls.filter(([kind]) => kind === "download"), []);
+  assert.equal(waiting.waitingBytes, 4);
+  assert.deepEqual(readdirSync(s.local), []);
+  assert.deepEqual(s.cloud.calls, []);
 
-  const ready = await s.outputs({ freeBytes: () => GB + 2 });
+  const ready = await s.outputs({ freeBytes: () => GB + 5 });
   assert.equal(ready.status, "synced");
   assert.equal(ready.waitingBytes, 0);
-  assert.equal(s.read("report.md"), "v1");
-  assert.deepEqual(s.cloud.calls.filter(([kind]) => kind === "download"), [["download", "report.md"]]);
+  assert.deepEqual(["report.md", "notes.md"].map(s.read), ["v1", "v1"]);
+  assert.equal(s.cloud.calls.length, s.cloud.client.fetchesTogether() ? 1 : 2);
 });
 
-test("bots' work: a newer version replaces an untouched file (the old one to the Recycle Bin), and lands beside the person's edit", async (t) => {
-  const s = setup(t);
+bothWays("a newer version replaces an untouched file (the old one to the Recycle Bin), and lands beside the person's edit", async (t, s) => {
   s.cloud.put("f1", "report.md", "v1");
   s.cloud.put("f1", "draft.md", "d1");
   await s.outputs();
@@ -163,32 +178,29 @@ test("bots' work: a newer version replaces an untouched file (the old one to the
   assert.equal(readdirSync(s.local).filter((name) => name.startsWith("draft (new")).length, 1);
 });
 
-test("bots' work: a damaged download is thrown away, and a path from My Cloud never leaves the folder", async (t) => {
-  const s = setup(t);
+bothWays("a damaged download is thrown away, and a path from My Cloud never leaves the folder", async (t, s) => {
   s.cloud.put("f1", "ok.md", "fine");
-  const download = s.cloud.client.download;
-  s.cloud.client.download = async (folderId, path, temporary, size) => { const sent = await download(folderId, path, temporary, size); writeFileSync(temporary, "tampered"); return sent; };
+  s.cloud.put("f1", "other.md", "other");
+  const arriveWhole = arrivesAs(s, (path, content) => (path === "ok.md" ? Buffer.from("tampered") : content));
   const result = await s.outputs();
-  assert.equal(existsSync(join(s.local, "ok.md")), false);
+  assert.deepEqual(readdirSync(s.local), ["other.md"]);
   assert.equal(result.status, "copying");
-  s.cloud.client.download = download;
+  arriveWhole();
   s.cloud.folders.get("f1").files.set("../escape.md", Buffer.from("x"));
   await s.outputs();
   assert.equal(s.read("ok.md"), "fine");
   assert.equal(existsSync(join(s.dir, "escape.md")), false);
 });
 
-test("bots' work: a repeatedly failing file is a problem rather than endless copying", async (t) => {
-  const s = setup(t);
-  s.cloud.put("f1", "report.md", "the report");
-  const download = s.cloud.client.download;
-  s.cloud.client.download = async () => { throw new Error("File is locked"); };
-  assert.equal((await s.outputs()).status, "copying");
-  assert.equal((await s.outputs()).status, "copying");
-  const failed = await s.outputs();
+bothWays("a repeatedly failing file is a problem rather than endless copying", async (t, s) => {
+  for (const path of ["report.md", "notes.md"]) s.cloud.put("f1", path, `the ${path}`);
+  const locked = { markDownloaded: async (file) => { if (file.includes("report.md")) throw new Error("File is locked"); } };
+  assert.equal((await s.outputs(locked)).status, "copying");
+  assert.equal(s.read("notes.md"), "the notes.md");
+  assert.equal((await s.outputs(locked)).status, "copying");
+  const failed = await s.outputs(locked);
   assert.equal(failed.status, "problem");
   assert.equal(failed.problem, "report.md: File is locked");
-  s.cloud.client.download = download;
   const recovered = await s.outputs();
   assert.equal(recovered.status, "synced");
   assert.equal(recovered.problem, null);
@@ -232,14 +244,33 @@ test("shared: files gone on both sides, and files the person keeps on My Cloud, 
   assert.equal(s.cloud.get("f1", "f20.txt"), "file 20");
 });
 
-test("shared: each uploaded file is still recorded on its own, as soon as it is sent", async (t) => {
-  const s = setup(t);
+test("shared: each file sent on its own is recorded on its own, as soon as it is sent", async (t) => {
+  const s = setup(t, { together: false });
   for (let n = 0; n < 6; n++) s.write(`f${n}.txt`, `file ${n}`);
   const setBase = s.state.setBase;
   const recorded = [];
   s.state.setBase = (folder, path, row) => { setBase(folder, path, row); recorded.push([path, s.state.base("f1").size]); };
   await s.share();
   assert.deepEqual(recorded.map(([, size]) => size), [1, 2, 3, 4, 5, 6]);
+});
+
+test("shared: files sent together are recorded in one commit, and one the pass stops at leaves every landed one recorded", async (t) => {
+  const s = setup(t);
+  for (let n = 0; n < 60; n++) s.write(`f${n}.txt`, `file ${n}`);
+  const before = commitCount(join(s.dir, "state.db"));
+  assert.equal((await s.share()).done, 60);
+  assert.equal(commitCount(join(s.dir, "state.db")) - before, 1);
+
+  for (let n = 0; n < 3; n++) s.write(`f${n}.txt`, `file ${n} again`, AT + 1_000);
+  const { uploadTogether } = s.cloud.client;
+  s.cloud.client.uploadTogether = async (folderId, uploads) => {
+    const [first, last] = await uploadTogether(folderId, [uploads[0], uploads[2]]);
+    s.cloud.client.upload = async () => { throw new TypeError("fetch failed"); };
+    return [first, null, last];
+  };
+  await assert.rejects(s.share(), /fetch failed/);
+  const recorded = s.state.base("f1");
+  assert.deepEqual([0, 1, 2].map((n) => recorded.get(`f${n}.txt`).mtimeMs), [AT + 1_000, AT, AT + 1_000]);
 });
 
 const KILLED_WHILE_RECORDING = `

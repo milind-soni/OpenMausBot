@@ -1,4 +1,6 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+
+import { backLayerSteps, onBackLayers, stepBackLayer } from "@/lib/phone-back";
 import { useStableCallback } from "./use-stable-callback";
 
 /** Each entry the hook adds keeps its place above the start in its history state, so a press can tell Back from Forward. */
@@ -53,13 +55,13 @@ export function usePhoneBack(enabled: boolean, steps: number, back: () => void):
         }
         return;
       }
-      if (added.current === 0) return;
       const entry = entryOf(event.state);
-      if (entry !== undefined && entry >= added.current) {
+      if (entry !== undefined && entry > 0 && entry >= added.current) {
         added.current = entry;
         redraw();
         return;
       }
+      if (added.current === 0) return;
       // An entry whose state the app replaced since lost its place; count it as one step back, as before.
       added.current = entry ?? added.current - 1;
       stepBack();
@@ -68,4 +70,12 @@ export function usePhoneBack(enabled: boolean, steps: number, back: () => void):
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [stepBack]);
+}
+
+/** `usePhoneBack` for the app's shell. With `layered`, whatever is open on top of the screen steps back first; menus and
+ * dialogs open and close here without the shell drawing again. */
+export function PhoneBack({ enabled, layered, steps, onBack }: { enabled: boolean; layered: boolean; steps: number; onBack: () => void }): null {
+  const above = useSyncExternalStore(onBackLayers, () => (enabled && layered ? backLayerSteps() : 0), () => 0);
+  usePhoneBack(enabled, above + steps, () => { if (!(layered && stepBackLayer())) onBack(); });
+  return null;
 }

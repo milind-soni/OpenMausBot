@@ -12,11 +12,12 @@ export type ProviderKeyVerdict =
 
 export const PROVIDER_KEY_KINDS: readonly ProviderKeyKind[] = ["anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta"];
 
-/** What a paired phone may write per provider. DeepSeek and OpenCode keys are saved unchecked, as the desktop saves them. */
+/** What a paired phone may write per provider. DeepSeek, MiniMax and OpenCode keys are saved unchecked, as the desktop saves them. */
 const PHONE_KEY_FIELDS: Readonly<Record<string, Readonly<Record<string, "string" | "boolean">>>> = {
   anthropic: { key: "string", everyClaudeBot: "boolean" },
   ...Object.fromEntries(PROVIDER_KEY_KINDS.filter((kind) => kind !== "anthropic" && kind !== "openaiCompat").map((kind) => [kind, { key: "string" }])),
   deepseek: { key: "string" },
+  minimax: { key: "string" },
   opencodeGo: { apiKey: "string" },
   openaiCompat: { key: "string", url: "string", model: "string" },
 };

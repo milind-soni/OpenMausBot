@@ -7,6 +7,7 @@ const REJECTIONS = [
   { status: 429, reason: "quota", state: "RESOURCE_EXHAUSTED", message: "Quota exceeded for metric: generate_content_free_tier_requests, limit: 20. Please retry in 11h32m" },
   { status: 503, reason: "server_error", state: "UNAVAILABLE", message: "This model is currently experiencing high demand" },
   { status: 400, reason: "unknown_model", state: "INVALID_ARGUMENT", message: "No models loaded. Please load a model in the developer page or use the 'lms load' command." },
+  { status: 404, reason: "unknown_model", state: "model_not_found", message: "The model `fixture-model` does not exist or you do not have access to it." },
 ] as const;
 
 it.each(REJECTIONS)("a provider HTTP $status ends the turn as failed, with the provider's words in the chat and the digest, and its status in the server log", async ({ status, reason, state, message }) => {
@@ -20,7 +21,7 @@ it.each(REJECTIONS)("a provider HTTP $status ends the turn as failed, with the p
     for await (const _ of req) { /* drained */ }
     chatRequests += 1;
     res.writeHead(status, { "content-type": "application/json" });
-    res.end(JSON.stringify([{ error: { code: status, message, status: state } }]));
+    res.end(JSON.stringify(status === 404 ? { error: { message, type: "invalid_request_error", param: null, code: state } } : [{ error: { code: status, message, status: state } }]));
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = upstream.address();

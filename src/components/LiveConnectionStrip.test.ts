@@ -26,7 +26,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-const draw = (connected: boolean, hydrated = true) => act(() => root.render(createElement(LiveConnectionStrip, { connected, hydrated })));
+const draw = (connected: boolean, hydrated = true, brief = false) => act(() => root.render(createElement(LiveConnectionStrip, { connected, hydrated, brief })));
 
 it("says the app is reconnecting once the live stream has been down for a moment, and goes when it is back", async () => {
   draw(false);
@@ -60,6 +60,17 @@ it.each([true, false])("offers help and a retry after a prolonged connection fai
   expect(container.textContent).toBe("");
   draw(false, hydrated);
   expect(container.querySelector("button")).toBeNull();
+});
+
+it("says each of them in a few words where the strip is one line high", async () => {
+  draw(false, true, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS); });
+  expect(container.textContent).toBe("Reconnecting…");
+  await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
+  expect(container.textContent).toBe("Still can't connect.Try again");
+  act(() => { window.dispatchEvent(new Event("offline")); });
+  expect(container.textContent).toBe("You're offline.");
+  act(() => { window.dispatchEvent(new Event("online")); });
 });
 
 it("does not offer a network retry while offline or while a Cloud is asleep", async () => {
@@ -96,6 +107,43 @@ it("never asks an offline device or a sleeping Cloud", async () => {
   draw(false);
   await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
   expect(session.noteRefusedRequest).not.toHaveBeenCalled();
+});
+
+it("a stream that never answers during the first load is reported within 4 s of the chats, and after 20 s without them", async () => {
+  draw(false, false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(container.textContent).toBe("");
+  draw(false, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS - 1); });
+  expect(container.textContent).toBe("");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(container.textContent).toContain(t("liveConnection.reconnecting"));
+  act(() => root.unmount());
+  root = createRoot(container);
+  draw(false, false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
+  expect(container.textContent).toContain(t("liveConnection.help"));
+});
+
+it("says nothing when the page reads the stream's answer only after drawing the first chats", async () => {
+  draw(false, false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  draw(false, true);
+  expect(container.textContent).toBe("");
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(container.textContent).toBe("");
+  draw(true, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
+  expect(container.textContent).toBe("");
+});
+
+it("counts a drop after the first load from the drop itself", async () => {
+  draw(false, false);
+  draw(true, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  draw(false, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS); });
+  expect(container.textContent).toContain(t("liveConnection.reconnecting"));
 });
 
 it("cancels delayed help when an initial connection recovers", async () => {

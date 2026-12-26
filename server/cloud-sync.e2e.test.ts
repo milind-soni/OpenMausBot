@@ -1,8 +1,9 @@
 // Files end to end: the full server as a Cloud home over its real HTTP boundary, and the desktop's Files service
 // driving it, with the owner's pairing token standing in for the desktop window's Cloud cookie. No network.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -108,8 +109,11 @@ afterAll(async () => {
 });
 
 // The desktop's fetch, but over the test's loopback edge: the owner's pairing token stands in for the window's cookie.
-const desktopFetch = (url: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
-  fetch(url.replace(PC_ORIGIN, base), { ...init, headers: { ...init.headers, ...ownerEdge() } });
+let fetchedTogether = 0;
+const desktopFetch = (url: string, init: RequestInit & { headers?: Record<string, string> } = {}) => {
+  if (url.endsWith("/fetch-together")) fetchedTogether++;
+  return fetch(url.replace(PC_ORIGIN, base), { ...init, headers: { ...init.headers, ...ownerEdge() } });
+};
 
 function desktop(pcHome: string) {
   return createCloudFilesService({
@@ -175,6 +179,7 @@ it("a bot's turn wakes the desktop, and its new work comes down to Documents/Mau
     const output = join(home, ".openmausbot", "task-workspaces", bot.id, bot.threadId);
     mkdirSync(output, { recursive: true });
     writeFileSync(join(output, "report.md"), "# Q3");
+    writeFileSync(join(output, "figures.csv"), "a,b");
     const later = new Date(Date.now() + 120_000);
     utimesSync(join(output, "report.md"), later, later);
     // A turn ending on My Cloud is what tells the desktop's long poll.
@@ -187,11 +192,32 @@ it("a bot's turn wakes the desktop, and its new work comes down to Documents/Mau
     const owl = join(pcHome, "Documents", "MausBot", "Report Owl");
     const [conversation] = readdirSync(owl);
     expect(readFileSync(join(owl, conversation!, "report.md"), "utf8")).toBe("# Q3");
+    expect(readFileSync(join(owl, conversation!, "figures.csv"), "utf8")).toBe("a,b");
+    expect(fetchedTogether).toBe(1);
   } finally {
     service.close();
     rmSync(pcHome, { recursive: true, force: true });
   }
 }, 60_000);
+
+it("takes small files together over the window's cookie from its own origin, and from no other", async () => {
+  const code = (await api("POST", "/api/auth/pairing", { body: {} })).body.code as string;
+  const edge = { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", ...FRESH_CONNECTION };
+  const paired = await fetch(`${base}/api/auth/pair`, { method: "POST", headers: { ...edge, origin: PC_ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ code, cookie: true }) });
+  const cookie = paired.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const { folder } = (await api("POST", "/api/sync/folders", { body: { computerId: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a94", computerName: "Cookie-PC", pcPath: "/p", name: "P" } })).body;
+  const file = { path: "a.md", size: 5, sha256: createHash("sha256").update("hello").digest("hex"), baseSha256: null };
+  // Node's fetch sets Host itself, and a cookie's request is compared with it.
+  const send = (origin: string) => new Promise<{ status?: number; body: string }>((resolve, reject) => {
+    request(`${base}/api/sync/folders/${folder.id}/together`, { method: "POST", headers: { ...edge, origin, cookie, "content-type": "application/octet-stream" } }, (response) => {
+      let body = "";
+      response.on("data", (chunk) => { body += chunk; }).on("end", () => resolve({ status: response.statusCode, body }));
+    }).on("error", reject).end(`${JSON.stringify([file])}\nhello`);
+  });
+  expect((await send("https://elsewhere.example.test")).status).toBe(403);
+  expect(await send(PC_ORIGIN)).toEqual({ status: 200, body: JSON.stringify({ results: [{ status: 200, body: { sha256: file.sha256 } }] }) });
+  expect(readFileSync(join(home, "Synced", "Cookie-PC", "P", "a.md"), "utf8")).toBe("hello");
+}, 30_000);
 
 it("a desktop's open long poll does not block a backup or a restore on My Cloud", async () => {
   const headers = ownerEdge();
@@ -201,4 +227,24 @@ it("a desktop's open long poll does not block a backup or a restore on My Cloud"
   const backup = await api("POST", "/api/workspace-backup/export", { body: { password: "correct horse battery staple" } });
   expect(backup.status, JSON.stringify(backup.body)).not.toBe(409);
   await poll;
+}, 30_000);
+
+// A file of 64 GB that takes no room keeps the listing reading until it is cut short; Windows would need the room.
+it.skipIf(process.platform === "win32")("a folder still being listed does not block a backup, and nothing is listed while one is made", async () => {
+  const { folder } = (await api("POST", "/api/sync/folders", { body: { computerId: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a95", computerName: "Listed-PC", pcPath: "/p", name: "P" } })).body;
+  const large = join(folder.cloudPath, "large.bin");
+  writeFileSync(large, "");
+  truncateSync(large, 64 * 1024 ** 3);
+  let listed = false, backedUp = false;
+  const listing = api("GET", `/api/sync/folders/${folder.id}/files`).finally(() => { listed = true; });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const backup = api("POST", "/api/workspace-backup/export", { body: { password: "correct horse battery staple" } }).finally(() => { backedUp = true; });
+    const answers = new Set<number>();
+    while (!backedUp) answers.add((await api("GET", "/api/sync")).status);
+    expect((await backup).status, JSON.stringify((await backup).body)).toBe(200);
+    expect(answers).toContain(503);
+    expect(listed).toBe(false);
+  } finally { truncateSync(large, 0); }
+  expect((await listing).status).toBe(200);
 }, 30_000);

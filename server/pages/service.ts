@@ -14,6 +14,11 @@ import { PagesStore } from "./store.ts";
 /** How often live published pages' folders are checked for changes. */
 const LIVE_EVERY_MS = 15_000;
 
+/** Why a bot off a Team Cloud may not change or take down a page. Security: a page's id is in its public link, so where
+ * several people ask the bots, another bot's page is not theirs to touch; one person's own bots work on each other's. */
+export const anotherBotsPage = (page: { botId: string }, botId: string, severalPeople: boolean): string | null =>
+  severalPeople && page.botId !== botId ? "Another bot published this page. Only that bot can change it or take it down." : null;
+
 /** Pages bots publish to a link: the bot tools' internal routes, the card's Unpublish, the desktop's sign-in message, and
  * the chat's page cards, which show a published page and its link. */
 export function createPublishedPages(options: {

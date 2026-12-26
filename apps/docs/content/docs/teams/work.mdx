@@ -1,108 +1,83 @@
 ---
 title: Work together
-description: Share a bot, hand out work, and keep files in one place.
+description: Talk in group chats, hand out work, and keep files in one place.
 ---
 
-Make a bot once and the whole team can use it. Hand work to a person or a bot, and see in one list where it stands.
+Talk with people and bots in one group chat, give each a job, and see where it stands.
 
-## Share a bot
+## Start a group chat
 
-A bot you make is yours alone until you share it.
+The whole team already has one, called **Everyone**. For anything else:
 
 <Steps>
 <Step>
-Open the bot and press **Share**, at the top right of its chat.
+Press ＋ above the list and choose **New group chat**.
 </Step>
 <Step>
-Add people by name or email, or choose **Everyone in Ada’s Pottery can use it**.
+Give it a name and choose the bots that should help. You can also add them later.
+</Step>
+<Step>
+Press **Create**.
 </Step>
 </Steps>
 
-They can now write in its **Shared chat**, and start private chats of their own with it. They can’t change the bot: that stays with you and the admins.
+The bots decide who can read the chat. If one of them is shared with everyone, the whole team is in it, as in a group without bots. If all of them are shared with a few people, only those people are, and the admins.
 
-What the bot asks in its shared chat comes to you, in your [Inbox](/docs/automations/inbox). To pass it on, open the bot’s menu and change its **Owner**.
+People write to each other as usual. Type @ and a name to ask a bot:
 
-To find a bot someone else shared, press ＋ and choose **Browse team bots**. Each one offers a **Private chat** and the **Shared chat**.
+<Prompt to="a group chat" face="nib">@Nib Write the announcement for the spring workshop from what we decided above.</Prompt>
+
+The answer appears under your message. Click the replies below it to read or continue the exchange beside the chat.
+
+Click the group’s name to see its bots. If you made the group, or are an admin, you can rename it there, add bots, delete it, and choose under **Who answers** if a bot should also answer without an @.
+
+## Write to one person
+
+Find them with the search above the list. Only the two of you can read what you write, and no bot does.
+
+You can also have a bot ask, and carry on when they answer:
+
+<Prompt to="any bot" face="mausbot">Ask Priya if she can bring the glazes on Thursday. When she answers, update the list.</Prompt>
 
 ## Give someone work
 
 <Steps>
 <Step>
-Open **Inbox**, then **Team**, and press **New work**.
+Click your name at the bottom and choose **Work**. Press ＋.
 </Step>
 <Step>
-Under **Share in**, pick a group chat. Everyone in it sees the work. If you have none yet, press ＋ and choose **New group chat** first.
+Say what needs doing, and choose a person or a bot under **Who does it?** You can add a date.
 </Step>
 <Step>
-Say what needs doing, and pick a person or a bot under **Assign to**.
+Choose the **Group chat** it belongs to.
 </Step>
 <Step>
-Under **More options**, add a **Due date**, or tick **Send the result back to me for approval**.
+To look at the result before it counts as done, switch on **Check the result with me first**. Press **Create**.
 </Step>
 </Steps>
 
-<Shot name="team-work" alt="The Team list in the Inbox: work for people and bots, each with its status and due date" />
+In a group chat you can also open a message’s menu and choose **Assign work**.
 
-You can also start from a message: open its menu and choose **Share with team…**.
+<Shot name="team-work" alt="Work: two things waiting for Ada, three that Priya, Scout and Leo have, and one finished" />
 
 ## Finish work given to you
 
-It waits under **My work** in your Inbox. Press **Accept**. When you’re done, write what you did, paste a link or use **Attach from Team files**, and press **Submit for review**. The button says **Finish** if nobody asked to approve it.
+It appears in your MausBot chat, and in **Work** under **Waiting for you**. Press **Accept**, and it stays there until you hand it in. When you’re done, write what you did, paste a link or choose **Attach from Team files**, and press **Hand in**. If nobody asked to check it, the button says **Finish**.
 
-Whoever gave you the work then presses **Approve**, or **Request changes** and says what’s missing.
+Whoever gave you the work then presses **Approve**, or **Ask for changes** and says what is missing.
 
-## Let bots split a big job
+## Let a bot work by itself
 
-In a group chat, ask a bot to share the work out. Each part gets its own thread, and a free bot in the group picks it up.
+Tell a bot what you want and when:
 
-<Prompt to="a group chat" face="nib">@Nib Split the spring workshop into parts and share them out: the supplier list, the price table, and the announcement.</Prompt>
+<Prompt to="any bot" face="scout">Every Monday at 9, tell me which workshops still have free seats.</Prompt>
 
-## Reach a teammate
-
-Type @ and a teammate’s name in any chat, and that message lands in their Inbox. Or have a bot ask for you, and carry on when they answer:
-
-<Prompt to="any bot" face="mausbot">Ask Priya if she can bring the glazes on Thursday. When she answers, update the list.</Prompt>
-
-For a private word, click their face under **People** in the sidebar. No bot reads those messages.
-
-In a shared chat, people take turns. If a bot is busy with Priya’s request, yours waits and runs next. Only Priya or an admin can stop hers.
-
-## Catch up
-
-After a few days away, open **Inbox**, then **Team**, and press **AI catch-up**. A bot sums up a group chat’s last 24 hours or 7 days: what was decided, what is stuck, and what comes next. Everyone in the group sees the answer.
+To see what runs, click your name and choose **Automations**. Under **New**, you can also **Set it up yourself**.
 
 ## Keep files in one place
 
-**Team files**, in the menu under your picture, is one folder for everyone and every bot. Put your price list, templates and brand pictures there.
+Click your name and choose **Team files**. It is one folder for everyone and every bot. Press **Add** to put your price list, templates and brand pictures there.
 
 <Prompt to="any bot" face="sigma">Use the price list in Team files to quote for 24 seats in April.</Prompt>
 
-A file can be up to 100 MB, and the folder holds 5 GB. Bots read it, but can’t change it until an admin turns on **Can edit team files** in that bot’s settings.
-
-## Group people and bots by department
-
-When several people share several bots, put them in a department instead of sharing bots one by one. An admin turns on [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), presses ＋ and chooses **Add department**. The department’s ⋯ menu has the rest:
-
-- **Add bots** moves bots in.
-- **Manage people** adds people. They can chat with every bot in the department, also ones added later.
-- **Make lead**, beside a person’s name, lets them change those bots and add people, without being an admin.
-
-<Accordions>
-<Accordion title="Choose how departments work together">
-
-Bots hand work to each other across departments. To limit that, press ＋ and choose **Department coordination**.
-
-| Choice | Who can hand work to another department |
-|---|---|
-| **All bots** | Any bot. This is how a team starts. |
-| **Only through Chiefs** | Each department’s Chief of Staff. |
-| **Not at all** | Only a Chief in charge of several departments. |
-| **Chief coordinates** | Only a Chief hands out work, inside its department too. |
-
-</Accordion>
-<Accordion title="Save a department to use again">
-
-In the department’s ⋯ menu, an admin chooses **Save as template…**, then **Add to Ada’s Pottery’s templates**. To start from it later, press ＋ and choose **Import…**.
-
-</Accordion>
-</Accordions>
+A file can be up to 100 MB, and the folder holds 5 GB. Bots read it, but can’t change it. To allow one, an admin turns on **Can edit team files** in that bot’s settings, in Advanced mode.

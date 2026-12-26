@@ -1,8 +1,8 @@
 import type { LiveCodexProgressFrame } from "../shared/wire.ts";
+import { type ByteStream, writeBytes } from "./write-bytes.ts";
 
 export interface SseFanoutClient {
-  res: {
-    write(chunk: string): boolean;
+  res: ByteStream & {
     writableLength: number;
     once(event: "drain", listener: () => void): unknown;
   };
@@ -26,7 +26,7 @@ export function deliverSseFrame(client: SseFanoutClient, kind: string, frame: st
   }
   if (client.backpressured && kind === "screen") return "dropped";
   try {
-    const writable = client.res.write(frame);
+    const writable = writeBytes(client.res, frame);
     if (client.res.writableLength > SSE_MAX_BUFFERED_BYTES) {
       client.abort();
       return "disconnected";

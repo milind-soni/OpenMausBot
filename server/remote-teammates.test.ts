@@ -316,7 +316,7 @@ async function realBotApi(): Promise<{ base: string; key: string; manager: BotAp
       store.appendMessage(opts.threadId, { role: "bot", kind: "text", text: `got ${prompt.includes("ping") ? "ping" : "?"}` } as never);
       opts.onSettled({ ok: true, text: "" });
     },
-    threadBusy: () => false, canStart: () => true, canConfine: () => true, discard: () => {},
+    threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, discard: () => {},
     hooksBaseUrl: () => "https://unused.example.test", manageRefusal: () => null,
   });
   const handle = createWebhookIngressHandler({ authorize: () => false, recordUnauthorized: () => null } as unknown as WebhookManager, undefined, host.door);

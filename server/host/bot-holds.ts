@@ -25,6 +25,8 @@ export interface BotHolds {
   state(): PausedState;
   /** The words a paused bot's turn is refused with, in this language; null when it is not paused. */
   text(botId: string, language?: string): string | null;
+  /** What a team's group chat says where the bot would have answered; null when it is not paused, or off a team's layout. */
+  roomLine(botId: string, language?: string): string | null;
   /** What a bot that tried to hand it work is told; null when it is not paused. */
   handoff(botId: string): string | null;
   /** Pauses or resumes one bot, one department, or all bots (`id` is then unused); the bots that became paused, so their running work can be stopped. */
@@ -39,7 +41,9 @@ export function createBotHolds(deps: {
   dataDir: string;
   bots(): ReadonlyArray<{ id: string; name: string; section?: string }>;
   /** serverLine(language, key, params) */
-  line(language: string | undefined, key: "server.botHeld" | "server.botHeldDepartment" | "server.botHeldAll", params: Record<string, string>): string;
+  line(language: string | undefined, key: "server.botHeld" | "server.botHeldDepartment" | "server.botHeldAll" | "server.pausedBot" | "server.pausedBotAsk", params: Record<string, string>): string;
+  /** The team's layout is on: what paused a bot has one place there, and only an admin resumes it. */
+  teamLayout?(): boolean;
   changed(): void;
 }): BotHolds {
   const file = join(deps.dataDir, "paused-bots.json");
@@ -74,13 +78,20 @@ export function createBotHolds(deps: {
     text(botId, language) {
       const found = bot(botId);
       if (!found || !held(botId)) return null;
+      if (deps.teamLayout?.()) return deps.line(language, "server.pausedBotAsk", { bot: found.name });
       if (state.all) return deps.line(language, "server.botHeldAll", { bot: found.name });
       const by = state.bots.includes(botId) ? null : department(found);
       return by ? deps.line(language, "server.botHeldDepartment", { bot: found.name, department: by }) : deps.line(language, "server.botHeld", { bot: found.name });
     },
+    roomLine(botId, language) {
+      const found = bot(botId);
+      return found && held(botId) && deps.teamLayout?.() ? deps.line(language, "server.pausedBot", { bot: found.name }) : null;
+    },
     handoff(botId) {
       const found = bot(botId);
       if (!found || !held(botId)) return null;
+      if (deps.teamLayout?.()) return `@${found.name} is paused, so nothing was handed to it. Tell the person in one line that an admin can resume it. `
+        + "Do not retry, and do not hand this to another bot to work around the pause.";
       if (state.all) return `@${found.name} is paused by the person (every bot is paused), so nothing was handed to it. `
         + "Tell the person in one line that they can resume every bot from any bot's menu in the sidebar. Do not retry, and do not hand this to another bot to work around the pause.";
       return `@${found.name} is paused by the person${state.bots.includes(botId) ? "" : ` (its ${department(found)} department is paused)`}, so nothing was handed to it. `
