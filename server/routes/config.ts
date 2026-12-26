@@ -8,6 +8,7 @@ import { BOAT_SIGN_IN_MARK } from "../../shared/boat-sign-in.ts";
 import { boatSignIn } from "../boat-sign-in-use.ts";
 import { boatCreateRecoverySnapshot, retireDeletedBoatCreate } from "../boat-create-idempotency.ts";
 import { boatDeletionSnapshot } from "../boat-delete-journal.ts";
+import { newlyChoosesOwnChrome, OWN_CHROME_REFUSAL } from "../bot-browser-profile.ts";
 import { browserEngineStatus, browserSessionId } from "../browser-engine.ts";
 import { browserEngineKind } from "../browser/config.ts";
 import type { BrowserCleanupCoordinator, BrowserCleanupRequest } from "../browser-lifecycle-cleanup.ts";
@@ -225,6 +226,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const seatsFull = seatInviteRefusal(patch.signIn);
       if (seatsFull) return json(res, 409, { ...userError("serverError.seats.full", { seats: String(seatsFull.seats), used: String(seatsFull.used) }), code: "seats_full" });
       if (patch.newBotDefaults) {
+        if (pairedDevice && newlyChoosesOwnChrome(patch.newBotDefaults.profile.browserProfile, cfg.newBotDefaults?.profile.browserProfile, cfg.browserProfiles)) return json(res, 403, { error: OWN_CHROME_REFUSAL });
         if (patch.newBotDefaults.profile.modelSelection) {
           const checked = checkedModelSelection(patch.newBotDefaults.profile.modelSelection);
           if (!checked.ok) return json(res, checked.status, refusalBody(checked));

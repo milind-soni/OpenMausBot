@@ -14,7 +14,7 @@ import { parseToolsOff, TOOL_GROUPS } from "../../shared/tool-groups.ts";
 import { isMausColor, MAUS_COLOR_NAMES, type BotUpdateResponse, type WireBot, type WireGroup } from "../../shared/wire.ts";
 import { dropRemovedGrants, MAX_ALWAYS_ALLOW } from "../always-allow.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
-import { checkBrowserProfileChange, settleBrowserChange } from "../bot-browser-profile.ts";
+import { checkBrowserProfileChange, newlyChoosesOwnChrome, OWN_CHROME_REFUSAL, settleBrowserChange } from "../bot-browser-profile.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
 import { accessFromVisibility } from "../../shared/bot-access.ts";
@@ -502,6 +502,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         patch.recordBrowserSteps = body.recordBrowserSteps;
       }
       if (body.browserProfile !== undefined) {
+        if (pairedDevice && newlyChoosesOwnChrome(body.browserProfile, existingBot?.browserProfile, cfg.browserProfiles)) return json(res, 403, { error: OWN_CHROME_REFUSAL });
         const checked = checkBrowserProfileChange(existingBot, body.browserProfile, {
           profiles: () => cfg.browserProfiles ?? [], heldBy: (session) => browserRuntime.heldBy(session), currentBrowserSession,
         });

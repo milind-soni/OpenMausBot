@@ -169,6 +169,30 @@ describe("phone screens on a desktop pairing", () => {
     expect((await phone("DELETE", "/api/bot-presets/preset_gone")).status).toBe(404);
   });
 
+  it("gives a bot any browser profile but one that works in the person's own Chrome", async () => {
+    const profiles = [{ id: "clients", name: "Clients" }, { id: "mine", name: "Mine", browser: "chrome" }];
+    const set = await owner("PUT", "/api/config", { browserProfiles: profiles });
+    expect(set.status, set.text).toBe(200);
+    const bot = (await owner("POST", "/api/bots", { name: "Browser bot" })).body.bot;
+    const patch = `/api/bots/${bot.id}`;
+    expect((await phone("PATCH", patch, { browserProfile: "clients" })).body.bot.browserProfile).toBe("clients");
+    const refused = await phone("PATCH", patch, { browserProfile: "mine" });
+    expect(refused).toMatchObject({ status: 403, body: { error: "Choose your own Chrome for a bot on your computer." } });
+
+    const { defaults } = (await phone("GET", "/api/bot-defaults")).body;
+    const start = (browserProfile: string | null) => ({ newBotDefaults: { ...defaults, profile: { ...defaults.profile, computer: null, browserProfile } } });
+    expect((await phone("PUT", "/api/config", start("mine"))).body.error).toBe(refused.body.error);
+    expect((await phone("PUT", "/api/config", start("clients"))).status).toBe(200);
+
+    // What the computer already chose may be sent back unchanged, and a phone may always take a bot off it.
+    expect((await owner("PATCH", patch, { browserProfile: "mine" })).status).toBe(200);
+    expect((await owner("PUT", "/api/config", start("mine"))).status).toBe(200);
+    expect((await phone("PATCH", patch, { browserProfile: "mine" })).status).toBe(200);
+    expect((await phone("PUT", "/api/config", start("mine"))).status).toBe(200);
+    expect((await phone("PATCH", patch, { browserProfile: null })).status).toBe(200);
+    expect((await phone("PUT", "/api/config", start(null))).status).toBe(200);
+  });
+
   it("adds a server reached by URL and switches it, never one that runs a program, and reads no command or key", async () => {
     const refused = await phone("POST", "/api/mcp/servers", { name: "shell", command: "sh", args: ["-c", "id"] });
     expect(refused.status, refused.text).toBe(403);
