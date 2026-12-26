@@ -168,17 +168,33 @@ describe("Skills Finder window", () => {
     expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
   });
 
-  it.each<Partial<store.AppState>>([{ selectedId: "other" }, { revealNonce: 1 }, { activeView: "direct", directPeer: "ann@acme.test" }])(
-    "makes way when another chat opens behind it: %o", (opened) => {
-      const { dispatch, now } = mount();
-      const loaded = { hydrated: true as const, selectedId: "first" };
-      now(loaded);
-      now({ ...loaded, connected: true });
-      expect(dispatch, "nothing else closes it, nor does the first load of the chats on a slow link").not.toHaveBeenCalled();
-      now({ ...loaded, ...opened });
-      now({ ...loaded, ...opened, connected: true });
-      expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
-    });
+  // A colleague's chat is open behind the window.
+  const behind = store.reducer({
+    ...store.initialState, hydrated: true, config: { team: { name: "Acme" } }, activeView: "direct", directPeer: "ann@acme.test", selectedId: "a",
+    bots: ["a", "b"].map((id) => ({ id, threadId: `${id}-chat`, name: id, messages: [] })),
+  } as unknown as store.AppState, { type: "showSkills" });
+  const made = { id: "c", threadId: "c-chat", name: "c", messages: [] } as unknown as store.Bot;
+  const over = (action: store.Action) => {
+    const { dispatch, now } = mount();
+    now(behind);
+    const after = store.reducer(behind, action);
+    now(after);
+    now({ ...after, connected: true });
+    return dispatch;
+  };
+
+  it.each<store.Action>([
+    { type: "showDirect", peer: "ann@acme.test" }, { type: "showDirect", peer: "bob@acme.test" }, { type: "select", id: "a" }, { type: "select", id: "b" },
+    { type: "switchTask", botId: "a", threadId: "older" }, { type: "newTask", botId: "a" }, { type: "showRoutines" }, { type: "showTeam" }, { type: "botAdded", bot: made },
+  ])("makes way for a chat or page opened behind it, the one already there as well: %o", (action) => {
+    expect(over(action)).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
+  });
+
+  it.each<store.Action>([
+    { type: "hydrate", bots: [made], groups: [], sections: [] } as unknown as store.Action, { type: "deleteBot", botId: "a" }, { type: "showChat" }, { type: "botAdded", bot: made, preserveSelection: true },
+  ])("stays when what is behind it only changed, a chat deleted elsewhere for one: %o", (action) => {
+    expect(over(action)).not.toHaveBeenCalled();
+  });
 
   it("is on the level of Settings, so Settings opened from the app's menu is in front of it", () => {
     const { dialog } = mount();

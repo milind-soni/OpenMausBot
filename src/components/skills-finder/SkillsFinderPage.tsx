@@ -77,9 +77,7 @@ function readViewPref(): FinderViewMode {
 }
 
 export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: string | null; backRef?: Ref<(leaving?: boolean) => void> }) {
-  const { bots, sections, under } = useStoreSelector((s) => ({
-    bots: s.bots, sections: s.sections, under: s.hydrated && [s.activeView, s.directPeer, s.selectedId, s.revealNonce].join(" "),
-  }), sameFields);
+  const { bots, sections, left } = useStoreSelector((s) => ({ bots: s.bots, sections: s.sections, left: s.skillsFinder?.left }), sameFields);
   const dispatch = useStoreDispatch();
   const visibleBots = useMemo(() => bots.filter((b) => !b.hidden), [bots]);
   const departments = useMemo(
@@ -663,13 +661,7 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
   };
   useImperativeHandle(backRef, () => back);
   // Another chat or page opened behind the window: from a notification the browser showed, or a bot just made from the app's menu.
-  // The first chat that appears there once the chats have loaded is nobody's choice, so the window stays.
-  const covered = useRef(under);
-  useEffect(() => {
-    const before = covered.current;
-    covered.current = under;
-    if (before && before !== under) back(true);
-  }, [under]);
+  useEffect(() => { if (left) back(true); }, [left]);
   useModalDialog(dialog, () => {
     if (query && document.activeElement === searchRef.current) return setQuery("");
     close();

@@ -119,8 +119,8 @@ export function forgetShownConversations(): void {
  * One that changes sides while it is on screen, as when the person shares it, stays there and the switch shows its side.
  */
 export function FollowConversationSide({ bot, group }: { bot?: Bot; group?: Group }) {
-  const { teamName, revealThread } = useStoreSelector(
-    (state) => ({ teamName: state.config?.team?.name, revealThread: state.revealThread }),
+  const { teamName, revealThread, covered } = useStoreSelector(
+    (state) => ({ teamName: state.config?.team?.name, revealThread: state.revealThread, covered: Boolean(state.skillsFinder) }),
     sameFields,
   );
   const store = useStoreRef();
@@ -136,7 +136,8 @@ export function FollowConversationSide({ bot, group }: { bot?: Bot; group?: Grou
   const person = team?.person;
   useEffect(() => {
     const chat = group?.id ?? bot?.id;
-    if (!team || team.oneList || !person || !side || !shown || !chat) return;
+    // Under the Skills window the conversation is not on screen: this follows it once the window is closed.
+    if (covered || !team || team.oneList || !person || !side || !shown || !chat) return;
     const state = latest.current.state();
     const justMade = known.size > 0 && !known.has(shown);
     known = new Set([...state.bots.flatMap((each) => (each.tasks ?? []).map((task) => task.threadId)), ...state.groups.map((each) => each.threadId)]);
@@ -157,6 +158,6 @@ export function FollowConversationSide({ bot, group }: { bot?: Bot; group?: Grou
     const landing = target && state.bots.find((candidate) => candidate.id === target.id);
     if (landing) openBot(dispatch, landing, showThreads);
     else showTeamSide(side, team);
-  }, [team?.teamId, person, shown, side, bot?.switchingTo]);
+  }, [covered, team?.teamId, person, shown, side, bot?.switchingTo]);
   return null;
 }
