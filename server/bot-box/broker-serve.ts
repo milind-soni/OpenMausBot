@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpAgent, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { Agent as HttpsAgent, globalAgent as nodeAgent, request as httpsRequest } from "node:https";
 import { pipeline } from "node:stream";
 
 import { unsendableHeader, unusableCredentialBody } from "./broker-headers.ts";
@@ -32,6 +32,11 @@ export interface ServeBrokerGrantInput {
 }
 
 const MAX_REDIRECTS = 3;
+
+/** Lets go of an idle connection after 4 s, as an engine's own client does (Node's agent: 5 s). Many servers close one
+ * after 5 s, and a call that goes out in that moment is lost. Through a proxy where Node's own agent uses one. */
+const IDLE = { keepAlive: true, timeout: 4_000, proxyEnv: nodeAgent.options.proxyEnv };
+const httpAgent = new HttpAgent(IDLE), httpsAgent = new HttpsAgent(IDLE);
 
 /** The address the server sends this same request on to, on its own origin: the saved headers go nowhere else. */
 function redirectedTo(answer: IncomingMessage, from: URL): URL | null {
@@ -145,11 +150,11 @@ export function serveBrokerGrant(input: ServeBrokerGrantInput): void {
     for (const [name, value] of Object.entries(grant.headers)) headers[name.toLowerCase()] = value;
     headers.host = to.host;
     if (sseOpening) headers["accept-encoding"] = "identity";
-    const send = requestFn ?? (to.protocol === "https:" ? httpsRequest : httpRequest);
+    const tls = to.protocol === "https:", send = requestFn ?? (tls ? httpsRequest : httpRequest);
     let handled = false;
     let outgoing: ReturnType<typeof httpRequest>;
     try {
-      outgoing = send({ protocol: to.protocol, host: to.hostname.replace(/^\[|\]$/g, ""), port: to.port || (to.protocol === "https:" ? 443 : 80), method: req.method, path: `${to.pathname}${to.search}`, headers }, (answer) => {
+      outgoing = send({ protocol: to.protocol, host: to.hostname.replace(/^\[|\]$/g, ""), port: to.port || (tls ? 443 : 80), agent: tls ? httpsAgent : httpAgent, method: req.method, path: `${to.pathname}${to.search}`, headers }, (answer) => {
         const onward = signIn ? redirectedTo(answer, to) : null;
         if (!onward && (answer.statusCode !== 401 || !(mcpServer || signIn))) return relay(answer, to);
         handled = true;
