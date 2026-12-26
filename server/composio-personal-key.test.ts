@@ -318,6 +318,15 @@ describe("saving a personal key", () => {
     expect([...sessions.values()].map((session) => session.body.user_id)).toEqual(["cu_two_home", "cu_two_work"]);
   });
 
+  it("counts as a connection change, as choosing another organization does, so a routine's next check looks at the apps it brought", async () => {
+    const before = composio.connectionChanges();
+    const cfg = await savedPerson(ALICE);
+    const saving = composio.connectionChanges();
+    expect(saving).toBeGreaterThan(before);
+    expect((await routes(cfg).call("POST", { orgId: "org_acme" }, ORGANIZATIONS)).status).toBe(200);
+    expect(composio.connectionChanges()).toBeGreaterThan(saving);
+  });
+
   it("uses the organization named with the key", async () => {
     const { replies } = await saveKey(TWO_ORGS, { orgId: "org_work" });
     expect(replies.filter((reply) => reply.status >= 400)).toEqual([]);

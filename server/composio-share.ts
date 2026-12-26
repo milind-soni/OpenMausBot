@@ -32,10 +32,11 @@ let identity: { token: string; at: number; value: { installationId: string; user
 let apps: { key: string; at: number; slugs: string[] } | null = null;
 let appsReading: Promise<void> | null = null;
 
-/** Forgets what the managed service said about this installation, after it adopted a shared user. */
-export function forgetComposioIdentity(): void {
+/** Forgets what was known of this server's connected apps, after it adopted a shared user: the next reader reads them. */
+function forgetComposioIdentity(cfg: AppConfig): void {
   identity = null;
   apps = null;
+  composio.connectionsChanged(cfg);
 }
 
 async function brokerFetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -98,10 +99,10 @@ export async function composioShareCode(forInstallation: string): Promise<string
 export type ShareOutcome = { shared: true } | { kept: true };
 
 /** Adopts the code on this Cloud's installation; a Cloud with connected apps of its own keeps them. */
-export async function adoptComposioShare(code: string): Promise<ShareOutcome> {
+export async function adoptComposioShare(cfg: AppConfig, code: string): Promise<ShareOutcome> {
   const response = await brokerFetch("/v1/installation/adopt", { method: "POST", body: JSON.stringify({ code }) });
   const body = await response.json().catch(() => null) as { shared?: unknown; code?: unknown; error?: unknown } | null;
-  if (response.ok && body?.shared === true) { forgetComposioIdentity(); return { shared: true }; }
+  if (response.ok && body?.shared === true) { forgetComposioIdentity(cfg); return { shared: true }; }
   if (response.status === 409 && body?.code === "has_connections") return { kept: true };
   throw new Error(typeof body?.error === "string" ? body.error : `The connected-apps service did not share them (HTTP ${response.status}).`);
 }
@@ -119,6 +120,6 @@ export async function adoptOwnComposio(cfg: AppConfig, apiKey: string, userId: s
   saveConfig({ composio: prepared });
   syncCredentialEnv({ composio: prepared });
   cfg.composio = prepared;
-  forgetComposioIdentity();
+  forgetComposioIdentity(cfg);
   return { shared: true };
 }
