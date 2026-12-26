@@ -235,12 +235,12 @@ export function scrubBrowserResult(result: unknown, scrub: (text: string) => str
     [key, (binary && key === "data") || key === "blob" ? value : scrubBrowserResult(value, scrub, depth + 1)]));
 }
 
-/** agent-browser 0.36 reports a Windows daemon socket timeout inside a completed MCP reply. */
+/** agent-browser reports a Windows daemon socket timeout inside a completed MCP reply. */
 export function daemonSocketTimeout(result: unknown): boolean {
   const reply = result as { isError?: boolean; structuredContent?: { response?: { success?: boolean; error?: unknown } } } | null;
   const response = reply?.structuredContent?.response;
   return reply?.isError === true && response?.success === false && typeof response.error === "string" &&
-    /^Failed to (?:read|send|connect): .*\(os error 10060\)$/u.test(response.error);
+    /^Failed to (?:read|send|connect): .*\(os error 10060\)/u.test(response.error);
 }
 
 export function pageAddress(result: unknown): string {
