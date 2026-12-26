@@ -56,6 +56,7 @@ const PHONE_KEY_CREDENTIALS = Object.freeze({
   meta: "metaApiKey",
   xai: "xaiApiKey",
   deepseek: "deepseekApiKey",
+  minimax: "minimaxApiKey",
   opencodeGo: "opencodeGoApiKey",
   openaiCompat: "openaiCompatApiKey",
 });

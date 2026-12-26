@@ -12951,6 +12951,7 @@
   "settings.ai.moreProviders": "Mais provedores",
   "settings.ai.ready": "Pronto",
   "settings.ai.notSetUp": "Não configurado",
+  "settings.ai.noModels": "Nenhum modelo encontrado · Verifique a chave ou o serviço",
   "settings.ai.attention": "Precisa de atenção",
   "settings.ai.hiddenStatus": "Oculto em todas as listas de modelos",
   "settings.ai.otherServices": "Outros serviços",

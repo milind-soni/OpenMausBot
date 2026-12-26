@@ -538,13 +538,23 @@ describe("bot visibility between teammates", () => {
 
 describe("live peer roster for coordination briefs", () => {
   const team: LivePeer[] = [
-    { id: "idle-old", name: "Yesterday", section: "Work", lastActivityAt: 100 },
-    { id: "idle-new", name: "Just Now", section: "Work", lastActivityAt: 900 },
-    { id: "running", name: "Midnight", section: "Work", busy: true, lastActivityAt: 500 },
-    { id: "parked", name: "Waiting", section: "Work", activity: "waiting-on-you", lastActivityAt: 700 },
-    { id: "silent", name: "No Signal", section: "Work", activity: "no-signal", lastActivityAt: 800 },
-    { id: "dead", name: "Ghost", section: "Work", activity: "dead", lastActivityAt: 999 },
+    { id: "idle-old", name: "Yesterday", section: "Work", tasks: [{ createdAt: 100 }] },
+    { id: "idle-new", name: "Just Now", section: "Work", tasks: [{ createdAt: 900 }] },
+    { id: "running", name: "Midnight", section: "Work", busy: true, tasks: [{ createdAt: 500 }] },
+    { id: "parked", name: "Waiting", section: "Work", activity: "waiting-on-you", tasks: [{ createdAt: 700 }] },
+    { id: "silent", name: "No Signal", section: "Work", activity: "no-signal", tasks: [{ createdAt: 800 }] },
+    { id: "dead", name: "Ghost", section: "Work", activity: "dead", tasks: [{ createdAt: 999 }] },
   ];
+
+  it("dates a teammate by the newest of its threads, and a thread nothing was said in by when it began", () => {
+    const roster = livePeerRoster([
+      { id: "at-0", name: "New" },
+      { id: "at-60", name: "Began", tasks: [{ createdAt: 5, updatedAt: 40 }, { createdAt: 60 }] },
+      { id: "at-70", name: "Moved", tasks: [{ createdAt: 5, updatedAt: 40 }, { createdAt: 90, updatedAt: 70 }, { createdAt: 60 }] },
+      { id: "at-80", name: "Fresh", tasks: [{ createdAt: 80 }] },
+    ]);
+    expect(roster.members.map(peer => peer.id)).toEqual(["at-80", "at-70", "at-60", "at-0"]);
+  });
 
   it("ranks running before idle, breaks ties by newest activity, and never names the not-ready", () => {
     const roster = livePeerRoster(team);
@@ -555,7 +565,7 @@ describe("live peer roster for coordination briefs", () => {
 
   it("keeps the hard cap honest: overflow is counted, not invented or hidden", () => {
     const many: LivePeer[] = Array.from({ length: LIVE_PEER_ROSTER_MAX + 3 }, (_, i) => ({
-      id: `bot-${i}`, name: `Peer ${i}`, section: "Work", lastActivityAt: i,
+      id: `bot-${i}`, name: `Peer ${i}`, section: "Work", tasks: [{ createdAt: i }],
     }));
     const roster = livePeerRoster(many);
     expect(roster.members).toHaveLength(LIVE_PEER_ROSTER_MAX);
