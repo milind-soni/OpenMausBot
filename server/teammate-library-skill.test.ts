@@ -1,11 +1,11 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { installLibrarySkill, libraryGrantFor, listLibrarySkills, setLibrarySkillEveryBot, setLibrarySkillOptOut, skillsLibraryRoot } from "./skill-library.ts";
-import { skillSwitchTarget } from "./skill-switch.ts";
+import { installLibrarySkill, libraryGrantFor, listLibrarySkills, setLibrarySkillEveryBot, setLibrarySkillOptOut, skillsLibraryRoot, unassignLibrarySkill } from "./skill-library.ts";
+import { skillSwitchStillMatches, skillSwitchTarget } from "./skill-switch.ts";
 import type { BotRecord } from "./store.ts";
 import { teammateLibrarySkill, turnTeammateLibrarySkill } from "./teammate-library-skill.ts";
 
@@ -93,5 +93,34 @@ describe("a Chief switching library skills for a teammate", () => {
     expect(assigned.assignedSkills).toEqual(["brief"]);
     turnTeammateLibrarySkill(assigned, "brief", true);
     expect(has(assigned, "brief")).toBe(true);
+  });
+
+  it("leaves the person's assignment and opt-out over a choice the Chief made before them", () => {
+    add("brief");
+    add("standup");
+    mkdirSync(join(DATA_DIR, "skill-state", "ada"), { recursive: true });
+    writeFileSync(join(DATA_DIR, "skill-state", "ada", "library-chief.json"), JSON.stringify({ brief: true, standup: false }));
+    setLibrarySkillOptOut("ada", "brief", true);
+    const ada = bot("ada", { assignedSkills: ["standup"] });
+    expect([has(ada, "brief"), has(ada, "standup")]).toEqual([false, true]);
+  });
+
+  it("makes a card or Undo stale once the person changed the skill themselves", () => {
+    add("brief");
+    const ada = bot("ada");
+    const asked = skillSwitchTarget("brief", "enable", teammateLibrarySkill(ada, "brief", undefined));
+    if ("error" in asked) throw new Error(asked.error);
+    expect(skillSwitchStillMatches("brief", "enable", teammateLibrarySkill(ada, "brief", undefined), asked.contentSha256)).toEqual({ ok: true });
+    setLibrarySkillOptOut("ada", "brief", true);
+    expect(skillSwitchStillMatches("brief", "enable", teammateLibrarySkill(ada, "brief", undefined), asked.contentSha256)).toHaveProperty("error");
+  });
+
+  it("lets the person unassign a skill the Chief turned off, and it stays off where every bot has it", () => {
+    add("brief");
+    setLibrarySkillEveryBot("brief", true);
+    const ada = bot("ada", { assignedSkills: ["brief"] });
+    turnTeammateLibrarySkill(ada, "brief", false);
+    expect(unassignLibrarySkill(ada, "brief", ada.assignedSkills)).toEqual({ unassigned: true, assignedSkills: [] });
+    expect(has(bot("ada", { assignedSkills: [] }), "brief")).toBe(false);
   });
 });

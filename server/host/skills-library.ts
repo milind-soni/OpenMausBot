@@ -19,7 +19,8 @@ import { redactSecretsInText } from "../redact.ts";
 import { readSectionContext } from "../section-context.ts";
 import { LEARN_SOURCE_PREFIX } from "../skill-learn.ts";
 import { readDepartmentSkills } from "../department-skills.ts";
-import { clearLibraryChiefChoices, libraryGrantFor, librarySkillFilePath, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot } from "../skill-library.ts";
+import { assignmentsChanged, endChiefOverrides } from "../library-chief-choices.ts";
+import { libraryGrantFor, librarySkillFilePath, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot } from "../skill-library.ts";
 import { findWorkflowSkill, skillBurgerEnabled, workflowSkillsPrompt } from "../skill-burger/store.ts";
 import { librarySkillFiles, ownSkillFiles, type StoredSkillFiles } from "../skill-side-files.ts";
 import {
@@ -161,10 +162,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const shareBotsNow = (): ShareBot[] =>
     store.bots.map((bot) => ({ id: bot.id, name: bot.name, section: bot.section, assignedSkills: bot.assignedSkills, visibility: audienceOf(bot) }));
   const patchAssigned = (botId: string, assignedSkills: string[]) => {
-    const previous = new Set(store.bot(botId)?.assignedSkills ?? []);
-    const next = new Set(assignedSkills);
-    const changed = new Set([...previous, ...next].filter((name) => previous.has(name) !== next.has(name)));
-    if (changed.size) clearLibraryChiefChoices(botId, changed);
+    endChiefOverrides(botId, assignmentsChanged(store.bot(botId)?.assignedSkills, assignedSkills));
     store.patchBot(botId, { assignedSkills });
   };
   /** The bot's audience, narrowed to the room's (its bots and its floor) when the conversation is a room. */

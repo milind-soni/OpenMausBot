@@ -191,6 +191,14 @@ it("lets a Chief switch approved library skills for teammates in its own departm
     expect((await api("GET", `/api/bots/${ada.id}/skills`)).assignedSkills).toEqual(["brief"]);
     expect(await api("POST", `/api/threads/${chief.activeTaskId}/undo`, { requestId: (await receipts()).at(-1)!.card.requestId })).toMatchObject({ ok: true, undone: true });
     expect(await has(ada, "brief")).toBe(true);
+
+    // Assigning another skill sends the whole list and leaves the Chief's choice alone; adding this one back ends it.
+    await ask([{ bot_id: ada.id, skill_name: "brief", on: false }], false);
+    await api("PUT", `/api/bots/${ada.id}/skills-library`, { skills: ["brief", "draft"] });
+    expect(await has(ada, "brief")).toBe(false);
+    await api("PUT", `/api/bots/${ada.id}/skills-library`, { skills: ["brief", "draft"] });
+    expect(await has(ada, "brief")).toBe(true);
+    expect((await call("POST", `/api/threads/${chief.activeTaskId}/undo`, { requestId: (await receipts()).at(-1)!.card.requestId })).status, "Undo is stale").toBe(409);
   } finally {
     await waitForExit(fixture.child, { signal: "SIGTERM" });
   }
