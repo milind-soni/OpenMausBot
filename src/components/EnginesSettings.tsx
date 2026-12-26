@@ -34,7 +34,7 @@ import { GEMINI_PRESET, GeminiServer, hasGeminiServer } from "./OpenAiCompatServ
 import { HiddenEngines, HiddenProviderRows, useHiddenProviders } from "./HiddenProviders";
 import { AdminOnly } from "./AdminOnly";
 import { modelgoOfferable, sponsorRowRaised } from "@/lib/modelgo-offer";
-import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
+import { sameFields, sameIds, useStoreActions, useStoreSelector } from "@/state/store-select";
 import { warnedInstanceIds } from "@/lib/engine-rail";
 
 export { HiddenEngines };
@@ -474,7 +474,7 @@ const signedOut = (instance: InstanceInfo): boolean => instance.snapshot.state =
 
 /** "Ready", "Not signed in", "Not set up": the status first, with its 6 px dot. */
 function simpleStatus(instance: InstanceInfo, ready: boolean, inUse: boolean): { tone: "success" | "warning" | null; text: string } {
-  if (inUse && emptyCatalog(instance)) return { tone: "warning", text: t("settings.ai.noModels") };
+  if (inUse && brokenService(instance)) return { tone: "warning", text: t("settings.ai.noModels") };
   if (ready) {
     const email = instance.snapshot.authenticated === true ? instance.snapshot.account?.email : undefined;
     return { tone: "success", text: email ? `${t("settings.ai.ready")} · ${email}` : t("settings.ai.ready") };
@@ -486,9 +486,9 @@ function simpleStatus(instance: InstanceInfo, ready: boolean, inUse: boolean): {
   return { tone: null, text: `${t("settings.ai.notSetUp")} · ${needs}` };
 }
 
-/** A provider that is set up but offered no models: its key or its service broke, so it is not ready to run. */
-function emptyCatalog(instance: InstanceInfo): boolean {
-  return instance.snapshot.state === "available" && instance.snapshot.unverified !== true && !instance.snapshot.ollama
+/** Installed, but it offers no models: its key or its service broke. An account a person signs in to says that it is signed out. */
+function brokenService(instance: InstanceInfo): boolean {
+  return instance.authentication === undefined && instance.snapshot.state === "available" && instance.snapshot.unverified !== true && !instance.snapshot.ollama
     && instance.models.options.length === 0;
 }
 
@@ -561,7 +561,7 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   // A hidden provider is gone from the instance list, so without these rows nothing in Settings brings it back.
   const allHidden = useHiddenProviders(), hidden = accountsOnly ? [] : allHidden;
   // A provider bots are set to run on stays in view while it is broken, never folded away as if it were never set up.
-  const relied = new Set(useStoreSelector((state) => [...warnedInstanceIds(state)].sort().join("\n")).split("\n"));
+  const relied = useStoreSelector(warnedInstanceIds, sameIds);
   const featured = rows.filter((instance) => accountsOnly || isReady(instance) || relied.has(instance.instanceId) || instance.authentication !== undefined || hasGeminiServer([instance]));
   const modelgo = offerModelgo && !accountsOnly ? rows.find((instance) => instance.driverKind === "modelgo") : undefined;
   const others = rows.filter((instance) => !featured.includes(instance) && instance !== modelgo);

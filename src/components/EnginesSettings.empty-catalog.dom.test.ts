@@ -41,6 +41,13 @@ describe("Settings → AI → Providers: a provider whose model list came back e
     expect(container.textContent).not.toContain("More providers");
   });
 
+  it("says that an account is signed out, not that its key is broken", async () => {
+    fixture.state = { instances: [{ ...OPENCODE, authentication: { method: "device-code" } }], bots: [bot], config: {} };
+    await render();
+    expect(row()?.textContent).toContain("Not signed in");
+    expect(row()?.textContent).not.toContain("No models found");
+  });
+
   it("folds away as not set up when nothing runs on it", async () => {
     fixture.state = { instances: [OPENCODE], bots: [], config: {} };
     await render();
