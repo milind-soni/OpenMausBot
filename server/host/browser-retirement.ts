@@ -10,7 +10,7 @@ export function browserRetirement<Spec>(deps: {
   switchBrowser(): void;
 }) {
   const retiring = new Set<Retired<Spec>>();
-  /** Sign-outs under way: the browser of one is closed after it, so no other of its name starts meanwhile. */
+  /** Sign-outs under way: one may start and stop its browser, so the session's other calls wait for it. */
   const signingOut = new Map<string, Promise<unknown>>();
   const of = (session: string) => [...retiring].filter((entry) => entry.session === session);
 
@@ -43,13 +43,14 @@ export function browserRetirement<Spec>(deps: {
   async function settled(session: string, sharesName: () => boolean): Promise<boolean> {
     await followBrave();
     for (;;) {
+      if (sharesName()) await signingOut.get(session);
       const shares = sharesName(), waited = of(session);
       const closed = await Promise.all(waited.map((entry) => shares ? closedAtLast(entry) : entry.closed));
       if (shares && closed.includes(false) && sharesName()) throw new Error("The browser used before the switch is still closing. Try again in a moment.");
-      if (sharesName() === shares && of(session).every((entry) => waited.includes(entry))) return shares;
+      if (sharesName() === shares && !(shares && signingOut.has(session)) && of(session).every((entry) => waited.includes(entry))) return shares;
     }
   }
-  /** Runs a sign-out once the session's old browsers are gone, and keeps its next one away until it ends. */
+  /** Runs a sign-out once the session's old browsers are gone, and keeps the session's other calls away until it ends. */
   async function signOut<T>(session: string, work: () => Promise<T>): Promise<T> {
     await settled(session, () => true);
     const run = work();

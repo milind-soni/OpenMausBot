@@ -40,7 +40,6 @@ import type { BrowserSitesRef } from "../routes/browser-sites.ts";
 import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import { LAUNCHER_SECCOMP_FD, browserLanguage } from "../browser/chrome/wrapper.ts";
 import type { HostKind } from "../browser/chrome/flags.ts";
-import { BRAVE_PROFILE } from "../browser/chrome/profile.ts";
 import { browserRetirement } from "./browser-retirement.ts";
 import { botBrowser, browserEngineKind, browserPaneWanted, cloudDisplayWanted, type BrowserEngineKind } from "../browser/config.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
@@ -862,8 +861,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     const kind = request.type === "openmausbot:browser-bot-deleted" && request.botId ? "bot" as const : "profile" as const;
     const id = kind === "bot" ? request.botId : request.partitionId;
     if (!id) return true;
-    const erased = await Promise.all([id, id + BRAVE_PROFILE].map((each) => chromeEngine.erase({ kind, id: each, partitionId: each })));
-    return erased.every(Boolean);
+    return chromeEngine.erase({ kind, id, partitionId: id });
   }
   /**
    * The agent-browser whose saved sessions a deletion erases: the one OpenMausBot installed, or on a Cloud home the

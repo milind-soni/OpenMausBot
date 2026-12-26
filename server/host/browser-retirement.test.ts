@@ -108,4 +108,19 @@ describe("browsers closing after a switch", () => {
     await expect(retirement.signOut("bot-a", work)).rejects.toThrow("still closing");
     expect(work).not.toHaveBeenCalled();
   });
+
+  it("keeps the session's other calls waiting during a sign-out, but not another session's or another engine's", async () => {
+    const { retirement } = setup(async () => true);
+    let finish!: () => void;
+    const signOut = retirement.signOut("bot-a", () => new Promise<void>((resolve) => { finish = resolve; }));
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    let through = false;
+    const call = retirement.settled("bot-a", yes).then(() => { through = true; });
+    await retirement.settled("bot-b", yes);
+    await retirement.settled("bot-a", no);
+    expect(through).toBe(false);
+    finish();
+    await Promise.all([signOut, call]);
+    expect(through).toBe(true);
+  });
 });

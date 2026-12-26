@@ -766,12 +766,12 @@ describe("the bots' browser host with Brave", () => {
     }
   });
 
-  it("erases a deleted bot's profile of both browsers", async () => {
+  it("has the Chrome engine erase a deleted bot's browsers", async () => {
     const { host } = setup("chrome");
     const erase = vi.spyOn(ChromeEngine.prototype, "erase").mockResolvedValue(true);
     spies.push(erase);
     await host.eraseDeletedBrowser({ type: "openmausbot:browser-bot-deleted", requestId: "00000000-0000-4000-8000-000000000000", botId: "gone" });
-    expect(erase.mock.calls.map(([request]) => request.id)).toEqual(expect.arrayContaining(["gone", "gone@brave"]));
+    expect(erase).toHaveBeenCalledWith({ kind: "bot", id: "gone", partitionId: "gone" });
   });
 });
 

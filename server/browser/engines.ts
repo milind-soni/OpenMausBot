@@ -188,7 +188,13 @@ export class ChromeEngine {
   cookieSink(target: BrowserTarget): CookieSink {
     const pane = this.#options.pane;
     if (pane && pane.wanted() && pane.backend.available) return pane.backend.cookieSink(target.key);
-    return cdpSink(async (method, params) => (await this.service.running(this.service.profile(this.#now(target)))).browser.connection.root.send(method, params));
+    // The browser chosen at the first write gets all of them: after a switch the rest is refused, not split over two.
+    let first: BrowserTarget | null = null;
+    return cdpSink(async (method, params) => {
+      first ??= this.#now(target);
+      if (!this.current(first)) throw new Error("The browser was changed during the import.");
+      return (await this.service.running(this.service.profile(first))).browser.connection.root.send(method, params);
+    });
   }
 
   /** Whether a session's browser runs as desktop panes now. */
@@ -243,13 +249,14 @@ export class ChromeEngine {
     await this.displays.closeAll();
   }
 
-  /** A deleted bot's or profile's browser: stopped, and its folder, downloads and screenshots gone. */
+  /** A deleted bot's or profile's browsers, Chrome and Brave: stopped, and their folders, downloads and screenshots gone. */
   async erase(request: { kind: "bot" | "profile"; id: string; partitionId: string }): Promise<boolean> {
     const key = request.kind === "bot" ? `bot:${request.id}` : `shared:${request.partitionId}`;
     const paneUsed = this.#options.pane?.backend.used(key) === true;
     if (!this.#everUsed() && !paneUsed) return true;
     try {
-      await this.service.erase(key);
+      // Panes keep one partition for both keys, cleared once neither browser can still write to it.
+      await Promise.all([key, key + BRAVE_PROFILE].map((each) => this.service.erase(each)));
       if (paneUsed) this.#options.pane?.backend.erase(key);
       return true;
     } catch (error) {
