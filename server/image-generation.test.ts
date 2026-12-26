@@ -748,6 +748,8 @@ describe("shapes, sizes and qualities as each provider documents them", () => {
     ["1:1", "4K", "2880x2880"],
     ["3:2", undefined, "1536x1024"],
     ["3:1", "4K", "3840x1280"],
+    ["3:1", "1K", "1728x576"],
+    ["1:3", "2K", "1168x3504"],
   ])("sizes an OpenAI image for %s at %s as %s", async (aspect, resolution, size) => {
     expect((await sentJson(openai, { prompt: "owl", aspect, resolution })).size).toBe(size);
   });
@@ -758,6 +760,17 @@ describe("shapes, sizes and qualities as each provider documents them", () => {
     expect((fetchMock.mock.calls[0]![1]!.body as FormData).get("size")).toBe("auto");
     expect(await sentJson(xai, { prompt: "blue", edit: { image: source } })).not.toHaveProperty("aspect_ratio");
     expect((await sentJson(gemini("gemini-2.5-flash-image"), { prompt: "blue", edit: { image: source } }, geminiResponse)).generationConfig).not.toHaveProperty("imageConfig");
+  });
+
+  it("asks for the shape of an OpenAI edit that names only a resolution, and for neither on one that keeps the input's size", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const edit = (model: string, request: { aspect?: string; resolution?: string }) =>
+      generateImage({ imageGen: { key: "openai-secret", primary: { provider: "openai", model } } }, { prompt: "blue", edit: { image: source }, ...request }, { fetchImpl: fetchMock });
+    await expect(edit("gpt-image-2", { resolution: "2K" })).rejects.toThrow("needs an aspect too");
+    await expect(edit("gpt-image-2.6-flare", { resolution: "2K" })).rejects.toThrow("Omit resolution");
+    expect(fetchMock).not.toHaveBeenCalled();
+    await edit("gpt-image-2", { aspect: "3:2", resolution: "2K" });
+    expect((fetchMock.mock.calls[0]![1]!.body as FormData).get("size")).toBe("2496x1664");
   });
 
   it("sends xAI one source as image and several as images", async () => {
@@ -772,6 +785,7 @@ describe("shapes, sizes and qualities as each provider documents them", () => {
     expect(body.generationConfig).toMatchObject({ seed: 7, imageConfig: { aspectRatio: "1:1" } });
     expect(body.generationConfig.imageConfig).not.toHaveProperty("seed");
     await expect(generateImage(gemini("gemini-3-pro-image"), { prompt: "owl", params: { quality: "high" } }, { fetchImpl: vi.fn<typeof fetch>() })).rejects.toThrow("takes no quality choice");
+    expect((await sentJson(gemini("gemini-3-pro-image"), { prompt: "owl", params: { quality: "auto" } }, geminiResponse)).generationConfig).not.toHaveProperty("quality");
   });
 
   it.each([

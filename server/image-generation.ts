@@ -117,8 +117,9 @@ function openaiFlexibleSize(aspect = "1:1", resolution?: string): string {
   const width = edge ? edge * Math.sqrt(ratio) : ratio === 1 ? 1024 : ratio > 1 ? 1536 : 1536 * ratio;
   const height = edge ? edge / Math.sqrt(ratio) : width / ratio;
   const scale = Math.min(1, OPENAI_MAX_EDGE / (Math.min(width, height) * long), Math.sqrt(OPENAI_MAX_PIXELS / (width * height)));
-  const snap = (value: number) => Math.floor((value * scale) / 16 + 1e-6) * 16;
-  return `${snap(width)}x${snap(height)}`;
+  const edges = [width, height].map((value) => Math.floor((value * scale) / 16 + 1e-6) * 16);
+  // Both edges round down to a multiple of 16, which can take a 3:1 shape past the 3:1 limit.
+  return edges.map((value) => Math.min(value, Math.min(...edges) * 3)).join("x");
 }
 
 const OPENAI_EDITS_URL = "https://api.openai.com/v1/images/edits";
@@ -520,6 +521,7 @@ export async function generateImageWith(
   const gpt26 = supportsImageComplexity(slot);
   const nativeEdit = Boolean(edit && gpt26 && provider.editUrl);
   if (nativeEdit && request.aspect) fail("Native edits retain the input shape. Omit aspect.", 400, true);
+  if (nativeEdit && request.resolution) fail("Native edits retain the input size. Omit resolution.", 400, true);
   const references = edit && !nativeEdit
     ? [edit.image, ...(request.references ?? [])]
     : request.references?.length ? request.references : undefined;
@@ -534,11 +536,12 @@ export async function generateImageWith(
       : provider.optionsFor?.(slot.model) ?? provider.options;
     const problem = capabilitiesProblem(options, { aspect: request.aspect, resolution: request.resolution, outputFormat: request.outputFormat, references: references?.length });
     if (problem) fail(problem, 400, true);
-    if (slot.provider !== "openrouter" && slot.provider !== "custom" && slot.provider !== "modelgo" && typeof quality === "string") {
+    if (slot.provider !== "openrouter" && slot.provider !== "custom" && slot.provider !== "modelgo" && typeof quality === "string" && quality !== "auto") {
       const allowed = (provider.optionsFor?.(slot.model) ?? provider.options).quality;
       if (!allowed?.includes(quality)) fail(allowed ? `This model does not take the quality ${quality}. It takes: ${allowed.join(", ")}.` : "This model takes no quality choice; leave it out.", 400, true);
     }
   }
+  if (edit && slot.provider === "openai" && request.resolution && !request.aspect) fail("An OpenAI edit with a resolution needs an aspect too. Give the source image's own, such as 3:2.", 400, true);
   const wire = provider.native ?? (references && provider.references);
   if (edit?.markup && !nativeEdit) fail("Markup editing needs a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
   if (edit && !nativeEdit && !wire) {
