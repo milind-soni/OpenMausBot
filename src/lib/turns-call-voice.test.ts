@@ -128,7 +128,7 @@ describe("TurnsCallVoice", () => {
   it("asks nothing again when it is told the same text twice", async () => {
     const { voice, asked } = call();
     for (let time = 0; time < 5; time += 1) {
-      voice.streamed([item("same", "It is all done now. And here is")]);
+      voice.streamed([item("same", "It is all done now. And here is what comes")]);
       await settle();
     }
     expect(asked).toHaveLength(1);

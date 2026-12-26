@@ -190,7 +190,7 @@ describe("a Take turns call reads a reply while it is written", () => {
     await finish();
     await hearAll();
     expect(asked).toEqual(split(long));
-    expect(prepares).toBeLessThan(long.length / 24);
+    expect(prepares).toBeLessThanOrEqual(split(long).length + 1);
   });
 
   it("keeps the microphone closed between the last sentence written and the end of the reply", async () => {
@@ -378,9 +378,13 @@ describe("interrupting", () => {
     await write("a", ONE);
     await save("a", ONE);
     event({ type: "turn.completed", ok: false } as Partial<RuntimeEvent>);
+    expect(sounding.size).toBe(1);
+    const stopped: Partial<Message> = { kind: "activity", tool: { name: PERSON_STOPPED_TURN_NAME, ok: true } };
+    await row(stopped);
+    expect(sounding.size).toBe(0);
     await start("turn-2");
     await write("b", TWO, "turn-2");
-    await row({ kind: "activity", tool: { name: PERSON_STOPPED_TURN_NAME, ok: true } });
+    await row(stopped);
     await save("b", TWO, "turn-2");
     await finish(true, "turn-2");
     await hearAll();

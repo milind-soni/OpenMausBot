@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../../server/tts/speech-text.ts";
 import { stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard";
-import { settledBlocks, settledStreamText } from "./streamed-speech-text";
+import { closableLength, settledBlocks, settledStreamText } from "./streamed-speech-text";
 
 const split = (text: string) => toUtterances(text, { firstBlockMaxChars: VOICE_FIRST_BLOCK_MAX_CHARS });
 
@@ -62,6 +62,18 @@ describe("settledStreamText", () => {
   it("still closes a sentence before the unfinished part", () => {
     const written = "Here is what I found. The report is ready for you. Everything is in [the full";
     expect(settledBlocks(split(settledStreamText(written)))).toEqual(["Here is what I found.", "The report is ready for you."]);
-    expect(settledStreamText("The file is some_name. Take 2 * 3 of [them](https://a.example) now. Then")).toMatch(/Then$/);
+    expect(settledStreamText("The file is some_name. Take 2 * 3 of [them](https://a.example) now. Then it")).toMatch(/now\. Then $/);
+  });
+});
+
+describe("closableLength", () => {
+  it.each([
+    ["no sentence is over", "Here is what I found", 0, 0],
+    ["the next sentence is too short to stand alone", "Here is what I found. The report", 0, 0],
+    ["the next sentence has begun", "Here is what I found. The report is", 0, 22],
+    ["nothing closed since", "Here is what I found. The report is ready", 22, 22],
+    ["a long text has no end in it", "word ".repeat(20), 0, 100],
+  ])("when %s", (_, text, asked, length) => {
+    expect(closableLength(text, asked)).toBe(length);
   });
 });

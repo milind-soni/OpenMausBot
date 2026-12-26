@@ -3,7 +3,7 @@
 import type { SpeechStream } from "@/lib/tts";
 import type { LiveReplyItem } from "@/state/live-reply";
 import { stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard";
-import { settledBlocks, settledStreamText } from "./streamed-speech-text";
+import { closableLength, settledBlocks, settledStreamText } from "./streamed-speech-text";
 
 /** The Speaker surface this voice drives. */
 export interface TurnsVoiceSink {
@@ -26,6 +26,8 @@ interface Part {
   key?: string;
   turnId?: string;
   text: string;
+  /** How far of the text the splitter was asked about while it was written. */
+  asked: number;
   /** No more text comes after `text`. */
   final: boolean;
   /** Its saved message is coming, or may be: it was saved, or its stream was lost. */
@@ -40,15 +42,6 @@ interface Part {
   failure: string | null;
   controller: AbortController;
 }
-
-/** The splitter closes the first block at this length even with no sentence end in it. */
-const CLOSES_BY_LENGTH = 90;
-/** It joins a shorter piece to the one before, so a sentence closes only this many characters into the next. */
-const CLOSES_AFTER = 20;
-
-/** Whether text grown from `before` to `text` can have closed another block, so the splitter is worth asking again. */
-const mayCloseBlock = (before: string, text: string) =>
-  text.length - before.length >= CLOSES_BY_LENGTH || /[.!?]["')\]]*\s|\n/.test(text.slice(Math.max(0, before.length - CLOSES_AFTER)));
 
 export type TurnsPhase = "listening" | "sending" | "working" | "speaking";
 
@@ -110,8 +103,10 @@ export class TurnsCallVoice {
     for (const item of items) {
       if (item.itemId === undefined || item.savedAs !== undefined || heard.has(item.itemId)) continue;
       const part = this.replyOf(item.itemId, item.turnId);
-      if (part.final || part.text === item.text || !mayCloseBlock(part.text, item.text)) continue;
-      part.text = item.text;
+      const text = settledStreamText(item.text), closable = closableLength(text, part.asked);
+      if (part.final || closable === part.asked) continue;
+      part.asked = closable;
+      part.text = text;
       this.split(part);
     }
     this.tell();
@@ -176,7 +171,7 @@ export class TurnsCallVoice {
   }
 
   private add(kind: Kind, more: { key?: string; turnId?: string }): Part {
-    const part: Part = { kind, ...more, text: "", final: false, awaited: false, split: false, splitting: false, closed: [], blocks: [], failure: null, controller: new AbortController() };
+    const part: Part = { kind, ...more, text: "", asked: 0, final: false, awaited: false, split: false, splitting: false, closed: [], blocks: [], failure: null, controller: new AbortController() };
     this.parts.push(part);
     return part;
   }
@@ -195,8 +190,7 @@ export class TurnsCallVoice {
         asked = text;
         let blocks: string[];
         try {
-          const ask = final ? text : settledStreamText(text);
-          blocks = ask.trim() ? await this.sink.prepareText(ask, { voiceId: this.options().voiceId, signal: part.controller.signal }) : [];
+          blocks = text.trim() ? await this.sink.prepareText(text, { voiceId: this.options().voiceId, signal: part.controller.signal }) : [];
         } catch (error) {
           // The whole text is asked for once more when it is saved.
           if (!final) continue;
