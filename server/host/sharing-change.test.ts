@@ -87,6 +87,28 @@ describe("which members' streams a bot's sharing change ends", () => {
     expect(kept).not.toContain(bob);
   });
 
+  it.each<[string, BotAccess, BotAccess, string[]]>([
+    ["one person is taken out", { everyone: "none", people: { ada: "chat", bob: "chat" } }, { everyone: "none", people: { ada: "chat" } }, ["bob"]],
+    ["the last person is taken out", { everyone: "none", people: { bob: "chat" } }, { everyone: "none", people: {} }, ["bob"]],
+    ["an editor is taken out", { everyone: "none", people: { ada: "chat", bob: "edit" } }, { everyone: "none", people: { ada: "chat" } }, ["bob"]],
+    ["an editor may only chat", { everyone: "none", people: { ada: "chat", bob: "edit" } }, { everyone: "none", people: { ada: "chat", bob: "chat" } }, ["bob"]],
+    ["someone who chatted may only view", { everyone: "none", people: { ada: "chat", bob: "chat" } }, { everyone: "none", people: { ada: "chat", bob: "view" } }, ["bob"]],
+    ["everyone may only view", { everyone: "chat", people: {} }, { everyone: "view", people: {} }, ["ada", "bob", "dan"]],
+    ["everyone's own level is all that is left of a higher one", { everyone: "view", people: { bob: "chat" } }, { everyone: "view", people: {} }, ["bob"]],
+    ["it is closed to everyone but Ada, whose copy now says only the people added see it", { everyone: "chat", people: {} }, { everyone: "none", people: { ada: "chat" } }, ["ada", "bob", "dan"]],
+    ["it is closed to everyone", { everyone: "chat", people: {} }, { everyone: "none", people: {} }, ["ada", "bob", "dan"]],
+  ])("ends the stream of everyone it takes access from when %s", (_way, from, to, ended) => {
+    const t = team();
+    const set = ({ everyone, people }: BotAccess) => {
+      const access: BotAccess = { everyone, people: Object.fromEntries(Object.entries(people).map(([name, level]) => [mail(name), level])) };
+      Object.assign(t.bots[0]!, { access, visibility: visibilityFromAccess(access, null) });
+    };
+    set(from);
+    const names = ["ada", "bob", "dan"], streams = names.map((name) => t.member(name));
+    const kept = t.kept(() => set(to));
+    expect(names.filter((_name, index) => !kept.includes(streams[index]!))).toEqual(ended);
+  });
+
   it("ends the stream of an editor, whose copy of the bot lists its people", () => {
     const t = team();
     t.share({ ada: "chat", bob: "edit" });
