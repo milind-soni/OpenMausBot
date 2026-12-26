@@ -57,7 +57,7 @@ export class ThreadStarters {
 
   /** A conversation whose person left the team, handed to the one it was shared with. */
   handTo(threadId: string, person: string): void {
-    if (!KEY.test(person) || !this.starters.has(threadId)) return;
+    if (!KEY.test(person) || !THREAD.test(threadId)) throw new Error("not a person key and a conversation");
     this.starters.set(threadId, person);
     writeFileAtomic(this.file, JSON.stringify(Object.fromEntries(this.starters)) + "\n", { mode: 0o600 });
   }

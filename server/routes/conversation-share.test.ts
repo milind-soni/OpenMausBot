@@ -121,6 +121,18 @@ describe("someone leaving while a save fails", () => {
     expect(again.audienceOf("plan")).toBe(memberAudience(ana));
   });
 
+  it("hands over a conversation nobody was recorded for, and ends no share it can't hand over", () => {
+    const team = started();
+    team.shares.share("plan", ben, ana);
+    expect(() => team.starters.handTo("plan", "ana@acme.test")).toThrow();
+    const handTo = vi.spyOn(team.starters, "handTo").mockImplementationOnce(() => { throw new Error("not a person key"); });
+    expect(team.leave).toThrow("not a person key");
+    expect(team.shares.readers("plan")).toEqual([ben, ana]);
+    handTo.mockRestore();
+    team.leave();
+    for (const after of [team, started()]) expect(after.audienceOf("plan")).toBe(memberAudience(ana));
+  });
+
   for (const restarts of [false, true]) {
     it.each(failures)(`%s: asked again${restarts ? " after a restart" : ""}, the conversations stay with the teammate`, (_what, fail) => {
       let team = started();
