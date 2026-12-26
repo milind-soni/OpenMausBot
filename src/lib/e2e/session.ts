@@ -23,8 +23,9 @@ const RELAY_EXTRA_MS = 10_000;
 export const SEND_BUFFER_HIGH = 1024 * 1024;
 /** The browser WebSocket has no drain event, so a congested writer checks this often. */
 const DRAIN_POLL_MS = 5;
-/** How much longer an answer to a ping may take while a file is being sent (companion/src/e2e/session.ts has the same). */
-const BUSY_PING_TIMES = 3;
+/** When more than this has gone either way since the last answered ping, a ping or its answer may wait behind it, in a
+ * socket or in the relay (companion/src/e2e/session.ts has the same). */
+const BUSY_BYTES = 64 * 1024;
 /** The readable side holds this much before the computer is told to wait. */
 const READ_HIGH_WATER = 256 * 1024;
 /** The longest wait a 4503 can ask for. */
@@ -369,14 +370,16 @@ export class PhoneSession {
   /** Records not yet sealed, which the socket's buffered amount does not count yet. */
   #unsealed = 0;
   #sending: Promise<void> = Promise.resolve();
-  /** Bytes handed to the socket so far; less its buffered amount, what has gone out. */
-  #handed = 0;
   #pingTimer: ReturnType<typeof setInterval>;
   #pongTimer: ReturnType<typeof setTimeout> | null = null;
-  #awaitingPong: number | null = null;
-  /** When the last record from the computer arrived. */
-  #heardAt = 0;
   #pingCounter = 0;
+  /** The ping that waits for its answer, and what had gone either way before it. */
+  #awaited: { value: number; moved: number } | null = null;
+  /** Bytes both ways: so far, and before the last answered ping. */
+  #moved = 0;
+  #movedAnswered = 0;
+  /** When the computer's last record arrived. */
+  #heardAt = 0;
   #drainWaiters: Array<() => void> = [];
   #removed = false;
   /** Records still being opened, and the socket's close code if it closed meanwhile. */
@@ -402,8 +405,9 @@ export class PhoneSession {
         else if (code !== GO_AWAY.normal) this.close(CLOSE.protocol);
       },
       pong: (value) => {
-        if (value !== this.#awaitingPong) return;
-        this.#awaitingPong = null;
+        if (!this.#awaited || value !== this.#awaited.value) return;
+        this.#movedAnswered = this.#awaited.moved;
+        this.#awaited = null;
         if (this.#pongTimer) clearTimeout(this.#pongTimer);
       },
     });
@@ -415,8 +419,10 @@ export class PhoneSession {
       this.#closedMeanwhile = event.code;
       this.#stopLiveness();
     };
+    this.#heardAt = Date.now();
+    const pingIntervalMs = timers.pingIntervalMs ?? PING_INTERVAL_MS;
     const pingTimeoutMs = timers.pingTimeoutMs ?? PING_TIMEOUT_MS;
-    this.#pingTimer = setInterval(() => this.#ping(pingTimeoutMs), timers.pingIntervalMs ?? PING_INTERVAL_MS);
+    this.#pingTimer = setInterval(() => this.#ping(pingIntervalMs, pingTimeoutMs), pingIntervalMs);
   }
 
   get mux(): Mux | null {
@@ -462,6 +468,7 @@ export class PhoneSession {
   receive(event: MessageEvent): void {
     if (this.#state !== "open") return;
     if (typeof event.data === "string") return this.close(CLOSE.protocol);
+    this.#moved += (event.data as ArrayBuffer).byteLength;
     // Opens settle one at a time in call order, so frames reach the mux in wire order.
     this.#opening += 1;
     this.#keys.receive
@@ -521,42 +528,34 @@ export class PhoneSession {
   #stopLiveness(): void {
     clearInterval(this.#pingTimer);
     if (this.#pongTimer) clearTimeout(this.#pongTimer);
-    this.#awaitingPong = null;
+    this.#awaited = null;
   }
 
-  #ping(timeoutMs: number): void {
-    if (this.#awaitingPong !== null || this.#state !== "open") return;
+  #ping(intervalMs: number, timeoutMs: number): void {
+    if (this.#state !== "open") return;
+    const moved = this.#moved;
     this.#pingCounter = (this.#pingCounter + 1) >>> 0;
-    this.#awaitingPong = this.#pingCounter;
-    // Something on its way out before the ping arrives before it.
-    const answerMs = timeoutMs * (this.#socket.bufferedAmount + this.#unsealed > 0 ? BUSY_PING_TIMES : 1);
     this.#mux.ping(this.#pingCounter);
-    // The deadline is for the computer's answer, so it starts once the ping has gone out, not while the ping waits
-    // behind an upload. A socket that sends nothing for as long is stalled, and closes the same way.
-    const ping = this.#awaitingPong;
-    void this.#sending.then(() => {
-      const pingSent = this.#handed;
-      let gone = -Infinity;
-      let since = Date.now();
-      const check = () => {
-        if (this.#state !== "open" || this.#awaitingPong !== ping) return;
-        const now = this.#handed - this.#socket.bufferedAmount;
-        if (now >= pingSent) return this.#awaitPong(Date.now(), answerMs);
-        if (now > gone) [gone, since] = [now, Date.now()];
-        else if (Date.now() - since >= timeoutMs) return this.close(CLOSE.goingAway);
-        this.#pongTimer = setTimeout(check, DRAIN_POLL_MS);
-      };
-      check();
-    });
+    // While an earlier one waits for its answer, this one only shows the computer that this end is there.
+    if (this.#awaited) return;
+    this.#awaited = { value: this.#pingCounter, moved };
+    this.#awaitPong(moved - this.#movedAnswered > BUSY_BYTES ? intervalMs + 2 * timeoutMs : timeoutMs, timeoutMs);
   }
 
-  /** The computer has `answerMs` for its answer, and again from every record of its own: the answer may wait behind a
-   * download. */
-  #awaitPong(since: number, answerMs: number): void {
-    this.#pongTimer = setTimeout(() => {
-      if (this.#heardAt > since) this.#awaitPong(this.#heardAt, answerMs);
-      else this.close(CLOSE.goingAway);
-    }, Math.max(0, since + answerMs - Date.now()));
+  /** Ends the session when a ping has no answer and nothing at all has arrived for `silentMs`. Behind a file that is long
+   * enough for the computer's own next ping: its way is free then, or full of its own records. It looks twice, so that a
+   * page that was held up, or a computer that slept, first reads what came in meanwhile. */
+  #awaitPong(silentMs: number, timeoutMs: number): void {
+    const answerBy = Date.now() + timeoutMs;
+    const lastLookMs = timeoutMs / 10;
+    let looked = false;
+    const look = () => {
+      const left = Math.max(answerBy, this.#heardAt + silentMs) - Date.now();
+      if (left <= 0 && looked) return this.close(CLOSE.goingAway);
+      looked = left <= lastLookMs;
+      this.#pongTimer = setTimeout(look, looked ? lastLookMs : left - lastLookMs);
+    };
+    look();
   }
 
   /** Seals start now, in frame order, so each takes the next nonce; sends wait for every earlier record. A seal's
@@ -565,6 +564,7 @@ export class PhoneSession {
     if (this.#state !== "open") return;
     const plaintext = encodeFrame(frame);
     this.#unsealed += plaintext.length;
+    this.#moved += plaintext.length;
     const sealed = this.#keys.send.seal(plaintext).then(
       (record) => ({ record }),
       (error: unknown) => ({ error }),
@@ -576,7 +576,6 @@ export class PhoneSession {
       if ("error" in result) return this.close(result.error instanceof NoiseError ? CLOSE.normal : CLOSE.protocol);
       if (this.#state === "closed") return;
       this.#socket.send(result.record);
-      this.#handed += result.record.length;
     });
   }
 }

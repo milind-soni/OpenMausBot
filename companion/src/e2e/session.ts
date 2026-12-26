@@ -23,8 +23,9 @@ import { decodeFrame, encodeFrame, GO_AWAY, Mux, PING_INTERVAL_MS, PING_TIMEOUT_
 
 /** A sender stops writing records while the socket holds more than this. */
 export const SEND_BUFFER_HIGH = 1024 * 1024;
-/** How much longer an answer to a ping may take while a file is being sent. */
-const BUSY_PING_TIMES = 3;
+/** When more than this has gone either way since the last answered ping, a ping or its answer may wait behind it, in a
+ * socket or in the relay. */
+const BUSY_BYTES = 64 * 1024;
 
 /** A WebSocket, as the session needs it: binary messages out, a close, and backpressure. */
 export interface RecordTransport {
@@ -159,13 +160,15 @@ export class E2ESession<Id> {
   #accept: ((message: Buffer) => void) | null = null;
   #deadline: ReturnType<typeof setTimeout> | null = null;
   #pingTimer: ReturnType<typeof setInterval> | null = null;
-  #pongTimer: ReturnType<typeof setInterval> | null = null;
-  #awaitingPong: number | null = null;
-  /** When the peer last showed that it is there, while an answer to a ping is awaited. */
-  #aliveAt = 0;
-  /** Bytes handed to the transport; less its buffered amount, what the line has taken. */
-  #handed = 0;
+  #pongTimer: ReturnType<typeof setTimeout> | null = null;
   #pingCounter = 0;
+  /** The ping that waits for its answer, and what had gone either way before it. */
+  #awaited: { value: number; moved: number } | null = null;
+  /** Bytes of records, both ways: so far, and before the last answered ping. */
+  #moved = 0;
+  #movedAnswered = 0;
+  /** When the peer's last record arrived. */
+  #heardAt = 0;
   #drainWaiters: Array<() => void> = [];
   #settleReady!: (error?: Error) => void;
   #settleClosed!: (code: number) => void;
@@ -290,7 +293,8 @@ export class E2ESession<Id> {
     } catch {
       return this.close(CLOSE.protocol);
     }
-    this.#aliveAt = performance.now();
+    this.#moved += message.length;
+    this.#heardAt = performance.now();
     try {
       (this.#mux as Mux).receive(decodeFrame(plaintext));
     } catch (error) {
@@ -337,7 +341,8 @@ export class E2ESession<Id> {
     const wasHandshake = this.#state === "handshake";
     this.#state = "closed";
     if (this.#deadline) clearTimeout(this.#deadline);
-    for (const timer of [this.#pingTimer, this.#pongTimer]) if (timer) clearInterval(timer);
+    if (this.#pingTimer) clearInterval(this.#pingTimer);
+    if (this.#pongTimer) clearTimeout(this.#pongTimer);
     this.#mux?.closeAll();
     for (const stream of this.#streams.values()) stream.remoteReset();
     this.#streams.clear();
@@ -368,41 +373,45 @@ export class E2ESession<Id> {
         else if (code !== GO_AWAY.normal) this.close(CLOSE.protocol);
       },
       pong: (value) => {
-        if (value !== this.#awaitingPong) return;
-        this.#awaitingPong = null;
-        if (this.#pongTimer) clearInterval(this.#pongTimer);
+        if (!this.#awaited || value !== this.#awaited.value) return;
+        this.#movedAnswered = this.#awaited.moved;
+        this.#awaited = null;
+        if (this.#pongTimer) clearTimeout(this.#pongTimer);
       },
     });
+    this.#heardAt = performance.now();
     this.#pingTimer = setInterval(() => this.#ping(), this.#timers.pingIntervalMs);
     this.#pingTimer.unref?.();
     this.#settleReady();
   }
 
   #ping(): void {
-    if (this.#awaitingPong !== null || !this.#mux) return;
+    if (this.#state !== "open" || !this.#mux) return;
+    const moved = this.#moved;
     this.#pingCounter = (this.#pingCounter + 1) >>> 0;
-    this.#awaitingPong = this.#pingCounter;
-    const busy = this.#transport.bufferedAmount > 0;
     this.#mux.ping(this.#pingCounter);
-    this.#awaitPong(busy);
+    // While an earlier one waits for its answer, this one only shows the peer that this end is there.
+    if (this.#awaited) return;
+    this.#awaited = { value: this.#pingCounter, moved };
+    const { pingIntervalMs, pingTimeoutMs } = this.#timers;
+    this.#awaitPong(moved - this.#movedAnswered > BUSY_BYTES ? pingIntervalMs + 2 * pingTimeoutMs : pingTimeoutMs);
   }
 
-  /** Ends the session when no answer comes in time. The time runs from when the ping has gone out, not while it waits
-   * behind a download, and again from every record that arrives: the answer itself may wait behind an upload. `busy`:
-   * something was on its way out before the ping, and the ping arrives after it. */
-  #awaitPong(busy: boolean): void {
-    const { pingTimeoutMs } = this.#timers;
-    const answerMs = pingTimeoutMs * (busy ? BUSY_PING_TIMES : 1);
-    const pinged = this.#handed;
-    let taken = this.#handed - this.#transport.bufferedAmount;
-    this.#aliveAt = performance.now();
-    this.#pongTimer = setInterval(() => {
-      const before = taken;
-      taken = this.#handed - this.#transport.bufferedAmount;
-      if (before < pinged && taken > before) this.#aliveAt = performance.now();
-      else if (performance.now() - this.#aliveAt >= (taken < pinged ? pingTimeoutMs : answerMs)) this.close(CLOSE.goingAway);
-    }, pingTimeoutMs / 10);
-    this.#pongTimer.unref?.();
+  /** Ends the session when a ping has no answer and nothing at all has arrived for `silentMs`. Behind a file that is long
+   * enough for the peer's own next ping: its way is free then, or full of its own records. It looks twice, so that a
+   * process that was held up, or a computer that slept, first reads what came in meanwhile. */
+  #awaitPong(silentMs: number): void {
+    const answerBy = performance.now() + this.#timers.pingTimeoutMs;
+    const lastLookMs = this.#timers.pingTimeoutMs / 10;
+    let looked = false;
+    const look = () => {
+      const left = Math.max(answerBy, this.#heardAt + silentMs) - performance.now();
+      if (left <= 0 && looked) return this.close(CLOSE.goingAway);
+      looked = left <= lastLookMs;
+      this.#pongTimer = setTimeout(look, looked ? lastLookMs : left - lastLookMs);
+      this.#pongTimer.unref?.();
+    };
+    look();
   }
 
   #send(frame: Frame): void {
@@ -414,7 +423,7 @@ export class E2ESession<Id> {
       if (error instanceof NoiseError) return this.close(CLOSE.normal);
       throw error;
     }
-    this.#handed += record.length;
+    this.#moved += record.length;
     this.#transport.send(record);
     // Well before the counter could repeat; the phone reconnects.
     if (this.#keys.send.nonce >= NONCE_LIMIT - 1024) queueMicrotask(() => this.close(CLOSE.normal));

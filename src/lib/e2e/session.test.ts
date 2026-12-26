@@ -539,22 +539,32 @@ describe("PhoneSession records and closes", () => {
     expect(closes).toEqual([1000]);
   });
 
-  it("starts the pong deadline once the ping has left the socket, not while it waits behind an upload", async () => {
+  it("waits longer for an answer while a file is on its way", async () => {
     vi.useFakeTimers();
     try {
-      const { session, socket } = fakeSession(undefined, { pingIntervalMs: 10, pingTimeoutMs: 40 });
-      // An upload ahead of the ping, leaving at 1,000 bytes a ms: the ping goes out at about 100 ms.
-      socket.bufferedAmount = 100_000;
-      const drain = setInterval(() => (socket.bufferedAmount = Math.max(0, socket.bufferedAmount - 1_000)), 1);
-      await vi.advanceTimersByTimeAsync(129);
+      const { session } = fakeSession(undefined, { pingIntervalMs: 10, pingTimeoutMs: 40 });
+      void session.open().write(new Uint8Array(200_000)).catch(() => {});
+      // Without the file it would end at 50 ms. The computer's own next ping has until 90 ms.
+      await vi.advanceTimersByTimeAsync(88);
       expect(session.state).toBe("open");
-      // What went out before the ping may still be on its way: three times as long for the answer.
-      await vi.advanceTimersByTimeAsync(80);
-      expect(session.state).toBe("open");
-      await vi.advanceTimersByTimeAsync(30);
+      await vi.advanceTimersByTimeAsync(10);
       expect(session.state).toBe("closed");
       expect(await session.closed).toBe(1001);
-      clearInterval(drain);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("goes on sending pings while an earlier one has no answer, so that the computer hears this end", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, sent, record } = fakeSession(undefined, { pingIntervalMs: 10, pingTimeoutMs: 40 });
+      const download = setInterval(() => record(...COMPUTER_PING), 5);
+      await vi.advanceTimersByTimeAsync(101);
+      const pings = sent.filter((frame) => frame[1] === 2 && frame[3] === 1);
+      expect(pings).toHaveLength(10);
+      clearInterval(download);
+      session.close(1000);
     } finally {
       vi.useRealTimers();
     }

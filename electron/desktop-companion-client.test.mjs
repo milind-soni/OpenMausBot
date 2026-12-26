@@ -402,7 +402,7 @@ describe("desktop companion loopback relay", () => {
     // Waits in real time: `vi.waitFor` would move the held clock on with every look.
     const until = async (ready) => { while (!ready()) await new Promise(setImmediate); };
     /** A file on its way through a relay whose connection takes one write at a time, when the test lets it. */
-    async function upload() {
+    async function upload(file = FILE) {
       const writes = [];
       // One piece at a time, whatever size this system reads them in.
       const stream = new Duplex({ writableHighWaterMark: 1, read() {}, write(chunk, _encoding, done) {
@@ -419,7 +419,7 @@ describe("desktop companion loopback relay", () => {
           resolve({ status: response.statusCode, text });
         });
         request.on("error", reject);
-        request.end(FILE);
+        request.end(file);
       });
       return {
         answer, relay, stream,
@@ -443,10 +443,10 @@ describe("desktop companion loopback relay", () => {
         const first = await take();
         let left = FILE.length - (first.length - first.indexOf("\r\n\r\n") - 4);
         while (left > 0) {
-          vi.advanceTimersByTime(20_000);
+          vi.advanceTimersByTime(100_000);
           left -= (await take()).length;
         }
-        vi.advanceTimersByTime(20_000);
+        vi.advanceTimersByTime(100_000);
         stream.push("HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}");
         await expect(answer).resolves.toEqual({ status: 201, text: "{}" });
       } finally {
@@ -454,12 +454,18 @@ describe("desktop companion loopback relay", () => {
       }
     });
 
-    it.each([0, 3])("ends when the other computer takes nothing any more (after %i writes)", async (writes) => {
-      const { answer, relay, take } = await upload();
+    it.each([
+      ["file it takes nothing of", FILE, 0, 120],
+      ["file it takes only the beginning of", FILE, 3, 120],
+      ["message", Buffer.from("hello"), 0, 30],
+    ])("ends when the other computer doesn't answer a %s", async (_what, body, writes, seconds) => {
+      const { answer, relay, stream, take } = await upload(body);
       try {
         for (let done = 0; done < writes; done++) await take();
         await until(() => vi.getTimerCount());
-        vi.advanceTimersByTime(30_000);
+        vi.advanceTimersByTime((seconds - 1) * 1_000);
+        expect(stream.destroyed).toBe(false);
+        vi.advanceTimersByTime(1_000);
         await expect(answer).resolves.toMatchObject({ status: 502, text: expect.stringContaining("did not answer") });
       } finally {
         relay.close();
