@@ -193,12 +193,15 @@ export function pickSessionModel(
   // A pooled process missing a catalog model predates the catalog: fail and respawn, never run another (the catalog holds picker ids; `wanted` may be the resolved wire id, so check both).
   const staleProcess = Boolean(support.fallbackModel && wanted && !input.launchedThisTurn && offered.length
     && !offered.includes(wanted) && catalog.options.some((option) => option.id === wanted || option.id === requested.model));
+  const current = acpModelOption(session.sessionConfigResult, input.configId)?.currentValue;
+  const onWanted = Boolean(wanted && current === wanted);
+  const knownModel = Boolean(wanted && catalog.options.some((option) => option.id === wanted));
   let notice: string | null = null;
   let noticeText: ServerText | undefined;
   // A local injected model is never swapped for the account's fallback.
   if (support.fallbackModel && offered.length && !decodeInjectId(requested.model)
-      && !staleProcess && (!wanted || !offered.includes(wanted))) {
-    const fallback = support.fallbackModel(session.sessionConfigResult, catalog.default);
+      && !staleProcess && !onWanted && !knownModel && (!wanted || !offered.includes(wanted))) {
+    const fallback = support.fallbackModel(session.sessionConfigResult, catalog.default, wanted);
     if (fallback && fallback !== wanted && offered.includes(fallback)) {
       const noticeKey = wanted ? `${wanted}\n${fallback}` : null;
       if (noticeKey && session.fallbackNotice !== noticeKey) {

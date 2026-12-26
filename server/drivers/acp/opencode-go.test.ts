@@ -25,6 +25,7 @@ import {
   openCodeProviderKeysAllowed,
   openMausOwnsWorkingFolder,
   parseOpenCodeModelsOutput,
+  preferredOpenCodeFallback,
   preferredOpenCodeModel,
   resetOpenCodeModelCache,
   setOpenCodeProviderKeyPolicy,
@@ -844,6 +845,16 @@ describe("OpenCode catalog discovery from the ACP session", () => {
     expect(preferredOpenCodeModel(offered, "opencode/big-pickle", catalog!)).toBe("opencode/big-pickle");
     expect(preferredOpenCodeModel(["anthropic/claude-sonnet-5", "openai/gpt-6"], "openai/gpt-6")).toBe("openai/gpt-6");
     expect(preferredOpenCodeModel([], null)).toBe("");
+  });
+
+  it("never picks a free model as the fallback for a configured model", () => {
+    const offered = ["opencode/claude-sonnet-5-5", "opencode/deepseek-v4.1-flash-free"];
+    expect(preferredOpenCodeFallback(offered, "opencode/claude-sonnet-5-5", "opencode/deepseek-v4.1-flash-free", "opencode-go/deepseek-v4.1-flash"))
+      .toBe("opencode/claude-sonnet-5-5");
+    expect(preferredOpenCodeFallback(["opencode/deepseek-v4.1-flash-free"], "opencode/deepseek-v4.1-flash-free", "opencode/deepseek-v4.1-flash-free", "opencode-go/deepseek-v4.1-flash"))
+      .toBeNull();
+    expect(preferredOpenCodeFallback(offered, "opencode/claude-sonnet-5-5", "opencode/deepseek-v4.1-flash-free"))
+      .toBe("opencode/deepseek-v4.1-flash-free");
   });
 
   it("keeps price metadata on the list that stands in when both probes fail", async () => {

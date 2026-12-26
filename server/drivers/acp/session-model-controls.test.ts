@@ -191,4 +191,14 @@ describe("picking the session model before the setter runs", () => {
     expect(pick(support, "retired", session)).toMatchObject({ turn: { model: "one" }, notice: null });
     expect(pick({ displayName: "Agent" }, "retired", session)).toMatchObject({ turn: { model: "retired" }, notice: null });
   });
+
+  it("keeps the wanted model when the session is already on it or the full catalog still lists it", () => {
+    const support = { displayName: "Agent", fallbackModel: () => "one" };
+    const onWanted = { sessionConfigResult: { configOptions: [
+      { id: "model", type: "select", currentValue: "three", options: [{ value: "one", name: "One" }] },
+    ] } };
+    expect(pick(support, "three", onWanted)).toMatchObject({ turn: { model: "three" }, reportedModel: "three", notice: null });
+    const partialList = { sessionConfigResult: modern("one") };
+    expect(pick(support, "two", partialList)).toMatchObject({ turn: { model: "two" }, reportedModel: "two", notice: null });
+  });
 });
