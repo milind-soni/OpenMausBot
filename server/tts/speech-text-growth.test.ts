@@ -40,6 +40,7 @@ describe("speakable on a long reply", () => {
     ["tilde fences on one line", fill("~~~a"), 8_000],
     ["angle destinations never closed", fill("[a](<b)"), 10_000],
     ["only the inner parentheses close", fill("[a](b(c)"), 10_000],
+    ["unfinished titles before more links", fill('[a](b "notes) [c](doc) '), 10_000],
     ["images never closed", fill("!["), 3_000],
     ["image addresses never closed", fill("![a]("), 10_000],
     ["brackets never closed", fill("["), 3_000],
