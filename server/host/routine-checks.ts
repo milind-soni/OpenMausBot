@@ -206,7 +206,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   const changes = (): number => deps.connectionChanges?.() ?? 0;
   /** The last look at the connected apps, when it began, and the connection changes counted before it did. */
   let lookedUp: (ConnectedLook & { at: number; changes: number }) | undefined;
-  /** The apps each routine could read when it last looked by itself; none after a look that failed. */
+  /** The apps each routine's own last look settled as connected or not; none after a look that failed. */
   const lookedFor = new Map<string, ReadApp[]>();
 
   const save = (): void => {
@@ -287,7 +287,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     if (stands && !manual) return last;
     const look = await deps.look().catch(() => null);
     if (look) lookedUp = { ...look, at, changes: before };
-    lookedFor.set(routine.id, look ? readable : []);
+    // An app gone since the look before is not settled yet: the service's list may have come up short.
+    lookedFor.set(routine.id, look ? readable.filter((app) => last?.apps[app] !== true) : []);
     return look;
   }
 
@@ -316,7 +317,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const apps = look?.apps ?? null;
     // Each app reads one account, the same one tick after tick: the routine's choice, else the one read last.
     const here = look?.accounts(routine.botId) ?? null;
-    const picked: AppAccounts = {}, named: AppAccounts = {}, refused = new Set<ReadApp>();
+    const picked: AppAccounts = {}, named: AppAccounts = {}, only: AppAccounts = {}, refused = new Set<ReadApp>();
     for (const app of READ_APPS) {
       const chosen = routine.accounts?.[app];
       const pick = pickAccount(here ? here[app] ?? NO_ACCOUNTS : null, chosen, entry.accounts?.[app]);
@@ -329,6 +330,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       } else if (pick) {
         picked[app] = pick.id;
         if (pick.strict) named[app] = pick.id;
+        // Limited to an account the list leaves out, it names none: Composio refuses such a read while the app has several.
+        else if (chosen === undefined) only[app] = pick.id;
       }
     }
     // A run is held only to the accounts of the apps its checks read: a calendar check says nothing of which Gmail the
@@ -344,8 +347,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       const { [app]: _was, ...others } = entry.named ?? {};
       entry.named = named[app] !== undefined ? { ...others, [app]: named[app] } : others;
     };
-    // Each app's account is named even when it is the only one, so one connected while the read waits can't take its place.
-    const session = deps.reads.session(routine.botId, picked.gmail === undefined ? named : { gmail: picked.gmail, ...named }, look ? picked : undefined);
+    // An only account is named too, so one connected while the read waits can't take its place.
+    const session = deps.reads.session(routine.botId, only.gmail === undefined ? named : { gmail: only.gmail, ...named }, look ? only : undefined);
     report.session = session;
     const mayCheck = (app: ReadApp): boolean => apps?.[app] === true && deps.mayRead(routine.botId, app) && (context.manual || !readsBackOff(entry, app));
     for (const app of refused) {

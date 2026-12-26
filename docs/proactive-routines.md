@@ -146,9 +146,9 @@ there is no brief at all. Its row says
   about one check an hour reads the list, so an app connected on another device
   or on Composio's own site is noticed within about an hour, or when a sleeping
   Cloud next wakes. The next check always reads it while an app is being
-  connected here, after one is removed, once the routine or its bot may read
-  another app, after a read that failed and after a Cloud's sleep; **Run now**
-  always does.
+  connected here, after one is removed or drops off the list, once the routine
+  or its bot may read another app, after a read that failed and after a Cloud's
+  sleep; **Run now** always does.
 - **Wake.** Only the checks' next on-time job (a reminder, a prep) keeps the
   desktop awake or wakes a sleeping Cloud. Plain mail checks run whenever the
   machine is awake anyway.

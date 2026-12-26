@@ -155,6 +155,19 @@ describe("the connected apps list, as a routine's checks read it", () => {
     expect(mailReads()).toBe(1);
   });
 
+  it("is read by the next check too when an app that was connected is missing from it, then hourly", async () => {
+    const home = setup();
+    apps.connected = { gmail: true };
+    await home.next(1);
+    apps.connected = {};
+    expect(await home.next(1)).toEqual([1]);
+    apps.connected = { gmail: true };
+    expect(await home.next(1)).toEqual([1]);
+    expect(mailReads()).toBe(2);
+    apps.connected = {};
+    expect(await home.next(6)).toEqual([1, 1, 0, 0, 0, 1]);
+  });
+
   it("is read at once when the person runs the routine now", async () => {
     const home = setup();
     await home.next(1);
@@ -198,6 +211,23 @@ describe("the account a check reads when one is added or removed after it looked
     await home.next(2);
     expect(named("GMAIL_")).toEqual(new Set(["ca_mail"]));
     expect(named("GOOGLECALENDAR_")).toEqual(new Set(["ca_cal"]));
+  });
+
+  it("is never another than the one the routine is limited to while the list leaves that out: Composio refuses a read that names none of several", async () => {
+    const both = { gmail: active("ca_other", "ca_mine"), googlecalendar: active("ca_other_cal", "ca_mine_cal") };
+    Object.assign(apps, { connected: { gmail: true, googlecalendar: true }, accounts: both });
+    const home = setup();
+    home.edit({ accounts: { gmail: "ca_mine", googlecalendar: "ca_mine_cal" } });
+    const accountsRead = async () => {
+      apps.calls.length = 0;
+      await home.next(1);
+      return [...named("GMAIL_"), ...named("GOOGLECALENDAR_")];
+    };
+    expect(await accountsRead()).toEqual(["ca_mine", "ca_mine_cal"]);
+    apps.accounts = { gmail: active("ca_other"), googlecalendar: active("ca_other_cal") };
+    expect(await accountsRead()).toEqual([undefined, undefined]);
+    apps.accounts = both;
+    expect(await accountsRead()).toEqual(["ca_mine", "ca_mine_cal"]);
   });
 
   it("stays the one the routine is limited to when that was removed, so Composio refuses the read", async () => {
