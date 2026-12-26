@@ -77,7 +77,9 @@ function readViewPref(): FinderViewMode {
 }
 
 export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: string | null; backRef?: Ref<(leaving?: boolean) => void> }) {
-  const { bots, sections } = useStoreSelector((s) => ({ bots: s.bots, sections: s.sections }), sameFields);
+  const { bots, sections, under } = useStoreSelector((s) => ({
+    bots: s.bots, sections: s.sections, under: s.hydrated && [s.activeView, s.directPeer, s.selectedId, s.revealNonce].join(" "),
+  }), sameFields);
   const dispatch = useStoreDispatch();
   const visibleBots = useMemo(() => bots.filter((b) => !b.hidden), [bots]);
   const departments = useMemo(
@@ -652,13 +654,22 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
     dispatch({ type: "closeSkills" });
   };
   // `leaving`: a chat link or a notification leads elsewhere, so what is open in the window goes with it; unsaved text stays.
-  useImperativeHandle(backRef, () => (leaving) => {
+  const back = (leaving?: boolean) => {
     if (leaving && !busy && !pendingEditor()) return dispatch({ type: "closeSkills" });
     if (collisionItem && !busy) return closeCollision();
     if (pluginReview && !busy) return closePluginReview();
     if (prompt && !busy) return setPrompt(null);
     close();
-  });
+  };
+  useImperativeHandle(backRef, () => back);
+  // Another chat or page opened behind the window: from a notification the browser showed, or a bot just made from the app's menu.
+  // The first chat that appears there once the chats have loaded is nobody's choice, so the window stays.
+  const covered = useRef(under);
+  useEffect(() => {
+    const before = covered.current;
+    covered.current = under;
+    if (before && before !== under) back(true);
+  }, [under]);
   useModalDialog(dialog, () => {
     if (query && document.activeElement === searchRef.current) return setQuery("");
     close();

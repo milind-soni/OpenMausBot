@@ -25,18 +25,21 @@ let root: Root | undefined;
 function mount() {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
   const dispatch = vi.fn();
-  vi.spyOn(store, "useStore").mockReturnValue({
-    state: store.initialState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn(),
+  const held = vi.spyOn(store, "useStore");
+  const hold = (change: Partial<store.AppState>) => held.mockReturnValue({
+    state: { ...store.initialState, ...change }, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn(),
   } as unknown as ReturnType<typeof store.useStore>);
+  hold({});
   const launcher = document.createElement("button");
   const host = document.createElement("div");
   document.body.append(launcher, host);
   launcher.focus();
   root = createRoot(host);
   const backRef = createRef<(leaving?: boolean) => void>();
-  flushSync(() => root!.render(createElement(SkillsFinderPage, { backRef })));
+  const draw = () => flushSync(() => root!.render(createElement(SkillsFinderPage, { backRef })));
+  draw();
   const dialog = document.querySelector<HTMLElement>('[role="dialog"][data-skills-finder]')!;
-  return { launcher, dialog, dispatch, backRef };
+  return { launcher, dialog, dispatch, backRef, now: (change: Partial<store.AppState>) => { hold(change); draw(); } };
 }
 
 function press(key: string, options: KeyboardEventInit = {}) {
@@ -164,6 +167,18 @@ describe("Skills Finder window", () => {
     flushSync(() => backRef.current!(true));
     expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
   });
+
+  it.each<Partial<store.AppState>>([{ selectedId: "other" }, { revealNonce: 1 }, { activeView: "direct", directPeer: "ann@acme.test" }])(
+    "makes way when another chat opens behind it: %o", (opened) => {
+      const { dispatch, now } = mount();
+      const loaded = { hydrated: true as const, selectedId: "first" };
+      now(loaded);
+      now({ ...loaded, connected: true });
+      expect(dispatch, "nothing else closes it, nor does the first load of the chats on a slow link").not.toHaveBeenCalled();
+      now({ ...loaded, ...opened });
+      now({ ...loaded, ...opened, connected: true });
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
+    });
 
   it("is on the level of Settings, so Settings opened from the app's menu is in front of it", () => {
     const { dialog } = mount();
