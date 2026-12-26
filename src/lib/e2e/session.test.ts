@@ -467,6 +467,7 @@ const GO_AWAY_NORMAL = [0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const GO_AWAY_PROTOCOL = [0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
 /** A WindowUpdate {SYN} on stream 2: the computer may not open streams. */
 const COMPUTER_OPEN = [0, 1, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0];
+const COMPUTER_PING = [0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 9];
 
 describe("PhoneSession records and closes", () => {
   it("keeps a GoAway(3) still being opened when the socket closes 4001 and the pong deadline passes meanwhile", async () => {
@@ -547,10 +548,29 @@ describe("PhoneSession records and closes", () => {
       const drain = setInterval(() => (socket.bufferedAmount = Math.max(0, socket.bufferedAmount - 1_000)), 1);
       await vi.advanceTimersByTimeAsync(129);
       expect(session.state).toBe("open");
+      // What went out before the ping may still be on its way: three times as long for the answer.
+      await vi.advanceTimersByTimeAsync(80);
+      expect(session.state).toBe("open");
       await vi.advanceTimersByTimeAsync(30);
       expect(session.state).toBe("closed");
       expect(await session.closed).toBe(1001);
       clearInterval(drain);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for an answer behind a download for as long as records arrive", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, record } = fakeSession(undefined, { pingIntervalMs: 10, pingTimeoutMs: 40 });
+      const download = setInterval(() => record(...COMPUTER_PING), 30);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(session.state).toBe("open");
+      clearInterval(download);
+      await vi.advanceTimersByTimeAsync(45);
+      expect(session.state).toBe("closed");
+      expect(await session.closed).toBe(1001);
     } finally {
       vi.useRealTimers();
     }

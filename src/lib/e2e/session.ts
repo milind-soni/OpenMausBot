@@ -23,6 +23,8 @@ const RELAY_EXTRA_MS = 10_000;
 export const SEND_BUFFER_HIGH = 1024 * 1024;
 /** The browser WebSocket has no drain event, so a congested writer checks this often. */
 const DRAIN_POLL_MS = 5;
+/** How much longer an answer to a ping may take while a file is being sent (companion/src/e2e/session.ts has the same). */
+const BUSY_PING_TIMES = 3;
 /** The readable side holds this much before the computer is told to wait. */
 const READ_HIGH_WATER = 256 * 1024;
 /** The longest wait a 4503 can ask for. */
@@ -372,6 +374,8 @@ export class PhoneSession {
   #pingTimer: ReturnType<typeof setInterval>;
   #pongTimer: ReturnType<typeof setTimeout> | null = null;
   #awaitingPong: number | null = null;
+  /** When the last record from the computer arrived. */
+  #heardAt = 0;
   #pingCounter = 0;
   #drainWaiters: Array<() => void> = [];
   #removed = false;
@@ -465,6 +469,7 @@ export class PhoneSession {
       .then(
         (plaintext) => {
           if (this.#state !== "open") return;
+          this.#heardAt = Date.now();
           try {
             this.#mux.receive(decodeFrame(plaintext));
           } catch (error) {
@@ -523,6 +528,8 @@ export class PhoneSession {
     if (this.#awaitingPong !== null || this.#state !== "open") return;
     this.#pingCounter = (this.#pingCounter + 1) >>> 0;
     this.#awaitingPong = this.#pingCounter;
+    // Something on its way out before the ping arrives before it.
+    const answerMs = timeoutMs * (this.#socket.bufferedAmount + this.#unsealed > 0 ? BUSY_PING_TIMES : 1);
     this.#mux.ping(this.#pingCounter);
     // The deadline is for the computer's answer, so it starts once the ping has gone out, not while the ping waits
     // behind an upload. A socket that sends nothing for as long is stalled, and closes the same way.
@@ -534,13 +541,22 @@ export class PhoneSession {
       const check = () => {
         if (this.#state !== "open" || this.#awaitingPong !== ping) return;
         const now = this.#handed - this.#socket.bufferedAmount;
-        if (now >= pingSent) return void (this.#pongTimer = setTimeout(() => this.close(CLOSE.goingAway), timeoutMs));
+        if (now >= pingSent) return this.#awaitPong(Date.now(), answerMs);
         if (now > gone) [gone, since] = [now, Date.now()];
         else if (Date.now() - since >= timeoutMs) return this.close(CLOSE.goingAway);
         this.#pongTimer = setTimeout(check, DRAIN_POLL_MS);
       };
       check();
     });
+  }
+
+  /** The computer has `answerMs` for its answer, and again from every record of its own: the answer may wait behind a
+   * download. */
+  #awaitPong(since: number, answerMs: number): void {
+    this.#pongTimer = setTimeout(() => {
+      if (this.#heardAt > since) this.#awaitPong(this.#heardAt, answerMs);
+      else this.close(CLOSE.goingAway);
+    }, Math.max(0, since + answerMs - Date.now()));
   }
 
   /** Seals start now, in frame order, so each takes the next nonce; sends wait for every earlier record. A seal's

@@ -1,11 +1,12 @@
 import { EventEmitter } from "node:events";
 import { createPointConsent } from "./room-speech-consent.mjs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import http, { createServer } from "node:http";
 import { createConnection } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { Duplex } from "node:stream";
 import {
   DESKTOP_COMPANION_FIELD,
   pointTransport,
@@ -394,6 +395,73 @@ describe("desktop companion loopback relay", () => {
     const response = await fetch(`http://127.0.0.1:${relay.address().port}/api/bots`);
     expect(response.status).toBe(502);
     expect(fallback).not.toHaveBeenCalled();
+  });
+
+  describe("an upload over the encrypted connection", () => {
+    const FILE = Buffer.alloc(2 * 1024 * 1024, 7);
+    /** A file on its way through a relay whose connection takes one write at a time, when the test lets it. */
+    async function upload() {
+      const writes = [];
+      const stream = new Duplex({ read() {}, write(chunk, _encoding, done) {
+        if (chunk.length) writes.push({ chunk, done });
+        else done();
+      } });
+      const relay = await startDesktopCompanionRelay({
+        access, session: { openStream: async () => stream, shutdown() {} }, ports: [0],
+      });
+      const answer = new Promise((resolve, reject) => {
+        const request = http.request(`${relay.speech.origin}/api/attachments`, { method: "POST" }, async (response) => {
+          let text = "";
+          for await (const chunk of response) text += chunk;
+          resolve({ status: response.statusCode, text });
+        });
+        request.on("error", reject);
+        request.end(FILE);
+      });
+      return {
+        answer, relay, stream,
+        /** The bytes of one write, taken. */
+        async take() {
+          await vi.waitFor(() => expect(writes.length).toBeGreaterThan(0));
+          const { chunk, done } = writes.shift();
+          done();
+          await new Promise(setImmediate);
+          return chunk;
+        },
+      };
+    }
+
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("lasts as long as the other computer takes it", async () => {
+      const { answer, relay, stream, take } = await upload();
+      try {
+        const first = await take();
+        let left = FILE.length - (first.length - first.indexOf("\r\n\r\n") - 4);
+        while (left > 0) {
+          vi.advanceTimersByTime(20_000);
+          left -= (await take()).length;
+        }
+        vi.advanceTimersByTime(20_000);
+        stream.push("HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}");
+        await expect(answer).resolves.toEqual({ status: 201, text: "{}" });
+      } finally {
+        relay.close();
+      }
+    });
+
+    it.each([0, 3])("ends when the other computer takes nothing any more (after %i writes)", async (writes) => {
+      const { answer, relay, take } = await upload();
+      try {
+        for (let done = 0; done < writes; done++) await take();
+        await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+        vi.advanceTimersByTime(30_000);
+        await expect(answer).resolves.toMatchObject({ status: 502, text: expect.stringContaining("did not answer") });
+      } finally {
+        relay.close();
+      }
+    });
   });
 
   it.each([false, true])("closes an outbound event stream when its loopback client disconnects (session %s)", async (paired) => {
