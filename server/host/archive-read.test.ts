@@ -1,3 +1,7 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createRoomReads } from "./room-reads.ts";
 import type { WireGroup } from "../../shared/wire.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { personKey } from "../person-key.ts";
@@ -58,9 +62,8 @@ it("stops at the original cursor if a reply arrives while saving it", () => {
   expect(seen).not.toHaveBeenCalled();
 });
 
-it("marks only the archiver's room copies present before the archive save", () => {
+function teamFixture(reads: ReturnType<typeof createRoomReads>) {
   const reader = personKey({ id: "reader", email: "reader@example.invalid" });
-  let revision = "original";
   const ids = ["original"];
   const archiveItems = vi.fn(() => [...ids]), archiveSeen = vi.fn(), seen = vi.fn();
   const auth = { kind: "session", session: { id: "reader", email: "reader@example.invalid" } } as RequestAuth;
@@ -70,11 +73,35 @@ it("marks only the archiver's room copies present before the archive save", () =
     groupByThread: () => ({ id: "room" }),
     groupTaskByThread: () => ({ archivedAt: 123, archiveReadId: "room-generation" }),
   } as unknown as Store;
+  const prepare = vi.fn(() => "room-generation");
   const { prepareArchiveRead } = createArchiveRead({
-    journal: { prepare: () => "room-generation", finish: vi.fn(), recover: () => 0 }, recoverOwner: () => false, teamViewer: () => true, shared: () => true, archiveRecipient: () => reader, store, pending: () => false, place: { archiveItems: () => [], archiveSeen: seen }, inbox: { archiveItems, archiveSeen },
-    personRooms: { reads: { unreadRevision: () => revision } as never, personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
+    journal: { prepare, finish: vi.fn(), recover: () => 0 }, recoverOwner: () => false, teamViewer: () => true, shared: () => true, archiveRecipient: () => reader, store, pending: () => false, place: { archiveItems: () => [], archiveSeen: seen }, inbox: { archiveItems, archiveSeen },
+    personRooms: { reads, personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
     team: true, live: () => true, soleViewer: () => false, privateTo: () => null,
   });
+  return { prepareArchiveRead, auth, ids, archiveItems, archiveSeen, seen, reader, prepare };
+}
+
+it("allows a manual archive without a read update if the room file cannot load", () => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-read-"));
+  try {
+    const file = join(dir, "room-reads.json");
+    const original = JSON.stringify({ version: 2, reads: {} });
+    writeFileSync(file, original);
+    const { prepareArchiveRead, auth, prepare, archiveSeen } = teamFixture(createRoomReads(dir));
+    expect(prepareArchiveRead(auth, "source")).toBeUndefined();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(archiveSeen).not.toHaveBeenCalled();
+    expect(readFileSync(file, "utf8")).toBe(original);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("marks only the archiver's room copies present before the archive save", () => {
+  let revision = "original";
+  const { prepareArchiveRead, auth, ids, archiveItems, archiveSeen, seen, reader } =
+    teamFixture({ unreadRevision: () => revision } as never);
   const commit = prepareArchiveRead(auth, "source")!;
   ids.push("later");
   commit();

@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as atomic from "../atomic.ts";
 import type { Notification } from "../../shared/notification.ts";
 import { ADA, key, BEN, CARL, CLEO, session, teamInbox } from "../testing/team-inbox-fixture.ts";
 import { PERSON_INBOX_FILE } from "./person-inbox.ts";
@@ -484,11 +485,15 @@ it("archives only the reader's original room copies and preserves them on a fail
   post(ben, "later");
   const apply = () => f.team.inbox.archiveSeen(ben, "room-thread", ids);
   const file = join(f.dataDir, PERSON_INBOX_FILE);
-  renameSync(file, join(f.dataDir, "saved"));
-  mkdirSync(file);
-  expect(apply).toThrow();
-  expect(f.team.inbox.unseen(ben)).toHaveLength(2);
-  rmdirSync(file);
+  const before = readFileSync(file);
+  const write = vi.spyOn(atomic, "writeFileAtomic").mockImplementationOnce(() => { throw new Error("disk full"); });
+  try {
+    expect(apply).toThrow();
+    expect(f.team.inbox.unseen(ben)).toHaveLength(2);
+    expect(readFileSync(file)).toEqual(before);
+  } finally {
+    write.mockRestore();
+  }
   apply();
   f.restart();
   apply();

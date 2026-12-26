@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as atomic from "../atomic.ts";
 import type { Notification } from "../../shared/notification.ts";
 import type { PersonWait } from "../../shared/person-wait.ts";
 import type { OptionCardData } from "../../shared/wire.ts";
@@ -536,11 +537,15 @@ it("archives only the original owner copies and rolls back a failed write", () =
   expect(f.inbox.archiveItems(GUEST, "eli-main")).toEqual([]);
   f.inbox.message("eli", "eli-main", "Later");
   const file = join(f.dataDir, PLACE_INBOX_FILE);
-  rmSync(file);
-  mkdirSync(file);
-  expect(() => f.inbox.archiveSeen("eli-main", ids)).toThrow();
-  expect(f.inbox.archiveItems(OWNER, "eli-main")).toHaveLength(2);
-  rmSync(file, { recursive: true });
+  const before = readFileSync(file);
+  const write = vi.spyOn(atomic, "writeFileAtomic").mockImplementationOnce(() => { throw new Error("disk full"); });
+  try {
+    expect(() => f.inbox.archiveSeen("eli-main", ids)).toThrow();
+    expect(f.inbox.archiveItems(OWNER, "eli-main")).toHaveLength(2);
+    expect(readFileSync(file)).toEqual(before);
+  } finally {
+    write.mockRestore();
+  }
   f.inbox.archiveSeen("eli-main", ids);
   expect(f.inbox.archiveItems(OWNER, "eli-main")).toHaveLength(1);
   expect(f.inbox.archiveItems(OWNER, "eli-main")).not.toContain(ids[0]);

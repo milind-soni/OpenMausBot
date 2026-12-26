@@ -3,7 +3,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { Store } from "../store.ts";
 import type { PlaceInbox } from "./place-inbox.ts";
 import type { PersonInbox } from "./person-inbox.ts";
-import type { createPersonRooms } from "./room-reads.ts";
+import { RoomReadsUnavailable, type createPersonRooms } from "./room-reads.ts";
 
 import { sameArchive, archiveJournal, type ArchiveSnapshot } from "./archive-journal.ts";
 
@@ -38,11 +38,12 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     const room = store.groupByThread(threadId);
     const bot = room ? undefined : store.botByThread(threadId);
     if (!room && !bot) return;
+    const shared = deps.team && (Boolean(room) || deps.shared(threadId));
     return {
       threadId, newest: store.newestMessageId(threadId), cursor: readCursor(threadId).lastReadMessageId,
       target: room ? { kind: "room", id: room.id } : { kind: "bot", id: bot!.id },
       viewer: deps.team && person
-        ? { kind: "team", person, recipient, items, shared: Boolean(room) || deps.shared(threadId), revision: personRooms.reads?.unreadRevision(room?.id, person, threadId) }
+        ? { kind: "team", person, recipient, items, shared, revision: shared ? personRooms.reads?.unreadRevision(room?.id, person, threadId) : undefined }
         : { kind: "sole", person, items },
     };
   }
@@ -93,7 +94,13 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     const items = deps.team
       ? (recipient ? deps.inbox.archiveItems(recipient, threadId) : [])
       : deps.place?.archiveItems(auth, threadId) ?? [];
-    const saved = snapshot(threadId, person, recipient, items);
+    let saved: ArchiveSnapshot | undefined;
+    try {
+      saved = snapshot(threadId, person, recipient, items);
+    } catch (error) {
+      if (error instanceof RoomReadsUnavailable) return;
+      throw error;
+    }
     if (!saved) return;
     const archiveReadId = deps.journal.prepare(saved);
     return Object.assign(() => {

@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, renameSync, rmdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -58,7 +58,7 @@ describe("manual archive on a Team Cloud", () => {
     expect(await unread("ada", threadId)).toBeFalsy();
   });
 
-  it("recovers a failed room read on restart without reading for another member", async () => {
+  it.each([false, true])("recovers only unchanged room reads on restart (older writer: %s)", async (rollback) => {
     const created = await as("bob", "POST", `/api/groups/${room}/tasks`, { activate: false });
     const threadId = created.body.task.threadId as string;
     for (const who of ["bob", "ada"]) {
@@ -77,10 +77,14 @@ describe("manual archive on a Team Cloud", () => {
       rmdirSync(file);
       renameSync(file + ".saved", file);
     }
+    if (rollback) {
+      const { reads } = JSON.parse(readFileSync(file, "utf8"));
+      writeFileSync(file, JSON.stringify({ version: 1, reads }));
+    }
     await team.relaunch();
     expect(readdirSync(journal)).toEqual([]);
     expect((await as("ada", "PATCH", path, { archivedAt: null })).status).toBe(200);
     expect(await unread("bob", threadId)).toBe(true);
-    expect(await unread("ada", threadId)).toBeFalsy();
+    expect(Boolean(await unread("ada", threadId))).toBe(rollback);
   }, hostTimeout(180_000));
 });
