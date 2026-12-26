@@ -1,5 +1,6 @@
 import { userError } from "../user-errors.ts";
 import { basename, join } from "node:path";
+import { buffer as readWhole } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 
 import type { BotsResponse, SearchResponse, ThreadListGuards, WireBot, WireGroup } from "../../shared/wire.ts";
@@ -10,12 +11,12 @@ import { defaultBotPerson } from "../../shared/default-bot.ts";
 import { ownChatIn } from "../../shared/own-chat.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
 import {
-  ATTACHMENTS_DIR, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
+  ATTACHMENTS_DIR, attachmentExists, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
   openAttachment, parseAudioRange, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
 } from "../attachments.ts";
 import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
-import { memberGroup, type Viewer, type VisibleSet } from "../bot-visibility.ts";
+import { memberGroup, type PathSubject, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import { readDepartmentMeta } from "../section-context.ts";
 import { pageBotTasks, withoutFinishedRuns } from "../thread-paging.ts";
 import { asksForActiveRuns, asksForThreadPages, narrowedBot } from "./thread-pages.ts";
@@ -31,6 +32,8 @@ import {
   canOpenOutsideWorkspaceMessageFile, listMessageFolder, MESSAGE_FILE_DOWNLOAD_MAX_BYTES, MESSAGE_FILE_MAX_BYTES, messageAttachmentName, messageFileDisposition, messageFileDownloadName, messageFolderEntryName,
   messageImageTargetAt, messageReferencesFile, openMessageFile, openMessageFolderEntry, openOutsideWorkspaceMessageFile, referencedFileName,
 } from "../message-file.ts";
+import { smallPictures } from "../pictures/small-pictures.ts";
+import { smallPictureSide } from "../../shared/small-picture.ts";
 import { ownerOrAdmin, resolveRequestAuth, type RequestAuth, type ResolveOptions } from "../request-auth.ts";
 import type { queuedSteerSnapshot } from "../steer-queue.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
@@ -78,6 +81,7 @@ export interface ThreadRouteDeps {
   /** The bots in this person's own order (a Team Cloud's User); the team's order anywhere else. */
   botOrderFor?(auth: RequestAuth, bots: readonly BotRecord[]): readonly BotRecord[];
   visibleTo(viewer: Viewer): VisibleSet;
+  subjectVisible(subject: PathSubject, visible: VisibleSet): boolean;
   /** Whether a Team Cloud's page may ask for each bot on the person's own chat (`?own=1`). */
   opensOwnChats?(): boolean;
   /** A Team Cloud: gives a member their own MausBot once, before their first list of bots. */
@@ -105,7 +109,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     store, userName: userNameFor, sessions, groupUsageReader, lendingEnabled,
     hostedWorkspace: HOSTED_WORKSPACE, sessionCookie: SESSION_COOKIE, loopback: LOOPBACK, defaultPage: DEFAULT_PAGE,
     pageSize, messagePage, messagePageBefore, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
-    botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo,
+    botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, subjectVisible,
   } = deps;
   const mediaLinks = new MessageMediaLinks();
   const snapshotPage = (threadId: string, limit: number | undefined, tail: number | undefined, cursor: string | undefined) =>
@@ -131,6 +135,15 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     const desktopMutationToken = deps.desktopMutationToken();
     const companionMutationToken = deps.companionMutationToken();
     const cliOwnerToken = deps.cliOwnerToken();
+    /** Asked again after a wait: a sign-out or a lost membership in between must not be answered with what it hid. */
+    const signedOut = async (): Promise<{ status: number; body: object } | null> => {
+      if (auth.kind !== "session") return null;
+      if (HOSTED_WORKSPACE) {
+        const failure = workspaceAccess ? await workspaceAccess.authorize(req, auth) : { status: 503, error: "Workspace sign-in is unavailable." };
+        if (failure) return { status: failure.status, body: { error: failure.error } };
+      }
+      return sessions.isLive(auth.session.id) ? null : { status: 401, body: userError("serverError.auth.sessionRevoked") };
+    };
     if (method === "GET" && path === "/api/bots") {
       if (backgroundWhileAsleep(path, req.headers)) return answerAsleep(res, json);
       try { groupUsageReader.refresh(); } catch { }
@@ -229,9 +242,16 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       }
       const message = readMessage(m[1], m[2]);
       if (!message?.png) return json(res, 404, { error: "no image on that message" });
-      const bytes = Buffer.from(message.png, "base64");
+      const png = message.png, stored = () => Buffer.from(png, "base64");
+      const side = smallPictureSide(url.searchParams.get("side"));
+      const small = side && await smallPictures.of(Buffer.byteLength(png, "base64"), async () => stored(), side);
+      const refused = side && await signedOut();
+      if (refused) return json(res, refused.status, refused.body);
+      if (side && !visibleTo(viewerFor(auth)).thread(m[1]!)) return json(res, 404, { error: "no such conversation" });
+      if (side && readMessage(m[1]!, m[2]!)?.png !== png) return json(res, 404, { error: "no image on that message" });
+      const bytes = small || stored();
       res.writeHead(200, {
-        "content-type": message.mime ?? "image/png",
+        "content-type": small ? "image/jpeg" : message.mime ?? "image/png",
         "content-length": String(bytes.byteLength),
         "cache-control": "private, no-store",
       });
@@ -391,9 +411,17 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           res.writeHead(416, { "content-range": `bytes */${file.bytes}`, "cache-control": "private, no-store", "x-content-type-options": "nosniff" });
           return res.end();
         }
-        const [start, end] = range.kind === "range" ? [range.start, range.end] : [0, file.bytes - 1];
+        const side = smallPictureSide(streamsMessageImage ? url.searchParams.get("side") : body?.side);
+        const { handle, bytes: size } = file;
+        const small = side && file.mime.startsWith("image/") && file.bytes <= MESSAGE_FILE_MAX_BYTES ? await smallPictures.of(file.bytes, () => readWhole(handle.createReadStream({ start: 0, end: size - 1, autoClose: false })), side) : null;
+        const refused = side && await signedOut();
+        if (refused) return json(res, refused.status, refused.body);
+        if (side && !visibleTo(viewerFor(auth)).thread(threadId)) return json(res, 404, { error: "no such conversation" });
+        if (side && !readMessage(threadId, message.id)) return json(res, 404, { error: "no such message" });
+        if (small) res.removeHeader("x-openmausbot-kept-original");
+        const [start, end] = range.kind === "range" ? [range.start, range.end] : [0, (small?.length ?? file.bytes) - 1];
         res.writeHead(range.kind === "range" ? 206 : 200, {
-          "content-type": file.mime,
+          "content-type": small ? "image/jpeg" : file.mime,
           "content-length": String(end - start + 1),
           ...(range.kind === "range" ? { "content-range": `bytes ${start}-${end}/${file.bytes}` } : {}),
           ...(mediaGrant ? { "accept-ranges": "bytes" } : {}),
@@ -413,7 +441,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
               }
             : {}),
         });
-        if (file.bytes === 0) return res.end();
+        if (small || file.bytes === 0) return res.end(small ?? undefined);
         try {
           await pipeline(file.handle.createReadStream({ start, end, autoClose: true }), res);
         } catch {
@@ -554,6 +582,18 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         "cache-control": "private, no-store",
         "x-content-type-options": "nosniff",
       };
+      const side = smallPictureSide(url.searchParams.get("side"));
+      const name = m[1]!;
+      if (side && attachment.mime.startsWith("image/")) {
+        const small = await smallPictures.of(size, () => readWhole(attachment.stream(0, size - 1)), side);
+        const refused = await signedOut();
+        if (refused) return json(res, refused.status, refused.body);
+        if (!attachmentExists(name) || !subjectVisible({ kind: "attachment", name }, visibleTo(viewerFor(auth)))) return json(res, 404, { error: "no such attachment" });
+        if (small) {
+          res.writeHead(200, { ...headers, "content-type": "image/jpeg", "content-length": String(small.length) });
+          return res.end(small);
+        }
+      }
       if (attachment.mime.startsWith("audio/")) {
         const rawRange = Array.isArray(req.headers.range) ? req.headers.range[0] : req.headers.range;
         const range = parseAudioRange(rawRange, size);
