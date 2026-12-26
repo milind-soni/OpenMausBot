@@ -1,6 +1,6 @@
 // The native tee goes into bug reports, so this checks that the writer actually redacts.
 import * as fsp from "node:fs/promises";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -112,6 +112,15 @@ const file = (threadId: string) => join(NATIVE_DIR, `${threadId}.ndjson`);
 const rows = (threadId: string) => existsSync(file(threadId))
   ? readFileSync(file(threadId), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { dir: string; msg: Record<string, unknown> })
   : [];
+
+/** Runs `script` in a process of its own, which writes this file's logs: `line(threadId, dir, n)` appends one. */
+const runScript = (script: string) => {
+  const url = (path: string) => JSON.stringify(pathToFileURL(join(import.meta.dirname, path)).href);
+  return spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", `const { appendNative } = await import(${url("native.ts")});
+    const { exitPastStuckLogs } = await import(${url("../thread-log-rotation.ts")});
+    const line = (threadId, dir, n) => appendNative(threadId, { dir, source: "claude.sdk.message", msg: { type: "assistant", n } });
+    ${script}`], { env: { ...process.env, OMB_DATA_DIR: dirname(NATIVE_DIR) }, encoding: "utf8", timeout: 12_000 });
+};
 
 const stuck: Array<() => void> = [];
 
@@ -258,13 +267,17 @@ describe("the native tee", () => {
     { left: "every held line", threadId: "t-exit", dir: "in" },
     { left: "the line an append had not written yet, and those after it", threadId: "t-exit-cut", dir: "out" },
   ])("writes $left when the process exits", ({ threadId, dir }) => {
-    const script = `const { appendNative } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "native.ts")).href)});
-      for (let n = 0; n < 5; n++) appendNative(${JSON.stringify(threadId)}, { dir: n ? "in" : ${JSON.stringify(dir)}, source: "claude.sdk.message", msg: { type: "assistant", n } });
-      process.exit(0);`;
-    const child = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", script], {
-      env: { ...process.env, OMB_DATA_DIR: dirname(NATIVE_DIR) }, encoding: "utf8",
-    });
-    expect(child.status, child.stderr).toBe(0);
+    const child = runScript(`for (let n = 0; n < 5; n++) line(${JSON.stringify(threadId)}, n ? "in" : ${JSON.stringify(dir)}, n);
+      exitPastStuckLogs(75);`);
+    expect(child.status, child.stderr).toBe(75);
     expect(rows(threadId).map((row) => row.msg.n)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it.skipIf(process.platform === "win32")("ends the process although one log's disk does not answer, with the other logs written", () => {
+    execFileSync("mkfifo", [file("t-exit-stuck")]); // opening a pipe nobody reads never returns, as on such a disk
+    const child = runScript(`line("t-exit-stuck", "out", 0);
+      setTimeout(() => { line("t-exit-beside", "in", 1); exitPastStuckLogs(0); }, 1_500);`);
+    expect(child.signal, child.stderr).toBe("SIGKILL");
+    expect(rows("t-exit-beside").map((row) => row.msg.n)).toEqual([1]);
   });
 });

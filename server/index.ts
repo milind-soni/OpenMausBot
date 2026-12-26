@@ -479,7 +479,7 @@ import { conversationFolder, createAppFileSaver, fileFetchIn, savesAppFiles } fr
 import { testDisk } from "./app-file-space.ts"; import { createAppFileSendGuard } from "./app-file-guard.ts";
 import { isScriptThread } from "./routine-script-thread.ts";
 import { connectorAccessDecision, describeConnectorScopes } from "../shared/connector-scopes.ts";
-import { bindThreadLogCapProvider, threadLogCapOrDefault } from "./thread-log-rotation.ts";
+import { bindThreadLogCapProvider, exitPastStuckLogs, threadLogCapOrDefault } from "./thread-log-rotation.ts";
 import { settleDirectRoot } from "./host/direct-settlement.ts";
 import { createTunnelRequestHandler, doorBaseUrl, startWebhookIngress } from "./webhook-ingress.ts"; import { createBotApiHost } from "./bot-api-host.ts"; import { cookieKeptFromOtherPorts, ownAddressMatcher } from "./platform/app-admin.ts"; import { pairCommand } from "./cli-invocation.ts"; import { createCustomersRoutes } from "./routes/customers.ts"; import { tenantsUsedHere } from "./license-tenants.ts"; import { BotApiManager } from "./bot-api.ts"; import { BOT_API_PARTS, BOT_API_REFUSAL, BOT_API_TOOLS, botApiRouteRefused } from "./bot-api-fence.ts";
 import { addressFor } from "./webhook-address.ts";
@@ -14329,7 +14329,7 @@ const gracefulShutdown = createGracefulShutdown({
       flushLaterSaves(); closeMessageDb(); closeThreadRows(); automationQueues.close();
       mcpOAuth.dispose();
       markEngineRunClean(); releaseDataDirLeaseAtExit(); // before the lease: the next server must not sweep this run
-      process.exit(restartRequested && exitCode === 0 ? RESTART_EXIT_CODE : exitCode);
+      exitPastStuckLogs(restartRequested && exitCode === 0 ? RESTART_EXIT_CODE : exitCode);
     };
     // Streamed text and lines queued after the cleanup flush reach disk before exit; the deadline already elapsed, so the wait is short.
     void bus.flushWithin(1_000).then((done) => {
@@ -14343,4 +14343,4 @@ const gracefulShutdown = createGracefulShutdown({
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => gracefulShutdown());
-installCrashGuard({ failTurn: (turn) => watchdog.fail(turn.threadId), redact: redactSecretsInText, shutdown: (code) => { /* Fatal: no flush of what memory holds (ledgers, journals, sessions, bus, registries); running turns stay "running" in the runtime store, so the next start reruns them. Engines are stopped so none is orphaned. */ companyShutdown = true; try { noteTurnsCutByShutdown(); } catch { /* best effort */ } void Promise.race([registry.disposeAll(), new Promise((done) => setTimeout(done, 5_000))]).catch(() => {}).finally(() => { releaseDataDirLeaseAtExit(); process.exit(code); }); } }); threadMaps.start(keepThreadEntry(store, threadBusy));
+installCrashGuard({ failTurn: (turn) => watchdog.fail(turn.threadId), redact: redactSecretsInText, shutdown: (code) => { /* Fatal: no flush of what memory holds (ledgers, journals, sessions, bus, registries); running turns stay "running" in the runtime store, so the next start reruns them. Engines are stopped so none is orphaned. */ companyShutdown = true; try { noteTurnsCutByShutdown(); } catch { /* best effort */ } void Promise.race([registry.disposeAll(), new Promise((done) => setTimeout(done, 5_000))]).catch(() => {}).finally(() => { releaseDataDirLeaseAtExit(); exitPastStuckLogs(code); }); } }); threadMaps.start(keepThreadEntry(store, threadBusy));

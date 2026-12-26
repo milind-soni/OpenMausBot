@@ -33,12 +33,15 @@ export function forgetThreadLogSize(file: string): void {
 
 export type ThreadLogAppend = (path: string, data: string, options?: { mode?: number }) => void | Promise<void>;
 
+/** A log write that runs for longer is stuck: its disk does not answer. */
+export const STUCK_MS = 500;
+
 /** The logs being written: an append, and the trim that may follow it. `removed` once the log was deleted meanwhile. */
-const writing = new Map<string, { removed: boolean }>();
+const writing = new Map<string, { since: number; removed: boolean }>();
 
 /** Appends to a conversation's log and keeps the log within its cap. The caller makes one append to a log at a time. */
 export async function appendThreadLog(file: string, payload: string, append: ThreadLogAppend = appendFile): Promise<void> {
-  const write = { removed: false };
+  const write = { since: Date.now(), removed: false };
   writing.set(file, write);
   try {
     await append(file, payload, { mode: 0o600 });
@@ -60,6 +63,14 @@ export function removeThreadLog(file: string): void {
   try {
     unlinkSync(file);
   } catch {}
+}
+
+/** Ends the process. Node waits for its file threads as it exits, and a stuck log keeps one of them for good, so with one
+ * the process is killed once every exit handler has run. */
+export function exitPastStuckLogs(code: number): never {
+  const now = Date.now();
+  if ([...writing.values()].some((write) => now - write.since > STUCK_MS)) process.once("exit", () => process.kill(process.pid, "SIGKILL"));
+  process.exit(code);
 }
 
 export async function capThreadLog(file: string, maxBytes: number | null, appendedBytes?: number): Promise<void> {

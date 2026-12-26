@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { NATIVE_DIR } from "../config.ts";
 import { redactSecrets } from "../redact.ts";
-import { appendThreadLog } from "../thread-log-rotation.ts";
+import { appendThreadLog, STUCK_MS } from "../thread-log-rotation.ts";
 
 const INLINE_DATA_CHARS = 1024;
 const DATA_URL = /^data:[^,;]{0,100};base64,/;
@@ -16,8 +16,6 @@ const MAX_HELD_CHARS = 256 * 1024;
 /** Appends at once. One that is stuck keeps a thread of libuv's pool, which has four unless set otherwise and serves
  * every other file as well. */
 const MAX_APPENDS = 2;
-/** An append that waits or runs for longer is stuck: its disk does not answer. */
-const STUCK_MS = 500;
 /** What a stuck log may hold back; past it, the lines it holds are dropped and counted. */
 const MAX_STUCK_CHARS = 1024 * 1024;
 
@@ -186,7 +184,7 @@ function take(threadId: string): string {
 process.once("exit", () => {
   for (const threadId of new Set([...writing.keys(), ...held.keys()])) {
     const cut = writing.get(threadId);
-    // Writing to a stuck log here would hang the exit as well.
+    // Writing to a stuck log would never return, and the other logs' lines are still to come.
     if (cut?.payload && stuck(cut)) continue;
     const payload = (cut?.payload ?? "") + take(threadId);
     try {
