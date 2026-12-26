@@ -1,8 +1,9 @@
+import { STOPPED_TURN_NAME } from "../../shared/client-cancel";
 import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "@/lib/activity-runs";
 import type { Message } from "@/state/store";
 import type { SkillBatchItemStatus } from "../../shared/skill-request";
-import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, transcriptTailAnchor, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
+import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, chatTailAnchor, transcriptTailAnchor, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
 
 describe("simple row layout around routine messages", () => {
   it("never tucks an automation row under the bot message or card above it and keeps bubble joins broken", () => {
@@ -143,6 +144,25 @@ describe("skill-update cards with Show tool calls off", () => {
 });
 
 describe("transcript tail anchors", () => {
+  const plan: Message = { id: "p", role: "bot", kind: "activity", at: 1, tool: { name: "TodoWrite", ok: true, input: "- [ ] Read" } };
+  const empty = { ...plan, id: "empty", tool: { ...plan.tool!, input: "{}" } };
+  const stop = { ...plan, id: "stop", tool: { name: STOPPED_TURN_NAME, ok: false } };
+  for (const showTools of [true, false]) {
+    it(`skips stops drawn inside plans (tools ${showTools})`, () => {
+      const anchor = chatTailAnchor([plan, stop], new Set(), showTools);
+      expect(anchor(stop)).toBe(false);
+      expect(anchor(plan)).toBe(true);
+      expect(chatTailAnchor([stop], new Set(), showTools)(stop)).toBe(true);
+    });
+
+    it(`uses the latest plan steps and liveness (tools ${showTools})`, () => {
+      const anchor = chatTailAnchor([plan, empty], new Set(), showTools);
+      expect(anchor(empty)).toBe(false);
+      expect(anchor(plan)).toBe(false);
+      expect(chatTailAnchor([plan, empty], new Set([empty.id]), showTools)(empty)).toBe(true);
+    });
+  }
+
   it("keeps answers and notices above folded or hidden tools", () => {
     const step: Message = { id: "s", role: "bot", kind: "activity", at: 1, tool: { name: "read_file", ok: true } };
     for (const anchor of Object.values(transcriptTailAnchor)) {
