@@ -15,6 +15,7 @@ import { publishedMessages } from "../../harness/text-items.testkit.ts";
 import { promptSplitFingerprints, writePromptSplitReceipt } from "../prompt-split.ts";
 import { classifyError } from "../retry.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { flushNativeLog } from "../native.ts";
 import { skipSubscriptionAuthForLocalInject } from "../local-inject.ts";
 import { CustomAcpDriver } from "./custom.ts";
 import { acpMediaUri } from "./media-links.ts";
@@ -479,6 +480,7 @@ describe("ACP turns (fake CLI)", () => {
       { type: "text", text: "What is this?" },
       { type: "image", data: base64, mimeType: "image/webp" },
     ]);
+    await flushNativeLog("t-acp-native-image");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-acp-native-image.ndjson"), "utf8");
     expect(nativeLog).not.toContain(base64);
     expect(nativeLog).toContain(`[image data: ${base64.length} base64 chars]`);
@@ -2493,7 +2495,10 @@ describe("ACP turns (fake CLI)", () => {
     const done = await recorder.until((e) => e.type === "turn.completed");
     expect(done).toMatchObject({ ok: false });
     const err = recorder.events.find((e) => e.type === "runtime.error")!;
-    expect(err.message).toMatch(/model not found/);
+    expect(err).toMatchObject({
+      message: "Select Model Test can't use the model m-nope here, so choose another model for this bot.",
+      text: { key: "chat.notice.modelNoRoute" }, unsent: true,
+    });
     expect(recorder.events.some((e) => e.type === "content.delta")).toBe(false);
   });
 

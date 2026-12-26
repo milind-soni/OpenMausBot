@@ -63,11 +63,20 @@ export function isBotTextRow(message: Message, botId: string): boolean {
   return bubbleGroup(message, botId) === "bot";
 }
 
-/** A transcript row that draws nothing: a reaction, MausBot's follow-up (drawn under its intro), or a tool step or work
- * summary while tool calls are hidden. A plan step stays: it is the plan card. */
+/** A skill change already answered or expired ("Skill updated · Allowed"): a receipt, shown with the rest of the tool
+ * activity. One the bot applied on its own stays, because Undo and Share are only on its line, and so does one that says
+ * what went wrong. */
+export function settledSkillCard(message: Message): boolean {
+  const card = message.kind === "options" ? message.card : undefined;
+  if (!card || !(card.skillRequest || card.skillBatch) || !(card.answered || card.expired === true)) return false;
+  return !card.autoApplied && !card.held && !card.skillBatch?.items.some((item) => item.status === "failed");
+}
+
+/** A transcript row that draws nothing: a reaction, MausBot's follow-up (drawn under its intro), or a tool step, work
+ * summary or settled skill card while tool calls are hidden. A plan step stays: it is the plan card. */
 export function quietRow(message: Message, showToolCalls: boolean): boolean {
   if (message.reaction || message.helperFollowup) return true;
-  if (message.kind === "digest") return !showToolCalls;
+  if (message.kind === "digest" || settledSkillCard(message)) return !showToolCalls;
   if (message.kind !== "activity" || showToolCalls) return false;
   if (isPlanStep(message) || message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || isStatusActivity(message)) return false;
   return !(message.tool && failedTurnCause(message.tool.name) !== null);

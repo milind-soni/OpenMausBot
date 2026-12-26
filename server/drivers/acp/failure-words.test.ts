@@ -36,6 +36,27 @@ describe("acpRuntimeFailure: an MCP server that failed to connect at session sta
   });
 });
 
+describe("acpRuntimeFailure: a model the agent refuses to switch to", () => {
+  const refused = (message: string, code = -32602) => Object.assign(new Error(`${message} (session/set_config_option)`), { code });
+
+  it("names the model and what to do", () => {
+    expect(acpRuntimeFailure(refused("Invalid params: model not found: ollama-cloud/deepseek-v4.1-flash:1017"), "OpenCode")).toEqual({
+      message: "OpenCode can't use the model ollama-cloud/deepseek-v4.1-flash:1017 here, so choose another model for this bot.",
+      text: { key: "chat.notice.modelNoRoute", params: { provider: "OpenCode", model: "ollama-cloud/deepseek-v4.1-flash:1017" } },
+    });
+  });
+
+  it.each(["Invalid params: model not found", 'Invalid params: model not found: ["deepseek-official","deepseek-v4-pro"]'])("leaves out an id nobody could read: %s", (message) => {
+    expect(acpRuntimeFailure(refused(message), "DeepSeek Harness")).toMatchObject({ text: { key: "chat.notice.modelNoRouteUnnamed", params: { provider: "DeepSeek Harness" } } });
+  });
+
+  it("leaves other refusals, and the words quoted in another failure, as they were", () => {
+    for (const error of [refused("Invalid params: sessionId"), refused("Internal error: Invalid params: model not found: m-one"), refused("Invalid params: model not found: m-one", -32603)]) {
+      expect(acpRuntimeFailure(error, "OpenCode")).toEqual({ message: error.message });
+    }
+  });
+});
+
 describe("acpRuntimeFailure: a usage limit the engine reports as a failed turn", () => {
   it("carries the limit and the reset omp's provider named, so a backup takes the next turn", () => {
     const message = "Provider request failed: Codex error event: The usage limit has been reached (code=usage_limit_reached) retry-after-ms=3600000";

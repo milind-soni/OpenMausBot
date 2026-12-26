@@ -11,6 +11,7 @@ import * as mdb from "./message-db.ts";
 import { cardRowsSince, openCardPath, SIGN_IN_ROWS_SQL, signInCardsSince } from "./open-card-path.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { Store, type Message } from "./store.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { THREAD_IDLE_MS, ThreadCache } from "./thread-cache.ts";
 import { needsYouNow, type TodayViewer } from "./today.ts";
 
@@ -240,4 +241,4 @@ it("answers as the whole conversation does, whatever its branches, room, age and
   }
   expect(judged).toBeGreaterThan(300);
   expect(bounded).toBeGreaterThan(100);
-});
+}, hostTimeout(60_000));

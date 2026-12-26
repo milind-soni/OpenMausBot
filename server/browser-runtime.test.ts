@@ -1635,19 +1635,26 @@ describe("one time budget per bot call", () => {
   });
 
   it("cuts a hung action short at the budget, not at the longer engine timeout, counting its wait in the lane", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const value = runtime({ requestTimeoutMs: 10_000, laneWaitMs: 1_000, callBudgetMs: 1_500, followUpReserveMs: 200 });
     const daemon = daemonSpec();
     try {
-      const holding = value.withSecretInput("s", daemon.spec, async () => { await new Promise((resolve) => setTimeout(resolve, 400)); return { ok: true, text: "typed" }; });
-      const started = Date.now();
-      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" }))
-        .resolves.toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this hang call") }] });
-      const elapsed = Date.now() - started;
-      expect(elapsed).toBeGreaterThanOrEqual(400);
-      expect(elapsed).toBeLessThan(1_500);
-      expect(value.interrupted("s")).toBe(true);
+      const typed = deferred();
+      const holding = value.withSecretInput("s", daemon.spec, async () => { await typed.promise; return { ok: true, text: "typed" }; });
+      let answered = false;
+      const lost = value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" }).finally(() => { answered = true; });
+      await vi.advanceTimersByTimeAsync(400);
+      expect(daemon.calls()).toEqual([]);
+      typed.resolve();
       await holding;
+      do await new Promise((resolve) => setImmediate(resolve)); while (!daemon.calls().length);
+      await vi.advanceTimersByTimeAsync(899);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await lost).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this hang call") }] });
+      expect(value.interrupted("s")).toBe(true);
     } finally {
+      vi.useRealTimers();
       await value.closeAll();
       daemon.cleanup();
     }

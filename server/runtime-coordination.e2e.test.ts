@@ -231,7 +231,8 @@ it("S2b resumes the Chief once with a parked question, keeps one question chip a
   const brief = "S2B-BRIEF: tag the release in the repository and report the tag.";
   f.script(f.clive.id,
     { key: "C0", match: ["S2B-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: brief } }], reply: "C0: Mira is tagging it." },
-    { key: "C-ASKED", match: ["stopped on a question for", "[From @Mira (bot) · question on assignment", "which repository?"], reply: "C-ASKED: Mira needs the repository." });
+    { key: "C-ASKED", match: ["stopped on a question for", "[From @Mira (bot) · question on assignment", "which repository?"], reply: "C-ASKED: Mira needs the repository." },
+    { key: "C-CLOSED", match: [SETTLED, "S2B-JOB"], reply: "C-CLOSED: the tag is no longer wanted." });
   f.script(f.mira.id, { key: "M1", match: ["S2B-BRIEF"], reply: `I can tag it once I know where.\nNEEDS INPUT: ${ASKED}` });
   const job = f.clive.activeTaskId;
   await f.say(f.clive.id, job, "S2B-JOB: have Mira tag the release and own the result.");
@@ -270,6 +271,8 @@ it("S2b resumes the Chief once with a parked question, keeps one question chip a
   expect(listed).toMatch(new RegExp(`\\(on @Mira, waiting on the person\\) \\[thread id: ${work}\\]`));
   expect(closed).not.toContain("waiting on the person's answer");
   await expect.poll(() => f.children()[0]?.status, { timeout: 15_000 }).toBe("cancelled");
+  // The work he closed was all his first request still waited for, so he is resumed there once more.
+  await expect.poll(() => f.turns(f.clive.id).filter((record: any) => record.planKey === "C-CLOSED").length, { timeout: 30_000 }).toBe(1);
 }), hostTimeout(90_000));
 
 it("S2c keeps a line that carries a page from the browser for the bot, not as the answer to the parked teammate's question", () => scenario(async (f) => {

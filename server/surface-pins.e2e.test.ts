@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { writeFileAtomic } from "./atomic.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { decodeCuaConnection } from "./local-computer.ts";
@@ -15,7 +16,8 @@ import { readRegistry, writeRegistry } from "./testing/registry.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-describe("surface pin provenance against the real server", () => {
+// Every test here starts the real server, some of them three times.
+describe("surface pin provenance against the real server", { timeout: hostTimeout(60_000) }, () => {
   let home = "";
   let data = "";
   let ui = "";
@@ -45,7 +47,7 @@ describe("surface pin provenance against the real server", () => {
     expect(result.status, `${method} ${path}: ${JSON.stringify(result.body)}`).toBeLessThan(400);
     return result.body;
   };
-  async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean, timeout = 20_000): Promise<T> {
+  async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean, timeout = hostTimeout(20_000)): Promise<T> {
     const end = Date.now() + timeout;
     for (;;) {
       const value = await read();
@@ -105,7 +107,7 @@ describe("surface pin provenance against the real server", () => {
     await until(async () => {
       if (proc.exitCode !== null) throw new Error(`server exited during boot:\n${output}`);
       try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
-    }, Boolean, process.platform === "win32" ? 45_000 : 20_000);
+    }, Boolean, hostTimeout(45_000));
     // Chief first makes the seeded bot its team's Chief, which answers a teammate's failed run with a Problems to look at
     // turn of its own on the same slow Claude: its dump would stand in for the turn under test. Stepped down, each dump
     // is the test's own. Only a home's first boot finds it a Chief.
@@ -550,7 +552,7 @@ describe("surface pin provenance against the real server", () => {
     expect((await apiOk("GET", `/api/bots/${bot.id}/computer?threadId=${mine.threadId}`)).surface).toBe("vm");
     for (const id of [bot.id, neighbour.id]) await apiOk("DELETE", `/api/bots/${id}`);
     await stop();
-  }, 60_000);
+  }, hostTimeout(60_000));
 
   it.skipIf(process.platform === "linux")("never puts a thread chosen for the Local VM on this computer when the VM can't be had", async () => {
     mkdirSync(dirname(cuaDescriptor), { recursive: true });
@@ -719,5 +721,5 @@ describe("surface pin provenance against the real server", () => {
     await idle(tester.id, workThread);
     await idle(asker.id, own.threadId);
     await stop();
-  }, 60_000);
+  }, hostTimeout(60_000));
 });

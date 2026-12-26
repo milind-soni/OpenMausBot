@@ -894,7 +894,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
       finally { chmodSync(join(first.install, "data"), 0o700); }
     }
     expect(words(run([], ran, { dir: first.dir }))).toBe(`${back("0.1.150", " (2026-11-10 11:42 UTC)")}${why(first.install)}.`);
-  });
+  }, 90_000); // about thirty runs of the script
 
   const box = (results: { id: string; ok: boolean; detail: string; severity?: string }[]) => JSON.stringify({
     box: "bwrap", bridge: "socat", mutate: [], passed: results.filter((result) => result.ok).length, total: results.length,

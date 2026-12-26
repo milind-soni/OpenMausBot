@@ -200,6 +200,8 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   for (const key of ["OMB_WARM_SUMMARY_TIME_SCALE", "OMB_WARM_SUMMARY"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
   // A headless server's usage caps (server/usage-caps.ts).
   for (const key of ["OMB_USAGE_CAP_DAILY_USD", "OMB_USAGE_CAP_MONTHLY_USD", "OMB_USAGE_CAP_DAILY_TOKENS", "OMB_USAGE_CAP_MONTHLY_TOKENS", "OMB_USAGE_CAP_STOPS"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
+  // Engines started ahead whatever this machine's free memory (server/drivers/session-idle.ts).
+  if (parentEnv.OMB_ENGINE_PRESTART === "unmetered") childEnv.OMB_ENGINE_PRESTART = "unmetered";
   // The bots' sandbox required where it cannot start (server/bot-box/box.ts): a test sees a bot's turn refused, not run.
   if (parentEnv.OMB_BOT_BOX === "required") childEnv.OMB_BOT_BOX = "required";
   // The extension whose browser link the server takes: a test stands in for it.

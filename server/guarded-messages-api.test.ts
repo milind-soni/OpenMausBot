@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 type Bot = { id: string; activeTaskId: string };
 type Message = { id: string; role: string; kind: string; text?: string; sendId?: string; steered?: boolean; turnTerminal?: boolean; tool?: { name: string; ok?: boolean } };
@@ -79,7 +80,7 @@ describe("guarded external messages through an isolated runtime", () => {
       `await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "server/testing/fake-claude-cli.ts")).href)});`,
     ].join("\n"), { mode: 0o700 });
     expect((await api("PATCH", "/api/instances/claude", { cli: wrapper })).status).toBe(200);
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   afterEach(async () => {
     if (!fixture) return;
@@ -128,7 +129,7 @@ describe("guarded external messages through an isolated runtime", () => {
     expect((await guarded(bot, { ...input, text: "DIFFERENT_BODY_SAME_ID" })).status).toBe(409);
     expect((await page(bot.activeTaskId)).messages).toEqual(after.messages);
     await noQueuedWork(bot.activeTaskId);
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("rejects a changed leaf and unsafe permissions without appending or dispatching", async () => {
     const bot = await newBot();
@@ -146,7 +147,7 @@ describe("guarded external messages through an isolated runtime", () => {
     expect(remembered.status).toBe(409); expect(remembered.body.code).toBe("guarded_permissions");
     expect((await page(bot.activeTaskId)).messages).toEqual(baseline.messages);
     await noQueuedWork(bot.activeTaskId);
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("does not steer an active normal turn or queue behind exhausted capacity", async () => {
     const bot = await newBot();
@@ -169,7 +170,7 @@ describe("guarded external messages through an isolated runtime", () => {
     await finish(bot);
     expect((await page(blockedThread)).messages).toEqual([]);
     expect(existsSync(file(blockedThread, "launch.json"))).toBe(false);
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("admits only one concurrent guarded send while duplicate identities share its receipt", async () => {
     const bot = await newBot(), first = payload(bot, "FIRST_CONCURRENT_GUARDED"), second = payload(bot, "SECOND_CONCURRENT_GUARDED");
@@ -187,7 +188,7 @@ describe("guarded external messages through an isolated runtime", () => {
     expect((await page(bot.activeTaskId)).messages.filter(message => message.role === "user")).toHaveLength(1);
     await noQueuedWork(bot.activeTaskId);
     await finish(bot);
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("reports an exact request and stops only its snapshotted execution", async () => {
     expect((await api("GET", "/api/health")).body.capabilities.guardedRequests).toBe(1);
@@ -212,7 +213,7 @@ describe("guarded external messages through an isolated runtime", () => {
     await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((entry: any) => entry.id === bot.id).busy).toBe(false);
     expect((await api("POST", `${route}/interrupt`, target)).status).toBe(409);
     expect(existsSync(file(bot.activeTaskId, "gate"))).toBe(false);
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("keeps old stop receipts from reaching a later human turn and rejects foreign threads", async () => {
     const bot = await newBot(), input = payload(bot, "FIRST_REQUEST_COMPLETE");
@@ -232,7 +233,7 @@ describe("guarded external messages through an isolated runtime", () => {
     expect((await api("GET", `${route}?threadId=${bot.activeTaskId}`))).toMatchObject({ status: 409, body: { code: "guarded_request_changed" } });
     expect((await api("POST", `${route}/interrupt`, target)).status).toBe(409);
     expect((await control(["wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "15"])).status).toBe("settled");
-  }, 30_000);
+  }, hostTimeout(30_000));
 });
 
 it("refuses a parked conversation after its own provider settles while its teammate is still working", async () => {

@@ -23,8 +23,8 @@ const answer = (status: number, body: unknown) => new Response(JSON.stringify(bo
 await TeamDirect.preload();
 let root: Root, host: HTMLDivElement;
 const dispatch = vi.fn();
-const draw = async (teamLayout = true, directPeer: string | undefined = bob.email) => {
-  const state = { ...initialState, connected: true, activeView: "direct", directPeer, config: { team: { id: "acme", name: "Acme" }, features: { teamLayout } } } as unknown as AppState;
+const draw = async (teamLayout = true, directPeer: string | undefined = bob.email, extra: Partial<AppState> = {}) => {
+  const state = { ...initialState, connected: true, activeView: "direct", directPeer, config: { team: { id: "acme", name: "Acme" }, features: { teamLayout } }, ...extra } as unknown as AppState;
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => { root.render(createElement(BotEditorStore, { value, children: [createElement(DirectMessages, { key: "d", teamId: "acme", active: true }), createElement(Dot, { key: "dot" })] })); });
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
@@ -83,6 +83,14 @@ describe("a conversation with a teammate", () => {
     setDirectChats([{ email: bob.email, at: 1, unread: true, preview: "hi" } as never]);
     await draw();
     expect(q("[data-dot]")!.dataset.dot).toBe("false");
+  });
+  it.each([true, false])("behind the Skills window it is read only once the window is closed (team layout: %s)", async (teamLayout) => {
+    server.messages = [{ id: 7, mine: false, text: "Can you send the deck?", at: 1_000 }];
+    await draw(teamLayout, bob.email, { skillsFinder: {} });
+    expect(host.textContent).toContain("Can you send the deck?");
+    expect(server.posts).toEqual([]);
+    await draw(teamLayout);
+    expect(server.posts).toEqual([{ peer: bob.email, through: 7 }]);
   });
   it("sends what was written, and offers no Send before that", async () => {
     await draw();

@@ -29,6 +29,7 @@ vi.mock("node:fs/promises", async (original) => {
   };
 });
 import type { AppConfig } from "./config.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const BOX = "bx_23456789";
 const OWN = "synthetic-own-key";
@@ -391,7 +392,7 @@ describe("copy_to_computer", () => {
     expect(got.bytes).toBe(size);
     expect(got.chunks).toBeGreaterThan(1);
     expect(got.tail.subarray(-30).toString()).toBe("written-after-the-upload-began");
-  });
+  }, hostTimeout(60_000));
 
   it("refuses a file over 2 GiB before the Boat, saying the limit", async () => {
     const file = join(folder, "huge.bin");

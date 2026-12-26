@@ -779,7 +779,7 @@ describe("PATCH /api/bots/:id unread", () => {
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Thanks.", at: 1 });
     store.insertMessageAfter(bot.threadId, first.id, { role: "bot", kind: "text", text: "A late note under the first answer." });
     expect((await patch(bot.id, { unread: true })).status).toBe(200);
-    const held = () => stillHeldUnread(store.activePath(bot.threadId), store.taskByThread(bot.id, bot.threadId)?.heldUnread, store.messagesFor(bot.threadId));
+    const held = () => stillHeldUnread(store.branchEnd(bot.threadId), store.taskByThread(bot.id, bot.threadId)?.heldUnread);
     expect(held(), "the inserted reply was there when the person marked").toBe(true);
     store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "A new answer.", at: 0 });
     expect(store.taskByThread(bot.id, bot.threadId)?.heldUnread, "a reply written after it ends it, whatever its clock").toBeUndefined();

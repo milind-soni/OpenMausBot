@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { contextWindowFor } from "../context-budget.ts";
 import { foldBackstop } from "../host/conversation-compaction.ts";
 import { NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { type SendTurnInput } from "../contracts.ts";
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts";
@@ -923,6 +924,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(JSON.stringify(seen.argv)).not.toContain("synthetic");
     const settingsPath = seen.argv[seen.argv.indexOf("--settings") + 1];
     if (process.platform !== "win32") expect(seen.settingsMode).toBe(0o600);
+    await flushNativeLog("t-auth-settings");
     const log = readFileSync(join(NATIVE_DIR, "t-auth-settings.ndjson"), "utf8");
     expect(log).not.toContain("synthetic-token");
     expect(log).not.toContain(settings.apiKeyHelper);

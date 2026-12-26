@@ -156,7 +156,7 @@ export interface SessionModelPick {
   reportedModel: string | undefined;
   /** The models this session offered, kept for the next launch's default-model env; null leaves the set alone. */
   accountModels: ReadonlySet<string> | null;
-  /** A pooled process missing a catalog model: the turn fails and respawns rather than run another model. */
+  /** A process that ran before this turn and lacks a catalog model: the turn moves to a new one rather than run another model. */
   staleProcess: boolean;
   /** Tell the person the session runs another model than the one picked; once per session for each such swap. */
   notice: string | null;
@@ -177,7 +177,8 @@ export function pickSessionModel(
     variant: string | undefined;
     reportedModel: string | undefined;
     catalog: ModelCatalog;
-    launchedThisTurn: boolean;
+    /** This turn started the session's process, so its model list is not older than the catalog. */
+    ownProcess: boolean;
   },
 ): SessionModelPick {
   const { session, requested, catalog } = input;
@@ -190,15 +191,15 @@ export function pickSessionModel(
   }
   const wanted = turn.model;
   const accountModels = support.sessionModelEnv && !session.launchModel && offered.length ? new Set(offered) : null;
-  // A pooled process missing a catalog model predates the catalog: fail and respawn, never run another (the catalog holds picker ids; `wanted` may be the resolved wire id, so check both).
-  const staleProcess = Boolean(support.fallbackModel && wanted && !input.launchedThisTurn && offered.length
+  // A process missing a catalog model predates the catalog: ask it and respawn when it refuses, never run another (the catalog holds picker ids; `wanted` may be the resolved wire id, so check both).
+  const staleProcess = Boolean(support.fallbackModel && wanted && !input.ownProcess && offered.length
     && !offered.includes(wanted) && catalog.options.some((option) => option.id === wanted || option.id === requested.model));
   let notice: string | null = null;
   let noticeText: ServerText | undefined;
   // A local injected model is never swapped for the account's fallback.
   if (support.fallbackModel && offered.length && !decodeInjectId(requested.model)
       && !staleProcess && (!wanted || !offered.includes(wanted))) {
-    const fallback = support.fallbackModel(session.sessionConfigResult, catalog.default);
+    const fallback = support.fallbackModel(session.sessionConfigResult, catalog.default, wanted);
     if (fallback && fallback !== wanted && offered.includes(fallback)) {
       const noticeKey = wanted ? `${wanted}\n${fallback}` : null;
       if (noticeKey && session.fallbackNotice !== noticeKey) {
