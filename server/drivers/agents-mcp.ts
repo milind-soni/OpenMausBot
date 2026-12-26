@@ -65,6 +65,25 @@ export function agentsMcp(env: NodeJS.ProcessEnv, signal?: AbortSignal): (msg: J
         }
         const startedAt = Date.now();
         try {
+          if (env.OMB_TOOL_APPROVAL === "1") {
+            const command = runs === "vm_exec" && typeof args.command === "string" ? args.command : undefined;
+            let summary = runs;
+            try {
+              const encoded = JSON.stringify(args);
+              if (encoded && encoded !== "{}") summary = `${runs} ${encoded}`.slice(0, 1_000);
+            } catch {}
+            const policy = await context.client.apiResponse("/api/internal/tool-approval", {
+              method: "POST",
+              body: JSON.stringify({ tool: runs, command, summary, shell: runs === "vm_exec" }),
+            });
+            if (!policy.ok || policy.body.decision !== "allow") {
+              const text = typeof policy.body.message === "string" && policy.body.message
+                ? policy.body.message
+                : policy.ok ? "Denied by the bot's approval policy." : `Approval policy check failed (HTTP ${policy.status}); the tool was not run.`;
+              await sendToolReceipt(context, name, args, startedAt, { ok: false, error: text });
+              return textResult(id, text, true);
+            }
+          }
           const { text, isError, passthrough } = await callTool(name, args, context);
           if (signal?.aborted) return undefined;
           await sendToolReceipt(context, name, args, startedAt, { ok: !isError, error: text });

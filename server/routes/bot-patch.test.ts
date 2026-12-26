@@ -131,6 +131,43 @@ describe("PATCH /api/bots/:id memory model", () => {
   });
 });
 
+describe("PATCH /api/bots/:id approval policy", () => {
+  it("saves normalized Routine rules and clears them with null", async () => {
+    const { store, bot, patch } = fixture();
+    const saved = await patch(bot.id, {
+      approvalPolicy: {
+        preset: "routine",
+        rules: [
+          { kind: "shell", command: "pnpm   test", decision: "allow" },
+          { kind: "tool", tool: "skill_manage", decision: "prompt" },
+        ],
+      },
+    });
+    expect(saved.status).toBe(200);
+    expect(store.bot(bot.id)?.approvalPolicy).toEqual({
+      version: 1,
+      preset: "routine",
+      rules: [
+        { kind: "shell", command: "pnpm test", decision: "allow" },
+        { kind: "tool", tool: "skill_manage", decision: "prompt" },
+      ],
+    });
+    expect(new Store(() => sonnet).bot(bot.id)?.approvalPolicy).toEqual(store.bot(bot.id)?.approvalPolicy);
+    expect((await patch(bot.id, { approvalPolicy: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.approvalPolicy).toBeUndefined();
+    expect(new Store(() => sonnet).bot(bot.id)?.approvalPolicy).toBeUndefined();
+  });
+
+  it("rejects shell syntax the policy cannot read exactly", async () => {
+    const { store, bot, patch } = fixture();
+    const result = await patch(bot.id, {
+      approvalPolicy: { rules: [{ kind: "shell", command: "pnpm test && rm -rf build", decision: "allow" }] },
+    });
+    expect(result.status).toBe(400);
+    expect(store.bot(bot.id)?.approvalPolicy).toBeUndefined();
+  });
+});
+
 describe("PATCH /api/bots/:id image model", () => {
   const chosen = (raw: unknown): { ok: true; selection: ModelSelection } => {
     const row = raw as ModelSelection;

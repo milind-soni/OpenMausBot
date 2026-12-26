@@ -35,7 +35,7 @@ describe("approval modes", () => {
   it("only exposes implemented provider capabilities", () => {
     for (const driver of ["codex", "claudeAgent", "antigravityAgent", "grokAgent", "grokBuild", "opencodeGo", "qwenAgent", "geminiAgent", "hermesAgent", "deepseekAgent"]) {
       expect(supportsApprovalMode(driver, "full")).toBe(true);
-      expect(supportsApprovalMode(driver, "custom")).toBe(driver === "codex");
+      expect(supportsApprovalMode(driver, "custom")).toBe(true);
       // Qwen's `--approval-mode auto` is an LLM classifier; Antigravity has native `auto` review; Gemini and Hermes have no reviewer
       expect(hasNativeAutoReview(driver)).toBe(["codex", "claudeAgent", "antigravityAgent", "grokAgent", "grokBuild", "qwenAgent", "deepseekAgent"].includes(driver));
       expect(supportsApprovalMode(driver, "edits")).toBe(["claudeAgent", "grokAgent", "antigravityAgent", "qwenAgent", "geminiAgent", "hermesAgent"].includes(driver));
@@ -58,7 +58,7 @@ describe("approval modes", () => {
     expect(supportsApprovalMode(driver, "auto")).toBe(true);
     expect(supportsApprovalMode(driver, "edits")).toBe(false);
     expect(supportsApprovalMode(driver, "full")).toBe(true);
-    expect(supportsApprovalMode(driver, "custom")).toBe(false);
+    expect(supportsApprovalMode(driver, "custom")).toBe(true);
     expect(hasNativeAutoReview(driver)).toBe(false);
   });
 
@@ -69,7 +69,7 @@ describe("approval modes", () => {
     expect(supportsApprovalMode(driver, "auto")).toBe(true);
     expect(supportsApprovalMode(driver, "full")).toBe(true);
     expect(supportsApprovalMode(driver, "edits")).toBe(false);
-    expect(supportsApprovalMode(driver, "custom")).toBe(false);
+    expect(supportsApprovalMode(driver, "custom")).toBe(true);
     expect(hasNativeAutoReview(driver)).toBe(false);
   });
   it("recognizes only the five durable values", () => {
@@ -155,7 +155,7 @@ describe("approval support bound to a registry", () => {
     expect(supports(pi, "ask")).toBe(true);
     expect(supports(pi, "auto")).toBe(true);
     expect(supports(pi, "full")).toBe(true);
-    expect(supports(pi, "custom")).toBe(false);
+    expect(supports(pi, "custom")).toBe(true);
   });
 
   it("answers an unknown instance like an unknown driver", () => {

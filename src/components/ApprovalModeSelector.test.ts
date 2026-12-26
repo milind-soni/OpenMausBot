@@ -40,7 +40,7 @@ describe("approval mode selector", () => {
     ]);
   });
 
-  it("offers provider-supported Full access but keeps config.toml Codex-only", () => {
+  it("offers Custom on every provider; only Codex keeps the config.toml label", () => {
     expect(approvalModeOptionsFor("codex").map((option) => option.mode)).toEqual([
       "ask",
       "auto",
@@ -52,11 +52,15 @@ describe("approval mode selector", () => {
       "edits",
       "auto",
       "full",
+      "custom",
     ]);
+    expect(approvalModeOptionsFor("claudeAgent").find((option) => option.mode === "custom")).toMatchObject({
+      label: "Custom policy", description: "Uses this bot's Routine approval policy",
+    });
   });
 
   it.each(["grokBuild", "opencodeGo"])("offers Full access for %s, and no Edits level it cannot map", (kind) => {
-    expect(approvalModeOptionsFor(kind).map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
+    expect(approvalModeOptionsFor(kind).map((option) => option.mode)).toEqual(["ask", "auto", "full", "custom"]);
     expect(approvalModeOptionsFor(kind, false).map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
   });
 
@@ -67,6 +71,7 @@ describe("approval mode selector", () => {
       { mode: "edits", label: "Auto-accept edits" },
       { mode: "auto", label: "Approve for me" },
       { mode: "full", label: "Full access" },
+      { mode: "custom", label: "Custom policy" },
     ]);
     expect(options[2].description).toContain("automatic review to approve routine actions");
     expect(approvalModeOptionsFor("antigravityAgent", false).map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
@@ -87,7 +92,7 @@ describe("approval mode selector", () => {
   it("explains Auto fallbacks and offers Full, the default level, on every provider", () => {
     expect(approvalModeOptionsFor("grokBuild").find((option) => option.mode === "auto")?.description).toContain("automatic review to approve routine actions");
     expect(approvalModeOptionsFor("customAgent").find((option) => option.mode === "auto")?.description).toContain("behaves like Ask");
-    expect(approvalModeOptionsFor("customAgent").map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
+    expect(approvalModeOptionsFor("customAgent").map((option) => option.mode)).toEqual(["ask", "auto", "full", "custom"]);
   });
 
   it("offers Full without the packaged desktop bridge and hides only Custom", () => {
@@ -120,6 +125,6 @@ describe("approval mode selector", () => {
       approvalMode: "custom", trustedModesAvailable: false,
       providerName: "Missing provider", driverKind: "", onSelect: () => {},
     }));
-    expect(html).toContain('aria-label="Custom (config.toml) for Missing provider"');
+    expect(html).toContain('aria-label="Custom policy for Missing provider"');
   });
 });

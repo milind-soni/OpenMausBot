@@ -6,8 +6,8 @@ while the bot is working (see below). Each level is one of the
 provider's own permission modes, passed through. A native tool request that
 reaches you is one the provider left for you. OpenMausBot only answers from an
 explicit grant: Full Access, a saved exact command or MCP tool that sends nothing,
-the narrow built-in web-search allowance under Approve for me, or a bot reading
-its own files. In Full Access, OMB also applies its own configuration tools
+the narrow built-in web-search allowance under Approve for me, a bot's Custom
+approval policy, or a bot reading its own files. In Full Access, OMB also applies its own configuration tools
 without another approval.
 
 **A bot reading its own files never asks**, at any level: its standing
@@ -78,7 +78,7 @@ thread exactly as in any other.
 | **Auto-accept edits** | Approves file edits automatically; other actions can still require approval. Offered where the provider has such a mode (Claude, Antigravity). |
 | **Approve for me** | Uses the provider's automatic review on Codex and Claude to approve routine actions and ask about others. On Grok Build the SDK's own reviewer checks each action, and nothing comes to you. DeepSeek Harness keeps the sandbox and uses the session model to review requests to go outside it. Providers without an equivalent fall back to asking. |
 | **Full access** | Enables the provider's permissive mode for commands, edits, and selected-computer actions, including potentially destructive or sensitive work. Residual native permission prompts are answered for you. OMB profile changes, routine actions, team setup, bot deletion, and enabled skill authoring apply without a second approval. Peer-review prompts are skipped within the bot's authorized scope. Sends through connected apps (email, messages, posts, payments) follow the bot's Sending on your behalf setting: Ask every time requires consent, and Send without asking, or no setting at all, sends with no daily limit. Apps outside the bot's connected-app scope are still refused. Work handed on with `coordinate_bots` runs at the level of the receiving bot's thread: a new thread or work thread it opens takes the sending conversation's own level (above), and a Chief of Staff's level flows down (below). Actual questions and missing credentials still need your input. |
-| **Custom (`config.toml`)** | Codex only. OpenMausBot reads and reapplies the effective approval and sandbox settings from your Codex configuration. |
+| **Custom** | Uses the bot's harness-owned approval policy. On non-Codex engines it starts with the built-in Routine preset: read/build/test commands and reviewed read-only tools run, while other shell or MCP tools ask. Codex without an explicit harness policy keeps reading its `config.toml` as before. |
 
 Full access applies the moment you pick it: no confirmation dialog, no second
 step. It can be turned on from any client that can reach the app's API: the
@@ -94,7 +94,9 @@ only from the operator's dedicated policy
 Custom is different: it can only be entered or left from a packaged local
 desktop app, where the choice crosses a private process channel rather than the
 bot-accessible HTTP API, because it holds restrictions you wrote yourself. It
-is hidden in development, standalone web, and remote pages.
+is hidden in development, standalone web, and remote pages. Rules set in the
+bot's `approvalPolicy` stay with that bot when its engine changes; switching
+engines still resets the active level to Ask, so Custom is chosen again there.
 
 ### Changing the level while the bot works
 
@@ -322,8 +324,9 @@ stop the prompts.
 
 A bot at **Full access** keeps it when you switch it to another engine: every
 engine runs Full access, so there is no reset to Ask and no confirmation. The
-bot's threads that follow its model keep their level too. **Custom** rules
-belong to Codex, so a Custom bot goes back to Ask before it changes engine.
+bot's threads that follow its model keep their level too. **Custom** goes back
+to Ask before an engine change, so the new engine's policy is confirmed; the
+bot's stored rules stay with it.
 Switching to an engine that cannot run the bot's level (for example
 Auto-accept edits on Codex) still asks to choose Ask first.
 

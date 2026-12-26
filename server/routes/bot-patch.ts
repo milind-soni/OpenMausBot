@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
+import { parseApprovalPolicy } from "../../shared/approval-policy.ts";
 import { normalizeConnectorScopes, widensConnectorScopes } from "../../shared/connector-scopes.ts";
 import { allowsImageInput } from "../../shared/image-input.ts";
 import { isBotLiveVoice } from "../../shared/live-call.ts";
@@ -613,6 +614,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         patch.approvalMode = requestedApprovalMode;
         // Older paired apps read autoApprove as exactly Auto.
         patch.autoApprove = requestedApprovalMode === "auto";
+      }
+      if (Object.hasOwn(body, "approvalPolicy")) {
+        const parsed = parseApprovalPolicy(body.approvalPolicy);
+        if (!parsed.ok) return json(res, 400, { error: parsed.error });
+        patch.approvalPolicy = parsed.policy;
       }
       const targetSelection = normalizedSelection ?? existingBot?.modelSelection;
       if (normalizedSelection && movedTask) {
