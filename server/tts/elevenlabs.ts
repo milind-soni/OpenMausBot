@@ -228,5 +228,6 @@ export async function transcribe(audio: Uint8Array, mime: RecordingMime, key: st
   }
   const body = await safeJson(res);
   if (!res.ok) throw transcribeFailure(res.status, message(res.status, "hearing you", body, "Speech to Text"));
+  if (body === null) throw userErrorThrown("serverError.voice.elevenLabsTranscribeConnection");
   return typeof body?.text === "string" ? body.text.trim() : "";
 }

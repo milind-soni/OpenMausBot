@@ -243,6 +243,7 @@ export async function transcribe(audio: Uint8Array, mime: RecordingMime, key: st
   }
   const body = await safeBody(res);
   if (!res.ok) throw transcribeFailure(res.status, errorMessage(res.status, "hearing you", body));
+  if (body === null) throw userErrorThrown("serverError.voice.fishTranscribeConnection");
   const text = body && typeof body === "object" ? (body as Record<string, unknown>).text : undefined;
   return typeof text === "string" ? text.trim() : "";
 }

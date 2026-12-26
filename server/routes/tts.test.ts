@@ -331,6 +331,15 @@ describe("a compressed recording", () => {
     expect(offline).toHaveBeenCalledOnce();
   });
 
+  it("is not sent again when the answer breaks off, and says so", async () => {
+    for (const [cfg, errorKey] of [[fishCfg, "serverError.voice.fishTranscribeConnection"], [elevenCfg, "serverError.voice.elevenLabsTranscribeConnection"]] as const) {
+      const broken = vi.fn(async () => new Response(new ReadableStream({ start: (body) => body.error(new Error("reset")) }), { status: 200 }));
+      vi.stubGlobal("fetch", broken);
+      expect((await send(oggSilence(1), cfg))[0]).toEqual([502, expect.objectContaining({ errorKey })]);
+      expect(broken).toHaveBeenCalledOnce();
+    }
+  });
+
   it("may be as long as the page records, also when it has to be unpacked", async () => {
     service(400);
     expect(await send(oggSilence(300.032), fishCfg)).toEqual([[200, { text: "words" }]]);
