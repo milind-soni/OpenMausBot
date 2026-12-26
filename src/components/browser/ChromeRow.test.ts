@@ -33,4 +33,9 @@ describe("browser window controls", () => {
     expect(html).toContain(`title="${restore}" aria-label="${restore}"`);
     expect(html).toContain(`title="${exit}" aria-label="${exit}"`);
   });
+
+  it("marks the address input for the iOS font-size override", () => {
+    const html = renderToStaticMarkup(createElement(ChromeRow, props));
+    expect(html).toContain("data-browser-address=\"\"");
+  });
 });
