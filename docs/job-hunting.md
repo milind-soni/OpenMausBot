@@ -19,8 +19,8 @@ You need Docker and about 4 GB of free memory. Each browser gets a key of its ow
 
 ```sh
 cd deploy/job-hunt
-[ -s .env ] || { a=$(openssl rand -hex 32) && b=$(openssl rand -hex 32) && rm -f .env &&
-  (umask 077 && printf 'CAMOFOX_KEY=%s\nOBSCURA_KEY=%s\n' "$a" "$b" > .env); }
+[ -s .env ] || { a=$(openssl rand -hex 32) && b=$(openssl rand -hex 32) && rm -f .env.new &&
+  (umask 077 && printf 'CAMOFOX_KEY=%s\nOBSCURA_KEY=%s\n' "$a" "$b" > .env.new) && mv .env.new .env; }
 docker compose up -d --build
 ```
 
