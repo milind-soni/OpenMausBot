@@ -74,7 +74,21 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
 }
 
 export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
-  const withServerDetails = <T,>(body: T): T => {
+  /** Whose sign-in to a `person` server a request makes and sees: the asking member's own. Null: the one every bot uses. */
+  const ownSignIn = (auth: RequestAuth, name: string) => {
+    const member = auth.kind === "session" && deps.teamConnections.personMcp().includes(name) ? sessionMember(auth.session)?.member : undefined;
+    const person = member && personKey({ id: "", email: member.email });
+    return person ? { person, email: member.email, oauth: deps.teamConnections.people.oauth(person) } : null;
+  };
+  const authFor = (auth: RequestAuth, server: { name: string; url?: unknown; auth?: string }): { auth?: string } => {
+    const { url } = server, own = typeof url === "string" ? ownSignIn(auth, server.name) : null;
+    if (!own || typeof url !== "string") return {};
+    const state = own.oauth.authState(server.name, url);
+    if (state === "signed-in") return { auth: state };
+    const key = deps.teamConnections.people.key(own.person, server.name, url) !== null;
+    return { auth: !key && (server.auth || state === "needs-sign-in") ? "needs-sign-in" : undefined };
+  };
+  const withServerDetails = <T,>(body: T, auth: RequestAuth): T => {
     const hasApps = deps.appCatalog?.hasApps;
     const servers = (body as { servers?: unknown }).servers;
     if (!Array.isArray(servers)) return body;
@@ -83,7 +97,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       ...body,
       servers: servers.map((server: { name?: unknown }) => {
         const known = typeof server?.name === "string" ? hasApps?.(server.name) : undefined;
-        return { ...server, scope: typeof server.name === "string" && personal.includes(server.name) ? "person" : "team",
+        return { ...server, ...(typeof server.name === "string" ? authFor(auth, server as { name: string }) : {}), scope: typeof server.name === "string" && personal.includes(server.name) ? "person" : "team",
           ...(known === undefined ? {} : { hasApps: known }) };
       }),
     };
@@ -102,7 +116,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
     const { req, res, path, method, auth, json, readBody } = context;
     if (path.startsWith("/api/mcp/google")) return google(context);
     const pairedDevice = fromPairedDevice(req, auth);
-    const list: (body: object) => object = pairedDevice ? pairedDeviceList : withServerDetails;
+    const list: (body: object) => object = pairedDevice ? pairedDeviceList : (body) => withServerDetails(body, auth);
     // A paired device never hands a server a Vault item: the server could carry it to any address.
     const vaultKeys = (body: unknown) => vaultKeysOf(body, ownsVault() && !pairedDevice);
     if (method === "GET" && path === "/api/mcp/servers") {
@@ -155,19 +169,20 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       if (!isRemoteMcpServer(parsed.server)) return json(res, 400, { error: "Only servers reached by URL can be signed in to." });
       if (parsed.server.runsOn) return json(res, 409, { error: runsElsewhere(parsed.server.runsOn) });
       const url = parsed.server.url;
+      const own = ownSignIn(auth, name!), oauth = own?.oauth ?? mcpOAuth;
       if (action === "sign-out" && method === "POST" && !flowId) {
-        await mcpOAuth.signOut(name!, url);
+        await oauth.signOut(name!, url);
         return json(res, 200, list(mcpServerResponse()));
       }
       const owner = auth.kind === "session" ? auth.session.id : "loopback";
       res.setHeader("Cache-Control", "no-store");
       try {
         if (action === "sign-in" && method === "GET" && flowId) {
-          const status = mcpOAuth.status(name!, flowId, owner);
+          const status = oauth.status(name!, flowId, owner);
           return status ? json(res, 200, { auth: status }) : json(res, 404, { error: "This sign-in is no longer available in this browser. Start again." });
         }
         if (action === "sign-in" && method === "DELETE") {
-          mcpOAuth.cancelFlow(name!, owner, flowId);
+          oauth.cancelFlow(name!, owner, flowId);
           return json(res, 200, { ok: true });
         }
         if (action === "sign-in" && method === "POST" && flowId) {
@@ -176,7 +191,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
           }
           const body = await readBody(req, 20_480);
           if (typeof body?.callbackUrl !== "string") return json(res, 400, { error: "A complete callbackUrl is required." });
-          return json(res, 200, { auth: await mcpOAuth.completeCallback(name!, flowId, body.callbackUrl, owner) });
+          return json(res, 200, { auth: await oauth.completeCallback(name!, flowId, body.callbackUrl, owner) });
         }
         if (action === "sign-in" && method === "POST" && !flowId) {
           // A browser on another computer comes back to the https address it uses now, when this server vouches for it.
@@ -185,9 +200,10 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
             ? mcpCallbackOrigin(provesSameOrigin(req) ? requestOrigin(req) : null,
               [CLOUD_HOME?.publicOrigin, hostedWorkspaceConfiguration()?.tenant.origin, savedCustomDomain(), FALLBACK_PUBLIC_URL])
             : null;
-          const started = await mcpOAuth.start(name!, url, undefined, owner, { remote, origin });
+          if (own) deps.teamConnections.people.remember(own.person, own.email);
+          const started = await oauth.start(name!, url, undefined, owner, { remote, origin });
           if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-            mcpOAuth.revokeOwner(owner);
+            oauth.revokeOwner(owner);
             return json(res, 401, { error: "Your session ended. Start a new sign-in." });
           }
           return json(res, 200, { auth: started });

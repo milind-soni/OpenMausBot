@@ -1,13 +1,9 @@
 // Per-bot Agent Skills: imports keep their whole folder and land disabled; learned skills may add reviewed references/<topic>.md files.
 import { createHash, randomUUID } from "node:crypto";
 import {
-  closeSync,
-  constants,
   existsSync,
-  fstatSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -31,7 +27,7 @@ import { libraryGrantFor, librarySkillFilePath, librarySkillsForBot, listLibrary
 import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
 import {
   directoryEntryState, entryExistsWithoutFollowing, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches, publishReviewedRevision,
-  readReferenceFiles, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256, STAGED_SKILL_FILE_MAX_BYTES,
+  readReferenceFiles, readReviewedSkillMd, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256, STAGED_SKILL_FILE_MAX_BYTES,
 } from "./skill-storage.ts";
 import { workspaceDir } from "./workspace.ts";
 import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
@@ -485,7 +481,7 @@ function skillListing(botId: string, name: string, entry: SkillManifestEntry): S
     enabled: entry.enabled && intact,
     editable: entry.source.startsWith(LEARN_SOURCE_PREFIX) && Boolean(appliedStageId),
     warnings: intact ? visible.warnings : [...visible.warnings, "stored skill files changed after review — enablement is blocked"],
-    ...(disableModelInvocationFromSkillMd(intact ? readSkillFile(botId, name) : null) ? { disableModelInvocation: true as const } : {}),
+    ...(disableModelInvocationFromSkillMd(intact ? readEntrySkillFile(botId, name, entry) : null) ? { disableModelInvocation: true as const } : {}),
   };
 }
 
@@ -507,33 +503,13 @@ export function listSkills(botId: string): SkillListing[] {
 export function readSkillFile(botId: string, name: string): string | null {
   if (!isSkillName(name)) return null;
   const entry = readManifest(botId)[name];
-  if (!entry) return null;
+  return entry ? readEntrySkillFile(botId, name, entry) : null;
+}
+
+function readEntrySkillFile(botId: string, name: string, entry: SkillManifestEntry): string | null {
+  if (!isSkillName(name)) return null;
   const directory = skillDirectory(botId, name, entry);
-  if (!directory) return null;
-  let descriptor: number | null = null;
-  try {
-    const path = join(directory, "SKILL.md");
-    const before = lstatSync(path);
-    if (!before.isFile() || before.size > SKILL_FILE_MAX_BYTES) return null;
-    descriptor = openSync(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW ?? 0));
-    const opened = fstatSync(descriptor);
-    if (
-      !opened.isFile() ||
-      opened.size > SKILL_FILE_MAX_BYTES ||
-      opened.dev !== before.dev ||
-      opened.ino !== before.ino
-    ) return null;
-    const text = readFileSync(descriptor, "utf8");
-    return createHash("sha256").update(text).digest("hex") === entry.sha256 ? text : null;
-  } catch {
-    return null;
-  } finally {
-    if (descriptor !== null) {
-      try {
-        closeSync(descriptor);
-      } catch {}
-    }
-  }
+  return directory ? readReviewedSkillMd(directory, entry.sha256) : null;
 }
 
 /** The whole folder comes in, within the limits; what is left out is reported in `skippedFiles`. */

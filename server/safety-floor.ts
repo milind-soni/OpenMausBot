@@ -463,13 +463,16 @@ const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: n
   // `sudo -l rm` lists whether rm may be run; it runs nothing.
   sudo: { values: "CDghpRrtTUu", named: ["user", "group", "host", "prompt", "chdir", "chroot", "role", "type", "other-user", "close-from", "command-timeout"], asks: "l", asksNamed: ["list"] },
   doas: { values: "Cu" },
-  env: { values: "uCS", named: ["unset", "chdir", "split-string"], split: { letter: "S", named: "split-string" }, loneDash: true, assigns: true },
+  // -a is GNU env's, -P is macOS env's.
+  env: { values: "uCSaP", named: ["unset", "chdir", "split-string", "argv0"], split: { letter: "S", named: "split-string" }, loneDash: true, assigns: true },
   nice: { values: "n", named: ["adjustment"] },
   timeout: { values: "ks", named: ["kill-after", "signal"], operands: 1 },
   exec: { values: "a" },
   // `command -v rm` looks a command up; it does not run it.
   command: { asks: "vV" },
-  nohup: {}, time: {}, builtin: {}, busybox: {},
+  // GNU time names it --output-file and documents the shortened --output.
+  time: { values: "fo", named: ["format", "output", "output-file"] },
+  nohup: {}, builtin: {}, busybox: {},
   // util-linux, coreutils and macOS: the command comes after the scheduling, buffering or session options.
   stdbuf: { values: "ioe", named: ["input", "output", "error"] },
   setsid: {},

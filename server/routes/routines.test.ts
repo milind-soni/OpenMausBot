@@ -11,6 +11,7 @@ import { createRoutineScripts, withRoutineScripts } from "../host/routine-script
 import type { RequestAuth } from "../request-auth.ts";
 import type { ScriptTools } from "../routine-script.ts";
 import { RoutineManager, type RoutineInput } from "../routines.ts";
+import { callRoute } from "./call-route.ts";
 import { dispatchRoutes } from "./table.ts";
 import { createRoutineRoutes } from "./routines.ts";
 
@@ -57,7 +58,7 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     withRoutineWriter: (_writer, work) => work(), actorKey: () => "person",
     cloudHome: false, cloudTeam: false, cloudOwnerKey: null, cloudOutsideKey: "outside", cloudNobodyKey: "nobody",
     cloudOwnerSession: () => false, cloudOwnerPerson: () => false, ownerOrAdmin: () => true,
-    cloudRoutineAuthors: null, phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false,
+    cloudRoutineAuthors: null, phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false, botsWorking: () => false,
     recordOwnerStartedRun: (runId) => { started.push(runId); },
   })];
   const server = createServer(async (req, res) => {
@@ -96,6 +97,38 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     release: () => { open?.(); },
   };
 }
+
+describe("whose work a team's routine is once someone else saves it", () => {
+  const patched = async (previous: string | undefined, barred: boolean, body: Record<string, unknown>, member = false) => {
+    let writer = previous;
+    const held = { id: "r1", name: "Weekly", prompt: "Tidy up", botId: "b" };
+    const routes = createRoutineRoutes({
+      routines: () => ({ routineById: () => held, update: () => held }) as never, visibleFor: () => new VisibleSet([], [], { kind: "all" }), hiddenRoutineTarget: () => null,
+      teamRoutines: { bodyRefusal: () => null, justMe: (_auth, one) => one }, authorBarred: () => barred,
+      standIns: () => new Map(), ownHomeOwner: () => true, routineLending: () => false,
+      routineModelChecks: { check: () => ({ ok: false, status: 400, error: "no model here" }), bot: () => null, engineSwitchNeedsAsk: () => false },
+      withRoutineWriter: (_writer, work) => work(), actorKey: () => "saver",
+      cloudHome: true, cloudTeam: true, cloudOwnerKey: null, cloudOutsideKey: "outside", cloudNobodyKey: "nobody",
+      cloudOwnerSession: () => !member, cloudOwnerPerson: () => false, ownerOrAdmin: () => !member,
+      cloudRoutineAuthors: { record: () => {}, authored: () => false, remove: () => {}, recorded: () => false, forget: () => {}, writer: () => writer, wrote: (_id, who) => { writer = who; } },
+      phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false, botsWorking: () => false, recordOwnerStartedRun: () => {},
+    });
+    const answer = await callRoute(routes, { method: "PATCH", path: "/api/routines/r1", auth: { kind: "session", scopes: ["client"] } as unknown as RequestAuth, body });
+    expect(answer.status).toBe(200);
+    return writer;
+  };
+
+  it("stays its author's for an admin, and is the admin's own once they write what nobody known wrote", async () => {
+    expect([await patched("eve", false, { enabled: true }), await patched("eve", false, { prompt: "Tidy" })]).toEqual(["eve", "eve"]);
+    expect([await patched("nobody", false, { enabled: true }), await patched("nobody", false, { prompt: "Tidy" }), await patched(undefined, false, { prompt: "Tidy" })]).toEqual(["nobody", "saver", "saver"]);
+  });
+
+  it("is nobody's when someone only turns on what a person who lost the bot wrote, and theirs once they write it", async () => {
+    for (const member of [false, true]) {
+      expect([await patched("eve", true, { enabled: true }, member), await patched("eve", true, { prompt: "Tidy", enabled: true }, member)]).toEqual(["nobody", "saver"]);
+    }
+  });
+});
 
 describe("POST /api/routines/:id/run", () => {
   it("runs with no body and with an empty one exactly as it did", async () => {

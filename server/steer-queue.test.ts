@@ -16,6 +16,8 @@ import {
   drainSteeredMessages,
   hasQueuedSteeredMessages,
   holdSteeredQueue,
+  STEER_HOLD_MS,
+  withQueueHeldBack,
   isSteeredMessageQueued,
   onSteeredQueueChange,
   queuedPointed,
@@ -556,6 +558,61 @@ describe("steer-queue module", () => {
       cancelSteeredMessage("bot-hold-merge", later.id);
     } finally {
       cancelSteeredMessage("bot-hold-merge", queued.id);
+    }
+  });
+
+  it("leaves the lines that stay in the queue, and puts refused ones back in their places", () => {
+    const botId = "bot-hold-some", threadId = "thread-hold-some";
+    const ids = ["one", "/swarm two", "three"].map((text) => queueSteeredMessage(botId, threadId, text).id);
+    const texts = () => (queuedSteerSnapshot(() => true)[threadId] ?? []).map((item) => item.text);
+    const command = (item: { text: string }) => item.text.startsWith("/swarm");
+    try {
+      const held = holdSteeredQueue(botId, threadId, ids[1]!, command)!;
+      expect(held.items.map((item) => item.text)).toEqual(["one", "three"]);
+      expect(texts()).toEqual(["/swarm two"]);
+      ids.push(queueSteeredMessage(botId, threadId, "four").id);
+      restoreHeldSteeredQueue(held);
+      expect(texts()).toEqual(["one", "/swarm two", "three", "four"]);
+
+      const none = holdSteeredQueue(botId, threadId, ids[0]!, () => true)!;
+      expect(none.items).toEqual([]);
+      restoreHeldSteeredQueue(none);
+      expect(texts()).toEqual(["one", "/swarm two", "three", "four"]);
+    } finally {
+      for (const id of ids) cancelSteeredMessage(botId, id);
+    }
+  });
+
+  it("lets the queue go on when an engine never answers a steer", async () => {
+    vi.useFakeTimers();
+    const bot = fakeBot("bot-hold-late", "thread-hold-late", false);
+    const store = fakeStore([bot]);
+    const run = vi.fn(), drain = vi.fn(() => drainSteeredMessages(store, run));
+    const waiting = queueSteeredMessage(bot.id, bot.threadId, "still waiting");
+    try {
+      let answer!: () => void;
+      const steer = withQueueHeldBack(bot.threadId, drain, () => new Promise<void>((resolve) => { answer = resolve; }));
+      drainSteeredMessages(store, run);
+      vi.advanceTimersByTime(STEER_HOLD_MS - 1);
+      expect(run).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(drain).toHaveBeenCalledOnce();
+      expect(run).toHaveBeenCalledOnce();
+      // A later steer holds the queue for itself: the late answer to the first does not let it go.
+      const next = withQueueHeldBack(bot.threadId, drain, () => new Promise<void>(() => {}));
+      answer();
+      await steer;
+      const later = queueSteeredMessage(bot.id, bot.threadId, "sent later");
+      bot.busy = false;
+      drainSteeredMessages(store, run);
+      expect(run).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(STEER_HOLD_MS);
+      expect(run).toHaveBeenCalledTimes(2);
+      cancelSteeredMessage(bot.id, later.id);
+      void next;
+    } finally {
+      vi.useRealTimers();
+      cancelSteeredMessage(bot.id, waiting.id);
     }
   });
 

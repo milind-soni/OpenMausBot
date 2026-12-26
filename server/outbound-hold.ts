@@ -8,7 +8,7 @@ import { buildNotification } from "./notify.ts";
 import type { OutboundRequestService } from "./outbound-requests.ts";
 import { CODE_SHOWN_MAX, outboundCard, type CardCall } from "./outbound-requests.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
-import { turnWaitedOnPerson } from "./waiting-on-person.ts";
+import { turnRequestSettled, turnWaitsOnPerson } from "./waiting-on-person.ts";
 import { serverLine } from "./server-lines.ts";
 import { isScriptThread, SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH } from "./routine-script-thread.ts";
 import { onlyTheirs, type ActingLine, type DirectRequest } from "./host/acting-person.ts";
@@ -193,21 +193,12 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           threadId, requestId: held.requestId, botId: currentSender.id, botName: currentSender.name,
           tool: outboundTool, summary, decision: "card-shown", source: "outbound",
         });
-        if (owner?.group) {
-          if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId) store.setActivity(currentSender.id, "waiting-on-you", threadId);
-        } else if (store.taskByThread(currentSender.id, threadId)?.busy) {
-          store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
-        }
+        const inTurn = () => !owner?.group || activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId;
+        if (inTurn()) turnWaitsOnPerson(store, currentSender.id, threadId, held.requestId);
         notify(buildNotification("approval", currentSender, threadId, summary.slice(0, 400), { avatarUrl: currentSender.avatarUrl }));
         const answer = await held.answer;
         outboundRequests.forget(held.requestId);
-        if (active()) {
-          if (owner?.group) {
-            if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId && turnWaitedOnPerson(store.roomActivities.of(currentSender.id, threadId))) store.setActivity(currentSender.id, "working", threadId);
-          } else if (turnWaitedOnPerson(store.taskByThread(currentSender.id, threadId))) {
-            store.setTaskActivity(currentSender.id, threadId, "working");
-          }
-        }
+        if (active() && inTurn()) turnRequestSettled(store, currentSender.id, threadId, held.requestId);
         if (answer !== "allow") {
           if (answer === "timeout") {
             const stale = store.messagesFor(threadId).find((message) => message.id === card.id);

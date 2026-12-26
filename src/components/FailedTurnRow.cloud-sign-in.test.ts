@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo, Message } from "@/state/store";
 import { failedTurnTool } from "../../shared/failed-turn";
 import { CLOUD_NOT_SIGNED_IN } from "../../shared/sign-in-notice";
+import { TRIAL_CREDIT_REFUSED } from "../../shared/trial-credit";
 
 const fixture = vi.hoisted(() => {
   vi.stubGlobal("window", {});
@@ -15,7 +16,7 @@ const fixture = vi.hoisted(() => {
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
-    state: { ...original.initialState, config: {}, instances: [] as InstanceInfo[], bots: [] },
+    state: { ...original.initialState, config: {}, instances: [] as InstanceInfo[], bots: [{ id: "scout", name: "Scout", modelSelection: { instanceId: "claude", model: "sonnet" } }] },
     dispatch: fixture.dispatch, refreshInstances: vi.fn(), refreshModels: vi.fn(),
   }) };
 });
@@ -28,6 +29,7 @@ vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 
 const { FailedTurnRow } = await import("./FailedTurnRow");
+const { PageViewerContext } = await import("@/lib/cloud-sign-in");
 
 const claude = (snapshot: Partial<InstanceInfo["snapshot"]>): InstanceInfo => ({
   instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude",
@@ -99,6 +101,28 @@ describe("a Cloud's failed turn whose AI isn't signed in there", () => {
     const past = renderToStaticMarkup(createElement(FailedTurnRow, { tool: team(true), engine: signedOut, botId: "scout", threadId: "thread-scout", quiet: true }));
     expect(past).toContain(">Claude isn&#x27;t signed in on Northwind yet.</span>");
     for (const tool of [team(false), team(true)]) expect(renderToStaticMarkup(createElement(FailedTurnRow, { tool, engine: signedOut, botId: "scout" }))).not.toContain("My Cloud");
+  });
+});
+
+describe("a team's member, who can't connect the team's AI", () => {
+  const member = (tool: NonNullable<Message["tool"]>, engine: InstanceInfo | undefined, quiet = false) => renderToStaticMarkup(createElement(PageViewerContext.Provider, { value: { cloudHome: true, canSave: false, teamRole: "member" } as never },
+    createElement(FailedTurnRow, { tool, engine, botId: "scout", threadId: "thread-scout", onRetry: vi.fn(), quiet })));
+  const shown = (instance: InstanceInfo, more: Partial<InstanceInfo> = {}): InstanceInfo => ({ ...instance, readOnly: true, ...more });
+
+  it.each([["current", false], ["past", true]] as const)("reads who can, with no sign-in of its own, until it is connected (%s row)", (row, quiet) => {
+    for (const tool of [refused(), refused(true), failedTurnTool(TRIAL_CREDIT_REFUSED.used_up)]) {
+      for (const engine of [shown(signedOut), undefined]) {
+        const html = member(tool, engine, quiet);
+        expect(html).toContain(">Scout&#x27;s AI isn&#x27;t connected. An admin can connect it.</span>");
+        expect(html).not.toContain("<button");
+        expect(html).toContain(`data-error-row="${row}"`);
+      }
+    }
+    expect(member(refused(), shown(signedIn), quiet)).toContain("Retry");
+  });
+
+  it("signs in with their own Claude account where the AI is each person's own", () => {
+    expect(member(refused(), shown(signedOut, { ownSignIn: true }))).toContain("Sign in below");
   });
 });
 

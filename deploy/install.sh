@@ -725,6 +725,8 @@ services:
       OMB_LICENSE_KEY:
       # Raises the most bots one workspace holds from 100, up to 10000, when .env sets it.
       OMB_MAX_WORKSPACE_BOTS:
+      # "service": programs on this server, bots' commands and this server's own openmausbot command included, must sign in.
+      OMB_LOOPBACK_TRUST:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s
@@ -1173,41 +1175,98 @@ here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")
 out=""
 force=""
 keys=""
+bot=""
+json=""
+tenant=TENANT
 if [ "${1:-}" = platform ]; then
+  position=0
   case "${2:-}" in provision | install | rotate | recover) keys=yes ;; esac
   next=""
   for arg do
     shift
+    position=$((position + 1))
+    if [ "$position" -le 2 ]; then set -- "$@" "$arg"; continue; fi
+    if [ "$next" = value ]; then next=""; set -- "$@" "$arg"; continue; fi
     if [ "$next" = out ]; then out=$arg; next=""; set -- "$@" -; continue; fi
+    if [ "$next" = tenant ]; then tenant=$arg; next=""; set -- "$@" "$arg"; continue; fi
     case "$arg" in
       --out) next=out ;;
       --out=*) out=${arg#--out=}; set -- "$@" --out=-; continue ;;
+      --tenant) next=tenant ;;
+      --tenant=*) tenant=${arg#--tenant=} ;;
       --force) force=yes ;;
+      --json) json=yes ;;
       --help | -h) keys="" ;;
+      --name | --model | --title | --instructions | --url | --token | --timeout | --config) next=value ;;
+      -*) ;;
+      *) if [ -z "$bot" ]; then bot=$arg; fi ;;
     esac
     set -- "$@" "$arg"
   done
+  bot=${bot:-BOT}
 fi
 refuse() { echo "error: $1" >&2; echo "hint: $2" >&2; exit 2; }
 if [ -n "$keys" ]; then
   case "$out" in "" | -) refuse "the new keys go to a file here, never to standard output" "pass --out FILE" ;; esac
   case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
   [ ! -d "$out" ] || refuse "$out is a folder" "name a file for the keys"
+  # A device or a pipe is never a place for keys, --force or not: moving the keys there would replace it.
+  case "$out" in /dev/*) refuse "$out is not a file" "name a file for the keys" ;; esac
+  if [ -e "$out" ] && [ ! -f "$out" ]; then refuse "$out is not a file" "name a file for the keys"; fi
   if { [ -e "$out" ] || [ -L "$out" ]; } && [ -z "$force" ]; then refuse "$out already exists" "pass --force to replace it"; fi
   umask 077
   partial=$(mktemp "$out.XXXXXX")
-  trap 'rm -f "$partial"' EXIT
-  trap 'rm -f "$partial"; exit 130' HUP INT TERM
+  # Room for the keys now, not once they are issued: they are shown nowhere else.
+  if ! printf '%4096s' '' >"$partial" 2>/dev/null; then
+    rm -f "$partial"
+    refuse "$out cannot be written" "free some disk space, then run this again"
+  fi
+  says() {
+    while IFS= read -r line || [ -n "$line" ]; do case "$line" in *"$1"*) return 0 ;; esac; done <"$partial"
+    return 1
+  }
+  # All of them: the last key, then the end of the JSON. An error can come out here too, as JSON.
+  has_keys() {
+    last=""
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in *'"monitorKey": "'*'"') last=yes ;; "}") [ -z "$last" ] || return 0 ;; esac
+    done <"$partial"
+    return 1
+  }
+  # Keys that came out are kept however this ends (OMB_KEYS_KEPT below says so): the command goes on after issuing them,
+  # to send a test message. With --json its result is on standard error, so nothing is added to it.
+  ended=""
+  keep() {
+    code=$?
+    if has_keys; then
+      mv -f "$partial" "$out" || { echo "error: the new keys are in $partial: they could not be moved to $out" >&2; exit 1; }
+      if [ -z "$json" ] || [ "$code" != 0 ]; then echo "The new keys are in $out, which only its owner can read." >&2; fi
+      return 0
+    fi
+    why=""
+    if says '"botId"'; then why="only a part came out of the server's container"
+    elif [ -n "$ended" ]; then why="none came out of the server's container"
+    elif [ "$code" -gt 128 ]; then why="this command was stopped. If the bot is installed now, its new keys are lost"
+    elif ! printf '%4096s' '' >>"$partial" 2>/dev/null; then why="the disk is full. If the bot is installed now, its new keys are lost"
+    elif [ -n "$json" ]; then
+      while IFS= read -r line; do case "$line" in *[!\ ]*) printf '%s\n' "$line" >&2 ;; esac; done <"$partial"
+    fi
+    rm -f "$partial"
+    [ -n "$why" ] || return 0
+    echo "error: the new keys could not be saved to $out: $why" >&2
+    echo "hint: issue new ones with: sudo $here/openmausbot platform rotate $bot --tenant $tenant --out FILE" >&2
+  }
+  trap keep EXIT
+  trap 'exit 130' HUP INT TERM
   cd "$here"
-  docker compose exec -T omb openmausbot "$@" >"$partial"
-  mv -f "$partial" "$out"
-  trap - EXIT HUP INT TERM
-  echo "They are now in $out, which only its owner can read." >&2
+  docker compose exec -T -e OMB_KEYS_KEPT=1 -e "OMB_HOST_COMMAND=sudo $here/openmausbot" omb openmausbot "$@" >"$partial"
+  ended=yes
+  has_keys || exit 1
   exit 0
 fi
 cd "$here"
-if [ -t 0 ] && [ -t 1 ]; then exec docker compose exec omb openmausbot "$@"; fi
-exec docker compose exec -T omb openmausbot "$@"
+if [ -t 0 ] && [ -t 1 ]; then exec docker compose exec -e "OMB_HOST_COMMAND=sudo $here/openmausbot" omb openmausbot "$@"; fi
+exec docker compose exec -T -e "OMB_HOST_COMMAND=sudo $here/openmausbot" omb openmausbot "$@"
 COMMAND
 }
 

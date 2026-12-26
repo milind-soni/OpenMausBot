@@ -23,6 +23,11 @@
   ],
   "overrides": [
     {
+      "files": ["src/components/team/**"],
+      "plugins": ["unicorn", "typescript", "oxc", "react"],
+      "rules": { "react/rules-of-hooks": "error" }
+    },
+    {
       "files": ["packages/phone-protocol/**"],
       "rules": {
         "no-restricted-imports": ["error", {

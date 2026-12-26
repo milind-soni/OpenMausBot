@@ -9,13 +9,13 @@ import { json, readBody } from "../harness/http.ts";
 import { messagePages, pageSize } from "../host/message-pages.ts";
 import { closeMessageDb } from "../message-db.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { Store, type BotRecord } from "../store.ts";
+import { Store, type BotRecord, type GroupRecord } from "../store.ts";
 import { dispatchRoutes } from "./table.ts";
 import { createThreadRoutes, type ThreadRouteDeps } from "./threads.ts";
 
 type WireRow = { id: string; text?: string };
 type Listed = { id: string; threadId: string; messages: WireRow[]; hasMore: boolean; activeLeafId: string | null };
-type Body = { bots: Listed[]; groups: unknown[]; error?: string };
+type Body = { bots: Listed[]; groups: Listed[]; error?: string };
 const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" };
 const servers: Server[] = [];
 
@@ -27,7 +27,7 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
-async function serve(store: Store): Promise<string> {
+async function serve(store: Store, overrides: Partial<ThreadRouteDeps> = {}): Promise<string> {
   const deps = {
     store, viewerFor: () => ({}),
     visibleTo: () => ({ everything: true, bot: () => true, group: () => true, thread: () => true, sections: () => [] }),
@@ -36,8 +36,9 @@ async function serve(store: Store): Promise<string> {
     pageSize, defaultPage: 50, ...messagePages(store),
     wireBot: (bot: BotRecord) => ({ id: bot.id, threadId: bot.threadId, name: bot.name }),
     publicBotQueuedMessages: () => ({}),
-    publicGroupState: () => ({}),
+    publicGroupState: (room: GroupRecord) => ({ id: room.id, threadId: room.threadId, name: room.name, lastReadMessageId: room.lastReadMessageId }),
     botComputerControlSnapshot: () => ({ held: false, helpReason: null }),
+    ...overrides,
   } as unknown as ThreadRouteDeps;
   const routes = [createThreadRoutes(deps)];
   const server = createServer(async (req, res) => {
@@ -105,5 +106,71 @@ describe("GET /api/bots with a tail for the conversations not open", () => {
     const base = await serve(fleet(1, 3).store);
     const answer = await fetch(`${base}/api/bots?messages=200&tail=-1`);
     expect(answer.status).toBe(400);
+  });
+});
+
+describe("GET /api/bots with a tail for the rooms not open", () => {
+  const ROWS = 260;
+  /** Rooms where the person writes every tenth row, or only once, at `ask`. */
+  function rooms(count: number, ask?: number) {
+    const { store, made } = fleet(2, 3);
+    const groups = Array.from({ length: count }, (_, index) => store.createGroup(`Room ${index}`, made.map((bot) => bot.id)));
+    const rows = groups.map((group) => Array.from({ length: ROWS }, (_, index) => store.appendMessage(group.threadId,
+      (ask === undefined ? index % 10 === 0 : index === ask) ? { role: "user", kind: "text", text: `ask ${index}` }
+        : { role: "bot", kind: "text", text: `reply ${index}`, from: { botId: made[index % 2]!.id, name: "Bot", color: "green" } }).id));
+    return { store, groups, rows };
+  }
+  const reader = (base: string) => async (query: string) => (await (await fetch(`${base}/api/bots?${query}`)).json()) as Body;
+
+  it("sends a tail of each room, a whole page of the open one, and the rest one page at a time with no gap", async () => {
+    const { store, groups, rows } = rooms(3);
+    const base = await serve(store);
+    const get = reader(base);
+    const whole = await get("messages=200&tail=20");
+    const tailed = await get(`messages=200&tail=20&rooms=tail&open=${groups[1]!.id}`);
+    expect(tailed.bots).toEqual(whole.bots);
+    expect(new Map(tailed.groups.map((room) => [room.id, room.messages.length]))).toEqual(new Map([[groups[0]!.id, 20], [groups[1]!.id, 200], [groups[2]!.id, 20]]));
+    for (const [index, room] of tailed.groups.entries()) {
+      const { messages, ...rest } = room, { messages: full, ...wholeRest } = whole.groups[index]!;
+      expect(rest).toEqual(wholeRest);
+      expect(messages).toEqual(full.slice(-messages.length));
+      expect(room.hasMore).toBe(true);
+    }
+    const held = tailed.groups.find((room) => room.id === groups[0]!.id)!;
+    const older = await (await fetch(`${base}/api/threads/${held.threadId}/messages?limit=200&before=${held.messages[0]!.id}`)).json() as Listed;
+    expect([...older.messages, ...held.messages].map((row) => row.id)).toEqual(rows[0]!.slice(-220));
+  });
+
+  it("sends whole rooms to a client that asks for a tail without naming rooms", async () => {
+    const { store } = rooms(2);
+    const get = reader(await serve(store));
+    expect((await get("messages=200&tail=20")).groups).toEqual((await get("messages=200")).groups);
+    expect((await get("messages=200&rooms=tail")).groups).toEqual((await get("messages=200")).groups);
+    expect((await get("rooms=tail")).groups.map((room) => room.messages.length)).toEqual([ROWS, ROWS]);
+  });
+
+  it("reaches back to the person's last line, and to where this reader left off", async () => {
+    const { store, rows } = rooms(1, 90);
+    const query = "messages=200&tail=20&rooms=tail";
+    const shared = await reader(await serve(store))(query);
+    expect(shared.groups[0]!.messages[0]!.id).toBe(rows[0]![90]);
+
+    const cursor = rows[0]![150]!;
+    const own = await serve(store, { groupFor: (_auth, group) => ({ ...group, lastReadMessageId: cursor }) });
+    const mine = await reader(own)(query);
+    expect(mine.groups[0]!.messages.map((row) => row.id)).toContain(cursor);
+  });
+
+  it("answers the app's whole question: short rooms, and bots without their finished runs", async () => {
+    const { store, groups } = rooms(2);
+    const wireBot = (bot: BotRecord) => ({ id: bot.id, threadId: bot.threadId, name: bot.name, tasks: [
+      { threadId: bot.threadId, title: "Main" }, { threadId: `${bot.id}-run`, title: "Run", routineRunId: "run-1", activity: "idle" },
+    ] });
+    const get = reader(await serve(store, { wireBot: wireBot as unknown as ThreadRouteDeps["wireBot"] }));
+    const app = await get(`messages=200&tail=20&runs=active&rooms=tail&open=${groups[1]!.id}`);
+    expect(app.groups.map((room) => room.messages.length).sort()).toEqual([20, 200]);
+    for (const bot of app.bots) expect(bot).toMatchObject({ tasks: [{ title: "Main" }], threadCounts: { runs: 1 } });
+    expect(app.groups).toEqual((await get(`messages=200&tail=20&rooms=tail&open=${groups[1]!.id}`)).groups);
+    expect(app.bots).toEqual((await get("messages=200&tail=20&runs=active")).bots);
   });
 });

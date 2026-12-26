@@ -123,6 +123,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     notes: (botId) => loadMemory(botId)?.text ?? "", ...wiring, ...(deps.confined ? { confined: deps.confined } : {}), team, dataDir: deps.dataDir, store, starters: deps.starters, audienceOf: deps.audienceOf, personKeyOf: keyOf,
     send: deps.notify, now, person: (key) => byKey(key),
     sees: (key, threadId) => { const one = byKey(key); return one ? deps.sees(one).thread(threadId) : false; },
+    seesBot: (key, botId) => { const one = byKey(key); return one ? deps.sees(one).bot(botId) : false; },
     posts: (key, threadId) => { const one = byKey(key); return one ? postsIn(one, threadId) : false; },
     ...(representative ? { representative: createRepresentative({ now, timeZone: () => currentTimeZone(), ...representative }) } : {}),
   });
@@ -477,7 +478,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     notifyWork(threadId: string, key: string, title: string) {
       const spot = spotOf(threadId), to = byKey(key);
       if (!spot?.group || !to || !postsIn(to, threadId) || deps.confined?.(threadId)) return;
-      inbox.deliver(key, { kind: "message", from: { name: spot.name }, origin: spot.origin(store.newestMessageId(threadId)), text: title, title, notify: "mention" });
+      inbox.deliver(key, { kind: "message", work: true, from: { name: spot.name }, origin: spot.origin(store.newestMessageId(threadId)), text: title, title, notify: "mention" });
     },
     threadChanged,
     /** A teammate by name or address who can see this room, for a piece of work that is theirs; or why not. */

@@ -1,0 +1,48 @@
+---
+title: MausBot in Slack
+description: Ask @MausBot from any channel.
+---
+
+If your team talks in Slack, it can ask its bots there. Mention @MausBot in a channel or send it a direct message, and the answer comes back in the same place.
+
+<Prompt to="a Slack channel" face="mausbot">@MausBot What did the Old Mill say about parking for the workshop?</Prompt>
+
+## Connect Slack
+
+<Steps>
+<Step>
+An Owner or Admin connects Slack once for the whole team, on the website. Click your name, choose **Team**, then **More on the website**. Open the Apps page there and press Add to Slack.
+</Step>
+<Step>
+In each Slack channel where you want it, type `/invite @MausBot`.
+</Step>
+<Step>
+Back on that Apps page, choose the bot that answers in each channel.
+</Step>
+</Steps>
+
+It answers people who are in your MausBot team.
+
+## Channel or direct message
+
+MausBot always works as the person who wrote, with the bots that person can use. Where you ask decides who can read it.
+
+| | In a channel | In a direct message |
+|---|---|---|
+| Who can read it in MausBot | Everyone that bot is shared with | Only you |
+| What the bot can use | The team’s apps, and what the bot knows for the team | Your own apps and notes too |
+| When you leave the team | It stays | It’s deleted |
+
+What you ask is also a conversation in MausBot, named after where it began, such as “Slack #workshops: What did the Old Mill say…”. Click the bot’s name to find it and carry on there. Older ones are under **Conversations** in the bot’s settings.
+
+## What stays in MausBot
+
+- Approvals and questions. Slack shows that the bot is waiting, with a link, and you answer in MausBot.
+- Files. Slack messages carry text only, both ways.
+- Channels, for your own MausBot and for bots only you can use. Those answer your direct messages.
+
+## Let bots use Slack as an app
+
+This is separate. To have a bot read your channels or post for you, connect Slack under [**Apps**](/docs/teams/apps) in MausBot, then ask:
+
+<Prompt to="any bot" face="inbox">Read #workshops from this week and list every question nobody answered.</Prompt>

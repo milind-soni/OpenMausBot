@@ -10,11 +10,32 @@ export type BotSummary = Pick<BotProfile, "name" | "title" | "description" | "se
   id: string; computer?: string; browser?: boolean; cloudBackend?: string;
 };
 export type Installation = { id: string; endpoint: string; tenant: string };
-export type IssuedKeys = Installation & { key: string; workerKey: string; monitorKey: string };
+/** `paused`: this bot is paused, as its tenant was, so its new keys work once it is resumed. */
+export type IssuedKeys = Installation & { key: string; workerKey: string; monitorKey: string; paused?: true };
 export type Workspace = {
   slug: string; host: string; status: string; live: string;
   usage: { month: string; turns: number | null; costUsd: number | null; billableUsd: number | null; unavailable?: boolean };
 };
+/** What one tenant's bots used, the work they handed to other bots included. */
+export type TenantUsage = {
+  /** `null`: work for no tenant, such as your team's own bots, and all work from before the server kept the tenant. */
+  tenant: string | null;
+  turns: number; inputTokens: number; cachedInputTokens: number; outputTokens: number;
+  /** What the AI cost in US dollars, as it reported it or as the server estimated it; `null` when no turn has a known cost. */
+  costUsd: number | null;
+  /** The part of `costUsd` that is an estimate. */
+  estimatedUsd: number;
+  /** The part of `costUsd` nobody bills you for, because it ran on a subscription or a local model. */
+  notBilledUsd: number;
+  /** Turns with no known cost. While this is above 0, the tenant may have cost you more than `costUsd` says. */
+  unpricedTurns: number;
+  /** The same work at your own prices, in `currency`; `null` when the server has none that cover it. */
+  billable: number | null;
+  /** Turns `billable` leaves out: your prices have none for the model, or the AI didn't say how much the turn used. */
+  unbillableTurns: number;
+};
+/** `currency` is the one `billable` is in; `null` when the server has no prices of its own. */
+export type TenantUsageReport = { from: string; to: string; currency: string | null; tenants: TenantUsage[] };
 export type Job = {
   threadId: string; since: number; version: string;
   state: "running" | "needs-input" | "completed" | "failed" | "stalled" | "idle";
@@ -48,9 +69,9 @@ export class TenantLimitError extends AdminError {
   readonly used: number;
   constructor(status: number, code: TenantLimitError["code"], limit: number, used: number) {
     super(status, code === "tenant_licence_required"
-      ? "This server allows one tenant without a licence. To add another tenant, add a licence key that allows more."
+      ? "This server allows one tenant without an SDK licence. For more, get the MausBot SDK plan (https://mausbot.com/enterprise). If you have it, its licence is missing or out of date on this server."
       : "This server's licence allows " + limit + (limit === 1 ? " tenant" : " tenants") + ", and " + used +
-        " already have installations. Remove a tenant's installations or use a licence that allows more tenants.", code);
+        " already have installations. Remove a tenant's installations, or ask us for a licence that allows more: https://mausbot.com/enterprise", code);
     this.name = "TenantLimitError";
     this.code = code;
     this.limit = limit;
@@ -265,6 +286,24 @@ function connections(call: Request) {
   };
 }
 
+function usage(call: Request) {
+  type Group = { label: string; turns: number; input: number; cachedInput: number; output: number; unpriced: number; unbillable?: number;
+    costUsd: number | null; estimatedUsd: number | null; notBilledUsd?: number; billableUsd: number | null };
+  return {
+    /** Every tenant's use between two UTC days, `YYYY-MM-DD`, both included and at most a year apart. A tenant with no turn in
+     * them is not listed; one since removed is. */
+    async tenants({ from, to }: { from: string; to: string }): Promise<TenantUsageReport> {
+      const report = await call<{ from: string; to: string; billing: { currency: string } | null; groups: Group[] }>(
+        "/usage?" + new URLSearchParams({ from, to, groupBy: "customer" }));
+      return { from: report.from, to: report.to, currency: report.billing?.currency ?? null, tenants: report.groups.map((group) => ({
+        tenant: group.label || null, turns: group.turns, inputTokens: group.input, cachedInputTokens: group.cachedInput, outputTokens: group.output,
+        costUsd: group.costUsd, estimatedUsd: group.estimatedUsd ?? 0, notBilledUsd: group.notBilledUsd ?? 0, unpricedTurns: group.unpriced,
+        billable: group.billableUsd, unbillableTurns: group.unbillable ?? 0,
+      })) };
+    },
+  };
+}
+
 function validateSend(text: string, id: string) {
   if (typeof id !== "string" || !/^[\w-]{16,80}$/.test(id) || !text.trim()) throw new TypeError("Provide a 16–80 character request ID and text");
 }
@@ -328,7 +367,7 @@ export function createAdminClient(connection: AdminConnection) {
     sleep: (id: string) => call(botPath(id) + "/computer/sleep", "POST", {}),
   };
   return {
-    bots: botAdmin(call), connections: connections(call), tasks: tasks(call), computers,
+    bots: botAdmin(call), connections: connections(call), tasks: tasks(call), computers, usage: usage(call),
     workspaces: {
       list: () => call<{ domain: string; workspaces: Workspace[] }>("/fleet"),
       create: ({ slug, admins, members, cap, memory }: { slug: string; admins: string[]; members?: string[]; cap?: number; memory?: string }) =>

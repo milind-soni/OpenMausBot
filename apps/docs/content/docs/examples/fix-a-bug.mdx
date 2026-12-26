@@ -1,0 +1,42 @@
+---
+title: Fix a bug
+description: Point a bot at a project and get a tested change to review.
+---
+
+A customer booked twice by accident. You know what happened, but not why. Tell a bot what you saw, and get back the cause, a small fix, and a test that proves it.
+
+<ChatDemo scene="bug" />
+
+## Set it up
+
+<Steps>
+<Step>
+Add **Coding partner** from [Templates](/docs/bots/create#start-from-a-template). In its settings, set **Working folder** to your project.
+</Step>
+<Step>
+Say what you did, what happened, and what should have happened.
+
+<Prompt to="Dev" face="dev">I clicked Book twice and got two bookings. It should book once. Find out why, fix it, and add a test that would have caught it. Run all the tests and show me the change. Don’t push anything yet.</Prompt>
+</Step>
+<Step>
+Read the change. When it looks right, let it go.
+
+<Prompt to="Dev" face="dev">Good. Open a pull request.</Prompt>
+</Step>
+</Steps>
+
+<Shot name="example-bug" alt="Dev’s answer in the chat: why it happened, the changed lines, and all 49 tests passing" />
+
+## Make it yours
+
+<Prompts>
+<Prompt>Look for the same mistake in our other forms.</Prompt>
+<Prompt>Explain the change to someone who doesn’t code.</Prompt>
+<Prompt>Run the tests every morning at 8. Write only if one fails.</Prompt>
+</Prompts>
+
+## Good to know
+
+- Pull requests need [GitHub](/docs/connected-apps/github-sign-in) connected. Fixing and testing don’t.
+- A screenshot of the problem helps. Drop it into the chat.
+- To approve each command before it runs, set the bot to [Ask for approval](/docs/bots/approvals).

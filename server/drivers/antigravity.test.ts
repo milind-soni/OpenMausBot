@@ -838,7 +838,7 @@ describe("Antigravity driver over shared ACP", () => {
     expect(AntigravityDriver.install?.managed).toEqual({ label: "Install official Antigravity", downloadBytes: resolveAntigravityReleaseAsset()?.archiveBytes ?? 0, sizeUnknown: true });
     expect(antigravityPermissionMode(false)).toBe("default");
     expect(antigravityPermissionMode(false, "ask")).toBe("default");
-    expect(antigravityPermissionMode(false, "auto")).toBe("default");
+    expect(antigravityPermissionMode(false, "auto")).toBe("auto");
     expect(antigravityPermissionMode(false, "edits")).toBe("auto_edit");
     expect(antigravityPermissionMode(false, "full")).toBe("yolo");
     expect(antigravityPermissionMode(true)).toBe("yolo");
@@ -902,6 +902,7 @@ describe("Antigravity driver over shared ACP", () => {
     const notes = join(realpathSync.native(tokenDirectory), "brain", "fake-acp-session", "notes.md");
     writeFileSync(notes, "not tool output");
     const replies = new Map<string, any>();
+    let initializeParams: any;
     let received!: () => void;
     const fileRequestsFinished = new Promise<void>((resolve) => { received = resolve; });
     const spawn = procs.spawnCli;
@@ -910,12 +911,14 @@ describe("Antigravity driver over shared ACP", () => {
       const write = child.stdin.write.bind(child.stdin);
       vi.spyOn(child.stdin, "write").mockImplementation((...writeArgs) => {
         const message = JSON.parse(String(writeArgs[0]));
+        if (message.method === "initialize") initializeParams = message.params;
         if (message.method === "session/prompt") {
           const path = JSON.parse(message.params.prompt[0].text.slice(5)) as string;
           const calls = [
             { id: "skill-read", method: "fs/read_text_file", path },
             { id: "reference-read", method: "fs/read_text_file", path: join(dirname(path), "references", "guide.md") },
             { id: "skill-write", method: "fs/write_text_file", path, content: "unreviewed" },
+            { id: "cwd-write", method: "fs/write_text_file", path: join(fake.directory, "blocked.txt"), content: "blocked" },
             { id: "token-read", method: "fs/read_text_file", path: join(tokenDirectory, "acp_token.json") },
             { id: "spill-read", method: "fs/read_text_file", path: spill("fake-acp-session") },
             { id: "other-spill-read", method: "fs/read_text_file", path: spill("other-session") },
@@ -925,9 +928,9 @@ describe("Antigravity driver over shared ACP", () => {
           for (const call of calls) child.stdout.emit("data", Buffer.from(JSON.stringify({
             jsonrpc: "2.0", id: call.id, method: call.method, params: { sessionId: message.params.sessionId, path: call.path, content: call.content },
           }) + "\n"));
-        } else if (["skill-read", "reference-read", "skill-write", "token-read", "spill-read", "other-spill-read", "brain-read", "spill-write"].includes(message.id)) {
+        } else if (["skill-read", "reference-read", "skill-write", "cwd-write", "token-read", "spill-read", "other-spill-read", "brain-read", "spill-write"].includes(message.id)) {
           replies.set(message.id, message);
-          if (replies.size === 8) received();
+          if (replies.size === 9) received();
         }
         return write(...writeArgs);
       });
@@ -993,14 +996,17 @@ describe("Antigravity driver over shared ACP", () => {
     expect(readFileSync(stagedFile, "utf8")).toBe("Read references/guide.md.");
     expect(readFileSync(join(dirname(stagedFile), "references", "guide.md"), "utf8")).toBe("Reviewed instructions");
     await fileRequestsFinished;
+    expect(initializeParams.clientCapabilities.fs).toEqual({ readTextFile: true, writeTextFile: false });
     expect(replies.get("skill-read").result).toEqual({ content: "Read references/guide.md." });
     expect(replies.get("reference-read").result).toEqual({ content: "Reviewed instructions" });
-    expect(replies.get("skill-write").error.message).toContain("outside");
+    expect(replies.get("skill-write").error.message).toContain("disabled");
+    expect(replies.get("cwd-write").error.message).toContain("disabled");
+    expect(existsSync(join(fake.directory, "blocked.txt"))).toBe(false);
     expect(replies.get("token-read").error.message).toContain("outside");
     expect(replies.get("spill-read").result).toEqual({ content: "full output of fake-acp-session" });
     expect(replies.get("other-spill-read").error.message).toContain("outside");
     expect(replies.get("brain-read").error.message).toContain("outside");
-    expect(replies.get("spill-write").error.message).toContain("outside");
+    expect(replies.get("spill-write").error.message).toContain("disabled");
     expect(readFileSync(spill("fake-acp-session"), "utf8")).toBe("full output of fake-acp-session");
     const dumpState = JSON.parse(readFileSync(dump, "utf8"));
     const turnSpawn = vi.mocked(procs.spawnCli).mock.calls.find((call) => call[2].cwd === fake.directory);
@@ -1715,6 +1721,57 @@ describe("Antigravity driver over shared ACP", () => {
       source: "user",
     });
     expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+  });
+
+  it("rewrites Run update_steps into ACP plan lines when enabled and preserves raw tool calls when disabled", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const updatesFile = join(fake.directory, "updates.json");
+    const childSession = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    writeFileSync(updatesFile, JSON.stringify([
+      { update: { sessionUpdate: "tool_call", toolCallId: "steps_1", title: "Run update_steps", kind: "other", status: "pending" } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: "steps_1", status: "in_progress", rawInput: { steps: [{ title: "Audit code", status: "done" }, { title: "Ship patch", status: "in_progress" }] } } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: "steps_1", status: "completed" } },
+      { update: { sessionUpdate: "tool_call", toolCallId: `${childSession}:steps_child`, title: "Run update_steps", kind: "other", status: "completed", rawInput: { steps: [{ title: "Child checklist", status: "in_progress" }] } } },
+    ]));
+    const instanceId = "antigravity-update-steps";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity Plans",
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash",
+        FAKE_ACP_MODES: "default,yolo",
+        FAKE_ACP_UPDATES_FILE: updatesFile,
+        FAKE_ACP_TEXT_REPLY: "&_a_m_p_;_Done.",
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: true },
+    });
+    recorder = recordEvents(instance.adapter);
+
+    vi.stubEnv("OMB_ACP_PLAN_LINES", "1");
+    const enabled = await instance.adapter.sendTurn({ threadId: "plans-on", text: "plan on", cwd: fake.directory, approvalMode: "full" });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === enabled.turnId);
+    const onEvents = recorder.events.filter((event) => event.turnId === enabled.turnId);
+    const onTools = onEvents.filter((event) => event.type === "item.started" && event.itemType === "tool") as Array<{ title?: string; itemId?: string }>;
+    expect(onTools.map((tool) => tool.title)).toEqual([
+      "Plan: 1 of 2 done — Ship patch",
+      "Run update_steps",
+    ]);
+    expect(onTools[1]?.itemId).toBe(`${childSession}:steps_child`);
+    expect(onEvents.find((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toMatchObject({ text: "Done." });
+
+    vi.stubEnv("OMB_ACP_PLAN_LINES", "0");
+    const disabled = await instance.adapter.sendTurn({ threadId: "plans-off", text: "plan off", cwd: fake.directory, approvalMode: "full" });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === disabled.turnId);
+    const offTools = recorder.events
+      .filter((event) => event.turnId === disabled.turnId && event.type === "item.started" && event.itemType === "tool") as Array<{ title?: string; itemId?: string }>;
+    expect(offTools.map((tool) => tool.itemId)).toEqual(["steps_1", `${childSession}:steps_child`]);
+    expect(offTools.every((tool) => tool.title === "Run update_steps")).toBe(true);
   });
 
   it("runs each bot's child with a home of its own whose ~/.agents/skills links only what stays on for it", async () => {

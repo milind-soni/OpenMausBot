@@ -199,7 +199,7 @@ posixOnly("usage attribution e2e", () => {
     expect(byDepartment.find((group) => group.key === "department:Finance")).toMatchObject({ turns: 1 });
     expect(byDepartment.find((group) => group.key === "department:Operations")).toMatchObject({ turns: 1 });
     const csv = await (await fetch(`${BASE}/api/usage.csv`)).text();
-    expect(csv.split("\n")[0]).toMatch(/,thread,department,person$/);
+    expect(csv.split("\n")[0]).toMatch(/,thread,department,person,customer$/);
     expect(csv).toContain(",Finance,");
   }, 40_000);
 

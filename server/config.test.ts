@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { botThreadLimitText, defaultBotThreads, maxConcurrentBotThreads, maxConcurrentChildThreads } from "./bot-thread-limits.ts";
-import type { JsonValue } from "./schema.ts";
+import type { JsonObject, JsonValue } from "./schema.ts";
 import { imageSlots } from "./image-generation.ts";
 
 import { cacheUntilConfigChanges,
@@ -62,6 +62,11 @@ describe("configuration boundaries", () => {
     expect(parseStoredConfig({ features: { promotions: false } }).features).toEqual({ promotions: false });
     expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });
     expect(() => parseConfigPatch({ features: { promotions: "off" } })).toThrow();
+  });
+  it("keeps a team's choice of layout", () => {
+    expect(parseStoredConfig({ features: { teamLayout: false } }).features).toEqual({ teamLayout: false });
+    expect(parseConfigPatch({ features: { teamLayout: true } }).features).toEqual({ teamLayout: true });
+    expect(() => parseConfigPatch({ features: { teamLayout: "simple" } })).toThrow();
   });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
@@ -1004,6 +1009,17 @@ describe("saving the newer sections", () => {
     } finally {
       rmSync(path, { force: true });
     }
+  });
+
+  it("reads the sell prices' currency in any case, and never takes an unreadable one for US dollars", () => {
+    const prices = { default: { inputPerMillion: 540, outputPerMillion: 1_620 } };
+    const stored = (billing: JsonObject) => parseStoredConfig({ billing: { ...billing, prices } }).billing;
+    expect(stored({})).toEqual({ prices });
+    for (const [written, currency] of [["inr", "INR"], [" Usd ", "USD"], ["", "XXX"], [null, "XXX"], ["rupees", "XXX"], [91, "XXX"]] as const) {
+      expect(stored({ currency: written }), JSON.stringify(written)).toEqual({ currency, prices });
+    }
+    expect(parseConfigPatch({ billing: { currency: "inr", prices } })).toEqual({ billing: { currency: "INR", prices } });
+    for (const currency of ["", null, "rupees"]) expect(() => parseConfigPatch({ billing: { currency, prices } }), JSON.stringify(currency)).toThrow("billing.currency");
   });
 
   it("persists the swarm parallelism so a reload reads it back", () => {

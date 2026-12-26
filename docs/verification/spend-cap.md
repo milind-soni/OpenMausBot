@@ -18,6 +18,10 @@
   do not spend tokens and still run at the cap.
 - Price turns from the operator's list (`driver/model`, then model, then
   `default`) into a billable column in `/api/usage` and its CSV.
+- Let the operator's prices stand in for a cost the engine did not report only
+  when they are in US dollars. In another currency the cost is the list
+  price's, or unknown, and neither the cap nor a usage cap counts the number
+  as dollars.
 - Do nothing at all without the `budgets` / `billing` entitlements.
 
 ## User path
@@ -38,10 +42,16 @@ it through `launchVerificationServer(..., { dir, licenseKey })`. It sets a
 $0.015 cap and a default price list, sends two turns that the fake engine
 books at $0.01 each, and checks the third is refused with 409 `spend_cap`,
 that `/api/usage` reports the cap exceeded, warned, and priced, that the CSV
-carries `billable_usd`, and that raising the cap lets the next turn through.
+carries `billable_usd` and `billable_currency`, and that raising the cap lets
+the next turn through.
 It also holds an admin and a chat-only event stream open across the two turns
 and checks the admin gets exactly one warning and one cap notice and the
 chat-only device gets neither.
+Another case writes rupee prices to `config.json` for an engine that reports
+tokens and no price, once as `INR` and once as `rupees`, which is no currency
+code. Both times three turns stay far below a $100 cap, the turn on a model
+without a list price is counted beside the cap as one with no known cost, and
+the billable column still uses the rupee prices and names their currency.
 It prints the fixture's server log path and removes its temporary homes.
 The memory regression also proves that one helper reaching the cap blocks
 the next step in that same upkeep pass, and that raising the cap resumes it.

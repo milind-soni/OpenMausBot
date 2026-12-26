@@ -69,7 +69,7 @@ export function unreadConversations(entries: readonly AttentionThread[], view?: 
   return entries.filter((entry) => entry.task.unread === true && !lined.has(entry.task.threadId)).length;
 }
 
-export function InboxActive({ view, current, exclude, faces, filter = {}, work, pin = true, className = "mx-1.5 mb-2" }: {
+export function InboxActive({ view, current, exclude, faces, filter = {}, work, conversations = true, pin = true, className = "mx-1.5 mb-2" }: {
   view: InboxView | null; current?: OpenThread;
   /** Each work thread's status, by thread (use-room-work.ts). */
   work?: ReadonlyMap<string, WorkStatus>;
@@ -79,6 +79,8 @@ export function InboxActive({ view, current, exclude, faces, filter = {}, work, 
   exclude?: ReadonlySet<string>;
   /** The bot and status the person picked above the lists. */
   filter?: ThreadFilter;
+  /** False while only the waiting lines show: what a team's person must fix stays, the conversation list does not. */
+  conversations?: boolean;
   /** Offer the pin that keeps these conversations in the sidebar; without it the card shows only while it has rows. */
   pin?: boolean;
   className?: string;
@@ -97,7 +99,7 @@ export function InboxActive({ view, current, exclude, faces, filter = {}, work, 
           {fixes.map((item) => <NeedsYouLine key={`${item.kind}:${item.id}`} item={item} onOpened={closeInbox} />)}
         </section>
       )}
-      {(entries.length > 0 || (pin && pinned)) && (
+      {conversations && (entries.length > 0 || (pin && pinned)) && (
         <section data-inbox-active aria-label={t("attention.title")} className={cn(className, "rounded-2xl bg-warning/[0.07] p-1")}>
           {pin && <div className="flex justify-end px-1">
             <button type="button" data-inbox-pin onClick={() => setAttentionPinned(!pinned)} aria-label={t(pinned ? "attention.unpin" : "attention.pin")} title={t(pinned ? "attention.unpin" : "attention.pin")}

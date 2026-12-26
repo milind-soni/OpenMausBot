@@ -53,6 +53,19 @@ afterEach(() => {
 });
 
 describe("container images", () => {
+  it("builds no image for a change to only test files, which the build context leaves out", () => {
+    const ignored = readFileSync(new URL("../.dockerignore", import.meta.url), "utf8").split("\n");
+    const installer = parse(readFileSync(new URL("../.github/workflows/server-installer.yml", import.meta.url), "utf8"));
+    const skipped = (paths: string[]) => paths.filter((path) => path.startsWith("!")).map((path) => path.slice(1));
+    for (const event of ["push", "pull_request"]) {
+      expect(skipped(workflow.on[event].paths)).toEqual(["**/*.test.ts", "**/*.test.tsx", "**/*.test.mjs"]);
+      for (const path of skipped(workflow.on[event].paths)) expect(ignored).toContain(path);
+    }
+    expect(ignored).toContain("**/*.test.ts");
+    expect(skipped(installer.on.pull_request.paths)).toEqual(["server/**/*.test.ts"]);
+    expect(installer.on.pull_request.paths).toContain("scripts/server-installer.test.ts");
+  });
+
   it("gives the self-hosted server the bots' sandbox and says it is a server; the Cloud home keeps its own role", () => {
     const server = chain("server");
     const cloud = chain("cloud-home");
@@ -136,6 +149,13 @@ describe("container images", () => {
     const throwaway = [...new Set(removed.filter(path => path.startsWith("/tmp/")))].sort();
     expect(throwaway).toEqual(["/tmp/node-compile-cache", "/tmp/npm-cache", "/tmp/omb-build-home", "/tmp/uv-install"]);
     for (const path of throwaway) expect(cache.test(`${path.slice(1)}/leftover`), path).toBe(true);
+  });
+
+  it("verifies the uv archive against a pinned sha256 before extracting it", () => {
+    const uv = chain("cloud-home").find(step => step.op === "RUN" && step.args.includes("astral-sh/uv/releases/download"))!;
+    expect(uv.args).toMatch(/sha256sum -c -/);
+    expect(uv.args).toMatch(/UV_SHA256/);
+    expect(uv.args).not.toMatch(/curl[^&|]*\|\s*tar\b/);
   });
 
   it("keeps each image's runtime contract", () => {

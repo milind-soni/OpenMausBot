@@ -35,6 +35,12 @@ describe("an app's icon", () => {
     expect(host.querySelector("[data-app-mark]")).not.toBeNull();
   });
 
+  it("draws a mark too dark for a dark theme in the text colour, and leaves every other its own", () => {
+    const fill = (slug: string) => { show({ slug, label: slug, logo: null, domain: null }); return host.querySelector("[data-app-mark] path")!.getAttribute("fill"); };
+    expect(["github", "sentry", "confluence"].map(fill)).toEqual(["currentColor", "currentColor", "currentColor"]);
+    expect(fill("jira")).toBe("#0052CC");
+  });
+
   it("finds the mark by the site when the card names no slug", () => {
     show({ label: "Google Sheets", logo: null, domain: "sheets.google.com" });
     expect(host.querySelector("[data-app-mark]")).not.toBeNull();

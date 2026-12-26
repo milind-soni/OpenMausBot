@@ -1,8 +1,65 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-12-11T19:36:20Z",
+  "updatedAt": "2026-12-25T23:11:17Z",
   "releases": [
+    {
+      "version": "0.1.218",
+      "date": "2026-12-25T22:59:22Z",
+      "sections": [
+        {
+          "title": "Meetings and calls",
+          "items": [
+            "**Meetings on your personal My Cloud,** started from the Mac app once your Cloud has this version too. As the owner you confirm once in the app, without an emailed code."
+          ]
+        },
+        {
+          "title": "Faster, and no more getting stuck",
+          "items": [
+            "**Accounts with thousands of conversations load much less at the start,** so the app no longer waits for every finished run.",
+            "**Typing and streaming stay smooth in long chats,** and long room feeds open faster.",
+            "**A reply stays on screen when your connection drops and comes back.**",
+            "**A very long command or reply no longer freezes the server.**"
+          ]
+        },
+        {
+          "title": "Phones and your computer",
+          "items": [
+            "**Your computer stays awake while its bots work,** also on battery, and may sleep again a minute after the last one finishes.",
+            "**A phone's link to your computer comes back by itself** after a restart or a long quiet spell.",
+            "**Turning phones off in the company policy closes the link at once.**"
+          ]
+        },
+        {
+          "title": "Bots",
+          "items": [
+            "**When OpenAI has shut a model down, the bot says so** and names the replacement. New bots start on a model that works.",
+            "**/swarm and /setup sent while a bot works** wait for their own turn, and the messages beside them can still steer.",
+            "**Copying app access to several bots works on a Team server.**"
+          ]
+        },
+        {
+          "title": "SDK",
+          "items": [
+            "**A setup that checks itself:** the AI key, the model and the first reply, with errors that say what to do.",
+            "**One setup guide, from licence to first reply.**",
+            "**Several users can write at once:** when every place is taken, a message waits for a free one instead of failing.",
+            "**A Customers page in Settings:** add a customer, replace its keys, stop or remove it. To make changes, open a link from `openmausbot pair` once in that browser.",
+            "**What each customer costs you,** and what that comes to at your own sell prices.",
+            "**An example chat** you can start with one command and build on.",
+            "**Already running an SDK server?** Run its install command once more after this update and open the link it prints, so that you can manage customers in Settings. Your bots, keys and data stay as they are."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "**Windows: the app opens again** on PCs where it closed right at launch because of the install folder's permissions.",
+            "**Windows: Stop also ends Codex's own helpers** on a slow PC.",
+            "**Shared folders** no longer rescan for every change in git or node_modules."
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.203",
       "date": "2026-12-11T19:35:29Z",
@@ -1153,54 +1210,6 @@
             "**Faster sends and recent-work lookups** on servers with many threads.",
             "**Sidebar:** the open conversation goes back to a plain grey fill.",
             "Fixes: a partial MCP environment update no longer clears saved keys; MCP sign-in says why a server refused; your own unseen messages are never deferred; Kimi confirms its model before prompting; phone typing waits for the keyboard; no Local VM tools offered on a server that cannot give one; npm-backed MCP commands get a writable cache."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.167",
-      "date": "2026-11-17T17:39:06Z",
-      "sections": [
-        {
-          "title": "Teams",
-          "items": [
-            "**Team files:** one shared folder for the team and its bots.",
-            "**Team templates:** a team library, templates from private GitHub repositories, and scripts that travel with their skills.",
-            "**Bitwarden in the Vault:** logins and secrets through Bitwarden, alongside 1Password.",
-            "**What's new for everyone,** and an Announcements page with a dot when there is something unread."
-          ]
-        },
-        {
-          "title": "Bots and skills",
-          "items": [
-            "**Bots can import a skill from GitHub or skills.sh.**",
-            "**Up to 10 connected accounts per app** (was 5).",
-            "**Rooms say where a queued teammate is busy** and that it starts when that work finishes.",
-            "**A bot reads its own hand-offs from any of its own chats.**",
-            "**Pause and Resume every bot** in the Advanced-mode bot menu.",
-            "**One set of names for approval levels** in Simple and Advanced mode."
-          ]
-        },
-        {
-          "title": "Chat",
-          "items": [
-            "**Right-click menu for media,** and large chat videos and audio now stream instead of loading whole.",
-            "**A new chat is suggested** under the latest context compaction.",
-            "**The computer panel grows as wide as the window allows,** and the bot's screen or info panel is remembered across restarts.",
-            "**Usage bars are green, orange and red** by how much is left."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "Windows: opening a bot's Local VM or VPS computer no longer pops up a terminal window.",
-            "A theme's Light or dark choice picks the right mode for themes that have both.",
-            "The Color picker stays when a bot's avatar is a photo; settings row titles stay readable on narrow phones.",
-            "Built-in ChatGPT account rows can be hidden.",
-            "Clearer messages when Node.js is too old for DeepSeek Harness, when a saved VPS is not chosen for a bot, and for models an engine has but won't run.",
-            "Devin catalogs with more than 128 models are listed in full.",
-            "A tool call with unreadable arguments no longer breaks the next turn on chat-engine bots.",
-            "Thirteen small reliability fixes in charts, memory, MCP sign-in and tool lists, webhooks, research and settings backups."
           ]
         }
       ]

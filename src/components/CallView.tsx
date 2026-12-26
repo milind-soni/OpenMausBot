@@ -28,7 +28,7 @@ import { isRoutineApproval, isSkillApproval, pendingApprovals, spokenApprovalPro
 import { titledCard } from "./ApprovalCard";
 import { callStarted } from "@/lib/product-events";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
-import { callCapabilityHelp, type CallCapabilityHelp } from "@/lib/call-capability";
+import { callCapabilityHelp, turnsNeedNewerApp, type CallCapabilityHelp } from "@/lib/call-capability";
 import { onCallStartRequest } from "@/lib/call-start-request";
 import { callSpeechEndFix, callSpeechEndNote, listenKeyId, missingListenKey, speechBridge } from "@/lib/speech";
 import { callPauseMs } from "../../shared/live-call";
@@ -138,9 +138,9 @@ export function CallTargetButton({
   const active = onCall || onLiveCall;
   const remoteClient = globalThis.window?.ogb?.remoteClient?.active === true;
   const missingKey = capabilitiesReady ? missingListenKey(capabilities, config) : null;
-  const capabilityHelp = capabilitiesReady && !nativeRoom
-    ? callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingKey)
-    : null;
+  const capabilityHelp = !capabilitiesReady ? null : nativeRoom
+    ? turnsNeedNewerApp(config)
+    : callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingKey);
   const supported = capabilitiesReady && !capabilityHelp;
   const localVoice = localSystemVoiceActive();
   const configured = localVoice || Boolean(config?.tts?.configured);
@@ -148,7 +148,7 @@ export function CallTargetButton({
   const voiceReady =
     localVoice ||
     (configured && (requireExplicitVoices ? everyTargetHasVoice : Boolean(config?.tts?.ready || everyTargetHasVoice)));
-  const turnsCanRun = nativeRoom || !capabilitiesReady || capabilities.dictation.available;
+  const turnsCanRun = !capabilitiesReady || (nativeRoom ? !capabilityHelp : capabilities.dictation.available);
   const mode = effectiveCallMode(useCallMode(), { turnsCanRun, canLive });
   const liveMode = canLive && mode === "live";
   const turnsReady = capabilitiesReady && supported && voiceReady;
@@ -612,7 +612,7 @@ function Call({ bot }: { bot: Bot }) {
   endpointMs.current = callPauseMs(config?.tts?.callPauseMs);
 
   // A pending conversation switch is a conversation change: hold the native microphone until it lands or fails.
-  useRoomSpeech(nativeDirect, bot.id, bot.threadId, phase === "listening" && !muted && !bot.switchingTo, endpointMs, setNote, true);
+  useRoomSpeech(nativeDirect, bot.id, bot.threadId, phase === "listening" && !muted && !bot.switchingTo, endpointMs, setNote, dispatch, true);
   const hush = useCallback(() => {
     void bridge?.speechStop();
   }, [bridge]);

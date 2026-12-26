@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { use, type ReactNode } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useDesktopCapabilities } from "@/components/DesktopCapabilities";
+import { useTeamShell } from "@/lib/team-shell";
 import type { InstanceInfo, Message } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { EngineSetup } from "./EngineSetup";
@@ -15,13 +16,14 @@ import { cloudSignInRow } from "../../shared/sign-in-notice";
 import { CLOUD_PLACE, placeKeyOf } from "../../shared/place-ids";
 import { openPlacedBotThere, placedWords } from "@/lib/place-chat";
 import { openEngineSettings } from "@/lib/engine-focus";
-import { cloudSignInState } from "@/lib/cloud-sign-in";
+import { cloudSignInState, PageViewerContext } from "@/lib/cloud-sign-in";
 import { plainErrorLine } from "@/lib/plain-error";
 import { openPlaceAction, placeRowViewFor, usePlaceSeat, worksOnSimpleLabel } from "@/lib/place-view";
 import type { PlaceRow } from "../../shared/place-view";
 import { trialCreditKind, type TrialCreditRefusal } from "../../shared/trial-credit";
 import { TrialCreditNotice } from "./TrialCreditNotice";
 import { PartlyDoneRow } from "./PartlyDoneRow";
+import { TeamNote } from "./team/TeamNote";
 import type { LocaleKey } from "@/locales";
 import { isProviderSafetyBlock, PROVIDER_SAFETY_HELP_URL } from "../../shared/provider-safety";
 import { THIS_COMPUTER_NOT_READY } from "../../shared/your-computer";
@@ -57,32 +59,41 @@ export function ErrorRow({
     ? macCuaPermissionMessage(currentPermissions)
     : null;
   const headline = macCuaReason ?? plainHeadline ?? message;
+  const usageUrl = action ? null : message.includes("subscription_sharing_usage_limit_exceeded") ? CHATGPT_USAGE_URL : codexUsageLimitReached(message) ? CODEX_USAGE_URL : null;
+  const details = <>
+    {headline !== message && <details className="mt-2 text-[12px] text-ink-secondary"><summary className="cursor-pointer">{macCuaReason ? t("computer.mac.permission.driverDetail") : t("chat.error.details")}</summary><p className="mt-1 break-words">{message}</p></details>}
+    {macCuaReason &&
+      <MacCuaRecoveryActions reason={message} />}
+  </>;
+  const help = usageUrl ? (
+    <ManageUsageLink href={usageUrl} className="ui-button ui-button-md mt-2 border-transparent bg-ink text-app hover:brightness-110" />
+  ) : claudeUpdateInstance ? (
+    <ClaudeUpdatePrompt instance={claudeUpdateInstance} onRetry={onRetry} />
+  ) : isProviderSafetyBlock(message) ? (
+    <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
+      {t("chat.providerSafety.guidance")}{" "}
+      <a href={PROVIDER_SAFETY_HELP_URL} target="_blank" rel="noreferrer" className="underline">{t("chat.providerSafety.about")}</a>
+    </p>
+  ) : setupInstance &&
+  !(setupInstance.snapshot.state === "available" && setupInstance.snapshot.authenticated !== false) ? (
+    <EngineSetup instance={setupInstance} className="mt-2 text-ink-secondary" />
+  ) : null;
+  const row = { "data-error-row": quiet ? "past" : "current", "data-limit-row": calm ? "" : undefined };
+  if (useTeamShell()) {
+    const press = help ? null : action !== undefined ? action && { label: action.label, onPress: action.onClick } : onRetry && { label: t("chat.retry"), onPress: onRetry };
+    return <TeamNote {...row} tone={quiet || calm ? "quiet" : "failed"} words={headline} action={press}>{(headline !== message || help || control) && <>{details}{help}{control}</>}</TeamNote>;
+  }
   const grey = quiet || calm;
   const button = cn("ui-button ui-button-md mt-1.5 rounded-full", !grey && "border-danger/30 bg-transparent text-danger hover:bg-danger/15");
-  const usageUrl = action ? null : message.includes("subscription_sharing_usage_limit_exceeded") ? CHATGPT_USAGE_URL : codexUsageLimitReached(message) ? CODEX_USAGE_URL : null;
   return (
     <div className="flex justify-start">
-      <div data-error-row={quiet ? "past" : "current"} data-limit-row={calm ? "" : undefined} className={cn("w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-xl border px-3.5 py-2.5 text-[14px]", grey ? "border-hairline/40 bg-panel text-ink-secondary" : "border-danger/30 bg-danger/10 text-danger")}>
+      <div {...row} className={cn("w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-xl border px-3.5 py-2.5 text-[14px]", grey ? "border-hairline/40 bg-panel text-ink-secondary" : "border-danger/30 bg-danger/10 text-danger")}>
         <div className="flex items-start gap-2">
           <AlertTriangle size={15} className="mt-0.5 shrink-0" />
           <span className="min-w-0 break-words">{headline}</span>
         </div>
-        {headline !== message && <details className="mt-2 text-[12px] text-ink-secondary"><summary className="cursor-pointer">{macCuaReason ? t("computer.mac.permission.driverDetail") : t("chat.error.details")}</summary><p className="mt-1 break-words">{message}</p></details>}
-        {macCuaReason &&
-          <MacCuaRecoveryActions reason={message} />}
-        {usageUrl ? (
-          <ManageUsageLink href={usageUrl} className="ui-button ui-button-md mt-2 border-transparent bg-ink text-app hover:brightness-110" />
-        ) : claudeUpdateInstance ? (
-          <ClaudeUpdatePrompt instance={claudeUpdateInstance} onRetry={onRetry} />
-        ) : isProviderSafetyBlock(message) ? (
-          <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
-            {t("chat.providerSafety.guidance")}{" "}
-            <a href={PROVIDER_SAFETY_HELP_URL} target="_blank" rel="noreferrer" className="underline">{t("chat.providerSafety.about")}</a>
-          </p>
-        ) : setupInstance &&
-        !(setupInstance.snapshot.state === "available" && setupInstance.snapshot.authenticated !== false) ? (
-          <EngineSetup instance={setupInstance} className="mt-2 text-ink-secondary" />
-        ) : action !== undefined ? (
+        {details}
+        {help ?? (action !== undefined ? (
           action && (
             <button type="button" onClick={action.onClick} className={button}>{action.label}</button>
           )
@@ -90,7 +101,7 @@ export function ErrorRow({
           onRetry && (
             <button onClick={onRetry} className={button}><RefreshCw size={12} /> {t("chat.retry")}</button>
           )
-        )}{control}
+        ))}{control}
       </div>
     </div>
   );
@@ -150,24 +161,32 @@ function PlacedSignInRow({ tool, botId, text, quiet }: { tool: NonNullable<Messa
   return <ErrorRow message={text} headline={headline} quiet={quiet} action={{ label, onClick: () => openPlacedBotThere(botId) }} calm={usageLimitRow(tool)} />;
 }
 
+/** What a team's member reads of an AI only an admin can connect; null for whoever can do it themselves. */
+function useForAdmin(botId: string | undefined, engine: InstanceInfo | undefined): string | null {
+  const member = use(PageViewerContext)?.teamRole === "member";
+  const bot = useStoreSelector((state) => state.bots.find((candidate) => candidate.id === botId)?.name);
+  return member && !engine?.ownSignIn ? t("room.feed.aiSignedOut", { bot: bot ?? t("room.aBot") }) : null;
+}
+
 export function FailedTurnRow({ tool, engine, onRetry, botId, threadId, messageAt, quiet }: { tool: NonNullable<Message["tool"]>; engine: InstanceInfo | undefined; onRetry?: () => void; quiet?: boolean; botId?: string; threadId?: string; messageAt?: number }) {
   const resume = useLimitResetContinue(botId, threadId, tool.limitResetsAt), fix = useFailedTurnFix(tool, botId, threadId);
-  const past = usePastLimitNotice(tool, messageAt);
+  const past = usePastLimitNotice(tool, messageAt), forAdmin = useForAdmin(botId, engine);
+  const needsAdmin = forAdmin && <ErrorRow message={forAdmin} action={null} quiet={quiet} calm />;
   if (tool.place && botId) return <PlaceFailedRow place={tool.place} botId={botId} threadId={threadId} onRetry={onRetry} quiet={quiet} />;
   const credit = trialCreditKind(failedTurnCause(tool.name) ?? "");
-  if (credit) return <TrialCreditFailedRow kind={credit} onRetry={onRetry} />;
+  if (credit) return ((credit === "used_up" || credit === "ended") && needsAdmin) || <TrialCreditFailedRow kind={credit} onRetry={onRetry} />;
   const { cause, notice } = failedTurnNotice(tool);
   if (tool.partial) return <PartlyDoneRow cause={notice ?? cause} onRetry={onRetry} />;
   if (past) return past;
   if (botId && isPlaceId(botId) && tool.setup) return <PlacedSignInRow tool={tool} botId={botId} text={notice ?? cause} quiet={quiet} />;
   const cloud = cloudSignInRow(tool);
-  if (cloud) return <CloudSignInRow tool={tool} kind={cloud} engine={engine} text={notice ?? cause} onRetry={onRetry} quiet={quiet} />;
+  if (cloud) return (cloudSignInState(engine) !== "signed-in" && needsAdmin) || <CloudSignInRow tool={tool} kind={cloud} engine={engine} text={notice ?? cause} onRetry={onRetry} quiet={quiet} />;
   const signedOut = signedOutEngine(tool, engine);
   return (
     <ErrorRow
-      message={notice ?? cause}
+      message={[notice ?? cause, fix.more].filter(Boolean).join(" ")}
       headline={signedOut ? t("chat.error.signedOut", { name: signedOut.displayName }) : notice ?? plainErrorLine(cause)}
-      onRetry={onRetry} quiet={quiet} calm={usageLimitRow(tool)}
+      onRetry={onRetry} quiet={quiet} calm={fix.calm || usageLimitRow(tool)}
       action={resume ?? fix.action} control={fix.control}
       setupInstance={tool.setup ? engine : undefined}
       claudeUpdateInstance={tool.claudeUpdate ? claudeUpdateTarget(engine) : undefined}

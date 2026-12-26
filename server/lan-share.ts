@@ -4,6 +4,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 
+import { paceUploads } from "./body-deadline.ts";
 import { IDLE_HTTP_SERVER } from "./due-timer.ts";
 import { privateConnection, reachableAddresses } from "./lan-address.ts";
 import { hostAllowed } from "./tailnet-listener.ts";
@@ -44,6 +45,7 @@ export function createLanShare(options: LanShareOptions) {
   let covered: string[] = [];
   let allowed: ReadonlySet<string> = new Set();
   let error: string | null = null;
+  let loggedError: string | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let applying = Promise.resolve();
   const connections = new WeakMap<Server, Set<Socket>>();
@@ -69,6 +71,7 @@ export function createLanShare(options: LanShareOptions) {
 
   function open(address: string): Promise<Server> {
     const server = createServer(IDLE_HTTP_SERVER, guarded);
+    paceUploads(server);
     options.attach(server, guarded);
     const held = new Set<Socket>();
     connections.set(server, held);
@@ -114,7 +117,8 @@ export function createLanShare(options: LanShareOptions) {
     error = on && listening().length === 0
       ? failures.length ? `could not listen on the home network (${failures.join("; ")})` : "this computer isn't on that home network now"
       : failures.length ? `could not listen on ${failures.join("; ")}` : null;
-    if (error) log(`home network: ${error}`);
+    if (error && error !== loggedError) log(`home network: ${error}`);
+    loggedError = error;
   }
 
   const share = {
@@ -141,6 +145,7 @@ export function createLanShare(options: LanShareOptions) {
       listeners = new Map();
       covered = [];
       allowed = new Set();
+      loggedError = null;
       await Promise.all(open.map(close));
     },
   };

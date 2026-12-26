@@ -1,0 +1,76 @@
+---
+title: Browsers
+description: Let a bot use websites, with or without your sign-ins.
+---
+
+Every bot has a browser of its own, inside MausBot. It opens pages, clicks, fills in forms and brings back what you asked for. Your own browser stays as it is.
+
+<Prompt to="Scout" face="scout">Look at the websites of the Old Mill, Harbour Hall and The Annex. Which is free on Saturday 14 March, and what does each charge for the day?</Prompt>
+
+To watch, click the monitor icon at the top of the chat and choose **Browser**. **Take control** lets you click and type on the page yourself. **Hand back** returns it to the bot.
+
+<Shot name="browser" alt="Scout’s browser open beside the chat, showing the Old Mill’s booking calendar" />
+
+## Sign in for a bot
+
+A bot’s browser starts signed out everywhere. When a page needs you, the bot stops and shows **Sign-in needed** in the chat.
+
+<Steps>
+<Step>
+Press **Take over**. The page opens large, under your control.
+</Step>
+<Step>
+Sign in on the page. The bot never sees the password you type.
+</Step>
+<Step>
+Press **I’m done**, and the bot goes on.
+</Step>
+</Steps>
+
+The browser stays signed in, so you do this once for each site. Two buttons on the card can save you the typing:
+
+- **Save a login** lets the bot sign in by itself from now on, without ever seeing the password. [Passwords and logins](/docs/security/passwords) has more.
+- **Use my sign-in from my own browser** copies your sign-in for that one site. It never copies Google’s.
+
+## CAPTCHAs, codes and payments
+
+The same card asks you for these. A bot never solves a CAPTCHA or types your card number. Press **Skip** and it goes on without that step.
+
+If a site still refuses after a CAPTCHA, stop trying. It could block your other devices too.
+
+## Let a bot use your own Chrome
+
+Some sites refuse a bot’s browser, Google’s sign-in among them. A bot can work in your real Chrome instead, where you are already signed in.
+
+<Steps>
+<Step>
+Turn on [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), then open **Settings** → **Desktops & browser**. Next to **Browser profiles**, press **Add**.
+</Step>
+<Step>
+Name the profile, and under **Browser** choose **My Chrome**.
+</Step>
+<Step>
+In Chrome, open `chrome://inspect/#remote-debugging` and turn on remote debugging.
+</Step>
+<Step>
+In the bot’s browser, open the menu, then **Browser profiles**, and choose your new profile.
+</Step>
+</Steps>
+
+<Callout type="warn" title="The bot acts as you">
+In your own Chrome, a bot has your accounts, your cookies and your open tabs. Give this profile only to a bot that needs it.
+</Callout>
+
+## Share sign-ins between bots
+
+The same menu decides who shares what. **Own browser** keeps sign-ins to one bot. Bots on one shared profile share every site it’s signed in to. **Temporary (don’t save logins)** forgets them when MausBot closes.
+
+## When a site doesn’t work
+
+| What happens | What to do |
+|---|---|
+| Many sites block the bot | Install Google Chrome and restart MausBot. Without it, bots use a basic browser. |
+| A site wants your passkey | Choose another way to sign in, such as a password or a code. |
+| Google says the browser may not be secure | See [Google sign-in](/docs/troubleshooting/google-sign-in-cloud-browser). |
+| It says “No usable sandbox” | Your own Ubuntu server is blocking it. [Allow the browser](/docs/self-hosting/deploy-vps#other-ways-to-install). |
+| The page says the browser is off | Press **Turn on the browser**. |

@@ -2,7 +2,8 @@
 
 A Team Cloud bot is shared like a document: what everyone in the team gets (No access, Can view, Can chat or Can edit)
 and a level for each person added. Admins and the bot's owner always edit. The contract is in
-[team-cloud.md](../team-cloud.md#who-can-use-a-bot).
+[team-cloud.md](../team-cloud.md#who-can-use-a-bot). The Share dialog, Bot access and pictures here are those of Advanced mode
+and of a team with the team layout off; [the team layout](team-layout.md) has the Share sheet.
 
 ## Driving it
 
@@ -136,7 +137,5 @@ first test and through the real move in `server/team-move.e2e.test.ts`.
 
 - No real Admin, phone, Slack worker or model was involved: the Admin's pairing is signed by the fixture, a relayed
   message is the guarded route called on loopback, and the engine is the synthetic CLI.
-- A routine a member wrote keeps its schedule when their level drops; its runs are the bot's (team-cloud.md "What a bot
-  keeps per bot").
 - A reply to a line in a person's inbox goes back to the bot that asked even if they can only view it: the bot asked
   them.

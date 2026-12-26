@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { OPEN_TEAM_RULES } from "../../shared/team-rules";
 import { configStatusFromFrame, type ConfigStatusFrame } from "./config-status-frame";
 
 const baseFrame: ConfigStatusFrame = {
@@ -23,10 +24,22 @@ it("leaves older servers' missing pause fields absent and keeps plan pauses sepa
   expect(config).toMatchObject({ awakeLimit: 3, pausedBots: ["plan-limited"] });
 });
 
+it("follows a team's reached limit, and forgets it once a frame no longer has it", () => {
+  const stopped = configStatusFromFrame({ ...baseFrame, newBots: undefined, teamLimit: { resetsAt: 1 } } as never);
+  expect(stopped).toMatchObject({ teamLimit: { resetsAt: 1 } });
+  expect(configStatusFromFrame({ ...baseFrame, waitingForRoom: false } as never, stopped)).not.toHaveProperty("teamLimit");
+});
+
 it("carries a member's own-profile mark, so a live frame does not send their saves to the server's one profile", () => {
   expect(configStatusFromFrame({ ...baseFrame, ownProfile: true, profile: { name: "Jo", email: "jo@example.invalid", aboutMe: "Jo keeps bees." } }))
     .toMatchObject({ ownProfile: true, profile: { name: "Jo", email: "jo@example.invalid", aboutMe: "Jo keeps bees." } });
   expect(configStatusFromFrame(baseFrame), "the owner's own server, and every older server").not.toHaveProperty("ownProfile");
+});
+
+it("takes a team's rules from a config broadcast, so an open page follows an admin's change", () => {
+  const teamRules = { ...OPEN_TEAM_RULES, makeBots: "admins" as const };
+  expect(configStatusFromFrame({ ...baseFrame, teamRules }, configStatusFromFrame({ ...baseFrame, teamRules: OPEN_TEAM_RULES })).teamRules).toEqual(teamRules);
+  expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("teamRules");
 });
 
 it("keeps Cloud Home and hosted-workspace flags from a config broadcast", () => {
@@ -39,4 +52,9 @@ it("keeps Cloud Home and hosted-workspace flags from a config broadcast", () => 
 it("keeps Hindsight's switch and key status through a config broadcast, so its Settings group stays up", () => {
   const hindsight = { enabled: true, configured: true, last4: "ghij", rejected: true as const };
   expect(configStatusFromFrame({ ...baseFrame, hindsight })).toMatchObject({ hindsight });
+});
+
+it("keeps the Customers page through a config broadcast, and gives it to nobody the server leaves out", () => {
+  expect(configStatusFromFrame({ ...baseFrame, customers: true })).toMatchObject({ customers: true });
+  expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("customers");
 });

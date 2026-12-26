@@ -35,6 +35,16 @@ describe("summarizeInsights", () => {
     expect(insights.totals).toMatchObject({ costUsd: null, unpriced: 1 });
   });
 
+  it("keeps to the viewer's clock where it is off by three quarters of an hour or changes by half an hour", () => {
+    const hoursOf = (timeZone: string, day: string, times: string[]) =>
+      summarizeInsights(times.map((at) => row(at)), { from: day, to: day }, timeZone).buckets.filter((bucket) => bucket.turns).map((bucket) => [bucket.start, bucket.turns]);
+    expect(hoursOf("Asia/Kathmandu", "2026-12-25", ["2026-12-24T18:14:59Z", "2026-12-24T18:15:00Z", "2026-12-24T19:14:59Z", "2026-12-24T19:15:00Z"]))
+      .toEqual([["2026-12-25T00", 2], ["2026-12-25T01", 1]]);
+    // Lord Howe Island's clocks went from 2:00 to 2:30 that night.
+    expect(hoursOf("Australia/Lord_Howe", "2026-10-04", ["2026-10-03T15:16:00Z", "2026-10-03T15:29:59Z", "2026-10-03T15:30:00Z", "2026-10-03T15:59:59Z", "2026-10-03T16:00:00Z"]))
+      .toEqual([["2026-10-04T01", 2], ["2026-10-04T02", 2], ["2026-10-04T03", 1]]);
+  });
+
   it("separates billed spend from subscription-covered plan value without floating-point residue", () => {
     const purePlan = summarizeInsights([
       row("2026-11-03T10:00:00Z", { costUsd: 0.1, billing: "subscription" }),
@@ -117,6 +127,46 @@ describe("summarizeInsights", () => {
     expect(insights.bots[0]).toMatchObject({ turns: 2, errors: 1, durationMs: 5_000, timedTurns: 1 });
     expect(insights.models.find((entry) => entry.label === "claude-sonnet-5-5")).toMatchObject({ turns: 2, input: 60, output: 15, costUsd: expect.closeTo(0.04, 12) });
     expect(insights.models.find((entry) => entry.label === "claude-haiku-5-5")).toMatchObject({ turns: 1, input: 100, output: 20, costUsd: 0.02 });
+  });
+});
+
+describe("insights by customer", () => {
+  const day = { from: "2026-11-03", to: "2026-11-03" };
+  const at = "2026-11-03T10:00:00Z";
+
+  it("is left out on a server without tenants, and empty on one whose tenants did nothing", () => {
+    expect(summarizeInsights([row(at)], day, "UTC")).not.toHaveProperty("customers");
+    expect(summarizeInsights([], day, "UTC", undefined, { customers: true }).customers).toEqual([]);
+  });
+
+  it("still names a customer removed since, and keeps work for none of them apart", () => {
+    const { customers } = summarizeInsights([row(at, { tenant: "north" }), row(at, { tenant: "north" }), row(at)], day, "UTC");
+    expect(customers!.map((entry) => [entry.key, entry.label, entry.turns, entry.costUsd])).toEqual([["customer:north", "north", 2, 1], ["customer:", "", 1, 0.5]]);
+  });
+
+  it("marks the billed dollars that are estimates and counts the turns no amount covers", () => {
+    const prices = { "gpt-5": { inputPerMillion: 1_000, outputPerMillion: 0 } };
+    const rows = [
+      row(at, { tenant: "north", model: "gpt-5", billing: "metered", costUsd: 2, costSource: "estimated" }),
+      row(at, { tenant: "north", model: "gpt-5", billing: "metered", costUsd: null }),
+      row(at, { tenant: "north", billing: "subscription", costUsd: 4, costSource: "estimated" }),
+    ];
+    const priced = summarizeInsights(rows, day, "UTC", undefined, { billing: { prices, currency: "EUR" } });
+    expect(priced.currency).toBe("EUR");
+    expect(priced.customers![0]).toMatchObject({ billedCostUsd: 2, estimatedCostUsd: 2, planCostUsd: 4, unpriced: 1, billable: 2, unbillable: 1 });
+    const unpriced = summarizeInsights(rows, day, "UTC");
+    expect(unpriced).not.toHaveProperty("currency");
+    expect(unpriced.customers![0]).not.toHaveProperty("billable");
+    expect(unpriced.customers![0]).not.toHaveProperty("unbillable");
+  });
+
+  it("counts a stopped turn that reported nothing as one turn with no known cost, which the sell prices don't cover", () => {
+    const silent = { tenant: "north", input: 0, output: 0, cachedInput: 0, costUsd: null };
+    const rows = [row(at, { ...silent, turnId: "stopped" }), row(at, { ...silent, turnId: "stopped", model: "another-model" }), row(at, { tenant: "north", turnId: "ordinary" })];
+    const insights = summarizeInsights(rows, day, "UTC", undefined, { billing: { prices: { default: { inputPerMillion: 1_000, outputPerMillion: 0 } }, currency: "EUR" } });
+    expect(insights.customers![0]).toMatchObject({ turns: 2, unpriced: 1, unbillable: 1 });
+    expect(insights.totals).toMatchObject({ turns: 2, unpriced: 1 });
+    expect(insights.buckets.reduce((sum, bucket) => sum + bucket.unpriced, 0)).toBe(1);
   });
 });
 

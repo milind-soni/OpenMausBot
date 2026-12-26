@@ -1,0 +1,134 @@
+---
+title: Your data, backups and logs
+description: Where everything is kept, and how to back it up, move it or read a log.
+---
+
+Your bots, their chats and your settings are kept on your computer. A backup puts all of it in one file, locked with a password.
+
+## Back up everything
+
+<Steps>
+<Step>
+Open **Settings** → **Import & export** and press **Export…** next to **Export full backup**.
+</Step>
+<Step>
+Choose a password of at least 12 characters, type it twice, and press **Export…** again.
+</Step>
+<Step>
+Save the file somewhere other than this computer. It’s called something like `OpenMausBot-2026-03-14.ombbackup`.
+</Step>
+</Steps>
+
+<Shot name="backup" alt="Export full backup, asking for a password and the same password again" />
+
+If a bot is still working, press **Export when they finish** and leave the page open.
+
+The file has your bots, conversations, memories, automations, files and settings. It leaves out saved logins and keys, connected apps, sign-ins to your AI, and your own folders that bots work in.
+
+<Callout type="warn" title="Keep the file and its password safe">Your chats are in it word for word, with anything private you pasted. A lost password can’t be recovered.</Callout>
+
+## Restore a backup
+
+A restore replaces everything in MausBot. It doesn’t add the backup to what’s there.
+
+<Steps>
+<Step>
+Open **Settings** → **Import & export** and press **Choose file…** next to **Import backup**.
+</Step>
+<Step>
+Choose the file, type its password and press **Validate backup**. You see what’s inside, and nothing changes yet.
+</Step>
+<Step>
+Type REPLACE and press **Replace installation**, then **Restart and restore**.
+</Step>
+</Steps>
+
+Automations come back paused, so nothing runs before you’ve looked. What you had before the restore is kept too, in the `.backups` folder inside `.openmausbot`.
+
+Restore only a backup you trust: its bots arrive with their instructions and permissions.
+
+## Move to another computer
+
+1. Make a backup on the old computer, and copy the file to the new one.
+2. [Install MausBot](/docs/getting-started/installation) on the new computer, and restore the backup.
+3. Sign in to your AI, connect your apps, add your logins and pair your phone again.
+4. Turn your automations off on the old computer, then on at the new one. Otherwise they run twice.
+
+To [move bots to MausBot Cloud](/docs/cloud/set-up#bring-your-bots), you don’t need a file.
+
+## Find the files
+
+<Tabs items={['Mac', 'Windows', 'Linux']}>
+<Tab value="Mac">
+
+| What | Where |
+|---|---|
+| Bots, chats and files | `~/.openmausbot` |
+| The app’s settings and keys | `~/Library/Application Support/openmausbot` |
+| Logs | `~/Library/Logs/openmausbot` |
+
+To open one, press <Keys>Command Shift G</Keys> in Finder and paste the path.
+
+</Tab>
+<Tab value="Windows">
+
+| What | Where |
+|---|---|
+| Bots, chats and files | `%USERPROFILE%\.openmausbot` |
+| The app’s settings and keys | `%APPDATA%\openmausbot` |
+| Logs | `%APPDATA%\openmausbot\logs` |
+
+To open one, paste the path into the address bar of File Explorer.
+
+</Tab>
+<Tab value="Linux">
+
+| What | Where |
+|---|---|
+| Bots, chats and files | `~/.openmausbot` |
+| The app’s settings and keys | `~/.config/openmausbot` |
+| Logs | `~/.config/openmausbot/logs` |
+
+</Tab>
+</Tabs>
+
+Quit MausBot before you copy or change anything there. Workspaces you added are in `.openmausbot-profiles`, next to `.openmausbot`. Bots on My Cloud keep their files on the Cloud.
+
+## Read the logs
+
+Open **Settings** → **This app** → **Logs and diagnostics**, and press **Open logs folder**.
+
+- `server.log` says what MausBot did and what went wrong. This is the one support asks for.
+- `updater.log` is about updates.
+- `desktop-crashes.log` is about crashes of the app.
+
+My Cloud’s logs aren’t on your computer. MausBot Cloud support can read them: say what went wrong and when.
+
+## Send a report
+
+In the same place, **Export diagnostics…** makes one text file with your version, which settings are on, and the end of each log. Keys, passwords and sign-ins are taken out. Read it, then add it to [your message](/docs/troubleshooting#still-stuck).
+
+Never send the `.openmausbot` folder itself. Your chats are in it.
+
+## Remove MausBot completely
+
+Deleting the app leaves your bots and chats on the computer. To remove those too:
+
+1. If you pay for MausBot Cloud, [cancel the plan](/docs/cloud/set-up#change-or-cancel-your-plan).
+2. In **Apps**, disconnect the apps you connected.
+3. Delete any [private desktops](/docs/computers/private-desktop).
+4. Quit MausBot and remove the app. On a Mac, drag OpenMausBot from Applications to the Trash. On Windows, uninstall it in Settings → Apps. On Linux, run `sudo apt remove openmausbot` or `sudo dnf remove openmausbot`, or delete the AppImage.
+5. Delete [the folders above](#find-the-files), and any others whose name starts with `.openmausbot`.
+
+This can’t be undone, unless you made a backup.
+
+<Accordions>
+<Accordion title="Free up space">
+
+In [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), open **Settings** → **Data**.
+
+- **Clear attachments** deletes the pictures and files you added to chats. The messages stay, without them.
+- **Delete old event logs** and **Limit each event log** clear the record of every step bots took. Your chats stay.
+
+</Accordion>
+</Accordions>
