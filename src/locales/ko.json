@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "현재 연결에서는 이 Mac에서 이 단축키를 변경할 수 없습니다.",
   "native.update.restartDeferred": "다시 시작을 보류했습니다. 채팅이 끝난 뒤 앱을 다시 시작하고 다시 시도하세요.",
   "room.topics": "주제",
   "serverError.secret.conversationOwnerOnly": "이 계정으로는 이 비밀 정보를 입력할 수 없습니다. 요청을 받은 계정으로 로그인하세요. 채팅에 비밀 정보를 붙여넣지 마세요.",

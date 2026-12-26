@@ -31,17 +31,16 @@ import { WindowFrameRow } from "../../WindowFrameRow";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { resolveSkin } from "@/lib/skins";
 import { versionLine } from "../settings-context";
+import { remoteMacShortcuts } from "../settings-index";
 import { useSettingsShell } from "../settings-shell";
 import { PlaceBadge } from "../SettingsNav";
 import { InertRow, useSwitchToComputer } from "../inert";
 import { AdvancedPagePart, AdvancedSection } from "../AdvancedSection";
 import { useOtherPlaces } from "../settings-context";
 
-/** A row this page can't change because it lives on This computer: not on the app's own home page (main's home:page). */
-const elsewhere = (bridge: unknown, ctx: { desktop: boolean; here: boolean; home: boolean; client: boolean }) => ctx.desktop && !ctx.client && !ctx.here && !ctx.home && !bridge;
-
 export function AppPage() {
   const { ctx } = useSettingsShell();
+  const remoteMac = remoteMacShortcuts(ctx, window.ogb?.platform);
   const dispatch = useStoreDispatch();
   const [about, setAbout] = useState(false);
   const desk = ctx.desktop && !ctx.client;
@@ -68,7 +67,7 @@ export function AppPage() {
         <SettingsRows selectWidth={208}>
           <LanguageRow simple />
           <NotificationRows simple />
-          <PointAndAskRow />
+          <PointAndAskRow remoteMac={remoteMac} />
         </SettingsRows>
       </SettingsGroup>
     )}
@@ -145,14 +144,17 @@ function PlacesFromHere() {
 
 export function GeneralPage() {
   const { ctx, place, go } = useSettingsShell();
+  const remoteMac = remoteMacShortcuts(ctx, window.ogb?.platform);
   return <>
     <AdvancedPagePart anchor="typing"><SettingsGroup label={t("settings.simple.group.typing")} block="typing">
       <SettingsRows selectWidth={208}>
         <LanguageRow simple />
         <SendKeyRow simple />
         <FollowUpRow simple />
-        {window.ogb?.talkShortcut ? <TalkShortcutRow /> : elsewhere(window.ogb?.talkShortcut, ctx) && ctx.cloud ? <InertRow title={t("settings.search.talk")} control={<span className="text-[13px] leading-5 text-ink-secondary">{t("settings.general.talkOff")}</span>} /> : null}
-        <PointAndAskRow />
+        {!window.ogb?.talkShortcut && ctx.desktop && !ctx.client && !ctx.home && (ctx.cloud || remoteMac)
+          ? <InertRow title={t("settings.search.talk")} />
+          : <TalkShortcutRow remoteMac={remoteMac} />}
+        <PointAndAskRow remoteMac={remoteMac} />
       </SettingsRows>
     </SettingsGroup></AdvancedPagePart>
     <AdvancedPagePart anchor="notifications"><SettingsGroup label={t("notifications.title")} block="notifications"
