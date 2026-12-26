@@ -56,7 +56,6 @@ describe("the lists a paired phone is sent", () => {
       "hindsight.enabled": true, "hindsight.replaceMemory": false, "hindsight.bank": "shared",
       "threads.eventLogRetentionDays": 30, "threads.eventLogMaxBytes": null,
       attachmentsMaxBytes: 8 * 1024 ** 3, computerName: "Office PC",
-      "hindsight.enabled": true,
     };
     const { configPaths } = phoneWriteLists(true);
     expect([...configPaths].sort()).toEqual(Object.keys(sample).sort());
