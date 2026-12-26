@@ -1,3 +1,3 @@
-{ "runs": [
-  { "engine": "0.36.0-omb.1", "suites": ["neverport", "chatty"] }
+{ "stopAfterMs": 500000, "runs": [], "tests": [
+  { "engine": "0.36.0-omb.1", "files": ["scripts/testing/browser-fill.e2e.test.ts", "scripts/testing/browser-script.e2e.test.ts", "scripts/testing/browser-evidence.e2e.test.ts", "scripts/testing/browser-input.e2e.test.ts"] }
 ] }
