@@ -81,6 +81,26 @@ describe("sidebar previews", () => {
     expect(botPreview(bot, [bracketed, step("Read")], [], false)).toBe("Following up on a wait");
   });
 
+  it("shows a teammate's list the newest thing said in a group, by first name", () => {
+    const group = (said?: Group["said"]) => ({ id: "g", name: "Launch", memberIds: ["ada"], messages: [message({ role: "user", text: "Old line" })], said }) as unknown as Group;
+    const line = (said?: Group["said"]) => groupPreview(group(said), [bot], [], false, "p_bob");
+    expect(line({ text: "Dates are **fixed**", at: 1, id: "p_ann", name: "Ann Reyes" })).toBe("Ann: Dates are fixed");
+    expect(line({ text: "Thanks", at: 1, id: "p_bob", name: "Bob Chen" })).toBe("You: Thanks");
+    expect(line({ text: "Here is the plan", at: 1, botId: bot.id, name: "Old name" })).toBe(`${bot.name}: Here is the plan`);
+    expect(line({ text: "", at: 1, id: "p_ann", name: "Ann Reyes" })).toBe("Ann: An attachment");
+    expect(line()).toBe("");
+  });
+
+  it("shows a teammate's list that a bot stopped for an answer in a group, not work that rests on one person", () => {
+    const line = (task: object, viewer: string | null = "p_bob") => groupPreview({ id: "g", threadId: "g1", name: "Launch", memberIds: [bot.id], messages: [], said: { text: "Go", at: 1, id: "p_ann", name: "Ann" },
+      tasks: [{ threadId: "t1", title: "t1", createdAt: 1, activity: "waiting-on-you", ...task }] } as unknown as Group, [bot], [], false, viewer);
+    expect(line({ working: true, busyBotId: bot.id })).toBe("Waiting for you…");
+    expect(line({ working: false, busyBotId: null })).toBe("Ann: Go");
+    expect(line({ working: true, busyBotId: bot.id }, null)).not.toBe("Waiting for you…");
+    const working = (viewer: string | null) => groupPreview({ id: "g", threadId: "g1", name: "Launch", memberIds: [], messages: [], working: true } as unknown as Group, [bot], [], false, viewer);
+    expect([working("p_bob"), working(null)]).toEqual(["Working…", "The team is working…"]);
+  });
+
   it("says nothing under a room nobody has written in", () => {
     expect(groupPreview({ id: "g", name: "Corporate", memberIds: ["ada"], messages: [] } as unknown as Group, [bot], [], false)).toBe("");
   });

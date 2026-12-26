@@ -246,14 +246,14 @@ export function GrokImportSection() {
   );
 }
 
-export function ImportSettings({ client = setupImportApi, children }: { client?: SetupImportClient; children?: ReactNode }) {
+export function ImportSettings({ client = setupImportApi, aiApps = true, children }: { client?: SetupImportClient; aiApps?: boolean; children?: ReactNode }) {
   const cloudHome = useStoreSelector((s) => s.config?.cloudHome === true);
   if (useContext(SettingsLook)) {
     return (
       <SettingsRows>
         <GrokImportSection />
-        <AiAppsImport client={client} local={localSetupImport(cloudHome)} />
-        <CodexUserSkillsSwitch />
+        {aiApps && <AiAppsImport client={client} local={localSetupImport(cloudHome)} />}
+        {aiApps && <CodexUserSkillsSwitch />}
         {children}
       </SettingsRows>
     );

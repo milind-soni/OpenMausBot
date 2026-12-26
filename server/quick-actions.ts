@@ -139,7 +139,7 @@ export interface QuickActionsDeps {
   /** Null for a bot whose actions are not written here. */
   facts(botId: string): QuickActionFacts | null;
   /** sideJobs.text("quick-actions", botId): null when nobody can write them. */
-  writer(botId: string): Pick<SideJobText, "generateText"> | null;
+  writer(botId: string, askedBy?: string): Pick<SideJobText, "generateText"> | null;
   now?: () => number;
   log?(line: string): void;
 }
@@ -189,7 +189,7 @@ export function createQuickActions(deps: QuickActionsDeps) {
 
   return {
     /** The bot's saved set at once; starts writing a new one when what it is written from has changed. */
-    read(botId: string): QuickActionsReply {
+    read(botId: string, askedBy?: string): QuickActionsReply {
       const facts = deps.facts(botId);
       if (!facts || !worthAsking(facts)) return { actions: [] };
       const key = quickActionsKey(facts);
@@ -199,7 +199,7 @@ export function createQuickActions(deps: QuickActionsDeps) {
       if (writing.has(botId)) return { actions: stale, pending: true };
       const failure = failed.get(botId);
       if (failure?.key === key && now() - failure.at < QUICK_ACTIONS_RETRY_MS) return { actions: stale };
-      const writer = deps.writer(botId);
+      const writer = deps.writer(botId, askedBy);
       if (!writer) return { actions: stale };
       writing.set(botId, write(botId, key, facts, writer).finally(() => writing.delete(botId)));
       return { actions: stale, pending: true };

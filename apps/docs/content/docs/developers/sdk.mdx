@@ -192,7 +192,8 @@ await worker.run(AbortSignal.timeout(60_000), ({ state }) => console.log(state))
 
 | `status` | What is going on |
 |---|---|
-| `starting`, `running` | The bot works on a message |
+| `starting` | The message waits for [a free place at the bot](#when-many-people-write-at-once) |
+| `running` | The bot works on it |
 | `operator_required` | The bot waits for an answer in the MausBot app |
 | `waiting`, `review` | An action waits for its event or time, or for a person |
 | `approved`, `executing` | The worker’s turn |
@@ -214,10 +215,24 @@ await worker.run(AbortSignal.timeout(60_000), ({ state }) => console.log(state))
 
 [The reference](https://github.com/milind-soni/OpenMausBot/blob/main/packages/mausbot-sdk/README.md) has every field, and the HTTP addresses for other languages.
 
+## When many people write at once
+
+A bot works on several conversations at the same time: one for every 2 GB of memory your server has, at least 3 and at most 16. To change that, open **Settings** in the MausBot app in [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), then **You and your bots** → **Limits** → **Parallel threads**.
+
+When all of them are taken, a new message waits as `starting` and goes ahead by itself as soon as one is free. Messages go in the order they came, but one person’s many messages never hold up everyone else’s.
+
+A message waits two minutes at most. Then it ends as `failed`, with `failure: "busy"`. A restart of your server ends the wait the same way. The bot never got the message, so send it again, with a new `idempotencyKey`. A customer’s session can read this reason too, so your page can say that the bot is busy.
+
+A bot lets as many messages wait as it can start within the two minutes, judged by its last answers: at least four for each conversation it can work on, 50 at most. Five of them can be from one person. One more is refused at once with `429` and the code `busy`. Send it again a few seconds later, with the same `idempotencyKey`.
+
+Give every person their own `subject`. People who share one also share the five waiting messages and the ten new messages a minute.
+
+Older servers don’t let messages wait: there, one too many ends as `failed` at once.
+
 ## Errors and limits
 
-A refused request throws a `MausBotError` with a `status` and a `code`. `401`: open a new session. `409`: something changed, so read it again. `429`: wait a minute.
+A refused request throws a `MausBotError` with a `status` and a `code`. `401`: open a new session. `409`: something changed, so read it again. `429`: wait ten seconds if the code is `busy`, otherwise a minute.
 
-- Ten new messages a minute for each bot, from all customers together.
+- Ten new messages a minute for each person (`subject`), and 120 for each bot. To keep what they can cost you in bounds, set a [usage cap](/docs/providers/usage) for the bot.
 - 120 requests a minute for each session.
 - 250 open messages and actions for each bot. Finished ones are deleted after 30 days.

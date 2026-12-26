@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, AtSign, Bell, CheckCircle2, CircleHelp, HandHelping, Info, KeyRound, LogIn, Newspaper, Pin, RotateCcw, Trash2, Wallet, X, type LucideIcon } from "lucide-react";
 import { api, openThread, type Action } from "@/state/store";
+import { useLeftOutThreads } from "@/state/use-left-out-threads";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
@@ -151,6 +152,7 @@ export function NotificationsPanel() {
   const bots = notificationBots(state.notifications);
   const activeFilter = botFilter === ALL_BOTS || bots.some((bot) => bot.id === botFilter) ? botFilter : ALL_BOTS;
   const visible = filterNotifications(state.notifications, activeFilter);
+  useLeftOutThreads(visible);
   const unreadCount = state.notifications.reduce((count, n) => count + (n.read ? 0 : 1), 0);
   useEffect(() => {
     const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setNow(Date.now()); };

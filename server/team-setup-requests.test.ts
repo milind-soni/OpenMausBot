@@ -899,3 +899,20 @@ describe("a Chief making bots, whatever the plan", () => {
     expect(() => app.propose([specialist("Scout"), specialist("Writer")])).toThrow(expect.objectContaining({ status: 409, message: "This setup exceeds the workspace bot limit" }));
   });
 });
+
+describe("a setup whoever is behind it may not have done", () => {
+  it("is refused before a card or a bot is made, whatever the bot may do on its own", async () => {
+    for (const grant of [null, "level"] as const) {
+      const h = harness();
+      h.autoApply.mockReturnValue(grant as DirectApply | null);
+      const args = { botId: h.chief.id, threadId: h.chief.threadId, plan: { reason: "Requested specialist setup", operations: [specialist("Scout", "Work")], newTeams: [] } };
+      const seen: string[] = [];
+      await expect(h.service.submit({ ...args, refusal: (request) => { seen.push(...request.operations.map((one) => one.action)); return "Only admins of Acme can make bots."; } }))
+        .rejects.toMatchObject({ status: 403, message: "Only admins of Acme can make bots." });
+      expect(seen).toEqual(["create"]);
+      expect(h.apply).not.toHaveBeenCalled();
+      expect(h.messages).toEqual([]);
+      expect(await h.service.submit({ ...args, refusal: () => null })).toMatchObject({ applied: grant !== null });
+    }
+  });
+});

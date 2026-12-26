@@ -7,8 +7,8 @@ import { connect } from './cdp.mjs';
 export const SCRATCH = fileURLToPath(new URL(`../../../../.omb-scratch/studio${process.env.STUDIO ? `-${process.env.STUDIO}` : ''}/`, import.meta.url));
 export const handle = () => JSON.parse(readFileSync(`${SCRATCH}handle.json`, 'utf8'));
 
-/** `dark`, `width`, `height`, `scale`, `query` (?…), `storage` (extra localStorage), `advanced`, `url` (another page of the same site). */
-export async function open({ dark = false, width = 1440, height = 900, scale = 2, query = '', storage = {}, advanced = false, url, ready = 'document.querySelector("textarea")' } = {}) {
+/** `dark`, `width`, `height`, `scale`, `query` (?…), `storage` (extra localStorage), `advanced`, `url` (another page of the same site), `init` (code that runs in the page before its own). */
+export async function open({ dark = false, width = 1440, height = 900, scale = 2, query = '', storage = {}, advanced = false, url, init, ready = 'document.querySelector("textarea")' } = {}) {
   const studio = handle();
   const page = await connect({ fresh: true });
   await page.size(width, height, { scale });
@@ -17,6 +17,7 @@ export async function open({ dark = false, width = 1440, height = 900, scale = 2
   await page.send('Emulation.setLocaleOverride', { locale: 'en-GB' });
   const saved = { 'omb-skin': dark ? 'midnight' : 'daylight', 'omb-advanced-mode': advanced ? '1' : '0', ...storage };
   await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `try{for(const [k,v] of Object.entries(${JSON.stringify(saved)}))localStorage.setItem(k,v)}catch{}` });
+  if (init) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: init });
   const at = url ? new URL(url, studio.page).href : `${studio.page}${query}`;
   await page.goto(at);
   await page.until(ready, 25_000);

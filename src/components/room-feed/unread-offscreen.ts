@@ -18,7 +18,7 @@ export function hiddenMark(view: Band, rows: readonly Band[]): HiddenMark | null
   return best;
 }
 
-const MARKED = "li[data-feed-thread]:has([data-feed-mark])";
+const MARKED = "li[data-feed-thread]:is([data-feed-mark], :has([data-feed-mark]))";
 
 /** The feed's nearest hidden marked row, kept up to date as it scrolls, resizes and changes; `jump` brings it into
  * view. The band under the room's header (its glass bar) and the one behind the composer count as out of sight.

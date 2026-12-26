@@ -24,6 +24,7 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 const { initialState } = await import("@/state/store");
 const { EventDetails } = await import("./RoutineCalendarPage");
 const { ChatView } = await import("./ChatView");
+const { RoutineExecutionBanner } = await import("./RoutineExecutionBanner");
 const drawChatView = (ChatView as unknown as { type: (props: import("react").ComponentProps<typeof ChatView>) => import("react").ReactNode }).type;
 
 const bot: Bot = {
@@ -75,6 +76,20 @@ function buttonsFrom(render: () => ReactNode): Map<string, Button> {
   function Capture() { visit(render()); return null; }
   renderToStaticMarkup(createElement(Capture));
   return buttons;
+}
+
+function elementTypes(render: () => ReactNode): Set<unknown> {
+  const types = new Set<unknown>();
+  function visit(node: ReactNode) {
+    Children.forEach(node, (child) => {
+      if (!isValidElement<{ children?: ReactNode }>(child)) return;
+      types.add(child.type);
+      visit(child.props.children);
+    });
+  }
+  function Capture() { visit(render()); return null; }
+  renderToStaticMarkup(createElement(Capture));
+  return types;
 }
 
 function details(receipt: RoutineRun | null = run, definition: Routine | null = routine) {
@@ -135,7 +150,8 @@ describe("routine results navigation", () => {
 
   it("returns from an execution chat to its group-owned source task", () => {
     fixture.state!.routineRuns = [{ ...run, sourceThreadId: "original-room-source" }];
-    const buttons = buttonsFrom(() => drawChatView({ bot }));
+    expect(elementTypes(() => drawChatView({ bot }))).toContain(RoutineExecutionBanner);
+    const buttons = buttonsFrom(() => RoutineExecutionBanner({ bot }));
     expect(buttons.has("Back to results")).toBe(true);
     buttons.get("Back to results")!.onClick!();
     expect(fixture.dispatch.mock.calls).toEqual([
@@ -165,12 +181,12 @@ describe("routine results navigation", () => {
 
   it("omits Back to results when the execution's recorded destination was deleted", () => {
     fixture.state!.routineRuns = [{ ...run, resultsThreadId: "deleted-destination" }];
-    expect(buttonsFrom(() => drawChatView({ bot })).has("Back to results")).toBe(false);
+    expect(buttonsFrom(() => RoutineExecutionBanner({ bot })).has("Back to results")).toBe(false);
   });
 
   it("shows no run banner when the run worked inside the conversation its results go to", () => {
     fixture.state!.routineRuns = [{ ...run, resultsThreadId: "execution", sourceThreadId: "execution" }];
-    const buttons = buttonsFrom(() => drawChatView({ bot }));
+    const buttons = buttonsFrom(() => RoutineExecutionBanner({ bot }));
     expect(buttons.has("Back to results")).toBe(false);
     expect(buttons.has("Run logs")).toBe(false);
   });

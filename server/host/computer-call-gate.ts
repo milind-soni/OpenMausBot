@@ -1,7 +1,7 @@
 import { lazyClaimFailedText, lazyClaimRetryText, settledWithin, startAutoVmClaim, startupOverlap, type AutoVmClaimSlot, type AutoVmClaimTable } from "../auto-vm-claims.ts";
 import { CONTROL_HANDED_BACK, CONTROL_NOT_READY, type ControlState } from "../control-client.ts";
 import { computerPersonAwayText } from "../computer-wait.ts";
-import { yourComputerWaiting, type yourComputerCallFrom } from "../your-computer-consent.ts";
+import { yourComputerCallWaits, yourComputerWaiting, type yourComputerCallFrom } from "../your-computer-consent.ts";
 import type { TurnOwner } from "../turn-resources.ts";
 import type { createSharedVmControl } from "./shared-vm-control.ts";
 import type { createComputerGateAnswers } from "./computer-gate-answers.ts";
@@ -23,6 +23,11 @@ export function createComputerCallGate<T extends { threadId: string; generation:
 
   /** Waits here up to COMPUTER_CALL_WAIT_MS; a call that waited through a person's hold, or whose turn ended, is never performed. `since`, a `takeSequence`, is where a call that waited its turn counts takes from. */
   async function computerCallGate(internalCapability: T, signal?: AbortSignal, call?: ReturnType<typeof yourComputerCallFrom>, since?: number): Promise<ControlState> {
+    const returned = yourComputerCallWaits(internalCapability);
+    try { return await waitAtGate(internalCapability, signal, call, since); } finally { returned(); }
+  }
+
+  async function waitAtGate(internalCapability: T, signal?: AbortSignal, call?: ReturnType<typeof yourComputerCallFrom>, since?: number): Promise<ControlState> {
     const { botId, threadId, generation } = internalCapability;
     const askedAt = Date.now();
     const deadline = askedAt + COMPUTER_CALL_WAIT_MS;

@@ -23,7 +23,7 @@ export function createPrivateRecords(deps: PrivateRecordsDeps) {
   return {
     /** Security invariant: a row from someone else's private conversation, private routine or own MausBot keeps its
      * amounts, time, model and person, and loses everything that says what it was: the conversation's id, the routine's
-     * name and id, the bot when it is theirs alone. */
+     * name and id, the bot when it is theirs alone, with its department and its SDK tenant. */
     usageRow(auth: RequestAuth) {
       const visible = deps.visibleFor(auth);
       return (row: UsageRow): UsageRow => {
@@ -33,12 +33,12 @@ export function createPrivateRecords(deps: PrivateRecordsDeps) {
         const routine = row.trigger.kind === "routine" && row.trigger.routineId ? deps.routine(row.trigger.routineId) : undefined;
         const hiddenRoutine = row.trigger.kind === "routine" && (hiddenThread || hiddenBot || Boolean(routine && !routineVisible(routine, visible)));
         if (!hiddenThread && !hiddenBot && !hiddenRoutine) return row;
-        const { turnId: _turnId, parent: _parent, section, ...kept } = row;
+        const { turnId: _turnId, parent: _parent, ...kept } = row;
+        const { section: _section, tenant: _tenant, ...botless } = kept;
         const person = row.trigger.email ? { email: row.trigger.email } : {};
         return {
-          ...kept,
+          ...(hiddenBot ? { ...botless, ...PRIVATE_BOT } : kept),
           threadId: "",
-          ...(hiddenBot ? PRIVATE_BOT : section === undefined ? {} : { section }),
           trigger: hiddenRoutine ? { kind: "routine", ...PRIVATE_ROUTINE, ...person }
             : row.trigger.kind === "bot" || row.trigger.kind === "helper" ? { kind: row.trigger.kind, ...person } : row.trigger,
         };
