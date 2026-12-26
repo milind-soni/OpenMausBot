@@ -397,9 +397,11 @@ describe("harness HTTP API", () => {
 
     try {
       const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-        // On Windows without wmic the lease reads the other server's start time through Windows PowerShell, whose first
-        // start on a CI runner takes several seconds. Elsewhere the server's own start is the wait: over 5 s on a busy runner.
-        const timer = setTimeout(() => reject(new Error("competing server did not exit")), process.platform === "win32" ? 30_000 : 20_000);
+        // The server's own start is most of the wait: over 5 s on a busy runner. On Windows the lease then asks which
+        // machine this is and when the other server started, and gives those questions up to 25 s
+        // (electron/data-dir-lease.mjs); they do take that long while another test lists the machine's processes.
+        const late = () => reject(new Error(`competing server did not exit; it said: ${contenderStderr || "nothing"}`));
+        const timer = setTimeout(late, process.platform === "win32" ? 60_000 : 20_000);
         timer.unref?.();
         contender.once("close", (code, signal) => {
           clearTimeout(timer);
@@ -413,7 +415,7 @@ describe("harness HTTP API", () => {
     } finally {
       await waitForExit(contender, { signal: "SIGTERM", graceMs: 1_000 });
     }
-  }, 45_000);
+  }, hostTimeout(45_000));
 
   it("serves packaged UI assets and preserves API 404s", async () => {
     const root = await fetch(`${BASE}/`);
