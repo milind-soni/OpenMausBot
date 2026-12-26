@@ -150,7 +150,7 @@ export const ChromeRow = forwardRef<HTMLInputElement, {
             setDraft(shown);
             event.currentTarget.blur();
           }}
-          data-browser-address
+          data-browser-address=""
           placeholder={t(connected ? "browser.panel.searchOrAddress" : "browser.panel.connecting")}
           spellCheck={false}
           className="mx-1 min-w-0 flex-1 rounded-lg bg-transparent px-2 py-1.5 text-center text-[12px] outline-none placeholder:text-ink-secondary focus:bg-inset focus:text-left"
