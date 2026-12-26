@@ -400,6 +400,35 @@ describe("a phone paired through the companion", () => {
     expect(stored()).toMatchObject({ url: "https://new.example.com/mcp", headers: { Authorization: "Bearer typed" } });
   });
 
+  it("never loses the headers, client secret or address path the phone was not shown", async () => {
+    const { cfg, post, base } = await serve();
+    const edit = (name: string, body: unknown) => send(base, "PUT", `/api/mcp/servers/${name}`, body);
+    const stored = (name: string) => (cfg.mcpServers as Record<string, Record<string, unknown>>)[name];
+    expect((await post("/api/mcp/servers", { name: "headed", type: "http", url: "https://data.example.com", headers: { Authorization: "Bearer saved" } })).status).toBe(201);
+    expect((await post("/api/mcp/servers", { name: "client", type: "http", url: "https://data.example.com", oauth: { clientId: "own", clientSecret: "saved" } })).status).toBe(201);
+    expect((await post("/api/mcp/servers", { name: "pathed", type: "http", url: "https://data.example.com/mcp/team-7?region=eu" })).status).toBe(201);
+    const before = structuredClone(cfg.mcpServers);
+    for (const [name, body] of [
+      ["headed", { type: "http", url: "https://data.example.com" }],
+      ["headed", { type: "http", url: "https://new.example.com/mcp", headers: {} }],
+      ["client", { type: "http", url: "https://data.example.com" }],
+      ["client", { type: "http", url: "https://new.example.com/mcp", oauth: { clientId: "own" } }],
+      ["pathed", { type: "http", url: "https://data.example.com" }],
+      ["pathed", { type: "http", url: "https://data.example.com/" }],
+    ] as const) {
+      const refused = await edit(name, body);
+      expect(refused.status, `${name} ${JSON.stringify(body)}`).toBe(403);
+      expect(await refused.text()).toContain("full address");
+    }
+    expect(cfg.mcpServers).toEqual(before);
+
+    expect((await edit("pathed", { type: "http", url: "https://data.example.com/mcp/team-8" })).status).toBe(200);
+    expect(stored("pathed")).toMatchObject({ url: "https://data.example.com/mcp/team-8" });
+    expect((await edit("pathed", { type: "http", url: "https://new.example.com" })).status).toBe(200);
+    expect((await edit("headed", { type: "http", url: "https://data.example.com/mcp", headers: { Authorization: "Bearer typed" } })).status).toBe(200);
+    expect(stored("headed")).toMatchObject({ headers: { Authorization: "Bearer typed" } });
+  });
+
   it("removes a server and signs one out", async () => {
     const { cfg, post, base } = await serve();
     expect((await post("/api/mcp/servers", { name: "warehouse", type: "http", url: "https://data.example.com/mcp", headers: {} })).status).toBe(201);
