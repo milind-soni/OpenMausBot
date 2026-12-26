@@ -56,7 +56,6 @@ import {
   vpsContainerRunArgs,
   vpsDockerArgs,
   vpsLifecycleBusy,
-  vpsSshTunnelArgs,
   vpsStartsForTurn,
   vpsUnavailableHint,
   inspectVpsForAuto,
@@ -66,6 +65,7 @@ import {
   VpsHostUnreachableError,
   type VpsCommandRunner,
 } from "./vps-computer.ts";
+import { vpsSshTunnelArgs } from "./vps-viewer.ts";
 
 const BOT_ID = "bot-1234-abcd";
 const CONFIG: AppConfig = { vps: { sshAlias: "production-vps" } };

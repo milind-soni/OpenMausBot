@@ -33,8 +33,9 @@ const SIZE_REFUSALS = [
   { name: "HTTP 413", status: 413, body: NGINX_413 },
   { name: "HTTP 400 error.code", status: 400, body: CONTEXT_CODE },
   { name: "HTTP 400 error.type", status: 400, body: CONTEXT_TYPE },
-  { name: "HTTP 400 error.message", status: 400, body: VLLM_WINDOW },
-];const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBv0AAAAASUVORK5CYII=";
+  { name: "HTTP 400 error.message", status: 400, body: VLLM_AT_LEAST },
+];
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBv0AAAAASUVORK5CYII=";
 const image = (bytes: number) => ({ type: "image_url" as const, image_url: { url: `data:image/png;base64,${"A".repeat(bytes)}` } });
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -358,6 +359,16 @@ describe("an OpenAI-compatible provider that refuses large requests", () => {
       return delivery === "http" ? { status: 400, body: JSON.stringify({ error }) } : { status: 200, body: `error: ${JSON.stringify(error)}\n\ndata: [DONE]\n\n` };
     };
   };
+  /** The same count, in vLLM's sentence. */
+  const vllm = (window: (firstTokens: number) => number) => {
+    const counts = llamaCpp(window);
+    return (bytes: number, messages: Array<{ role: string; content: unknown }>) => {
+      const refusal = counts(bytes, messages);
+      if (!refusal) return null;
+      const { n_prompt_tokens, n_ctx } = (JSON.parse(refusal.body) as { error: { n_prompt_tokens: number; n_ctx: number } }).error;
+      return { status: 400, body: VLLM_WINDOW.replace("40210", String(n_prompt_tokens)).replace("32768", String(n_ctx)) };
+    };
+  };
   const denseSystem = (bytes: number, messages: Array<{ role: string; content: unknown }>) =>
     tokens(bytes) + 2 * tokens(Buffer.byteLength(JSON.stringify(messages.filter((message) => message.role === "system"))));
 
@@ -400,9 +411,9 @@ describe("an OpenAI-compatible provider that refuses large requests", () => {
     expect(f.errors()).toEqual([message]);
   });
 
-  it("resends a request llama.cpp counts at three times its window small enough to fit, where half would not", async () => {
+  it.each([{ name: "llama.cpp", counted: llamaCpp }, { name: "vLLM", counted: vllm }])("resends a request $name counts at three times its window small enough to fit, where half would not", async ({ counted }) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const f = await provider(llamaCpp((first) => Math.floor(first / 3)));
+    const f = await provider(counted((first) => Math.floor(first / 3)));
     const done = await f.run({ system: "Fixture system prompt.", transcript: transcript(20, 3_000) });
     expect(done).toMatchObject({ ok: true });
     expect(f.requests).toHaveLength(2);
