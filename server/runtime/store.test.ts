@@ -265,6 +265,28 @@ describe("runtime store", () => {
     }
   });
 
+  it("builds no index while the disk has little room, and answers the same without", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runtime-store-"));
+    try {
+      const path = join(dir, "runtime.db"), ended = { status: "completed", outcome: "done", finishedAt: 2_000 } as const;
+      const indexes = () => {
+        const db = new DatabaseSync(path);
+        try { return db.prepare("SELECT name FROM sqlite_master WHERE name IN ('assignments_unreported', 'assignments_finished') ORDER BY name").all().map((row) => row.name); } finally { db.close(); }
+      };
+      const store = openRuntimeStore(path, { freeBytes: (folder) => folder === dir ? 20_000_000 : Number.POSITIVE_INFINITY });
+      for (const row of [assignment("owed", ended), assignment("reported", { ...ended, reportedAt: 2_500 }), assignment("live")]) store.insert(row, { kind: "enqueued" });
+      expect(store.unreportedTerminalIds()).toEqual(["owed"]);
+      store.close();
+      expect(indexes()).toEqual([]);
+      const roomy = openRuntimeStore(path);
+      expect(roomy.unreportedTerminalIds()).toEqual(["owed"]);
+      roomy.close();
+      expect(indexes()).toEqual(["assignments_finished", "assignments_unreported"]);
+    } finally {
+      await removeTempDir(dir);
+    }
+  });
+
   it("creates the file owner-only in WAL mode and reopens the same data", async () => {
     const dir = mkdtempSync(join(tmpdir(), "runtime-store-"));
     try {

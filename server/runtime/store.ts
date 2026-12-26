@@ -1,5 +1,5 @@
 // The record travels whole in the json column and is validated on every read: a row from another build is refused, never half-read.
-import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, statfsSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { z } from "zod";
@@ -180,6 +180,16 @@ const START_INDEXES = [
   `CREATE INDEX IF NOT EXISTS assignments_unreported ON assignments(created_at) WHERE ${UNREPORTED}`,
   "CREATE INDEX IF NOT EXISTS assignments_finished ON assignments(finished_at)",
 ];
+/** They are built only on a disk with this much room. A build takes its size twice, in the -wal file and then in the
+ * database, and what one that runs out has taken stays taken: a checkpoint needs room too. */
+const START_INDEXES_ROOM = 64 * 1024 * 1024;
+
+function freeBytesIn(folder: string): number {
+  try {
+    const disk = statfsSync(folder);
+    return Number(disk.bavail) * Number(disk.bsize);
+  } catch { return Number.POSITIVE_INFINITY; }
+}
 
 type Row = Record<string, unknown>;
 
@@ -241,7 +251,7 @@ function readEvent(row: Row): AssignmentEvent {
   return event;
 }
 
-export function openRuntimeStore(path: string): RuntimeStore {
+export function openRuntimeStore(path: string, { freeBytes = freeBytesIn }: { freeBytes?(folder: string): number } = {}): RuntimeStore {
   const memory = path === ":memory:";
   if (!memory) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -261,7 +271,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
     db.exec("PRAGMA cache_size = -16384");
   }
   db.exec(SCHEMA);
-  for (const index of START_INDEXES) {
+  if (memory || freeBytes(dirname(path)) >= START_INDEXES_ROOM) for (const index of START_INDEXES) {
     try { db.exec(index); } catch (error) { console.error("runtime.db: opened without an index:", error); }
   }
 
