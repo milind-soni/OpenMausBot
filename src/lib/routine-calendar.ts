@@ -1,5 +1,5 @@
 import type { CalendarCall } from "./calendar-calls";
-import type { Routine, RoutineRun, RoutineSchedule } from "./routines";
+import { runsByRoutine, type Routine, type RoutineRun, type RoutineSchedule } from "./routines";
 import { nextCronRuns } from "../../shared/routine-schedule";
 import { intlLocale, t } from "@/lib/i18n";
 import { atLocalTime } from "@/lib/schedule-label";
@@ -212,8 +212,9 @@ export function projectedRoutineItems(
       run,
     }));
 
+  const receipts = runsByRoutine(runs);
   const hasReceipt = (routineId: string, at: number) =>
-    runs.some((run) => run.routineId === routineId && Math.abs(run.scheduledFor - at) < 60_000);
+    receipts.get(routineId)?.some((run) => Math.abs(run.scheduledFor - at) < 60_000);
 
   for (const routine of routines) {
     if (!routine.enabled) continue;
