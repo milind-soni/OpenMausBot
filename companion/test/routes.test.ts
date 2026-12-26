@@ -909,12 +909,17 @@ describe("what it may not", () => {
     ] as const) expect(allowed(method, path), `${method} ${path}`).toBe(false);
   });
 
-  it("lists saved apps and published sites and opens a saved app, and changes none of them", () => {
+  it("allows a paired phone to save a page, but not edit saved apps or publish sites", () => {
+    expect(ask("POST", "/api/local-apps", false)?.status).toBe(401);
+    expect(allowed("POST", "/api/local-apps")).toBe(true);
     expect(allowed("GET", "/api/local-apps")).toBe(true);
     expect(allowed("GET", "/api/local-apps/la_ABCDEFGHijklmn_-/app")).toBe(true);
     expect(allowed("GET", "/api/published-apps")).toBe(true);
     for (const [method, path] of [
-      ["POST", "/api/local-apps"],
+      ["POST", "/api/local-apps/"],
+      ["POST", "/api/local-apps/la_ABCDEFGHijklmn_-"],
+      ["POST", "/api/local-apps/la_ABCDEFGHijklmn_-/app"],
+      ["PUT", "/api/local-apps"],
       ["GET", "/api/local-apps/la_ABCDEFGHijklmn_-"],
       ["PATCH", "/api/local-apps/la_ABCDEFGHijklmn_-"],
       ["DELETE", "/api/local-apps/la_ABCDEFGHijklmn_-"],
