@@ -4,7 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DATA_DIR, ensureDirs } from "../config.ts";
+import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
 import { startupModelCachePath } from "../startup-model-catalog.ts";
 import { recentTurnStarts } from "../perf/turn-starts.ts";
 import { TurnNotStartedError, type ProviderInstance } from "../contracts.ts";
@@ -53,24 +53,45 @@ const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", 
 const FAKE_SIGNIN = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-antigravity-signin.ts");
 const scratch: string[] = [];
 
-function fakeRuntime(startupDelayMs = 0): { directory: string; executable: string; harness: string } {
+/** `held`: the runtime answers nothing until the file `start` exists. */
+function fakeRuntime(held = false): { directory: string; executable: string; harness: string; start: string } {
   const directory = mkdtempSync(join(tmpdir(), "omb-antigravity-acp-"));
   scratch.push(directory);
   const executable = join(directory, "fake-antigravity.ts");
   const harness = join(directory, process.platform === "win32" ? "localharness_external.exe" : "localharness_external");
+  const start = join(directory, "start");
   copyFileSync(FAKE_ACP, executable);
-  if (startupDelayMs) {
-    writeFileSync(executable, `#!/usr/bin/env node\nsetTimeout(() => import(${JSON.stringify(pathToFileURL(FAKE_ACP).href)}), ${startupDelayMs});\n`);
+  if (held) {
+    writeFileSync(executable, `#!/usr/bin/env node
+import { existsSync } from 'node:fs';
+const poll = setInterval(() => {
+  if (!existsSync(${JSON.stringify(start)})) return;
+  clearInterval(poll);
+  void import(${JSON.stringify(pathToFileURL(FAKE_ACP).href)});
+}, 20);
+`);
   }
   copyFileSync(FAKE_ACP, harness);
   if (process.platform !== "win32") {
     chmodSync(executable, 0o755);
     chmodSync(harness, 0o755);
   }
-  return { directory, executable, harness };
+  return { directory, executable, harness, start };
+}
+
+/** This process's timers keep their real pace until the returned function, once the model list's read has asked for
+ * `model`, which never answers, moves them past the 15 s the read waits for it. */
+function surveyClock(model: string): () => Promise<void> {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+  const requests = vi.spyOn(AntigravityAcpClient.prototype, "request");
+  return async () => {
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledWith("session/set_config_option", expect.objectContaining({ value: model }), expect.any(Number)), 15_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+  };
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   delete process.env.FAKE_ACP_AUTH_METHOD;
@@ -348,10 +369,18 @@ describe("stopping the runtime before touching its files", () => {
     vi.stubEnv("FAKE_ACP_AGENT_VERSION", "1.5.7");
     vi.stubEnv("FAKE_ACP_AUTH_METHOD", "oauth-personal");
     const spawned = vi.spyOn(procs, "spawnCli");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
-      await expect(validateAntigravityRuntime(runtime, "1.5.7")).resolves.toBeUndefined();
+      const validated = validateAntigravityRuntime(runtime, "1.5.7");
+      void validated.catch(() => {});
+      await vi.waitFor(() => expect(spawned.mock.results[0]?.value.stdin.writableEnded).toBe(true), 15_000);
+      // Five seconds to leave on its own, then five after TERM.
+      await vi.advanceTimersByTimeAsync(10_000);
+      vi.useRealTimers();
+      await expect(validated).resolves.toBeUndefined();
       expect(spawned.mock.results[0]!.value.signalCode).toBe("SIGKILL");
     } finally {
+      vi.useRealTimers();
       await Promise.all(spawned.mock.results.map(({ value }) => procs.killCliTree(value, 0)));
     }
   }, 20_000);
@@ -607,14 +636,19 @@ describe("official Antigravity runtime", () => {
   });
 
   it("discovers account models when the packaged runtime takes over five seconds to start", async () => {
-    const fake = fakeRuntime(5_500);
+    const fake = fakeRuntime(true);
     const runtime = await resolveAntigravityRuntime(fake.executable);
     const profile = await prepareAntigravityProfile({
       instanceId: "slow-start", runtime, baseDir: fake.directory,
       baseEnv: { PATH: process.env.PATH, FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: "account-model" },
     });
-    await expect(probeAntigravityModels({ runtime, profile, fallbackDefault: "account-model" }))
-      .resolves.toMatchObject({ options: [{ id: "account-model" }] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const probed = probeAntigravityModels({ runtime, profile, fallbackDefault: "account-model" });
+    void probed.catch(() => {});
+    await vi.advanceTimersByTimeAsync(5_500);
+    vi.useRealTimers();
+    writeFileSync(fake.start, "");
+    await expect(probed).resolves.toMatchObject({ options: [{ id: "account-model" }] });
   }, 20_000);
 
   it("discovers thinking levels for every account model, not only the one a new session starts on", async () => {
@@ -1238,6 +1272,7 @@ describe("Antigravity driver over shared ACP", () => {
 
     it("runs the first turn on the saved list while the list is read again in the background", async () => {
       const fake = fakeRuntime();
+      const outlastSurvey = surveyClock("gemini-4-argon");
       seed("antigravity-restart-standin", ["gemini-3.8-flash", "gemini-4-argon"]);
       instance = await AntigravityDriver.create({
         instanceId: "antigravity-restart-standin",
@@ -1260,6 +1295,7 @@ describe("Antigravity driver over shared ACP", () => {
       const { turnId } = await instance.adapter.sendTurn({ threadId: "thread-restart", text: "hello", approvalMode: "ask", model: "gemini-3.8-flash", variant: "high", cwd: fake.directory });
       expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 8_000)).toMatchObject({ ok: true });
       expect(refreshed).toBe(false);
+      await outlastSurvey();
       await refresh;
     }, 40_000);
 
@@ -1327,6 +1363,7 @@ describe("Antigravity driver over shared ACP", () => {
     writeFileSync(join(DATA_DIR, "bots.json"), JSON.stringify([{ id: "bot-restart" }]));
     try {
       const fake = fakeRuntime();
+      const outlastSurvey = surveyClock("gemini-4-argon");
       const instanceId = "antigravity-restart-stale-stop";
       const path = startupModelCachePath(instanceId)!;
       mkdirSync(dirname(path), { recursive: true });
@@ -1348,9 +1385,10 @@ describe("Antigravity driver over shared ACP", () => {
       const { turnId } = await instance.adapter.sendTurn({ threadId: "thread-stale-stop", text: "hello", approvalMode: "ask", model: "gemini-retired", cwd: fake.directory });
       await vi.waitFor(() => expect(instance!.adapter.hasSession("thread-stale-stop")).toBe(true));
       // Refused once, now waiting for the read.
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await vi.waitFor(() => expect(readFileSync(join(NATIVE_DIR, "thread-stale-stop.ndjson"), "utf8")).toContain('"close":"stale-models"'), 10_000);
       await instance.adapter.interruptTurn("thread-stale-stop");
       expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 2_000)).toMatchObject({ ok: true, stopReason: "cancelled" });
+      await outlastSurvey();
       await instance.startupModelRefresh;
       expect(recorder.events.filter((event) => event.type === "turn.completed" && event.turnId === turnId)).toHaveLength(1);
     } finally {

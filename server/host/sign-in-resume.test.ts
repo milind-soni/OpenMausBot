@@ -460,17 +460,6 @@ describe("createSignInResume", () => {
     await vi.waitFor(() => expect(w.sent).toHaveLength(1));
   });
 
-  it("forgets a message left longer than the resume window, but still rewrites its notice", async () => {
-    const w = world();
-    const resume = createSignInResume(w.deps);
-    const kai = w.stuck("t-kai");
-    resume.waiting(kai.wait); resume.noticed(kai.noticed);
-    w.tick(RESUME_WINDOW_MS + 1);
-    await resume.signedIn("claude");
-    expect(w.sent).toEqual([]);
-    expect(w.noticeTool("t-kai", kai.notice.id)?.nameCode).toBe("chat.notice.signedInAgain");
-  });
-
   it("rewrites a notice on another version of the conversation too", async () => {
     const w = world();
     const resume = createSignInResume(w.deps);

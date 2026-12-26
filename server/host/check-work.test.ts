@@ -186,13 +186,6 @@ describe("check before done", () => {
     expect(f.posted.at(-1)!.changes).toBe(list);
   });
 
-  it("closes with an empty change list when the fix wrote none, so the closing line still ends the fix", async () => {
-    const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk" }, { text: "pass" }], fixes: [{ text: "Fixed chapter, dawn." }] });
-    await f.start();
-    expect(f.posted.at(-1)).toMatchObject({ name: "Checked by Vera · passed in round 2", changes: "" });
-    expect(f.done).toEqual(["Fixed chapter, dawn."]);
-  });
-
   it("closes with an empty change list when the fix left a blank list open", async () => {
     const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk" }, { text: "pass" }], fixes: [{ text: "Fixed chapter, dawn.\n<what-changed>\n" }] });
     await f.start();

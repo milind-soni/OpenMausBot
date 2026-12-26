@@ -778,6 +778,7 @@
   "customers.backup": "Bản sao lưu gần nhất của lịch sử của họ: {when}.",
   "customers.noBackup": "Lịch sử của họ chưa có bản sao lưu.",
   "customers.locked.run": "Bạn có thể xem, nhưng không thể thay đổi. Để thay đổi khách hàng, hãy chạy lệnh này trên máy chủ và mở liên kết của lệnh trong trình duyệt này:",
+  "customers.locked.runApp": "Bạn có thể xem, nhưng không thể thay đổi. Để thay đổi khách hàng, hãy chạy lệnh này trên máy chủ và dán liên kết của lệnh vào ＋ → {action}:",
   "customers.locked.copy": "Sao chép lệnh",
   "customers.locked.origin": "Bạn có thể xem, nhưng không thể thay đổi. Hãy thay đổi tại",
   "customers.locked.originRun": "Để đăng nhập tại đó, hãy chạy lệnh này trên máy chủ và mở liên kết có ghi “SDK customers”:",

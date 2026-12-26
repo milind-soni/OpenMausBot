@@ -58,6 +58,9 @@ it("after a restart, typing in a blank chat starts its engine from the bot's kep
     expect(landed.bot.threadId).toBe(threadId);
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "FIRST_AFTER_RESTART");
     expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    await expect.poll(() => {
+      try { return readFileSync(join(dataDir, "native", `${threadId}.ndjson`), "utf8").includes('"took":"prestarted"'); } catch { return false; }
+    }, { timeout: 10_000 }).toBe(true);
     const native = readFileSync(join(dataDir, "native", `${threadId}.ndjson`), "utf8");
     expect(native, "the first message ran in the engine started while it was typed").toContain('"took":"prestarted"');
     const perf = (await api("GET", "/api/diagnostics/performance")).text as string;

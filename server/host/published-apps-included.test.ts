@@ -44,7 +44,8 @@ function made(over: Partial<PublishedAppsDeps> = {}) {
   const hosting = createIncludedHosting({ credential: () => credential, dataDir });
   const publisher = createAppPublisher({ hosting, botName: (id) => bots.find((bot) => bot.id === id)?.name ?? "", botFolder: workspace, home: "/nowhere/home", env: {}, pollMs: 10, linkWaitMs: 300 });
   const apps = createPublishedApps({
-    bots: () => bots, rooms: () => rooms, messages: (threadId) => messages[threadId] ?? [], folders, ownFolder,
+    bots: () => bots.map((bot) => ({ ...bot, tasks: bot.tasks.map((task) => ({ ...task, cwd: ownFolder(bot.id, task.threadId) })) })),
+    rooms: () => rooms, messages: (threadId) => messages[threadId] ?? [], workspace, attachments: join(dataDir, "attachments"), ownFolder,
     pages: () => [], unpublishPage: async () => ({ status: 200, text: "Unpublished." }), netlifyToken: () => null,
     ownChat: (auth, threadId) => audienceOf(threadId) === `member:${KEYS[emailOf(auth)]}`,
     included: { hosting, publisher }, home: "/nowhere/home", env: {}, now: () => Date.now(), ...over,

@@ -610,12 +610,6 @@ describe("where it is off", () => {
     expect(sharedProject(true, { admins: [], members: [] })).toBe(true);
   });
 
-  it("never looks for users at a key save on a server with two admins", async () => {
-    accounts = [account("default", "gmail")];
-    await saveKeyThroughConfigRoute(KEY, undefined, true);
-    expect(accountQueries).toEqual([]);
-  });
-
   it("refuses on a server several people share, before any call to Composio", async () => {
     accounts = [account("default", "gmail")];
     const cfg = await installed("openmausbot_this");

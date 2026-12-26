@@ -1,7 +1,7 @@
 import { appendFileSync, chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { engineSessionFolders } from "./delete-leftovers.ts";
 import {
@@ -9,6 +9,13 @@ import {
   engineSessionPass, pinClaudeRetention, sweepEngineSessions, sweepLine, type EngineSessionPassDeps,
   type EngineSessionSweepDeps,
 } from "./engine-session-sweep.ts";
+
+// The wait before a sweep looks again for a running turn is recorded, not sat through.
+const waits = vi.hoisted(() => [] as number[]);
+vi.mock("node:timers/promises", async (original) => ({
+  ...(await original<typeof import("node:timers/promises")>()),
+  setTimeout: async (ms: number) => void waits.push(ms),
+}));
 
 const NOW = Date.parse("2026-11-23T12:00:00Z");
 const DAY = 24 * 60 * 60_000;
@@ -158,7 +165,8 @@ describe("sweepEngineSessions", () => {
     let checks = 0;
     const later = await sweepEngineSessions(await deps("on", { turnsRunning: () => checks++ < 1, turnWaitMs: 60_000 }));
     expect([later.sessions, later.cacheFiles]).toEqual([1, 1]);
-  }, 30_000);
+    expect(waits.splice(0)).toEqual([15_000]);
+  });
 
   it("empties a trash an interrupted pass left, and nothing outside it", async () => {
     const left = put(join(dataDir, TRASH_DIR, "1700000000000", "0", "x.jsonl"));

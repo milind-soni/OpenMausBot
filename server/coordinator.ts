@@ -289,8 +289,9 @@ export interface Coordinator {
 /** A plan's limit on handing out work. */
 export interface HandoffLimit {
   /** Why handing work to this bot is refused now, in words for the model that asked; null when it may go. `open` counts the
-   * hand-offs not yet ended; `origin` is whether the work traces to a person's own typed line. */
-  refusal(botId: string, open: () => number, origin?: "user" | "outside"): string | null;
+   * hand-offs not yet ended; `origin` is whether the work traces to a person's own typed line, `from` the conversation it is
+   * handed from. */
+  refusal(botId: string, open: () => number, origin?: "user" | "outside", from?: string): string | null;
 }
 
 export interface CoordinatorOptions {

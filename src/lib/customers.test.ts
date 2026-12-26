@@ -63,7 +63,7 @@ describe("why something did not work", () => {
 
   it("names what keeps a bot from answering before what its last chat ran into", () => {
     expect(botProblem(on)).toBeNull();
-    expect(botProblem(bot({ lastFailure: "provider_limit" }))).toBe("Last failure: A usage or spending limit was reached.");
+    for (const lastFailure of ["provider_limit", "spend_cap", "usage_limit"]) expect(botProblem(bot({ lastFailure }))).toBe("Last failure: A usage or spending limit was reached.");
     expect(botProblem({ ...held, lastFailure: "timeout" })).toBe("Its keys no longer work. Turning it on makes new ones.");
     expect(botProblem(bot({ state: "hold", blocked: "missing_journal" }))).toBe("Its history is missing on this server. Turning it on starts a new one, with new keys.");
     expect(botProblem(bot({ unavailable: true, lastFailure: "timeout" }))).toBe("Its AI can't answer customers. Choose another model for this bot.");

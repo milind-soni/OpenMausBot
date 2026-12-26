@@ -64,7 +64,7 @@ async function release(threadId = shared, token = ada) {
 const pastPersonFirst = () => new Promise((resolve) => setTimeout(resolve, 3_000));
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-asker-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-asker", name: "Acme", engine: ENGINE,
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-asker-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-asker", name: "Acme", alone: true, engine: ENGINE,
     env: { OMB_BOT_BOX: "0", OMB_PERSON_FIRST_MS: "1500" } } });
   team = fx.team!;
   writeFileSync(home("markers.json"), JSON.stringify(ANSWERS));

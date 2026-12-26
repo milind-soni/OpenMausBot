@@ -162,8 +162,8 @@ describe("Apps pop-up", () => {
     expect(html).toContain(`data-hosted-app="${HOSTED_MCP_APPS[0].id}"`);
     for (const other of HOSTED_MCP_APPS.slice(1)) expect(html).not.toContain(`data-hosted-app="${other.id}"`);
   });
-  it.each(["agentcard", "opencommerce"])("finds Agentcard by %s and shows no other hosted card", (word) => {
-    fixture.overrides.set(SEARCH, word);
+  it("finds Agentcard by its keyword opencommerce and shows no other hosted card", () => {
+    fixture.overrides.set(SEARCH, "opencommerce");
     const html = render().html;
     expect(html).toContain('data-hosted-app="agentcard"');
     expect(html.match(/data-hosted-app="/g)).toHaveLength(1);

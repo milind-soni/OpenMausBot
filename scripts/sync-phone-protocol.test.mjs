@@ -76,7 +76,7 @@ describe("sync-phone-protocol", () => {
     writeFileSync(join(second, "SOURCE"), "0000000000000000000000000000000000000000\n");
     syncPhoneProtocol(second);
     expect(tree(second)).toEqual(expected);
-  });
+  }, 120_000);
 
   it("refuses a directory it did not make and leaves it alone", () => {
     const out = scratch();

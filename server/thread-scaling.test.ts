@@ -165,12 +165,12 @@ describe("Store.botByThread, against the index it replaces", () => {
     // The helper comes first, so every question about the runner's threads also asks the helper.
     writeRegistry(DATA_DIR, { bots: [bots.find((bot: { id: string }) => bot.id === helper.id), stored] });
     const store = new Store(selection);
-    const ids = store.tasks(made.id).map((task) => task.threadId);
+    const list = store.tasks(made.id), ids = list.map((task) => task.threadId);
     expect(ids.length).toBeGreaterThan(10_000);
     for (const id of ids) store.botByThread(id); // the first question about each thread is remembered
-    const started = performance.now();
-    for (const id of ids) store.botByThread(id);
-    expect(performance.now() - started).toBeLessThan(25); // about 1 ms; a scan of the list on every answer took about 100
+    const timed = (find: (id: string) => unknown) => { const started = performance.now(); for (const id of ids) find(id); return performance.now() - started; };
+    // About 1 ms, where a scan of the list on every answer takes about 100. Both are measured here: a slow machine slows both.
+    expect(Math.min(...Array.from({ length: 5 }, () => timed((id) => store.botByThread(id))))).toBeLessThan(timed((id) => list.find((task) => task.threadId === id)) / 5);
     for (const id of [...ids.slice(0, 50), ...ids.slice(-50), "not-a-thread", helper.threadId]) expect(store.botByThread(id)).toBe(scanBotByThread(store.bots, id));
   });
 });

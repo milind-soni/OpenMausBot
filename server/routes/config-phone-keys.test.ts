@@ -28,6 +28,8 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { openai: { key: "" } },
     { anthropic: { key: "k", everyClaudeBot: false } },
     { deepseek: { key: "k" } },
+    { minimax: { key: "k" } },
+    { minimax: { key: "" } },
     { opencodeGo: { apiKey: "k" } },
     { opencodeGo: { apiKey: "" } },
     // The phone's custom server: a new key at the saved address, or an https address with the key that goes there.
@@ -54,6 +56,7 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { openai: { key: "k", url: "http://evil.test/v1" } },
     { openai: { key: "k", url: "https://evil.test/v1" } },
     { deepseek: { key: "k", url: "https://evil.test" } },
+    { minimax: { key: "k", url: "https://evil.test" } },
     { opencodeGo: { key: "k" } },
     { opencodeGo: { apiKey: "k", providerKeys: { OPENAI_API_KEY: "x" } } },
     { mistral: { key: "k", everyClaudeBot: true } },

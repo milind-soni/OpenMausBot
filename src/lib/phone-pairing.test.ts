@@ -5,7 +5,6 @@ import type { CloudAccountState } from "../../electron/cloud-account.mjs";
 import {
   cloudPhoneDestination,
   pairedDestination,
-  phonePairingSettingsAction,
   revealPhonePairing,
   takePhonePairingRequest,
   takePairOnOpen,
@@ -18,10 +17,6 @@ afterEach(() => {
 });
 
 describe("opening Settings on the phone pairing", () => {
-  it("is the old phone section, which lands on Devices' phones, asking for the pairing to be revealed", () => {
-    expect(phonePairingSettingsAction()).toEqual({ type: "toggleAppSettings", open: true, section: "phone", phonePairing: true });
-  });
-
   type Focusable = { focus: (options?: FocusOptions) => void };
   const focusable = () => ({ focus: vi.fn<(options?: FocusOptions) => void>() });
   const pane = { scrollTop: 0, clientHeight: 600, getBoundingClientRect: () => ({ top: 100 }), querySelector: () => ({ offsetHeight: 88 }) };

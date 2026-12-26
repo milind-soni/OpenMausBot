@@ -26,7 +26,8 @@ function LookOnly({ view }: { view: ShownCustomers }) {
   return (
     <div data-customers-locked={locked} role="note" className={cn(NOTE, "flex flex-col gap-2")}>
       {locked === "admin_origin_required" && adminOrigin ? <p>{t("customers.locked.origin")} <LearnMore href={adminOrigin} label={adminOrigin} /></p>
-        : locked === "confirm_on_server" && command ? <p>{t("customers.locked.run")}</p>
+        // The desktop app takes the link itself; opened in a browser, it would sign that browser in instead.
+        : locked === "confirm_on_server" && command ? <p>{window.ogb?.workspaces?.add ? t("customers.locked.runApp", { action: t("connect.otherTitle") }) : t("customers.locked.run")}</p>
           : <p>{t(locked === "own_page_required" ? "customers.locked.ownPage" : locked === "https_required" ? "customers.locked.https" : "customers.locked.confirm")} <LearnMore href={GUIDE_URL} /></p>}
       {command && <>{locked === "admin_origin_required" && <p>{t("customers.locked.originRun")}</p>}<CommandLine command={command} copyLabel={t("customers.locked.copy")} /></>}
     </div>
