@@ -1,7 +1,7 @@
 import { createElement, type Dispatch } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api, ApiError } from "./api";
+import { api, ApiError, saveSettings } from "./api";
 import { readChatSnapshot } from "./chat-snapshot";
 import { sendReconciled } from "./optimistic-send";
 import { initialState, StoreProvider, useStore, type Action } from "./store";
@@ -106,4 +106,25 @@ it("rejects a bounded send when the body disconnects after acceptance", async ()
     start(controller) { controller.error(new TypeError("connection lost")); },
   }), { status: 202 }));
   await expect(api("/write", { method: "POST", timeoutMs: 30_000 })).rejects.toThrow("connection lost");
+});
+
+it("bounds a save in a browser without AbortSignal.any, whichever signal ends it", async () => {
+  vi.stubGlobal("fetch", (_: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    if (init.signal?.aborted) reject(init.signal.reason);
+    init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+  }));
+  const any = AbortSignal.any;
+  Object.assign(AbortSignal, { any: undefined });
+  try {
+    const save = (signal: AbortSignal) => saveSettings("/api/bots/bot", { method: "PATCH", signal });
+    const late = expect(save(new AbortController().signal)).rejects.toMatchObject({ name: "TimeoutError" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await late;
+    const left = new AbortController(), stopped = expect(save(left.signal)).rejects.toMatchObject({ name: "AbortError" });
+    left.abort();
+    await stopped;
+    await expect(save(AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+  } finally {
+    Object.assign(AbortSignal, { any });
+  }
 });
