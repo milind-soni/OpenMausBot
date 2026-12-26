@@ -81,6 +81,16 @@ describe("the chat card a bot-made automation leaves", () => {
     expect(render(scheduleCard)).not.toContain("Writer");
   });
 
+  it("keeps a hidden lead bot private in the team pause line", () => {
+    fixture.state.config = { team: { id: "acme", name: "Acme" }, features: { teamLayout: true }, heldBots: [bot.id] };
+    fixture.state.bots = [{ ...bot, name: "Private", hidden: true }, { id: "two", name: "Writer" }];
+    fixture.state.routines = [{ ...routine, botIds: [bot.id, "two"] }];
+    const html = render(scheduleCard);
+    expect(html).toContain("Writer");
+    expect(html).toContain("is paused");
+    expect(html).not.toContain("Private");
+  });
+
   it("says what was set up in one sentence, what happens next, and offers Pause, Edit and Undo — never a confirmation", () => {
     const html = render(scheduleCard);
     expect(html).toContain('data-trigger-card="routine-1"');

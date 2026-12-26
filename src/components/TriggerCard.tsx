@@ -36,7 +36,7 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
   const ref = cardAutomation(card);
   const appTrigger = ref?.kind === "app" ? appTriggers.triggers.find((trigger) => trigger.id === ref.id) : undefined;
   const { routine, webhook, routineRuns, routinesLoadState, targetBot, config, memberNames, visibleBots } = useStoreSelector((state) => {
-    if (!ref) return { routine: undefined, webhook: undefined, routineRuns: state.routineRuns, routinesLoadState: state.routinesLoadState, targetBot: undefined, config: state.config, memberNames, visibleBots: undefined };
+    if (!ref) return { routine: undefined, webhook: undefined, routineRuns: state.routineRuns, routinesLoadState: state.routinesLoadState, targetBot: undefined, config: state.config, memberNames: undefined, visibleBots: undefined };
     const foundRoutine = ref.kind === "schedule" ? state.routines.find((entry) => entry.id === ref.id) : undefined;
     const foundWebhook = ref.kind === "webhook" ? state.webhooks.find((entry) => entry.id === ref.id) : undefined;
     const targetBotId = foundRoutine?.botId ?? foundWebhook?.botId ?? appTrigger?.botId;
@@ -81,7 +81,7 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
   const last = latestRun(automation);
   const next = automation.nextRunAt != null && !isDue(automation) ? nextWhen(automation.nextRunAt) : null;
   const lastRan = last && `${t("automations.card.lastRan", { when: lastWhen(last.startedAt ?? last.scheduledFor) })} ${runLine(last).mark} ${runLine(last).text}`;
-  const now = shell ? automationNow(automation, targetBot, config) : null;
+  const now = shell ? automationNow(automation, targetBot && { id: targetBot.id, name: botName }, config) : null;
   let line: string;
   if (now) line = now;
   else if (status.state === "paused") line = t("automations.status.paused");
