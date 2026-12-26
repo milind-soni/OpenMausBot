@@ -260,12 +260,13 @@ Worker uses the first 32 hex characters of SHA-256(`kind:threadId`).
 alert`, `apns-priority: 10`, a 24-hour `apns-expiration`, `apns-topic` set to
 the bundle id, and `apns-collapse-id`. The payload is
 `{ "aps": { "alert": { "title" }, "sound": "default", "thread-id", "category",
-"interruption-level" }, "omb": { "v": 1, "kind", "botId", "botName",
+"interruption-level", "mutable-content": 1 }, "omb": { "v": 1, "kind", "botId", "botName",
 "threadId", "roomId"?, "roomName"?, "pairing"? }, "body": <the same as omb> }`.
 `category` is the app's `OPENMAUS_APPROVAL`, `OPENMAUS_QUESTION` or
 `OPENMAUS_UPDATE`, so the notification carries the app's buttons.
 `interruption-level` is `time-sensitive` for `approval`, `question`,
-`sign-in` and `mention`, else `active`. `body` repeats `omb` because the
+`sign-in` and `mention`, else `active`. `mutable-content` lets the phone's notification service extension put the
+sending bot's picture on the alert (it changes nothing else). `body` repeats `omb` because the
 phone's notification library hands the app only `body` as a remote
 notification's data.
 

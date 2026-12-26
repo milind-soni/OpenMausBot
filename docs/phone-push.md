@@ -145,7 +145,7 @@ bot's brief, sends the usual title instead, and so does an empty line, the defau
 title, so the control plane, Apple or Google, and anyone who can see the lock
 screen can read it.
 
-On iPhone the payload is `{aps: {alert: {title}, sound, thread-id, category,
+On iPhone the payload is `{aps: {alert: {title}, sound, thread-id, category, mutable-content,
 interruption-level}, omb: {...}, body: {...}}`. On Android it is a data-only
 FCM message with `title`, `tag`, `channelId`, `categoryId`, `threadIdentifier`
 and `body` (the same fields as JSON), and no message text. The exact shapes are

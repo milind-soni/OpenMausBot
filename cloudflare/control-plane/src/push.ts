@@ -269,6 +269,8 @@ export function apnsPayload(request: PushSendRequest) {
       "thread-id": notification.threadId,
       category: pushCategory(notification.kind),
       "interruption-level": NEEDS_YOU.has(notification.kind) ? "time-sensitive" : "active",
+      // The phone's notification service extension draws the sending bot's picture; iOS runs it only with this set.
+      "mutable-content": 1,
     },
     omb,
     body: omb,
