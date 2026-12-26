@@ -35,6 +35,8 @@ export interface BrowserSitesTarget {
   encryptionKey: string;
   /** Resolves once the browser that opens this profile can start. */
   ready?(): Promise<void>;
+  /** Called before a sign-out starts this browser; the answer is told whether it closed again. */
+  opening?(): (closed: boolean) => void;
   /** False once another browser was chosen: the session then names that one's. */
   current?(): boolean;
 }
@@ -487,17 +489,24 @@ async function visit(target: BrowserSitesTarget, deps: BrowserSitesDeps, site: s
   };
   let live = await runningState(target, deps);
   const starting = !live && signOut && keptProfile(target);
+  let opened: ((closed: boolean) => void) | undefined;
   if (starting) {
     await target.ready?.();
-    if (!await (deps.start ?? defaultStart)(target)) throw new Error("The browser could not start to sign out. Try again.");
-    live = await runningState(target, deps);
+    opened = target.opening?.();
   }
   try {
+    if (starting) {
+      if (!await (deps.start ?? defaultStart)(target)) throw new Error("The browser could not start to sign out. Try again.");
+      live = await runningState(target, deps);
+    }
     if (!live) return stopped();
     const result = await signOutLiveState(target, deps, site, signOut, live, stopped);
     return starting ? { ...result, running: false } : result;
   } finally {
-    if (starting) await (deps.stop ?? defaultStop)(target).catch(() => false);
+    if (starting) {
+      const closed = await (deps.stop ?? defaultStop)(target).catch(() => false);
+      opened?.(closed);
+    }
   }
 }
 

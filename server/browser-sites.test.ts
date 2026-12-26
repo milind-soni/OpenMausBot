@@ -291,6 +291,18 @@ describe("signing a running browser out", () => {
     expect(existsSync(other)).toBe(true);
   });
 
+  it("tells the host of a browser it starts, and whether that one closed again", async () => {
+    const { home, target } = profile();
+    const chosen = join(home, "c".repeat(32));
+    mkdirSync(chosen, { recursive: true });
+    for (const closes of [true, false]) {
+      const events: string[] = [];
+      const given = { ...target, env: { ...target.env, AGENT_BROWSER_PROFILE: chosen }, opening: () => { events.push("opening"); return (closed: boolean) => { events.push(`closed ${closed}`); }; } };
+      await signOutOfSites(given, null, { engine: async () => null, start: async () => { events.push("start"); return true; }, stop: async () => closes });
+      expect(events).toEqual(["opening", "start", `closed ${closes}`]);
+    }
+  });
+
   it("starts no browser to sign out until the one chosen is ready", async () => {
     const { home, target } = profile();
     const chosen = join(home, "b".repeat(32));

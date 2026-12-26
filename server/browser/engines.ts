@@ -162,6 +162,11 @@ export class ChromeEngine {
     return this.launcher.startsBrave() ? key + BRAVE_PROFILE : key;
   }
 
+  /** Whether a call's target is still the profile its session gets: a switch while the call waited gives it another. */
+  current({ session, key }: BrowserTarget): boolean {
+    return this.browserKey(session, key.endsWith(BRAVE_PROFILE) ? key.slice(0, -BRAVE_PROFILE.length) : key) === key;
+  }
+
   /** The spec a session gets on the new engine, remembered so its live view finds the profile. */
   spec(session: string, key: string): { command: string; args: string[]; env: Record<string, string> } {
     this.#targets.set(session, key);
@@ -348,6 +353,7 @@ export class RuntimeRouter {
     if (vetted) return refuse(vetted);
     const full = method === "tools/call" && target ? await this.#room?.(session, spec, params) : null;
     if (full) return refuse(full, "no_room");
+    if (method === "tools/call" && target && !this.#chrome.current(target)) return refuse("The browser was changed while this call waited. Try again.");
     const afterClaim = method === "tools/call" ? this.#afterClaim : undefined;
     const dispatch = afterClaim ? () => {
       beforeDispatch?.();

@@ -77,4 +77,12 @@ describe("browsers closing after a switch", () => {
     closing[1]!(true);
     expect(await settled).toBe(true);
   });
+
+  it("lets a call through when the engine chosen while it waited can run beside the old browser", async () => {
+    let shares = true;
+    const { retirement } = setup(async () => { if (tries++) shares = false; return false; });
+    let tries = 0;
+    retirement.retire("bot-a", spec);
+    expect(await retirement.settled("bot-a", () => shares)).toBe(false);
+  });
 });

@@ -42,7 +42,7 @@ export function browserRetirement<Spec>(deps: {
     for (;;) {
       const shares = sharesName(), waited = of(session);
       const closed = await Promise.all(waited.map((entry) => shares ? closedAtLast(entry) : entry.closed));
-      if (shares && closed.includes(false)) throw new Error("The browser used before the switch is still closing. Try again in a moment.");
+      if (shares && closed.includes(false) && sharesName()) throw new Error("The browser used before the switch is still closing. Try again in a moment.");
       if (sharesName() === shares && of(session).every((entry) => waited.includes(entry))) return shares;
     }
   }

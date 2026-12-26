@@ -678,6 +678,20 @@ describe("the bots' browser host with Brave", () => {
     expect((await fx.host.browserIntegration("scout", undefined, turn))?.spec.args).toEqual(["bot:scout@brave"]);
   });
 
+  it("refuses a call whose browser was switched while it waited, and starts nothing", async () => {
+    const open = vi.spyOn(LocalBackend.prototype, "open");
+    try {
+      const fx = setup("chrome");
+      const browser = (await fx.host.browserIntegration("scout", undefined, turn))!;
+      choose(fx, "brave");
+      const result = await fx.host.browserRuntime.agentRpc(browser.session, browser.spec, "tools/call", { name: "agent_browser_open", arguments: { url: "https://late.example/" } });
+      expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("Try again") }] });
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it("keeps a session on the profile it has open when Brave is given up meanwhile", async () => {
     const backend = new FakeBackend();
     const open = vi.spyOn(LocalBackend.prototype, "open").mockImplementation((request) => backend.open(request));

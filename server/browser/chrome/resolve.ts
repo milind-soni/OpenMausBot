@@ -31,8 +31,8 @@ export interface ChromeHost {
   /** A registry value's data, null when the key or value is missing; `name` omitted reads the key's default value. */
   registryValue(key: string, name?: string): string | null;
   registryKeyExists(key: string): boolean;
-  /** LaunchServices' answer for a bundle id on macOS. */
-  appForBundleId(bundleId: string): string | null;
+  /** LaunchServices' answer for a bundle id on macOS. `recheck`: asked again, at most once a minute, while that app is not there. */
+  appForBundleId(bundleId: string, recheck?: boolean): string | null;
   /** The PATH agent-browser is started with, when it differs from `env.PATH`. */
   enginePath?: () => string;
 }
@@ -115,7 +115,7 @@ export function installedBrave(host: ChromeHost): string | null {
   const { join } = paths(host.platform);
   const candidates: string[] = [];
   if (host.platform === "darwin") {
-    const registered = host.appForBundleId("com.brave.Browser");
+    const registered = host.appForBundleId("com.brave.Browser", true);
     if (registered) candidates.push(join(registered, MAC_BRAVE_BINARY));
     candidates.push(join("/Applications/Brave Browser.app", MAC_BRAVE_BINARY), join(host.home, "Applications/Brave Browser.app", MAC_BRAVE_BINARY));
   } else if (host.platform === "win32") {
@@ -235,11 +235,14 @@ function launchServicesApp(bundleId: string): string | null {
   return result.status === 0 && result.stdout.trim().endsWith(".app") ? result.stdout.trim() : null;
 }
 
-/** The registry and LaunchServices take a process each, so each answer is read once per host; files are checked every time. */
+const RECHECK_MS = 60_000;
+
+/** The registry and LaunchServices take a process each, so each answer is kept; files are checked every time. */
 export function chromeHost(options: { dataDir: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; arch?: string; enginePath?: () => string }): ChromeHost {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const answers = new Map<string, string | null>();
+  const askedAt = new Map<string, number>();
   const once = (key: string, read: () => string | null) => {
     if (!answers.has(key)) answers.set(key, read());
     return answers.get(key)!;
@@ -258,6 +261,11 @@ export function chromeHost(options: { dataDir: string; env?: NodeJS.ProcessEnv; 
       return output === null ? null : registryData(output, name);
     }),
     registryKeyExists: (key) => platform === "win32" && once(`key\0${key}`, () => registryQuery([key]) === null ? null : "") !== null,
-    appForBundleId: (bundleId) => platform === "darwin" ? once(`app\0${bundleId}`, () => launchServicesApp(bundleId)) : null,
+    appForBundleId: (bundleId, recheck) => {
+      if (platform !== "darwin") return null;
+      const key = `app\0${bundleId}`, known = answers.get(key);
+      if (recheck && !(known && existsSync(known)) && Date.now() - (askedAt.get(key) ?? 0) >= RECHECK_MS) answers.delete(key);
+      return once(key, () => { askedAt.set(key, Date.now()); return launchServicesApp(bundleId); });
+    },
   };
 }

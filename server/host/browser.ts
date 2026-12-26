@@ -956,7 +956,11 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     if (refusal) return { status: 409, ...refusal };
     await retirement.settled(session, () => true);
     const chosen = chromeLauncher.choice(), spec = browserSessionSpec(engine.binaryPath, session, profile, await browserEgress.open(session));
-    return { binaryPath: engine.binaryPath, session, env: spec.env, encryptionKey: browserEngineEncryptionKey(), ready: () => chromeLauncher.ready(spec), current: () => chromeLauncher.choice() === chosen && !onChrome(profile) };
+    const current = () => chromeLauncher.choice() === chosen && !onChrome(profile);
+    return { binaryPath: engine.binaryPath, session, env: spec.env, encryptionKey: browserEngineEncryptionKey(), ready: () => chromeLauncher.ready(spec), current, opening: () => {
+      usedBrowserSessions.set(session, spec);
+      return (closed) => { if (!closed && !current()) retirement.retire(session, spec); };
+    } };
   }
   /** What Settings shows of the engine that runs bots' browsers here; My Chrome stays on agent-browser. */
   function engineSummary<T extends { kind: "engine" | "unavailable"; myChrome: boolean }>(agentBrowser: T): (T | (ReturnType<ChromeEngine["summary"]> & { myChrome: boolean })) & { engine: BrowserEngineKind; mausbot?: { connected: boolean }; pane?: true; cookieImport?: true; noChrome?: true; serverSites?: boolean; proxyConfigured?: boolean; proxySaved?: boolean; idleTimeoutMinutes?: number; brave?: { chosen: boolean; installed: boolean } } {
