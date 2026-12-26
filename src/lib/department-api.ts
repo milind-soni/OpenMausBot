@@ -38,7 +38,7 @@ export async function saveDepartmentCoordination(
   });
 }
 
-export type SkippedDepartmentReason = "has-bots" | "has-archived-bots" | "has-rooms" | "has-computer" | "error";
+export type SkippedDepartmentReason = "has-bots" | "has-archived-bots" | "has-rooms" | "has-people" | "has-computer" | "error";
 
 export interface DeleteEmptyDepartmentsResult {
   removed: string[];
@@ -48,11 +48,12 @@ export interface DeleteEmptyDepartmentsResult {
 
 const DELETE_EMPTY_BATCH_SIZE = 200;
 
-export async function deleteEmptyDepartments(sections?: readonly string[]): Promise<DeleteEmptyDepartmentsResult> {
-  if (!sections || sections.length <= DELETE_EMPTY_BATCH_SIZE) {
+export async function deleteEmptyDepartments(sections: readonly string[]): Promise<DeleteEmptyDepartmentsResult> {
+  if (!sections.length) return { removed: [], skipped: [], sections: [] };
+  if (sections.length <= DELETE_EMPTY_BATCH_SIZE) {
     return api("/api/sidebar-sections/empty", {
       method: "DELETE",
-      ...(sections ? { body: JSON.stringify({ sections }) } : {}),
+      body: JSON.stringify({ sections }),
       timeoutMs: 10_000,
     });
   }

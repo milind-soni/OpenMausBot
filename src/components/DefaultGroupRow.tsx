@@ -3,7 +3,6 @@ import { useMemo, useRef, type ReactNode } from "react";
 import { ensureDefaultGroup } from "@/lib/department-api";
 import { DepartmentPeopleDialog } from "./DepartmentPeopleDialog";
 import { InterDepartmentDialog } from "./InterDepartmentDialog";
-import { ManageDepartmentsDialog } from "./ManageDepartmentsDialog";
 import type { Bot, Group } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
@@ -58,17 +57,8 @@ export function TeamHubDefaultRow({ bots, sections, draw, onOpened }: { bots: Bo
   return <DefaultGroupRow kind="team" memberIds={teamBots.filter((bot) => (bot.visibility ?? "everyone") === "everyone").map((bot) => bot.id)} draw={draw} onOpened={onOpened} />;
 }
 
-export function SidebarDepartmentDialogs({ peopleDepartment, onClosePeople, interDeptOpen, onCloseInterDept, manageDeptsOpen = false, onCloseManageDepts, onRenamed, extraBotsBySection }: {
-  peopleDepartment: string | null;
-  onClosePeople: () => void;
-  interDeptOpen: boolean;
-  onCloseInterDept: () => void;
-  manageDeptsOpen?: boolean;
-  onCloseManageDepts?: () => void;
-  onRenamed?: (from: string, to: string) => void;
-  extraBotsBySection?: ReadonlyMap<string, number>;
-}) {
-  return (<>{peopleDepartment && <DepartmentPeopleDialog section={peopleDepartment} onClose={onClosePeople} />}{interDeptOpen && <InterDepartmentDialog onClose={onCloseInterDept} />}{manageDeptsOpen && onCloseManageDepts && <ManageDepartmentsDialog onClose={onCloseManageDepts} onRenamed={onRenamed} extraBotsBySection={extraBotsBySection} />}</>);
+export function SidebarDepartmentDialogs({ peopleDepartment, onClosePeople, interDeptOpen, onCloseInterDept }: { peopleDepartment: string | null; onClosePeople: () => void; interDeptOpen: boolean; onCloseInterDept: () => void }) {
+  return (<>{peopleDepartment && <DepartmentPeopleDialog section={peopleDepartment} onClose={onClosePeople} />}{interDeptOpen && <InterDepartmentDialog onClose={onCloseInterDept} />}</>);
 }
 
 /** A department's own group that nobody has used yet stays out of the list: a row saying nothing under every folder is

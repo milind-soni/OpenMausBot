@@ -6,7 +6,7 @@ import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
 import { MAUS_COLOR_NAMES } from "../../shared/wire.ts";
-import { readDepartmentCoordination, readDepartmentMeta, writeDepartmentColor, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
+import { readDepartmentCoordination, readDepartmentMembers, readDepartmentMeta, writeDepartmentColor, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
 import type { RuleRefusal } from "../team-rules.ts";
@@ -19,7 +19,7 @@ const STORE_REFUSALS: readonly UserErrorKey[] = ["serverError.department.notFoun
 const ORDER_INVALID = "sections must be a non-empty array of distinct department names";
 
 const deleteEmptySectionsBodySchema = z.object({
-  sections: z.array(z.string().trim().min(1).max(60)).max(200).optional(),
+  sections: z.array(z.string().trim().min(1).max(60)).min(1).max(200),
 }).strict();
 
 const personSchema = z.object({
@@ -178,17 +178,17 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     }
     if (path === "/api/sidebar-sections/empty" && method === "DELETE") {
       const parsed = deleteEmptySectionsBodySchema.safeParse(await readBody(req));
-      if (!parsed.success) return json(res, 400, { error: "sections must be a list of department names" });
+      if (!parsed.success) return json(res, 400, { error: "sections must be a non-empty list of department names" });
       if (store.botsUnreadable || store.groupsUnreadable) {
         return json(res, 503, { error: "Bots or group chats could not be read; cannot safely remove empty departments" });
       }
-      const targetSet = parsed.data.sections ? new Set(parsed.data.sections) : null;
+      const targetSet = new Set(parsed.data.sections);
       const computerSections = new Set(teamComputers.list().flatMap((entry) => entry.section ? [entry.section] : []));
       const removed: string[] = [];
-      const skipped: Array<{ section: string; reason: "has-bots" | "has-archived-bots" | "has-rooms" | "has-computer" | "error"; error?: string }> = [];
+      const skipped: Array<{ section: string; reason: "has-bots" | "has-archived-bots" | "has-rooms" | "has-people" | "has-computer" | "error"; error?: string }> = [];
       try {
         for (const section of store.sections.slice()) {
-          if (targetSet && !targetSet.has(section)) continue;
+          if (!targetSet.has(section)) continue;
           if (computerSections.has(section)) {
             skipped.push({ section, reason: "has-computer" });
             continue;
@@ -204,6 +204,10 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
           }
           if (store.groups.some((group) => departmentSectionKey(group.section) === section)) {
             skipped.push({ section, reason: "has-rooms" });
+            continue;
+          }
+          if (readDepartmentMembers(section).length > 0) {
+            skipped.push({ section, reason: "has-people" });
             continue;
           }
           let error: string | undefined;

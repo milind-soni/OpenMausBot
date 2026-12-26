@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR } from "../config.ts";
 import { closeMessageDb } from "../message-db.ts";
 import { requiredScope, serviceAllowed, type RequestAuth } from "../request-auth.ts";
-import { readDepartmentMeta, readSectionContext, writeDepartmentColor, writeSectionContext } from "../section-context.ts";
+import { readDepartmentMembers, readDepartmentMeta, readSectionContext, writeDepartmentColor, writeDepartmentMembers, writeSectionContext } from "../section-context.ts";
 import { Store } from "../store.ts";
 import { TeamComputers } from "../team-computers.ts";
 import { closeThreadRows } from "../registry-dual.ts";
@@ -85,7 +85,7 @@ describe("DELETE /api/sidebar-sections/empty", () => {
     expect(serviceAllowed("DELETE", "/api/sidebar-sections/empty")).toBe(false);
   });
 
-  it("removes only truly empty departments and skips active bots, archived bots, rooms, and assigned computers", async () => {
+  it("removes only truly empty departments and skips active bots, archived bots, rooms, people, and assigned computers", async () => {
     const { store, teamComputers, renamed, broadcastDepartmentMeta, call } = harness();
 
     store.createBot({ name: "Scout", section: "Delivery" });
@@ -94,6 +94,8 @@ describe("DELETE /api/sidebar-sections/empty", () => {
     const helper = store.createBot({ name: "Helper" });
     const room = store.createGroup("Standup", [helper.id]);
     store.patchGroup(room.id, { section: "RoomOnly" });
+    store.setBotsSection([], "PeopleOnly");
+    writeDepartmentMembers("PeopleOnly", [{ name: "Ada Lovelace", email: "ada@example.test", role: "Lead", lead: true }]);
     store.setBotsSection([], "ComputerDept");
     const computer = teamComputers.create("Shared Box");
     teamComputers.assign(computer.id, "ComputerDept");
@@ -104,7 +106,9 @@ describe("DELETE /api/sidebar-sections/empty", () => {
     const chief = store.createBot({ name: "Chief" });
     store.patchBot(chief.id, { chiefOfStaff: true, managedSections: ["EmptyAlpha", "Delivery"] });
 
-    const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty");
+    const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty", {
+      sections: ["Delivery", "ArchivedDept", "RoomOnly", "PeopleOnly", "ComputerDept", "EmptyAlpha", "EmptyBeta"],
+    });
     expect(status).toBe(200);
     expect(payload).toEqual({
       removed: ["EmptyAlpha", "EmptyBeta"],
@@ -112,11 +116,13 @@ describe("DELETE /api/sidebar-sections/empty", () => {
         { section: "Delivery", reason: "has-bots" },
         { section: "ArchivedDept", reason: "has-archived-bots" },
         { section: "RoomOnly", reason: "has-rooms" },
+        { section: "PeopleOnly", reason: "has-people" },
         { section: "ComputerDept", reason: "has-computer" },
       ],
-      sections: ["Delivery", "ArchivedDept", "RoomOnly", "ComputerDept"],
+      sections: ["Delivery", "ArchivedDept", "RoomOnly", "PeopleOnly", "ComputerDept"],
     });
-    expect(store.sections).toEqual(["Delivery", "ArchivedDept", "RoomOnly", "ComputerDept"]);
+    expect(store.sections).toEqual(["Delivery", "ArchivedDept", "RoomOnly", "PeopleOnly", "ComputerDept"]);
+    expect(readDepartmentMembers("PeopleOnly")).toEqual([expect.objectContaining({ name: "Ada Lovelace", email: "ada@example.test" })]);
     expect(store.bot(chief.id)?.managedSections).toEqual(["Delivery"]);
     expect(readSectionContext("EmptyAlpha")).toBeNull();
     expect(readDepartmentMeta().colors?.EmptyAlpha).toBeUndefined();
@@ -124,11 +130,11 @@ describe("DELETE /api/sidebar-sections/empty", () => {
     expect(broadcastDepartmentMeta).toHaveBeenCalledTimes(1);
   });
 
-  it("is an idempotent no-op when no empty departments exist", async () => {
+  it("is an idempotent no-op when no requested departments are empty", async () => {
     const { store, renamed, broadcastDepartmentMeta, call } = harness();
     store.createBot({ name: "Scout", section: "Delivery" });
 
-    const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty");
+    const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty", { sections: ["Delivery"] });
     expect(status).toBe(200);
     expect(payload).toEqual({
       removed: [],
@@ -139,13 +145,16 @@ describe("DELETE /api/sidebar-sections/empty", () => {
     expect(broadcastDepartmentMeta).not.toHaveBeenCalled();
   });
 
-  it("scopes deletion to the requested sections when a target list is provided (TOCTOU guard) and rejects invalid bodies", async () => {
+  it("requires a non-empty sections list and scopes deletion strictly to those names", async () => {
     const { store, renamed, broadcastDepartmentMeta, call } = harness();
     store.setBotsSection([], "PreviewedEmpty");
     store.setBotsSection([], "CreatedLater");
 
-    const bad = await call("DELETE", "/api/sidebar-sections/empty", { sections: [""] });
-    expect(bad.status).toBe(400);
+    for (const invalid of [undefined, {}, { sections: [] }, { sections: [""] }]) {
+      const bad = await call("DELETE", "/api/sidebar-sections/empty", invalid);
+      expect(bad.status).toBe(400);
+    }
+    expect(store.sections).toEqual(["PreviewedEmpty", "CreatedLater"]);
 
     const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty", { sections: ["PreviewedEmpty"] });
     expect(status).toBe(200);
@@ -183,7 +192,7 @@ describe("DELETE /api/sidebar-sections/empty", () => {
       method: "DELETE",
       auth: adminAuth,
       json: () => {},
-      readBody: async () => ({}),
+      readBody: async () => ({ sections: ["EmptyAlpha"] }),
     })).rejects.toMatchObject({ status: 503 });
     expect(store.sections).toEqual(["EmptyAlpha"]);
     expect(renamed).not.toHaveBeenCalled();
@@ -226,7 +235,7 @@ describe("DELETE /api/sidebar-sections/empty", () => {
         method: "DELETE",
         auth: adminAuth,
         json: (_res, code, data) => { status = code; payload = data; },
-        readBody: async () => ({}),
+        readBody: async () => ({ sections: ["EmptyAlpha"] }),
       });
       expect(status).toBe(503);
       expect(payload).toEqual({ error: "Bots or group chats could not be read; cannot safely remove empty departments" });
@@ -249,7 +258,9 @@ describe("DELETE /api/sidebar-sections/empty", () => {
       return original(section, nextName);
     });
 
-    const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty");
+    const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty", {
+      sections: ["EmptyAlpha", "EmptyBoom", "EmptyGamma"],
+    });
     expect(status).toBe(200);
     expect(payload).toEqual({
       removed: ["EmptyAlpha", "EmptyGamma"],

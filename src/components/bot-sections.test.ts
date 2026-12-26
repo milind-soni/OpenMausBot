@@ -1,17 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const sent: { path: string; method?: string; body: string; timeoutMs?: number; finish: () => void; fail: (cause: unknown) => void }[] = [];
+const sent: { body: string; timeoutMs?: number; finish: () => void; fail: (cause: unknown) => void }[] = [];
 let held: string[] = [];
 vi.mock("@/state/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/state/store")>()),
   api: vi.fn((path: string, init: { method?: string; body: string; timeoutMs?: number }) =>
     init.method === "PUT"
-      ? new Promise<void>((resolve, reject) => sent.push({ path, method: init.method, body: init.body, timeoutMs: init.timeoutMs, finish: resolve, fail: reject }))
-      : init.method === "PATCH"
-        ? Promise.resolve((sent.push({ path, method: init.method, body: init.body, timeoutMs: init.timeoutMs, finish: () => {}, fail: () => {} }), { sections: held }))
-        : Promise.resolve(path === "/api/sidebar-sections" ? { sections: held } : {})),
+      ? new Promise<void>((resolve, reject) => sent.push({ body: init.body, timeoutMs: init.timeoutMs, finish: resolve, fail: reject }))
+      : Promise.resolve(path === "/api/sidebar-sections" ? { sections: held } : {})),
 }));
-const { renameDepartment, saveDepartmentOrder } = await import("./bot-sections");
+const { saveDepartmentOrder } = await import("./bot-sections");
 const { ApiError } = await import("@/state/store");
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -68,15 +66,5 @@ describe("saving the department order", () => {
     sent[0].fail(new ApiError("unknown department: Ops", 400));
     expect(await saving).toBe(false);
     expect(dispatch).toHaveBeenNthCalledWith(2, { type: "sectionsOrdered", sections: ["Sales", "Ops"] });
-  });
-
-  it("bounds renameDepartment with a request timeout", async () => {
-    held = ["Revenue"];
-    const dispatch = vi.fn();
-    await renameDepartment(dispatch, "Sales", "Revenue");
-    expect(sent).toHaveLength(1);
-    expect(sent[0].method).toBe("PATCH");
-    expect(sent[0].timeoutMs).toBeGreaterThan(0);
-    expect(dispatch).toHaveBeenCalledWith({ type: "sections", sections: ["Revenue"] });
   });
 });

@@ -2,7 +2,7 @@ import { groupDisplayName } from "@/lib/group-name";
 import { OrganizationIdentity } from "./OrganizationIdentity";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
 import { createPortal } from "react-dom";
-import { Archive, Check, ChevronRight, ClipboardCopy, Crown, FolderInput, FolderPlus, LayoutTemplate, Loader2, MessageSquarePlus, MoreHorizontal, Network, Pencil, Phone, Pin, Plus, SlidersHorizontal, SquarePen, TextQuote, Trash2, Users, X } from "lucide-react";
+import { Archive, Check, ChevronRight, ClipboardCopy, Crown, FolderInput, FolderPlus, LayoutTemplate, Loader2, MessageSquarePlus, MoreHorizontal, Network, Pencil, Phone, Pin, Plus, SquarePen, TextQuote, Trash2, Users, X } from "lucide-react";
 import { botPendingQueued, botRoutineRuns, sameBotRowProps, sidebarState } from "./sidebar-state"; import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
 import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type BotProject, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { approvalModeFor } from "../../shared/approval-mode";
@@ -80,7 +80,7 @@ import { useCloudOwner } from "./CloudOwner"; import { OtherPlaceLine } from "./
 import { SidebarFold } from "./SidebarFold";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { NeedsYouButton, OwnerPickerHost } from "./TeamOwner"; import { SidebarPeople } from "./SidebarPeople"; import { SidebarInboxButton, SidebarInboxRow } from "./SidebarInboxRow"; import { TeamSideSwitch, useTeamSideLists } from "./TeamSideSwitch"; import { SidebarActiveThreads } from "./SidebarActiveThreads"; import { setAttentionPinned, useAttentionPinned } from "./inbox/attention-pinned"; import { useInboxSupport } from "@/state/inbox";
-import { TeamContextMenu, TeamMenuItems } from "./SidebarTeamMenu";
+import { TeamContextMenu, TeamMenuItems } from "./SidebarTeamMenu"; import { RemoveEmptyDepartmentsItem } from "./RemoveEmptyDepartmentsItem";
 import { MENU_ITEM, MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 export { TeamMenuItems };
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
@@ -938,7 +938,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const [deletingTeam, setDeletingTeam] = useState<string | null>(null);
   const [teamDeletePending, setTeamDeletePending] = useState(false);
   const teamDeleteRunning = useRef(false);
-  const [moveToTeam, setMoveToTeam] = useState<string | null>(null); const [peopleDepartment, setPeopleDepartment] = useState<string | null>(null); const [interDeptOpen, setInterDeptOpen] = useState(false); const [manageDeptsOpen, setManageDeptsOpen] = useState(false);
+  const [moveToTeam, setMoveToTeam] = useState<string | null>(null); const [peopleDepartment, setPeopleDepartment] = useState<string | null>(null); const [interDeptOpen, setInterDeptOpen] = useState(false);
   const [renameTeam, setRenameTeam] = useState<string | null>(null);
   const [shareTeam, setShareTeam] = useState<string | null>(null);
   const [roomMenu, setRoomMenu] = useState<{ groupId: string; x: number; y: number } | null>(null);
@@ -1161,10 +1161,16 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
             <Users size={16} className="text-ink-secondary" />{t("sidebar.newChannel.title")}
           </button>
           {!remoteClient && <TeamMenuActions itemClass={plusItem} onClose={closePlus} onNavigate={phone ? onClose : undefined} />}
-          {!remoteClient && (advanced || !state.config?.team) && <>{teamSettingsAllowed !== false && <button onClick={() => { setPlusOpen(false); setNewTeam(true); }} role="menuitem" className={plusItem}><FolderPlus size={16} className="text-ink-secondary" />{t("sidebar.addDepartment")}</button>}
-          {teamSettingsAllowed !== false && !oneList?.mirror && (state.sections?.length ?? 0) >= 1 && <button onClick={() => { setPlusOpen(false); setManageDeptsOpen(true); }} role="menuitem" data-plus-manage-departments className={plusItem}><SlidersHorizontal size={16} className="shrink-0 text-ink-secondary" /><span className="min-w-0 truncate">{t("team.manage.menu")}</span></button>}
+          {!remoteClient && (advanced || !state.config?.team) && <>{teamSettingsAllowed !== false && <button onClick={() => { setPlusOpen(false); setNewTeam(true); }} role="menuitem" className={plusItem}><FolderPlus size={16} className="text-ink-secondary" />{t("sidebar.addDepartment")}</button>}{advanced && teamSettingsAllowed !== false && !oneList?.mirror && <RemoveEmptyDepartmentsItem itemClass={plusItem} onClose={closePlus} onFeedback={setTeamFeedback} extraBotsBySection={oneList?.placedCounts(allSidebarBots, placedAll)} />}
           {((state.sections?.length ?? 0) >= 1 || state.departmentMeta.coordination.enabled) && <button onClick={() => { setPlusOpen(false); setInterDeptOpen(true); }} role="menuitem" className={plusItem}><Network size={16} className="shrink-0 text-ink-secondary" /><span className="min-w-0 truncate">{t("team.coordination.menu")}</span></button>}
-          {teamSettingsAllowed !== false && <button onClick={() => { setPlusOpen(false); setTeamLibraryOpen(true); }} role="menuitem" className={plusItem}><LayoutTemplate size={16} className="text-ink-secondary" />{t("sidebar.teamLibrary")}</button>}
+          {teamSettingsAllowed !== false && <button
+            onClick={() => { setPlusOpen(false); setTeamLibraryOpen(true); }}
+            role="menuitem"
+            className={plusItem}
+          >
+            <LayoutTemplate size={16} className="text-ink-secondary" />
+            {t("sidebar.teamLibrary")}
+          </button>}
           {teamSettingsAllowed !== false && <button onClick={() => { setPlusOpen(false); setImportUrl(""); }} role="menuitem" className={plusItem}><FolderInput size={16} className="text-ink-secondary" />{t("sidebar.import")}</button>}
           {advanced && archivedBots.length > 0 && (
             <button
@@ -1449,19 +1455,16 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       {newTeam && <TeamDialog onClose={() => setNewTeam(false)} />}
       {renameTeam && <TeamDialog section={renameTeam} rename onRenamed={(from, to) => { oneList?.renamed(from, to); sections.renamed(from, to); }} onClose={() => setRenameTeam(null)} />}
       <TeamContextMenu menu={teamMenu} onClose={closeTeamMenu}>
-        {(shown) => {
-          const sectionIdx = layout.sectionIds.indexOf(userSectionId(shown.name));
-          return <TeamMenuItems
+        {(shown) => <TeamMenuItems
           department={oneList?.virtual(shown.name) ? undefined : shown.name} onRead={closeTeamMenu} onGroupChat={!remoteClient && !oneList?.virtual(shown.name) && canOpenDepartment(shown.name) ? () => { closeTeamMenu(); void openDepartmentRoom(dispatch, shown.name, state.groups); if (phone) onClose?.(); } : undefined} onAddBots={canManageDepartment(shown.name) ? () => { closeTeamMenu(); const name = shown.name; void (oneList?.realize(name) ?? Promise.resolve()).then(() => setMoveToTeam(name), () => {}); } : undefined}
           onManagePeople={canManageDepartment(shown.name) && !oneList?.virtual(shown.name) ? () => { closeTeamMenu(); setPeopleDepartment(shown.name); } : undefined}
-          onMoveUp={sections.interactive && sectionIdx > 0 ? () => { closeTeamMenu(); layout.header(userSectionId(shown.name)).onMove(-1); } : undefined}
-          onMoveDown={sections.interactive && sectionIdx >= 0 && sectionIdx < layout.sectionIds.length - 1 ? () => { closeTeamMenu(); layout.header(userSectionId(shown.name)).onMove(1); } : undefined}
+          onMoveUp={phone && sections.interactive ? () => { layout.header(userSectionId(shown.name)).onMove(-1); } : undefined}
+          onMoveDown={phone && sections.interactive ? () => { layout.header(userSectionId(shown.name)).onMove(1); } : undefined}
           onRename={teamSettingsAllowed !== false ? () => { closeTeamMenu(); (advanced && !oneList?.virtual(shown.name) ? setRenameTeam : botDrag.startRename)(shown.name); } : undefined}
           onShare={teamSettingsAllowed !== false && !oneList?.virtual(shown.name) ? () => { closeTeamMenu(); setShareTeam(shown.name); } : undefined}
           onDelete={teamSettingsAllowed !== false ? () => { closeTeamMenu(); setDeletingTeam(shown.name); } : undefined}
           onSetForAll={teamSettingsAllowed === true && !oneList?.virtual(shown.name) ? () => { closeTeamMenu(); setTeamSettings(shown.name); } : undefined}
-        />;
-        }}
+        />}
       </TeamContextMenu>
       <ConfirmDialog open={deletingTeam !== null} title={t("team.deleteTitle", { name: deletingTeam ?? "" })}
         body={t("team.deleteKeepBotsSimple")} confirmLabel={t("team.delete")} returnFocusRef={sidebarRef}
@@ -1476,7 +1479,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
             .catch(cause => setTeamFeedback({ error: true, text: cause instanceof Error ? cause.message : String(cause) }))
             .finally(() => { teamDeleteRunning.current = false; setTeamDeletePending(false); });
         }} />
-      {moveToTeam && <TeamDialog section={moveToTeam} onClose={() => setMoveToTeam(null)} />}<SidebarDepartmentDialogs peopleDepartment={peopleDepartment} onClosePeople={() => setPeopleDepartment(null)} interDeptOpen={interDeptOpen} onCloseInterDept={() => setInterDeptOpen(false)} manageDeptsOpen={manageDeptsOpen} onCloseManageDepts={() => setManageDeptsOpen(false)} onRenamed={(from, to) => { oneList?.renamed(from, to); sections.renamed(from, to, false); }} extraBotsBySection={manageDeptsOpen ? oneList?.placedCounts(allSidebarBots, placedAll) : undefined} />
+      {moveToTeam && <TeamDialog section={moveToTeam} onClose={() => setMoveToTeam(null)} />}<SidebarDepartmentDialogs peopleDepartment={peopleDepartment} onClosePeople={() => setPeopleDepartment(null)} interDeptOpen={interDeptOpen} onCloseInterDept={() => setInterDeptOpen(false)} />
       {shareTeam !== null && <ShareTemplateDialog target={{ department: shareTeam }} onClose={() => setShareTeam(null)} />}
       {teamSettings !== null && <TeamSettingsDialog team={teamSettings} onClose={() => setTeamSettings(null)} />}
       <SectionPicker

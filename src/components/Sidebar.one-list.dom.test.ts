@@ -561,13 +561,14 @@ describe("switch on: one list", () => {
     expect(ids(MY_CLOUD)).toEqual(["cloud:scout", "cloud:tech"]);
   });
 
-  it("Manage departments keeps counting placed other-place bots even when sidebar search hides them", async () => {
+  it("Remove empty departments skips departments with placed other-place bots even when sidebar search hides them", async () => {
     window.ogb = { placesTogether: page } as never;
     mode.advanced = true;
     hydrated = true;
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url === "/api/team-computers") return new Response(JSON.stringify({ computers: [] }), { status: 200, headers: { "content-type": "application/json" } });
-      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      requests.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify({ removed: ["TrulyEmpty"], skipped: [], sections: ["CloudDept"] }), { status: 200, headers: { "content-type": "application/json" } });
     });
     answer = async () => said({
       arranged: [{ key: "cloud:scout", section: "CloudDept", after: null }],
@@ -583,13 +584,17 @@ describe("switch on: one list", () => {
     expect(q('[data-sidebar-bot-row="cloud:scout"]')).toBeNull();
 
     await act(async () => q('[aria-label="New or share"]')!.click());
-    await act(async () => document.body.querySelector<HTMLButtonElement>("[data-plus-manage-departments]")!.click());
-    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    const item = host.querySelector<HTMLButtonElement>("[data-plus-remove-empty-departments]")!;
+    expect(item).not.toBeNull();
+    expect(item.textContent).toContain("Remove empty departments");
+    expect(item.textContent).toContain("1");
+    await act(async () => { item.click(); });
+    await act(async () => { await Promise.resolve(); });
 
-    const cloudRow = document.body.querySelector<HTMLElement>('[data-manage-department-row="CloudDept"]')!;
-    const emptyRow = document.body.querySelector<HTMLElement>('[data-manage-department-row="TrulyEmpty"]')!;
-    expect(cloudRow.dataset.manageDepartmentEmpty).toBe("false");
-    expect(cloudRow.textContent).toContain("1 bot");
-    expect(emptyRow.dataset.manageDepartmentEmpty).toBe("true");
+    expect(requests.filter((entry) => entry.url === "/api/sidebar-sections/empty")).toEqual([{
+      url: "/api/sidebar-sections/empty",
+      method: "DELETE",
+      body: { sections: ["TrulyEmpty"] },
+    }]);
   });
 });

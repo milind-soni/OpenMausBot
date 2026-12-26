@@ -99,6 +99,6 @@ async function undoMove(dispatch: Dispatch<Action>, request: number, before: str
 }
 
 export async function renameDepartment(dispatch: Dispatch<Action>, from: string, to: string): Promise<void> {
-  const { sections } = await api(`/api/sidebar-sections?section=${encodeURIComponent(from)}`, { method: "PATCH", body: JSON.stringify({ name: to }), timeoutMs: 10_000 });
+  const { sections } = await api(`/api/sidebar-sections?section=${encodeURIComponent(from)}`, { method: "PATCH", body: JSON.stringify({ name: to }) });
   dispatch({ type: "sections", sections });
 }

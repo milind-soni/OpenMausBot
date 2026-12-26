@@ -56,6 +56,7 @@ const drawSidebar = (Sidebar as unknown as { type: (props: import("react").Compo
 import { NEW_DEPARTMENT } from "./SidebarBotDrag";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { RemoveEmptyDepartmentsItem } from "./RemoveEmptyDepartmentsItem";
 import { TeamDialog } from "./lazy-screens";
 
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
@@ -443,22 +444,13 @@ describe("a department's menu in Simple", () => {
     expect(dialog.props.body).toBe("Its bots and group chats stay, with their conversations, outside any department. The department and its shared instructions are deleted. This cannot be undone.");
   });
 
-  it("offers boundary-aware Move up and Move down on both desktop and phone when interactive", () => {
-    fixture.state = { ...fixture.state, sections: ["Work", "Home"] };
-    const midDesk = openMenu("Work");
-    expect(midDesk.onMoveUp).toBeTypeOf("function");
-    expect(midDesk.onMoveDown).toBeTypeOf("function");
-    const lastDesk = openMenu("Home");
-    expect(lastDesk.onMoveUp).toBeTypeOf("function");
-    expect(lastDesk.onMoveDown).toBeUndefined();
+  it("offers Move up and Move down only on the phone layout", () => {
+    const desk = openMenu("Work");
+    expect([desk.onMoveUp, desk.onMoveDown]).toEqual([undefined, undefined]);
     fixture.phone = true;
-    const midPhone = openMenu("Work");
-    expect(midPhone.onMoveUp).toBeTypeOf("function");
-    expect(midPhone.onMoveDown).toBeTypeOf("function");
-    // Clicking Move up closes the menu so it never strands at stale coordinates.
-    midPhone.onMoveUp!();
-    const hostAfter = render().find((node) => node.type === TeamContextMenu)!;
-    expect(hostAfter.props.menu).toBeNull();
+    const phone = openMenu("Work");
+    expect(phone.onMoveUp).toBeTypeOf("function");
+    expect(phone.onMoveDown).toBeTypeOf("function");
   });
 
   it("keeps Advanced's rename dialog", () => {
@@ -561,5 +553,34 @@ describe("deleting a Chief of Staff", () => {
     const dialog = openDialog()!;
     expect(dialog.props.confirmLabel).toBe("Delete bot");
     expect(dialog.props.alternative).toBeUndefined();
+  });
+});
+
+describe("Remove empty departments in the + menu", () => {
+  const openPlus = () => {
+    const trigger = render().find((node) => node.props["aria-haspopup"] === "menu" && node.props["aria-label"] === "New or share")!;
+    (trigger.props.onClick as () => void)();
+    return render();
+  };
+
+  it("appears only in Advanced mode for admins/owners, never in Simple mode or for Team Cloud members", () => {
+    fixture.state = { ...fixture.state, sections: ["Work", "EmptyDept"] };
+
+    // Simple mode: absent even for admins.
+    fixture.advanced = false;
+    fixture.admin = true;
+    expect(openPlus().some((node) => node.type === RemoveEmptyDepartmentsItem)).toBe(false);
+
+    // Advanced mode as member: absent.
+    fixture.values = [];
+    fixture.advanced = true;
+    fixture.admin = false;
+    expect(openPlus().some((node) => node.type === RemoveEmptyDepartmentsItem)).toBe(false);
+
+    // Advanced mode as admin: present.
+    fixture.values = [];
+    fixture.advanced = true;
+    fixture.admin = true;
+    expect(openPlus().some((node) => node.type === RemoveEmptyDepartmentsItem)).toBe(true);
   });
 });
