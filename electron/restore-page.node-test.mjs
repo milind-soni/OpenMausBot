@@ -124,7 +124,8 @@ test("main shows this page wherever a window would wait blank on a restore", () 
   assert.match(source, /installing: line => \{ startupScreen\?\.status\(`\$\{nativeT\("native\.restore\.title"\)\} \$\{line\}`\); if \(mainWindow && !mainWindow\.isDestroyed\(\)\) restorePage\.coverIfWaiting\(mainWindow, pageOf\(mainWindow\)\); else if \(startupScreen && !hiddenStart\) createWindow\(\{ deferNavigation: true \}\); \}/, "at launch the window comes at once, with the way to other places, rather than a splash for half an hour");
   // Only places that don't need this computer's one server: a workspace of its own would wait for the restore.
   assert.match(source, /others: \(\) => railList\(\)\.filter\(place => place\.opens && !place\.restoring && !place\.account && place\.kind !== "computer"\)/);
-  assert.match(source, /open: id => rail\.open\(id\), waiting: serverUnavailableWindows, frameless: isLinuxCsdEnabled/);
+  assert.match(source, /open: id => rail\.open\(id\), waiting: serverUnavailableWindows, frameless: \(\) => isLinuxCsdEnabled\(\)/);
+  assert.doesNotMatch(source, /createRestoringPage\([^)]*frameless:\s*isLinuxCsdEnabled\b/, "must defer isLinuxCsdEnabled past its const TDZ at module load");
 });
 
 test("in frameless Linux CSD mode the restoring page adds a top drag bar and a close button", () => {
