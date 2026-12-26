@@ -35,16 +35,23 @@ else
 fi
 `;
 
+// readline puts names of files on the line by its own rules once it knows that they are some. bash 3 has no word for that, but a look for one tells it.
+// Between double quotes bash 5.3 leaves $ and ` as they are, and the name would run.
 const BASH = `_openmausbot() {
-  local line typed="\${COMP_WORDS[COMP_CWORD]}"
+  local line look
   COMPREPLY=()
   while IFS= read -r line; do
     case "$line" in
-      :files) COMPREPLY=($(compgen -f -- "$typed")); return ;;
-      :folders) COMPREPLY=($(compgen -d -- "$typed")); return ;;
+      :files) look=-f ;;
+      :folders) look=-d ;;
+      *) COMPREPLY+=("\${line%%$'\\t'*}"); continue ;;
     esac
-    COMPREPLY+=("\${line%%$'\\t'*}")
-  done < <("\${COMP_WORDS[0]}" __complete bash -- "\${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)
+    compopt -o filenames 2>/dev/null || compgen -f /nowhere/ >/dev/null
+    while IFS= read -r line; do
+      [[ "\${COMP_WORDS[COMP_CWORD]}" == *\\"* && "$line" == *[\\$\\\`]* ]] || COMPREPLY+=("$line")
+    done < <(compgen "$look" -- "$2")
+    return
+  done < <("\${COMP_WORDS[0]}" __complete bash "$2" -- "\${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)
 }
 complete -F _openmausbot openmausbot
 `;
@@ -69,9 +76,13 @@ const POWERSHELL = `Register-ArgumentCompleter -Native -CommandName openmausbot 
         if ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $_.Value } else { $_.Extent.Text }
     })
     $count = if ($typed) { $words.Count } else { $words.Count + 1 }
-    openmausbot __complete powershell $count @words 2>$null | Where-Object { $_ -notlike ':*' } | ForEach-Object {
+    $encoding = [Console]::OutputEncoding
+    try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new() } catch { }
+    $found = @(openmausbot __complete powershell $count @words 2>$null)
+    try { [Console]::OutputEncoding = $encoding } catch { }
+    $found | Where-Object { $_ -notlike ':*' } | ForEach-Object {
         $value, $about = $_ -split "\`t", 2
-        $text = if ($value -match '^[\\w./:-]+$') { $value } else { "'" + $value.Replace("'", "''") + "'" }
+        $text = if ($value -match '^[\\w./:-]+$') { $value } else { "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($value) + "'" }
         [System.Management.Automation.CompletionResult]::new($text, $value, 'ParameterValue', $(if ($about) { $about } else { $value }))
     }
 }

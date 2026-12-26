@@ -1,4 +1,4 @@
-import { oneLineOf } from "../terminal/text.ts";
+import { oneLineOf, visible } from "../terminal/text.ts";
 import { COMMAND_NAMES, optionsOf } from "./args.ts";
 import { inBotShell } from "./bot-shell.ts";
 import { openClient, type HeadlessClient } from "./client.ts";
@@ -66,8 +66,8 @@ async function valuesOf(kind: Kind, known: Known, given: readonly string[], typi
   const fleet = await known.fleet();
   const bots: Rec[] = (fleet.bots ?? []).filter((bot: Rec) => !bot.hidden);
   const rooms: Rec[] = (fleet.groups ?? []).filter((room: Rec) => !room.dm);
-  const people = bots.map((bot) => ({ value: String(bot.name), about: [bot.title, botState(bot, null)].filter((part) => part && part !== "idle").join(" · ") }));
-  const groupChats = rooms.map((room) => ({ value: String(room.name), about: "Group chat" }));
+  const people = bots.map((bot) => ({ value: String(bot.name).trim(), about: [bot.title, botState(bot, null)].filter((part) => part && part !== "idle").join(" · ") }));
+  const groupChats = rooms.map((room) => ({ value: String(room.name).trim(), about: "Group chat" }));
   if (kind === "bot") return people.filter((bot) => !given.includes(bot.value));
   if (kind === "room") return groupChats;
   if (kind === "target") return [...people, ...groupChats];
@@ -87,6 +87,11 @@ export async function offersFor(words: readonly string[], known: Known): Promise
   const before = words.slice(0, -1);
   const [head, action = ""] = before;
   const begun = (offers: Offer[] | Paths) => (typeof offers === "string" ? offers : offers.filter(({ value }) => value.toLowerCase().startsWith(typing.toLowerCase())));
+  // A name that starts with - would be read as an option.
+  const from = async (kind: Kind, given: readonly string[]) => {
+    const offers = await valuesOf(kind, known, given, typing);
+    return begun(typeof offers === "string" ? offers : offers.filter(({ value }) => !value.startsWith("-")));
+  };
   if (head === undefined) return begun(offersOf(TOP_LEVEL));
   if (head === "help") return begun(before.length === 1 ? [...offersOf(TOP_LEVEL), { value: "all", about: "Every command and option" }] : before.length === 2 ? offersOf(actionsOf(action), `${action} `) : []);
   if (before.length === 1 && !typing.startsWith("-") && actionsOf(head).length) return begun(offersOf(actionsOf(head), `${head} `));
@@ -98,33 +103,43 @@ export async function offersFor(words: readonly string[], known: Known): Promise
   const given = rest.filter((word, at) => !word.startsWith("--") && !takesValue(rest[at - 1]));
   if (takesValue(last)) {
     const values = OPTION_VALUES[`${verb} ${last!.slice(2)}`] ?? OPTION_VALUES[last!.slice(2)];
-    return values === undefined ? [] : begun(typeof values === "string" ? await valuesOf(values, known, [], typing) : values.map((value) => ({ value })));
+    return values === undefined ? [] : typeof values === "string" ? from(values, []) : begun(values.map((value) => ({ value })));
   }
   if (typing.startsWith("-")) return begun([...options.keys()].filter((name) => !ALSO.has(name) && !rest.includes(`--${name}`)).map((name) => ({ value: `--${name}` })));
   const { kinds, more } = VALUES[verb] ?? { kinds: [] };
   const kind = kinds[given.length] ?? (more ? kinds.at(-1) : undefined);
   const named = rest.some((word) => ["--bot", "--channel", "--thread"].includes(word));
-  return kind === undefined || (kind === "target" && named) ? [] : begun(await valuesOf(kind, known, given, typing));
+  return kind === undefined || (kind === "target" && named) ? [] : from(kind, given);
 }
 
-/** A word as it stands on the line, without its quotes and backslashes. */
-export function unquoted(word: string): string {
-  let out = "";
+/** A word as it stands on the line, without its quotes and backslashes, and the quote that is still open at its end. */
+export function readWord(word: string): { text: string; quote: string } {
+  let text = "";
   let quote = "";
   for (let at = 0; at < word.length; at++) {
     const letter = word[at]!;
-    if (quote === "'" ? letter === "'" : quote ? letter === quote : letter === "'" || letter === '"') quote = quote ? "" : letter;
-    else if (letter === "\\" && quote !== "'" && at + 1 < word.length) out += word[++at]!;
-    else out += letter;
+    if (letter === quote || (!quote && (letter === "'" || letter === '"'))) quote = quote ? "" : letter;
+    else if (letter !== "\\" || quote === "'") text += letter;
+    else if (at + 1 < word.length) {
+      const next = word[++at]!;
+      text += quote && !'"\\$`'.includes(next) ? `\\${next}` : next;
+    }
   }
-  return out;
+  return { text, quote };
 }
 
-/** Security invariant: bash runs what it is given back, so a name can only ever be text there. */
-export function quotedForBash(value: string, typed: string): string {
-  if (typed.startsWith('"')) return value.replace(/[\\"$`]/g, "\\$&");
-  if (typed.startsWith("'")) return value.replaceAll("'", "'\\''");
-  return value.replace(/[\s!"#$&'()*;<>?[\\\]^`{|}~]/g, "\\$&");
+/** What stands for `value` where readline replaces `part`, the end of the word `typed`; undefined where nothing can.
+ * Security invariant: bash runs the line it is given back, so a name can only ever be text there. */
+export function quotedForBash(value: string, typed: string, part: string): string | undefined {
+  if (!typed.endsWith(part)) return undefined;
+  const kept = readWord(typed.slice(0, typed.length - part.length));
+  if (value.slice(0, kept.text.length).toLowerCase() !== kept.text.toLowerCase()) return undefined;
+  const rest = value.slice(kept.text.length);
+  if (!kept.quote) return rest.replace(/[\s!"#$&'()*;<>?[\\\]^`{|}~]/g, "\\$&");
+  // Between double quotes a ! still calls up an earlier command, and a backslash before it stays in the word.
+  const inside = kept.quote === "'" ? rest.replaceAll("'", "'\\''") : rest.replace(/[\\"$`]/g, "\\$&").replaceAll("!", '"\\!"');
+  // readline closes the quote, but not after another one.
+  return inside.endsWith(kept.quote) ? inside + kept.quote : inside;
 }
 
 const PATIENCE_MS = 900;
@@ -140,22 +155,35 @@ function knownHere(env: NodeJS.ProcessEnv): Known {
   };
 }
 
-/** `__complete SHELL -- WORD…`, which the shell scripts call on Tab: an offer a line, or nothing at all. PowerShell says
- * how many words there are instead, because it passes neither an empty last one nor a -- to a script. */
-export async function answerTab(argv: readonly string[], env: NodeJS.ProcessEnv = process.env, write: (text: string) => void = (text) => { process.stdout.write(text); }): Promise<number> {
-  const [shell, ...rest] = argv;
-  const typed = rest.slice(shell === "powershell" ? 1 : rest.indexOf("--") + 1);
-  while (typed.length < Number(rest[0])) typed.push("");
-  const words = shell === "zsh" || shell === "bash" ? typed.map(unquoted) : typed;
+/** The value as `shell` takes it, or undefined where it could not stand on the line as it is. */
+function onLine(shell: string | undefined, value: string, typed: string, part: string): string | undefined {
+  // The terminal would act on a control character, and without it this is another name.
+  if (visible(value) !== value) return undefined;
+  if (shell === "bash") return quotedForBash(value, typed, part);
+  // Windows PowerShell passes a " and a last \ on as another word. Some installs go through cmd.exe, which runs what follows the
+  // others unless a space makes PowerShell quote the word, and puts a variable, which may hold a quote, in place of %NAME%.
+  if (shell === "powershell" && /"|\\$|%.*%|^[^ ]*[&|<>^][^ ]*$/.test(value)) return undefined;
+  return value;
+}
+
+/** `__complete SHELL -- WORD…`, which the shell scripts call on Tab: an offer a line, or nothing at all. bash also says which
+ * end of the last word it replaces. PowerShell passes neither an empty word nor a -- to a script, so it says how many words there are. */
+export async function answerTab(
+  argv: readonly string[], env: NodeJS.ProcessEnv = process.env, write: (text: string) => void = (text) => { process.stdout.write(text); }, known: Known = knownHere(env),
+): Promise<number> {
+  const [shell, first = "", ...rest] = argv;
+  const typed = shell === "bash" ? rest.slice(1) : rest;
+  if (shell === "powershell") while (typed.length < Number(first)) typed.push("");
+  const words = shell === "zsh" || shell === "bash" ? typed.map((word) => readWord(word).text) : typed;
   let timer: NodeJS.Timeout | undefined;
   const patience = new Promise<Offer[]>((resolve) => { timer = setTimeout(() => resolve([]), PATIENCE_MS); });
-  const offers = await Promise.race([offersFor(words, knownHere(env)), patience]).catch((): Offer[] => []);
+  const offers = await Promise.race([offersFor(words, known), patience]).catch((): Offer[] => []);
   clearTimeout(timer);
   if (typeof offers === "string") write(`:${offers}\n`);
   else {
     write(offers.map(({ value, about }) => {
-      const word = oneLineOf(value);
-      return `${shell === "bash" ? quotedForBash(word, typed.at(-1) ?? "") : word}\t${oneLineOf(about ?? "")}\n`;
+      const word = onLine(shell, value, typed.at(-1) ?? "", first);
+      return word === undefined ? "" : `${word}\t${oneLineOf(about ?? "")}\n`;
     }).join(""));
   }
   return 0;
