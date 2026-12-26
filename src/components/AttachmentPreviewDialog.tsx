@@ -13,6 +13,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import {
@@ -41,6 +42,7 @@ export function AttachmentPreviewDialog({
   const current = items[activeIndex] ?? image;
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
+  useBackLayer(1, onClose);
   const [loadedSources, setLoadedSources] = useState<Set<string>>(() => new Set());
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);

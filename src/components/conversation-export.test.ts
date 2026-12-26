@@ -23,7 +23,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 vi.mock("@/state/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/api")>(), api: fixture.api,
 }));
-vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
+vi.mock("@/lib/interface-mode", () => ({ readAdvancedMode: () => false, useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => false }));
 vi.mock("@/lib/chat-find", () => ({ requestChatFind: vi.fn(), useChatFindOpen: () => false }));
 vi.mock("./ContextWarning", () => ({ useContextAction: () => ({ pending: false, run: vi.fn() }) }));

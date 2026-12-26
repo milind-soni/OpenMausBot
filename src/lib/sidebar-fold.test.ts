@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { anySidePanel, botPanelFloats, onlyNarrowSidePanels, panelsMovingSidebar, sidebarFoldsForPanel, type OpenSidePanels } from "./sidebar-fold";
+import { anySidePanel, onlyNarrowSidePanels, panelsMovingSidebar, sidebarFoldsForPanel, sidePanelFloats, type OpenSidePanels } from "./sidebar-fold";
 import { SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT } from "./use-media-query";
 
 const none: OpenSidePanels = { simple: true, remoteClient: false, bot: false, room: false, inbox: false, inboxWide: false, notifications: false, wide: false };
@@ -52,7 +52,7 @@ describe("Simple's bot panel and the sidebar", () => {
     for (const width of [760, 900, 920, 969, 970, 1039, 1040, 1100, 1279, 1280, 1600]) {
       expect(folds({ bot: true }, width)).toBe(false);
       expect(anySidePanel(panelsMovingSidebar({ ...none, bot: true }))).toBe(false);
-      expect(botPanelFloats({ ...none, bot: true }, width >= minWidth(SIDEBAR_AND_BOT_PANEL_FIT))).toBe(width < 970);
+      expect(sidePanelFloats({ ...none, bot: true }, width >= minWidth(SIDEBAR_AND_BOT_PANEL_FIT))).toBe(width < 970);
     }
   });
 
@@ -65,6 +65,16 @@ describe("Simple's bot panel and the sidebar", () => {
   it("keeps Advanced's and a remote client's wider bot panels on the old rule", () => {
     expect(folds({ simple: false, bot: true }, 1100)).toBe(true);
     expect(folds({ remoteClient: true, bot: true }, 1100)).toBe(true);
-    expect(botPanelFloats({ ...none, simple: false, bot: true }, false)).toBe(false);
+    expect(sidePanelFloats({ ...none, simple: false, bot: true }, false)).toBe(false);
+  });
+
+  it.each([["a group's panel", { room: true }], ["the work beside the chat", { inbox: true }]])("holds in a team's layout for %s too", (_name, panels) => {
+    for (const width of [760, 969, 970, 1039, 1279, 1280]) {
+      expect(folds({ team: true, ...panels }, width)).toBe(false);
+      expect(anySidePanel(panelsMovingSidebar({ ...none, team: true, ...panels }))).toBe(false);
+      expect(sidePanelFloats({ ...none, team: true, ...panels }, width >= minWidth(SIDEBAR_AND_BOT_PANEL_FIT))).toBe(width < 970);
+    }
+    expect(sidePanelFloats({ ...none, ...panels }, false), "only in a team's layout").toBe(false);
+    expect(folds({ team: true, ...panels, wide: true }, 1100), "a wider one still folds it").toBe(true);
   });
 });

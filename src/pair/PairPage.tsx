@@ -167,6 +167,10 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
   }, []);
 
   const connected = isConnected(session);
+  // A link made on the person's own server signs this browser in once more: changing customers needs such a sign-in
+  // (server/platform/app-admin.ts). A Cloud's link only opens the Cloud, which a signed-in browser does without its code,
+  // so nothing is offered before the page knows where it is.
+  const pairsAgain = session?.kind === "session" && Boolean(initialCode) && ownComputer(environment);
   const emailOffered = environment?.capabilities.emailSignIn === true;
   const cloudHome = environment?.capabilities.cloudHome === true;
   const hint = noCodeHint(environment);
@@ -235,14 +239,15 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
           <p className="text-[13px] text-ink-secondary">{t("pair.team.openHint")}</p>
         </div> : null}
         </>}
-        {opening || joined !== null ? null : connected ? (
+        {connected && !opening && joined === null ? (
           <p className="mt-4 text-[14px]">
             {t("pair.alreadyConnected")}{" "}
             <a href="/" className="text-accent underline">
               {t("pair.openApp")}
             </a>
           </p>
-        ) : mode === "email" ? (
+        ) : null}
+        {opening || joined !== null || (connected && !pairsAgain) ? null : mode === "email" ? (
           <form onSubmit={submitEmail}>
             <label className={fieldLabel} htmlFor="signin-email">
               {t("cloudBuy.signIn.email")}

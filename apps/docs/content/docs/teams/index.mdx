@@ -3,13 +3,15 @@ title: MausBot for teams
 description: One place for your team’s people and bots.
 ---
 
-Everyone in your team opens the same MausBot, with the same bots, group chats and files. Each person also has private chats that nobody else can read, not even the Owner. It runs on a Team Cloud, a server that is always on, so bots keep working after everyone has gone home.
+Everyone in your team opens the same MausBot and asks the same bots, and each person’s own conversations stay private. It runs on a Team Cloud, a server that is always on, so bots keep working after everyone has gone home.
 
 <Cards columns={2}>
-  <Card title="Share bots, keep chats private" description="One bot for everyone. What you ask it alone stays yours." href="/docs/teams/who-sees-what" face="mausbot" />
-  <Card title="Hand out work" description="Give a person or a bot a job, a due date and a check at the end." href="/docs/teams/work" face="nib" />
+  <Card title="Make a bot and share it" description="One person sets it up. Everyone can ask it." href="/docs/teams/bots" face="mausbot" />
+  <Card title="Keep chats private" description="What you ask a bot stays yours, from admins too." href="/docs/teams/who-sees-what" face="vera" />
+  <Card title="Connect apps" description="Each person’s own account, or one for the whole team." href="/docs/teams/apps" face="inbox" />
+  <Card title="Work together" description="Group chats, shared files, and jobs for people and bots." href="/docs/teams/work" face="nib" />
+  <Card title="Stay in charge" description="People, rules, a spending limit, and who changed what." href="/docs/teams/admin" face="sigma" />
   <Card title="Ask from Slack" description="Mention @MausBot in a channel and get the answer there." href="/docs/teams/slack" face="inbox" />
-  <Card title="Stay in charge" description="Roles, rules, spending limits, and a list of who changed what." href="/docs/teams/admin" face="vera" />
 </Cards>
 
 ## Start a team
@@ -19,48 +21,44 @@ Everyone in your team opens the same MausBot, with the same bots, group chats an
 Click your picture at the bottom left and choose **Create a team**. You can also start on the [pricing page](https://mausbot.com/pricing).
 </Step>
 <Step>
-Choose the Team plan and pay in the browser. The price depends on how many people you are, and you can add more any time.
+Choose the Team plan and pay in the browser. The price depends on how many people you are.
 </Step>
 <Step>
-MausBot sets up your team’s Cloud in about two minutes. Open it when it’s ready.
+Open your team when it’s ready, in about two minutes. Bots you already have stay where they are.
+</Step>
+<Step>
+In **Settings**, under your team’s name, open **AI** and connect one with an API key. Until then, no bot can answer. Your own Claude plan isn’t enough: it runs only your own conversations.
 </Step>
 </Steps>
 
-Bots you already have stay where they are.
+## Find your way around
 
-## Connect an AI for everyone
+<Shot name="team-home" alt="Ada’s Pottery: MausBot, the bots, Priya and a group chat in one list, and beside it Ada’s chat with Sigma about workshop sign-ups" />
 
-Until the team has an AI, no bot can answer. In **Settings** → **AI**, connect one that everyone can use, such as Claude with an API key.
+- The list on the left has your own MausBot first, then the bots, people and group chats you talk to, newest first. **Everyone** is a group chat for the whole team. Bots you haven’t talked to come last.
+- The ＋ above it makes a bot or a group chat.
+- Your name, at the bottom, opens a menu with **Automations**, **Work**, **Team files** and **Settings**. Owners and Admins also have **Team** there. In the desktop app, **Switch place** takes you to your own bots, which aren’t in the team’s list, and back.
+- **Apps**, beside your name, is where you connect Gmail, Notion and others.
 
-Your own Claude plan isn’t enough here. It runs only your private chats, and the same goes for everyone else’s.
+What needs you is in the chat with your own MausBot, such as a question from a bot or a job from a teammate. You answer it right there. MausBot can also tell you how to do anything here.
 
 ## Your first week
 
 <Steps>
 <Step>
-Fill **Team files**, in the menu under your picture, with what people keep asking for: the price list, the calendar, the usual answers.
+Open **Team files** and add what people keep asking for: the price list, the calendar, the usual answers.
 </Step>
 <Step>
-Make one bot everyone needs. Press ＋, choose **New bot**, and under **Who can use it** pick everyone in your team. Then tell it its job:
-
-<Prompt to="your new bot" face="lens">You answer questions about our workshops: dates, prices, what to bring. Use the files in Team files. If the answer isn’t there, say so and name who to ask.</Prompt>
+[Make one bot](/docs/teams/bots) that everyone needs.
 </Step>
 <Step>
-Press ＋ and choose **Invite people**. They sign in with the address you invited, in the app or a browser, and see who’s in the team and which bots they can use.
+Press ＋ and choose **Invite people**. Each person signs in with the address you invited, in the app or a browser, and their MausBot says which bots are ready.
 </Step>
 <Step>
-Press ＋ and choose **New group chat**. Give it a name and add the bots that should help. Everyone who can use those bots is in it. Then [give out the first job](/docs/teams/work#give-someone-work) there.
+[Set a spending limit](/docs/teams/admin#watch-and-limit-spending).
 </Step>
 </Steps>
 
-After that, look at what it cost and [set a limit](/docs/teams/admin#watch-and-limit-spending).
-
-## Bring a bot you already have
-
-If the bot lives on [My Cloud](/docs/cloud), open its menu and choose **Move to Ada’s Pottery**. Its instructions, skills, files and automations go with it. So do your chats, which stay private. What it remembered, its app connections and its tables in **Data** stay behind, and you can’t move it back.
-
-From this computer you can bring a copy, without its chats and memory. Ask the bot:
-
-<Prompt to="the bot" face="scout">Export yourself as a template.</Prompt>
-
-On the card it sends, choose **Save folder…** (look under ⋯). Then, in the team, an admin turns on [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), presses ＋ and chooses **Import…**.
+<Callout title="Does your screen look different?">
+These pages describe the simple layout. **Advanced mode**, in **Settings** → **General**, shows you the detailed one, with an Inbox, departments, a team map and more limits for each bot. It counts only on the device where you turn it on. An Owner or Admin can choose it for everyone: switch off **Simple team layout** in **Settings** → **Features**.
+</Callout>

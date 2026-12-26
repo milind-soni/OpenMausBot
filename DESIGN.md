@@ -79,6 +79,38 @@ where they belong instead of adding new places.
 - **Don't hide everyday features.** A thing most people use must be reachable
   in two clicks from the chat in Simple mode.
 
+### The team layout
+
+A Team Cloud in Simple mode has its own layout: one list, one chat, one control.
+**Settings → Features → Simple team layout** switches it off for a team, and
+Advanced mode has the full app. Where another rule here says otherwise, this
+part wins for those screens (`src/components/team/`).
+
+- **One list.** The person's own MausBot, then everyone and every bot they talk
+  to, the newest first. No headings, tabs, filters or badges. Search and New at
+  the top, the person and Apps at the bottom.
+- **One control in a chat's header:** who can use the bot (Share or Private).
+  The name in the middle opens a menu with everything else about the chat.
+- **A new thing starts in a menu or in the bot's settings,** and only when a
+  team needs it most weeks; anything rarer stays in Advanced. Never a new button
+  at rest, and no banner, card, tip or welcome page over a chat.
+- **One dialog, one question** (`Sheet`): a centred title and at most one
+  action. Choices that can be taken back save as they are made, with Done to
+  close.
+- **Say who reads it, and never less than the truth.** Whoever else reads a
+  conversation stands beside its name. "Private" and "only you" appear only
+  where the server says so (`sideOfThread` in `src/state/team-side.ts`).
+- **What waits for a person waits in one place:** their MausBot's chat, whose
+  row says what it is.
+- **Blue means unread** and nothing else. The one filled button of a screen is
+  ink on the page's own colour.
+- **Sizes come from `look.ts`,** not from a screen: round buttons are 36px, 10px
+  apart and 16px from the edge; list rows are 54px with a 36px face, 12px before
+  the text and a 12px radius, a 15/20px name over a 14/20px grey line; the header
+  is 60px with a 40px pill; a column beside the chat is 360px with 44px rows; a
+  page is 640px wide; a dialog is 440px with a 14px radius, 30px sides and a 56px
+  foot.
+
 ## 3. Colour
 
 Every colour comes from a token in [`src/styles.css`](src/styles.css). Use
@@ -440,6 +472,9 @@ on. Simple is the default for new installs.
   the field on its own line with a footer row under it, and the model and
   effort picker sits in that footer, next to the + menu both modes share.
 - **Switching modes never loses data.**
+- **A team's Simple mode is [its own layout](#the-team-layout).** What it leaves
+  out (departments, coordination, per-bot limits, tool allowlists, the team map)
+  is in Advanced, and works on underneath: a rule set there still holds.
 
 ## 14. Accessibility
 
