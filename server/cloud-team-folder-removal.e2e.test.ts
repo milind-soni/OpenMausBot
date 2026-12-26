@@ -10,7 +10,7 @@ it("revokes access but requires a leave retry when neither folder deletion nor i
   const fx = await launchCloudSendFixture({
     onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`,
     env: { OMB_BUG_REPORT_URL: "http://127.0.0.1:9/devs-sink" },
-    team: { id: "team-acme-1", name: "Acme", noAi: true },
+    team: { id: "team-acme-1", name: "Acme", noAi: true, alone: true },
   });
   try {
     const team = fx.team!;

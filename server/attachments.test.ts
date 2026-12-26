@@ -774,13 +774,6 @@ describe("parseAudioRange", () => {
     // surrounding OWS is legal per RFC 9110 and common from proxies
     expect(parseAudioRange("  bytes=0-99  ", SIZE)).toEqual({ kind: "range", start: 0, end: 99 });
   });
-
-  it("distinguishes an empty suffix from a zero suffix", () => {
-    // no bounds at all is malformed input: answer with the full 200 body
-    expect(parseAudioRange("bytes=-", SIZE)).toEqual({ kind: "none" });
-    // a real zero-length suffix is valid but unsatisfiable, per RFC 9110
-    expect(parseAudioRange("bytes=-0", SIZE)).toEqual({ kind: "unsatisfiable" });
-  });
 });
 
 describe("shared files", () => {

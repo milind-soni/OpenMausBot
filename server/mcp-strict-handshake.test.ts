@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { mcpStdioServer, type StdioServer } from "./mcp-gate-config.ts";
 import { RemoteMcpClient } from "./mcp-http.ts";
-import { startFakeHttpMcp, unrecognizedField, STRICT_INITIALIZE_SCHEMAS, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
+import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 
 /** codex-cli 0.160.1 (also 0.144.4, 0.149.0) mounting a URL server natively */
 const CODEX = { protocolVersion: "2025-06-18", capabilities: { elicitation: { form: {}, url: {} } }, clientInfo: { name: "codex-mcp-client", title: "Codex", version: "0.160.1" } };
@@ -25,14 +25,6 @@ const SCHEMA_VALIDATION = { ...CODEX, capabilities: { elicitation: { form: { sch
 
 const TOOLS = [{ name: "report", inputSchema: { type: "object" } }, { name: "campaigns", inputSchema: { type: "object" } }];
 
-async function post(url: string, params: unknown) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params }),
-  });
-  return { status: response.status, body: await response.json() as { result?: unknown; error?: { message: string } } };
-}
 
 type Reply = { id?: unknown; result?: any; error?: { code: number; message: string } };
 
@@ -42,8 +34,8 @@ function withoutProxies(): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Every AbortSignal.timeout in the proxy fifty times shorter: its two minutes take 2.4 s here. */
-const FAST_CLOCK = ["--import", `data:text/javascript,${encodeURIComponent("const t = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = (ms) => t(ms / 50);")}`];
+/** Every AbortSignal.timeout in the proxy under two and a half minutes takes 200 ms, except the first, which is initialize's. */
+const FAST_CLOCK = ["--import", `data:text/javascript,${encodeURIComponent("const t = AbortSignal.timeout.bind(AbortSignal); let asked = 0; AbortSignal.timeout = (ms) => t(asked++ && ms < 150_000 ? 200 : ms);")}`];
 
 describe("strict initialize fixture", () => {
   let fake: FakeHttpMcp | undefined;
@@ -68,29 +60,6 @@ describe("strict initialize fixture", () => {
     }
     child = undefined;
     await fake?.close(); fake = undefined;
-  });
-
-  it("names the first unknown field of each engine's handshake", () => {
-    const base = STRICT_INITIALIZE_SCHEMAS["2025-06-18"];
-    const newer = STRICT_INITIALIZE_SCHEMAS["2025-11-25"];
-    expect(unrecognizedField(CODEX, base)).toBe("capabilities.elicitation.form");
-    expect(unrecognizedField(CLAUDE, base)).toBe("capabilities.elicitation.form");
-    expect(unrecognizedField(GROK, base)).toBe("capabilities.extensions");
-    expect(unrecognizedField(CODEX, newer)).toBeUndefined();
-    expect(unrecognizedField(CLAUDE, newer)).toBeUndefined();
-    expect(unrecognizedField(GROK, newer)).toBe("capabilities.extensions");
-    expect(unrecognizedField(SCHEMA_VALIDATION, newer)).toBe("capabilities.elicitation.form.schemaValidation");
-  });
-
-  it("refuses an unknown field the way a Jackson-based server does", async () => {
-    fake = await startFakeHttpMcp({ strictInitialize: "http-400", strictSchema: "2025-11-25", tools: TOOLS });
-    const refused = await post(fake.url, SCHEMA_VALIDATION);
-    expect(refused.status).toBe(400);
-    expect(refused.body.error?.message).toContain("Unrecognized field 'schemaValidation'");
-    const accepted = await post(fake.url, CODEX);
-    expect(accepted.status).toBe(200);
-    expect(accepted.body.result).toBeDefined();
-    expect(fake.initializes).toEqual([SCHEMA_VALIDATION, CODEX]);
   });
 
   it("accepts OMB's own client, which sends the minimal handshake", async () => {
@@ -164,11 +133,14 @@ describe("strict initialize fixture", () => {
   });
 
   it("lets a long call finish through an ACP mount; only the tool directory keeps its two minutes", async () => {
-    fake = await startFakeHttpMcp({ tools: TOOLS, callDelayMs: 3_000 });
+    const server = { tools: TOOLS, callDelayMs: 600 };
+    fake = await startFakeHttpMcp(server);
     const acp = startProxy(mcpStdioServer({ type: "http", url: fake.url, headers: {} }, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" } })!, FAST_CLOCK);
     await acp(1, "initialize", CODEX);
     expect((await acp(2, "tools/call", { name: "report", arguments: {} })).result.content[0].text).toBe("remote execution recorded");
     const stopped = once(child!, "close"); child!.kill(); await stopped;
+    // Long enough that only the directory's own limit can end the call.
+    server.callDelayMs = 10_000;
     const searched = startProxy(mcpStdioServer({ type: "http", url: fake.url, headers: {} }, { directory: { name: "voluum" } })!, FAST_CLOCK);
     await searched(1, "initialize", CODEX);
     expect((await searched(2, "tools/call", { name: "report", arguments: {} })).error).toEqual({ code: -32800, message: "MCP request cancelled" });

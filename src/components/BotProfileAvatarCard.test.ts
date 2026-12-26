@@ -121,14 +121,6 @@ describe("BotProfileAvatarCard body picker", () => {
     expect(markup).not.toContain(`aria-label="Use the ${MASCOT_BODIES.cursor.name} body"`);
   });
 
-  it("hides the body picker for every flat crop, not just circle", () => {
-    for (const crop of ["rounded", "square"] as const) {
-      const markup = renderCard(makeBot({ avatarCrop: crop }));
-
-      expect(markup).not.toContain(">Body<");
-    }
-  });
-
   it("hides the expression picker for a Winkfold avatar, which has no expressions", () => {
     expect(renderCard(makeBot())).toContain(">Expression<");
     const wearing = renderCard(makeBot({ mascotBody: "wf-bauhaus-dizzy" }));

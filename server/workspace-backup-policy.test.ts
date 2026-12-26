@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Stats } from "node:fs";
-import { backupScopeExcluded, canOmitRuntimeLink, coreOnlyKeptDir, dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWorkspaceAuthPath, legacyVmAppProfilePath, installedDependencyFolder, nestedCacheFolder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
+import { backupScopeExcluded, canOmitRuntimeLink, coreOnlyKeptDir, dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWalkPath, excludedWorkspaceAuthPath, legacyVmAppProfilePath, installedDependencyFolder, nestedCacheFolder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
 
 describe("workspace backup data boundary", () => {
   it("keeps platform journals and their SQLite sidecars on the installation", () => {
@@ -124,6 +124,11 @@ describe("workspace backup data boundary", () => {
   it("never exports the per-turn hook token directory, and only that directory", () => {
     for (const path of ["hook-tokens", "hook-tokens/0123456789abcdef01234567.token", "sessions.json.open"]) expect(ephemeralWorkspaceTokenPath(path)).toBe(true);
     for (const path of ["hook-tokens.md", "workspaces/bot/hook-tokens/notes.md", "attachments/api.token", "sessions.json.opened", "workspaces/bot/sessions.json.open"]) expect(ephemeralWorkspaceTokenPath(path)).toBe(false);
+  });
+
+  it("leaves out the temp file of a save wherever it is, and no other file that ends in .tmp", () => {
+    for (const path of ["registry-history.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "workspaces/bot/MEMORY.md.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWalkPath(path)).toBe(true);
+    for (const path of ["notes.tmp", "workspaces/bot/render.4242.tmp", "workspaces/bot/05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWalkPath(path)).toBe(false);
   });
 
   it("leaves out only the Organization library files Electron main downloads again", () => {

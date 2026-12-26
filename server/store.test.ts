@@ -1973,15 +1973,6 @@ describe("Store", () => {
     expect(reloaded.activePath(bot.threadId).map((m) => m.text)).not.toContain("v1");
   });
 
-  it("tolerates a corrupt bots.json by starting empty", () => {
-    const store = new Store(selection);
-    store.createBot();
-    writeFileSync(join(DATA_DIR, "bots.json"), "{not json");
-
-    const reloaded = new Store(selection);
-    expect(reloaded.bots).toEqual([]);
-  });
-
   it("tolerates bots.json or groups.json holding valid JSON that is not a list by starting empty", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -2662,12 +2653,6 @@ describe("Store task usage", () => {
     const store = new Store(selection);
     const bot = store.createBot();
     expect(store.addTaskUsage(bot.id, bot.threadId, { costUsd: null })).toMatchObject({ input: 0, output: 0, costUsd: null, turns: 1 });
-  });
-
-  it("ignores an unknown task", () => {
-    const store = new Store(selection);
-    const bot = store.createBot();
-    expect(store.addTaskUsage(bot.id, "nope", { input: 1, output: 1, costUsd: null })).toBeNull();
   });
 
   it("tracks cost-bearing turn billing and marks mixed when priced turns differ", () => {

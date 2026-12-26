@@ -13,7 +13,7 @@ const CLEO = { email: "cleo@acme.test", role: "member" as const };
 let fx: CloudSendFixture, team: CloudTeamFixture;
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-welcome-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-welcome-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", alone: true } });
   team = fx.team!;
 }, hostTimeout(120_000));
 

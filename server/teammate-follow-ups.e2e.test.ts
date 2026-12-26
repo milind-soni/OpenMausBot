@@ -6,13 +6,14 @@
 // still comes back once, and no second job starts. A question Mira asks the person in their own chat with her Clive may
 // answer for them there, as her Chief; a bot that is not her Chief may not. It proves where things land, not a model's
 // judgement.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 import { spareServers } from "./testing/spare-server.ts";
 
@@ -25,8 +26,6 @@ const ASKED = "which repository?";
 
 
 type Row = Record<string, any>;
-const jsonl = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 function assignments(dataDir: string): Row[] {
   const path = join(dataDir, "runtime.db");
@@ -74,9 +73,9 @@ async function scenario(test: (f: any) => Promise<void>) {
     };
     const roots = () => assignments(dataDir).filter((row) => !row.parentId && row.assignee?.botId === clive.id);
     const children = () => assignments(dataDir).filter((row) => row.parentId);
-    const turns = (botId: string): any[] => jsonl(`${planPath}.evidence.jsonl`).filter((turn) => turn.botId === botId);
+    const turns = (botId: string): any[] => jsonLines(`${planPath}.evidence.jsonl`).filter((turn) => turn.botId === botId);
     const keys = (botId: string) => turns(botId).map((turn) => turn.planKey);
-    const turn = (key: string) => jsonl(`${planPath}.evidence.jsonl`).find((candidate) => candidate.planKey === key);
+    const turn = (key: string) => jsonLines(`${planPath}.evidence.jsonl`).find((candidate) => candidate.planKey === key);
     const told = (key: string): string => { const record = turn(key); return `${record?.system ?? ""}\n${ownTurnText(record?.prompt)}`; };
     /** All a turn was given, its launch instructions and notes included. */
     const given = (key: string): string => { const record = turn(key); return `${record?.system ?? ""}\n${JSON.stringify(record?.prompt ?? "")}`; };
@@ -96,7 +95,7 @@ async function scenario(test: (f: any) => Promise<void>) {
     } catch (error) {
       const names: Record<string, string> = { [clive.id]: "Clive", [mira.id]: "Mira" };
       console.error(`teammate follow-ups fixture state:\n${JSON.stringify({
-        turns: jsonl(`${planPath}.evidence.jsonl`).map((record) => ({ bot: names[record.botId] ?? record.botId, planKey: record.planKey, unplanned: record.unplanned,
+        turns: jsonLines(`${planPath}.evidence.jsonl`).map((record) => ({ bot: names[record.botId] ?? record.botId, planKey: record.planKey, unplanned: record.unplanned,
           threadId: record.threadId, own: ownTurnText(record.prompt).slice(0, 500) })),
         assignments: assignments(dataDir).map(({ id, parentId, status, outcome, executions, result, question, assignee }) =>
           ({ id, parentId, status, outcome, executions, result, question, threadId: assignee?.destination?.threadId })),

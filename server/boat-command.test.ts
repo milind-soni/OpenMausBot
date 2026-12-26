@@ -166,14 +166,19 @@ describe("a command that may run long", () => {
   });
 
   it("hands back a command still running when the caller's time is up: timed out, with its process id, not stopped", async () => {
-    const out = await boat.runCommand(cfg, BOX, "build ms:60000", { timeoutMs: command.COMMAND_WALL.syncSafeMs + 1 });
+    const pending = boat.runCommand(cfg, BOX, "build ms:60000", { timeoutMs: command.COMMAND_WALL.syncSafeMs + 1 });
+    await vi.waitFor(() => expect(requests.some((request) => request.method === "GET")).toBe(true), { timeout: 30_000 });
+    const now = Date.now;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + command.COMMAND_WALL.syncSafeMs + 1);
+    const out = await pending;
+    clock.mockRestore();
     expect(out).toMatchObject({ ok: false, exitCode: null, timedOut: true, processId: 1, stdout: "partial" });
     expect(running(processes[0]!)).toBe(true);
     expect(posts()).toHaveLength(1);
     expect(command.trackedProcesses(BOX).has(1)).toBe(true);
     // Whoever only runs a helper command (the console, a meeting) adds nothing to a bot's count.
     expect(await command.commandsLeftRunning(cfg, BOX)).toBe(0);
-  }, 45_000);
+  });
 
   it("reads a small tail while the command runs and the whole tail once, when it has ended", async () => {
     await boat.runCommand(cfg, BOX, "build ms:1500");

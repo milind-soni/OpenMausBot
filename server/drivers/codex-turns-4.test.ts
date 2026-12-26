@@ -150,7 +150,9 @@ describe("CodexDriver turns (fake app-server)", () => {
     const token = vi.spyOn(ChatGptPlanAuthController.prototype, "accessToken").mockResolvedValue("synthetic-plan-token");
     let releaseRevocation!: () => void;
     const pendingRevocation = new Promise<void>(resolve => { releaseRevocation = resolve; });
-    const revoke = vi.spyOn(ChatGptPlanAuthController.prototype, "signOut").mockReturnValue(pendingRevocation);
+    let revokeAsked!: () => void;
+    const revoking = new Promise<void>(resolve => { revokeAsked = resolve; });
+    const revoke = vi.spyOn(ChatGptPlanAuthController.prototype, "signOut").mockImplementation(() => { revokeAsked(); return pendingRevocation; });
     const start = vi.spyOn(ChatGptPlanAuthController.prototype, "start");
     const spawn = vi.spyOn(procs, "spawnCli");
     process.env.FAKE_CODEX_INTERRUPT_SILENT = "1";
@@ -167,9 +169,12 @@ describe("CodexDriver turns (fake app-server)", () => {
       // The first attempt lands during process shutdown, the second while token revocation is pending.
       await assertBlocked();
       expect(revoke).not.toHaveBeenCalled();
-      // Revocation follows the task's process stopping, which can take over a second on a busy Windows runner.
-      await vi.waitFor(() => expect(revoke).toHaveBeenCalledOnce(), { timeout: 10_000 });
+      // Revocation follows the task's process stopping, however long that takes; a sign-out that fails instead says why.
+      await Promise.race([revoking, signingOut]);
+      expect(revoke).toHaveBeenCalledOnce();
       await assertBlocked();
+      // The turn ends when its process's pipes close, which can come just after the exit that lets the revocation start.
+      await fx.recorder.until(event => event.type === "turn.completed");
       expect(fx.instance.adapter.hasSession("plan-running")).toBe(false);
       expect(spawn).toHaveBeenCalledOnce();
       expect(token).toHaveBeenCalledOnce();

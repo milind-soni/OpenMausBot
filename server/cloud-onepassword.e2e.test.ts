@@ -118,6 +118,7 @@ async function startCloudHome(at: string, tree: string, port: number, onLog: (ch
   const started = spawnWithSecrets(process.execPath, ["--import", offline, join(SERVER_DIR, "index.ts")], {
     ...server, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1), USERPROFILE: at,
     ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
   }, secrets, null, true);
   let seen = "";
   const capture = (chunk: Buffer) => { seen += chunk; onLog(String(chunk)); };

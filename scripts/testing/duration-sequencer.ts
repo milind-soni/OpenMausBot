@@ -49,7 +49,7 @@ function unlistedE2eSeconds(weights: ShardWeights): number {
 
 // Shard 1 of a platform's run also runs the node:test suites after vitest
 // (ci.yml's matrix.node_tests). These are measured on each platform's runners.
-export const NODE_TESTS_SECONDS: Readonly<Partial<Record<NodeJS.Platform, number>>> = { darwin: 120, linux: 110, win32: 120 };
+export const NODE_TESTS_SECONDS: Readonly<Partial<Record<NodeJS.Platform, number>>> = { darwin: 110, linux: 68, win32: 65 };
 
 /** Each file's recorded seconds, or what a file without any is charged. */
 function secondsOf(keys: readonly string[], weights: ShardWeights): number[] {
@@ -108,7 +108,9 @@ export class DurationSequencer extends BaseSequencer {
     // weighted files go unmatched (a path-key mismatch on some platform), the
     // shards fall back toward equal file counts: annotate, but run the tests.
     const hostOnly = hostE2eOnly();
-    const listed = Object.keys(weights).filter((key) => !(hostOnly && isPortableE2e(key))).length;
+    const skip = (process.env.OMB_VITEST_SKIP ?? "").split(/\s+/).filter(Boolean);
+    const left = (key: string) => (hostOnly && isPortableE2e(key)) || skip.some((glob) => path.posix.matchesGlob(key, glob));
+    const listed = Object.keys(weights).filter((key) => !left(key)).length;
     const found = keys.filter((key) => Object.hasOwn(weights, key)).length;
     this.ctx.logger.log(
       `duration-sequencer: shard ${shard.index}/${shard.count} runs ${mine.length} of ${files.length} files, ` +

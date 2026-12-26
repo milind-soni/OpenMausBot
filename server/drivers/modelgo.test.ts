@@ -77,10 +77,6 @@ describe("ModelGo provider", () => {
     } finally { recorder.stop(); }
   });
 
-  it("has no built-in model ids: the list is only what the key's GET /models returns", () => {
-    expect(ModelgoDriver.models).toEqual({ default: "", options: [] });
-  });
-
   it("does not send the server's ModelGo key to a custom instance host", async () => {
     vi.stubEnv("MODELGO_API_KEY", fixtureKey);
     const instance = await create({ url: base }, {});

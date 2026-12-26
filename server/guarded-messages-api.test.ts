@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
@@ -64,7 +64,8 @@ describe("guarded external messages through an isolated runtime", () => {
     expect(inventory.botQueuedMessages?.[threadId] ?? []).toEqual([]);
   };
 
-  beforeEach(async () => {
+  // One server for the block: each test makes its own bots and conversations.
+  beforeAll(async () => {
     evidence = [];
     fixture = await launchVerificationServer();
     const wrapper = join(fixture.info.dataDir, "guarded-fake-claude.mjs");
@@ -81,7 +82,7 @@ describe("guarded external messages through an isolated runtime", () => {
     expect((await api("PATCH", "/api/instances/claude", { cli: wrapper })).status).toBe(200);
   }, 30_000);
 
-  afterEach(async () => {
+  afterAll(async () => {
     if (!fixture) return;
     const evidencePath = `${fixture.info.logPath}.guarded-messages.json`;
     writeFileSync(evidencePath, JSON.stringify({ fixture: fixture.info, evidence, limitation: "Actual runtime and guarded HTTP route with fake provider only. No live accounts, paid calls or user data." }, null, 2));
@@ -148,8 +149,10 @@ describe("guarded external messages through an isolated runtime", () => {
     await noQueuedWork(bot.activeTaskId);
   }, 30_000);
 
-  it("does not steer an active normal turn or queue behind exhausted capacity", async () => {
+  it("does not steer an active normal turn or queue behind exhausted capacity", async ({ onTestFinished }) => {
     const bot = await newBot();
+    const { maxConcurrentPerBot } = (await api("GET", "/api/config")).body.threads;
+    onTestFinished(async () => { expect((await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot } })).status).toBe(200); });
     expect((await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } })).status).toBe(200);
     const sibling = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Guarded idle sibling", approvalMode: "ask" });
     expect(sibling.status).toBe(201);

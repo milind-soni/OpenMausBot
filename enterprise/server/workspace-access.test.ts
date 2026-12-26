@@ -304,12 +304,15 @@ describe("hosted workspace handoff and continuous access", () => {
     remote.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
       init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
     }));
-    const started = Date.now();
+    // The limit it is given is over at once.
+    const { timeout } = AbortSignal;
+    const limit = vi.spyOn(AbortSignal, "timeout").mockImplementationOnce(() => timeout.call(AbortSignal, 1));
     expect((await call("/api/auth/session", cookie)).status).toBe(503);
-    expect(Date.now() - started).toBeLessThan(6_500);
+    expect(limit.mock.calls).toEqual([[5_000]]);
+    limit.mockRestore();
     expect(sessions.isLive(session.id)).toBe(true);
     expect(closed).toHaveBeenCalledWith(session.id);
-  }, 7_000);
+  });
   it.each([
     { OMB_ADMIN_URL: "http://admin.example.test" }, { OMB_ADMIN_URL: "https://admin.example.test/path/.." },
     { OMB_ADMIN_URL: "https://user:secret@admin.example.test" }, { OMB_ADMIN_WORKSPACE: "" },

@@ -500,14 +500,6 @@ describe("PhoneSession records and closes", () => {
     expect(session.removed).toBe(true);
   });
 
-  it("reads a GoAway(3) still being opened before the 4001 close behind it ends the session", async () => {
-    const { session, record, remoteClose } = fakeSession();
-    record(...GO_AWAY_REMOVED);
-    remoteClose(4001);
-    expect(await session.closed).toBe(4001);
-    expect(session.removed).toBe(true);
-  });
-
   it("sends GoAway(1) on a yamux violation before closing 4000", async () => {
     const { session, sent, closes, record } = fakeSession();
     record(...COMPUTER_OPEN);

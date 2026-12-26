@@ -28,6 +28,7 @@ describe("lazy host claim and pin on use (issue #1650)", () => {
   let finishFile = "";
   let output = "";
   let child: ChildProcess | null = null;
+  let startedWith = "";
   let base = "";
 
   // No Local VM anywhere, so an Auto turn falls past attachLocalVm to the host fallback.
@@ -79,7 +80,15 @@ describe("lazy host claim and pin on use (issue #1650)", () => {
     (readRegistry(data).bots as any[])
       .find((bot: any) => bot.id === botId)?.tasks.find((task: any) => task.threadId === threadId);
 
+  /** The tests that start the server alike share one, in one home; a test that needs another gets a new home for it. */
   async function start(env: Record<string, string> = {}) {
+    const wanted = JSON.stringify(env);
+    if (child && startedWith === wanted) return;
+    if (startedWith && startedWith !== wanted) {
+      await dropHome();
+      makeHome();
+    }
+    startedWith = wanted;
     const port = await freePortBlock([0, 1]);
     base = `http://127.0.0.1:${port}`;
     output = "";
@@ -123,7 +132,7 @@ describe("lazy host claim and pin on use (issue #1650)", () => {
   // Full access, the default, is the person's grant to use this computer without asking; every other level asks.
   const ASKS = "ask";
 
-  beforeEach(async () => {
+  function makeHome() {
     home = mkdtempSync(join(tmpdir(), "omb-host-lazy-claim-"));
     data = join(home, "data");
     ui = join(home, "static");
@@ -144,16 +153,21 @@ describe("lazy host claim and pin on use (issue #1650)", () => {
       driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
       environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_SLOW_FINISH_GATE: finishFile },
     } } }));
-  });
-  afterAll(async () => {
+  }
+  async function dropHome() {
     await stop();
     if (home) await removeTempDir(home);
+    home = startedWith = "";
+  }
+  beforeEach(() => {
+    if (home) resetTurn();
+    else makeHome();
   });
-  afterEach(async () => {
-    await stop();
-    if (home) await removeTempDir(home);
-    home = "";
+  // What a failed test left running must not reach the next one, or its own retry.
+  afterEach(async ({ task }) => {
+    if (task.result?.state === "fail") await dropHome();
   });
+  afterAll(dropHome);
 
   itAutoHost("never offers a computer to a call through the Bot API, on Auto, on this computer or on a private desktop", async () => {
     await start({ FAKE_CLAUDE_VERSION: "2.1.284" });

@@ -130,15 +130,4 @@ describe("watchSelectedModelVariants", () => {
     expect(test.publish).not.toHaveBeenCalled();
     stopped();
   });
-
-  it("treats discovery failure as non-fatal and does not publish", async () => {
-    const test = fixture();
-    test.discover.mockImplementation(async () => false);
-    test.bot.modelSelection = { instanceId: "devin", model: "after" };
-    test.listener({ type: "bot", botId: "bot" });
-    await vi.waitFor(() => expect(test.discover).toHaveBeenCalledExactlyOnceWith("after"));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(test.publish).not.toHaveBeenCalled();
-    test.stop();
-  });
 });

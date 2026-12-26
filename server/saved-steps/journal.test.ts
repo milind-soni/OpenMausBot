@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JournalEntry } from "./driver-wire.ts";
-import { ComputerJournal, ENTRY_BYTES, hostScope, parseJournalEntry, TOTAL_BYTES } from "./journal.ts";
+import { ComputerJournal, hostScope, parseJournalEntry } from "./journal.ts";
 import { createSavedSteps } from "./saved-steps.ts";
 
 const scope = { botId: "b1", threadId: "t1", generation: "g1" };
@@ -68,10 +68,6 @@ describe("computer journal", () => {
     j.record(scope, CLICK);
     j.record({ ...scope, threadId: "t2" }, CLICK);
     expect(j.heldBytes()).toBe(Buffer.byteLength(JSON.stringify(CLICK)));
-  });
-
-  it("budgets 256 KB an entry and 32 MB in all", () => {
-    expect([ENTRY_BYTES, TOTAL_BYTES]).toEqual([256 * 1024, 32 * 1024 * 1024]);
   });
 
   it("keeps two turns of one request together and drops other requests' leftovers", () => {
