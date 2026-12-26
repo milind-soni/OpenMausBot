@@ -380,6 +380,8 @@ MausBot reads these when it starts, and they win over the file. On a server made
 | `OMB_CADDY_PATH`, `OMB_CLOUDFLARED_PATH` | Your own copies of these programs | found or downloaded |
 | `OMB_SERVE_READY_TIMEOUT_MS` | How long `serve` waits for the server to answer | `60000` |
 
+A busy `OMB_PORT` does not stop a source-run server: it walks forward to the first free port and logs what it found. `OMB_WEBHOOK_PORT` never walks — the receiver keeps the port it was given, and a busy one leaves webhooks down (the server logs the failure and keeps serving) rather than moving an address senders already have. `OMB_PORT_PINNED=1` — set for `serve`'s own child and the desktop app's — pins the main port too, so a busy port is an `EADDRINUSE` exit instead of a walk. `serve` probes for the first free pair itself and pins its child to it, so the address it hands out, the pairing URL and the readiness check all agree; when a MausBot already answers on the requested port it refuses to negotiate — pair with that one (`openmausbot pair`), or pass `--port` for a second instance.
+
 ### Signing in
 
 | Variable | What it does | Default |

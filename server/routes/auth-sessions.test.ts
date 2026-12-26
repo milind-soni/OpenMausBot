@@ -53,7 +53,7 @@ function makeDeps(overrides: Omit<Partial<AuthSessionRouteDeps>, "sessions"> & {
       removeDevice: () => true,
       ...sessionOverrides,
     },
-    cookieName: "omb_session",
+    cookieName: () => "omb_session",
     publicUrl: () => "https://maus.example",
     serverName: () => "Studio Mac",
     relay: () => null,

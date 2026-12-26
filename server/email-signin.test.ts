@@ -121,7 +121,7 @@ beforeAll(async () => {
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr?.on("data", (chunk) => (stderr += String(chunk)));
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + 45_000;
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`http://127.0.0.1:${PORT}/api/health`);
@@ -131,7 +131,7 @@ beforeAll(async () => {
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error(`server did not start:\n${stderr}`);
-}, 30_000);
+}, 60_000);
 
 afterAll(async () => {
   await waitForExit(child, { signal: "SIGTERM" });

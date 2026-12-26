@@ -111,7 +111,9 @@ it("makes a bot on the person's own server through this computer's server, with 
   expect(together.ownPlaces()!.row(key, there.id)).toBeNull();
   expect(await together.openInPlace("computer", there.id, { place: key })).toEqual({ ok: true });
   expect(together.ownPlaces()!.row(key, there.id)?.id).toBe(there.id);
-  const opened = await page(`/api/bots/${encodeURIComponent(bot.id)}?messages=80`);
+  // Main's word of the open bot comes over the same port: the ask retries until it lands.
+  let opened = await page(`/api/bots/${encodeURIComponent(bot.id)}?messages=80`);
+  for (let tries = 0; tries < 50 && opened.status === 404; tries += 1) { await new Promise((resolve) => setTimeout(resolve, 100)); opened = await page(`/api/bots/${encodeURIComponent(bot.id)}?messages=80`); }
   expect(opened.status).toBe(200);
   const shown = await opened.text();
   expect((JSON.parse(shown) as { bot: WireBot }).bot).toMatchObject({ id: bot.id, name: there.name });

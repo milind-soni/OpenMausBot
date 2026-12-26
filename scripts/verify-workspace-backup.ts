@@ -35,6 +35,9 @@ async function restartFixture(fixture: VerificationServer): Promise<ChildProcess
     TEMP: temp, TMP: temp, TMPDIR: temp, HERMES_HOME: join(home, ".hermes"),
     OMB_DATA_DIR: dataDir, OMB_PORT: new URL(fixture.info.url).port,
     OMB_WEBHOOK_PORT: String(Number(new URL(fixture.info.url).port) + 1),
+    // The restart must rebind the fixture's own ports: a relocating child would
+    // have the checks answered at the old address, so it must fail instead.
+    OMB_PORT_PINNED: "1",
     FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP: fixture.fixtureDumpPath,
     PATH: dirname(process.execPath),
     // A test run's shared compile cache (server/testing/setup.ts), as the launcher passes it: no start compiles the server again.

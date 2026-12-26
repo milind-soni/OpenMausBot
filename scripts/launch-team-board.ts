@@ -40,6 +40,9 @@ const child = spawn(process.execPath, [...(process.argv.includes("--offline") ? 
   cwd: ROOT,
   env: {
     PATH: process.env.PATH, HOME: root, USERPROFILE: root, OMB_DATA_DIR: dataDir, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
+    // We picked these ports: a child that relocates would be health-checked at the
+    // old address against nothing, so it must fail instead.
+    OMB_PORT_PINNED: "1",
     OMB_CLOUD_ROLE: "team", OMB_CLOUD_TEAM_ID: TEAM.id, OMB_CLOUD_TEAM_NAME: TEAM.name, OMB_CLOUD_MACHINE_ID: randomUUID(),
     OMB_CLOUD_ADMIN_URL: "https://cloud.example.test", OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${HOST}`, ...passed,
   },

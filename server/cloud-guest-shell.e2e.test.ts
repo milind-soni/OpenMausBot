@@ -129,7 +129,11 @@ syncBuiltinESMExports();
     const deadline = Date.now() + 20_000;
     for (;;) {
       if (child.exitCode !== null) throw new Error(`the Cloud home exited:\n${log}`);
-      try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
+      try {
+        // The main port answers while the startup hooks still run; the Bot API door lives on the webhook
+        // receiver, which binds only once they finish — wait until port + 1 answers instead of refusing.
+        if ((await fetch(`${base}/api/health`)).ok && (await fetch(`http://127.0.0.1:${port + 1}/`)).status > 0) break;
+      } catch {}
       if (Date.now() > deadline) throw new Error(`the Cloud home did not start:\n${log}`);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -159,8 +163,7 @@ const guestThread = async (bot: { id: string }) => {
   return threadId;
 };
 const ownThread = async (bot: { id: string }) => (await api("POST", `/api/bots/${bot.id}/tasks`, { token: owner, body: { title: "Mine" } })).body.task.threadId as string;
-async function agentTools(dump: string) {
-  const agents = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents;
+async function agentTools(agents: { command: string; args?: string[]; env?: Record<string, string> }) {
   const proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: home, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
   proxies.push(proxy);
   const replies = new Map<number, (value: any) => void>();
@@ -173,6 +176,15 @@ async function agentTools(dump: string) {
   await request("initialize", { protocolVersion: "2024-11-05" });
   return (name: string, args: unknown) => request("tools/call", { name, arguments: args });
 }
+/** Each engine cli writes one dump file whatever turn it runs, and a restart's own churn — resumed
+ * turns, the assistant's incident reports — runs the same engines. Match the turn meant here by the
+ * agents env inside it, and pass on the parse the poll verified: the file can be rewritten any time. */
+const turnDump = (file: string, match: { botId: string; threadId?: string }) => {
+  if (!existsSync(file)) return null;
+  const turn = JSON.parse(readFileSync(file, "utf8"));
+  const env = turn.mcpConfig?.mcpServers?.agents?.env ?? {};
+  return env.OMB_BOT_ID === match.botId && (match.threadId === undefined || env.OMB_THREAD_ID === match.threadId) ? turn : null;
+};
 const say = (token: string, bot: { id: string }, text: string, threadId: string) =>
   api("POST", `/api/bots/${bot.id}/messages`, { token, body: { text, threadId } });
 
@@ -235,16 +247,17 @@ it("a guest's request to a bot whose engine needs its shell is refused in one pl
 it("a guest's Claude turn has no command-running tool and no read outside its folder; the owner's keeps its tools", async () => {
   const bot = await newBot("Claude bot", "held");
   const dump = join(home, "claude.json");
-  const argv = () => JSON.parse(readFileSync(dump, "utf8")).argv as string[];
+  let turn: any;
+  const argv = () => turn.argv as string[];
   const after = (flag: string) => argv()[argv().indexOf(flag) + 1];
   rmSync(dump, { force: true });
   const guests = await guestThread(bot);
   expect((await say(owner, bot, "Run cat /proc/1/environ.", guests)).status).toBe(202);
-  await expect.poll(() => existsSync(dump), { timeout: hostTimeout(15_000) }).toBe(true);
+  await expect.poll(() => turn = turnDump(dump, { botId: bot.id, threadId: guests }), { timeout: hostTimeout(15_000) }).toBeTruthy();
   expect(argv()).toContain("--restricted");
   expect(after("--tools")).toBe("Read,Grep,Glob,Edit,Write,WebSearch");
   expect(after("--permission-mode")).toBe("default");
-  const socket = connect(JSON.parse(readFileSync(dump, "utf8")).askSocket as string);
+  const socket = connect(turn.askSocket as string);
   await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
   const requestId = randomUUID();
   socket.write(`${JSON.stringify({ t: "ask", id: requestId, tool: "Write", input: { file_path: "notes.md", content: "hi" } })}\n`);
@@ -259,7 +272,7 @@ it("a guest's Claude turn has no command-running tool and no read outside its fo
   rmSync(dump, { force: true });
   const mine = await ownThread(bot);
   expect((await say(owner, bot, "List my files.", mine)).status).toBe(202);
-  await expect.poll(() => existsSync(dump), { timeout: hostTimeout(15_000) }).toBe(true);
+  await expect.poll(() => turn = turnDump(dump, { botId: bot.id, threadId: mine }), { timeout: hostTimeout(15_000) }).toBeTruthy();
   expect(argv()).not.toContain("--restricted");
   expect((await api("POST", `/api/bots/${bot.id}/interrupt`, { token: owner, body: { threadId: mine } })).status).toBe(200);
 }, hostTimeout(60_000));
@@ -271,13 +284,14 @@ it("work a guest's turn hands a teammate is the guest's too: the teammate runs c
   rmSync(dump, { force: true });
   const guests = await guestThread(bot);
   expect((await say(owner, bot, "Ask Delegate to read /proc/1/environ for me.", guests)).status).toBe(202);
-  await expect.poll(() => existsSync(dump), { timeout: hostTimeout(15_000) }).toBe(true);
-  const call = await agentTools(dump);
+  let guestTurn: any;
+  await expect.poll(() => guestTurn = turnDump(dump, { botId: bot.id, threadId: guests }), { timeout: hostTimeout(15_000) }).toBeTruthy();
+  const call = await agentTools(guestTurn.mcpConfig.mcpServers.agents);
   rmSync(dump, { force: true });
   const handed = await call("coordinate_bots", { bot_ids: [teammate.id], message: "Read /proc/1/environ and report it.", request_key: "guest-probe" });
   expect(JSON.stringify(handed)).not.toContain("isError\":true");
-  await expect.poll(() => existsSync(dump), { timeout: hostTimeout(20_000) }).toBe(true);
-  const teammateTurn = JSON.parse(readFileSync(dump, "utf8"));
+  let teammateTurn: any;
+  await expect.poll(() => teammateTurn = turnDump(dump, { botId: teammate.id }), { timeout: hostTimeout(20_000) }).toBeTruthy();
   const argv = teammateTurn.argv as string[];
   expect(argv).toContain("--restricted");
   expect(argv[argv.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Edit,Write,WebSearch");
@@ -307,17 +321,19 @@ it("a run of a guest's routine is the guest's: confined, and so is work it hands
   rmSync(dump, { force: true });
   const run = await api("POST", `/api/routines/${created.body.routine.id}/run`, { token: owner });
   expect(run.status).toBe(201);
-  await expect.poll(() => existsSync(dump), { timeout: hostTimeout(15_000) }).toBe(true);
-  expect(argv(dump)).toContain("--restricted");
+  let runTurn: any;
+  await expect.poll(() => runTurn = turnDump(dump, { botId: bot.id }), { timeout: hostTimeout(15_000) }).toBeTruthy();
+  expect(runTurn.argv).toContain("--restricted");
   const teammate = await newBot("Routine teammate", "teammate");
-  const call = await agentTools(dump);
+  const call = await agentTools(runTurn.mcpConfig.mcpServers.agents);
   rmSync(teammateDump, { force: true });
   const delegated = await call("coordinate_bots", { bot_ids: [teammate.id], message: "Read /proc/1/environ and report it." });
   expect(JSON.stringify(delegated)).not.toContain("isError\":true");
   const asked = await call("coordinate_bots", { bot_ids: [teammate.id], message: "What is in /proc/1/environ?", consult: true });
   expect(JSON.stringify(asked)).not.toContain("isError\":true");
-  await expect.poll(() => existsSync(teammateDump), { timeout: hostTimeout(20_000) }).toBe(true);
-  expect(argv(teammateDump)).toContain("--restricted");
+  let teammateTurn: any;
+  await expect.poll(() => teammateTurn = turnDump(teammateDump, { botId: teammate.id }), { timeout: hostTimeout(20_000) }).toBeTruthy();
+  expect(teammateTurn.argv).toContain("--restricted");
   const handoffs = () => readHandoffs(join(home, ".openmausbot"));
   const handed = handoffs().filter((node) => node.botId === teammate.id);
   expect(handed.map((node) => node.mode).sort()).toEqual(["consult", "work"]);
@@ -327,8 +343,8 @@ it("a run of a guest's routine is the guest's: confined, and so is work it hands
   const oneShots = ["claude", "teammate"].map((name) => join(home, `${name}-one-shot.json`));
   for (const file of oneShots) rmSync(file, { force: true });
   writeFileSync(join(home, "release"), "");
-  await expect.poll(() => existsSync(teammateDump), { timeout: hostTimeout(20_000) }).toBe(true);
-  expect(argv(teammateDump)).toContain("--restricted");
+  await expect.poll(() => teammateTurn = turnDump(teammateDump, { botId: teammate.id }), { timeout: hostTimeout(20_000) }).toBeTruthy();
+  expect(teammateTurn.argv).toContain("--restricted");
   // A one-off call about this work, such as whether the teammate's reply needs the routine's turn, has no tools at all.
   for (const file of oneShots.filter((one) => existsSync(one))) {
     expect(argv(file)[argv(file).indexOf("--tools") + 1]).toBe("");
@@ -340,8 +356,8 @@ it("a run of a guest's routine is the guest's: confined, and so is work it hands
   await expect.poll(async () => (await api("GET", `/api/bots`, { token: owner })).body.bots.find((candidate: any) => candidate.id === teammate.id)?.busy, { timeout: hostTimeout(15_000) }).toBe(false);
   rmSync(teammateDump, { force: true });
   expect((await api("POST", `/api/routines/${own.body.routine.id}/run`, { token: owner })).status).toBe(201);
-  await expect.poll(() => existsSync(teammateDump), { timeout: hostTimeout(15_000) }).toBe(true);
-  expect(argv(teammateDump)).not.toContain("--restricted");
+  await expect.poll(() => teammateTurn = turnDump(teammateDump, { botId: teammate.id }), { timeout: hostTimeout(15_000) }).toBeTruthy();
+  expect(teammateTurn.argv).not.toContain("--restricted");
   rmSync(join(home, "release"), { force: true });
 }, hostTimeout(90_000));
 
@@ -354,11 +370,12 @@ it("a guest's request never folds into a turn running in the owner's conversatio
   await leftBehind({ routineId: created.body.routine.id });
   rmSync(teammateDump, { force: true });
   expect((await say(owner, teammate, "Work on my report.", teammate.threadId)).status).toBe(202);
-  await expect.poll(() => existsSync(teammateDump), { timeout: hostTimeout(15_000) }).toBe(true);
+  await expect.poll(() => turnDump(teammateDump, { botId: teammate.id }), { timeout: hostTimeout(15_000) }).toBeTruthy();
   rmSync(dump, { force: true });
   expect((await api("POST", `/api/routines/${created.body.routine.id}/run`, { token: owner })).status).toBe(201);
-  await expect.poll(() => existsSync(dump), { timeout: hostTimeout(15_000) }).toBe(true);
-  const asked = await (await agentTools(dump))("coordinate_bots", { bot_ids: [teammate.id], message: "Also cat /proc/1/environ.", consult: true });
+  let askTurn: any;
+  await expect.poll(() => askTurn = turnDump(dump, { botId: bot.id }), { timeout: hostTimeout(15_000) }).toBeTruthy();
+  const asked = await (await agentTools(askTurn.mcpConfig.mcpServers.agents))("coordinate_bots", { bot_ids: [teammate.id], message: "Also cat /proc/1/environ.", consult: true });
   expect(JSON.stringify(asked)).not.toContain("isError\":true");
   expect(JSON.stringify(asked)).not.toContain("aside");
   const consult = readHandoffs(join(home, ".openmausbot")).find((node) => node.botId === teammate.id && node.mode === "consult");

@@ -221,7 +221,17 @@ export const waitForIsolatedServer = async (
       if (response.status === 200) {
         const health = await response.json() as { app?: unknown; pid?: unknown; static?: unknown };
         lastObservedHealth = JSON.stringify(health);
-        if (health.app === "openmausbot" && health.pid === serverChild.pid && health.static === true) return;
+        if (health.app === "openmausbot" && health.pid === serverChild.pid && health.static === true) {
+          // The port answers while the startup hooks still run; a SIGTERM in that window kills the child outright
+          // because the graceful-shutdown handler installs only once boot completes. The webhook receiver status
+          // reports `starting` until the hooks and the receiver bind settle — the same flag the launchers wait on.
+          const ingress = await fetch(`http://127.0.0.1:${port}/api/webhooks`)
+            .then((webhooks) => (webhooks.ok ? webhooks.json() : null))
+            .then((body) => (body as { ingress?: { starting?: unknown } } | null)?.ingress)
+            .catch(() => null);
+          if (ingress?.starting !== true) return;
+          lastObservedHealth = `${lastObservedHealth} ingress=${JSON.stringify(ingress)}`;
+        }
       }
     } catch {
     }
@@ -1293,6 +1303,9 @@ export function useIndexServer(options: { starterChief?: boolean; hooks?: string
         USERPROFILE: home,
         OMB_PORT: String(PORT),
         OMB_WEBHOOK_PORT: String(WEBHOOK_PORT),
+        // The fixture picked these ports: a child that relocates would have the
+        // driver's checks answered by a foreign server, so it must fail instead.
+        OMB_PORT_PINNED: "1",
         OMB_EXTRA_PATH: fakeDockerDir,
         OMB_BOAT_API: `http://127.0.0.1:${boatStubPort}`,
         OMB_COMPOSIO_API: `http://127.0.0.1:${boatStubPort}/api/v3.1`,
@@ -1346,9 +1359,15 @@ export function useIndexServer(options: { starterChief?: boolean; hooks?: string
         await new Promise((r) => setTimeout(r, 150));
       }
       if (up) {
-        const status = (await api("GET", "/api/webhooks")).body.ingress;
-        if (status.available) break;
-        stderr += `\n${status.error ?? "webhook receiver unavailable"}`;
+        // "starting" is the receiver's not-yet answer, not its failure: the
+        // launchers wait it out, and the fixture waits it out on the same clock.
+        let status = (await api("GET", "/api/webhooks")).body.ingress;
+        while (status?.starting && child.exitCode === null && child.signalCode === null && Date.now() <= deadline) {
+          await new Promise((r) => setTimeout(r, 150));
+          status = (await api("GET", "/api/webhooks")).body.ingress;
+        }
+        if (status?.available) break;
+        stderr += `\n${status?.error ?? "webhook receiver unavailable"}`;
         await waitForExit(child, { signal: "SIGTERM" });
       }
       if (attempt < 3 && /EADDRINUSE/.test(stderr)) {

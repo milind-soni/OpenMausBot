@@ -11,7 +11,7 @@ import type { RoutineScriptToolsDeps, ScriptRunTurn } from "./routine-script-too
 type Kind = Parameters<RoutineScriptToolsDeps["mint"]>[1];
 
 export interface RoutineScriptHost {
-  port: number;
+  port(): number;
   begin(threadId: string): string;
   revoke(threadId: string, generation: string): void;
   release(turn: ScriptRunTurn): void;

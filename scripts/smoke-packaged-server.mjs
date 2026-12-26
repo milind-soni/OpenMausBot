@@ -79,6 +79,9 @@ const fixtureEnv = {
   OMB_DATA_DIR: join(home, ".openmausbot"),
   OMB_PORT: String(port),
   OMB_WEBHOOK_PORT: String(webhookPort),
+  // We picked these ports: a child that relocates would have the smoke's checks
+  // answered by a foreign server, so it must fail instead.
+  OMB_PORT_PINNED: "1",
   // Not a genuine key: enough to make the server look for its enterprise layer.
   OMB_LICENSE_KEY: "omb1.not.real",
   ...(browserBundle ? {

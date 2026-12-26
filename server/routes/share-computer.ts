@@ -32,7 +32,7 @@ export interface ShareAddresses {
 export type ShareLinkProblem = "address" | "policy" | "lan-off" | "session-ended";
 
 export interface ShareComputerDeps {
-  port: number;
+  port(): number;
   sessions: Pick<SessionRegistry, "openPairing" | "isLive">;
   lan: Pick<LanShare, "sync" | "state">;
   /** The private network's own origin while other computers may open this one there. */
@@ -54,10 +54,10 @@ export function shareAddresses(deps: ShareComputerDeps, req: IncomingMessage, au
   const tailnet = deps.tailnetOrigin();
   const lanAllowed = deps.lanAllowed && fromThisComputer(req, auth);
   return {
-    port: deps.port,
+    port: deps.port(),
     addresses: [
       ...(tailnet ? [{ kind: "tailnet" as const, origin: tailnet, open: true }] : []),
-      ...(deps.lanAllowed ? deps.lanAddresses().map((address) => ({ kind: "lan" as const, origin: lanOrigin(address, deps.port), open: lan.listening.includes(address) })) : []),
+      ...(deps.lanAllowed ? deps.lanAddresses().map((address) => ({ kind: "lan" as const, origin: lanOrigin(address, deps.port()), open: lan.listening.includes(address) })) : []),
     ],
     lanAllowed, lanOn: lan.on, lanError: lan.error,
   };

@@ -58,7 +58,16 @@ export async function launchRestartableServer(options: { scripted?: boolean; dat
       if (child.exitCode !== null) throw new Error(`the server exited before it was ready; see ${logPath}`);
       try {
         const body = await (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).json() as { app?: string };
-        if (body.app === "openmausbot") return;
+        if (body.app === "openmausbot") {
+          // The main port answers while the webhook receiver still binds: the
+          // launchers wait that out on the ingress `starting` flag, and so does
+          // this fixture — a send to an installation's endpoint is refused early.
+          const ingress = await fetch(`${url}/api/webhooks`, { signal: AbortSignal.timeout(1_000) })
+            .then((webhooks) => (webhooks.ok ? webhooks.json() : null))
+            .then((body) => (body as { ingress?: { starting?: unknown } } | null)?.ingress)
+            .catch(() => null);
+          if (ingress?.starting !== true) return;
+        }
       } catch { /* not listening yet */ }
       if (Date.now() > deadline) throw new Error(`the server did not become ready; see ${logPath}`);
       await new Promise((resolve) => setTimeout(resolve, 150));

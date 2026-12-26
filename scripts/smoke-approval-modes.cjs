@@ -107,6 +107,9 @@ app.whenReady().then(async () => {
       HOME: home, USERPROFILE: home, OMB_DATA_DIR: home, PATH: "",
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(webhookPort),
+      // We picked these ports: a child that relocates would have the smoke's
+      // checks answered by a foreign server, so it must fail instead.
+      OMB_PORT_PINNED: "1",
       OMB_TEST_INTERNAL_CAPABILITY_KEY: testCapabilityKey,
       FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP: dump,
       FAKE_ACP_MODE: "permission", FAKE_ACP_AUTH_METHOD: "oauth-personal",

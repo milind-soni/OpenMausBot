@@ -110,6 +110,9 @@ if (process.versions.electron && process.argv.includes(flag)) {
           XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, XDG_DATA_HOME: home,
           APPDATA: home, LOCALAPPDATA: home, TMPDIR: home, TEMP: home, TMP: home,
           OMB_DATA_DIR: dataDir, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(webhookPort),
+          // We picked these ports: a child that relocates would have the
+          // verification's checks answered by a foreign server, so it must fail instead.
+          OMB_PORT_PINNED: "1",
           OMB_STATIC_DIR: join(output, "ui"), OMB_DESKTOP_PARENT: "1",
           ...lease.utilityServerLeaseEnvironment(),
           FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_PROMPTS: join(home, "prompts.jsonl"),

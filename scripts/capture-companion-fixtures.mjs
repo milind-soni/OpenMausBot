@@ -144,6 +144,9 @@ async function main() {
     HOME: home,
     USERPROFILE: home,
     OMB_PORT: String(HARNESS_PORT),
+    // We picked this port: a harness that relocates would be paired to nothing
+    // the sidecar points at, so it must fail instead.
+    OMB_PORT_PINNED: "1",
     FAKE_CLAUDE_MODE: "happy",
     OMB_WEBHOOK_PORT: String(base + 1),
   });
