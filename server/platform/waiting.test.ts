@@ -432,6 +432,22 @@ it("ends a waiting message with the reason its start was refused, for the backen
   expect(f.claims()).toBe(0);
 });
 
+it("ends a waiting message and refuses a new one at the customer's limit at once, and tells the chat's own session too", async () => {
+  const f = await fixture();
+  const { user } = await f.session("ann");
+  await f.send("bob", "bob 1");
+  const waiting = await user.send({ message: "ann 1" }, { idempotencyKey: "ann-1" });
+  const limit = () => f.refuse(Object.assign(new Error("north used it up"), { code: "usage_limit" }));
+  limit();
+  f.finish();
+  await status(f, waiting).toBe("failed");
+  limit();
+  const next = await user.send({ message: "ann 2" }, { idempotencyKey: "ann-2" });
+  for (const run of [next, await user.get(waiting.id), await f.client.get(waiting.id), await f.client.get(next.id)]) expect(run).toMatchObject({ status: "failed", failure: "usage_limit" });
+  expect(f.started).toEqual(["bob 1"]);
+  expect(f.claims()).toBe(0);
+});
+
 it("reports a full line as healthy, and messages that waited too long as failures", async () => {
   const f = await fixture();
   await f.send("ann", "ann 1");

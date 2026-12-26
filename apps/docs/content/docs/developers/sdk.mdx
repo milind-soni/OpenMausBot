@@ -213,7 +213,7 @@ await worker.run(AbortSignal.timeout(60_000), ({ state }) => console.log(state))
 | `mcpAction(…)`, `browserAction(…)` | Ready-made handlers: a tool of an MCP server, or a Playwright browser |
 | `createMonitorClient(…).health()` | `ok` or `degraded`, with the reasons. Uses `monitorKey`. |
 | `createTenantRouter(…)` | Finds the right keys when you have many tenants |
-| `createAdminClient(…)` | Manages MausBot itself: bots, tasks, group chats, automations, apps. So your own app can [make a bot for each new customer](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md). From SDK 0.2.0-rc.4, `usage.tenants({ from, to })` returns [what each customer cost you](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md#read-what-each-customer-used). Needs a token from `openmausbot token create "SDK operator" --scope admin --out operator-token`. |
+| `createAdminClient(…)` | Manages MausBot itself: bots, tasks, group chats, automations, apps. So your own app can [make a bot for each new customer](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md). From SDK 0.2.0-rc.4, `usage.tenants({ from, to })` returns [what each customer cost you](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md#read-what-each-customer-used). From the SDK after 0.2.0-rc.4, `usage.setLimits(tenant, limits)` [limits what a customer uses](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md#limit-what-a-tenant-uses). Needs a token from `openmausbot token create "SDK operator" --scope admin --out operator-token`. |
 
 [The reference](https://github.com/milind-soni/OpenMausBot/blob/main/packages/mausbot-sdk/README.md) has every field, and the HTTP addresses for other languages.
 
@@ -235,6 +235,6 @@ Before MausBot 0.1.218, messages don’t wait: one too many ends as `failed` at 
 
 A refused request throws a `MausBotError` with a `status` and a `code`. `401`: open a new session. `403` with `paused`: you [stopped this customer](/docs/self-hosting/sdk-setup#stop-a-customer-who-hasnt-paid). `409`: something changed, so read it again. `429`: wait ten seconds if the code is `busy`, otherwise up to a minute.
 
-- Ten new messages a minute for each person (`subject`), and 120 for each bot. To keep what they can cost you in bounds, set a [usage cap](/docs/providers/usage) for the bot.
+- Ten new messages a minute for each person (`subject`), and 120 for each bot. To keep what they can cost you in bounds, set a [usage cap](/docs/providers/usage) for the bot. On servers after 0.1.219 you can also [give a customer one limit](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#limit-what-a-customer-uses) for all its bots. Its messages then end as `failed` with `usage_limit`, and its session can read that, so your page can say so.
 - 120 requests a minute for each session.
 - 250 open messages and actions for each bot, and 20,000 in all. Past that, the oldest finished ones make room for new ones, a day after they ended at the earliest. New ones also clear what is older than 30 days.

@@ -11879,6 +11879,7 @@
   "routines.server.part.capServerMonth": "de maandelijkse gebruikslimiet voor alle bots",
   "routines.server.part.capBotDay": "de dagelijkse gebruikslimiet van deze bot",
   "routines.server.part.capBotMonth": "de maandelijkse gebruikslimiet van deze bot",
+  "routines.server.part.capCustomer": "de gebruikslimiet van deze klant is bereikt",
   "approval.applied.waitFollowUp": "Daarna gaat {name}: {followUp}",
   "chat.notice.waitDone.urlContains": "{label}: klaar. Op {url} staat nu “{text}”.",
   "chat.notice.waitDone.urlMissing": "{label}: klaar. Op {url} staat niet meer “{text}”.",

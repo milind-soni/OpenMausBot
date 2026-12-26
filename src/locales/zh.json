@@ -11141,6 +11141,7 @@
   "routines.server.part.capServerMonth": "所有机器人的每月用量上限",
   "routines.server.part.capBotDay": "这个机器人的每日用量上限",
   "routines.server.part.capBotMonth": "这个机器人的每月用量上限",
+  "routines.server.part.capCustomer": "这个客户的用量已达上限",
   "approval.applied.waitFollowUp": "然后 {name} 会：{followUp}",
   "chat.notice.waitDone.urlContains": "{label}：完成。{url} 现在显示“{text}”。",
   "chat.notice.waitDone.urlMissing": "{label}：完成。{url} 不再显示“{text}”。",

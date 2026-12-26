@@ -92,6 +92,7 @@ function whyFailed(failure: string | undefined, { botId, instanceId, instead }: 
     case "provider_limit": return "a limit at the AI provider was reached, or its credit ran out. Check your account there";
     case "timeout": return "the AI took too long. Send it a message again";
     case "busy": return "the bot was busy with other conversations. Send it a message again";
+    case "usage_limit": return "this customer has used up the limit set for it. Raise it with the SDK: admin.usage.setLimits";
     case "spend_cap": return "a usage cap or spend limit on this server is reached. Raise it in the MausBot app, under Settings → Spending";
     default: return "the server's log has the cause";
   }

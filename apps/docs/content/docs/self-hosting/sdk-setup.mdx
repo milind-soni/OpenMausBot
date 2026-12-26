@@ -147,6 +147,7 @@ The word after it says why:
 | `provider_limit` | You reached a limit at the AI provider, or your credit there ran out. Check your account with them. |
 | `timeout` | The AI took too long. Send the message again. |
 | `busy` | The bot [had no free place](/docs/developers/sdk#when-many-people-write-at-once) for the message in time. Send it again. |
+| `usage_limit` | This customer has used up [the limit you set for it](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#limit-what-a-customer-uses). Its bots answer again when the day or month is over, or once you raise the limit with `admin.usage.setLimits`. |
 | `spend_cap` | A usage cap or spend limit you set is reached. Raise it in the app, under **Settings** → **Spending**. |
 | `internal`, or nothing | Something else. The server’s log has the cause. |
 
@@ -156,7 +157,7 @@ Then run `node hello.mjs` again. To read the log:
 cd /opt/openmausbot && sudo docker compose logs omb --tail 200 | grep 'turn=.*failed: '
 ```
 
-Only your backend gets the word; a customer’s session sees `failed` alone, or `failed` with `busy`. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
+Only your backend gets the word; a customer’s session sees `failed` alone, or `failed` with `busy` or `usage_limit`. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
 
 ### Put a chat box in your product
 

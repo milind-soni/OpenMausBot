@@ -13557,6 +13557,7 @@
   "routines.server.part.capServerMonth": "tüm botlar için aylık kullanım sınırı",
   "routines.server.part.capBotDay": "bu botun günlük kullanım sınırı",
   "routines.server.part.capBotMonth": "bu botun aylık kullanım sınırı",
+  "routines.server.part.capCustomer": "bu müşterinin kullanım sınırına ulaşıldı",
   "approval.applied.waitFollowUp": "O zaman {name} şunları yapacaktır: {followUp}",
   "chat.notice.waitDone.urlContains": "{label}: tamamlandı. {url} artık “{text}” diyor.",
   "chat.notice.waitDone.urlMissing": "{label}: tamamlandı. {url} artık “{text}” demiyor.",

@@ -86,6 +86,8 @@ export interface BotApiHostDeps {
   rootStatus?(id: string): string | undefined;
   /** Whether a new turn would start now, before anything is written. */
   canStart(botId: string, threadId: string): boolean;
+  /** Whether a reached cap refuses this bot's turns now, as `startTurn` would. Absent: never. */
+  capped?(botId: string): boolean;
   /** How many conversations this bot works on at once. */
   places(botId: string): number;
   /** Something that passes by itself refuses this bot's turns now: a restart, or a change of its AI, approvals or
@@ -293,6 +295,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   }
 
+  /** Whether the message would have to wait for a place. At a reached cap one would not help: the start itself is refused, and
+   * says why. */
+  const full = (botId: string, threadId?: string) => !deps.canStart(botId, threadId ?? "") && !deps.capped?.(botId);
+
   async function runCall(botId: string, call: z.output<typeof callSchema>, turnStarted: (messageId: string) => void, keyAsOwner: boolean, bind?: (thread: string, messageId: string) => void): Promise<{ status: number; body: BotApiReply }> {
     const store = deps.store;
     let threadId = call.thread;
@@ -306,7 +312,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       if (owned && !keyAsOwner) fail(403, NO_LONGER_OWNER);
       if (working(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
     }
-    if (!deps.canStart(botId, threadId ?? "")) fail(409, BUSY, "The bot already had as many conversations going as it may");
+    if (full(botId, threadId)) fail(409, BUSY, "The bot already had as many conversations going as it may");
     const message = withoutAttachmentTags(call.message);
     let imageLine = "";
     let imagePath: string | undefined;
@@ -323,7 +329,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         imagePath = stored.path;
         imageLine = imageTag(stored.path);
         if (threadId !== undefined && working(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
-        if (!deps.canStart(botId, threadId ?? "")) fail(409, BUSY, "The bot already had as many conversations going as it may");
+        if (full(botId, threadId)) fail(409, BUSY, "The bot already had as many conversations going as it may");
         if (pendingFor(botId) >= BOT_API_MAX_PENDING) fail(409, BUSY, `The bot is busy: ${BOT_API_MAX_PENDING} calls are still being answered`);
       }
       if (threadId === undefined) {
@@ -363,8 +369,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     } catch (error) {
       markRunning(botId, threadId, false);
       if (opened && deps.discard) { deps.discard(botId, threadId); if (recordedImagePath) deleteAttachment(recordedImagePath); }
-      const capped = z.object({ code: z.literal("spend_cap"), message: z.string(), resetsAt: z.number().optional() }).safeParse(error);
-      if (capped.success) throw Object.assign(new Error(capped.data.resetsAt === undefined ? CAPPED : `${CAPPED} Try again after ${new Date(capped.data.resetsAt).toISOString()}.`), { status: 429, forCaller: true, detail: capped.data.message, retryAt: capped.data.resetsAt, code: capped.data.code });
+      const capped = z.object({ code: z.literal("spend_cap"), message: z.string(), resetsAt: z.number().optional(), customer: z.literal(true).optional() }).safeParse(error);
+      if (capped.success) throw Object.assign(new Error(capped.data.resetsAt === undefined ? CAPPED : `${CAPPED} Try again after ${new Date(capped.data.resetsAt).toISOString()}.`), { status: 429, forCaller: true, detail: capped.data.message, retryAt: capped.data.resetsAt, code: capped.data.customer ? "usage_limit" : capped.data.code });
       const busy = z.object({ code: z.enum(["thread_busy", "thread_limit"]) }).safeParse(error).success;
       fail(busy ? 409 : 502, busy ? BUSY : COULD_NOT_ANSWER, error instanceof Error ? error.message : String(error), busy ? "busy" : undefined);
     }
@@ -441,7 +447,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       return !!left && !!right && sameAudience(audienceOf(left), audienceOf(right));
     },
     available: botId => included() && !!deps.store.bot(botId) && (deps.canConfine(botId) || !!deps.settling?.(botId)),
-    placeFree: (botId, thread) => !deps.settling?.(botId, thread) && deps.canStart(botId, thread ?? ""),
+    placeFree: (botId, thread) => !deps.settling?.(botId, thread) && !full(botId, thread) && !(thread && deps.threadBusy(botId, thread)),
     places: deps.places,
     async dispatch(botId, message, thread, bind) {
       try {
