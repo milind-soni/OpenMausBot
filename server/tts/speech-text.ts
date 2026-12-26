@@ -86,6 +86,50 @@ function shortenPaths(text: string, limit = Infinity): string {
   return out.slice(0, limit);
 }
 
+function linkEnd(text: string, start: number): number | undefined {
+  let depth = 1;
+  let literalEnd = "";
+  for (let at = start; at < text.length; at++) {
+    const char = text.charAt(at);
+    if (char === "\\") {
+      at++;
+    } else if (literalEnd) {
+      if (char === literalEnd) literalEnd = "";
+    } else if (at === start && char === "<") {
+      literalEnd = ">";
+    } else if (at > start && depth === 1 && (char === '"' || char === "'") && /\s/.test(text.charAt(at - 1))) {
+      literalEnd = char;
+    } else if (char === "(") {
+      depth++;
+    } else if (char === ")") {
+      depth--;
+      if (!depth) return at + 1;
+    }
+  }
+}
+
+function speakLinks(text: string, kind: "image" | "link"): string {
+  const labels = kind === "image" ? /!\[([^\]]*)(\]\([ \t\n\r]*)?/g : /\[([^\]]+)(\]\([ \t\n\r]*)?/g;
+  let result = "";
+  let cursor = 0;
+  for (let match; (match = labels.exec(text));) {
+    if (!match[2]) continue;
+    const end = linkEnd(text, labels.lastIndex);
+    if (end === undefined) break;
+    result += text.slice(cursor, match.index);
+    const label = match[1]!;
+    if (kind === "image") {
+      const description = stripEmphasis(label);
+      result += description ? `. (image: ${description}) ` : ". (an image) ";
+    } else {
+      result += label;
+    }
+    cursor = end;
+    labels.lastIndex = end;
+  }
+  return result + text.slice(cursor);
+}
+
 const ENDS_SENTENCE = /[.!?:;]\s*$/;
 
 export function speakable(input: string): string {
@@ -98,12 +142,8 @@ export function speakable(input: string): string {
   text = stripEmphasis(text);
 
   // Images before links: the syntax differs by one character.
-  text = text.replace(/!\[([^\]]*)(?:\]\([^)]*(\)?))?/g, (whole, alt: string, closed?: string) => {
-    if (!closed) return whole;
-    const description = stripEmphasis(alt);
-    return description ? `. (image: ${description}) ` : ". (an image) ";
-  });
-  text = text.replace(/\[([^\]]+)(?:\]\([^)]*(\)?))?/g, (whole, label: string, closed?: string) => (closed ? label : whole));
+  text = speakLinks(text, "image");
+  text = speakLinks(text, "link");
   text = text.replace(/<https?:\/\/[^>\s]+(>?)/g, (whole, closed: string) => (closed ? " a link " : whole));
   text = text.replace(/\bhttps?:\/\/\S+/g, " a link ");
 
