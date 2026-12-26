@@ -122,7 +122,7 @@ function addressEnd(text: string, start: number, nestedEnds: Map<number, number 
       nestedEnds.set(openings.at(-1)!, at);
       return;
     }
-    if (char === "\\" && !/[\r\n]/.test(text.charAt(at + 1))) {
+    if (char === "\\" && /[\\()]/.test(text.charAt(at + 1))) {
       at++;
     } else if (char === "(") {
       openings.push(at + 1);

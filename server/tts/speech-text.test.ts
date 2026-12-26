@@ -59,6 +59,9 @@ describe("speakable", () => {
     ["Read [guide](doc (caption)) and [file](doc 'note )' ).", "Read guide and file."],
     ["Read [draft]([guide](doc).", "Read [draft](guide."],
     ['Read [draft](a[guide](doc(section) "Title") next.', "Read [draft](aguide next."],
+    ["Read [draft](a\\ warning) then [guide](doc).", "Read [draft](a\\ warning) then guide."],
+    ["Read [draft](a\\\twarning) then [guide](doc).", "Read [draft](a\\ warning) then guide."],
+    ["Read [draft](a\\\\) then [guide](doc).", "Read draft then guide."],
   ])("keeps the prose and later links in %j", (input, expected) => {
     expect(speakable(input)).toBe(expected);
     expect(toUtterances(input).join(" ")).toBe(expected);
