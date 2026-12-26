@@ -85,8 +85,9 @@ export function browserEngineKind(cfg: { browserEngine?: BrowserEngineConfig }):
   return cfg.browserEngine?.engine === "chrome" ? "chrome" : "agent-browser";
 }
 
-export function botBrowser(cfg: { browserEngine?: BrowserEngineConfig }): BotBrowser {
-  return cfg.browserEngine?.browser ?? "auto";
+/** OMB_BOT_BROWSER is the default until someone chooses in Settings, as a server image built with Brave sets it. */
+export function botBrowser(cfg: { browserEngine?: BrowserEngineConfig }, env: NodeJS.ProcessEnv = process.env): BotBrowser {
+  return cfg.browserEngine?.browser ?? (env.OMB_BOT_BROWSER?.trim() === "brave" ? "brave" : "auto");
 }
 
 /** The desktop pane needs the Chrome engine too: it is that engine's browser, shown natively. */

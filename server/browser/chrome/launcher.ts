@@ -31,7 +31,7 @@ type LaunchSpec = { command: string; env?: Record<string, string | undefined> };
 
 const SOURCES: Record<FoundChrome["source"], string> = {
   installed: "installed",
-  brave: "chosen in Settings",
+  brave: "chosen in Settings or by OMB_BOT_BROWSER",
   downloaded: "downloaded",
   named: "named by OMB_CHROME_PATH or AGENT_BROWSER_EXECUTABLE_PATH",
   "agent-browser": "installed by agent-browser",

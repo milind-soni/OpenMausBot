@@ -647,7 +647,7 @@ describe("switching between Chrome and Brave", () => {
     chromeRead(identity("155"));
     await first;
     await chrome.prepare();
-    expect(chrome.describe()).toBe("Brave 159 (chosen in Settings)");
+    expect(chrome.describe()).toBe("Brave 159 (chosen in Settings or by OMB_BOT_BROWSER)");
     expect(readFileSync(chrome.path, "utf8")).toContain(brave);
     chrome.useBrowser("auto");
     const back = chrome.prepare();
