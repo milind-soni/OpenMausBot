@@ -90,6 +90,12 @@ describe("measuring a recording", () => {
     expect(oggOpusFits(file, 29)).toBe(false);
   });
 
+  it("measures a voice note another program made", async () => {
+    const note = readFileSync(new URL("../testing/telegram-tone.ogg", import.meta.url));
+    expect(oggOpusSeconds(note)).toBe(0.32);
+    expect(pcm(await oggOpusWav(note, 1, live())).length).toBeGreaterThan(4_700);
+  });
+
   it("takes a packet carried over to the next page, stereo, and no last-page mark", () => {
     const carried = Buffer.concat([
       head, tags,

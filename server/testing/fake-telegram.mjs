@@ -4,16 +4,17 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const dir = process.env.OMB_DATA_DIR;
 if (!dir || (dir !== process.env.HOME && dir !== join(process.env.HOME, ".openmausbot")) || process.env.OMB_TEST_TELEGRAM !== "1") throw new Error("Isolated Telegram fixture required");
+const voiceNote = readFileSync(new URL("./telegram-tone.ogg", import.meta.url));
 const original = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = String(input);
   if (url === "https://api.fish.audio/v1/asr") {
-    const bytes = Buffer.from(await init.body.get("audio").arrayBuffer());
-    if (bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.readUInt32LE(24) !== 16000 || bytes.length < 1000) throw new Error("Expected WAV");
+    const audio = init.body.get("audio");
+    if (audio.type !== "audio/ogg" || !voiceNote.equals(Buffer.from(await audio.arrayBuffer()))) throw new Error("Expected the voice note as it came");
     return Response.json({ text: "synthetic spoken question" });
   }
   if (url === "https://api.fish.audio/v1/tts") return new Response(Buffer.from("synthetic MP3"), { headers: { "content-type": "audio/mpeg" } });
-  if (url.endsWith("/voice/fixture.oga") && url.startsWith("https://api.telegram.org/")) return new Response(readFileSync(new URL("./telegram-tone.ogg", import.meta.url)));
+  if (url.endsWith("/voice/fixture.oga") && url.startsWith("https://api.telegram.org/")) return new Response(voiceNote);
   if (!url.startsWith("https://api.telegram.org/")) return original(input, init);
   if (url.endsWith("/photos/fixture.png")) {
     return new Response(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a4sAAAAASUVORK5CYII=", "base64"));
