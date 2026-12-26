@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "@/lib/activity-runs";
 import type { Message } from "@/state/store";
 import type { SkillBatchItemStatus } from "../../shared/skill-request";
-import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
+import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, transcriptTailAnchor, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
 
 describe("simple row layout around routine messages", () => {
   it("never tucks an automation row under the bot message or card above it and keeps bubble joins broken", () => {
@@ -139,5 +139,20 @@ describe("skill-update cards with Show tool calls off", () => {
     expect(quietRow(batch("applied", "rejected"), false)).toBe(true);
     expect(quietRow(batch("applied", "failed"), false)).toBe(false);
     expect(quietRow(withCard({ held: "the skill changed since" }), false)).toBe(false);
+  });
+});
+
+describe("transcript tail anchors", () => {
+  it("keeps answers and notices above folded or hidden tools", () => {
+    const step: Message = { id: "s", role: "bot", kind: "activity", at: 1, tool: { name: "read_file", ok: true } };
+    for (const anchor of Object.values(transcriptTailAnchor)) {
+      expect(anchor(step)).toBe(false);
+      expect(anchor({ ...step, kind: "subagent" })).toBe(false);
+      expect(anchor({ ...step, tool: { name: "notice:Paused" } })).toBe(true);
+      expect(anchor({ id: "a", role: "bot", kind: "text", at: 1, text: "Done" })).toBe(true);
+    }
+    const running = { ...step, tool: { name: "read_file" } };
+    expect(transcriptTailAnchor.withTools(running)).toBe(true);
+    expect(transcriptTailAnchor.withoutTools(running)).toBe(false);
   });
 });

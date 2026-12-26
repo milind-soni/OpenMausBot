@@ -1,6 +1,6 @@
 import { cn } from "@/lib/cn";
 import { failedTurnCause } from "@/lib/failed-turn";
-import { isStatusActivity } from "@/lib/activity-runs";
+import { foldable, isStatusActivity } from "@/lib/activity-runs";
 import { isPlanStep } from "@/lib/task-plan";
 import { automationNote } from "@/lib/automation-note";
 import { peerLine, peerRequest } from "@/lib/peer-message";
@@ -81,6 +81,11 @@ export function quietRow(message: Message, showToolCalls: boolean): boolean {
   if (isPlanStep(message) || message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || isStatusActivity(message)) return false;
   return !(message.tool && failedTurnCause(message.tool.name) !== null);
 }
+
+const tailAnchor = (showTools: boolean) => (message: Message) =>
+  message.kind !== "subagent" && !quietRow(message, showTools) && (!foldable(message) || isPlanStep(message));
+
+export const transcriptTailAnchor = { withTools: tailAnchor(true), withoutTools: tailAnchor(false) };
 
 export interface TranscriptSlot {
   /** The bubble group this row joins, or null for a row that is no bubble (a card, a chip, a separator line). */
