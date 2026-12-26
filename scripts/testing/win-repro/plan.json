@@ -1,1 +1,4 @@
-{ "vendorRun": "51945741801", "runs": [{ "engine": "candidate", "suites": ["enginetests", "direct", "cold", "deaths", "killed"] }] }
+{ "vendorRun": "51945741801", "runs": [
+  { "engine": "candidate", "suites": ["slowstart"] },
+  { "engine": "0.36.0-omb.1", "suites": ["slowstart", "sameturn"] }
+] }

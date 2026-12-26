@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { closeBrowserSession } from "../../../server/browser-engine.ts";
 import { browserRuntimeEnv } from "../../../server/browser-runtime.ts";
-import { Bot, buildHelper, engine, note, out, ports, processes, resume, scenario, shared, site, suspend, text, watchWindows, type Shared } from "./kit.ts";
+import { Bot, buildHelper, engine, note, out, ports, processes, resume, scenario, shared, site, suspend, suspendNext, text, watchWindows, type Shared } from "./kit.ts";
 
 const plan = JSON.parse(readFileSync(new URL("./plan.json", import.meta.url), "utf8")) as { runs: Array<{ engine: string; suites: string[] }> };
 note("setup", "plan", { ...plan, node: process.version });
@@ -398,6 +398,27 @@ const SUITES: Record<string, () => Promise<void>> = {
       run("back-running", async () => undefined),
       run("back-killed", kill),
     ]);
+  },
+
+  /** Chrome takes 40 s to start, as on a computer that is still waking or scanning it. */
+  async slowstart() {
+    await scenario("slowstart", 330_000, async () => {
+      const bot = new Bot("slowstart", on);
+      await bot.prepare();
+      const { caught } = await suspendNext("chrome", 20_000);
+      const begun = Date.now();
+      const opening = bot.call("open", { url: `${pages.url}/?slowstart` });
+      const pid = await caught;
+      note("slowstart", "Chrome suspended", { pid, afterMs: Date.now() - begun });
+      await Promise.all([opening, sleep(40_000).then(async () => note("slowstart", "Chrome runs again", { said: await resume([pid]) }))]);
+      await bot.record("after 40 s");
+      await bot.call("get_url", {}, "next call");
+      await bot.call("get_url", {}, "call after that");
+      await bot.call("restart_browser");
+      await bot.call("open", { url: `${pages.url}/?slowstart-again` }, "open after restart_browser");
+      await bot.survey("afterwards");
+      await bot.end();
+    });
   },
 
   /** Chrome named to the engine itself, without our launcher, as our own engine tests do it. */

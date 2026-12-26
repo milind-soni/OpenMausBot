@@ -101,6 +101,18 @@ static class Helper {
       uint code; GetExitCodeProcess(h, out code);
       Console.WriteLine("exit " + code); return 0;
     }
+    if (a[0] == "next") {
+      var before = new HashSet<int>(); foreach (var p in Process.GetProcessesByName(a[1])) before.Add(p.Id);
+      Console.WriteLine("waiting"); Console.Out.Flush();
+      var until = DateTime.UtcNow.AddMilliseconds(int.Parse(a[2]));
+      while (DateTime.UtcNow < until) {
+        foreach (var p in Process.GetProcessesByName(a[1])) if (!before.Contains(p.Id)) {
+          IntPtr h = OpenProcess(0x0800, false, (uint)p.Id); NtSuspendProcess(h);
+          Console.WriteLine("suspended " + p.Id); return 0; }
+        Thread.Sleep(2);
+      }
+      Console.WriteLine("none came"); return 1;
+    }
     int result = 0;
     for (int i = 1; i < a.Length; i++) {
       IntPtr h = OpenProcess(0x0800, false, uint.Parse(a[i]));
@@ -124,6 +136,15 @@ export function watchWindows(name: string): () => void {
   const watcher = spawn(helper, ["windows", "900000"], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
   watcher.stdout.on("data", (chunk: Buffer) => { for (const line of String(chunk).trim().split(/\r?\n/)) note(name, "visible window", { line }); });
   return () => { watcher.kill(); };
+}
+/** Suspends the next process of this name the moment it starts; resolves with its pid once the watch is on and one came. */
+export async function suspendNext(name: string, ms: number): Promise<{ caught: Promise<number> }> {
+  const watcher = spawn(helper, ["next", name, String(ms)], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  let said = "";
+  watcher.stdout.on("data", (chunk: Buffer) => { said += String(chunk); });
+  const caught = new Promise<number>((done) => { watcher.on("close", () => done(Number(/suspended (\d+)/.exec(said)?.[1] ?? 0))); });
+  while (!said.includes("waiting")) await sleep(20);
+  return { caught };
 }
 export const suspend = (pids: number[]) => text(helper, ["suspend", ...pids.map(String)]);
 export const resume = (pids: number[]) => text(helper, ["resume", ...pids.map(String)]);
