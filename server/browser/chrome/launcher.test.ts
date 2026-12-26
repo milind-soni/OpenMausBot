@@ -673,6 +673,14 @@ describe("switching between Chrome and Brave", () => {
     expect((await chrome.binary()).path).toBe(machine.chrome);
   });
 
+  it("names Brave when it is Brave that could not start", async () => {
+    const { machine, installBrave } = withBrave();
+    installBrave();
+    const chrome = launcher(machine, { calibrate: async () => { throw new Error("no Brave today"); } });
+    chrome.useBrowser("brave");
+    await expect(chrome.ready({ command: "agent-browser", env: chrome.env() })).rejects.toThrow("Brave could not be started (no Brave today)");
+  });
+
   it("gives up Brave's profile with a Brave that cannot start, and tries again once it was replaced", async () => {
     const { machine, brave, installBrave } = withBrave();
     installBrave();

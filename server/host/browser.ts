@@ -949,9 +949,11 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       session = currentBrowserSession(bot.id, bot.browserProfile, audience);
       profile = bot.browserProfile;
     }
-    const refusal = signedInSitesRefusal(profile);
+    let refusal = signedInSitesRefusal(profile);
+    try { if (!refusal) await retirement.settled(session, () => true); }
+    catch (error) { return { status: 409, error: (error as Error).message }; }
+    refusal ??= signedInSitesRefusal(profile);
     if (refusal) return { status: 409, ...refusal };
-    await retirement.settled(session, () => true);
     const chosen = chromeLauncher.choice(), spec = browserSessionSpec(engine.binaryPath, session, profile, await browserEgress.open(session));
     const current = () => chromeLauncher.choice() === chosen && !onChrome(profile);
     return { binaryPath: engine.binaryPath, session, env: spec.env, encryptionKey: browserEngineEncryptionKey(), ready: () => chromeLauncher.ready(spec), current, alone: (work) => retirement.signOut(session, () => {

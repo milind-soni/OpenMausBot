@@ -766,6 +766,20 @@ describe("the bots' browser host with Brave", () => {
     }
   });
 
+  it("answers a sign-ins request with a refusal, not an error, while the old browser does not close", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    spies.push(warn);
+    vi.mocked(browserEngineStatus).mockReturnValue({ kind: "ready", binaryPath: "/fixture/agent-browser", version: "0.37.0", managed: true });
+    const fx = setup("agent-browser");
+    const { session, spec } = (await fx.host.currentBrowserSpec("scout", undefined))!;
+    fx.host.usedBrowserSessions.set(session, spec);
+    vi.mocked(closeBrowserSession).mockResolvedValue(false);
+    choose(fx, "brave");
+    expect(await fx.host.signedInSitesTarget({ bot: "scout" })).toEqual({ status: 409, error: expect.stringContaining("still closing") });
+    vi.mocked(closeBrowserSession).mockResolvedValue(true);
+    expect(await fx.host.signedInSitesTarget({ bot: "scout" })).toMatchObject({ session });
+  });
+
   it("has the Chrome engine erase a deleted bot's browsers", async () => {
     const { host } = setup("chrome");
     const erase = vi.spyOn(ChromeEngine.prototype, "erase").mockResolvedValue(true);

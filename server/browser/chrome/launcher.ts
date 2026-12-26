@@ -275,7 +275,7 @@ export class ChromeLauncher implements BrowserLaunch {
         ? `Getting the browser ready (${megabytes(state.progress.received)} of ${megabytes(state.progress.total)} MB). Try again in a minute.`
         : "Getting the browser ready. Try again in a moment.");
     }
-    if (this.state.kind === "failed") throw new Error(`Chrome could not be started (${this.state.reason}). Try again: your next browser call uses the built-in browser.`);
+    if (this.state.kind === "failed") throw new Error(`${this.brave === null ? "Chrome" : "Brave"} could not be started (${this.state.reason}). Try again: your next browser call uses the built-in browser.`);
     // A switch while this waited: the browser prepared now is not the one whose profile the call was given.
     const brave = this.state.kind === "ready" ? this.state.chrome.source === "brave" : null;
     const profile = spec.env?.AGENT_BROWSER_PROFILE;

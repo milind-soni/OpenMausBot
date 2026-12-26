@@ -63,11 +63,11 @@ In your own Chrome, a bot has your accounts, your cookies and your open tabs. Gi
 
 ## Use Brave instead of Chrome
 
-Install Brave on the computer or server MausBot runs on. Then turn on [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), open **Settings** → **Desktops & browser**, and set **Bots browse with** to **Brave**. Switching closes the bots’ open browsers. Brave and Chrome each keep a profile of their own, so a bot may have to sign in to a site again. Signing a bot out of any site in Settings also clears the profile of the browser you don’t use. If you install or remove Brave later, bots switch once their open browsers close.
+Install Brave on the computer or server MausBot runs on. Then turn on [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), open **Settings** → **Desktops & browser**, make sure **Built-in browser** is on, and set **Bots browse with** to **Brave**. Switching closes the bots’ open browsers. Brave and Chrome each keep a profile of their own, so a bot may have to sign in to a site again. Signing a bot out of any site in Settings also clears the profile of the browser you don’t use. If you install or remove Brave later, bots switch once their open browsers close.
 
 The choice appears where Brave is installed, or was chosen before. It is hidden while `OMB_CHROME_PATH` is set or `OMB_BROWSER_LEGACY_SHELL` is `1`, as these already decide the browser.
 
-If bots’ browsers no longer open after you choose Brave, set **Bots browse with** back to **Automatic**.
+If Brave can’t start, a bot’s browser call says so. Bots may then use the simpler built-in browser until you restart MausBot or change Brave. To get Chrome back, set **Bots browse with** to **Automatic**.
 
 ## Share sign-ins between bots
 
