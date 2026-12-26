@@ -16,6 +16,16 @@ describe("the one line a sidebar or a notification shows", () => {
     expect(plainPreviewText("```js\nconst x = 1;\n```\nafter")).toBe("const x = 1; after");
   });
 
+  it.each([
+    ["```\n```", ""],
+    ["```ts\n```\n**See** [report](https://example.com/report).", "See report."],
+    ["before\r\n~~~js\r\n  ~~~~\r\n_after_", "before after"],
+    ["~~~\n~~~\n**between**\n~~~\n**literal**\n~~~", "between **literal**"],
+    ["````\n```\n**literal**\n````\n**after**", "``` **literal** after"],
+  ])("ends a fenced block at its first matching closer in %j", (input, expected) => {
+    expect(plainPreviewText(input)).toBe(expected);
+  });
+
   it("drops a Setext heading's underline, which is no word of the line", () => {
     expect(plainPreviewText("Report\n======\nthis week")).toBe("Report this week");
     expect(plainPreviewText("Q3 plan\n===")).toBe("Q3 plan");
