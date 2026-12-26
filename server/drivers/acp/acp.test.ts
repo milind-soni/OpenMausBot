@@ -2495,7 +2495,10 @@ describe("ACP turns (fake CLI)", () => {
     const done = await recorder.until((e) => e.type === "turn.completed");
     expect(done).toMatchObject({ ok: false });
     const err = recorder.events.find((e) => e.type === "runtime.error")!;
-    expect(err.message).toMatch(/model not found/);
+    expect(err).toMatchObject({
+      message: "Select Model Test can't use the model m-nope here, so choose another model for this bot.",
+      text: { key: "chat.notice.modelNoRoute" }, unsent: true,
+    });
     expect(recorder.events.some((e) => e.type === "content.delta")).toBe(false);
   });
 

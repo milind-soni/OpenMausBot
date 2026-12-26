@@ -173,9 +173,9 @@ describe("ACP session model controls", () => {
 
 describe("picking the session model before the setter runs", () => {
   const catalog = { default: "one", options: [{ id: "one", label: "One" }, { id: "two", label: "Two" }] };
-  const pick = (support: Parameters<typeof pickSessionModel>[0], model: string, session: any = { sessionConfigResult: modern("one") }) =>
+  const pick = (support: Parameters<typeof pickSessionModel>[0], model: string, session: any = { sessionConfigResult: modern("one") }, ownProcess = true) =>
     pickSessionModel(support, { configId: "model", session, requested: { threadId: "t", text: "hi", model }, turn: { threadId: "t", text: "hi", model },
-      variant: undefined, reportedModel: model, catalog, launchedThisTurn: true });
+      variant: undefined, reportedModel: model, catalog, ownProcess });
 
   it("maps a legacy pick onto the live catalog before the stale and fallback checks", () => {
     const normalizeSessionSelection = vi.fn((turn, offered: readonly string[]) => offered.includes("two") ? { ...turn, model: "two", variant: "max" } : turn);
@@ -192,13 +192,17 @@ describe("picking the session model before the setter runs", () => {
     expect(pick({ displayName: "Agent" }, "retired", session)).toMatchObject({ turn: { model: "retired" }, notice: null });
   });
 
-  it("keeps the wanted model when the session is already on it or the full catalog still lists it", () => {
+  it("names the wanted model to the driver, and keeps it when the driver puts no other in its place", () => {
+    const fallbackModel = vi.fn(() => null), session = { sessionConfigResult: modern("one") };
+    expect(pick({ displayName: "Agent", fallbackModel }, "retired", session)).toMatchObject({ turn: { model: "retired" }, reportedModel: "retired", staleProcess: false, notice: null });
+    expect(fallbackModel).toHaveBeenCalledWith(session.sessionConfigResult, "one", "retired");
+  });
+
+  it("asks a process that ran before the turn for a catalog model it lacks, instead of falling back", () => {
     const support = { displayName: "Agent", fallbackModel: () => "one" };
-    const onWanted = { sessionConfigResult: { configOptions: [
-      { id: "model", type: "select", currentValue: "three", options: [{ value: "one", name: "One" }] },
-    ] } };
-    expect(pick(support, "three", onWanted)).toMatchObject({ turn: { model: "three" }, reportedModel: "three", notice: null });
-    const partialList = { sessionConfigResult: modern("one") };
-    expect(pick(support, "two", partialList)).toMatchObject({ turn: { model: "two" }, reportedModel: "two", notice: null });
+    const session = { sessionConfigResult: { configOptions: [{ id: "model", type: "select", currentValue: "one", options: [{ value: "one", name: "One" }] }] } };
+    expect(pick(support, "two", session, false)).toMatchObject({ turn: { model: "two" }, staleProcess: true, notice: null });
+    expect(pick(support, "two", session)).toMatchObject({ turn: { model: "one" }, staleProcess: false, notice: expect.stringContaining("no longer offers two") });
+    expect(pick(support, "retired", session, false)).toMatchObject({ turn: { model: "one" }, staleProcess: false });
   });
 });
