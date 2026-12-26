@@ -7,7 +7,6 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, resolve, win32 } from "node:path";
 
-import type { BotBrowser } from "../config.ts";
 import { chromeForTestingExecutable, chromeForTestingPin, type ChromeForTestingPin } from "./install.ts";
 
 export type ChromeSource = "installed" | "brave" | "downloaded" | "named" | "agent-browser";
@@ -184,11 +183,9 @@ export function engineFindsLinuxBrowser(host: ChromeHost): boolean {
 }
 
 /** `downloading`: a Chrome for Testing download is under way, so a browser agent-browser finds later does not replace it. */
-export function resolveChromePlan(host: ChromeHost, engine: ChromeEngine | null, options: { downloading?: boolean; browser?: BotBrowser } = {}): ChromePlan {
+export function resolveChromePlan(host: ChromeHost, engine: ChromeEngine | null, options: { downloading?: boolean } = {}): ChromePlan {
   const { env, platform } = host;
   if (env.OMB_BROWSER_LEGACY_SHELL?.trim() === "1") return { kind: "legacy", reason: "OMB_BROWSER_LEGACY_SHELL=1" };
-  const brave = options.browser === "brave" && !browserNamedByOperator(env) ? installedBrave(host) : null;
-  if (brave) return { kind: "chrome", chrome: { path: brave, source: "brave" }, fallback: null };
   const named = env.OMB_CHROME_PATH?.trim() || env.AGENT_BROWSER_EXECUTABLE_PATH?.trim();
   if (named) {
     if (isHeadlessShell(named)) return { kind: "legacy", reason: "the named browser is a headless shell" };

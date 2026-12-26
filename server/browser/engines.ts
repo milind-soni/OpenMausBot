@@ -111,8 +111,9 @@ export class ChromeEngine {
       dataDir: options.dataDir,
       host: options.host,
       platform,
-      binary: async (profileVersion) => {
+      binary: async (profileVersion, key) => {
         const binary = await this.launcher.binary(profileVersion);
+        if (key.endsWith(BRAVE_PROFILE) !== (binary.source === "brave")) throw new Error("The browser was changed while this one was starting. Try again.");
         return { path: binary.path, identity: { ...binary.identity, product: binary.product } };
       },
       screen: () => (screen ??= displayScreen(options.host, { platform, env })),
@@ -154,10 +155,7 @@ export class ChromeEngine {
 
   /** Brave keeps a profile of its own, as Chrome's cannot be opened by an older Chromium afterwards. Also while panes are
    * wanted: a browser starts outside them when the app cannot show one. */
-  browserKey(session: string, key: string): string {
-    // Brave installed or removed meanwhile does not take a session away from the browser it has open.
-    const open = this.service.openKey(session);
-    if (open === key || open === key + BRAVE_PROFILE) return open;
+  browserKey(key: string): string {
     return this.launcher.startsBrave() ? key + BRAVE_PROFILE : key;
   }
 

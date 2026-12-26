@@ -473,10 +473,8 @@ export class BrowserService {
     }
   }
 
-  /** The profile whose browser a session has open, unless it is closing. */
-  openKey(session: string): string | null {
-    const profile = this.#bySession(session);
-    return profile && (profile.run || profile.starting) && !profile.stopping ? profile.key : null;
+  anyRunning(): boolean {
+    return this.profiles().some((profile) => profile.run || profile.starting || profile.stopping);
   }
 
   runs(session: string): boolean {

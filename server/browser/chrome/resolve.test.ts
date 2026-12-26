@@ -187,31 +187,19 @@ describe("which Chrome the bots' browser runs", () => {
   });
 });
 
-describe("Brave, chosen in Settings", () => {
-  const brave = { browser: "brave" } as const;
-
+describe("finding Brave", () => {
   it.each([
     ["darwin", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", {}],
     ["linux", "/opt/brave.com/brave/brave", {}],
     ["linux", "/opt/brave-bin/brave", {}],
     ["win32", "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", { ProgramFiles: "C:\\Program Files" }],
-  ] as const)("runs the one installed on %s at %s, over Google Chrome", (platform, path, env) => {
+  ] as const)("finds the one installed on %s at %s, which the automatic choice never uses", (platform, path, env) => {
     const machine = host(platform, [path, MAC_CHROME, "/opt/google/chrome/chrome"], { env });
-    expect(resolveChromePlan(machine, managed, brave)).toEqual({ kind: "chrome", chrome: { path, source: "brave" }, fallback: null });
-    expect(resolveChromePlan(machine, managed)).not.toMatchObject({ chrome: { source: "brave" } });
+    expect(installedBrave(machine)).toBe(path);
+    expect(resolveChromePlan(machine, managed)).not.toMatchObject({ chrome: { path } });
   });
 
-  it("keeps the automatic browser while Brave is not installed", () => {
-    const machine = host("darwin", [MAC_CHROME]);
-    expect(installedBrave(machine)).toBeNull();
-    expect(resolveChromePlan(machine, managed, brave)).toEqual(resolveChromePlan(machine, managed));
-  });
-
-  it("goes over the Docker image's own Chrome, and never over an operator's OMB_CHROME_PATH or legacy shell", () => {
-    const files = ["/opt/brave.com/brave/brave", "/image/chrome", "/x/chrome"];
-    const plan = (env: NodeJS.ProcessEnv) => resolveChromePlan(host("linux", files, { env }), managed, brave);
-    expect(plan({ AGENT_BROWSER_EXECUTABLE_PATH: "/image/chrome" })).toMatchObject({ chrome: { source: "brave" } });
-    expect(plan({ OMB_CHROME_PATH: "/x/chrome" })).toMatchObject({ chrome: { path: "/x/chrome", source: "named" } });
-    expect(plan({ OMB_BROWSER_LEGACY_SHELL: "1" })).toMatchObject({ kind: "legacy" });
+  it("finds none where it is not installed", () => {
+    expect(installedBrave(host("darwin", [MAC_CHROME]))).toBeNull();
   });
 });

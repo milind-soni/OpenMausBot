@@ -612,6 +612,9 @@ describe("the bots' browser host with Brave", () => {
   beforeEach(() => {
     installed = true;
     spies.push(vi.spyOn(ChromeLauncher.prototype, "braveInstalled").mockImplementation(() => installed));
+    spies.push(vi.spyOn(ChromeLauncher.prototype, "bravePath").mockImplementation(() => installed ? "/fixture/brave" : null));
+    // Nothing runs at that path: starting it would fail and give up Brave's profile.
+    spies.push(vi.spyOn(ChromeLauncher.prototype, "prepare").mockResolvedValue());
   });
   afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
   const choose = ({ cfg, host }: ReturnType<typeof setup>, browser: "auto" | "brave") => {

@@ -656,42 +656,57 @@ describe("switching between Chrome and Brave", () => {
     expect(chrome.describe()).toBe("Google Chrome 155 (installed)");
   });
 
-  it("moves to Brave once it is installed, and back to Chrome once it is gone", async () => {
+  it("moves to a Brave installed or removed since only when asked to look again", async () => {
     const { machine, brave, installBrave } = withBrave();
     const chrome = launcher(machine, { calibrate: async (path) => path === brave ? identity("159", "Brave") : identity("155") });
     chrome.useBrowser("brave");
-    expect([chrome.braveInstalled(), chrome.startsBrave()]).toEqual([false, false]);
-    expect((await chrome.binary()).path).toBe(machine.chrome);
+    expect([chrome.braveInstalled(), chrome.startsBrave(), chrome.braveMoved()]).toEqual([false, false, false]);
     installBrave();
-    expect(chrome.startsBrave()).toBe(true);
+    expect([chrome.startsBrave(), chrome.braveMoved()]).toEqual([false, true]);
+    expect((await chrome.binary()).path, "a session keeps the browser its profile is for").toBe(machine.chrome);
+    chrome.useBrowser("brave");
+    expect([chrome.startsBrave(), chrome.braveMoved()]).toEqual([true, false]);
     expect((await chrome.binary()).path).toBe(brave);
     rmSync(brave);
+    expect([chrome.startsBrave(), chrome.braveMoved()]).toEqual([true, true]);
+    chrome.useBrowser("brave");
     expect((await chrome.binary()).path).toBe(machine.chrome);
   });
 
-  it("gives up Brave's profile with Brave when it cannot start, and never runs Chrome in its place", async () => {
+  it("gives up Brave's profile with a Brave that cannot start, and tries again once it was replaced", async () => {
     const { machine, brave, installBrave } = withBrave();
-    const calibrate = vi.fn(async (path: string) => { if (path === brave) throw new Error("no Brave today"); return identity("155"); });
+    installBrave();
+    let works = false;
+    const calibrate = vi.fn(async () => { if (!works) throw new Error("no Brave today"); return identity("159", "Brave"); });
     const chrome = launcher(machine, { calibrate });
     chrome.useBrowser("brave");
-    await chrome.prepare();
-    expect(chrome.describe()).toBe("Google Chrome 155 (installed)");
-    installBrave();
-    await chrome.prepare();
-    expect([chrome.startsBrave(), chrome.env()]).toEqual([false, {}]);
     await expect(chrome.binary()).rejects.toThrow("no Brave today");
-    expect(calibrate.mock.calls.filter(([path]) => path === brave), "one failure is not tried again").toHaveLength(1);
-    rmSync(brave);
-    expect((await chrome.binary()).path).toBe(machine.chrome);
+    expect([chrome.startsBrave(), chrome.braveMoved(), chrome.env()]).toEqual([false, false, {}]);
+    chrome.useBrowser("brave");
+    await expect(chrome.binary()).rejects.toThrow("no Brave today");
+    expect(calibrate, "one failure is not tried again").toHaveBeenCalledOnce();
+    works = true;
+    writeFileSync(brave, "#!/bin/sh\n# a newer one\n", { mode: 0o755 });
+    expect(chrome.braveMoved()).toBe(true);
+    chrome.useBrowser("brave");
+    expect((await chrome.binary()).path).toBe(brave);
   });
 
-  it("tries Brave once it is installed, after the automatic browser failed", async () => {
-    const { machine, brave, installBrave } = withBrave();
-    const chrome = launcher(machine, { calibrate: async (path) => { if (path !== brave) throw new Error("no Chrome today"); return identity("159", "Brave"); }, install: async () => { throw new Error("offline"); } });
-    chrome.useBrowser("brave");
-    await expect(chrome.binary()).rejects.toThrow();
+  it("refuses agent-browser a profile that is not the prepared browser's", async () => {
+    const { machine, installBrave } = withBrave();
     installBrave();
-    expect(chrome.startsBrave()).toBe(true);
-    expect((await chrome.binary()).path).toBe(brave);
+    const chrome = launcher(machine, { calibrate: async () => identity("159", "Brave") });
+    chrome.useBrowser("brave");
+    const spec = (profile: string) => ({ command: "agent-browser", env: { ...chrome.env(), AGENT_BROWSER_PROFILE: profile } });
+    await chrome.ready(spec("/profiles/a-brave"));
+    await expect(chrome.ready(spec("/profiles/a"))).rejects.toThrow("Try again in a moment");
+  });
+
+  it("leaves the browser to an operator who named one", () => {
+    const { machine, installBrave } = withBrave();
+    installBrave();
+    const chrome = launcher(machine, { env: { OMB_CHROME_PATH: machine.chrome } });
+    chrome.useBrowser("brave");
+    expect([chrome.braveInstalled(), chrome.startsBrave()]).toEqual([null, false]);
   });
 });
