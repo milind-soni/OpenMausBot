@@ -248,7 +248,14 @@ export function createInternalThreadRoutes(deps: {
     }
     const threadId = closeMatch[1]!;
     function archive(write: (patch: { archivedAt: number; archiveReadId?: string }) => unknown, at: number, closeLine?: string) {
-      const read = closeLine === undefined ? undefined : deps.prepareArchiveRead?.(threadId, closeLine);
+      let read: ArchiveCommit | undefined;
+      if (closeLine !== undefined) {
+        try {
+          read = deps.prepareArchiveRead?.(threadId, closeLine);
+        } catch {
+          console.warn("Skipping automatic archive read: preparation failed");
+        }
+      }
       if (write({ archivedAt: at, ...(read && { archiveReadId: read.archiveReadId }) })) read?.();
     }
     const closeBody = await deps.readBody() as { archive?: unknown } | null;

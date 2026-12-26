@@ -587,7 +587,7 @@ describe("list_threads on a bot with many threads (server/routes/internal-thread
 });
 
 describe("close_thread with archive (server/routes/internal-threads.ts)", () => {
-  function setup(owned: Record<string, TaskRecord[]>, body: unknown, onPatch?: (task: TaskRecord, patch: Partial<TaskRecord>) => unknown, read?: (id?: string) => void) {
+  function setup(owned: Record<string, TaskRecord[]>, body: unknown, onPatch?: (task: TaskRecord, patch: Partial<TaskRecord>) => unknown, read?: (id?: string) => void, prepare?: Parameters<typeof createInternalThreadRoutes>[0]["prepareArchiveRead"]) {
     const patches: Array<{ threadId: string; patch: Partial<TaskRecord> }> = [];
     const closed: string[] = [];
     const route = createInternalThreadRoutes({
@@ -601,7 +601,7 @@ describe("close_thread with archive (server/routes/internal-threads.ts)", () => 
         },
         setTaskClosedBy: (_botId: string, threadId: string) => { closed.push(threadId); } } as never,
       coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {} } as never,
-      prepareArchiveRead: (_, id) => read && Object.assign(() => read(id), { archiveReadId: "generation" }),
+      prepareArchiveRead: prepare ?? ((_, id) => read && Object.assign(() => read(id), { archiveReadId: "generation" })),
       roomFeedsBot: () => true,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => body,
@@ -616,6 +616,16 @@ describe("close_thread with archive (server/routes/internal-threads.ts)", () => 
     return { close, closed, archivedIds };
   }
   const opened = { botId: lead.id, name: lead.name, at: 5 };
+
+  it("archives without clearing unread when read preparation fails", async () => {
+    const target = { ...task("t-done", "Export CSV", opened), unread: true };
+    const prepare = vi.fn(() => { throw new Error("journal unavailable"); });
+    const { close } = setup({ [ops.id]: [target] }, { archive: true }, (item, patch) => Object.assign(item, patch), undefined, prepare);
+    expect(await close(target.threadId)).toMatchObject({ status: 200, body: { archivedNow: true } });
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(target).toMatchObject({ archivedAt: expect.any(Number), unread: true });
+    expect(target).not.toHaveProperty("archiveReadId");
+  });
 
   it("applies the prepared read only after saving the archive", async () => {
     const target = task("t-done", "Export CSV", opened);
