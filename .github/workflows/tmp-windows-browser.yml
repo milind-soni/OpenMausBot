@@ -24,6 +24,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: File dates against Date.now()
+        shell: pwsh
+        run: |
+          foreach ($i in 1..3) { node scripts/testing/win-repro/file-clock.mjs }
       - name: Record
         shell: pwsh
         run: |

@@ -315,10 +315,12 @@ export class Bot {
 /** One scenario with its own time limit; a failure is written down and the next one still runs. */
 export async function scenario(name: string, limitMs: number, run: () => Promise<void>): Promise<void> {
   const begun = Date.now();
+  let over = false;
   note(name, "begin");
   await Promise.race([
     run().catch((error: unknown) => note(name, "failed", { error: error instanceof Error ? error.stack?.slice(0, 600) : String(error) })),
-    sleep(limitMs, undefined, { ref: false }).then(() => note(name, "time limit", { limitMs })),
+    sleep(limitMs, undefined, { ref: false }).then(() => { if (!over) note(name, "time limit", { limitMs }); }),
   ]);
+  over = true;
   note(name, "done", { ms: Date.now() - begun });
 }
