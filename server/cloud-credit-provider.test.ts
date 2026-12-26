@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLOUD_CREDIT_INSTANCE, CloudCreditProvider, cloudCreditInstanceConfig, parseCreditModels } from "./cloud-credit-provider.ts";
+import { compactBudget, contextWindowFor } from "./context-budget.ts";
 import type { InstanceConfigMap, ProviderInstance, RuntimeEvent } from "./contracts.ts";
 import { OpenAICompatDriver } from "./drivers/openai-compat.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
@@ -109,7 +110,8 @@ describe("the credit's engine on a Cloud home", () => {
     expect(init.redirect).toBe("error");
     expect(loaded).toHaveLength(1);
     const { instance } = loaded[0]!;
-    expect(instance.models).toEqual({ default: "claude-haiku-4-5", options: [{ id: "claude-haiku-4-5", label: "Claude Haiku 4.5" }, { id: "claude-sonnet-5", label: "Claude Sonnet 5" }] });
+    expect(instance.models).toEqual({ default: "claude-haiku-4-5", options: [
+      { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", contextWindow: 200_000 }, { id: "claude-sonnet-5", label: "Claude Sonnet 5", contextWindow: 200_000 }] });
     expect(instance.startAuthentication).toBeUndefined(); expect(instance.signOut).toBeUndefined(); expect(instance.installRuntime).toBeUndefined();
     expect(await instance.snapshot()).toEqual({ state: "available", authenticated: true, version: null, billing: "metered", account: undefined });
     expect(onChange).toHaveBeenCalledWith([CLOUD_CREDIT_INSTANCE]);
@@ -122,6 +124,13 @@ describe("the credit's engine on a Cloud home", () => {
       expect(statSync(join(data, "providers", "trial-credit", "state.json")).mode & 0o777).toBe(0o600);
     }
     expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
+  });
+
+  it("summarizes a conversation on a model that takes a million tokens as early as on the others", async () => {
+    const { registry, loaded } = fakeRegistry(), model = "claude-sonnet-5-6";
+    await make({ registry, fetch: relay(200, { data: [{ id: model }] }) }).start();
+    expect(contextWindowFor(model)).toBe(1_000_000);
+    expect(compactBudget(contextWindowFor(model, loaded[0]!.instance.models))).toBe(160_000);
   });
 
   it("starts at once on last time's list, and only refreshes it behind", async () => {

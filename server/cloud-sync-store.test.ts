@@ -23,6 +23,12 @@ afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/** What the whole list says of a folder, but for when it last changed. */
+function inWholeList(store: CloudSyncStore, id: string) {
+  const { newestMs: _, ...folder } = store.folders().find((entry) => entry.id === id) ?? {};
+  return "id" in folder ? folder : undefined;
+}
+
 it("puts synced folders beside the data folder unless OMB_SYNC_ROOT says otherwise", () => {
   expect(syncRoot("/data/.openmausbot", {})).toBe(join("/data", "Synced"));
   expect(syncRoot("/data/.openmausbot", { OMB_SYNC_ROOT: "/mnt/sync" })).toBe("/mnt/sync");
@@ -72,6 +78,20 @@ it("offers a bot's conversation folder only once it holds a file", () => {
   expect(store.botFolders()).toEqual([{ id: "bot-bot1-thread1", kind: "bot", botId: "bot1", threadId: "thread1", cloudPath: join(dataDir, "task-workspaces", "bot1", "thread1"), newestMs: expect.any(Number) }]);
 });
 
+it("dates a bot's folder by the newest of itself and what sits directly in it", () => {
+  const { dataDir, store } = setup();
+  const dir = join(dataDir, "task-workspaces", "bot1", "thread1");
+  mkdirSync(join(dir, "sub"), { recursive: true });
+  for (const name of ["a.md", "b.md", join("sub", "deep.md")]) writeFileSync(join(dir, name), "x");
+  const dated = (times: Record<string, number>) => {
+    for (const [name, seconds] of Object.entries(times)) utimesSync(join(dir, name), seconds, seconds);
+    return store.folders().map((folder) => folder.newestMs);
+  };
+  expect(dated({ "a.md": 3_000, "b.md": 2_000, [join("sub", "deep.md")]: 9_000, sub: 1_000, ".": 1_000 })).toEqual([3_000_000]);
+  expect(dated({ sub: 4_000 })).toEqual([4_000_000]);
+  expect(dated({ ".": 5_000 })).toEqual([5_000_000]);
+});
+
 it("finds one folder by its id exactly as the whole list would", () => {
   const { home, dataDir, store } = setup();
   const base = join(dataDir, "task-workspaces");
@@ -110,7 +130,7 @@ it("finds one folder by its id exactly as the whole list would", () => {
   const pairs = [...names, "linked", "file", "missing"].flatMap((botId) => [...names, "secret.txt"].map((threadId) => `bot-${botId}-${threadId}`));
   const asked = [...ids, ...pairs, ...[...ids, ...pairs].map((id) => id.toUpperCase().replace("BOT-", "bot-")), ...ids.map((id) => id.replace("bot-", "BOT-")),
     "", "bot", "bot-", "bot--", "bot-a", "bot-a-", "bot-a-.", "bot-a-..", "bot-..-task-workspaces", "bot-.-a", "bot-../a-b", "bot-a-../b/a", "bot-a-b/sub", "bot-a-b/", "bot-a-\0", "bot-linked-a", outside];
-  for (const id of asked) expect(store.folder(id), id).toEqual(listed.find((folder) => folder.id === id));
+  for (const id of asked) expect(store.folder(id), id).toEqual(inWholeList(store, id));
 });
 
 it("follows every change to the folders as the whole list does", () => {
@@ -120,7 +140,7 @@ it("follows every change to the folders as the whole list does", () => {
   let pc = "";
   const found = () => [...ids, pc].map((id) => {
     const folder = store.folder(id);
-    expect(folder, id).toEqual(store.folders().find((entry) => entry.id === id));
+    expect(folder, id).toEqual(inWholeList(store, id));
     return folder ? `${folder.botId ?? "pc"}/${folder.threadId ?? ""}` : null;
   });
   const steps: Array<[string, () => void, Array<string | null>]> = [
@@ -148,7 +168,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("finds folde
   chmodSync(locked[1]!, 0o000);
   try {
     expect(store.folders().map((folder) => folder.id)).toEqual(["bot-bot-hidden", "bot-bot-open"]);
-    for (const id of ["bot-hidden-t", "bot-bot-hidden", "bot-bot-open"]) expect(store.folder(id), id).toEqual(store.folders().find((folder) => folder.id === id));
+    for (const id of ["bot-hidden-t", "bot-bot-hidden", "bot-bot-open"]) expect(store.folder(id), id).toEqual(inWholeList(store, id));
   } finally { for (const dir of locked) chmodSync(dir, 0o700); }
 });
 

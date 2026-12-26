@@ -38,3 +38,23 @@ it("reads no other conversation's folder to find one by its id", () => {
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+it("looks at no more files to find a folder by its id when it holds more", () => {
+  const home = mkdtempSync(join(tmpdir(), "omb-sync-lookup-"));
+  const dir = join(home, "data", "task-workspaces", "bot1", "thread1");
+  mkdirSync(dir, { recursive: true });
+  const store = new CloudSyncStore({ dataDir: join(home, "data") });
+  try {
+    const looks = (files: number) => {
+      for (let index = 0; index < files; index++) writeFileSync(join(dir, `${index}.md`), "x");
+      vi.mocked(lstatSync).mockClear();
+      expect(store.folder("bot-bot1-thread1")?.threadId).toBe("thread1");
+      return vi.mocked(lstatSync).mock.calls.length;
+    };
+    const few = looks(1);
+    expect(looks(100)).toBe(few);
+  } finally {
+    store.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});

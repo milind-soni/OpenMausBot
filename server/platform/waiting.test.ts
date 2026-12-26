@@ -20,7 +20,7 @@ async function fixture(tenant?: string) {
   const manager = new BotApiManager({ file });
   const started: string[] = [];
   const answering = new Map<string, string>();
-  let clock = Date.now(), usable = true, frozen = false, claims = 0, threads = 0;
+  let clock = Date.now(), usable = true, frozen = false, breaksOff = false, claims = 0, threads = 0;
   let refusal: Error | undefined, setUp: Promise<void> | undefined;
   const create = () => createPlatformHost({
     home, manager, now: () => clock, available: () => usable, sameAudience: () => true,
@@ -38,7 +38,7 @@ async function fixture(tenant?: string) {
       answering.set(thread, bot);
     },
     current: () => true,
-    inspect: (_bot, thread) => answering.has(thread) ? { status: "running" } : { status: "completed", reply: "answer" },
+    inspect: (_bot, thread) => answering.has(thread) ? { status: "running" } : breaksOff ? { status: "failed" } : { status: "completed", reply: "answer" },
     cancel: async (_bot, thread) => { answering.delete(thread); },
   });
   let host = create();
@@ -72,7 +72,7 @@ async function fixture(tenant?: string) {
     ...install("bot"), install, manager, started, tenant, claims: () => claims, get host() { return host; },
     finish(bot = "bot") { for (const [thread, by] of answering) if (by === bot) answering.delete(thread); },
     work(bot: string, thread: string) { answering.set(thread, bot); },
-    tick(ms: number) { clock += ms; }, usable(on: boolean) { usable = on; }, freeze(on: boolean) { frozen = on; },
+    tick(ms: number) { clock += ms; }, usable(on: boolean) { usable = on; }, freeze(on: boolean) { frozen = on; }, breakOff(on: boolean) { breaksOff = on; },
     refuse(error: Error) { refusal = error; }, setUpUntil(done: Promise<void>) { setUp = done; },
     restart() {
       host.close();
@@ -128,6 +128,28 @@ it("lets nobody who comes later go before a message that already waits", async (
     await started(f, count);
   }
   expect(f.started).toEqual(["ann 1", "ann 2", "bob 1", "ann 3", "cy 1", "dan 1", "eve 1"]);
+});
+
+it("goes on in a conversation from its last message however that ended, and from the one before when the bot never got it", async () => {
+  const f = await fixture();
+  const first = await f.send("ann", "ann 1");
+  await expect(f.send("ann", "too soon", first.id)).rejects.toMatchObject({ code: "not_latest" });
+  f.breakOff(true);
+  f.finish();
+  await status(f, first).toBe("failed");
+  f.breakOff(false);
+  const second = await f.send("ann", "ann 2", first.id);
+  expect(second.status).toBe("running");
+  expect(await f.client.cancel(second.id)).toMatchObject({ status: "cancelled" });
+  await expect(f.send("ann", "a fork", first.id)).rejects.toMatchObject({ code: "not_latest" });
+  await f.send("bob", "bob 1");
+  const third = await f.send("ann", "ann 3", second.id);
+  expect(third.status).toBe("starting");
+  await f.client.cancel(third.id);
+  f.finish();
+  await expect(f.send("ann", "ann 4", third.id)).rejects.toMatchObject({ status: 409, code: "not_latest" });
+  expect(await f.send("ann", "ann 5", second.id)).toMatchObject({ status: "running", parentId: second.id });
+  expect(f.started).toEqual(["ann 1", "ann 2", "bob 1", "ann 5"]);
 });
 
 it("keeps one bot's full places from holding up another bot, and a busy conversation from holding up the others", async () => {
@@ -442,4 +464,59 @@ it("counts each user's messages a minute for themselves, also one another bot ha
   await send("bob", "stock bob", stock);
   f.tick(60_000);
   await send("ann", "ann again");
+});
+
+it("wakes only the pages that follow an ended answer, also where another bot gave it", async () => {
+  const f = await fixture("north");
+  const stock = f.install("stock");
+  await stock.client.setSenders([f.id]);
+  /** What a page is told next, once it has caught up. */
+  const page = async (at: Pick<Fixture, "session">, subject: string) => {
+    const { id, user } = await at.session(subject);
+    const cursor = (await user.events()).events.at(-1)?.cursor ?? 0;
+    const next = user.events(cursor, { wait: 20 }).then(({ events }) => events.map(change => change.status), error => error.code);
+    return { id, next, quiet: () => Promise.race([next, new Promise(resolve => setTimeout(resolve, 300, "quiet"))]) };
+  };
+  const source = await f.send("ann", "ann 1");
+  f.finish();
+  await status(f, source).toBe("completed");
+  await f.send("bob", "bob 1");
+  await f.client.delegate({ target: stock.id, sourceRunId: source.id, instruction: "check" }, { idempotencyKey: "check" });
+  const pages = [await page(f, "ann"), await page(f, "ann")], bob = await page(f, "bob"), cy = await page(f, "cy");
+  const others = [await page(f, "dan"), await page(stock, "ann")];
+  for (const waiting of [...pages, bob, cy, ...others]) expect(await waiting.quiet()).toBe("quiet");
+
+  // The turn is over, and its thread is busy for a moment longer.
+  void f.host.messageEnded("stock", "message-3");
+  for (const waiting of pages) expect(await waiting.quiet()).toBe("quiet");
+  f.finish("stock");
+  for (const waiting of pages) expect(await waiting.next).toEqual(["completed"]);
+  for (const waiting of [bob, cy, ...others]) expect(await waiting.quiet()).toBe("quiet");
+
+  f.finish();
+  void f.host.messageEnded("bot", "message-2");
+  expect(await bob.next).toEqual(["completed"]);
+  await f.client.revokeSession(cy.id);
+  expect(await cy.next).toBe("unauthorized");
+  for (const waiting of others) expect(await waiting.quiet()).toBe("quiet");
+});
+
+it.each(["deleted", "disabled"])("tells the pages that follow a handed-over message at once when the bot that has it is %s", async how => {
+  const f = await fixture("north");
+  const stock = f.install("stock");
+  await stock.client.setSenders([f.id]);
+  const source = await f.send("ann", "ann 1");
+  f.finish();
+  await status(f, source).toBe("completed");
+  await f.client.delegate({ target: stock.id, sourceRunId: source.id, instruction: "check" }, { idempotencyKey: "check" });
+  const { user } = await f.session("ann");
+  const page = user.events((await user.events()).events.at(-1)!.cursor, { wait: 20 });
+  const soon = (ms: number) => Promise.race([page, new Promise(resolve => setTimeout(resolve, ms, "nothing yet"))]);
+  expect(await soon(300)).toBe("nothing yet");
+  if (how === "deleted") {
+    // The app stops the turn first, and the thread is still busy when the bot goes.
+    void f.host.messageEnded("stock", "message-2");
+    f.manager.removeForBot("stock");
+  } else f.host.configure("stock", "disable", "admin", "north");
+  expect(await soon(5_000)).toMatchObject({ events: [{ status: "failed" }] });
 });

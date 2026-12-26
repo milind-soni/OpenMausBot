@@ -87,8 +87,8 @@ describe.skipIf(process.platform === "win32")("openmausbot serve under service l
       const made = await cli(["pair", "--label", "First admin", "--token-file", join(home, "admin-token")]);
       expect(made.code, made.stderr).toBe(0);
       expect(made.stdout + made.stderr).not.toContain("omb_sess_");
-      expect(made.stdout).toMatch(new RegExp(`^SDK customers {2}${ADMIN_ORIGIN}/pair#code=[-A-Z0-9]{14} `, "m"));
-      return /\/pair#code=([-A-Z0-9]{14})/.exec(made.stdout)![1]!;
+      expect(made.stdout).toMatch(new RegExp(`^SDK customers {2}${ADMIN_ORIGIN}/pair\\?connect=customers#code=[-A-Z0-9]{14} `, "m"));
+      return /#code=([-A-Z0-9]{14})/.exec(made.stdout)![1]!;
     };
     /** Signs a browser in at `origin`, through the server's edge unless that is this machine. */
     const signIn = (origin: string, code: string) => new Promise<number>((resolve, reject) => {

@@ -223,6 +223,10 @@ export function createTunnelRequestHandler(options: {
   };
 }
 
+/** Connections that can wait to be accepted: every open chat page comes back at once after a restart, and a Unix socket
+ * refuses what its queue can't take, so the proxy answers 502. Linux lowers it to net.core.somaxconn, 4,096 by default. */
+const BACKLOG = 4_096;
+
 /** A TCP port on `host`, or a Unix socket's path when `host` is omitted. */
 function listenOn(server: Server, where: number | string, host?: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -232,8 +236,8 @@ function listenOn(server: Server, where: number | string, host?: string): Promis
       resolve();
     };
     server.once("error", onError);
-    if (typeof where === "number") server.listen(where, host, listening);
-    else server.listen(where, listening);
+    if (typeof where === "number") server.listen(where, host, BACKLOG, listening);
+    else server.listen(where, BACKLOG, listening);
   });
 }
 
