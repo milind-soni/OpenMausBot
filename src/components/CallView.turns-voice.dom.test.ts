@@ -47,7 +47,6 @@ const { BotEditorStore, initialState, reducer } = await import("@/state/store");
 const { endCall, startCall } = await import("@/lib/call");
 const { speaker } = await import("@/lib/tts");
 const { speechOwner } = await import("@/lib/spoken-reply-stream");
-const { heardOnCall } = await import("@/lib/turns-call-voice");
 const { forgetStops, sendStop } = await import("@/lib/stop-turn");
 const { forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage, resetLiveReplies, useLiveTranscriptLayout } = await import("@/state/live-reply");
 
@@ -346,6 +345,19 @@ describe("the microphone opens again", () => {
     expect(mics()).toBe(2);
   });
 
+  it("with Space while the server does not answer for a saved reply", async () => {
+    await start();
+    prepareGate = new Promise(() => {});
+    await save("a", ONE);
+    await finish();
+    expect(mics()).toBe(1);
+    flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", cancelable: true })));
+    await settle();
+    expect(phase()).toBe("listening");
+    expect(mics()).toBe(2);
+    expect(clips()).toEqual([]);
+  });
+
   it("not while the person is muted, whom the bot still answers", async () => {
     await start();
     await write("a", ONE);
@@ -521,8 +533,9 @@ describe("interrupting", () => {
     await write("b", TWO);
     expect(clips()).toHaveLength(1);
     endCall("ada");
-    expect(heardOnCall({ itemId: idOf("a") })).toBe(true);
-    expect(heardOnCall({ itemId: idOf("b") })).toBe(false);
+    const readAloud = (reply: { itemId: string }) => speechOwner({ bots: [bot], liveCall: null }, THREAD, 1, reply)?.botId;
+    expect(readAloud({ itemId: idOf("a") })).toBeUndefined();
+    expect(readAloud({ itemId: idOf("b") })).toBe("ada");
   });
 
   it("by leaving the chat stops the sound, and the call ends", async () => {

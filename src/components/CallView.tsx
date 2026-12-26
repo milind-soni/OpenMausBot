@@ -909,7 +909,7 @@ function Call({ bot }: { bot: Bot }) {
       if (key === "hang-up") {
         e.preventDefault();
         endCall(bot.id);
-      } else if (key === "stop-reading" && (speaker.isSpeaking() || (voice?.writing && !busy.current))) {
+      } else if (key === "stop-reading" && (speaker.isSpeaking() || voice?.speaking || (voice?.writing && !busy.current))) {
         e.preventDefault();
         stopReading();
       }

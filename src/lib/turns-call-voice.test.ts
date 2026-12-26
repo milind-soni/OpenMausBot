@@ -9,7 +9,7 @@ const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r
 const item = (itemId: string, text: string, more: Partial<LiveReplyItem> = {}): LiveReplyItem => ({ key: itemId, itemId, turnId: "t1", text, at: 1, done: false, ...more });
 
 /** A speaker whose blocks are over as soon as they are pushed. */
-function call(prepare: (text: string) => Promise<string[]> = async (text) => split(text), end = async () => {}) {
+function call(prepare: (text: string, signal?: AbortSignal) => Promise<string[]> = async (text) => split(text), end = async () => {}) {
   const said: string[] = [], failed: string[] = [], asked: string[] = [];
   const sink: TurnsVoiceSink = {
     begin: (opts) => {
@@ -19,7 +19,7 @@ function call(prepare: (text: string) => Promise<string[]> = async (text) => spl
       };
       return stream;
     },
-    prepareText: (text) => { asked.push(text); return prepare(text); },
+    prepareText: (text, { signal }) => { asked.push(text); return prepare(text, signal); },
   };
   let onCall = true;
   const voice = new TurnsCallVoice(sink, () => ({ botId: "ada" }), () => onCall, () => {});
@@ -68,6 +68,18 @@ describe("TurnsCallVoice", () => {
     voice.message({ id: "m", itemId: "late", turnId: "t1", text: "A new first sentence. And the end of it." });
     while (answers.length) { answers.shift()!(); await settle(); }
     expect(said).toEqual(["A new first sentence.", "And the end of it."]);
+  });
+
+  it("does not wait for the splitter's answer on the written words once the reply is saved", async () => {
+    const written = "Here is what I found. The report is ready for you. And then there", whole = `${written} is more.`;
+    const { voice, said, asked } = call((text, signal) => text === whole ? Promise.resolve(split(text)) : new Promise((_, reject) => { signal!.addEventListener("abort", () => reject(new Error("aborted"))); }));
+    voice.streamed([item("stalled", written)]);
+    await settle();
+    voice.message({ id: "m", itemId: "stalled", turnId: "t1", text: whole });
+    await settle();
+    expect(asked).toHaveLength(2);
+    expect(said).toEqual(split(whole));
+    expect(voice.speaking || voice.writing).toBe(false);
   });
 
   it("says a waiting sentence only as the saved reply has it", async () => {

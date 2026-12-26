@@ -134,6 +134,8 @@ export class TurnsCallVoice {
     part.final = true;
     part.split = false;
     part.text = stripLeakedSystemHarnessMessages(message.text);
+    part.controller.abort();
+    part.controller = new AbortController();
     this.split(part);
     this.tell();
   }
