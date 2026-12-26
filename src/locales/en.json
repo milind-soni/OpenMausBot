@@ -1338,6 +1338,8 @@
   "voice.notifications.title": "Notifications",
   "voice.notifications.help": "Get notified when this agent finishes or needs input",
   "voice.notifications.label": "Agent notifications",
+  "voice.mayCallPhone.title": "May call your phone",
+  "voice.mayCallPhone.help": "Lets this agent ring your phone to start a Live call when it needs you by voice.",
   "voice.fish.keyPlaceholder": "Paste your Fish Audio API key",
   "voice.elevenlabs.keyPlaceholder": "Paste your ElevenLabs API key",
   "voice.elevenlabs.label": "ElevenLabs",

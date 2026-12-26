@@ -180,6 +180,8 @@ export interface ConfigStatus {
   };
   /** Live calls (OpenAI GPT-Live): configured-or-not, never the key. */
   live?: LiveSettings;
+  /** The owner has a phone bots may ring and Live calls are set up: shows a bot's May call your phone switch. */
+  phoneRing?: boolean;
   /** Keys kept inside another setting (voice, decisions, pictures, live calls), by their desktop credential name. */
   savedKeys?: Partial<Record<NestedKeyName, SavedKey>>;
   imageGen?: {
