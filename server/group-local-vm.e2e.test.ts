@@ -123,6 +123,9 @@ beforeAll(async () => {
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
   startServer = async (computerWaitMaxMs) => {
+    // A server ended outright, as every one is on Windows, leaves its lease on the folder. The next one refuses to start
+    // where a busy machine cannot tell it in time that the owner is gone.
+    rmSync(join(data, "openmausbot-server.lease"), { force: true });
     // Started as the desktop app starts its own server, which hears the app's driver record over its parent port.
     child = spawn(process.execPath, ["--import", pathToFileURL(join(ROOT, "server/testing/group-local-vm-hooks.mjs")).href,
       "--import", pathToFileURL(join(ROOT, "server/testing/desktop-parent.mjs")).href, join(ROOT, "server/index.ts")], {

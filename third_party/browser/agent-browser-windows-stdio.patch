@@ -6,9 +6,10 @@ daemon; it now writes to NUL, as the Unix daemon writes to /dev/null.
 A launcher set as the browser's executable is started by its plain path, which
 cmd.exe and .NET programs accept, a batch file through cmd.exe, and never opens
 a console window.
-A Chrome that has not opened its debugging port within 30 seconds is stopped
-and started again. The daemon waited for as long as that Chrome ran, and no
-later command was answered.
+A Chrome that has not opened its debugging port within 25 seconds is stopped,
+and the command that started it says so while its client still listens; the next
+command starts Chrome again. The daemon waited for as long as that Chrome ran,
+and no later command was answered.
 A read timeout (os error 10060) is retried for read-only commands, as the same
 timeout is on macOS and Linux.
 
@@ -118,7 +119,7 @@ index b1f26100..3dff45d1 100644
      #[cfg(windows)]
      fn test_get_port_for_session() {
 diff --git a/cli/src/native/cdp/chrome.rs b/cli/src/native/cdp/chrome.rs
-index bf572f93..66385727 100644
+index bf572f93..3313e5fe 100644
 --- a/cli/src/native/cdp/chrome.rs
 +++ b/cli/src/native/cdp/chrome.rs
 @@ -1,3 +1,5 @@
@@ -127,7 +128,64 @@ index bf572f93..66385727 100644
  #[cfg(windows)]
  use super::windows_process::Child;
  use std::io::{BufRead, BufReader, Write};
-@@ -1082,30 +1084,41 @@ fn wait_for_devtools_active_port(
+@@ -820,6 +822,11 @@ fn local_hostname() -> Option<String> {
+     Some(name.to_string_lossy().into_owned())
+ }
+ 
++/// How long a launch may take, all its attempts together. A client gives up on
++/// its command after 30 seconds, so it still hears why Chrome did not start,
++/// and the next command starts Chrome again.
++const CHROME_LAUNCH_TIME: Duration = Duration::from_secs(25);
++
+ pub fn launch_chrome(options: &LaunchOptions) -> Result<ChromeProcess, String> {
+     let chrome_path = match &options.executable_path {
+         Some(p) => PathBuf::from(p),
+@@ -869,9 +876,10 @@ pub fn launch_chrome(options: &LaunchOptions) -> Result<ChromeProcess, String> {
+ 
+     let max_attempts = 3;
+     let mut last_err = String::new();
++    let deadline = std::time::Instant::now() + CHROME_LAUNCH_TIME;
+ 
+     for attempt in 1..=max_attempts {
+-        match try_launch_chrome(&chrome_path, effective_options) {
++        match try_launch_chrome(&chrome_path, effective_options, deadline) {
+             Ok(mut process) => {
+                 // Transfer profile temp dir ownership to ChromeProcess for cleanup on Drop.
+                 // The try_launch_chrome temp_user_data_dir is None here because we set profile
+@@ -883,6 +891,9 @@ pub fn launch_chrome(options: &LaunchOptions) -> Result<ChromeProcess, String> {
+             }
+             Err(e) => {
+                 last_err = e;
++                if std::time::Instant::now() >= deadline {
++                    break;
++                }
+                 if attempt < max_attempts {
+                     // Use write! instead of eprintln! to avoid panicking
+                     // if the daemon's stderr pipe is broken (parent dropped it).
+@@ -906,7 +917,11 @@ pub fn launch_chrome(options: &LaunchOptions) -> Result<ChromeProcess, String> {
+     Err(last_err)
+ }
+ 
+-fn try_launch_chrome(chrome_path: &Path, options: &LaunchOptions) -> Result<ChromeProcess, String> {
++fn try_launch_chrome(
++    chrome_path: &Path,
++    options: &LaunchOptions,
++    deadline: std::time::Instant,
++) -> Result<ChromeProcess, String> {
+     let ChromeArgs {
+         args,
+         user_data_dir,
+@@ -988,9 +1003,6 @@ fn try_launch_chrome(chrome_path: &Path, options: &LaunchOptions) -> Result<Chro
+         format!("Failed to launch Chrome at {:?}: {}", chrome_path, e)
+     })?;
+ 
+-    // Shared overall deadline so we don't double-wait (poll + stderr fallback).
+-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+-
+     // Primary path: use DevToolsActivePort written into user-data-dir.
+     // This is more reliable on Windows than scraping stderr for "DevTools listening on ...",
+     // which can be missing/empty depending on how Chrome is launched.
+@@ -1082,30 +1094,41 @@ fn wait_for_devtools_active_port(
  }
  
  fn wait_for_ws_url_until(
@@ -187,7 +245,7 @@ index bf572f93..66385727 100644
  }
  
  fn chrome_launch_error(message: &str, stderr_lines: &[String]) -> String {
-@@ -1980,6 +1993,53 @@ mod tests {
+@@ -1980,6 +2003,53 @@ mod tests {
      use super::*;
      use crate::test_utils::EnvGuard;
  
@@ -241,6 +299,16 @@ index bf572f93..66385727 100644
      #[test]
      fn test_dev_shm_capacity_threshold() {
          assert!(dev_shm_is_too_small(64 * 1024 * 1024));
+@@ -2025,7 +2095,8 @@ exec sleep 60
+             headless: true,
+             ..Default::default()
+         };
+-        let mut chrome = try_launch_chrome(&executable, &options).unwrap();
++        let deadline = std::time::Instant::now() + CHROME_LAUNCH_TIME;
++        let mut chrome = try_launch_chrome(&executable, &options, deadline).unwrap();
+         let profile = chrome.temp_user_data_dir.clone().unwrap();
+         assert_eq!(
+             chrome.ws_url,
 diff --git a/cli/src/native/cdp/windows_process.rs b/cli/src/native/cdp/windows_process.rs
 index b8205933..c61a6467 100644
 --- a/cli/src/native/cdp/windows_process.rs

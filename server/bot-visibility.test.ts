@@ -11,6 +11,7 @@ import {
   memberFramePayload,
   noteSeen,
   parseVisibility,
+  readingEachListOnce,
   bodyThreadIds,
   pathSubject,
   requestThreadIds,
@@ -63,6 +64,16 @@ describe("visibility values", () => {
     expect(storedVisibility(undefined)).toBe("everyone");
     expect(storedVisibility("garbage")).toBe("admins");
     expect(storedVisibility({ people: "ada@example.test" })).toBe("admins");
+  });
+
+  it("remembers a list it read only while one reading lasts, also when that reading fails", () => {
+    const list = { people: ["ada@example.test"] };
+    expect(readingEachListOnce(() => storedVisibility(list) === storedVisibility(list))).toBe(true);
+    list.people = ["bob@example.test"];
+    expect(storedVisibility(list)).toEqual({ people: ["bob@example.test"] });
+    expect(() => readingEachListOnce(() => { storedVisibility(list); throw new Error("unreadable"); })).toThrow("unreadable");
+    list.people = [];
+    expect(storedVisibility(list)).toBe("admins");
   });
 
   it("lets admins and the owner see everything, and members only what names them", () => {

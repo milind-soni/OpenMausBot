@@ -24,6 +24,7 @@ describe("reviewed Windows browser dependency build", () => {
     expect(patch.toString()).toContain("std::path::absolute(program)");
     expect(patch.toString()).toContain("fn batch_command_line(");
     expect(patch.toString()).toContain("lines.recv_timeout(left)");
+    expect(patch.toString()).toContain("const CHROME_LAUNCH_TIME: Duration = Duration::from_secs(25);");
   });
 
   it("refuses unreviewed source archive bytes", () => {
