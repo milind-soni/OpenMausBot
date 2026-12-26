@@ -35,7 +35,7 @@ describe("the passkey notice a bot gets", () => {
 describe("the runtime router annotates tool answers from either engine", () => {
   const annotate = passkeyAnnotation("cloud");
   const old = { agentRpc: vi.fn(async () => page(PASSKEY_PAGE)) } as unknown as BrowserRuntime;
-  const chrome = { service: { agentRpc: vi.fn(async () => page(PASSKEY_PAGE)) } } as unknown as ChromeEngine;
+  const chrome = { current: () => true, service: { agentRpc: vi.fn(async () => page(PASSKEY_PAGE)) } } as unknown as ChromeEngine;
   const router = new RuntimeRouter(old, chrome, { annotate });
   const call = { name: "agent_browser_snapshot", arguments: {} };
 

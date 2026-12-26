@@ -27,7 +27,7 @@ suite("a browser script on the Chrome engine and real Chrome", () => {
     scriptFixtures(fx);
     real = await startService();
     // The router over the real service: the script tool lives there, above both engines.
-    router = new RuntimeRouter({} as BrowserRuntime, { service: real.service } as unknown as ChromeEngine);
+    router = new RuntimeRouter({} as BrowserRuntime, { service: real.service, current: () => true } as unknown as ChromeEngine);
   }, hostTimeout(240_000));
 
   afterAll(async () => {

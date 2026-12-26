@@ -13,7 +13,7 @@ import { sandboxDisabled } from "./chrome/host-setup.ts";
 import type { HostKind } from "./chrome/flags.ts";
 import { ChromeLauncher } from "./chrome/launcher.ts";
 import { ProcessRegistry, sweep } from "./chrome/processes.ts";
-import { browserRoot } from "./chrome/profile.ts";
+import { BRAVE_PROFILE, browserRoot } from "./chrome/profile.ts";
 import { browserLanguage, browserTimeZone, languageList } from "./chrome/wrapper.ts";
 import { displayScreen, parseDisplay } from "./display.ts";
 import { DESKTOP_SIZE, DisplaySupervisor, findXvnc } from "./desktop/displays.ts";
@@ -111,8 +111,9 @@ export class ChromeEngine {
       dataDir: options.dataDir,
       host: options.host,
       platform,
-      binary: async (profileVersion) => {
+      binary: async (profileVersion, key) => {
         const binary = await this.launcher.binary(profileVersion);
+        if (key.endsWith(BRAVE_PROFILE) !== (binary.source === "brave")) throw new Error("The browser was changed while this one was starting. Try again.");
         return { path: binary.path, identity: { ...binary.identity, product: binary.product } };
       },
       screen: () => (screen ??= displayScreen(options.host, { platform, env })),
@@ -152,6 +153,31 @@ export class ChromeEngine {
     return this.#options.cloudDisplay?.() === true && this.#displayRefused === null && this.displays.available;
   }
 
+  /** Brave keeps a profile of its own, as Chrome's cannot be opened by an older Chromium afterwards. Also while panes are
+   * wanted: a browser starts outside them when the app cannot show one. A session keeps the profile it has open, as a
+   * pane stays open when the browser outside it fails to start. */
+  browserKey(session: string, key: string): string {
+    const open = this.#targets.get(session);
+    if ((open === key || open === key + BRAVE_PROFILE) && this.service.profiles().some((profile) => profile.key === open && !profile.stopping && (profile.run || profile.starting))) return open;
+    return this.launcher.startsBrave() ? key + BRAVE_PROFILE : key;
+  }
+
+  /** The profile a target's session gets now, which a switch changes. */
+  #now({ session, key }: BrowserTarget): BrowserTarget {
+    return { session, key: this.browserKey(session, key.endsWith(BRAVE_PROFILE) ? key.slice(0, -BRAVE_PROFILE.length) : key) };
+  }
+
+  /** Whether a call's target is still the profile its session gets, after the call waited. */
+  current(target: BrowserTarget): boolean {
+    return this.#now(target).key === target.key;
+  }
+
+  /** Every browser it has open or is starting, also one no bot's turn used: a sign-in import or a login starts one too. */
+  open(): Array<[session: string, spec: { command: string; args: string[]; env: Record<string, string> }]> {
+    return this.service.profiles().filter((profile) => (profile.run || profile.starting) && !profile.stopping)
+      .map((profile) => [profile.session, { command: CHROME_ENGINE, args: [profile.key], env: {} }]);
+  }
+
   /** The spec a session gets on the new engine, remembered so its live view finds the profile. */
   spec(session: string, key: string): { command: string; args: string[]; env: Record<string, string> } {
     this.#targets.set(session, key);
@@ -162,7 +188,13 @@ export class ChromeEngine {
   cookieSink(target: BrowserTarget): CookieSink {
     const pane = this.#options.pane;
     if (pane && pane.wanted() && pane.backend.available) return pane.backend.cookieSink(target.key);
-    return cdpSink(async (method, params) => (await this.service.running(this.service.profile(target))).browser.connection.root.send(method, params));
+    // The browser chosen at the first write gets all of them: after a switch the rest is refused, not split over two.
+    let first: BrowserTarget | null = null;
+    return cdpSink(async (method, params) => {
+      first ??= this.#now(target);
+      if (!this.current(first)) throw new Error("The browser was changed during the import.");
+      return (await this.service.running(this.service.profile(first))).browser.connection.root.send(method, params);
+    });
   }
 
   /** Whether a session's browser runs as desktop panes now. */
@@ -217,13 +249,14 @@ export class ChromeEngine {
     await this.displays.closeAll();
   }
 
-  /** A deleted bot's or profile's browser: stopped, and its folder, downloads and screenshots gone. */
+  /** A deleted bot's or profile's browsers, Chrome and Brave: stopped, and their folders, downloads and screenshots gone. */
   async erase(request: { kind: "bot" | "profile"; id: string; partitionId: string }): Promise<boolean> {
     const key = request.kind === "bot" ? `bot:${request.id}` : `shared:${request.partitionId}`;
     const paneUsed = this.#options.pane?.backend.used(key) === true;
     if (!this.#everUsed() && !paneUsed) return true;
     try {
-      await this.service.erase(key);
+      // Panes keep one partition for both keys, cleared once neither browser can still write to it.
+      await Promise.all([key, key + BRAVE_PROFILE].map((each) => this.service.erase(each)));
       if (paneUsed) this.#options.pane?.backend.erase(key);
       return true;
     } catch (error) {
@@ -338,6 +371,7 @@ export class RuntimeRouter {
     if (vetted) return refuse(vetted);
     const full = method === "tools/call" && target ? await this.#room?.(session, spec, params) : null;
     if (full) return refuse(full, "no_room");
+    if (method === "tools/call" && target && !this.#chrome.current(target)) return refuse("The browser was changed while this call waited. Try again.");
     const afterClaim = method === "tools/call" ? this.#afterClaim : undefined;
     const dispatch = afterClaim ? () => {
       beforeDispatch?.();
