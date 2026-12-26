@@ -542,11 +542,14 @@ A conversation shared between them and one other person is handed to the other f
 after any failure: a share ends only once its conversation is saved as the other person's. When `conversation-shares.json`
 can't be read, every such request answers 500 and deletes no conversation, bot or file of theirs. Their sessions and the
 Bot API keys they made have ended by then, they are off every bot's sharing and ownership, and the routines in their
-private chats are paused (when that can't be saved either, a routine stays on until a further request pauses it, and the
-log says so). So are those in a chat they shared with one teammate, and they have to be turned on again afterwards. The
-file is kept, as `conversation-shares.json.unreadable` once something new is shared, and one that breaks after it as
-`conversation-shares.json.unreadable-<id>`. Repair or restore each of these files under the name it has now and restart:
-what was shared since is kept, and the next request finishes once none is left.
+private chats are paused. So are those in a chat they shared with one teammate, and they have to be turned on again
+afterwards. The file is kept, as `conversation-shares.json.unreadable` once something new is shared, and one that breaks
+after it as `conversation-shares.json.unreadable-<id>`. Repair or restore each of these files under the name it has now
+and restart: what was shared since is kept, and the next request finishes once none is left.
+
+When the disk can't be written either, those two are not final until a further request saves them: a key is refused at
+once but works again after a restart, and a routine stays on (the log names it). Once the disk can be written again,
+check that a request has answered `ok`: only then have the keys ended for good.
 
 What they did for the team stays, without them. A routine they wrote for a shared place (a bot, a group chat) keeps
 running as nobody's (`routinesHandedOver`): its asks go to the Admins, and it changes no bot's setup, until somebody who
