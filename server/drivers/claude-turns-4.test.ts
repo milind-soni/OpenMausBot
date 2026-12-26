@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { STEERED_CONTINUATION_GRACE_MS } from "./claude.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
 import * as procs from "../procs.ts";
@@ -440,6 +441,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(reply.text).not.toContain("gone");
     expect(fx.recorder.events.every((e) => e.turnId === turnId)).toBe(true);
 
+    await flushNativeLog("t-steer-images");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-steer-images.ndjson"), "utf8");
     expect(nativeLog).not.toContain(png.toString("base64"));
     const steer = nativeLog
@@ -615,6 +617,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const completed = await fx.recorder.until((e) => e.type === "turn.completed");
     expect(completed).toMatchObject({ turnId, ok: true });
     expect(fx.recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+    await flushNativeLog(threadId);
     const nativeLog = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8");
     expect(nativeLog).toContain('"isReplay":true');
     expect(nativeLog).not.toContain('"hold"');
@@ -644,6 +647,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(fx.recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
     expect(fx.recorder.events.filter((e) => e.type === "session.started")).toHaveLength(1);
     expect(JSON.parse(readFileSync(dump, "utf8")).argv).not.toContain("--replay-user-messages");
+    await flushNativeLog(threadId);
     expect(readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")).toContain('"hold"');
   });
 

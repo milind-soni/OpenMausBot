@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../data/instructions.ts";
 import type { ProviderDriver, ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { replyProblems } from "../harness/text-items.testkit.ts";
@@ -1359,6 +1360,7 @@ describe("structured tool execution boundaries", () => {
     expect(f.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("Stored receipt=") });
     expect(f.requests[1].messages.at(-1)?.content).not.toContain(API_KEY_CANARY);
     expect(JSON.stringify(f.recorder.events)).not.toContain(API_KEY_CANARY);
+    await flushNativeLog(f.threadId);
     expect(readFileSync(join(NATIVE_DIR, `${f.threadId}.ndjson`), "utf8")).not.toContain(API_KEY_CANARY);
   });
 
@@ -1672,6 +1674,7 @@ describe("structured tool execution boundaries", () => {
     await f.start({ approvalMode: "full" });
     expect(await f.completed()).toMatchObject({ ok: true });
     expect(f.effects()).toHaveLength(20);
+    await flushNativeLog(f.threadId);
     const log = readFileSync(join(NATIVE_DIR, `${f.threadId}.ndjson`), "utf8");
     expect(log.length).toBeLessThan(large.length);
     const outgoing = log.trim().split("\n").map((line) => JSON.parse(line) as { dir: string; msg: unknown })

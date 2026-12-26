@@ -1,4 +1,5 @@
 // The native tee goes into bug reports, so this checks that the writer actually redacts.
+import * as fsp from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -10,10 +11,15 @@ import type { RuntimeEvent } from "../contracts.ts";
 import { EventBus } from "../harness/bus.ts";
 import { appendNative, discardNativeLog, flushNativeLog, flushNativeLogs, streamedFragment } from "./native.ts";
 
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof fsp>();
+  return { ...real, appendFile: vi.fn(real.appendFile) };
+});
+
 beforeAll(() => ensureDirs());
 
 describe("appendNative", () => {
-  it("masks the tokens an ACP session/new hands the agent", () => {
+  it("masks the tokens an ACP session/new hands the agent", async () => {
     appendNative("t-native", {
       dir: "out",
       source: "acp",
@@ -33,6 +39,7 @@ describe("appendNative", () => {
       },
     });
 
+    await flushNativeLog("t-native");
     const log = readFileSync(join(NATIVE_DIR, "t-native.ndjson"), "utf8");
     expect(log).not.toContain("box_live_dontlogme");
     expect(log).toContain("session/new");
@@ -40,7 +47,7 @@ describe("appendNative", () => {
     expect(log).toContain("boat-7");
   });
 
-  it("keeps the length of inline screenshots and files, never their bytes", () => {
+  it("keeps the length of inline screenshots and files, never their bytes", async () => {
     const png = "iVBORw0KGgo".padEnd(150_000, "A");
     const pdf = "JVBERi0xLjQ".padEnd(5_000, "B");
     const acp = "R0lGODlh".padEnd(3_000, "C");
@@ -59,7 +66,7 @@ describe("appendNative", () => {
         small: { type: "image", source: { type: "base64", media_type: "image/png", data: "[image data: 12 base64 chars]" } },
       },
     });
-    flushNativeLog("t-inline");
+    await flushNativeLog("t-inline");
     const line = JSON.parse(readFileSync(join(NATIVE_DIR, "t-inline.ndjson"), "utf8").trim());
     const blocks = line.msg.message.content[0].content;
     expect(blocks[0].source).toEqual({ type: "base64", media_type: "image/png", data: "[image data: 150000 base64 chars]" });
@@ -70,23 +77,23 @@ describe("appendNative", () => {
     expect(line.msg.message.content[0].tool_use_id).toBe("shot-1");
   });
 
-  it("still masks secrets in long text that is not an inline payload", () => {
+  it("still masks secrets in long text that is not an inline payload", async () => {
     const key = `sk-ant-${"k".repeat(40)}`;
     appendNative("t-long", {
       dir: "in",
       source: "acp",
       msg: { data: `${"log line ".repeat(500)}ANTHROPIC_API_KEY=${key}`, result: { type: "text", data: `${"x".repeat(2_000)} ${key}` } },
     });
-    flushNativeLog("t-long");
+    await flushNativeLog("t-long");
     const log = readFileSync(join(NATIVE_DIR, "t-long.ndjson"), "utf8");
     expect(log).not.toContain(key);
     expect(log).toContain("«redacted");
     expect(log).toContain("log line log line");
   });
 
-  it("writes the log private to the user", () => {
+  it("writes the log private to the user", async () => {
     appendNative("t-mode", { dir: "in", source: "acp", msg: { hello: "world" } });
-    flushNativeLog("t-mode");
+    await flushNativeLog("t-mode");
     const mode = statSync(join(NATIVE_DIR, "t-mode.ndjson")).mode & 0o777;
     // Windows does not implement POSIX modes; everywhere else, owner-only
     if (process.platform !== "win32") expect(mode).toBe(0o600);
@@ -106,8 +113,8 @@ const rows = (threadId: string) => existsSync(file(threadId))
   : [];
 
 describe("the native tee", () => {
-  beforeEach(() => {
-    flushNativeLogs();
+  beforeEach(async () => {
+    await flushNativeLogs();
     rmSync(NATIVE_DIR, { recursive: true, force: true });
     ensureDirs();
   });
@@ -124,7 +131,7 @@ describe("the native tee", () => {
     expect(streamedFragment("acp", { method: "session/update" })).toBe(false);
   });
 
-  it("holds incoming lines, in order, until a flush or the timer, and writes what it sent at once", () => {
+  it("holds incoming lines, in order, until a flush or the timer, and writes what it sent at once", async () => {
     vi.useFakeTimers();
     try {
       appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "system", n: 1 } });
@@ -132,27 +139,43 @@ describe("the native tee", () => {
       appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "assistant", n: 2 } });
       expect(rows("t-held")).toEqual([]);
       appendNative("t-held", { dir: "out", source: "claude.sdk.message", msg: { type: "user", n: 3 } });
+      await flushNativeLog("t-held");
       expect(rows("t-held").map((row) => row.msg.n)).toEqual([1, 2, 3]);
       appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "result", n: 4 } });
       vi.advanceTimersByTime(300);
+      await flushNativeLogs();
       expect(rows("t-held").map((row) => row.msg.n)).toEqual([1, 2, 3, 4]);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("writes a thread's held lines when its turn ends on the bus", () => {
+  it("writes an out line through the async fs API, never on the caller's stack", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const real = await vi.importActual<typeof fsp>("node:fs/promises");
+    vi.mocked(fsp.appendFile).mockClear().mockImplementationOnce((...args) => gate.then(() => real.appendFile(...args)));
+    appendNative("t-offloop", { dir: "out", source: "acp", msg: { n: 1 } });
+    // A synchronous write would still be parked inside `gate`; a stalled log target cannot freeze this stack.
+    await vi.waitFor(() => { expect(vi.mocked(fsp.appendFile)).toHaveBeenCalledOnce(); });
+    release();
+    await flushNativeLog("t-offloop");
+    expect(rows("t-offloop").map((row) => row.msg.n)).toEqual([1]);
+  });
+
+  it("writes a thread's held lines when its turn ends on the bus", async () => {
     const bus = new EventBus(() => {});
     appendNative("t-turn-end", { dir: "in", source: "claude.sdk.message", msg: { type: "assistant", n: 1 } });
     bus.publish({ eventId: "e1", provider: "claudeAgent", threadId: "t-turn-end", createdAt: new Date().toISOString(), type: "turn.completed", ok: true } as unknown as RuntimeEvent);
+    await flushNativeLog("t-turn-end");
     expect(rows("t-turn-end").map((row) => row.msg.n)).toEqual([1]);
   });
 
-  it("drops a deleted thread's held lines, so no flush recreates its log", () => {
+  it("drops a deleted thread's held lines, so no flush recreates its log", async () => {
     appendNative("t-deleted", { dir: "in", source: "claude.sdk.message", msg: { type: "assistant" } });
     discardNativeLog("t-deleted");
-    flushNativeLog("t-deleted");
-    flushNativeLogs();
+    await flushNativeLog("t-deleted");
+    await flushNativeLogs();
     expect(existsSync(file("t-deleted"))).toBe(false);
   });
 

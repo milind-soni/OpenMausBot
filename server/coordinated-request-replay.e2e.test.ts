@@ -28,8 +28,12 @@ it("replays received teammate requests as historical input after an instance swi
       { modelSelection: { instanceId: "codex", model, effort: "medium" }, approvalMode: "ask" }, "PATCH");
     const saved = (threadId: string) => readRegistry(info.dataDir).bots.find((bot: any) => bot.id === receiver.id)!
       .tasks!.find((task: any) => task.threadId === threadId)!;
-    const nativeTurns = (threadId: string) => readFileSync(join(info.dataDir, "native", `${threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line)).filter((line) => line.dir === "out" && line.msg?.method === "turn/start");
+    const nativeTurns = (threadId: string) => {
+      try {
+        return readFileSync(join(info.dataDir, "native", `${threadId}.ndjson`), "utf8")
+          .trim().split("\n").map((line) => JSON.parse(line)).filter((line) => line.dir === "out" && line.msg?.method === "turn/start");
+      } catch { return [] as never[]; }
+    };
     const prompt = (turn: any): string => turn.msg.params.input.map((part: any) => part.text ?? "").join("\n");
     const handOn = async (brief: string, reply: string) => {
       writeFileSync(planPath, JSON.stringify({
@@ -61,6 +65,7 @@ it("replays received teammate requests as historical input after an instance swi
     expect(switched.rewound).not.toBe(true);
     expect(switched.resumeCursors[second.instanceId]).toBeUndefined();
     await handOn("CURRENT_PEER_REQUEST answer this new check", "CURRENT_PEER_REPLY checked");
+    await expect.poll(() => nativeTurns(child.threadId).length, { timeout: 10_000 }).toBe(2);
     expect(nativeTurns(child.threadId)).toHaveLength(2);
     const text = prompt(nativeTurns(child.threadId)[1]);
     const lines = text.split("\n");
@@ -78,6 +83,7 @@ it("replays received teammate requests as historical input after an instance swi
     expect(saved(child.threadId).lastInstanceId).toBe(second.instanceId);
     expect((await api(`/api/threads/${child.threadId}/messages`)).messages.some((message: any) => message.role === "user")).toBe(false);
     await handOn("THIRD_PEER_REQUEST keep this session", "THIRD_PEER_REPLY checked");
+    await expect.poll(() => nativeTurns(child.threadId).length, { timeout: 10_000 }).toBe(3);
     expect(nativeTurns(child.threadId)).toHaveLength(3);
     const next = prompt(nativeTurns(child.threadId)[2]);
     expect(next).not.toMatch(/OLD_PEER_REQUEST|OLD_PEER_REPLY|CURRENT_PEER_REQUEST/);
