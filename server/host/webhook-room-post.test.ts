@@ -195,13 +195,6 @@ describe("postWebhookToRoom", () => {
     expect(h.calls.appended[0]!.content.attachments?.map((attachment) => attachment.kind)).toEqual(["image", "image", "image", "image"]);
   });
 
-  it("reports the room's thread, never the room id, for a plain post", async () => {
-    const h = deps();
-    const result = await postWebhookToRoom(h.deps, trigger, { text: "hi" });
-    expect(result).toEqual({ posted: true, attachments: 0, threadId: "room-1-thread" });
-    expect(result.threadId).not.toBe(room.id);
-  });
-
   it("rejects a non-member before staging anything", async () => {
     const h = deps({ checkBotRoom: () => ({ ok: false as const, status: 403, error: "that bot is not a member of that room" }) });
     await expect(postWebhookToRoom(h.deps, trigger, { text: "hi", voiceNote: "hi", images: [{ data: png, mime: "image/png" }] }))

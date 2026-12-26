@@ -1,6 +1,6 @@
 // The real sidecar process and the real relay process, with a fake harness, driven by the reference phone.
 import { createHash, randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { SessionClosed } from "../../src/e2e/session.ts";
 import { attachmentByte } from "./fake-harness.ts";
@@ -16,9 +16,9 @@ let deviceId = "";
 beforeAll(async () => {
   relayPort = await freePort();
   rig = await startRig(async (publicKey) => {
-    relay = await spawnRelay(publicKey, relayPort);
+    relay = await spawnRelay(publicKey, relayPort, true);
     return relay.url;
-  });
+  }, true);
 }, 30_000);
 
 afterAll(async () => {
@@ -108,12 +108,21 @@ describe("the sidecar's end-to-end connection, through the real relay", () => {
   });
 
   it(`waits ${LONG ? 105 : 35} s for headers without a deadline of its own`, async () => {
-    rig.harness.provideWaitMs = LONG ? 104_000 : 35_000;
+    // The phone's own timers; the sidecar's and the relay's are moved on with them.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"], shouldAdvanceTime: true });
     const session = await rig.viaRelay(await state(), deviceToken);
-    const reply = await http(session, "POST", "/api/bots/b1/secret-cards/c1/provide", { token: deviceToken, body: "{}", headers: { "content-type": "application/json" } });
+    const asked = new Promise<() => void>((resolve) => { rig.harness.onProvide = resolve; });
+    const [reply] = await Promise.all([
+      http(session, "POST", "/api/bots/b1/secret-cards/c1/provide", { token: deviceToken, body: "{}", headers: { "content-type": "application/json" } }),
+      asked.then(async (answer) => {
+        // In steps far shorter than the ten seconds a ping's answer may take, so each answer gets through in time.
+        for (let waited = 0; waited < (LONG ? 104_000 : 35_000); waited += 250) await Promise.all([vi.advanceTimersByTimeAsync(250), rig.pass(250), relay.pass(250)]);
+        answer();
+      }),
+    ]);
     expect(json(reply)).toEqual({ provided: true });
     session.shutdown();
-    rig.harness.provideWaitMs = 0;
+    vi.useRealTimers();
   }, 120_000);
 
   it("resumes the event stream from its cursor after the relay process dies, with no loss and no duplicates", async () => {

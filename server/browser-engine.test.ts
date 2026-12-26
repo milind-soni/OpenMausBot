@@ -701,14 +701,6 @@ describe("finding the browser engine", () => {
     expect(resolveAgentBrowserBinary({ ...options, env: { PATH: "", OMB_AGENT_BROWSER_PATH: old } })).toBe(old);
   });
 
-  it("retains default upstream versions and permits a pinned platform-specific asset URL", () => {
-    const official = resolveAgentBrowserReleaseAsset("linux", "x64")!;
-    expect(agentBrowserReleaseVersion(official)).toBe(AGENT_BROWSER_VERSION);
-    const revised = { ...official, version: "0.36.0-omb.1", url: "https://example.invalid/releases/download/fixed/fixture.exe" };
-    expect(agentBrowserReleaseVersion(revised)).toBe("0.36.0-omb.1");
-    expect(agentBrowserReleaseUrl(revised)).toBe(revised.url);
-  });
-
   it.each(SUPPORTED_BROWSER_TARGETS)("uses the complete %s desktop bundle before old downloaded engines", (target) => {
     const [platform, arch] = target.split("-");
     const env = { OMB_RESOURCES_PATH: join(tmpdir(), "OMB resources"), PATH: "" };

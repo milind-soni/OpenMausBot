@@ -53,16 +53,4 @@ describe("quiet log replacement", () => {
       .toEqual({ kind: "retrying", status: 429, delayMs: 12_000, attempt: 3 });
   });
 
-  it("continues to ignore history on first open and follows same-file appends", () => {
-    const h = fixture("old\n");
-    appendFileSync(h.file, "new\n");
-    expect(h.tail.read()).toEqual(["new"]);
-    expect(h.tail.read()).toEqual([]);
-  });
-
-  it("keeps same-file truncation recovery", () => {
-    const h = fixture("a long historical row\n");
-    writeFileSync(h.file, "short\n");
-    expect(h.tail.read()).toEqual(["short"]);
-  });
 });

@@ -43,9 +43,10 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
-const show = async () => {
+/** Draws the card and waits until it is as `look` says: with its content, which loads on demand, or empty. */
+const show = async (look = ":not(:empty)") => {
   await act(async () => { root.render(createElement(RichMessageRow, { botId: "kiwi", botName: "Kiwi", threadId: "t-kiwi", message: card })); });
-  await vi.waitFor(() => expect(container.querySelector("[data-ai-sign-in], [data-admin-only], [data-settings-card]:not(:empty)")).not.toBeNull(), { timeout: 5000 }).catch(() => {});
+  await vi.waitFor(() => expect(container.querySelector(`[data-settings-card]${look}`)).not.toBeNull(), { timeout: 5000 });
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
 };
 const rows = () => [...container.querySelectorAll("[data-simple-engine]")].map((row) => row.getAttribute("data-simple-engine"));
@@ -66,7 +67,7 @@ describe("the AI sign-in card in chat", () => {
     expect(rows()).toEqual([]);
     expect(container.querySelector("[data-admin-only]")?.textContent).toBe("Only an admin of this installation can change this.");
     fixture.team = {};
-    await show();
+    await show(":empty");
     expect(rows()).toEqual([]);
     expect(container.querySelector("[data-admin-only]")).toBeNull();
   });

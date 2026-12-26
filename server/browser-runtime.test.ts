@@ -13,8 +13,9 @@ import { BrowserSteps, type StepCall, type StepContext } from "./browser-steps.t
 import { FakeRelay } from "./testing/fake-relay.ts";
 
 const runtimes: BrowserRuntime[] = [];
+// The fake engine is a process of its own, and a busy machine can take seconds to start one.
 function runtime(options: ConstructorParameters<typeof BrowserRuntime>[0] = {}) {
-  const value = new BrowserRuntime({ requestTimeoutMs: 1_000, takeoverTimeoutMs: 100, idleMs: 1_000, ...options });
+  const value = new BrowserRuntime({ requestTimeoutMs: 10_000, takeoverTimeoutMs: 100, idleMs: 1_000, ...options });
   runtimes.push(value);
   return value;
 }
@@ -1018,7 +1019,7 @@ describe("server-owned browser MCP runtime", () => {
   });
 
   it.each(["hang", "crash"])("lets a person take the browser once the engine answers after a lost %s call, without a restart", async (name) => {
-    const value = runtime({ requestTimeoutMs: 250, recoveryCheckMs: 1_000, takeoverTimeoutMs: 2_000 });
+    const value = runtime({ requestTimeoutMs: 250, recoveryCheckMs: 1_000, takeoverTimeoutMs: 15_000 });
     const daemon = daemonSpec();
     try {
       await expect(value.agentRpc("s", daemon.spec, "tools/call", { name }))
@@ -1048,7 +1049,7 @@ describe("server-owned browser MCP runtime", () => {
     try {
       await value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" });
       const waiting = value.agentRpc("s", daemon.spec, "tools/call", { name: "echo" }).catch(() => undefined);
-      await vi.waitFor(() => expect(daemon.calls()).toContain("agent_browser_get_url"));
+      await vi.waitFor(() => expect(daemon.calls()).toContain("agent_browser_get_url"), { timeout: 10_000 });
       const closeBrowser = vi.fn(async () => { rmSync(daemon.busy, { force: true }); });
       await value.restart("s", "person", closeBrowser);
       expect(closeBrowser).toHaveBeenCalledOnce();
@@ -1280,7 +1281,7 @@ describe("around each bot call (browser-steps.ts)", () => {
     }) };
     const value = runtime({ steps: planned, remote: () => remote });
     const call = value.agentRpc("s", spec(), "tools/call", { name: "agent_browser_click", arguments: { selector: "@e1" } }, undefined, ctx).catch((error: unknown) => error);
-    await vi.waitFor(() => expect(log).toEqual(["plan agent_browser_click"]));
+    await vi.waitFor(() => expect(log).toEqual(["plan agent_browser_click"]), { timeout: 10_000 });
     let taken = false;
     const take = value.take("s", "owner").then((waited) => { taken = true; return waited; });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1512,7 +1513,7 @@ describe("around each bot call (browser-steps.ts)", () => {
     let release: (() => void) | undefined;
     steps.before.mockImplementationOnce(async (call: StepCall) => { await new Promise<void>((resolve) => { release = resolve; }); return { tool: call.tool } as never; });
     const reopening = value.agentRpc("s", spec(), "tools/call", { name: "echo", arguments: { text: "reopen" } }, undefined, ctx) as Promise<{ content: Array<{ text: string }> }>;
-    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"), { timeout: 10_000 });
     await expect(value.agentRpc("s", spec(), "tools/call", { name: "echo", arguments: { text: "behind" } }, undefined, ctx))
       .resolves.toEqual({ isError: true, content: [{ type: "text", text: "Your previous browser call is still running; wait for it to finish, then call again." }] });
     release!();
@@ -1537,18 +1538,24 @@ describe("around each bot call (browser-steps.ts)", () => {
 
   it("answers within the call budget when the reads after an action hang, and treats the call as lost until the engine answers", async () => {
     const { steps } = hook();
+    const reading = deferred();
     const stuck = deferred<{ parts: []; launched: false }>();
-    steps.after.mockImplementationOnce(() => stuck.promise);
+    steps.after.mockImplementationOnce(() => { reading.resolve(); return stuck.promise; });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const value = runtime({ steps, callBudgetMs: 600, followUpReserveMs: 100 });
-    const started = Date.now();
-    const answer = await value.agentRpc("s", spec(), "tools/call", { name: "echo" }, undefined, ctx) as { isError?: boolean; content: Array<{ text: string }> };
-    expect(Date.now() - started).toBeLessThan(1_500);
-    expect(answer).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this echo call") }] });
-    expect(value.interrupted("s")).toBe(true);
-    stuck.resolve({ parts: [], launched: false });
-    await expect(value.agentRpc("s", spec(), "tools/call", { name: "echo" }, undefined, ctx))
-      .resolves.toMatchObject({ content: [{ text: expect.stringContaining("earlier echo call that did not answer has ended") }] });
-    expect(value.interrupted("s")).toBe(false);
+    try {
+      const lost = value.agentRpc("s", spec(), "tools/call", { name: "echo" }, undefined, ctx);
+      await reading.promise;
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await lost).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this echo call") }] });
+      expect(value.interrupted("s")).toBe(true);
+      stuck.resolve({ parts: [], launched: false });
+      await expect(value.agentRpc("s", spec(), "tools/call", { name: "echo" }, undefined, ctx))
+        .resolves.toMatchObject({ content: [{ text: expect.stringContaining("earlier echo call that did not answer has ended") }] });
+      expect(value.interrupted("s")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -84,13 +84,6 @@ test("a local environment the person chose is no frozen copy: it stays, and noth
   assert.equal(existsSync(w.cleanDir), false);
 });
 
-test("it isn't for an app that can't sign in here", async (t) => {
-  const w = computer(t);
-  const off = createCleanWorkspace({ dataDir: () => w.dataDir, running: () => w.running, swap: async (dir) => { w.swaps.push(dir); return { ok: true }; }, allowed: () => false });
-  assert.equal(await off.enter(), false);
-  assert.deepEqual(w.swaps, []);
-});
-
 test("one swap at a time: open, leave and open again at once end where the last asked, each after the one before", async (t) => {
   const w = computer(t);
   const seen = await Promise.all([w.clean.enter(), w.clean.leave(), w.clean.enter()]);

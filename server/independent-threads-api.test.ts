@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { handleToolCall, request } from "../scripts/mcp-server.ts";
@@ -17,10 +17,13 @@ describe("independent bot tasks through the isolated control surface", () => {
   let session: VerificationServer;
   const cuaRecordDir = mkdtempSync(join(tmpdir(), "omb-independent-cua-"));
   const cuaRecord = join(cuaRecordDir, "cua-connection.json");
-  afterAll(() => rmSync(cuaRecordDir, { recursive: true, force: true }));
   let models: string[];
+  /** What the server started with: its own bot, and how many threads one bot runs at once. */
+  let starters: Set<string>, threads: unknown;
+  /** This test's own folder for the engine's dumps and gates, which are named by model. */
+  let turns: string;
   const sockets: Socket[] = [];
-  let evidence: Array<Record<string, unknown>>;
+  const evidence: Array<Record<string, unknown>> = [];
 
   const api = async (method: string, path: string, body?: unknown, fromApp = false) => {
     const response = await fetch(`${session.info.url}${path}`, {
@@ -51,7 +54,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     return result;
   };
   const botState = async (botId: string) => (await tool("list_bots", {})).bots.find((bot: any) => bot.id === botId);
-  const modelFile = (model: string, extension: string) => join(session.info.dataDir, `${model.replace(/[^\w-]/g, "_")}.${extension}`);
+  const modelFile = (model: string, extension: string) => join(turns, `${model.replace(/[^\w-]/g, "_")}.${extension}`);
   const dump = async (model: string) => {
     await expect.poll(() => existsSync(modelFile(model, "json")), { timeout: 15_000 }).toBe(true);
     return JSON.parse(readFileSync(modelFile(model, "json"), "utf8"));
@@ -71,44 +74,75 @@ describe("independent bot tasks through the isolated control surface", () => {
     return answers;
   };
 
-  beforeEach(async () => {
+  // One server for all: every test has bots, threads and gates of its own.
+  beforeAll(async () => {
     // The approval deadline fires only on a marker file.
-    // Each server hears the desktop app's driver record from its parent, as the app's own server does; absent, there is none.
-    rmSync(cuaRecord, { force: true });
+    // The server hears the desktop app's driver record from its parent, as the app's own server does; absent, there is none.
     // The gated fake goes into the configuration before the first start: set through the API afterwards, the server set
     // Claude up a second time.
     const gated = (config: Record<string, any>, dataDir: string) => {
       const wrapper = join(dataDir, "gated-claude.mjs");
+      writeFileSync(join(dataDir, "turns"), dataDir);
       const fake = pathToFileURL(join(process.cwd(), "server/testing/fake-claude-cli.ts")).href;
       writeFileSync(wrapper, [
         "#!/usr/bin/env node",
+        'import { readFileSync } from "node:fs";',
         'import { join } from "node:path";',
+        `const turns = readFileSync(${JSON.stringify(join(dataDir, "turns"))}, "utf8");`,
         'const at = process.argv.indexOf("--model");',
         'const model = (at < 0 ? "probe" : process.argv[at + 1]).replace(/[^\\w-]/g, "_");',
         'process.env.FAKE_CLAUDE_MODE = "slow";',
         'process.env.OMB_FIXTURE_CWD = process.cwd();',
-        `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(dataDir)}, model + ".gate");`,
-        `process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(dataDir)}, model + ".json");`,
+        'process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(turns, model + ".gate");',
+        'process.env.FAKE_CLAUDE_DUMP = join(turns, model + ".json");',
         `await import(${JSON.stringify(fake)});`,
       ].join("\n"), { mode: 0o700 });
       config.instances.claude.config.cli = wrapper;
     };
     session = await launchVerificationServer({ ...process.env, OMB_TEST_APPROVAL_CLOCK: "1", OMB_TEST_DESKTOP_CUA_CONNECTION: cuaRecord },
       undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, gated);
-    evidence = [{ fixture: session.info }];
+    evidence.push({ fixture: session.info });
+    starters = new Set((await api("GET", "/api/bots?messages=0")).body.bots.map((bot: any) => bot.id));
+    threads = (await api("GET", "/api/config")).body.threads;
     const catalog = await tool("list_available_models", {});
     models = catalog.instances.find((instance: any) => instance.instanceId === "claude").models.options.map((model: any) => model.id);
     expect(models.length).toBeGreaterThanOrEqual(2);
   }, 30_000);
 
-  afterEach(async () => {
-    for (const socket of sockets.splice(0)) socket.destroy();
+  afterAll(async () => {
+    rmSync(cuaRecordDir, { recursive: true, force: true });
     if (!session) return;
     const evidencePath = `${session.info.logPath}.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
     console.info(JSON.stringify({ ...session.info, evidencePath }));
     await session.close();
   });
+
+  beforeEach(({ task }) => {
+    evidence.push({ test: task.name });
+    turns = mkdtempSync(join(session.info.dataDir, "turns-"));
+    writeFileSync(join(session.info.dataDir, "turns"), turns);
+  });
+
+  // Nothing of a test's runs on into the next: its rooms and bots are stopped and deleted.
+  afterEach(async () => {
+    for (const socket of sockets.splice(0)) socket.destroy();
+    for (const left of [cuaRecord, join(session.info.dataDir, "expire-approvals")]) rmSync(left, { force: true });
+    await expect.poll(async () => {
+      const { groups, bots } = (await api("GET", "/api/bots?messages=0")).body;
+      for (const group of groups) {
+        await api("POST", `/api/groups/${group.id}/interrupt`, {});
+        await api("DELETE", `/api/groups/${group.id}`);
+      }
+      const made = bots.filter((bot: any) => !starters.has(bot.id));
+      for (const bot of made) {
+        for (const task of bot.tasks) if (task.busy) await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: task.threadId });
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+      return groups.length + made.length;
+    }, { timeout: 20_000 }).toBe(0);
+    expect((await api("PATCH", "/api/config", { threads })).status).toBe(200);
+  }, 30_000);
 
   it("denies the permission from its desktop notification once and ignores a replay", async () => {
     const bot = (await tool("create_bot", { name: "Scout", instance_id: "claude", model: models[0] })).bot;
@@ -695,7 +729,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const created = await tool("create_bot", { name: "Shared project fixture", instance_id: "claude", model: models[0] });
     const botId = created.bot.id;
     const taskA = created.bot.activeTaskId;
-    const cwd = join(session.info.dataDir, "selected-project");
+    const cwd = join(turns, "selected-project");
     mkdirSync(cwd);
     expect((await api("PATCH", `/api/bots/${botId}`, { cwd })).status).toBe(200);
     await control(["send", "--bot", botId, "--task", taskA, "--text", "PROJECT_A"]);
