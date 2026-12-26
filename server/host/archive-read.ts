@@ -3,7 +3,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { Store } from "../store.ts";
 import type { PlaceInbox } from "./place-inbox.ts";
 import type { PersonInbox } from "./person-inbox.ts";
-import type { createPersonRooms } from "./room-reads.ts";
+import { RoomReadsUnavailable, type createPersonRooms } from "./room-reads.ts";
 
 import { sameArchive, archiveJournal, type ArchiveSnapshot } from "./archive-journal.ts";
 
@@ -94,7 +94,13 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     const items = deps.team
       ? (recipient ? deps.inbox.archiveItems(recipient, threadId) : [])
       : deps.place?.archiveItems(auth, threadId) ?? [];
-    const saved = snapshot(threadId, person, recipient, items);
+    let saved: ArchiveSnapshot | undefined;
+    try {
+      saved = snapshot(threadId, person, recipient, items);
+    } catch (error) {
+      if (error instanceof RoomReadsUnavailable) return;
+      throw error;
+    }
     if (!saved) return;
     const archiveReadId = deps.journal.prepare(saved);
     return Object.assign(() => {

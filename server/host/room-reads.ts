@@ -12,6 +12,8 @@ import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { GroupRecord } from "../store.ts";
 
+export class RoomReadsUnavailable extends Error {}
+
 const ROOM_READS_FILE = "room-reads.json";
 /** The lines of a long conversation read back in one go ahead of a list. */
 const READ_STEP = 50;
@@ -116,7 +118,7 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
     }
   }
   const requireLoaded = () => {
-    if (unavailable) throw new Error("Room reads could not be loaded");
+    if (unavailable) throw new RoomReadsUnavailable("Room reads could not be loaded");
   };
   const write = (next: typeof reads) => {
     requireLoaded();
