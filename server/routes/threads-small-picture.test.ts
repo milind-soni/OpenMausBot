@@ -19,9 +19,9 @@ import { createThreadRoutes, type ThreadRouteDeps } from "./threads.ts";
 const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" };
 const PICTURE = testPng(900, 700, (x, y) => [noise(x, y) + 100, noise(y, x), 60]);
 const servers: Server[] = [];
-let allowed = true, signedIn = true, routineOnly = false;
+let allowed = true, signedIn = true, routineShown = true;
 
-beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); mkdirSync(ATTACHMENTS_DIR, { recursive: true }); allowed = true; signedIn = true; routineOnly = false; });
+beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); mkdirSync(ATTACHMENTS_DIR, { recursive: true }); allowed = true; signedIn = true; routineShown = true; });
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
   await smallPictures.close();
@@ -29,7 +29,7 @@ afterEach(async () => {
 
 async function serve() {
   const store = new Store(() => sonnet);
-  const deps = { store, viewerFor: () => ({}), visibleTo: () => ({ bot: () => true, group: () => true, thread: () => allowed, attachment: () => allowed, filtersThreads: routineOnly, attachmentShownWithoutThreads: () => allowed && !routineOnly }), workspaceAccess: () => null, desktopMutationToken: () => undefined, companionMutationToken: () => undefined, cliOwnerToken: () => undefined, userName: () => "Ada", sessions: { isLive: () => signedIn }, messageFileRootsForThread: () => [DATA_DIR] } as unknown as ThreadRouteDeps;
+  const deps = { store, viewerFor: () => ({}), visibleTo: () => ({ bot: () => true, group: () => true, thread: () => allowed, attachment: () => allowed }), subjectVisible: () => allowed && routineShown, workspaceAccess: () => null, desktopMutationToken: () => undefined, companionMutationToken: () => undefined, cliOwnerToken: () => undefined, userName: () => "Ada", sessions: { isLive: () => signedIn }, messageFileRootsForThread: () => [DATA_DIR] } as unknown as ThreadRouteDeps;
   const routes = [createThreadRoutes(deps)];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -71,16 +71,10 @@ it("a deleted picture's small copy is gone with it, although the server made one
   expect((await get(url)).status).toBe(404);
 });
 
-it("on a Team Cloud, a picture no conversation or bot shows goes out whole without waiting for a copy", async () => {
-  const { get } = await serve();
-  const url = `/api/attachments/${saveImage(PICTURE, "image/png").path.split(/[\\/]/).at(-1)}?side=288`;
-  routineOnly = true;
-  expect(await get(url)).toMatchObject({ status: 200, type: "image/png", whole: true });
-});
-
 it.each([
   ["deleted", (path: string) => deleteAttachment(path), 404],
   ["hidden from this person", () => { allowed = false; }, 404],
+  ["part of a routine that is then hidden from this person", () => { routineShown = false; }, 404],
   ["asked for by someone who then signs out", () => { signedIn = false; }, 401],
 ] as const)("a picture %s while its copy is drawn is not sent", async (when, change, status) => {
   const { store, get } = await serve();
@@ -88,10 +82,10 @@ it.each([
   const { path } = saveImage(PICTURE, "image/png");
   const screen = store.appendMessage(bot.threadId, { role: "bot", kind: "screen", png: PICTURE.toString("base64"), mime: "image/png" });
   const of = smallPictures.of.bind(smallPictures);
-  const asks = [`/api/attachments/${path.split(/[\\/]/).at(-1)}?side=288`, ...(when === "deleted" ? [] : [`/api/threads/${bot.threadId}/messages/${screen.id}/image?side=288`])];
+  const asks = [`/api/attachments/${path.split(/[\\/]/).at(-1)}?side=288`, ...(when === "deleted" || when.startsWith("part of a routine") ? [] : [`/api/threads/${bot.threadId}/messages/${screen.id}/image?side=288`])];
   try {
     for (const ask of asks) {
-      allowed = signedIn = true;
+      allowed = signedIn = routineShown = true;
       smallPictures.of = async (...args) => { const small = await of(...args); change(path); return small; };
       expect((await get(ask)).status, ask).toBe(status);
     }

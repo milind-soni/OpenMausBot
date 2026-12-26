@@ -16,7 +16,7 @@ import {
 } from "../attachments.ts";
 import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
-import { memberGroup, type Viewer, type VisibleSet } from "../bot-visibility.ts";
+import { memberGroup, type PathSubject, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import { readDepartmentMeta } from "../section-context.ts";
 import { pageBotTasks, withoutFinishedRuns } from "../thread-paging.ts";
 import { asksForActiveRuns, asksForThreadPages, narrowedBot } from "./thread-pages.ts";
@@ -25,7 +25,7 @@ import { speakerOf, type PersonName } from "../replies.ts";
 import type { Coordinator } from "../coordinator.ts";
 import type { WorkspaceAccess } from "../enterprise.ts";
 import type { GroupUsageReader } from "../group-thread-usage.ts";
-import { readMessage, searchMessagesAsync, threadsReferencing } from "../message-db.ts";
+import { readMessage, searchMessagesAsync } from "../message-db.ts";
 import { threadGoalPage } from "../message-db-goals.ts";
 import { cappedMediaRange, MessageMediaLinks, STREAMABLE_MEDIA_MIMES } from "../message-media-links.ts";
 import {
@@ -81,6 +81,7 @@ export interface ThreadRouteDeps {
   /** The bots in this person's own order (a Team Cloud's User); the team's order anywhere else. */
   botOrderFor?(auth: RequestAuth, bots: readonly BotRecord[]): readonly BotRecord[];
   visibleTo(viewer: Viewer): VisibleSet;
+  subjectVisible(subject: PathSubject, visible: VisibleSet): boolean;
   /** Whether a Team Cloud's page may ask for each bot on the person's own chat (`?own=1`). */
   opensOwnChats?(): boolean;
   /** A Team Cloud: gives a member their own MausBot once, before their first list of bots. */
@@ -108,7 +109,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     store, userName: userNameFor, sessions, groupUsageReader, lendingEnabled,
     hostedWorkspace: HOSTED_WORKSPACE, sessionCookie: SESSION_COOKIE, loopback: LOOPBACK, defaultPage: DEFAULT_PAGE,
     pageSize, messagePage, messagePageBefore, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
-    botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo,
+    botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, subjectVisible,
   } = deps;
   const mediaLinks = new MessageMediaLinks();
   const snapshotPage = (threadId: string, limit: number | undefined, tail: number | undefined, cursor: string | undefined) =>
@@ -583,16 +584,11 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       };
       const side = smallPictureSide(url.searchParams.get("side"));
       const name = m[1]!;
-      // Security invariant: what may be shown after the wait is decided by conversations and bots alone, so a file only a
-      // routine carries, whose audience this route cannot ask for again, never waits.
-      const shownByChatOrBot = (seen: VisibleSet) => seen.filtersThreads
-        ? seen.attachmentShownWithoutThreads(name) || threadsReferencing(name).some((threadId) => seen.thread(threadId))
-        : seen.attachment(name, threadsReferencing);
-      if (side && attachment.mime.startsWith("image/") && shownByChatOrBot(visible)) {
+      if (side && attachment.mime.startsWith("image/")) {
         const small = await smallPictures.of(size, () => readWhole(attachment.stream(0, size - 1)), side);
         const refused = await signedOut();
         if (refused) return json(res, refused.status, refused.body);
-        if (!attachmentExists(name) || !shownByChatOrBot(visibleTo(viewerFor(auth)))) return json(res, 404, { error: "no such attachment" });
+        if (!attachmentExists(name) || !subjectVisible({ kind: "attachment", name }, visibleTo(viewerFor(auth)))) return json(res, 404, { error: "no such attachment" });
         if (small) {
           res.writeHead(200, { ...headers, "content-type": "image/jpeg", "content-length": String(small.length) });
           return res.end(small);
