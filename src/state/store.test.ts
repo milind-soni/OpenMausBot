@@ -2949,6 +2949,15 @@ describe("restoring the open conversation", () => {
     expect(hydrating(initialState, "bot-9", [first, bot("bot-9", { hidden: true })], []).selectedId).toBe("bot-1");
   });
 
+  it("hydrate falls back to the person's own MausBot where the server names it, and so does deleting what is open", () => {
+    const home = (state: AppState, id: string) => reducer(state, { type: "hydrate", bots: [first, second], groups: [room], computerControl: {}, home: id });
+    const started = home(initialState, "bot-2");
+    expect(started.selectedId).toBe("bot-2");
+    expect(home(initialState, "gone").selectedId).toBe("bot-1");
+    expect(reducer({ ...started, selectedId: "room-1" }, { type: "groupDeleted", groupId: "room-1" }).selectedId).toBe("bot-2");
+    expect(reducer({ ...started, selectedId: "bot-1" }, { type: "deleteBot", botId: "bot-1" }).selectedId).toBe("bot-2");
+  });
+
   it("hydrate without a resume id behaves as today", () => {
     expect(hydrating(initialState).selectedId).toBe("bot-1");
     expect(hydrating({ ...initialState, selectedId: "deleted" }).selectedId).toBe("bot-1");

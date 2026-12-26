@@ -126,6 +126,8 @@ export interface BotsResponse<Message = WireMessage> {
    * that sees every conversation can miss more before that happens. It gets a reply's missed text deltas as one, under
    * the last one's `eventId`, and must resume from the last event id exactly as it came, never from a `seq`. */
   cursor?: string;
+  /** A Team Cloud: the person's own MausBot, where a page with no conversation to resume starts (`?own=1`). */
+  home?: string;
 }
 
 /** One match in GET /api/search, in a bot's conversation (`botId`) or a room's (`groupId`). */
@@ -211,6 +213,9 @@ export interface SignedInSessionResponse {
   hosted?: true;
   speechPortal?: true;
   speechOwner?: true;
+  /** On a Cloud, what speaking from a Mac takes: nothing more for the owner on their own My Cloud, else an approved Mac.
+   * Absent: a Cloud from before this. */
+  speechApproval?: "none" | "mac";
   cloudHome?: true;
   /** How a team member signs in again, on a team Cloud. */
   teamSignIn?: string;

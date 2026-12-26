@@ -6,12 +6,13 @@ import { WebSocketServer, type WebSocket } from "ws";
 
 import {
   agreedProtocol, compareVersions, frame, LINK_CLOSE, LINK_LIMITS, LINK_PROTOCOL, readExtensionFrame,
-  type Hello, type PlaceFrame, type Pong, type SessionEnded, type TabEndReason, type TabEvent, type TabInfo, type UpdateRequired, type Welcome,
+  type Hello, type OpResult, type PlaceFrame, type Pong, type SessionEnded, type StatusValue, type TabEndReason, type TabEvent, type TabInfo, type UpdateRequired, type Welcome,
 } from "../../../shared/browser-link.ts";
 import { MIN_EXTENSION_VERSION } from "../../../shared/mausbot-protocol.ts";
 import type { SessionEndCode } from "../../../shared/session-end.ts";
 import { grantControl, type OpenedBrowser } from "../backends.ts";
-import { OpClient } from "./ops.ts";
+import { keepOffOwnPages, OwnPageWatch, type OwnPages } from "./own-pages.ts";
+import { OpClient, type SentOp } from "./ops.ts";
 
 /** Who a link is: the route checked each of these before the upgrade. */
 export interface LinkIdentity {
@@ -38,7 +39,7 @@ export interface LiveLink extends LinkIdentity {
   computerId: string | null;
   extensionVersion: string;
   since: number;
-  ops: OpClient;
+  ops: Pick<OpClient, "request">;
   /** This computer: a private address is the person's own here, so it may be opened. */
   local: boolean;
   grants(): Grant[];
@@ -58,6 +59,8 @@ export interface ExtensionLinksOptions {
   environmentId: string;
   /** This computer: the extension's private-network block doesn't apply. */
   local: boolean;
+  /** Security: this server's own pages, which its bots never use in the person's Chrome (own-pages.ts). */
+  ownPages?: OwnPages;
   /** The link's session is still live; asked at each sweep. */
   live(sessionId: string): boolean;
   /** Its person may still link here (the lending rule, shared computers); asked at each sweep, and a link that may not
@@ -72,8 +75,11 @@ export interface ExtensionLinksOptions {
   deadMs?: number;
   sweepMs?: number;
   linkGoneMs?: number;
+  settleMs?: number;
 }
 
+/** What asking a tab for its address may take, the place's own allowance included. */
+const WHERE_MS = 4_000;
 const UPDATE_EXTENSION = "Update MausBot to keep using it with this place.";
 const UPDATE_PLACE = "This place needs an update before MausBot can use it.";
 
@@ -111,11 +117,13 @@ export class ExtensionLinks {
   /** Each session's grants outlive its link for linkGoneMs, so a reconnect keeps them. */
   readonly #grants = new Map<string, Grants>();
   readonly #sweep: ReturnType<typeof setInterval>;
+  readonly #ownPages: OwnPageWatch;
   #closed = false;
 
   constructor(options: ExtensionLinksOptions) {
     this.#options = options;
     this.#now = options.now ?? Date.now;
+    this.#ownPages = new OwnPageWatch(options.ownPages, this.#now, options.settleMs);
     this.#sweep = setInterval(() => this.sweep(), options.sweepMs ?? 5_000);
     this.#sweep.unref?.();
   }
@@ -124,7 +132,7 @@ export class ExtensionLinks {
   accept(upgrade: { req: IncomingMessage; socket: Socket; head: Buffer }, identity: LinkIdentity): void {
     this.#server.handleUpgrade(upgrade.req, upgrade.socket, upgrade.head, (ws) => {
       if (this.#closed) { ws.close(1001, "restarting"); return; }
-      const link: Link = { ws, identity, hello: null, since: this.#now(), heardAt: this.#now(), ops: new OpClient((sent) => this.#send(link, sent), this.#now), helloTimer: null };
+      const link: Link = { ws, identity, hello: null, since: this.#now(), heardAt: this.#now(), ops: new OpClient((sent) => this.#send(link, sent), this.#now, (op) => this.#ownPages.follow(op, () => this.#whereIs(link, op))), helloTimer: null };
       this.#opening.add(link);
       link.helloTimer = setTimeout(() => this.#end(link, LINK_CLOSE.helloTimeout, "no hello"), this.#options.helloMs ?? LINK_LIMITS.helloMs);
       link.helloTimer.unref?.();
@@ -168,6 +176,12 @@ export class ExtensionLinks {
     if (known) known.threadId = threadId;
   }
 
+  /** Whether a change arriving now could be a bot's press on this server's page in someone's Chrome (own-pages.ts). Asks
+   * every link, whoever the change comes from, and waits a few seconds for a step that is still running. */
+  botAtOwnPage(): Promise<boolean> {
+    return this.#ownPages.mayHavePressed(() => [...this.#grants.values()].flatMap(({ byGrant }) => [...byGrant.values()].filter((grant) => !grant.heldByPerson)));
+  }
+
   /** Ends silent links, links whose session ended, and grants of links gone past linkGoneMs. */
   sweep(): void {
     const now = this.#now();
@@ -181,7 +195,10 @@ export class ExtensionLinks {
     const goneMs = this.#options.linkGoneMs ?? LINK_LIMITS.linkGoneMs;
     let changed = false;
     for (const [sessionId, grants] of this.#grants) {
-      if (grants.goneAt !== null && now - grants.goneAt > goneMs) { this.#grants.delete(sessionId); changed = true; }
+      if (grants.goneAt === null || now - grants.goneAt <= goneMs) continue;
+      for (const grant of grants.byGrant.values()) this.#seen(grant);
+      this.#grants.delete(sessionId);
+      changed = true;
     }
     if (changed) this.#options.changed?.();
   }
@@ -200,16 +217,16 @@ export class ExtensionLinks {
       computerId: link.hello?.computerId ?? null,
       extensionVersion: link.hello?.extensionVersion ?? "",
       since: link.since,
-      ops: link.ops,
+      ops: keepOffOwnPages(link.ops, (grant) => grants().get(grant)?.url, (url) => this.#ownPages.has(url)),
       local: this.#options.local,
       grants: () => [...grants().values()],
       grant: (grant) => grants().get(grant) ?? null,
       remember: (tab, botId, via) => {
         const known = grants().get(tab.grant);
-        if (known) Object.assign(known, { url: tab.url, title: tab.title });
+        if (known) this.#moved(known, tab);
         else if (via) grants().set(tab.grant, { grant: tab.grant, botId, via, url: tab.url, title: tab.title, heldByPerson: false });
       },
-      forget: (grant) => { grants().delete(grant); },
+      forget: (grant) => { this.#seen(grants().get(grant)); grants().delete(grant); },
       noteThread: (grant, threadId) => this.noteThread(link.identity.sessionId, grant, threadId),
       personControl: grantControl(() => [...grants().values()]),
     };
@@ -219,6 +236,33 @@ export class ExtensionLinks {
     let grants = this.#grants.get(sessionId);
     if (!grants) { grants = { byGrant: new Map(), goneAt: null }; this.#grants.set(sessionId, grants); }
     return grants;
+  }
+
+  /** Where a bot's tab is, or was until now. */
+  #seen(grant: Grant | undefined): void {
+    if (grant && !grant.heldByPerson) this.#ownPages.seen(grant.url);
+  }
+
+  #moved(grant: Grant, { url, title }: { url: string; title: string }): void {
+    this.#seen(grant);
+    Object.assign(grant, { url, title });
+    this.#seen(grant);
+  }
+
+  /** A step's answer says where its tab is, also when the bot never gets to see that answer. */
+  #placed(link: Link, result: OpResult): void {
+    if (!result.ok || typeof result.tab?.url !== "string" || typeof result.tab.title !== "string") return;
+    const known = this.#grantsOf(link.identity.sessionId).byGrant.get(result.tab.grant);
+    if (known) this.#moved(known, result.tab);
+    else this.#ownPages.seen(result.tab.url);
+  }
+
+  /** Where a step left its tab, asked of the extension; undefined when nobody says. */
+  async #whereIs(link: Link, { tab, botId, threadId }: SentOp): Promise<string | undefined> {
+    if (!("grant" in tab)) return undefined;
+    const answer = await link.ops.request({ op: "status", args: {}, tab, botId, threadId, remainingMs: WHERE_MS });
+    const url: unknown = answer.ok ? answer.tab?.url ?? (answer.value as Partial<StatusValue> | null)?.url : undefined;
+    return typeof url === "string" ? url : undefined;
   }
 
   #send(link: Link, body: PlaceFrame): void {
@@ -252,7 +296,7 @@ export class ExtensionLinks {
     switch (parsed.t) {
       case "hello": return this.#end(link, LINK_CLOSE.badFrame, "second hello");
       case "ping": return this.#send(link, frame<Pong>({ t: "pong", at: parsed.at, placeNow: this.#now() }));
-      case "result": return link.ops.receive(parsed);
+      case "result": this.#placed(link, parsed); return link.ops.receive(parsed);
       case "otp-needed": return void link.ops.otpNeeded(parsed);
       case "event": return this.#event(link, parsed);
       case "error": return;
@@ -296,16 +340,22 @@ export class ExtensionLinks {
     switch (event.event) {
       case "tab.granted":
         if (typeof event.botId !== "string" || (event.via !== "handover" && event.via !== "open") || typeof event.url !== "string" || typeof event.title !== "string") return;
+        this.#seen(known);
         grants.byGrant.set(event.grant, { grant: event.grant, botId: event.botId, via: event.via, url: event.url, title: event.title, heldByPerson: false, ...(known?.threadId ? { threadId: known.threadId } : {}) });
+        this.#ownPages.seen(event.url);
         break;
       case "tab.navigated":
-        if (known && typeof event.url === "string" && typeof event.title === "string") Object.assign(known, { url: event.url, title: event.title });
+        if (typeof event.url !== "string" || typeof event.title !== "string") return;
+        if (known) this.#moved(known, event);
+        else this.#ownPages.seen(event.url);
         break;
       case "tab.held":
+        this.#seen(known);
         if (known) known.heldByPerson = true;
         break;
       case "tab.handed-back":
         if (known) known.heldByPerson = false;
+        this.#seen(known);
         break;
       case "tab.ended":
         this.#endGrant(grants, event.grant, event.reason);
@@ -320,7 +370,10 @@ export class ExtensionLinks {
   }
 
   #endGrant(grants: Grants, grant: string, reason: TabEndReason): void {
-    if (reason === "debugger-cancelled") grants.byGrant.clear();
-    else grants.byGrant.delete(grant);
+    const ended = reason === "debugger-cancelled" ? [...grants.byGrant.keys()] : [grant];
+    for (const one of ended) {
+      this.#seen(grants.byGrant.get(one));
+      grants.byGrant.delete(one);
+    }
   }
 }

@@ -35,6 +35,11 @@ export function tenantAllowance(now: number = Date.now()): { limit: number; lice
   return licensed === null ? { limit: 1, licensed: false } : { limit: licensed, licensed: true };
 }
 
+/** Whether this server is used to serve tenants: a licence in force that includes them, or an installation here. */
+export function tenantsUsedHere(): boolean {
+  return licensedTenants(Date.now()) !== null || (tenantsInUse() ?? 0) > 0;
+}
+
 export interface TenantRefusal {
   /** `tenant_licence_required`: no licence allows more than the free one; `tenant_limit`: the licence's tenants are in use. */
   error: "tenant_licence_required" | "tenant_limit";

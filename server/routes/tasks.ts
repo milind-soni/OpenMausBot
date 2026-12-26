@@ -88,6 +88,8 @@ export interface TaskRouteDeps {
   threadRead?(auth: RequestAuth, threadId: string): void;
   /** The model, and level where it is not the bot's, of a thread a person opens on `bot` (host/own-threads.ts). */
   newThreadStart(bot: BotRecord): { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel };
+  /** A person opened a conversation of their own: a new team bot greets its maker there, once. */
+  greetMaker?(auth: RequestAuth, botId: string, threadId: string): void;
   /** A conversation's model changed (host/no-terminal.ts); `routinesFollow`: the bot's own model changed with it. */
   modelSwitched?(botId: string, threadId: string, before: ModelSelection, after: ModelSelection, routinesFollow: boolean): void;
 }
@@ -277,6 +279,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.quiet === true) store.patchTask(bot.id, task.threadId, { quiet: true });
       madeThread(bot.id, task.threadId);
       if (body.prepare === true) return json(res, 201, { prepared: task.threadId });
+      if (body.quiet !== true) deps.greetMaker?.(auth, bot.id, task.threadId);
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/delete$/);

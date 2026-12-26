@@ -54,12 +54,14 @@ export function sendRoomAudience(deps: ChannelRouteDeps, id: string, { auth, res
   return json(res, 200, audience);
 }
 
-export function checkRoomSpeech(deps: ChannelRouteDeps, auth: RequestAuth, group: GroupRecord, target: { threadId: string; meetingId: string }, body: Record<string, unknown>, disconnected: boolean) {
-  const live = !disconnected && roomSpeechAudience(deps, auth, group, target.threadId, target.meetingId);
+export function checkRoomSpeech(deps: ChannelRouteDeps, { auth, req, res }: Pick<RouteContext, "auth" | "req" | "res">, group: GroupRecord, target: { threadId: string; meetingId: string }, body: Record<string, unknown>) {
+  const live = !req.aborted && !res.destroyed && roomSpeechAudience(deps, auth, group, target.threadId, target.meetingId);
   if (!live || live.audience !== body.audience) {
     return { code: "speech_changed", error: "room audience changed" };
   }
-  if (!deps.admitSpeech?.(body.grant, live.audience, undefined, auth.kind === "session" ? auth.session.id : undefined)?.()) {
+  const approved = deps.ownCloudSpeech?.admit(auth, req) ??
+    deps.admitSpeech?.(body.grant, live.audience, undefined, auth.kind === "session" ? auth.session.id : undefined);
+  if (!approved?.()) {
     return { code: "speech_approval_required", error: "call approval required" };
   }
 }

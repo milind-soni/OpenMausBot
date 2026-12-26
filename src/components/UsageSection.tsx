@@ -20,7 +20,7 @@ import { TraceView } from "./usage/TraceView";
 import { LiveBadge, modelName } from "./usage/TraceWaterfall";
 import { UsageInsightsPanel, type InsightMetric } from "./usage/UsageInsights";
 
-export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department";
+export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "customer";
 const OTHER_GROUPINGS: readonly UsageGroupBy[] = ["model", "user", "department", "day", "engine", "routine"];
 
 export interface UsageGroup {
@@ -71,6 +71,7 @@ const GROUP_LABEL_KEYS: Record<UsageGroupBy, LocaleKey> = {
   engine: "usage.history.byEngine",
   routine: "usage.history.byRoutine",
   department: "usage.history.byDepartment",
+  customer: "usage.history.byCustomer",
 };
 
 const PERIOD_LABEL_KEYS: Record<UsagePeriod, LocaleKey> = {
@@ -83,12 +84,15 @@ const PERIOD_LABEL_KEYS: Record<UsagePeriod, LocaleKey> = {
 };
 
 const LIVE_REFRESH_MS = 2_000;
+/** A reload waits this many times as long as the last load took, so a page over a long record never keeps the server busy. */
+const LIVE_REFRESH_REST = 10;
 
 export function usageGroupLabel(groupBy: UsageGroupBy, group: Pick<UsageGroup, "key" | "label">): string {
   if (group.key === "routine:private") return t("usage.history.privateRoutine");
   if (group.key === "bot:private") return t("usage.history.privateBot");
   if (groupBy === "routine") return group.key === "manual" ? t("usage.history.notRoutine") : group.label;
   if (groupBy === "department") return group.label || t("usage.history.noDepartment");
+  if (groupBy === "customer") return group.label || t("usage.history.noCustomer");
   if (groupBy !== "user") return group.label;
   if (group.key === "owner") return t("usage.history.owner");
   if (group.key === "bot") return t("usage.history.botToBot");
@@ -110,11 +114,12 @@ function useUsageGroups(
 ): UsageSummary | null {
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   useEffect(() => {
-    let current = true;
-    void api(`/api/usage?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&groupBy=${groupBy}${splitBy ? `&splitBy=${splitBy}` : ""}`)
-      .then((next: UsageSummary) => { if (current) setSummary(next); })
-      .catch(() => { if (current) setSummary(null); });
-    return () => { current = false; };
+    const asked = new AbortController();
+    const { signal } = asked;
+    void api(`/api/usage?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&groupBy=${groupBy}${splitBy ? `&splitBy=${splitBy}` : ""}`, { signal })
+      .then((next: UsageSummary) => { if (!signal.aborted) setSummary(next); })
+      .catch(() => { if (!signal.aborted) setSummary(null); });
+    return () => asked.abort();
   }, [range.from, range.to, groupBy, splitBy, version]);
   return summary;
 }
@@ -296,13 +301,17 @@ export function UsageSection() {
   const budget = summary?.budget ?? null;
   const [open, setOpen] = useState<{ id: string; at: number } | null>(null);
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const load = useRef({ done: Promise.resolve(), ms: 0 });
 
   useEffect(() => {
-    let current = true;
-    void fetchTraces(range)
-      .then((next) => { if (current) { setList(next); setError(null); } })
-      .catch((cause) => { if (current) setError(cause instanceof Error ? cause.message : String(cause)); });
-    return () => { current = false; };
+    const asked = new AbortController();
+    const { signal } = asked;
+    const askedAt = Date.now();
+    load.current.done = fetchTraces(range, 0, signal)
+      .then((next) => { if (!signal.aborted) { setList(next); setError(null); } })
+      .catch((cause) => { if (!signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); })
+      .finally(() => { if (!signal.aborted) load.current.ms = Date.now() - askedAt; });
+    return () => asked.abort();
   }, [range, version]);
 
   useEffect(() => listenLiveFrames({
@@ -310,7 +319,9 @@ export function UsageSection() {
       if (frame.kind !== "runtime" || pending.current) return;
       const type = (frame.event as { type?: string } | undefined)?.type;
       if (type !== "turn.started" && type !== "turn.completed") return;
-      pending.current = setTimeout(() => { pending.current = null; setVersion((value) => value + 1); }, LIVE_REFRESH_MS);
+      pending.current = setTimeout(() => {
+        void load.current.done.then(() => { pending.current = null; setVersion((value) => value + 1); });
+      }, Math.max(LIVE_REFRESH_MS, load.current.ms * LIVE_REFRESH_REST));
     },
     onMissedFrames: () => setVersion((value) => value + 1),
   }), []);

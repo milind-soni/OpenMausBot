@@ -16,3 +16,14 @@ export declare function createCompanionOriginEndpoint(options?: {
   temporaryRoot?: string;
 }): CompanionOriginEndpoint;
 export declare function cleanupCompanionOriginEndpoint(endpoint: CompanionOriginEndpoint): void;
+
+export interface CompanionOriginGateway {
+  start(): Promise<import("node:net").AddressInfo>;
+  invalidate(): void;
+  close(): Promise<void>;
+}
+export declare function createCompanionOriginGateway(options: {
+  target: { pid: number; socketPath: string };
+  originPort?: number;
+  uploadPace?: import("./upload-pace.mjs").UploadPace;
+}): CompanionOriginGateway;
