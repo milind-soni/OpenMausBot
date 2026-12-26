@@ -1,0 +1,160 @@
+// Security invariant: everything a paired phone may change on its computer is listed in this file and nowhere else. The
+// companion routes by it, the desktop's key save and the server's paired-device guards refuse by it, and the phone is
+// sent the same lists (phoneWriteLists), so it offers exactly what this computer takes. A row here opens a write on
+// every one of them at once; scripts/testing/phone-write-gates.test.ts lists what is open.
+
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const bool = (value) => typeof value === "boolean";
+const text = (value) => typeof value === "string";
+const onlyNull = (value) => value === null;
+/** The desktop's own schema decides the value; the phone guard only names the field. */
+const any = () => true;
+const oneOf = (...choices) => (value) => choices.includes(value);
+/** A provider and model for an image slot, or null for none: never an address or a key. */
+const imageSlot = (value) => value === null || (isRecord(value) && Object.keys(value).every((field) => field === "provider" || field === "model"));
+
+/** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`. One body stays inside
+ * one `set`; a field outside its section's list refuses the whole body. */
+export const PHONE_CONFIG = Object.freeze({
+  profile: { set: "profile", fields: { avatarUrl: text, aboutMe: text } },
+  privacy: { set: "switches", fields: { offTheGrid: bool, usageData: bool, dailyCheckin: bool } },
+  features: { set: "switches", fields: { skillBurger: bool, threadTabs: bool, teamLayout: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool } },
+  // `provider` only as null, which puts Automatic back: a choice reaches only an address the computer already holds.
+  imageGen: { set: "media", fields: { primary: imageSlot, fallback: imageSlot, provider: onlyNull, maxPerTurn: any, complexity: any } },
+  videoGen: { set: "media", fields: { provider: any, model: any, maxPerTurn: any, dailyUsd: any } },
+  hindsight: { set: "hindsight", fields: { enabled: bool } },
+});
+
+/** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.
+ * `with`: what may travel with the key, by type. `only`: the one save that takes it; absent, both the desktop's
+ * credential store and a harness a phone reaches directly do. Keys are write-only: no read route returns one. */
+export const PHONE_KEYS = Object.freeze({
+  // Security: a Hindsight key goes to the desktop's credential store, never into a direct config write.
+  "hindsight.key": { credential: "hindsightApiKey", only: "desktop" },
+  "openai.key": { credential: "openaiApiKey" },
+  "anthropic.key": { credential: "anthropicApiKey", with: { everyClaudeBot: "boolean" } },
+  "openrouter.key": { credential: "openrouterApiKey" },
+  "mistral.key": { credential: "mistralApiKey" },
+  "minimax.key": { credential: "minimaxApiKey" },
+  "cerebras.key": { credential: "cerebrasApiKey" },
+  "groq.key": { credential: "groqApiKey" },
+  "greenference.key": { credential: "greenferenceApiKey" },
+  "modelgo.key": { credential: "modelgoApiKey" },
+  "meta.key": { credential: "metaApiKey" },
+  "xai.key": { credential: "xaiApiKey" },
+  "deepseek.key": { credential: "deepseekApiKey" },
+  "opencodeGo.apiKey": { credential: "opencodeGoApiKey" },
+  // Security: the address comes only with the key that goes there, so a saved key never follows an address a phone chose.
+  "openaiCompat.key": { credential: "openaiCompatApiKey", with: { url: "string", model: "string" } },
+});
+
+/** What any client session may set on a bot: how it looks and its reading state. */
+export const CLIENT_BOT_FIELDS = Object.freeze([
+  "unread", "pinned", "pinnedMessageId", "color", "mascotExpression", "mascotBody", "mascotFaceColor", "mascotBodyColor", "mascotMaterial",
+  "avatarUrl", "avatarCrop", "avatarZoom", "avatarFocusX", "avatarFocusY", "sidebarHidden", "welcomed",
+]);
+
+/** What the owner's paired phone may set on a bot beyond CLIENT_BOT_FIELDS, each with the values it takes. */
+export const PHONE_BOT_FIELDS = Object.freeze({
+  hidden: any, approvalMode: any, acknowledgeLocalAuto: any, fallback: any, mcpServers: any, cwd: any, browser: any, recordBrowserSteps: any,
+  xResearch: any, composio: any, connectorScopes: any,
+  // Security: This computer hands a bot the desktop's own screen and keyboard, so it is chosen at the desktop only.
+  computer: oneOf("cloud", "vm", "browser", "off"),
+  cloudBackend: oneOf("box", "vps"),
+  visibility: any, checkWork: any, memoryModel: any, cacheKeepWarm: any, maxThreads: any, mainThreadChoice: any,
+});
+
+const KEYS_BY_SECTION = {};
+for (const [path, row] of Object.entries(PHONE_KEYS)) {
+  const [section, field] = path.split(".");
+  (KEYS_BY_SECTION[section] ??= []).push({ path, field, ...row });
+}
+
+/** An address a phone may name for a key: https only, so the computer reaches no plain-http service on its own network
+ * on a phone's word. */
+export function isPhoneProviderUrl(url) {
+  return typeof url === "string" && url.length <= 2048 && /^https:\/\/[^/\s@?#]+(?:\/[^\s?#]*)?$/i.test(url);
+}
+
+/** One section of a body as the key it sets, `{ path, credential, only, value, options }`, or null when it is anything
+ * but one listed key with what may travel with it. */
+function keyWrite(section, entry) {
+  if (!Object.hasOwn(KEYS_BY_SECTION, section) || !isRecord(entry)) return null;
+  const named = KEYS_BY_SECTION[section].filter((row) => Object.hasOwn(entry, row.field));
+  if (named.length !== 1) return null;
+  const { field, with: extras = {}, ...row } = named[0];
+  const value = entry[field];
+  if (typeof value !== "string") return null;
+  const others = Object.entries(entry).filter(([name]) => name !== field);
+  if (!others.every(([name, extra]) => Object.hasOwn(extras, name) && typeof extra === extras[name])) return null;
+  if (entry.url !== undefined && !(value.trim() && isPhoneProviderUrl(entry.url))) return null;
+  return { ...row, value, options: others.length ? Object.fromEntries(others) : undefined };
+}
+
+/** A phone's config body as the one credential:set call it stands for on the desktop, or null when it is anything but
+ * one key the desktop's store takes from a phone. */
+export function phoneKeyCredential(body) {
+  if (!isRecord(body)) return null;
+  const sections = Object.entries(body);
+  const key = sections.length === 1 ? keyWrite(...sections[0]) : null;
+  return key && key.only !== "harness" ? { name: key.credential, value: key.value, options: key.options } : null;
+}
+
+/** True when `body` sets only keys a harness takes straight from a phone. */
+export function isPhoneKeyPatch(body) {
+  if (!isRecord(body)) return false;
+  const sections = Object.entries(body);
+  return sections.length > 0 && sections.every(([section, entry]) => {
+    const key = keyWrite(section, entry);
+    return key !== null && key.only !== "desktop";
+  });
+}
+
+function settingsPass(section, value) {
+  if (!Object.hasOwn(PHONE_CONFIG, section) || !isRecord(value)) return false;
+  const { fields } = PHONE_CONFIG[section];
+  const entries = Object.entries(value);
+  return entries.length > 0 && entries.every(([field, given]) => Object.hasOwn(fields, field) && fields[field](given));
+}
+
+/** True when `body` sets only listed settings, each passing its check, all of one set. */
+export function isPhoneSettingsPatch(body) {
+  if (!isRecord(body)) return false;
+  const sections = Object.entries(body);
+  return sections.length > 0 && sections.every(([section, value]) => settingsPass(section, value))
+    && new Set(sections.map(([section]) => PHONE_CONFIG[section].set)).size === 1;
+}
+
+/** Where the desktop's companion sends a phone's config body. To the harness, whose guard has the last word, when every
+ * section is a settings section; a section that also holds a key goes there only as nothing but its listed settings.
+ * Anything else goes to the desktop's key save, which refuses what is not one key. */
+export function phoneConfigGoesToHarness(body) {
+  const sections = Object.keys(body);
+  return sections.length > 0 && sections.every((section) =>
+    Object.hasOwn(PHONE_CONFIG, section) && (!Object.hasOwn(KEYS_BY_SECTION, section) || settingsPass(section, body[section])));
+}
+
+const PHONE_BOT_FIELD_NAMES = new Set([...CLIENT_BOT_FIELDS, ...Object.keys(PHONE_BOT_FIELDS)]);
+
+/** The first thing in a bot patch the owner's paired phone may not set: a listed field with a value it does not take,
+ * else a field that is not listed; "body" when it is no object; null when there is none. */
+export function phoneBotPatchViolation(body) {
+  if (!isRecord(body)) return "body";
+  const narrowed = Object.entries(PHONE_BOT_FIELDS).find(([field, takes]) => {
+    const value = body[field];
+    return value !== undefined && !takes(value);
+  })?.[0];
+  return narrowed ?? Object.keys(body).find((field) => !PHONE_BOT_FIELD_NAMES.has(field)) ?? null;
+}
+
+/** The lists a phone is sent with the companion's endpoints. `desktopSave`: keys go to the desktop's credential store;
+ * without it they go straight to the harness. */
+export function phoneWriteLists(desktopSave) {
+  const refused = desktopSave ? "harness" : "desktop";
+  return {
+    configPaths: Object.entries(PHONE_CONFIG).flatMap(([section, { fields }]) => Object.keys(fields).map((field) => `${section}.${field}`)),
+    keyKinds: Object.entries(PHONE_KEYS).filter(([, row]) => row.only !== refused).map(([path]) => path),
+    botFields: [...PHONE_BOT_FIELD_NAMES],
+  };
+}

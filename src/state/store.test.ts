@@ -1060,6 +1060,8 @@ describe("notification routing", () => {
       groups,
       forkPanel: null,
     })).toBeNull();
+    const covered = { activeView: "chat" as const, selectedId: "room-1", bots, groups, skillsFinder: {}, forkPanel: { kind: "group", ownerId: "room-1", threadId: "fork-thread" } as AppState["forkPanel"] };
+    expect([visibleNotificationThread(covered), visibleNotificationThread(covered, "fork-thread")], "both are behind the Skills window").toEqual([null, null]);
   });
 });
 

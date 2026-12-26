@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, LayoutGrid, List, PanelRight, Plus, RefreshCw, Search, X } from "lucide-react";
+import { Maximize2, Minimize2, ChevronLeft, ChevronRight, LayoutGrid, List, PanelRight, Plus, Search, X } from "lucide-react";
 import type { MouseEvent, RefObject } from "react";
 
 import { cn } from "@/lib/cn";
@@ -9,9 +9,12 @@ import { Select } from "../Select";
 import type { FinderBreadcrumb, FinderViewMode } from "./finder-model";
 
 export function FinderToolbar({
+  expanded,
+  onClose,
+  onToggleExpanded,
+  onShowInspector,
   canBack,
   canForward,
-  canUp,
   breadcrumbs,
   departments,
   bots,
@@ -19,22 +22,19 @@ export function FinderToolbar({
   query,
   searchRef,
   viewMode,
-  inspectorOpen,
-  loading,
-  onBackToChat,
   onGoBack,
   onGoForward,
-  onGoUp,
   onNarrowLocationChange,
   onQueryChange,
   onViewChange,
-  onToggleInspector,
-  onRefresh,
   onOpenAddMenu,
 }: {
+  expanded: boolean;
+  onClose: () => void;
+  onToggleExpanded: () => void;
+  onShowInspector?: () => void;
   canBack: boolean;
   canForward: boolean;
-  canUp: boolean;
   breadcrumbs: readonly FinderBreadcrumb[];
   departments: readonly string[];
   bots: readonly Bot[];
@@ -42,67 +42,51 @@ export function FinderToolbar({
   query: string;
   searchRef: RefObject<HTMLInputElement | null>;
   viewMode: FinderViewMode;
-  inspectorOpen: boolean;
-  loading: boolean;
-  onBackToChat: () => void;
   onGoBack: () => void;
   onGoForward: () => void;
-  onGoUp: () => void;
   onNarrowLocationChange: (val: string) => void;
   onQueryChange: (val: string) => void;
   onViewChange: (mode: FinderViewMode) => void;
-  onToggleInspector: () => void;
-  onRefresh: () => void;
   onOpenAddMenu: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
+  const resizeLabel = expanded ? t("window.restore") : t("window.maximize");
+  const Resize = expanded ? Minimize2 : Maximize2;
   const currentTitle = breadcrumbs[breadcrumbs.length - 1]?.label ?? t("skillsFinder.title");
 
   return (
     <header className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-edge bg-panel/80 px-3 py-2 @max-3xl/finder:flex-col @max-3xl/finder:items-stretch @max-3xl/finder:gap-2 max-md:pt-3">
-      <div className="flex min-w-0 items-center gap-2 max-md:gap-1 max-md:pl-11">
+      <div className="flex min-w-0 items-center gap-2 max-md:gap-1">
         <button
           type="button"
-          onClick={onBackToChat}
-          aria-label={t("automations.back")}
-          title={t("automations.back")}
+          onClick={onClose}
+          aria-label={t("common.close")}
+          title={t("common.close")}
           className="flex size-7 touch:size-10 shrink-0 items-center justify-center rounded-[6px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink"
         >
-          <ArrowLeft size={16} aria-hidden="true" />
+          <X size={16} aria-hidden="true" />
         </button>
-
-        <div className={cn("flex items-center rounded-md bg-inset/70 p-0.5", !canBack && !canForward && "max-md:hidden")}>
-          <button
-            type="button"
-            disabled={!canBack}
-            onClick={onGoBack}
-            aria-label={t("skillsFinder.nav.back")}
-            title={t("skillsFinder.nav.back")}
-            className="flex size-6 touch:size-10 items-center justify-center rounded-[4px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30 max-sm:disabled:hidden"
-          >
-            <ChevronLeft size={16} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            disabled={!canForward}
-            onClick={onGoForward}
-            aria-label={t("skillsFinder.nav.forward")}
-            title={t("skillsFinder.nav.forward")}
-            className="flex size-6 touch:size-10 items-center justify-center rounded-[4px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30 max-sm:disabled:hidden"
-          >
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
-        </div>
 
         <button
           type="button"
-          disabled={!canUp}
-          onClick={onGoUp}
-          aria-label={t("skillsFinder.nav.up")}
-          title={t("skillsFinder.nav.up")}
-          className="flex size-7 touch:size-10 shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30 max-md:disabled:hidden"
+          aria-label={resizeLabel}
+          title={resizeLabel}
+          onClick={onToggleExpanded}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-ink/[0.06] hover:text-ink touch:size-10 max-md:hidden"
         >
-          <ArrowUp size={16} aria-hidden="true" />
+          <Resize size={16} aria-hidden="true" />
         </button>
+        {canBack && (
+          <button type="button" onClick={onGoBack} aria-label={t("skillsFinder.nav.back")} title={t("skillsFinder.nav.back")}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-ink/[0.06] hover:text-ink touch:size-10">
+            <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+          </button>
+        )}
+        {canForward && (
+          <button type="button" onClick={onGoForward} aria-label={t("skillsFinder.nav.forward")} title={t("skillsFinder.nav.forward")}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-ink/[0.06] hover:text-ink touch:size-10">
+            <ChevronRight size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+          </button>
+        )}
 
         <div className="min-w-0 flex-1 md:hidden">
           <Select
@@ -123,7 +107,7 @@ export function FinderToolbar({
         </h1>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 @max-3xl/finder:gap-1 max-[380px]:flex-wrap max-[380px]:justify-between">
+      <div className="flex shrink-0 items-center gap-1.5 @max-3xl/finder:gap-1">
         <div role="group" aria-label={t("skillsFinder.viewMode")} className="flex items-center rounded-[6px] border border-hairline/70 bg-inset p-0.5">
           <button
             type="button"
@@ -149,27 +133,17 @@ export function FinderToolbar({
           </button>
         </div>
 
-        <button
-          type="button"
-          aria-pressed={inspectorOpen}
-          aria-label={t("skillsFinder.toggleInspector")}
-          title={t("skillsFinder.toggleInspector")}
-          onClick={onToggleInspector}
-          className={cn("flex size-7 shrink-0 touch:size-10 items-center justify-center rounded-[6px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink", inspectorOpen && "bg-raised text-ink")}
-        >
-          <PanelRight size={16} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          disabled={loading}
-          aria-label={t("skillsFinder.refresh")}
-          title={t("skillsFinder.refresh")}
-          onClick={onRefresh}
-          className="flex size-7 shrink-0 touch:size-10 items-center justify-center rounded-[6px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-40"
-        >
-          <RefreshCw size={16} className={cn(loading && "motion-safe:animate-spin")} aria-hidden="true" />
-        </button>
+        {onShowInspector && (
+          <button
+            type="button"
+            aria-label={t("skillsFinder.toggleInspector")}
+            title={t("skillsFinder.toggleInspector")}
+            onClick={onShowInspector}
+            className="flex size-7 shrink-0 touch:size-10 items-center justify-center rounded-md text-ink-secondary hover:bg-ink/[0.06] hover:text-ink"
+          >
+            <PanelRight size={16} aria-hidden="true" />
+          </button>
+        )}
 
         <button
           type="button"
@@ -183,7 +157,7 @@ export function FinderToolbar({
           <span className="@max-lg/finder:sr-only">{t("common.add")}</span>
         </button>
 
-        <div className="ms-1 flex h-7 w-40 min-w-0 items-center gap-1.5 rounded-[6px] border border-hairline/70 bg-inset px-2 focus-within:border-focus touch:h-10 @max-3xl/finder:ms-0 @max-3xl/finder:min-w-0 @max-3xl/finder:flex-auto max-[380px]:w-full">
+        <div className="ms-1 flex h-7 w-40 min-w-0 items-center gap-1.5 rounded-[6px] border border-hairline/70 bg-inset px-2 focus-within:border-focus touch:h-10 @max-3xl/finder:ms-0 @max-3xl/finder:min-w-0 @max-3xl/finder:flex-auto">
           <Search size={16} className="shrink-0 text-ink-tertiary" aria-hidden="true" />
           <input
             ref={searchRef}

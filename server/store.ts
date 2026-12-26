@@ -129,7 +129,7 @@ export type StoreChange =
   | { type: "message"; threadId: string; message: Message }
   | { type: "message.patch"; threadId: string; message: Message; reopenedQueueId?: string }
   | { type: "thread"; threadId: string; activeLeafId: string }
-  | { type: "thread.deleted"; threadId: string; /** The bot it was a conversation of; absent for a room's, and when the whole bot went. */ botId?: string }
+  | { type: "thread.deleted"; threadId: string; /** The bot it was a conversation of; absent for a room's, and when the whole bot went. */ botId?: string } | { type: "threads.deleted"; /** All that one delete removed, after a "thread.deleted" for each. */ threadIds: readonly string[] }
   | { type: "bot"; botId: string; /** Only this thread of the bot changed, besides the bot's own fields. */ threadId?: string; closedByChanged?: true }
   | { type: "bot.deleted"; botId: string }
   /** The fleet or the rooms were reordered as a whole; the broadcast carries every id in its new place. */
@@ -851,6 +851,10 @@ export class Store {
     ]) try { removeThreadLog(file); } catch {}
     this.emit({ type: "thread.deleted", threadId, ...(botId ? { botId } : {}) });
   }
+  private deleteThreadRecords(threadIds: Iterable<string>, dbAlreadyDeleted = false, botId?: string) {
+    const gone: string[] = [];
+    try { for (const id of threadIds) { this.deleteThreadRecord(id, dbAlreadyDeleted, botId); gone.push(id); } } finally { this.emit({ type: "threads.deleted", threadIds: gone }); }
+  }
 
   deleteGroup(id: string): boolean {
     const group = this.group(id);
@@ -858,9 +862,7 @@ export class Store {
     const remaining = this.groups.filter((g) => g.id !== id); this.threadsGoing([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]);
     saveRegistryFor("groups.json", group.dm ? "the chat deletion" : "the room deletion", () => this.registry.deleteOwner({ kind: "group", id }, () => this.saveGroups(remaining)));
     this.groups = remaining;
-    for (const threadId of new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)])) {
-      this.deleteThreadRecord(threadId);
-    }
+    this.deleteThreadRecords(new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]));
     this.emit({ type: "group.deleted", groupId: id });
     return true;
   }
@@ -1012,7 +1014,7 @@ export class Store {
       if (doomed.has(group.threadId)) mirrorActiveGroupTask(group, group.tasks[0]!);
       refreshGroupUnread(group);
     }));
-    for (const id of deleted) this.deleteThreadRecord(id, true);
+    this.deleteThreadRecords(deleted, true);
     this.emit({ type: "group", groupId });
     return { group, deleted, missing };
   }
@@ -1400,9 +1402,7 @@ export class Store {
     if (rooms.length) {
       try { this.saveGroups(); } catch (error) { console.warn("store: room cleanup will retry on restart", error); }
     }
-    for (const threadId of new Set([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)])) {
-      this.deleteThreadRecord(threadId);
-    }
+    this.deleteThreadRecords(new Set([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)]));
     try {
       rmSync(workspaceDir(id), { recursive: true, force: true });
     } catch {}
@@ -2209,7 +2209,7 @@ export class Store {
       bot.unread = bot.tasks.some(taskCountsAsBotUnread);
       this.refreshBotActivity(bot);
     }));
-    for (const id of deleted) this.deleteThreadRecord(id, true, botId);
+    this.deleteThreadRecords(deleted, true, botId);
     this.emit({ type: "bot", botId });
     return { bot, deleted, missing };
   }
