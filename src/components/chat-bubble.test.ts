@@ -155,4 +155,29 @@ describe("transcript tail anchors", () => {
     expect(transcriptTailAnchor.withTools(running)).toBe(true);
     expect(transcriptTailAnchor.withoutTools(running)).toBe(false);
   });
+
+  it("skips internal text but keeps user text and attached files", () => {
+    const row: Message = { id: "m", role: "bot", kind: "text", at: 1, text: "<SYSTEM_MESSAGE>internal</SYSTEM_MESSAGE>" };
+    for (const anchor of Object.values(transcriptTailAnchor)) {
+      expect(anchor(row)).toBe(false);
+      expect(anchor({ ...row, role: "user" })).toBe(true);
+      expect(anchor({ ...row, attachments: [{ kind: "file", mime: "text/plain", name: "test.txt", path: "/test.txt" }] })).toBe(true);
+    }
+  });
+
+  it("only counts sign-ins rendered inline", () => {
+    const signIn = { url: "https://example.com/login", site: "example.com", place: "browser" as const, reason: "Sign in" };
+    const row: Message = { id: "m", role: "bot", kind: "signin", at: 1, signIn, from: { botId: "a", name: "A", color: "blue" } };
+    for (const anchor of Object.values(transcriptTailAnchor)) {
+      expect(anchor(row)).toBe(false);
+      expect(anchor({ ...row, signIn: { ...signIn, done: true } })).toBe(true);
+    }
+  });
+
+  it("keeps the chat plan card but skips hidden room plans", () => {
+    const row: Message = { id: "m", role: "bot", kind: "activity", at: 1, tool: { name: "TodoWrite" } };
+    expect(transcriptTailAnchor.withoutTools(row)).toBe(true);
+    expect(transcriptTailAnchor.roomWithoutTools(row)).toBe(false);
+    expect(transcriptTailAnchor.roomWithTools(row)).toBe(true);
+  });
 });

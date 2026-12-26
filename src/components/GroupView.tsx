@@ -463,7 +463,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   } = useTranscriptViewport({
     ownerId: group.id,
     threadId: group.threadId,
-    messages: group.messages, tailAnchor: showToolCallsEnabled(state.config) ? transcriptTailAnchor.withTools : transcriptTailAnchor.withoutTools,
+    messages: group.messages, tailAnchor: showToolCallsEnabled(state.config) ? transcriptTailAnchor.roomWithTools : transcriptTailAnchor.roomWithoutTools,
     pinOn: [group.busyBotId, group.working, composerDock.pad],
     hasMore: group.hasMore, rests: staysInView,
   });

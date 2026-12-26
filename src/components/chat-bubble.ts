@@ -1,3 +1,6 @@
+import { isPinnedSignIn } from "@/lib/pinned-sign-in";
+import { roomActivityVisible } from "@/lib/room-activity";
+import { isPureLeakedSystemHarnessMessage } from "../../shared/system-message-guard.ts";
 import { cn } from "@/lib/cn";
 import { failedTurnCause } from "@/lib/failed-turn";
 import { foldable, isStatusActivity } from "@/lib/activity-runs";
@@ -82,10 +85,19 @@ export function quietRow(message: Message, showToolCalls: boolean): boolean {
   return !(message.tool && failedTurnCause(message.tool.name) !== null);
 }
 
-const tailAnchor = (showTools: boolean) => (message: Message) =>
-  message.kind !== "subagent" && !quietRow(message, showTools) && (!foldable(message) || isPlanStep(message));
+const tailAnchor = (showTools: boolean, room = false) => (message: Message) => {
+  if (message.kind === "subagent" || quietRow(message, showTools)) return false;
+  if (message.kind === "signin") return !!message.signIn && (!room || !!message.from?.botId) && !isPinnedSignIn(message);
+  if (room && message.kind === "activity" && !roomActivityVisible(message, showTools)) return false;
+  if (message.kind === "text" && message.role !== "user" && !message.attachments?.length &&
+      !message.template && !message.publishedPage && (room || !message.media) && isPureLeakedSystemHarnessMessage(message.text)) return false;
+  return !foldable(message) || isPlanStep(message);
+};
 
-export const transcriptTailAnchor = { withTools: tailAnchor(true), withoutTools: tailAnchor(false) };
+export const transcriptTailAnchor = {
+  withTools: tailAnchor(true), withoutTools: tailAnchor(false),
+  roomWithTools: tailAnchor(true, true), roomWithoutTools: tailAnchor(false, true),
+};
 
 export interface TranscriptSlot {
   /** The bubble group this row joins, or null for a row that is no bubble (a card, a chip, a separator line). */
