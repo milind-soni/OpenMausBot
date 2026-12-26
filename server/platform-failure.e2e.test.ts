@@ -121,6 +121,8 @@ it("calls an answer that broke off failed, not its first words the answer, and g
       const next = await client.send({ ...context, message: "And then?", parentId: run.id }, { idempotencyKey: "next" });
       expect(await ended(next.id), model).toMatchObject({ status: "completed", reply: "Going on." });
       expect(asked.at(-1), model).toContain("When does it leave?");
+      // The customer could have the bot repeat what it is told about its earlier turn.
+      expect(asked.at(-1), model).not.toContain("Bad request");
     }
   } finally { await fixture.close(); await closeUpstream(); }
 }, hostTimeout(200_000));
