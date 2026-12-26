@@ -17,7 +17,7 @@ import { openCodeBackgroundWork } from "./opencode-background.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import { offeredModels } from "./config-options.ts";
 import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
-import { disableOpenCodeAutomations, parseJsonc } from "./opencode-config.ts";
+import { disableOpenCodeAutomations, disableOpenCodeSubagents, parseJsonc } from "./opencode-config.ts";
 import { catalogPrices, isFreeOfGoLimit, preferredOpenCodeFallback, preferredOpenCodeModel } from "./opencode-free-models.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
 import { parseVersionTriple, versionFromProbe } from "./version-probe.ts";
@@ -368,7 +368,10 @@ export async function discoverOpenCodeModels(
     : 0;
   // A listing ends long before a catalog refetch would: it reads the cache, unless it waits for OpenCode 2's own refetch.
   const listing = settleMs ? { ...environment } : { ...environment, OPENCODE_DISABLE_MODELS_FETCH: "1" };
-  if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(listing);
+  if (isOpenCodeV2OrNewer(version)) {
+    disableOpenCodeAutomations(listing);
+    disableOpenCodeSubagents(listing);
+  }
   const probeSession = () => probeOpenCodeSession(cli, listing, DISCOVERY_TIMEOUT_MS, settleMs, allowEnv);
   const readMetadata = () => runOpenCodeModelsVerbose(cli, listing, allowEnv).then(parseOpenCodeModels);
   let [session, verbose] = await Promise.allSettled([probeSession(), readMetadata()]);
@@ -804,7 +807,10 @@ const support = (
     },
     resolveCommand: async (env, config) => {
       const version = await cachedOpenCodeVersion(config.cli, env, preparedContexts.get(env)?.allowEnv ?? []);
-      if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(env);
+      if (isOpenCodeV2OrNewer(version)) {
+        disableOpenCodeAutomations(env);
+        disableOpenCodeSubagents(env);
+      }
       return { command: config.cli };
     },
     modelCatalogContext: (env) => preparedContexts.get(env)!.context,
@@ -827,6 +833,7 @@ const support = (
       const usageEnv = { ...environment };
       if (isOpenCodeV2OrNewer(await cachedOpenCodeVersion(config.cli, usageEnv, allowEnv))) {
         disableOpenCodeAutomations(usageEnv);
+        disableOpenCodeSubagents(usageEnv);
       }
       return readOpenCodeGoUsage(config.cli, usageEnv, allowEnv);
     },

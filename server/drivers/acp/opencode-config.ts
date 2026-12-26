@@ -76,3 +76,20 @@ export function disableOpenCodeAutomations(env: Record<string, string | undefine
   if (!config) return;
   env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, automations: false });
 }
+
+const SUBAGENT_DENY_POLICY = { action: "tool.use", resource: "subagent:*", effect: "deny" } as const;
+
+/** OpenCode 2.3+ subagents always run in the background and report through a turn nobody prompted; the ACP driver ends
+ * and discards woken turns, so the report never reaches a bot turn and the fork/delete races OpenCode's own execution
+ * records. A `tool.use` policy deny overrides Full access and saved approvals, steering bots to MausBot's own threads. */
+export function disableOpenCodeSubagents(env: Record<string, string | undefined>): void {
+  const config = parseOpenCodeConfigContent(env.OPENCODE_CONFIG_CONTENT);
+  if (!config) return;
+  const policies = Array.isArray(config.policies) ? [...config.policies] : [];
+  const denied = policies.some((entry) => entry !== null && typeof entry === "object" &&
+    (entry as Record<string, unknown>).action === SUBAGENT_DENY_POLICY.action &&
+    (entry as Record<string, unknown>).resource === SUBAGENT_DENY_POLICY.resource &&
+    (entry as Record<string, unknown>).effect === SUBAGENT_DENY_POLICY.effect);
+  if (!denied) policies.push({ ...SUBAGENT_DENY_POLICY });
+  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, policies });
+}
