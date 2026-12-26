@@ -78,10 +78,38 @@ export async function openExternalLink(url: string): Promise<void> {
   if (safe) window.open(safe, "_blank", "noopener,noreferrer");
 }
 
+const OBSIDIAN_NOTE_FIELDS = new Set(["vault", "file"]);
+
+/** The desktop app's Obsidian rule (electron/app-permissions.mjs `obsidianNoteUrl`), for a browser page: only `open` with
+ * a vault and a file inside it. Obsidian's other actions (new, search, Advanced URI's commandid) can write notes or run
+ * commands; an absolute `path` or a `..` escapes the vault. */
+function obsidianNoteLink(rawUrl: string): string | null {
+  if (/\p{Cc}/u.test(rawUrl)) return null;
+  let url: URL;
+  try { url = new URL(rawUrl); } catch { return null; }
+  if (url.protocol !== "obsidian:" || url.host !== "open" || url.pathname !== "" || url.username || url.password || url.port || url.hash) return null;
+  if (url.search.includes("+")) return null;
+  const fields = new Map<string, string>();
+  const query = url.search.slice(1);
+  for (const pair of query ? query.split("&") : []) {
+    const parts = pair.split("=");
+    let name: string, value: string;
+    try { [name, value] = parts.map(decodeURIComponent); } catch { return null; }
+    if (parts.length !== 2 || !OBSIDIAN_NOTE_FIELDS.has(name!) || fields.has(name!)) return null;
+    if (!value!.trim() || /\p{Cc}/u.test(value!)) return null;
+    fields.set(name!, value!);
+  }
+  if (!fields.has("vault")) return null;
+  const file = fields.get("file");
+  if (file !== undefined && (/^(?:[\\/~]|[a-zA-Z]:)/.test(file) || file.split(/[\\/]/).includes(".."))) return null;
+  return url.toString();
+}
+
 /** A link this page may open: a web address (a path resolves against the page, as `window.open` would), or `mailto:` and
- * `obsidian:` as the desktop app allows. */
+ * an Obsidian note link as the desktop app allows. */
 function browserLink(url: string): string | null {
-  if (/^\s*(?:mailto|obsidian):/i.test(url)) return url.trim();
+  if (/^\s*mailto:/i.test(url)) return url.trim();
+  if (/^\s*obsidian:/i.test(url)) return obsidianNoteLink(url.trim());
   try {
     return safeHttpUrl(new URL(url, window.location?.href).href);
   } catch {

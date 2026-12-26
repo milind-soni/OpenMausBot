@@ -60,7 +60,7 @@ const newThread = async (token: string, title: string) => {
 
 beforeAll(async () => {
   if (!posix) return;
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-box", name: "Acme", engine: SHELL }, cloudEngine: SHELL });
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-box", name: "Acme", alone: true, engine: SHELL } });
   team = fx.team!;
   dataDir = join(team.home, ".openmausbot");
   owner = (await team.pair(OWNER)).token!;

@@ -513,11 +513,6 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const meetingId: string | undefined = body.meetingId;
       const threadId = body.threadId ?? group.threadId;
       const trigger = usageTriggerFor(auth);
-      try {
-        assertWithinBudget(cfg, DATA_DIR);
-      } catch (error) {
-        return json(res, 409, { error: error instanceof Error ? error.message : String(error), code: "spend_cap" });
-      }
       const ownsThread = group.dm
         ? group.threadId === threadId
         : Boolean(store.groupTaskByThread(group.id, threadId));
@@ -591,6 +586,11 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             if (unrecordedChannelSteer(group.id, threadId, { sendId })) {
               throw Object.assign(new Error("this message reached the running turn but could not be recorded; review the result before sending it again"), { status: 409 });
             }
+          }
+          try {
+            assertWithinBudget(cfg, DATA_DIR);
+          } catch (error) {
+            return { code: "spend_cap", error: error instanceof Error ? error.message : String(error) };
           }
           const current = store.group(group.id);
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });

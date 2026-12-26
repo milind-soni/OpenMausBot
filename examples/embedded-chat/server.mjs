@@ -98,14 +98,18 @@ async function asUser(conversation, call, signal) {
 
 const isOpen = (turn) => ["sending", "working", "waiting_for_staff"].includes(turn.status);
 const STATUS = { starting: "working", running: "working", operator_required: "waiting_for_staff", completed: "answered" };
+/** The causes a session may read. "busy": the question waited for a free place, in vain, and never reached the bot.
+ * "usage_limit": this customer has used up the limit you set for it. */
+const CAUSES = ["busy", "usage_limit"];
+/** A later question goes on from this one. One that the limit stopped is in its conversation too, unless it was the first. */
+const goesOn = ({ status, body }) => status === "answered" || (status === "usage_limit" && body.parentId !== undefined);
 
 function update(conversation, turn, run) {
   const wasOpen = isOpen(turn);
   turn.runId = run.id;
-  // "busy" is the one cause a session may read: the question waited for a free place, in vain, and never reached the bot.
-  turn.status = STATUS[run.status] ?? (run.failure === "busy" ? "busy" : "failed");
+  turn.status = STATUS[run.status] ?? (CAUSES.includes(run.failure) ? run.failure : "failed");
   if (run.kind === "message" && run.reply !== undefined) turn.reply = run.reply;
-  if (wasOpen && ["busy", "failed"].includes(turn.status)) void logFailure(conversation, run.id);
+  if (wasOpen && [...CAUSES, "failed"].includes(turn.status)) void logFailure(conversation, run.id);
 }
 
 /** Your user sees that it failed; your team sees why. Only the bot's key may read the cause, a session may not. */
@@ -122,8 +126,9 @@ function report(error) {
 }
 
 /** Sends a turn, or sends it again. As long as no run is known the key stays the same, so a question that did arrive
- * cannot run twice. A turn that has a run waited in vain: its key would only bring that run back, so it gets a new one. */
+ * cannot run twice. A turn that has a run got no answer: its key would only bring that run back, so it gets a new one. */
 async function deliver(conversation, turn) {
+  if (goesOn(turn)) turn.body.parentId = turn.runId;
   if (turn.runId) Object.assign(turn, { runId: undefined, key: randomUUID() });
   turn.status = "sending";
   const send = () => asUser(conversation, (client) => client.send(turn.body, { idempotencyKey: turn.key }));
@@ -297,11 +302,11 @@ async function answer(req, res) {
     // One question at a time, because the bot continues from its last answer.
     if (conversation.turns.some((entry) => entry !== turn && isOpen(entry))) throw refusal(409, "still_answering");
     if (!turn) {
-      const parentId = conversation.turns.findLast(({ status }) => status === "answered")?.runId;
+      const parentId = conversation.turns.findLast(goesOn)?.runId;
       turn = { id, key: id, question, body: { message, parentId }, status: "not_sent" };
       conversation.turns.push(turn);
     }
-    if (["busy", "not_sent"].includes(turn.status)) await deliver(conversation, turn);
+    if ([...CAUSES, "not_sent"].includes(turn.status)) await deliver(conversation, turn);
     return send(res, 200, shown(user, conversation));
   }
 

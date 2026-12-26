@@ -7,7 +7,7 @@ import { t } from "@/lib/i18n";
 const NARROW_TOP = "max-md:bottom-auto max-md:top-[68px]";
 const CORNERS = {
   "bottom-start": `bottom-4 left-[calc(var(--rail-beside,0px)_+_1rem)] ${NARROW_TOP} max-h-[calc(100dvh-32px)] max-md:max-h-[calc(100dvh-84px)]`,
-  "top-end": "top-[68px] end-4 max-h-[calc(100dvh-84px)] max-md:[body:has([data-notice=cli-login])_&]:hidden",
+  "top-end": "top-[68px] end-4 max-h-[calc(100dvh-84px)] max-md:[[data-notice=cli-login]~&]:hidden",
 };
 
 export function NoticeCard({ titleId, icon: Icon, title, onDismiss, dismissLabel = t("notice.dismiss"), notice, layer = "z-40", corner = "bottom-start", children }: {

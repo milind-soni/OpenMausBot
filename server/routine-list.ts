@@ -32,6 +32,11 @@ export function cloneRoutine(routine: Routine): Routine {
   };
 }
 
+/** Copies of the runs that pass the test, newest first: what `listRuns()` gives. */
+export function runsNewestFirst(runs: readonly RoutineRun[], wanted: (held: Readonly<RoutineRun>) => boolean): RoutineRun[] {
+  return runs.filter(wanted).sort((a, b) => b.scheduledFor - a.scheduledFor).map(cloneRun);
+}
+
 /** Each routine's runs, in the order they are held: one pass over the runs, whatever the number of routines. A run whose
  * routine is gone keeps its group, which nothing asks for. */
 export function runsByRoutine<T extends { routineId: string }>(runs: readonly T[]): Map<string, T[]> {

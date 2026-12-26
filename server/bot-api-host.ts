@@ -9,7 +9,7 @@
 // thread is fenced like any other API thread, and the key can't go on in it.
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
-import { runFailure, type FailureCode } from "./platform/failure.ts";
+import { answered, runFailure, type FailureCode } from "./platform/failure.ts";
 import { createPlatformHost, type PlatformDeps } from "./platform/host.ts";
 import { registerTenantSources } from "./license-tenants.ts";
 import { PlatformError, refuse } from "./platform/actions.ts";
@@ -48,7 +48,12 @@ const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-own
 const INSTALLATION_CHANGE = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover", "pause", "resume"]),
   tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() });
 
+/** A misspelled `thread` would be dropped like any unknown field and silently open a new conversation. */
+const misspelledThread = z.never({ error: 'is not a field: send "thread" to go on in a conversation' }).optional();
 const callSchema = z.object({
+  // First, so the 400 names the field even when another one is invalid too.
+  thread_id: misspelledThread,
+  threadId: misspelledThread,
   message: z.string().min(1).max(BOT_API_MAX_MESSAGE_CHARS),
   image: z.object({
     mime: z.enum(["image/jpeg", "image/png"]),
@@ -74,15 +79,21 @@ export interface BotApiTurnOptions {
 }
 
 export interface BotApiHostDeps {
-  store: Pick<Store, "bot" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf" | "activePath">;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf" | "activePath">;
   startTurn(botId: string, text: string, opts: BotApiTurnOptions): Promise<unknown>;
   threadBusy(botId: string, threadId: string): boolean;
   awaitingTeammates?(threadId: string): boolean;
   rootStatus?(id: string): string | undefined;
   /** Whether a new turn would start now, before anything is written. */
   canStart(botId: string, threadId: string): boolean;
+  /** Whether a reached cap refuses this bot's turns now, as `startTurn` would. Absent: never. */
+  capped?(botId: string): boolean;
   /** How many conversations this bot works on at once. */
   places(botId: string): number;
+  /** For how long the bot's longest waiting run that could start now has waited; 0 when there is none. */
+  runWaited?(botId: string): number;
+  /** Has the scheduler look at once whether one of the runs that wait for a bot may start. */
+  lookAtRuns?(): void;
   /** Something that passes by itself refuses this bot's turns now: a restart, or a change of its AI, approvals or
    * computer. While its AI changes, `canConfine` is false too. */
   settling?(botId: string, threadId?: string): boolean;
@@ -288,6 +299,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   }
 
+  /** Whether the message would have to wait for a place. At a reached cap one would not help: the start itself is refused, and
+   * says why. */
+  const full = (botId: string, threadId?: string) => !deps.canStart(botId, threadId ?? "") && !deps.capped?.(botId);
+
   async function runCall(botId: string, call: z.output<typeof callSchema>, turnStarted: (messageId: string) => void, keyAsOwner: boolean, bind?: (thread: string, messageId: string) => void): Promise<{ status: number; body: BotApiReply }> {
     const store = deps.store;
     let threadId = call.thread;
@@ -301,7 +316,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       if (owned && !keyAsOwner) fail(403, NO_LONGER_OWNER);
       if (working(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
     }
-    if (!deps.canStart(botId, threadId ?? "")) fail(409, BUSY, "The bot already had as many conversations going as it may");
+    if (full(botId, threadId)) fail(409, BUSY, "The bot already had as many conversations going as it may");
     const message = withoutAttachmentTags(call.message);
     let imageLine = "";
     let imagePath: string | undefined;
@@ -318,7 +333,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         imagePath = stored.path;
         imageLine = imageTag(stored.path);
         if (threadId !== undefined && working(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
-        if (!deps.canStart(botId, threadId ?? "")) fail(409, BUSY, "The bot already had as many conversations going as it may");
+        if (full(botId, threadId)) fail(409, BUSY, "The bot already had as many conversations going as it may");
         if (pendingFor(botId) >= BOT_API_MAX_PENDING) fail(409, BUSY, `The bot is busy: ${BOT_API_MAX_PENDING} calls are still being answered`);
       }
       if (threadId === undefined) {
@@ -351,15 +366,15 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           finishCall(botId, threadId!, userMessage.id, owned, outcome);
           if (!bind) return;
           platform.turnEnded(botId, Date.now() - receivedAt);
-          platform.changed(botId);
+          void platform.messageEnded(botId, userMessage.id);
         },
-        onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); if (bind) platform.changed(botId); },
+        onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); if (bind) void platform.messageEnded(botId, userMessage.id); },
       });
     } catch (error) {
       markRunning(botId, threadId, false);
       if (opened && deps.discard) { deps.discard(botId, threadId); if (recordedImagePath) deleteAttachment(recordedImagePath); }
-      const capped = z.object({ code: z.literal("spend_cap"), message: z.string(), resetsAt: z.number().optional() }).safeParse(error);
-      if (capped.success) throw Object.assign(new Error(capped.data.resetsAt === undefined ? CAPPED : `${CAPPED} Try again after ${new Date(capped.data.resetsAt).toISOString()}.`), { status: 429, forCaller: true, detail: capped.data.message, retryAt: capped.data.resetsAt, code: capped.data.code });
+      const capped = z.object({ code: z.literal("spend_cap"), message: z.string(), resetsAt: z.number().optional(), customer: z.literal(true).optional() }).safeParse(error);
+      if (capped.success) throw Object.assign(new Error(capped.data.resetsAt === undefined ? CAPPED : `${CAPPED} Try again after ${new Date(capped.data.resetsAt).toISOString()}.`), { status: 429, forCaller: true, detail: capped.data.message, retryAt: capped.data.resetsAt, code: capped.data.customer ? "usage_limit" : capped.data.code });
       const busy = z.object({ code: z.enum(["thread_busy", "thread_limit"]) }).safeParse(error).success;
       fail(busy ? 409 : 502, busy ? BUSY : COULD_NOT_ANSWER, error instanceof Error ? error.message : String(error), busy ? "busy" : undefined);
     }
@@ -423,9 +438,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (!lines.some(line => line.id === messageId && line.via === "api" && line.role === "user")) return { status: "failed" };
     const segment = replySegment(lines, messageId);
     if (pendingCard(segment)) return { status: "operator_required" };
-    if (deps.threadBusy(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
-    const reply = replyText(segment);
-    return reply ? { status: "completed", reply } : { status: "failed", failure: runFailure(segment) };
+    if (working(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
+    const reply = replyText(segment) || undefined;
+    const end = task.botApiRoot?.messageId === messageId ? deps.rootStatus?.(task.botApiRoot.id) : undefined;
+    return answered(segment, end === "failed" || end === "cancelled") ? { status: "completed", reply } : { status: "failed", reply, failure: runFailure(segment) };
   }
 
   const platform = createPlatformHost({
@@ -435,8 +451,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       return !!left && !!right && sameAudience(audienceOf(left), audienceOf(right));
     },
     available: botId => included() && !!deps.store.bot(botId) && (deps.canConfine(botId) || !!deps.settling?.(botId)),
-    placeFree: (botId, thread) => !deps.settling?.(botId, thread) && deps.canStart(botId, thread ?? ""),
+    placeFree: (botId, thread) => !deps.settling?.(botId, thread) && !full(botId, thread) && !(thread && deps.threadBusy(botId, thread)),
     places: deps.places,
+    runWaited: deps.runWaited,
+    lookAtRuns: deps.lookAtRuns,
     async dispatch(botId, message, thread, bind) {
       try {
         const answer = await runCall(botId, { message, thread, wait: 0 }, () => {}, false, bind);
@@ -461,9 +479,16 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       await deps.stopPlatformTurn(botId, thread);
     },
   });
+  function conversationChanged(botId: string | undefined, threadId: string) {
+    if (botId && deps.store.taskByThread(botId, threadId)?.botApiPlatform) platform.conversationChanged(botId, threadId);
+  }
   deps.store.onChange(change => {
-    if (change.type !== "bot.deleted") return;
-    try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
+    if (change.type === "bot.deleted") {
+      try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
+    } else if (change.type === "bot" && change.threadId) conversationChanged(change.botId, change.threadId);
+    else if ((change.type === "message" || change.type === "message.patch") && change.message.card) {
+      conversationChanged(deps.store.botByThread(change.threadId)?.id, change.threadId);
+    }
   });
 
   registerTenantSources({ held: platform.tenants });
@@ -726,5 +751,14 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, installation, overview: platform.overview, sendTest, retry, working, rememberReply, close: platform.close };
+  return {
+    manager, door, routes, installation, overview: platform.overview, sendTest, retry, working,
+    /** What the coordinator still has to do in this conversation changed, or is done. */
+    workChanged(botId: string, threadId: string) {
+      rememberReply(botId, threadId);
+      conversationChanged(botId, threadId);
+    },
+    messages: { goesBefore: platform.goesBefore, runStarted: platform.runStarted },
+    close: platform.close,
+  };
 }

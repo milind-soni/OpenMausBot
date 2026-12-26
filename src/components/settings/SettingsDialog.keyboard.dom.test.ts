@@ -60,3 +60,12 @@ it("leaves Escape to composition and open menus before closing the dialog", () =
   expect(press("Escape").defaultPrevented).toBe(true);
   expect(close).toHaveBeenCalledOnce();
 });
+
+it("closes on a press beside it, but not on the second half of the double click that opened it", () => {
+  const beside = (detail: number, target: Element = document.querySelector("[data-settings-dialog]")!) => target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail }));
+  beside(2);
+  beside(1, button("Save"));
+  expect(close).not.toHaveBeenCalled();
+  beside(1);
+  expect(close).toHaveBeenCalledOnce();
+});

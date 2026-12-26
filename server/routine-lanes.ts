@@ -27,6 +27,16 @@ export function cleanRoutineBots(botId: string, botIds: unknown): string[] | und
 export const onLane = (run: Pick<RoutineRun, "routineId" | "botId" | "laneId">, routine: Lanes & { id: string }, bot: string): boolean =>
   run.routineId === routine.id && (run.botId === bot || (run.laneId === undefined && routineBots(routine).length === 1));
 
+/** Whether another run on `run`'s lane still works there, or a stop there is not confirmed yet. Only runs that take turns
+ * (a schedule's, and those that keep one conversation) wait for the lane's work; every run waits for a stop. */
+export function laneBusy(run: RoutineRun, routine: (Lanes & { id: string }) | undefined, runs: readonly RoutineRun[],
+  turnLive: ((run: RoutineRun) => boolean | null) | undefined, stopping: (threadId: string | undefined) => boolean): boolean {
+  const mine = (other: RoutineRun) => routine ? onLane(other, routine, run.botId) : other.routineId === run.routineId;
+  const takesTurns = (run.triggerSource ?? (run.manual ? "manual" : "schedule")) === "schedule" || run.sameConversation === true;
+  return runs.some((other) => mine(other) && (stopping(other.threadId)
+    || (takesTurns && other.id !== run.id && (["running", "waiting"].includes(other.status) || turnLive?.(other) === true))));
+}
+
 /** The id its scheduled occurrences are recorded under in the occurrence ledger: the routine's own id for its own bot,
  * so a routine for one bot keeps the records it always had, and a short id from each other bot's id. */
 export function occurrenceRoutineId(routine: Lanes | undefined, routineId: string, botId: string): string {

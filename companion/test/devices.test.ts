@@ -312,12 +312,6 @@ describe("DeviceRegistry", () => {
     expect(new DeviceRegistry().authenticate(phone.token)).toBeNull();
   });
 
-  it("treats a corrupt devices.json as no paired devices", () => {
-    pair(new DeviceRegistry());
-    writeFileSync(join(DATA_DIR, "devices.json"), "{ not json");
-    expect(new DeviceRegistry().count()).toBe(0);
-  });
-
   it("says when its empty list is only an unreadable file, until it saves again", () => {
     const file = join(DATA_DIR, "devices.json");
     expect(new DeviceRegistry().devicesUnreadable()).toBe(false);

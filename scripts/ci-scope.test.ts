@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { importGraph } from "./ci-import-graph.mjs";
 import {
-  ALL_OS, AREA_CHECKS, ciOutputs, codeOfLine, DRAFT_SCOPE, FULL_CI_LABEL, FULL_LANE_EVENTS, FULL_SCOPE, IMPORT_SCOPED_JOBS, JOB_TESTS, jobReach, laneOf, LINUX_OS,
+  ALL_OS, AREA_CHECKS, ciOutputs, codeOfLine, DRAFT_SCOPE, EVAL_TESTS, FULL_CI_LABEL, FULL_LANE_EVENTS, FULL_SCOPE, IMPORT_SCOPED_JOBS, JOB_TESTS, jobReach, laneOf, LINUX_OS,
   affectedShards, MAIN_SCOPE, PR_AFFECTED_MAX_FILES, prAffectedChecks, prAffectedTests, PR_CORE_TESTS, PR_DEFERRED_E2E, prDeferredE2e, QUEUED_SCOPE, RENDERER_TESTS_ELSEWHERE, SELECTABLE_JOBS, selectCiScope,
-  selectPushScope, SOURCE_GUARD_SKIP, SRC_OUTSIDE_RENDERER, VITEST_INCLUDE, versionOnlyPackageJson, VITEST_SUBSETS, vitestMatrix, WEB_SHARED, WINDOWS_LABEL, WINDOWS_OS, windowsReason, skipsPointerHelper,
+  selectPushScope, SOURCE_GUARD_SKIP, SRC_OUTSIDE_RENDERER, VITEST_INCLUDE, versionOnlyPackageJson, VITEST_SUBSETS, vitestMatrix, WEB_SHARED, WINDOWS_FULL_LANE_TESTS, WINDOWS_LABEL, WINDOWS_OS, windowsReason, skipsPointerHelper,
 } from "./ci-scope.mjs";
 import { HOST_E2E } from "./testing/host-e2e.ts";
 
@@ -22,9 +22,11 @@ const ALL = ["macos-latest", "ubuntu-latest", "windows-latest"];
 const PR = ["ubuntu-latest", "windows-latest"];
 const LINUX = ["ubuntu-latest"];
 const MAIN = ["ubuntu-latest", "windows-latest"];
-const SERVER_JOBS = ["build", "vitest", "behavior-evals", "packaged-server", "electron-smokes", "foss", "browser-identity", "browser-driver"];
-/** Every vitest entry leaves out the source guards, which static runs. */
+const SERVER_JOBS = ["build", "vitest", "packaged-server", "electron-smokes", "foss", "browser-identity", "browser-driver"];
+/** Every vitest entry leaves out what static runs, and a Windows one outside the full lane the tests that read nothing of
+ * the machine. */
 const GUARDS = SOURCE_GUARD_SKIP.join(" ");
+const ANY_MACHINE = WINDOWS_FULL_LANE_TESTS.join(" ");
 const temporaryDirectories: string[] = [];
 afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true });
@@ -70,29 +72,29 @@ function outputs(text: string) {
 }
 
 const packaged = (oses: string[]) => oses.filter((os) => os !== "macos-latest");
-const everything = (oses: string[]) => ({ jobs: SELECTABLE_JOBS, vitest_os: oses, packaged_server_os: packaged(oses), vitest_matrix: vitestMatrix(oses) });
+const everything = (oses: string[], full = false) => ({ jobs: SELECTABLE_JOBS, vitest_os: oses, packaged_server_os: packaged(oses), vitest_matrix: vitestMatrix(oses, { full }) });
 const staticOnly = (oses: string[], build: boolean) => ({ jobs: build ? ["build"] : [], vitest_os: oses, packaged_server_os: packaged(oses), vitest_matrix: vitestMatrix(oses) });
 /** What a push to main and a merge group run: Linux's and Windows' shards, the macOS smokes and the short Linux checks. */
-const MAIN_JOBS = ["build", "vitest", "behavior-evals", "packaged-server", "electron-smokes", "foss", "control-plane", "ui-smoke", "browser-identity"];
+const MAIN_JOBS = ["build", "vitest", "packaged-server", "electron-smokes", "foss", "control-plane", "ui-smoke", "browser-identity"];
 const mainLane = () => ({ jobs: MAIN_JOBS, vitest_os: MAIN, packaged_server_os: MAIN, vitest_matrix: vitestMatrix(MAIN) });
 /** What a pull request runs in a fixture repository, which has no test files: a change that runs Linux runs only the
  * tests it reaches (none there) and the subsets its language packs add. */
 function prRun(files: string[], oses: string[]) {
   const scope = selectCiScope(files);
   const pointer = scope.checks.includes("electron-smokes") && skipsPointerHelper(files, scope) ? { skip_pointer_helper: true } : {};
-  if (!scope.checks.includes("linux-tests")) return { ...ciOutputs(scope, oses, { lane: "pr" }), ...pointer };
-  return { ...ciOutputs({ ...scope, checks: [...new Set([...scope.checks, ...prAffectedChecks(files)])].sort() }, oses, { lane: "pr", only: [] }), ...pointer };
+  if (!scope.checks.includes("linux-tests")) return { ...ciOutputs(scope, oses), ...pointer };
+  return { ...ciOutputs({ ...scope, checks: [...new Set([...scope.checks, ...prAffectedChecks(files)])].sort() }, oses, { only: [] }), ...pointer };
 }
 /** Main's lane for a push that changes nothing the control-plane checks or the broker deploy read. */
 const mainLaneNoDeploy = () => ({ ...mainLane(), jobs: MAIN_JOBS.filter((job) => job !== "control-plane") });
 
 describe("vitest matrix", () => {
-  it("gives Linux and Windows eight shards each and macOS four, and only Linux every e2e file", () => {
+  it("gives Linux eight shards, Windows four and macOS five, and only Linux every e2e file", () => {
     const { include } = vitestMatrix(["macos-latest", "ubuntu-latest", "windows-latest"]);
     const count = (os: string) => include.filter((entry) => entry.os === os).length;
-    expect([count("ubuntu-latest"), count("windows-latest"), count("macos-latest")]).toEqual([8, 8, 5]);
-    expect(include.find((entry) => entry.os === "windows-latest" && entry.shard === 8))
-      .toEqual({ os: "windows-latest", part: "shard 8/8", shard: 8, shards: 8, files: "", skip: GUARDS, e2e: "host", node_tests: false, workers: 2 });
+    expect([count("ubuntu-latest"), count("windows-latest"), count("macos-latest")]).toEqual([8, 4, 5]);
+    expect(include.find((entry) => entry.os === "windows-latest" && entry.shard === 4))
+      .toEqual({ os: "windows-latest", part: "shard 4/4", shard: 4, shards: 4, files: "", skip: `${GUARDS} ${ANY_MACHINE}`, e2e: "host", node_tests: false, workers: 4 });
     expect(include.filter((entry) => entry.node_tests).map((entry) => [entry.os, entry.shard]))
       .toEqual([["macos-latest", 1], ["ubuntu-latest", 1], ["windows-latest", 1]]);
     expect(include.filter((entry) => entry.e2e === "all").every((entry) => entry.os === "ubuntu-latest")).toBe(true);
@@ -102,15 +104,28 @@ describe("vitest matrix", () => {
     expect(vitestMatrix(["ubuntu-latest", "windows-latest"]).include.some((entry) => entry.os === "macos-latest")).toBe(false);
   });
 
-  it("gives a pull request four Windows shards of four files at once, Linux's eight as main has, and its left-out files", () => {
-    const { include } = vitestMatrix(["ubuntu-latest", "windows-latest"], { lane: "pr", skip: ["server/a.e2e.test.ts", "server/b.e2e.test.ts"] });
-    const windows = include.filter((entry) => entry.os === "windows-latest");
-    expect(windows.map((entry) => [entry.part, entry.workers])).toEqual([1, 2, 3, 4].map((shard) => [`shard ${shard}/4`, 4]));
-    expect(include.filter((entry) => entry.os === "ubuntu-latest").map((entry) => [entry.part, entry.workers]))
-      .toEqual(vitestMatrix(["ubuntu-latest"]).include.map((entry) => [entry.part, entry.workers]));
-    expect(include.every((entry) => entry.skip === `${GUARDS} server/a.e2e.test.ts server/b.e2e.test.ts`)).toBe(true);
+  it("leaves a pull request's skipped files out of every shard", () => {
+    const { include } = vitestMatrix(["ubuntu-latest", "windows-latest"], { skip: ["server/a.e2e.test.ts", "server/b.e2e.test.ts"] });
+    const left = `${GUARDS} server/a.e2e.test.ts server/b.e2e.test.ts`;
+    expect([...new Set(include.map((entry) => `${entry.os} ${entry.skip}`))]).toEqual([`ubuntu-latest ${left}`, `windows-latest ${left} ${ANY_MACHINE}`]);
+    expect(include.map((entry) => entry.part)).toEqual(vitestMatrix(["ubuntu-latest", "windows-latest"]).include.map((entry) => entry.part));
     expect(ciOutputs(MAIN_SCOPE, MAIN).vitest_matrix).toEqual(vitestMatrix(MAIN));
-    expect(vitestMatrix(MAIN).include.filter((entry) => entry.os === "windows-latest")).toHaveLength(8);
+  });
+});
+
+describe("Windows outside the full lane", () => {
+  it("leaves out the tests that read nothing of the machine, which only the full lane runs on every platform", () => {
+    const { include } = ciOutputs(FULL_SCOPE, ALL, { full: true }).vitest_matrix;
+    expect([...new Set(include.map((entry: { skip: string }) => entry.skip))]).toEqual([GUARDS]);
+    const left = ciOutputs(MAIN_SCOPE, MAIN).vitest_matrix.include.filter((entry: { skip: string }) => entry.skip !== GUARDS);
+    expect(new Set(left.map((entry: { os: string }) => entry.os))).toEqual(new Set(["windows-latest"]));
+  });
+
+  it("leaves out no test that looks at its platform", () => {
+    const tracked = execFileSync("git", ["ls-files", "-z", ...WINDOWS_FULL_LANE_TESTS], { cwd: ROOT, encoding: "utf8" }).split("\0");
+    const left = tracked.filter((file) => VITEST_INCLUDE.test(file));
+    expect(left.length).toBeGreaterThan(1_000);
+    expect(left.filter((file) => file in HOST_E2E || /\bprocess\.platform\b/.test(readFileSync(join(ROOT, file), "utf8")))).toEqual([]);
   });
 });
 
@@ -163,7 +178,7 @@ describe("slow e2e files on a pull request", () => {
 describe("a pull request's own Linux tests", () => {
   // test -> its module; the e2e test -> its module and the harness; the harness -> the server's entry -> everything.
   const edges: Record<string, string[]> = {
-    "server/feature.test.ts": ["server/feature.ts"],
+    "server/feature.test.ts": ["server/feature.ts", "server/testing/feature-fixture.ts", "server/testing/feature-hooks.mjs"],
     "server/other.test.ts": ["server/other.ts"],
     "server/feature.ts": ["shared/wire.ts"],
     "server/flow.e2e.test.ts": ["server/flow-helper.ts", "scripts/control-omb.ts"],
@@ -202,13 +217,20 @@ describe("a pull request's own Linux tests", () => {
   });
 
   it("runs every file for what every e2e fixture or test setup loads, the server's entry included, but not for a language pack", () => {
-    for (const file of ["scripts/control-omb.ts", "server/config.ts", "server/index.ts", "src/testing/all-locales.ts"]) {
+    for (const file of ["scripts/control-omb.ts", "server/config.ts", "server/index.ts", "src/testing/all-locales.ts", "server/testing/build-server-bundle.ts"]) {
       expect(prAffectedTests([file], graph, tracked), file).toBeNull();
     }
     expect(affected(["src/locales/de.json"])).toEqual([]);
     expect(prAffectedChecks(["src/locales/de.json", "server/feature.ts"])).toEqual(["locale-tests"]);
     expect(prAffectedChecks(["src/locales/en.json"])).toEqual(["locale-tests", "web-tests"]);
     expect(prAffectedChecks(["server/feature.ts"])).toEqual([]);
+  });
+
+  it("runs every file for a test helper that a fixture names in a string: a prelude, or one no test imports", () => {
+    expect(affected(["server/testing/feature-fixture.ts"])).toEqual(["server/feature.test.ts"]);
+    for (const named of ["server/testing/fake-cli.ts", "server/testing/feature-hooks.mjs"]) expect(affected([named]), named).toBeNull();
+    // What the bundle's builder runs by its path is in the harness.
+    expect(importGraph(ROOT).closure(["server/testing/build-server-bundle.ts"])).toContain("scripts/bundle-server.mjs");
   });
 
   it("runs every file past its limit", () => {
@@ -233,18 +255,18 @@ describe("a pull request's own Linux tests", () => {
   });
 
   it("runs the list on Linux beside the subsets its scope selects, leaving out the source guards, and nothing for an empty list", () => {
-    const out = ciOutputs({ checks: ["build", "docs-tests", "host-tests", "linux-tests"] }, PR, { lane: "pr", only: ["server/a.test.ts", "server/b.test.ts"] });
+    const out = ciOutputs({ checks: ["build", "docs-tests", "host-tests", "linux-tests"] }, PR, { only: ["server/a.test.ts", "server/b.test.ts"] });
     const linux = out.vitest_matrix.include.filter((entry: { os: string }) => entry.os === "ubuntu-latest");
     expect(linux).toEqual([
       { os: "ubuntu-latest", part: "affected tests", shard: 1, shards: 1, files: "server/a.test.ts server/b.test.ts", skip: GUARDS, e2e: "all", node_tests: true, workers: 4 },
       { os: "ubuntu-latest", part: "docs tests", shard: 1, shards: 1, files: VITEST_SUBSETS["docs-tests"].files.join(" "), skip: GUARDS, e2e: "all", node_tests: false, workers: 4 },
     ]);
     expect(out.vitest_matrix.include.filter((entry: { os: string }) => entry.os === "windows-latest")).toHaveLength(4);
-    expect(ciOutputs({ checks: ["linux-tests"] }, LINUX, { lane: "pr", only: [] }).jobs).toEqual([]);
+    expect(ciOutputs({ checks: ["linux-tests"] }, LINUX, { only: [] }).jobs).toEqual([]);
   });
 
   it.each(["server/unusual file.test.ts", "server/a;b.test.ts", "--option.test.ts"])("rejects the selection instead of dropping %s", (name) => {
-    const select = (only: string[]) => ciOutputs({ checks: ["linux-tests"] }, LINUX, { lane: "pr", only });
+    const select = (only: string[]) => ciOutputs({ checks: ["linux-tests"] }, LINUX, { only });
     expect(() => select([name])).toThrow(/unsupported path/);
     expect(() => select(["server/a.test.ts", name])).toThrow(/unsupported path/);
   });
@@ -408,6 +430,7 @@ describe("CI outputs", () => {
       "electron/cua-windows-isolation.test.mjs",
       "electron/menu.test.mjs",
       "electron/phone-key-credential.test.mjs",
+      "electron/phone-writes.test.mjs",
       "electron/updater.test.mjs",
       "scripts/generate-locale.test.mjs",
       "scripts/testing/bot-tools-ui.e2e.test.ts",
@@ -415,6 +438,7 @@ describe("CI outputs", () => {
       "scripts/testing/department-reach-ui.e2e.test.ts",
       "scripts/testing/key-readback.e2e.test.ts", "scripts/testing/new-bot-audience.e2e.test.ts",
       "scripts/testing/one-workspace-ui.e2e.test.ts",
+      "scripts/testing/phone-write-gates.test.ts",
       "scripts/testing/point-and-tell.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
       "scripts/testing/routine-model-ui.e2e.test.ts",
@@ -447,7 +471,7 @@ describe("CI outputs", () => {
       "server/cloud-send-move.e2e.test.ts",
       "server/cloud-send-rooms.e2e.test.ts",
       "server/cloud-send-routine-merge.e2e.test.ts",
-      "server/cloud-send-store.e2e.test.ts",
+      "server/cloud-send-store.e2e.test.ts", "server/cloud-send-together.e2e.test.ts",
       "server/cloud-send.e2e.test.ts",
       "server/cloud-sync",
       "server/cloud-team-asker-owns.e2e.test.ts",
@@ -620,7 +644,7 @@ describe("CI outputs", () => {
   it("runs Linux's and Windows' every shard, the macOS smokes and the short Linux checks for main", () => {
     const out = ciOutputs(MAIN_SCOPE, MAIN);
     expect(out).toEqual(mainLane());
-    expect(out.vitest_matrix.include.map((entry: { os: string }) => entry.os)).toEqual([...Array(8).fill("ubuntu-latest"), ...Array(8).fill("windows-latest")]);
+    expect(out.vitest_matrix.include.map((entry: { os: string }) => entry.os)).toEqual([...Array(8).fill("ubuntu-latest"), ...Array(4).fill("windows-latest")]);
     expect(out.packaged_server_os).toEqual(MAIN);
     for (const job of ["windows-cua", "package-linux", "browser-driver", "cloudflared-linux-arm64"]) expect(out.jobs, job).not.toContain(job);
     expect(MAIN_SCOPE.checks.every((check) => FULL_SCOPE.checks.includes(check))).toBe(true);
@@ -855,21 +879,17 @@ describe("jobs that load only part of the server", () => {
   const reach = jobReach(ROOT, tracked);
   const reached = (file: string) => Object.keys(IMPORT_SCOPED_JOBS).filter((job) => reach[job](file));
 
-  it("runs the browser driver, browser identity and behavior evals only for a change their tests load", () => {
-    expect(reached("server/browser/cdp/connection.ts")).toEqual(["browser-driver", "browser-identity", "behavior-evals"].filter((job) => reach[job]("server/browser/cdp/connection.ts")));
+  it("runs the browser driver and browser identity only for a change their tests load", () => {
     expect(reached("server/browser/cdp/connection.ts")).toContain("browser-driver");
-    expect(reached("evals/runners/run-evals.ts")).toEqual(["behavior-evals"]);
-    expect(reached("evals/README.md")).toEqual(["behavior-evals"]);
+    expect(reached("evals/runners/run-evals.ts")).toEqual([]);
     expect(reached("Dockerfile")).toEqual(["browser-driver"]);
-    // The bundled skills, which the server reads from skills/ when it starts.
-    expect(reached("skills/pdf/SKILL.md")).toEqual(["behavior-evals"]);
-    expect(reached("server/testing/setup.ts")).toEqual(["browser-driver", "browser-identity", "behavior-evals"]);
-    // Browser identity's fixture and the evals start the server by its path (join(ROOT, "server", "index.ts")); the
-    // browser driver does not.
-    expect(reached("server/index.ts")).toEqual(["browser-identity", "behavior-evals"]);
+    expect(reached("server/testing/setup.ts")).toEqual(["browser-driver", "browser-identity"]);
+    // Browser identity's fixture starts the server by its path (join(ROOT, "server", "index.ts")); the browser driver
+    // does not.
+    expect(reached("server/index.ts")).toEqual(["browser-identity"]);
     const scope = selectCiScope(["server/index.ts"], { reach });
     expect(scope.checks).not.toContain("browser-driver");
-    for (const job of ["build", "linux-tests", "packaged-server", "electron-smokes", "foss", "browser-identity", "behavior-evals"]) {
+    for (const job of ["build", "linux-tests", "packaged-server", "electron-smokes", "foss", "browser-identity"]) {
       expect(scope.checks, job).toContain(job);
     }
     // The browser jobs count what their tests load themselves, not the server a fixture starts.
@@ -878,16 +898,25 @@ describe("jobs that load only part of the server", () => {
     expect(reached("server/browser/chrome/launcher.ts")).toContain("browser-identity");
   });
 
-  it("runs behavior evals for a file only its typecheck reads, through a type-only import", () => {
-    // tsc -p evals/tsconfig.json follows `import type`; no other typecheck covers evals/.
-    const loads = repositoryGraph.closure(tracked.filter((file) => file.startsWith("evals/")));
-    expect(loads).toContain("server/activity.ts");
+  it("follows type-only imports only when asked, to the declaration file tsc reads for a JavaScript module", () => {
+    const loads = repositoryGraph;
+    const types = importGraph(ROOT, { types: true });
     expect(readFileSync(join(ROOT, "server/activity.ts"), "utf8")).toMatch(/import type [^;]*"\.\.\/shared\/activity\.ts"/);
-    expect(loads).not.toContain("shared/activity.ts");
-    expect(reach["behavior-evals"]("shared/activity.ts")).toBe(true);
-    expect(selectCiScope(["shared/activity.ts"], { reach }).checks).toContain("behavior-evals");
-    // A JavaScript module's declaration file is what tsc reads for it.
-    expect(importGraph(ROOT, { types: true }).imports("server/browser/egress/policy.ts")).toContain("electron/egress-addresses.d.mts");
+    expect(loads.imports("server/activity.ts")).not.toContain("shared/activity.ts");
+    expect(types.imports("server/activity.ts")).toContain("shared/activity.ts");
+    expect(types.imports("server/browser/egress/policy.ts")).toContain("electron/egress-addresses.d.mts");
+  });
+
+  it("runs the behavior evals for what the server they start loads, their scenarios and the bundled skills", () => {
+    const graph = repositoryGraph;
+    const evals = (file: string) => prAffectedTests([file], graph, EVAL_TESTS);
+    for (const test of EVAL_TESTS) expect(tracked).toContain(test);
+    // Only the server they start loads this one.
+    expect(graph.closure(EVAL_TESTS, { stop: new Set(["server/index.ts"]) })).not.toContain("server/routine-waits.ts");
+    for (const file of ["server/routine-waits.ts", "evals/scenarios/dispatch-supersede.json", "skills/pdf/SKILL.md"]) {
+      expect(evals(file), file).toEqual(EVAL_TESTS);
+    }
+    expect(evals("src/App.tsx")).toEqual([]);
   });
 
   it("counts a file beside one a job loads, other than code, as read by it", () => {
@@ -905,7 +934,7 @@ describe("jobs that load only part of the server", () => {
   it("finds each job's tests, and every Node process the browser driver's code starts is one the graph follows", () => {
     const { closure } = repositoryGraph;
     const tests = tracked.filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
-    const entriesOf = (job: string) => JOB_TESTS[job as keyof typeof JOB_TESTS].flatMap((filter) => (filter.endsWith("/") ? tracked : tests).filter((file) => file.includes(filter)));
+    const entriesOf = (job: string) => JOB_TESTS[job as keyof typeof JOB_TESTS].flatMap((filter) => tests.filter((file) => file.includes(filter)));
     for (const job of Object.keys(IMPORT_SCOPED_JOBS)) {
       expect(entriesOf(job).length, job).toBeGreaterThan(0);
       expect(tracked.filter((file) => /\.[cm]?[jt]sx?$/.test(file) && reach[job](file)).length, job).toBeGreaterThan(100);
@@ -917,23 +946,22 @@ describe("jobs that load only part of the server", () => {
     const starts = loaded.filter((file) => /\.[cm]?[jt]sx?$/.test(file)
       && /\b(?:spawn|spawnSync|fork|execFile|execFileSync)\(\s*process\.execPath|\bnew Worker\(/.test(readFileSync(join(ROOT, file), "utf8")));
     // setup.ts loads message-db (and its search worker) only when a test file does, so the driver's tests do not.
-    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts"]);
+    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts", "server/cloud-sync-walk-thread.ts"]);
     expect(loaded).toContain("server/browser/cdp/testing/hold-chrome.ts");
+    expect(loaded).toContain("server/cloud-sync-walk.worker.ts");
     expect(loaded).not.toContain("server/message-search.worker.ts");
     expect(reach["browser-driver"]("server/index.ts")).toBe(false);
   });
 
   it("names the very test files ci.yml's jobs run", () => {
     const ci = parse(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
-    const filters = (run: string) => run.split(/\s+/).filter((word) => /^(?:scripts|server|evals)\//.test(word));
+    const filters = (run: string) => run.split(/\s+/).filter((word) => /^(?:scripts|server)\//.test(word));
     const runOf = (job: string, name: string) => (ci.jobs[job].steps as { name?: string; run?: string }[]).find((step) => step.name === name)!.run!;
     expect(filters(runOf("ui-smoke", "Drive the real renderer through control-omb ui"))).toEqual(JOB_TESTS["ui-smoke"]);
     expect(filters(runOf("browser-identity", "Drive a real Chrome through the launcher"))).toEqual(JOB_TESTS["browser-identity"]);
     expect(filters(runOf("browser-driver", "S4 on the runner's Google Chrome"))).toEqual(JOB_TESTS["browser-driver"]);
     // The container leg runs a subset of the same files.
     for (const filter of filters(runOf("browser-driver", "S4 inside the server image's runtime, as its own user"))) expect(JOB_TESTS["browser-driver"]).toContain(filter);
-    // The evals' own vitest files run once, in the vitest shards (vite.config.ts's include), not again in the evals job.
-    expect((ci.jobs["behavior-evals"].steps as { run?: string }[]).some((step) => step.run?.includes("vitest"))).toBe(false);
   });
 });
 
@@ -1057,7 +1085,7 @@ describe("CI scope CLI", () => {
     });
     expect(result.status, result.stderr).toBe(0);
     const output = outputs(readFileSync(join(directory, "output.txt"), "utf8"));
-    expect(output).toEqual({ ...ciOutputs(selectCiScope(["server/feature.ts"]), LINUX, { lane: "pr", only: ["server/feature.test.ts"] }), skip_pointer_helper: true });
+    expect(output).toEqual({ ...ciOutputs(selectCiScope(["server/feature.ts"]), LINUX, { only: ["server/feature.test.ts"] }), skip_pointer_helper: true });
     expect(output.vitest_matrix.include.map((entry: { part: string; files: string }) => [entry.part, entry.files])).toEqual([["affected tests", "server/feature.test.ts"]]);
     expect(result.stdout).toContain('Linux runs the 1 test file(s) this change reaches and the core e2e files; main runs every file (label the PR "full-ci"');
   });
@@ -1085,7 +1113,7 @@ describe("CI scope CLI", () => {
 
   it.each(["schedule", "workflow_dispatch"])("runs everything on every platform for %s", (event) => {
     const { directory } = fixture("docs/guide.md");
-    expect(run(directory, event, {}).output).toEqual(everything(ALL));
+    expect(run(directory, event, {}).output).toEqual(everything(ALL, true));
   });
 
   it("runs main's checks for a merge group, whatever it changes", () => {

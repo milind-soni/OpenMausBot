@@ -64,12 +64,25 @@ export function parseVisibility(value: unknown):
   return { ok: true, visibility: people.length ? { people } : "admins" };
 }
 
+let listsRead: WeakMap<object, BotVisibility> | null = null;
+
+/** Runs `work`, which must be synchronous and change no sharing, parsing each stored list of people only once. */
+export function readingEachListOnce<T>(work: () => T): T {
+  listsRead = new WeakMap();
+  try { return work(); } finally { listsRead = null; }
+}
+
 /** Anything unrecognised fails closed to admins only: a hand-edited or damaged field must never widen access. */
 export function storedVisibility(value: unknown): BotVisibility {
   if (value === undefined || value === null || value === "everyone") return "everyone";
   if (value === "admins") return "admins";
+  const list = typeof value === "object" ? value : null;
+  const read = list && listsRead?.get(list);
+  if (read) return read;
   const parsed = parseVisibility(value);
-  return parsed.ok ? parsed.visibility : "admins";
+  const visibility = parsed.ok ? parsed.visibility : "admins";
+  if (list) listsRead?.set(list, visibility);
+  return visibility;
 }
 
 export function isRestricted(value: unknown): boolean {
@@ -346,6 +359,11 @@ export class VisibleSet {
     if (!owner) return this.viewer.kind === "all" && this.audienceShows(threadId);
     const seen = owner.bot !== undefined ? this.bot(owner.bot) : this.group(owner.group);
     return seen && this.audienceShows(threadId);
+  }
+
+  /** All that `thread` weighs besides which bots and rooms the viewer sees; the same for every viewer. */
+  threadBasis(threadId: string): readonly unknown[] {
+    return [this.ownerOf(threadId) ?? null, this.audiences?.of(threadId) ?? null, this.audiences?.readers?.(threadId) ?? null];
   }
 
   /** A conversation that is someone else's, there or deleted: what a request or a row naming it is refused for. */

@@ -88,11 +88,11 @@ async function openApp(size: readonly [string, string]) {
     },
     async skins(name: string) {
       for (const skin of ["midnight", "daylight"]) {
-        await evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(skin)}); return true; })`);
+        await evaluate(`document.documentElement.dataset.skin = ${JSON.stringify(skin)}; true`);
         await new Promise((resolve) => setTimeout(resolve, 700));
         await browser("screenshot", join(SHOTS, `${name}-${skin}.png`));
       }
-      await evaluate("import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin('midnight'); return true; })");
+      await evaluate("document.documentElement.dataset.skin = 'midnight'; true");
     },
     async close() {
       await browser("close").catch(() => {});
@@ -185,7 +185,7 @@ async function openApp(size: readonly [string, string]) {
       [byTitle("Book the venue")]: "Needs you",
       [byTitle("Pick the launch date")]: "Needs Mira",
       [byTitle("Draft the launch post")]: "Writer working",
-      [byTitle("Review the post")]: "Up next",
+      [byTitle("Review the post")]: "Waiting for Draft the launch post",
       [byTitle("Order printed banners")]: "Stopped",
     });
     expect(await app.evaluate<string>("document.querySelector('main').innerText"), "no Board for people").not.toMatch(/\bBoard\b/);

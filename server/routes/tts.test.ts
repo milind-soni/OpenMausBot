@@ -6,6 +6,7 @@ import type { AppConfig } from "../config.ts";
 import { addHeldSecretScrubber } from "../redact.ts";
 import { VOICE_FIRST_BLOCK_MAX_CHARS } from "../tts/speech-text.ts";
 import { PASS } from "./table.ts";
+import * as openai from "../tts/openai.ts";
 import { createTtsRoutes, TRANSCRIBE_MAX_BYTES } from "./tts.ts";
 
 async function call(method: string, path: string, body: unknown = {}, cfg = {} as AppConfig, req = {} as never) {
@@ -46,6 +47,28 @@ describe("voice routes", () => {
       expect(utterances.length).toBeGreaterThan(2);
       expect(utterances.join(" ")).not.toContain("correct-horse-battery");
     } finally {
+      remove();
+    }
+  });
+
+  it("speaks a line with held secrets masked, as prepare already does", async () => {
+    const remove = addHeldSecretScrubber((text) => text.replaceAll("correct-horse-battery", "••••••"));
+    const spoke = vi.spyOn(openai, "synthesize").mockResolvedValue({ mime: "audio/wav", bytes: Buffer.from("fake-wav") });
+    try {
+      const out: { status?: number; bytes?: Buffer } = {};
+      const res = {
+        writableEnded: false, on() {}, off() {},
+        writeHead(status: number) { out.status = status; },
+        end(bytes: Buffer) { out.bytes = bytes; res.writableEnded = true; },
+      };
+      await createTtsRoutes({ config: () => ({ openai: { key: "fixture-key" }, tts: { provider: "openai", voice: "marin" } } as AppConfig) })({
+        req: {} as never, res: res as never, url: new URL("http://x/api/tts/speak"), path: "/api/tts/speak", method: "POST",
+        auth: { kind: "loopback", scopes: ["admin", "client"] }, json: (() => {}) as never, readBody: (async () => ({ text: "Say correct-horse-battery out loud" })) as never,
+      });
+      expect(out.status).toBe(200);
+      expect(spoke).toHaveBeenCalledWith("Say •••••• out loud", "marin", "fixture-key", expect.anything());
+    } finally {
+      spoke.mockRestore();
       remove();
     }
   });

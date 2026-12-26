@@ -18,11 +18,11 @@ import { freePortBlock } from "./testing/ports.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-/** Stands in for the 60 s grace, so an unbeaten phone hold lapses within a test. */
-const GRACE_MS = 3_000;
+/** How long an unbeaten phone hold lasts. Its clock stands still but for `passGrace`. */
+const GRACE_MS = 60_000;
 const CALL_WAIT_MS = 3_000;
-/** Stands in for the viewer proxy's 5 s re-check, so it beats inside the grace. */
-const RECHECK_MS = 500;
+/** Stands in for the viewer proxy's 5 s re-check. */
+const RECHECK_MS = 200;
 /** Stands in for the 6 s screen poll, so a capture that should come, or should not, shows within a second. */
 const SCREEN_POLL_MS = 500;
 const READY = { containers: ["shared"] };
@@ -69,6 +69,12 @@ describe("a person's hold on the shared Local VM", () => {
       await sleep(40);
     }
   }
+  let passed = 0;
+  /** Time passes for the phones' holds (testing/group-local-vm-hooks.mjs): back once each of them was held against it. */
+  const passGrace = async (ms: number) => {
+    writeFileAtomic(`${stateFile}.lease-ms`, String(passed += ms));
+    await until(() => readFileSync(`${stateFile}.lease-seen`, "utf8"), seen => seen === String(passed));
+  };
   const query = (threadId?: string, extra: Record<string, string> = {}) => {
     const params = new URLSearchParams({ ...(threadId ? { threadId } : {}), ...extra }).toString();
     return params ? `?${params}` : "";
@@ -186,7 +192,7 @@ describe("a person's hold on the shared Local VM", () => {
           TEMP: home, TMP: home, TMPDIR: home,
           OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1), OMB_STATIC_DIR: ui, OMB_TEST_VM_STATE: stateFile,
           OMB_BOAT_API: `http://127.0.0.1:${(boatServer.address() as { port: number }).port}`,
-          OMB_COMPUTER_CALL_WAIT_MS: String(CALL_WAIT_MS), OMB_TEST_LEASE_GRACE_MS: String(GRACE_MS),
+          OMB_COMPUTER_CALL_WAIT_MS: String(CALL_WAIT_MS), OMB_TEST_LEASE_CLOCK: "1",
           OMB_TEST_VIEWER_RECHECK_MS: String(RECHECK_MS), OMB_TEST_SCREEN_POLL_MS: String(SCREEN_POLL_MS),
         }, stdio: ["ignore", "pipe", "pipe"],
       });
@@ -260,18 +266,16 @@ describe("a person's hold on the shared Local VM", () => {
     const [a, desk, cloud] = [await newBot("Ada"), await newBot("Desk"), await newBot("Cumulus", { computer: "cloud" })];
     const [id, deskId, cloudId] = [lease(), lease(), lease()];
     const since = sse.frames.length;
-    const takenAt = Date.now();
     expect((await control(phone, a.id, { action: "take", controlLeaseId: id })).body.owned).toBe(true);
     if (mode === "per-bot") expect((await control(api, desk.id, { action: "take", controlLeaseId: deskId })).body.owned).toBe(true);
     expect((await control(phone, cloud.id, { action: "take", controlLeaseId: cloudId })).body.owned).toBe(true);
-    await sleep(GRACE_MS / 2);
-    const beatAt = Date.now();
+    await passGrace(GRACE_MS / 2);
     expect((await control(phone, a.id, { action: "check", controlLeaseId: id })).body.owned).toBe(true);
     // Past the take's own grace, and as far short of the beat's.
-    await sleep(takenAt + GRACE_MS + (beatAt - takenAt) / 2 - Date.now());
+    await passGrace(GRACE_MS * 3 / 4);
     expect(await held(a.id)).toBe(true);
     expect((await control(phone, a.id, { action: "check", controlLeaseId: lease() })).body).toMatchObject({ owned: false, held: true });
-    await sleep(beatAt + GRACE_MS + 1_500 - Date.now());
+    await passGrace(GRACE_MS / 2);
     expect(await held(a.id), "a wrong lease's check must not keep the hold").toBe(false);
     await until(() => framesFor(a.id, since).at(-1)?.held, value => value === false);
     if (mode === "per-bot") expect(await held(desk.id)).toBe(true);
@@ -284,7 +288,7 @@ describe("a person's hold on the shared Local VM", () => {
     const id = lease();
     expect((await control(phone, a.id, { action: "take", controlLeaseId: id, target: `vps/${a.id}` })).body.owned).toBe(true);
     expect(await held(witness)).toBe(false);
-    await sleep(GRACE_MS + 1_000);
+    await passGrace(GRACE_MS);
     expect(await held(a.id)).toBe(true);
     expect((await control(phone, a.id, { action: "release", controlLeaseId: id })).body.released).toBe(true);
   }, 20_000);
@@ -301,7 +305,7 @@ describe("a person's hold on the shared Local VM", () => {
   it("a desktop take of the shared desktop never lapses", async () => {
     const id = lease();
     expect((await control(api, witness, { action: "take", controlLeaseId: id })).body.owned).toBe(true);
-    await sleep(GRACE_MS + 1_000);
+    await passGrace(GRACE_MS);
     expect(await held(witness)).toBe(true);
   }, 20_000);
 
@@ -313,7 +317,8 @@ describe("a person's hold on the shared Local VM", () => {
     const refused = await joinVm(a.id, id);
     expect(refused.status).toBe(409);
     expect(refused.body.error).toBe("fixture desktop unavailable");
-    await until(() => held(a.id), value => !value, GRACE_MS * 2);
+    await passGrace(GRACE_MS);
+    await until(() => held(a.id), value => !value);
   }, 20_000);
 
   it("a bot working on the shared VM waits through a person's hold, and the call that waited is not performed", async () => {
@@ -321,7 +326,9 @@ describe("a person's hold on the shared Local VM", () => {
     const { computer } = await startTurn(worker.id, worker.threadId);
     expect(await gate(computer)).toEqual({ held: false, helpOpen: false });
     await control(api, witness, { action: "take" });
+    vmState({ ...READY, callWaitMs: 500 });
     expect(await gate(computer)).toMatchObject({ held: true, reason: "person" });
+    vmState();
     const waiting = gate(computer);
     await sleep(500);
     await control(api, witness, { action: "release" });
@@ -565,6 +572,7 @@ describe("a person's hold on the shared Local VM", () => {
     await until(() => framesFor(books.id, since).at(-1)?.held, value => value === true);
     const worker = await newBot("Tickets", { computer: "vm" });
     const { computer } = await startTurn(worker.id, worker.threadId);
+    vmState({ ...READY, callWaitMs: 500 });
     expect(await gate(computer)).toMatchObject({ held: true, reason: "person" });
     await ok("POST", `/api/bots/${books.id}/sign-in-cards/${card}/done`, { threadId: pinned });
     expect(await held(witness)).toBe(false);
@@ -597,6 +605,7 @@ describe("a person's hold on the shared Local VM", () => {
       const boatGate = () => gate({ env: { OMB_CONTROL_URL: `${base}/api/internal/computer-control?botId=${a.id}`, OMB_CONTROL_TOKEN: computer.env.OMB_MCP_TOKEN_COMPUTER } });
       expect(await boatGate()).toEqual({ held: false, helpOpen: false });
       await control(api, a.id, { action: "take" });
+      vmState({ ...READY, callWaitMs: 500 });
       expect(await boatGate()).toMatchObject({ held: true, reason: "person" });
       await finishTurns([a.id, onCloud]);
       const boxes = (await ok("GET", "/api/computers/boxes")).instances;
@@ -755,6 +764,7 @@ describe("a person's hold on the shared Local VM", () => {
       expect(await boatGate()).toEqual({ held: false, helpOpen: false });
       const id = lease();
       expect((await control(api, books.id, { action: "take", controlLeaseId: id }, books.threadId)).body).toMatchObject({ held: true, owned: true });
+      vmState({ ...READY, callWaitMs: 500 });
       expect(await boatGate()).toMatchObject({ held: true, reason: "person" });
       expect((await control(api, books.id, { action: "release", controlLeaseId: id })).body.released).toBe(true);
       await finishTurns([books.id, books.threadId]);
@@ -766,7 +776,8 @@ describe("a person's hold on the shared Local VM", () => {
   it("a phone's take of the shared desktop that nothing ever beats lapses a grace later", async () => {
     const a = await newBot("Ada");
     expect((await control(phone, a.id, { action: "take", controlLeaseId: lease() })).body.owned).toBe(true);
-    await until(() => held(a.id), value => !value, GRACE_MS * 2);
+    await passGrace(GRACE_MS);
+    await until(() => held(a.id), value => !value);
   }, 20_000);
 
   it("an open viewer of the shared desktop keeps the phone's hold past the grace, and its close lets the hold lapse", async () => {
@@ -792,12 +803,16 @@ describe("a person's hold on the shared Local VM", () => {
         + `Host: ${new URL(base).host}\r\nAuthorization: Bearer ${phoneToken}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n`
         + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
       await until(() => response, text => text.includes("101 Switching Protocols"));
-      await sleep(GRACE_MS * 2);
+      for (let half = 0; half < 4; half++) {
+        await passGrace(GRACE_MS / 2);
+        await until(() => readFileSync(`${stateFile}.lease-beat`, "utf8"), beat => beat === String(passed));
+      }
       expect(await held(a.id)).toBe(true);
       const closed = once(client, "close");
       client.end();
       await closed;
-      await until(() => held(a.id), value => !value, GRACE_MS * 2);
+      // Between the halves, time for a beat of a viewer that is not gone.
+      await until(async () => { await passGrace(GRACE_MS / 2); await sleep(RECHECK_MS * 3); return held(a.id); }, value => !value);
     } finally {
       client.destroy();
       websockify.closeAllConnections();
@@ -866,6 +881,7 @@ describe("a person's hold on the shared Local VM", () => {
     })).status;
     expect(await exec()).toBe(200);
     await control(api, witness, { action: "take" });
+    vmState({ ...READY, callWaitMs: 500 });
     expect(await exec()).toBe(409);
     await control(api, witness, { action: "release" });
     expect(await exec()).toBe(200);
@@ -982,7 +998,7 @@ describe("a person's hold on the shared Local VM", () => {
     const a = await newBot("Ada", { cloudBackend: "vps" });
     expect((await control(phone, a.id, { action: "take", controlLeaseId: lease() })).body.owned).toBe(true);
     expect([await held(witness), await held(a.id)]).toEqual([false, true]);
-    await sleep(GRACE_MS + 1_000);
+    await passGrace(GRACE_MS);
     expect(await held(a.id)).toBe(true);
     await control(api, a.id, { action: "release" });
   }, 30_000);

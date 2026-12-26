@@ -3,7 +3,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { request } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -28,7 +28,7 @@ let ownerToken = "";
 const FRESH_CONNECTION = { connection: "close" } as const;
 const ownerEdge = () => ({ host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", authorization: `Bearer ${ownerToken}`, ...FRESH_CONNECTION });
 
-async function api(method: string, path: string, options: { body?: unknown; remote?: boolean; headers?: Record<string, string> } = {}) {
+async function api(method: string, path: string, options: { body?: unknown; remote?: boolean; headers?: Record<string, string>; signal?: AbortSignal } = {}) {
   const asOwner = !options.remote && ownerToken !== "";
   const response = await fetch(`${base}${path}`, {
     method,
@@ -40,6 +40,7 @@ async function api(method: string, path: string, options: { body?: unknown; remo
       ...options.headers,
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.signal,
   });
   return { status: response.status, body: await response.json().catch(() => null) as any };
 }
@@ -109,8 +110,11 @@ afterAll(async () => {
 });
 
 // The desktop's fetch, but over the test's loopback edge: the owner's pairing token stands in for the window's cookie.
-const desktopFetch = (url: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
-  fetch(url.replace(PC_ORIGIN, base), { ...init, headers: { ...init.headers, ...ownerEdge() } });
+let fetchedTogether = 0;
+const desktopFetch = (url: string, init: RequestInit & { headers?: Record<string, string> } = {}) => {
+  if (url.endsWith("/fetch-together")) fetchedTogether++;
+  return fetch(url.replace(PC_ORIGIN, base), { ...init, headers: { ...init.headers, ...ownerEdge() } });
+};
 
 function desktop(pcHome: string) {
   return createCloudFilesService({
@@ -176,6 +180,7 @@ it("a bot's turn wakes the desktop, and its new work comes down to Documents/Mau
     const output = join(home, ".openmausbot", "task-workspaces", bot.id, bot.threadId);
     mkdirSync(output, { recursive: true });
     writeFileSync(join(output, "report.md"), "# Q3");
+    writeFileSync(join(output, "figures.csv"), "a,b");
     const later = new Date(Date.now() + 120_000);
     utimesSync(join(output, "report.md"), later, later);
     // A turn ending on My Cloud is what tells the desktop's long poll.
@@ -188,6 +193,8 @@ it("a bot's turn wakes the desktop, and its new work comes down to Documents/Mau
     const owl = join(pcHome, "Documents", "MausBot", "Report Owl");
     const [conversation] = readdirSync(owl);
     expect(readFileSync(join(owl, conversation!, "report.md"), "utf8")).toBe("# Q3");
+    expect(readFileSync(join(owl, conversation!, "figures.csv"), "utf8")).toBe("a,b");
+    expect(fetchedTogether).toBe(1);
   } finally {
     service.close();
     rmSync(pcHome, { recursive: true, force: true });
@@ -218,7 +225,34 @@ it("a desktop's open long poll does not block a backup or a restore on My Cloud"
   const { cursor } = await (await fetch(`${base}/api/sync/changes?cursor=0&waitMs=0`, { headers })).json() as { cursor: number };
   const poll = fetch(`${base}/api/sync/changes?cursor=${cursor}&waitMs=5000`, { headers }).then((response) => response.json());
   await new Promise((resolve) => setTimeout(resolve, 200));
-  const backup = await api("POST", "/api/workspace-backup/export", { body: { password: "correct horse battery staple" } });
-  expect(backup.status, JSON.stringify(backup.body)).not.toBe(409);
+  // A backup is refused or let in at once; making it takes as long as this machine's disk does, and is not waited for.
+  let backup: Awaited<ReturnType<typeof api>> | undefined;
+  const hangUp = new AbortController();
+  const made = api("POST", "/api/workspace-backup/export", { body: { password: "correct horse battery staple" }, signal: hangUp.signal })
+    .then((answer) => { backup = answer; }, () => undefined);
+  while (!backup && !(await api("GET", "/api/workspace-backup/status")).body.busy) await new Promise((resolve) => setTimeout(resolve, 50));
   await poll;
+  expect(backup?.status, JSON.stringify(backup?.body)).not.toBe(409);
+  hangUp.abort();
+  await made;
+}, 30_000);
+
+// A file of 64 GB that takes no room keeps the listing reading until it is cut short; Windows would need the room.
+it.skipIf(process.platform === "win32")("a folder still being listed does not block a backup, and nothing is listed while one is made", async () => {
+  const { folder } = (await api("POST", "/api/sync/folders", { body: { computerId: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a95", computerName: "Listed-PC", pcPath: "/p", name: "P" } })).body;
+  const large = join(folder.cloudPath, "large.bin");
+  writeFileSync(large, "");
+  truncateSync(large, 64 * 1024 ** 3);
+  let listed = false, backedUp = false;
+  const listing = api("GET", `/api/sync/folders/${folder.id}/files`).finally(() => { listed = true; });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const backup = api("POST", "/api/workspace-backup/export", { body: { password: "correct horse battery staple" } }).finally(() => { backedUp = true; });
+    const answers = new Set<number>();
+    while (!backedUp) answers.add((await api("GET", "/api/sync")).status);
+    expect((await backup).status, JSON.stringify((await backup).body)).toBe(200);
+    expect(answers).toContain(503);
+    expect(listed).toBe(false);
+  } finally { truncateSync(large, 0); }
+  expect((await listing).status).toBe(200);
 }, 30_000);

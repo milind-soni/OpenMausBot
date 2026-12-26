@@ -1,4 +1,5 @@
 import type { Action, Run, Scope, createPlatformClient } from "./index.js";
+import { patient } from "./patience.js";
 
 type WorkerClient = Pick<ReturnType<typeof createPlatformClient>, "work" | "claim" | "finish">;
 export type StepContext = Scope & {
@@ -109,13 +110,15 @@ export function createWorkflowWorker(config: WorkerConfig) {
     }
   }
 
-  async function tick(options: { after?: number; signal?: AbortSignal } = {}) {
-    const page = await client.work({ ...options, wait: options.after === undefined ? 0 : 20 });
+  type Pass = { after?: number; signal?: AbortSignal };
+  const work = (options: Pass) => client.work({ ...options, wait: options.after === undefined ? 0 : 20 });
+
+  async function carryOut(page: Awaited<ReturnType<typeof work>>, parent?: AbortSignal) {
     if (page.tenant !== tenant || page.installation !== installation) throw new Error("Worker installation mismatch");
     const results: WorkerResult[] = [];
     if (!page.runs.length) return { cursor: page.cursor, results };
     const heartbeat = new AbortController();
-    const signal = options.signal ? AbortSignal.any([options.signal, heartbeat.signal]) : heartbeat.signal;
+    const signal = parent ? AbortSignal.any([parent, heartbeat.signal]) : heartbeat.signal;
     const timer = setInterval(() => {
       if (!signal.aborted) void client.work({ signal, wait: 0 }).catch(() => undefined);
     }, 45_000);
@@ -132,12 +135,15 @@ export function createWorkflowWorker(config: WorkerConfig) {
   }
 
   return {
-    tick,
+    /** One pass over what is approved now. */
+    tick: async (options: Pass = {}) => carryOut(await work(options), options.signal),
+    /** Passes until `signal` ends it, waiting for new work in between and through an outage of up to two minutes. */
     async run(signal: AbortSignal, report: (result: WorkerResult) => void) {
+      const read = patient(signal);
       let after: number | undefined;
       while (!signal.aborted) {
         try {
-          const page = await tick({ after, signal });
+          const page = await carryOut(await read(() => work({ after, signal })), signal);
           after = page.cursor;
           for (const item of page.results) report(item);
         } catch (error) {

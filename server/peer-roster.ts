@@ -468,7 +468,7 @@ export function peerRosterSystemPrompt(team: readonly RosterMember[], self?: Pic
 }
 
 export interface LivePeer extends RosterMember {
-  lastActivityAt?: number;
+  tasks?: readonly { createdAt: number; updatedAt?: number }[];
 }
 
 export interface LivePeerRoster {
@@ -479,10 +479,14 @@ export interface LivePeerRoster {
 
 export const LIVE_PEER_ROSTER_MAX = 12;
 
+/** When any of the bot's threads last moved: the store raises `updatedAt` with each message it keeps. */
+const lastActivityAt = ({ tasks = [] }: LivePeer): number =>
+  tasks.reduce((newest, thread) => Math.max(newest, thread.updatedAt ?? thread.createdAt), 0);
+
 export function livePeerRoster(team: readonly LivePeer[], cap = LIVE_PEER_ROSTER_MAX): LivePeerRoster {
   const ranked = team
     .filter(peer => peerStatus(peer.activity, peer.busy) !== "unavailable")
-    .map(peer => ({ peer, tier: peerStatus(peer.activity, peer.busy) === "working" ? 0 : 1, at: peer.lastActivityAt ?? 0 }))
+    .map(peer => ({ peer, tier: peerStatus(peer.activity, peer.busy) === "working" ? 0 : 1, at: lastActivityAt(peer) }))
     .sort((a, b) => a.tier - b.tier || b.at - a.at);
   const named = ranked.map(entry => entry.peer);
   return {

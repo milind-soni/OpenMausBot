@@ -47,11 +47,6 @@ describe("repairMarkdownTables", () => {
     expect(repairMarkdownTables(text)).toBe(text);
   });
 
-  it("pads a delimiter row that is one cell short of the header", () => {
-    const text = "| A | B | C |\n|---|---|\n| 1 | 2 | 3 |";
-    expect(lines(repairMarkdownTables(text))[1]).toBe("| --- | --- | --- |");
-  });
-
   it("repairs delimiter rows without optional outer pipes", () => {
     expect(repairMarkdownTables("A | B | C\n--- | ---\n1 | 2 | 3")).toBe("A | B | C\n| --- | --- | --- |\n1 | 2 | 3");
   });

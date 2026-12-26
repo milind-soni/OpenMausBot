@@ -105,14 +105,16 @@ describe("this process's event loop stalls, at the production settings", () => {
 
 describe("this process's event loop stalls, on real timers", () => {
   it("are seen in the window they fall in, and not in one that ended before them", async () => {
+    const began = Date.now();
     // The production ratios, scaled down: a sample holds ten ticks.
-    watch = createEventLoopStalls(Date.now, { tickMs: 100, sampleMs: 1_000, stallMs: 1_000 });
-    await pause(1_500);
+    watch = createEventLoopStalls(Date.now, { tickMs: 10, sampleMs: 100, stallMs: 100 });
+    await pause(150);
     const before = Date.now();
-    // Held for well over the threshold: a margin of more than a second.
-    for (const end = Date.now() + 2_500; Date.now() < end;) { /* the stall */ }
-    await pause(2_200);
+    // Held for well over the threshold.
+    for (const end = Date.now() + 250; Date.now() < end;) { /* the stall */ }
+    await pause(220);
     expect(watch.stalledBetween(before, Date.now())).toBe(true);
-    expect(watch.stalledBetween(before - 10_000, before - 5_000)).toBe(false);
+    // Before the watch began, so no other hold-up of a busy machine falls in it either.
+    expect(watch.stalledBetween(began - 1_000, began - 350)).toBe(false);
   });
 });

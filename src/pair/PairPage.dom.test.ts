@@ -75,6 +75,28 @@ it("takes a link made on the person's own server in a browser that is already si
 });
 
 it.each([
+  ["Customers in Settings, when it may change them now", "", { shown: true, locked: null }, "/?connect=customers"],
+  ["Customers, for the link that was made for them", "?connect=customers", { shown: true, locked: "admin_origin_required" }, "/?connect=customers"],
+  ["the app, when it still may not", "", { shown: true, locked: "admin_origin_required" }, "/"],
+  ["the app, where there are none", "", { shown: false }, "/"],
+  ["the chat that a link asked for", "?thread=t-1", { shown: true, locked: null }, "/?thread=t-1"],
+])("a browser that signs in once more opens %s", async (_case, search, customers, to) => {
+  window.history.replaceState(null, "", `/pair${search}`);
+  const replace = vi.spyOn(window.location, "replace").mockImplementation(() => {});
+  vi.mocked(readSessionState).mockResolvedValueOnce({ kind: "session", id: "s1", label: "", scopes: ["admin"], expiresAt: 0 });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/api/auth/pair") ? { ok: true, status: 200, json: async () => ({ ok: true }) }
+    : url.endsWith("/api/customers") ? { ok: true, json: async () => customers } : descriptor({ label: "studio-box" })));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: "ABCD-EFGH-JK23" })));
+  await vi.waitFor(() => expect(host.textContent).toContain("This browser is already connected. Open the app"));
+  await vi.waitFor(() => expect(host.querySelector("h1")?.textContent).toBe("Connect to studio-box"));
+  host.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+  await vi.waitFor(() => expect(host.querySelector("[data-pair-joined] a")?.getAttribute("href")).toBe(to));
+  await vi.waitFor(() => expect(replace).toHaveBeenCalledWith(to), { timeout: 5_000 });
+  replace.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+it.each([
   ["without a code", null, {}],
   ["with a Cloud's link", "ABCD-EFGH-JK23", { cloudHome: true }],
   ["with a team Cloud's link", "ABCD-EFGH-JK23", { cloudTeam: true }],
