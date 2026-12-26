@@ -56,7 +56,7 @@ export function AddCustomerDialog({ view, settled, load, onClose, onAdded, onSet
     );
   }
   return (
-    <SettingsDialog title={t("customers.add")} onClose={() => { if (!busy) onClose(); }}>
+    <SettingsDialog title={t("customers.add")} busy={busy} onClose={() => { if (!busy) onClose(); }}>
       <form data-add-customer="" className="flex flex-col gap-4" onSubmit={(event) => void add(event)}>
         <SettingsField label={t("customers.form.id")} hint={wrongId ? <span role="alert" className="text-danger">{t(wrongId)}</span>
           : twin ? <span role="alert" data-customer-twin="" className="text-warning">{t("customers.form.twin", { other: twin })}</span> : t("customers.form.idHint")}>

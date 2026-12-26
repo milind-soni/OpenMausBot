@@ -214,7 +214,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     replaceUrl(rest);
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
-  useConnectLink(dispatch, Boolean(config?.team));
+  useConnectLink(dispatch, config);
   useExternalChatLinks({ hydrated, read: store.state }, dispatch);
   useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));

@@ -3,16 +3,19 @@
 // are and are not.
 import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Customer, CustomerBot, CustomersView } from "../../../../shared/customers";
 import { platformKeysText, type PlatformKeys } from "../../../../shared/platform-keys";
 import { setLocale } from "@/lib/i18n";
 import { initialState, StoreContext } from "@/state/store";
+import { SettingsModal } from "../../SettingsModal";
 import { menuOptions, openSelect, pickOption } from "@/testing/select";
 import { fullContext } from "../settings-index";
 import { SettingsShellContext, type SettingsShell, type SettingsSub } from "../settings-shell";
 import { CustomersPage } from "./CustomersPage";
+import { preloadSettingsPage } from "./SettingsPageBody";
 
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Shown = Extract<CustomersView, { shown: true }>;
@@ -27,7 +30,7 @@ let root: Root;
 let view: CustomersView;
 let sent: { path: string; body: any }[];
 /** What the server says to a change, by path. */
-let answers: Record<string, (body: any) => { status?: number; body: unknown } | Response>;
+let answers: Record<string, (body: any) => { status?: number; body: unknown } | Response | Promise<Response>>;
 let clock: number;
 let saved: { name: string; text: string }[];
 let copied: string[];
@@ -74,11 +77,12 @@ function Page() {
   return createElement(SettingsShellContext.Provider, { value: shell }, createElement("header", null, action), createElement(CustomersPage));
 }
 /** Opens the page anew on what the server would show, and waits until it takes a press. */
-async function open(next: CustomersView = shown(), seconds = 1) {
+async function open(next: CustomersView = shown(), seconds = 1, page: ReactNode = createElement(Page)) {
   view = next;
   await act(async () => root.unmount());
   root = createRoot(host);
-  await act(async () => root.render(createElement(StoreContext.Provider, { value: { state: { ...initialState, instances: INSTANCES }, dispatch: vi.fn() } as never }, createElement(Page))));
+  const state = { ...initialState, instances: INSTANCES, config: { customers: true }, appSettingsSection: "customers" };
+  await act(async () => root.render(createElement(StoreContext.Provider, { value: { state, dispatch: vi.fn() } as never }, page)));
   await settle();
   clock += seconds * 1_000;
 }
@@ -102,7 +106,7 @@ beforeEach(() => {
     if ((init?.method ?? "GET") === "GET") return path === "/api/customers" ? Response.json(view) : Response.json({ status: "running" });
     const body = JSON.parse(String(init!.body));
     sent.push({ path, body });
-    const answer = answers[path]!(body);
+    const answer = await answers[path]!(body);
     return answer instanceof Response ? answer : Response.json(answer.body, { status: answer.status ?? 200 });
   }));
   vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (words) => { copied.push(words); });
@@ -174,6 +178,31 @@ describe("the list", () => {
     expect($("[data-customer-twin]")!.textContent).toBe("Not the same as acme");
   });
 
+  it("breaks or cuts an ID of 96 letters wherever it stands, so it never leaves its column", async () => {
+    const id = "a".repeat(96), other = "A".repeat(96);
+    const held = () => {
+      const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const loose: string[] = [];
+      let seen = 0;
+      while (texts.nextNode()) {
+        if (!texts.currentNode.textContent!.toLowerCase().includes(id)) continue;
+        seen++;
+        if (!texts.currentNode.parentElement!.closest(".break-words, .break-all, .truncate")) loose.push(texts.currentNode.parentElement!.outerHTML.slice(0, 120));
+      }
+      expect(loose).toEqual([]);
+      return seen;
+    };
+    await open(shown({ used: 2, customers: [{ id, bots: [bot("piper")] }, { id: other, bots: [bot("alma")] }] }));
+    expect(held(), "two rows, each naming the other").toBe(4);
+    await click("[data-add-customer-open]");
+    await type("[data-add-customer] input", id.slice(1) + "A");
+    expect(held(), "the field's warning, over the list").toBe(5);
+    await click("[role=dialog] [aria-label=Close]");
+    await click(`[data-customer="${id}"]`);
+    await click("[data-customer-stop]");
+    expect(held(), "the other's name, the step's title and what to type").toBe(3);
+  });
+
   it("warns when the bots' sandbox is off, on the list and on a customer", async () => {
     await open(shown({ sandboxOff: true }));
     expect($("[data-customers-sandbox-off]")!.textContent).toContain("a bot that can run commands can act as you here, and make or replace your customers' keys");
@@ -207,6 +236,165 @@ describe("a browser that may only look", () => {
       await act(async () => sub!.onBack());
       await settle();
     }
+  });
+});
+
+describe("a list that stays true while the page is open", () => {
+  const reads = () => vi.mocked(fetch).mock.calls.filter(([input, init]) => String(input).endsWith("/api/customers") && init?.method === undefined).length;
+  const comesBack = async () => { await act(async () => { window.dispatchEvent(new Event("focus")); }); await settle(); };
+  const seen = async (state: "visible" | "hidden") => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await settle();
+  };
+
+  it("takes changes once this browser's sign-in may make them, a second after its buttons are there", async () => {
+    await open(shown({ locked: "confirm_on_server", command: "openmausbot pair" }), 60);
+    view = shown();
+    await comesBack();
+    expect($("[data-customers-locked]")).toBeNull();
+    await click("[data-add-customer-open]");
+    expect(dialog(), "they came while the person was looking elsewhere").toBeNull();
+    clock += 1_000;
+    await click("[data-add-customer-open]");
+    expect(dialog()).not.toBeNull();
+  });
+
+  it("is read again every half minute while the page can be seen, and never twice at once", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const later = async (seconds: number) => { await act(async () => { vi.advanceTimersByTime(seconds * 1_000); }); await settle(); };
+      await open();
+      await click('[data-customer="north"]');
+      expect(reads()).toBe(1);
+      view = shown({ customers: [{ id: "north", bots: [bot("piper", { answers: 43 })] }] });
+      await later(29);
+      expect(reads()).toBe(1);
+      await later(1);
+      expect(reads()).toBe(2);
+      expect(text()).toContain("43 answered");
+      await seen("hidden");
+      await later(300);
+      expect(reads(), "nobody can see it").toBe(2);
+      await seen("visible");
+      expect(reads()).toBe(3);
+
+      const plain = vi.mocked(fetch).getMockImplementation()!;
+      let arrive = () => {};
+      vi.mocked(fetch).mockImplementation(async (input, init) => { await new Promise<void>((resolve) => { arrive = resolve; }); return plain(input, init); });
+      await later(120);
+      await comesBack();
+      expect(reads(), "one is still on its way").toBe(4);
+      vi.mocked(fetch).mockImplementation(plain);
+      await act(async () => arrive());
+      await later(30);
+      expect(reads()).toBe(5);
+      await act(async () => root.unmount());
+      vi.advanceTimersByTime(300_000);
+      expect(reads(), "the page is closed").toBe(5);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("leaves an open dialog, what is typed and the customer on the screen alone, and tells a later press what changed", async () => {
+    await open(shown({ used: 2, customers: [north(), { id: "south", bots: [bot("alma")] }] }));
+    await click('[data-customer="north"]');
+    await click("[data-customer-stop]");
+    await type("[data-customer-typed]", "nor");
+    const field = $("[data-customer-typed]");
+    expect(document.activeElement).toBe(field);
+    view = shown({ customers: [{ id: "south", bots: [bot("alma")] }] });
+    const before = reads();
+    await comesBack();
+    expect(reads(), "not even asked for").toBe(before);
+    expect($<HTMLInputElement>("[data-customer-typed]")!.value).toBe("nor");
+    expect(document.activeElement).toBe(field);
+    await click("[role=dialog] .ui-button");
+    await type("[data-settings-block=customer-test] input", "Hello");
+    await comesBack();
+    expect(reads()).toBe(before + 1);
+    expect(sub!.title).toBe("north");
+    expect($<HTMLInputElement>("[data-settings-block=customer-test] input")!.value).toBe("Hello");
+    answers["/api/customers/change"] = () => ({ status: 404, body: { error: "no_such_customer" } });
+    await click("[data-customer-stop]");
+    await sure("north");
+    expect(sub, "asked for with that press").toBeNull();
+    expect([...document.querySelectorAll<HTMLElement>("[data-customer]")].map((row) => row.dataset.customer)).toEqual(["south"]);
+    view = shown({ used: 2, customers: [north(), { id: "south", bots: [bot("alma")] }] });
+    await comesBack();
+    expect(sub, "a new customer of the same ID is not opened by itself").toBeNull();
+  });
+
+  it("keeps a test message that was typed while another admin stops the customer and turns it on again", async () => {
+    await open();
+    await click('[data-customer="north"]');
+    await type("[data-settings-block=customer-test] input", "Where is my order?");
+    view = shown({ customers: [{ id: "north", bots: [bot("piper", { state: "off", paused: true })] }] });
+    await comesBack();
+    expect($("[data-settings-block=customer-test]")).toBeNull();
+    view = shown();
+    await comesBack();
+    expect($<HTMLInputElement>("[data-settings-block=customer-test] input")!.value).toBe("Where is my order?");
+  });
+
+  it("leaves the bots alone that a test message can go to while someone writes it", async () => {
+    const two = (over: Partial<CustomerBot> = {}, more: Partial<Shown> = {}) => shown({ customers: [{ id: "north", bots: [bot("piper"), bot("alma", over)] }], ...more });
+    const form = "[data-settings-block=customer-test]";
+    const chosen = () => $(`${form} [data-select-trigger]`)?.textContent;
+    await open(two());
+    await click('[data-customer="north"]');
+    await pickOption(`${form} [data-select-trigger]`, "alma");
+    await type(`${form} input`, "Where is my");
+    const field = $<HTMLInputElement>(`${form} input`)!;
+    field.focus();
+    for (const next of [two({ state: "off", paused: true }), two({}, { locked: "confirm_on_server" }), shown({ customers: [{ id: "north", bots: [bot("piper", { state: "off", paused: true })] }] })]) {
+      view = next;
+      await comesBack();
+      expect(chosen()).toBe("Alma");
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe("Where is my");
+    }
+    view = two({ answers: 7 });
+    await comesBack();
+    expect(text(), "numbers are no reason to wait").toContain("7 answered");
+    expect(document.activeElement).toBe(field);
+    view = two({ state: "off", paused: true });
+    $("[data-customer-stop]")!.focus();
+    await comesBack();
+    expect(chosen(), "one bot is left, so there is nothing to choose").toBeUndefined();
+    expect($<HTMLInputElement>(`${form} input`)!.value).toBe("Where is my");
+  });
+
+  it("shows that another admin stopped the customer once a test message is refused for it, at once or while it waited", async () => {
+    const plain = vi.mocked(fetch).getMockImplementation()!;
+    const stopped = (status: number, body: unknown) => () => { view = shown({ customers: [{ id: "north", bots: [bot("piper", { state: "off", paused: true })] }] }); return Response.json(body, { status }); };
+    const refused = stopped(409, { error: "customer_off" });
+    for (const [send, poll] of [[refused, null], [() => Response.json({ id: "test-1" }, { status: 202 }), refused]] as const) {
+      vi.mocked(fetch).mockImplementation(async (input, init) => poll && String(input).includes("/api/customers/test/") ? poll() : plain(input, init));
+      answers["/api/customers/test"] = send;
+      await open();
+      await click('[data-customer="north"]');
+      await type("[data-settings-block=customer-test] input", "Where is my order?");
+      await submit("[data-settings-block=customer-test] form");
+      expect($("[data-settings-block=customer-access]")!.textContent).toContain("Stopped");
+      expect($("[data-customer-start]")).not.toBeNull();
+    }
+  });
+
+  it("is never older than the last change", async () => {
+    await open();
+    await click('[data-customer="north"]');
+    await click("[data-customer-stop]");
+    await click("[role=dialog] .ui-button");
+    const plain = vi.mocked(fetch).getMockImplementation()!;
+    let arrive = (_answer: Response) => {};
+    vi.mocked(fetch).mockImplementation((input, init) => init?.method === "POST" ? plain(input, init) : new Promise((resolve) => { arrive = resolve; }));
+    await comesBack();
+    answers["/api/customers/change"] = () => ({ body: { view: shown({ customers: [{ id: "north", bots: [bot("piper", { state: "off", paused: true })] }] }), keys: [], failed: [] } });
+    await click("[data-customer-stop]");
+    await sure("north");
+    await act(async () => arrive(Response.json(shown())));
+    await settle();
+    expect($("[data-settings-block=customer-access]")!.textContent).toContain("Stopped");
   });
 });
 
@@ -366,6 +554,23 @@ describe("one customer", () => {
     expect($("[data-customer-keys] pre")!.textContent).toContain("omp_SECRETONE");
   });
 
+  it("says of each of its bots what turning on does to the keys, and offers it only where it can do something", async () => {
+    const off = bot("piper", { state: "off", paused: true }), held = bot("alma", { state: "hold", blocked: "recovery_required" });
+    const start = async (...bots: CustomerBot[]) => {
+      await open(shown({ customers: [{ id: "north", bots }] }));
+      await click('[data-customer="north"]');
+      if (!$("[data-customer-start]")) return null;
+      await click("[data-customer-start]");
+      return [...dialog()!.querySelectorAll("p")].map((one) => one.textContent);
+    };
+    const newKeys = "A bot on hold gets new keys, which are shown once. Your product needs them before anyone can chat with that bot.";
+    expect(await start(off, held)).toEqual(["The stopped bots answer again at once, with the same keys.", newKeys]);
+    expect(await start(bot("otto"), held)).toEqual([newKeys]);
+    expect(await start(bot("otto"), off)).toEqual(["Its people can chat again at once, and its keys stay the same."]);
+    expect(await start(bot("otto"), { ...held, detached: true }), "that one needs a command on the server").toBeNull();
+    expect($("[data-customer-stop]")).not.toBeNull();
+  });
+
   it("replaces one bot's keys, and says what happens to the old ones in each state", async () => {
     const effect = async (customer: Customer) => {
       await open(shown({ customers: [customer] }));
@@ -381,6 +586,20 @@ describe("one customer", () => {
     expect(dialog()!.textContent).toContain("Keys for north");
   });
 
+  it("tells two bots with the same name apart by their IDs, wherever one of them is chosen or named", async () => {
+    await open(shown({ customers: [{ id: "north", bots: [bot("piper"), bot("piper-2", { name: "Piper" }), bot("alma")] }] }));
+    await click('[data-customer="north"]');
+    const names = ["Piper (piper)", "Piper (piper-2)", "Alma"];
+    expect([...document.querySelectorAll("[data-settings-block=customer-bots] [role=group]")].map((row) => document.getElementById(row.getAttribute("aria-labelledby")!)!.textContent)).toEqual(names);
+    await openSelect("[data-settings-block=customer-test] [data-select-trigger]");
+    expect(menuOptions().map((option) => option.textContent)).toEqual(names);
+    answers["/api/customers/change"] = () => ({ body: { view, keys: [keysOf("north", "piper"), keysOf("north", "piper-2")], failed: [] } });
+    await click('[data-customer-keys-replace="piper-2"]');
+    expect(dialog()!.getAttribute("aria-label")).toBe("Replace the keys of Piper (piper-2)?");
+    await sure("north");
+    expect($('[data-customer-keys="piper-2"]')!.textContent).toContain("Piper (piper-2)");
+  });
+
   it("removes a customer after its ID was typed, saying what is deleted, and goes back to the list", async () => {
     await open(shown({ used: 2, customers: [north(), { id: "south", bots: [bot("alma")] }] }));
     answers["/api/customers/change"] = () => ({ body: { view: shown({ customers: [{ id: "south", bots: [bot("alma")] }] }), keys: [], failed: [] } });
@@ -391,6 +610,17 @@ describe("one customer", () => {
     expect(sent[0]!.body).toEqual({ action: "remove", customer: "north", confirm: "north" });
     expect(dialog()).toBeNull();
     expect([...document.querySelectorAll<HTMLElement>("[data-customer]")].map((row) => row.dataset.customer)).toEqual(["south"]);
+  });
+
+  it("says how to add the next customer once the only one without a licence is gone, which this page can't", async () => {
+    await open(shown({ limit: 1, licensed: false }));
+    answers["/api/customers/change"] = () => ({ body: { view: { shown: false }, keys: [], failed: [] } });
+    await click('[data-customer="north"]');
+    await click("[data-customer-remove]");
+    await sure("north");
+    expect($("[data-customers-none]")!.textContent).toBe("There are no customers here now. Add the next one with a command on the server. Learn more");
+    expect($<HTMLAnchorElement>("[data-customers-none] a")!.href).toMatch(/platform-operators\.md#on-the-server-itself$/);
+    expect(text()).not.toContain("Add one to get its keys.");
   });
 
   it("sends a test message that a person typed, and shows the answer or why there is none", async () => {
@@ -479,14 +709,49 @@ describe("a change whose answer never came", () => {
     expect(await after(north(), "[data-customer-remove]", north())).toBe(done);
   });
 
-  it.each(LOST)("says that a test message didn't work when %s: it changes nothing", async (_name, lost) => {
+  const TEST = "[data-settings-block=customer-test] form", UNHEARD = "The answer didn't get here. Look in the bot's chats before you send this again.";
+  const typeTest = async () => {
     await open();
     await click('[data-customer="north"]');
-    const form = "[data-settings-block=customer-test] form";
+    await type(TEST + " input", "Hello");
+  };
+  /** Answers the page's questions about a test message with `next`, one after the other, and gives the waits between them. */
+  const polled = (...next: (() => Response | Promise<Response>)[]) => {
+    const plain = vi.mocked(fetch).getMockImplementation()!, later = window.setTimeout, waits: number[] = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).includes("/api/customers/test/") ? next.shift()!() : plain(input, init));
+    vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, ms = 0) => { if (ms) waits.push(ms); return later(run, 0); }) as never);
+    return waits;
+  };
+
+  it.each(LOST)("says that the bot may answer a test message all the same when %s", async (_name, lost) => {
     answers["/api/customers/test"] = lost;
-    await type(form + " input", "Hello");
-    await submit(form);
-    expect($(form + " [role=alert]")!.textContent).toBe("That didn't work. Try again.");
+    await typeTest();
+    await submit(TEST);
+    expect($(TEST + " [role=alert]")!.textContent).toBe(UNHEARD);
+    expect(text()).not.toContain("Waiting for the answer");
+  });
+
+  it("goes on waiting for a test message's answer while the questions about it get lost, and asks less and less often", async () => {
+    const lost = LOST.map(([, answer]) => answer);
+    let hear = (_answer: Response) => {};
+    await typeTest();
+    const waits = polled(() => Response.json({ status: "running" }), ...lost, ...lost, () => new Promise((resolve) => { hear = resolve; }), lost[0]!, () => Response.json({ status: "answered", reply: "Hi there" }));
+    await submit(TEST);
+    await settle();
+    expect(waits).toEqual([1_000, 1_000, 2_000, 4_000, 8_000, 16_000, 16_000]);
+    expect(text()).toContain("Waiting for the answer…");
+    expect($(TEST + " [role=alert]")).toBeNull();
+    hear(Response.json({ status: "running" }));
+    for (let i = 0; i < 4; i++) await settle();
+    expect($("[data-customer-reply]")!.textContent).toBe("Hi there");
+    expect(waits.slice(7), "often again once one arrived").toEqual([1_000, 1_000]);
+  });
+
+  it("says where the answer to a test message is when the server no longer knows of it", async () => {
+    await typeTest();
+    polled(() => Response.json({ status: "running" }), () => Response.json({ error: "no_such_test" }, { status: 404 }));
+    await submit(TEST);
+    expect((await drawn(TEST + " [role=alert]"))!.textContent).toBe(UNHEARD);
     expect(text()).not.toContain("Waiting for the answer");
   });
 });
@@ -592,10 +857,14 @@ describe("a press that may not have been meant for this page", () => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
 
-  it("opens and changes nothing in the page's first second, and works after it", async () => {
+  const again = () => [...document.querySelectorAll("[role=status]")].some((one) => one.textContent === "That was too quick. Press again.");
+
+  it("opens and changes nothing in the page's first second but asks for another press, which works after it", async () => {
     await open(shown(), 0.9);
+    expect(again()).toBe(false);
     await click("[data-add-customer-open]");
     expect(dialog()).toBeNull();
+    expect(again()).toBe(true);
     await click('[data-customer="north"]');
     for (const step of ["[data-customer-stop]", "[data-customer-remove]", "[data-customer-keys-replace]"]) {
       await click(step);
@@ -604,9 +873,13 @@ describe("a press that may not have been meant for this page", () => {
     await type("[data-settings-block=customer-test] input", "Hello");
     await submit("[data-settings-block=customer-test] form");
     expect(sent).toEqual([]);
+    expect(again()).toBe(true);
     clock += 100;
+    await settle();
+    expect([dialog(), sent], "no early press is made up for").toEqual([null, []]);
     await click("[data-customer-stop]");
     expect(dialog()).not.toBeNull();
+    expect(again()).toBe(false);
   });
 
   it("waits a second again when the tab was hidden and comes back, with a step still open for the keyboard", async () => {
@@ -621,6 +894,7 @@ describe("a press that may not have been meant for this page", () => {
     clock += 999;
     await submit("[role=dialog] form");
     expect(sent).toEqual([]);
+    expect(again()).toBe(true);
     expect(confirmButton().disabled, "a disabled button would lose the keyboard's place").toBe(false);
     clock += 1;
     await submit("[role=dialog] form");
@@ -657,4 +931,137 @@ it("asks the server again when the first try didn't reach it", async () => {
   await act(async () => document.querySelector("button")!.click());
   await settle();
   expect($('[data-customer="north"]')).not.toBeNull();
+});
+
+describe("the keyboard, in the window of Settings itself", () => {
+  const WIDE = 1_280, PHONE = 390;
+  const harbour = (over: Partial<CustomerBot> = {}): Customer => ({ id: "harbour", bots: [bot("alma", over)] });
+  const openWindow = async (width: number, next: CustomersView) => {
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: width <= Number(/max-width: ([\d.]+)px/.exec(query)?.[1] ?? 0), addEventListener() {}, removeEventListener() {} }) as never);
+    await open(next, 1, createElement(SettingsModal));
+  };
+  /** Enter on what has the focus, or on `selector` once Tab got there. */
+  const enter = async (selector: string) => { $(selector)!.focus(); await click(selector); };
+  const at = (selector: string) => { expect(document.activeElement?.outerHTML.slice(0, 160)).toBe($(selector)!.outerHTML.slice(0, 160)); };
+  const says = (next: CustomersView, keys: PlatformKeys[] = []) => { answers["/api/customers/change"] = () => { view = next; return { body: { view: next, keys, failed: [] } }; }; };
+  beforeAll(() => preloadSettingsPage("customers"));
+
+  it("goes to the way back when a customer opens, and to its row again when it closes", async () => {
+    await openWindow(WIDE, shown({ customers: [north(), harbour()] }));
+    await enter('[data-customer="harbour"]');
+    at("[data-settings-sub-back]");
+    await enter("[data-settings-sub-back]");
+    at('[data-customer="harbour"]');
+  });
+
+  it("is on the phone's own way back in both", async () => {
+    await openWindow(PHONE, shown({ customers: [north(), harbour()] }));
+    await enter('[data-customer="harbour"]');
+    at("[data-settings-back]");
+    expect($("[data-settings-back]")!.parentElement!.className, "a long ID beside it gives way, not its label").toContain("grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_");
+    await enter("[data-settings-back]");
+    expect($("[data-customer-stop]")).toBeNull();
+    at("[data-settings-back]");
+  });
+
+  it("goes on at Turn on after a stop, and at Stop after turning on, also once new keys were shown", async () => {
+    const off = shown({ customers: [north(), harbour({ state: "off", paused: true })] }), on = shown({ customers: [north(), harbour()] });
+    await openWindow(WIDE, on);
+    await enter('[data-customer="harbour"]');
+    says(off);
+    await enter("[data-customer-stop]");
+    at("[data-customer-typed]");
+    await sure("harbour");
+    at("[data-customer-start]");
+    says(on, [keysOf("harbour", "alma")]);
+    await enter("[data-customer-start]");
+    await sure("harbour");
+    at("[data-keys-download]");
+    await click("[data-keys-copy]");
+    await click("[data-keys-done]");
+    at("[data-customer-stop]");
+  });
+
+  it("goes to the first customer after a removal, and to what is left to press after the last one", async () => {
+    await openWindow(WIDE, shown({ customers: [north(), harbour()] }));
+    await enter('[data-customer="harbour"]');
+    says(shown());
+    await enter("[data-customer-remove]");
+    await sure("harbour");
+    at('[data-customer="north"]');
+    for (const [none, left] of [[shown({ used: 0, customers: [] }), "[data-add-customer-open]"], [{ shown: false }, "[data-customers-none] a"]] as const) {
+      await openWindow(WIDE, shown());
+      await enter('[data-customer="north"]');
+      says(none);
+      await enter("[data-customer-remove]");
+      await sure("north");
+      at(left);
+    }
+  });
+
+  it("goes on where it can when a newer list no longer has what it was on, and stays where it is otherwise", async () => {
+    const reads = async (next: CustomersView) => { view = next; await act(async () => { window.dispatchEvent(new Event("focus")); }); await settle(); };
+    const off = { state: "off", paused: true } as const;
+    for (const [width, wayBack] of [[WIDE, "[data-settings-sub-back]"], [PHONE, "[data-settings-back]"]] as const) {
+      await openWindow(width, shown({ customers: [north(), harbour()] }));
+      $('[data-customer="harbour"]')!.focus();
+      await reads(shown({ customers: [north(), harbour({ answers: 9 })] }));
+      at('[data-customer="harbour"]');
+      expect(text()).toContain("9 answered");
+      await reads(shown());
+      at('[data-customer="north"]');
+      await reads(shown({ customers: [north(), harbour()] }));
+      at('[data-customer="north"]');
+      await enter('[data-customer="harbour"]');
+      $("[data-customer-stop]")!.focus();
+      await reads(shown({ customers: [north(), harbour({ answers: 10 })] }));
+      at("[data-customer-stop]");
+      await reads(shown({ customers: [north(), harbour(off)] }));
+      expect($("[data-customer-stop]")).toBeNull();
+      at(wayBack);
+    }
+  });
+
+  it("goes to the way back of a new customer once its keys are put away", async () => {
+    await openWindow(WIDE, shown());
+    await enter("[data-add-customer-open]");
+    await type("[data-add-customer] input", "harbour");
+    await type("[data-settings-field]:nth-child(2) input", "Alma");
+    await submit("[data-add-customer]");
+    at("[data-keys-download]");
+    await click("[data-keys-copy]");
+    await click("[data-keys-done]");
+    at("[data-settings-sub-back]");
+  });
+
+  it("is in the field again after a refusal, where Escape closes the step", async () => {
+    let answer!: (refusal: Response) => void;
+    answers["/api/customers"] = answers["/api/customers/change"] = () => new Promise<Response>((resolve) => { answer = resolve; });
+    const escape = () => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    const refused = async (press: () => Promise<void>) => {
+      await press();
+      // A browser drops the focus from a field that is switched off; this DOM only from one that is gone.
+      const gone = document.body.appendChild(document.createElement("button"));
+      gone.focus();
+      gone.remove();
+      expect(document.activeElement).toBe(document.body);
+      await act(async () => { answer(Response.json({ error: "busy", code: "changing" }, { status: 409 })); });
+      await settle();
+    };
+    await openWindow(WIDE, shown());
+    await enter("[data-add-customer-open]");
+    await type("[data-add-customer] input", "harbour");
+    await type("[data-settings-field]:nth-child(2) input", "Alma");
+    await refused(() => submit("[data-add-customer]"));
+    at("[data-add-customer] input");
+    await escape();
+    expect($("[data-add-customer]")).toBeNull();
+    await enter('[data-customer="north"]');
+    await enter("[data-customer-stop]");
+    await refused(() => sure("north"));
+    at("[data-customer-typed]");
+    await escape();
+    expect($("[data-customer-typed]")).toBeNull();
+    at("[data-customer-stop]");
+  });
 });

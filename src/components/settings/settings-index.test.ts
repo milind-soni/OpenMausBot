@@ -324,6 +324,14 @@ describe("the simple team layout", () => {
     expect(ids(admin)).toEqual([...own, ...team].map((page) => page.id));
   });
 
+  it("lists every other page of the place that an admin has in Simple mode, but the ones its Team page holds", () => {
+    const everything = { ...admin, customers: true, installations: true, voice: true, plan: true };
+    const listed = ids({ ...everything, teamLayout: false });
+    expect(listed).toEqual(expect.arrayContaining(["customers", "installations"]));
+    expect([...ids(everything), "overview", "people", "usage"].sort()).toEqual([...listed].sort());
+    expect(teamLayoutPages({ ...member, customers: true }).team).toEqual([]);
+  });
+
   it("opens on the first page, also for a page the person has not, and still opens a page it leaves out by its link", () => {
     expect(resolveSettingsTarget("overview", member)).toEqual({ page: "app" });
     expect(resolveSettingsTarget("updates", member)).toEqual({ page: "app" });
