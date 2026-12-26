@@ -848,7 +848,7 @@ export class Store {
       `${messagesFile(threadId)}.imported`,
       join(EVENTS_DIR, `${threadId}.ndjson`),
       join(NATIVE_DIR, `${threadId}.ndjson`),
-    ]) removeThreadLog(file);
+    ]) try { removeThreadLog(file); } catch {}
     this.emit({ type: "thread.deleted", threadId, ...(botId ? { botId } : {}) });
   }
 

@@ -55,14 +55,19 @@ export async function appendThreadLog(file: string, payload: string, append: Thr
   }
 }
 
-/** Deletes a conversation's log. One being written is deleted again when that write is over, so it does not come back. */
-export function removeThreadLog(file: string): void {
+/** Deletes a conversation's log; false when there is none. One being written is deleted again when that write is over, so
+ * it does not come back. */
+export function removeThreadLog(file: string): boolean {
   knownSizes.delete(file);
   const write = writing.get(file);
   if (write) write.removed = true;
   try {
     unlinkSync(file);
-  } catch {}
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+    return false;
+  }
 }
 
 /** Ends the process. Node waits for its file threads as it exits, and a stuck log keeps one of them for good, so with one
