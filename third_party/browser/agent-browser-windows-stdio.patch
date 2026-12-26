@@ -4,7 +4,8 @@ On Windows the daemon's stderr was a pipe to the command that started it. That
 command exits, and the next message the daemon wrote ended the task or the whole
 daemon; it now writes to NUL, as the Unix daemon writes to /dev/null.
 A launcher set as the browser's executable is started by its plain path, which
-cmd.exe and .NET programs accept, and never opens a console window.
+cmd.exe and .NET programs accept, a batch file through cmd.exe, and never opens
+a console window.
 A read timeout (os error 10060) is retried for read-only commands, as the same
 timeout is on macOS and Linux.
 
@@ -164,14 +165,23 @@ index bf572f93..1dbe519b 100644
      fn test_dev_shm_capacity_threshold() {
          assert!(dev_shm_is_too_small(64 * 1024 * 1024));
 diff --git a/cli/src/native/cdp/windows_process.rs b/cli/src/native/cdp/windows_process.rs
-index b8205933..5e3335d9 100644
+index b8205933..c61a6467 100644
 --- a/cli/src/native/cdp/windows_process.rs
 +++ b/cli/src/native/cdp/windows_process.rs
 @@ -1,3 +1,4 @@
-+// Modified by OpenMausBot: a launcher's plain path, and no console window.
++// Modified by OpenMausBot: a launcher may be a .NET program or a batch file, and Chrome opens no console window.
  //! Launch owned Chrome in a Windows Job Object, assigning it at creation so
  //! no child can escape between spawn and assignment. Only the daemon owns the
  //! job handle: even terminating the daemon forcibly closes the job and kills
+@@ -17,7 +18,7 @@ use std::mem::{size_of, size_of_val};
+ use std::os::windows::ffi::OsStrExt;
+ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+ use std::os::windows::process::ExitStatusExt;
+-use std::path::Path;
++use std::path::{Path, PathBuf};
+ use std::process::ExitStatus;
+ use std::ptr::{null, null_mut};
+ 
 @@ -35,9 +36,9 @@ use windows_sys::Win32::System::StationsAndDesktops::{
  use windows_sys::Win32::System::Threading::{
      CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
@@ -185,18 +195,36 @@ index b8205933..5e3335d9 100644
  };
  
  /// Windows equivalent of the small `std::process::Child` surface Chrome uses.
-@@ -63,7 +64,9 @@ impl Child {
+@@ -63,13 +64,21 @@ impl Child {
      pub fn spawn(program: &Path, args: &[String], headless: bool) -> io::Result<Self> {
          // Resolve relative paths without relying on CreateProcess's executable
          // search rules. Chrome discovery and --executable-path supply a path.
 -        let program = std::fs::canonicalize(program)?;
+-        let application = wide(program.as_os_str())?;
+-        let mut command_line = quoted(program.as_os_str())?;
+-        for arg in args {
+-            command_line.push(b' ' as u16);
+-            command_line.extend(quoted(OsStr::new(arg))?);
+-        }
 +        // Not canonicalize: cmd.exe and .NET programs refuse the \\?\ paths it
 +        // returns, so no launcher that is one of them could start Chrome.
 +        let program = std::path::absolute(program)?;
-         let application = wide(program.as_os_str())?;
-         let mut command_line = quoted(program.as_os_str())?;
-         for arg in args {
-@@ -152,7 +155,9 @@ impl Child {
++        let (application, mut command_line) = if is_batch_file(&program) {
++            std::fs::metadata(&program)?;
++            (command_prompt(), batch_command_line(&program, args)?)
++        } else {
++            let mut command_line = quoted(program.as_os_str())?;
++            for arg in args {
++                command_line.push(b' ' as u16);
++                command_line.extend(quoted(OsStr::new(arg))?);
++            }
++            (program, command_line)
++        };
++        let application = wide(application.as_os_str())?;
+         command_line.push(0);
+ 
+         // SAFETY: Null security attributes create an unnamed, non-inheritable
+@@ -152,7 +161,9 @@ impl Child {
                  null(),
                  null(),
                  1,
@@ -207,17 +235,70 @@ index b8205933..5e3335d9 100644
                  null(),
                  null(),
                  &startup.StartupInfo,
-@@ -557,6 +562,25 @@ mod tests {
+@@ -330,6 +341,52 @@ fn quoted(value: &OsStr) -> io::Result<Vec<u16>> {
+     Ok(output)
+ }
+ 
++fn is_batch_file(program: &Path) -> bool {
++    program
++        .extension()
++        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
++}
++
++/// cmd.exe from the Windows folder, never one found by its name.
++fn command_prompt() -> PathBuf {
++    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
++    Path::new(&windows).join("System32").join("cmd.exe")
++}
++
++/// The cmd.exe line that runs a batch file, equal in effect to the one the
++/// standard library's Command builds. cmd.exe drops the outermost quotes, so
++/// the program and every argument keep a pair of their own. Within those a
++/// quote is doubled, and a percent sign is kept from naming a variable.
++fn batch_command_line(program: &Path, args: &[String]) -> io::Result<Vec<u16>> {
++    let mut line: Vec<u16> = "cmd.exe /e:ON /v:OFF /d /c \"".encode_utf16().collect();
++    for value in std::iter::once(program.as_os_str()).chain(args.iter().map(OsStr::new)) {
++        let value = wide(value)?;
++        let mut slashes = 0;
++        line.push(b'"' as u16);
++        for &ch in &value[..value.len() - 1] {
++            if ch == b'\r' as u16 || ch == b'\n' as u16 {
++                return Err(io::Error::new(
++                    io::ErrorKind::InvalidInput,
++                    "Line break in a batch file argument",
++                ));
++            }
++            if ch == b'"' as u16 {
++                line.extend(std::iter::repeat_n(b'\\' as u16, slashes));
++                line.push(ch);
++            } else if ch == b'%' as u16 {
++                line.extend("%%cd:~,".encode_utf16());
++            }
++            slashes = if ch == b'\\' as u16 { slashes + 1 } else { 0 };
++            line.push(ch);
++        }
++        line.extend(std::iter::repeat_n(b'\\' as u16, slashes));
++        line.extend("\" ".encode_utf16());
++    }
++    line.pop();
++    line.push(b'"' as u16);
++    Ok(line)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -557,9 +614,33 @@ mod tests {
          assert!(quoted(OsStr::new("a\0b")).is_err());
      }
  
-+    /// A .cmd given as the browser's path runs in cmd.exe.
++    /// A batch file given as the browser's path gets its arguments whole.
 +    #[test]
 +    fn batch_file_starts_with_its_arguments() {
 +        let dir = tempfile::tempdir().unwrap();
 +        let launcher = dir.path().join("a launcher.cmd");
-+        std::fs::write(&launcher, "@echo off\r\necho got %1 %~2 1>&2\r\n").unwrap();
-+        let args = ["--first=1".to_string(), "second one".to_string()];
++        std::fs::write(&launcher, "@echo off\r\necho got %1 %~2 %3 1>&2\r\n").unwrap();
++        let args = ["--first=1", "second one", "100%PATH% & more"].map(String::from);
 +        let mut child = Child::spawn(&launcher, &args, true).unwrap();
 +        let mut said = String::new();
 +        child
@@ -227,12 +308,21 @@ index b8205933..5e3335d9 100644
 +            .read_to_string(&mut said)
 +            .unwrap();
 +        assert!(child.wait().unwrap().success(), "{said}");
-+        assert_eq!(said.trim(), "got \"--first=1\" second one");
++        assert_eq!(
++            said.trim(),
++            "got \"--first=1\" second one \"100%PATH% & more\""
++        );
 +    }
 +
      #[test]
      fn missing_executable_fails_without_starting_process() {
          let dir = tempfile::tempdir().unwrap();
+-        assert!(Child::spawn(&dir.path().join("missing.exe"), &[], true).is_err());
++        for name in ["missing.exe", "missing.cmd"] {
++            assert!(Child::spawn(&dir.path().join(name), &[], true).is_err());
++        }
+     }
+ }
 diff --git a/cli/src/native/daemon.rs b/cli/src/native/daemon.rs
 index 75651f29..20964874 100644
 --- a/cli/src/native/daemon.rs

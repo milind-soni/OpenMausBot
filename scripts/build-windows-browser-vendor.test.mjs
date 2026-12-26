@@ -22,6 +22,7 @@ describe("reviewed Windows browser dependency build", () => {
     expect(changed).toEqual(["cli/Cargo.lock", "cli/Cargo.toml", "cli/src/connection.rs", "cli/src/native/cdp/chrome.rs", "cli/src/native/cdp/windows_process.rs", "cli/src/native/daemon.rs"]);
     expect(patch.toString()).toContain("SetStdHandle(STD_ERROR_HANDLE,");
     expect(patch.toString()).toContain("std::path::absolute(program)");
+    expect(patch.toString()).toContain("fn batch_command_line(");
   });
 
   it("refuses unreviewed source archive bytes", () => {

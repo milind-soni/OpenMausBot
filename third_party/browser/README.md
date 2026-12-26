@@ -2,39 +2,43 @@
 
 The desktop application ships two separate components:
 
-- **agent-browser 0.39.0** on macOS and Linux, official Vercel release executables from
-  <https://github.com/vercel-labs/agent-browser/releases/tag/v0.39.0>.
+- **agent-browser 0.45.0** on macOS and Linux, official Vercel release executables from
+  <https://github.com/vercel-labs/agent-browser/releases/tag/v0.45.0>.
   Its Apache-2.0 license is included as `agent-browser-LICENSE.txt`.
   The bundled axe-core code's upstream license and third-party notices are
   included as `LICENSE-axe-core.txt` and `LICENSE-axe-core-THIRD-PARTY.txt`.
-  These files match the `v0.39.0` source tag (unchanged from `v0.36.0`); there
+  These files match the `v0.45.0` source tag (unchanged from `v0.36.0`); there
   is no root-level NOTICE in that tag. All six official macOS/Linux binaries
   were downloaded and their SHA-256 digests checked against GitHub's release
-  metadata on 2026-11-25.
-- **Windows exception: agent-browser 0.36.0-omb.1** is an OpenMausBot vendor
+  metadata on 2026-12-06.
+- **Windows exception: agent-browser 0.45.0-omb.1** is an OpenMausBot vendor
   build, not an official or unmodified Vercel executable. It starts from exact
-  v0.36.0 commit `eb05921bad874cd2a1b4fa5d1149f1ed26576cae` and carries
-  the Windows handle-inheritance fix contributed by `holny` in upstream
+  v0.45.0 commit `f0a98351ec920bd826b22c98dacf8414f04b9832`, the release that
+  macOS and Linux use, and changes what it does on Windows only:
+  - The daemon wrote its messages to the command that had started it. That
+    command exits, and the next message then ended the daemon or one of its
+    tasks: the open page was lost and later calls waited until they timed out.
+    It writes to `NUL` now, as the Unix daemon writes to `/dev/null`.
+  - A launcher set as the browser's executable, as OpenMausBot sets one, is
+    started by its plain path, also when it is a batch file. cmd.exe and .NET
+    programs refuse the `\\?\` form of a path. It opens no console window.
+  - A read timeout (os error 10060) is retried for read-only commands, as the
+    same timeout is on macOS and Linux.
+
+  The Windows handle-inheritance fix contributed by `holny` in upstream
   [PR1781](https://github.com/vercel-labs/agent-browser/pull/1781), commit
-  `81a98c349d04195396ffae6898bd375ad64280de`, plus OpenMausBot's Windows-only
-  `CREATE_NO_WINDOW` flag for Chrome children and a native console regression test
-  in candidate revision `0.36.0-omb.2`. Candidate `0.36.0-omb.3` also requires the
-  session's published TCP port for readiness and command connections, and a
-  restart waits for the old daemon process to exit. This addresses the port
-  collision described in [upstream PR2136](https://github.com/vercel-labs/agent-browser/pull/2136).
-  The release resolver retains `0.36.0-omb.1`
-  until the candidate passes native checks and its published digest is reviewed.
-  The separate MCP output-reader
-  rewrite is deliberately excluded. `agent-browser-windows-stdio.patch`
-  includes the exact changes and modification notices, plus package-version
-  metadata; dependency versions remain locked. The original Apache and axe
-  notices remain unchanged. `scripts/build-windows-browser-vendor.mjs` pins
-  the source archive, patch, Rust 1.97.1, pnpm 11.1.3 and Windows GNU target,
-  builds the real upstream dashboard, and emits executable and build-input
-  digests in `provenance.json`. Native Windows cold-start and close/reopen
+  `81a98c349d04195396ffae6898bd375ad64280de`, was carried by the 0.36.0
+  revisions before this one. Upstream has its own form of it since 0.39.3
+  ([PR2160](https://github.com/vercel-labs/agent-browser/pull/2160)), so it is
+  no longer part of the patch. `agent-browser-windows-stdio.patch` includes the
+  exact changes and modification notices, plus the package version and one more
+  feature of the `windows-sys` crate; dependency versions remain locked. The
+  original Apache and axe notices remain unchanged.
+  `scripts/build-windows-browser-vendor.mjs` pins the source archive, patch,
+  Rust 1.97.1, pnpm 11.1.3 and Windows GNU target, builds the real upstream
+  dashboard, and emits executable and build-input digests in
+  `provenance.json`. Native Windows cold-start, close/reopen and launcher
   checks are required before those executable bytes are published and pinned.
-  Upstream 0.39.0 does not include that fix; keep this tested Windows build
-  until an updated official or backported release passes those native checks.
 - **Chromium Headless Shell 153.0.8010.47**, Google's official
   `chrome-headless-shell` assets published through Chrome for Testing:
   <https://googlechromelabs.github.io/chrome-for-testing/153.0.8010.47.json>.
