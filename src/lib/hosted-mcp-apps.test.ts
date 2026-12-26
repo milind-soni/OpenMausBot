@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
 import { GOOGLE_SERVICES } from "../../shared/google-mcp";
+import { catalogCategory } from "./app-catalog";
+import { POSTIZ_CATALOG_CARD } from "./postiz";
 import { HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
@@ -77,6 +79,16 @@ describe("hosted MCP apps", () => {
     expect("key" in app).toBe(false);
     expect(RESERVED_MCP_NAMES.has("composio")).toBe(true);
     expect(RESERVED_MCP_NAMES.has(app.id)).toBe(false);
+  });
+
+  it("offers Publora with browser sign-in under Postiz's Social category, only at its official endpoint", () => {
+    const app = HOSTED_MCP_APPS.find((candidate) => candidate.id === "publora")!;
+    expect(app).toMatchObject({ label: "Publora", url: "https://mcp.publora.com/mcp", category: POSTIZ_CATALOG_CARD.categories[0] });
+    expect(catalogCategory([], app.category)).toBe(POSTIZ_CATALOG_CARD.categories[0]);
+    expect(catalogCategory([{ slug: "x", categories: ["Social"] }], app.category)).toBe("Social");
+    expect("key" in app).toBe(false);
+    expect(hostedMcpApp({ type: "http", url: "https://mcp.publora.com/mcp" })).toBe(app);
+    expect(hostedMcpApp({ type: "http", url: "https://api.publora.com/mcp" })).toBeUndefined();
   });
 
   it("counts each app on its own server", () => {

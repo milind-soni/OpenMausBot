@@ -188,6 +188,23 @@ custom entries at these exact HTTP endpoints are recognized on their
 corresponding Kling AI card rather than duplicated; alternative paths stay in
 **Plugins → MCP servers**.
 
+### Publora
+
+In Plugins, find **Publora** (also under **Social**) and click **Connect**. The
+card uses Publora's official Streamable HTTP endpoint,
+`https://mcp.publora.com/mcp`, and opens Publora's browser sign-in (OAuth 2.1
+with PKCE S256 and Dynamic Client Registration; no API key is needed). The free
+Starter plan includes MCP access; posting to X needs a paid plan. After sign-in and tool discovery it enables
+the connection, and **Disconnect** and **Bot access** work as they do for Whop.
+
+A bot that can use Publora works with the social accounts connected in your
+Publora dashboard: LinkedIn, X, Instagram, Threads, TikTok, YouTube, Facebook,
+Bluesky, Mastodon and Telegram. A post it creates without a time stays a draft
+for you to review, but it can also schedule, publish and delete posts and
+comment or react on LinkedIn as you, so choose which bots get it under **Bot
+access**. Publora lists the connection as **OpenMausBot** on its **MCP** page,
+where **Disconnect** ends it. See [Publora's MCP setup guide](https://docs.publora.com/mcp/client-setup).
+
 ### Servers that ask you to sign in
 
 Some URL servers take no token; they want you to sign in with your browser
