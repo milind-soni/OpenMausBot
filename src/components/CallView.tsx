@@ -42,7 +42,7 @@ import { TurnsCallGuard, turnsCallKey } from "./TurnsCallGuard";
 import { TurnsCallBar } from "./TurnsCallBar";
 import { TurnsCallVoice, turnsPhase, type TurnsPhase as Phase } from "@/lib/turns-call-voice";
 import { onStopPressed } from "@/lib/stop-turn";
-import { liveReplies, onLiveReplies } from "@/state/live-reply";
+import { liveReplies, liveRepliesLost, onLiveReplies } from "@/state/live-reply";
 import { isStoppedTurnName } from "../../shared/client-cancel";
 import type { KeyId } from "./keys/key-catalog";
 
@@ -698,8 +698,8 @@ function Call({ bot }: { bot: Bot }) {
   useEffect(() => {
     if (!voice) return;
     const read = () => {
-      voice.streamed(liveReplies(bot.threadId));
-      if (!busy.current) voice.turnOver(liveReplies(bot.threadId));
+      voice.streamed(liveReplies(bot.threadId), liveRepliesLost(bot.threadId));
+      if (!busy.current) voice.turnOver();
     };
     const offReplies = onLiveReplies(bot.threadId, read);
     const offStop = onStopPressed((threadId) => { if (threadId === bot.threadId) voice.stopTurn(liveReplies(threadId)); });
@@ -889,8 +889,8 @@ function Call({ bot }: { bot: Bot }) {
 
   useEffect(() => {
     if (!voice) return;
-    if (!bot.busy) voice.turnOver(liveReplies(bot.threadId).filter((item) => item.savedAs === undefined));
-  }, [voice, bot.busy, bot.threadId]);
+    if (!bot.busy) voice.turnOver();
+  }, [voice, bot.busy]);
   useEffect(() => settle.current(), [bot.busy, speech.status]);
 
   const stopReading = useCallback(() => {

@@ -30,8 +30,8 @@ interface Part {
   asked: number;
   /** No more text comes after `text`. */
   final: boolean;
-  /** Its saved message is coming, or may be: it was saved, or its stream was lost. */
-  awaited: boolean;
+  /** `saved`: its message is on its way. `lost`: its stream broke off, and its message may still come. */
+  stream: "open" | "saved" | "lost";
   /** The blocks of the final text are known. */
   split: boolean;
   splitting: boolean;
@@ -71,6 +71,8 @@ export class TurnsCallVoice {
   private parts: Part[] = [];
   private playing: { part: Part; stream: SpeechStream; closing: boolean } | null = null;
   private told = "";
+  /** Lost replies that ended early: the blocks said so far, to go on from when the message comes. */
+  private readonly unfinished = new Map<string, readonly string[]>();
 
   constructor(
     private readonly sink: TurnsVoiceSink,
@@ -89,16 +91,16 @@ export class TurnsCallVoice {
     return this.parts.some((part) => !part.final);
   }
 
-  /** The replies as they stream. One saved as a message is left to `message`. */
-  streamed(items: readonly LiveReplyItem[]): void {
+  /** The replies as they stream; `lost` when words of the stream were missed. One saved as a message is left to `message`. */
+  streamed(items: readonly LiveReplyItem[], lost = false): void {
     if (!this.onCall()) return;
-    const writing = items.some((item) => item.savedAs === undefined);
     for (const part of this.parts) {
-      if (part.final || part.awaited) continue;
+      if (part.final || part.stream !== "open") continue;
       const item = items.find((one) => one.itemId === part.key);
-      // The bot went on to its next message without finishing this one, so it is never saved.
-      if (!item && writing) this.drop(part);
-      else part.awaited = item?.savedAs !== undefined || !item;
+      if (item) part.stream = item.savedAs === undefined ? "open" : "saved";
+      else if (lost) part.stream = "lost";
+      // The bot left this message unfinished, so it is never saved.
+      else this.drop(part);
     }
     for (const item of items) {
       if (item.itemId === undefined || item.savedAs !== undefined || heard.has(item.itemId)) continue;
@@ -109,16 +111,20 @@ export class TurnsCallVoice {
       part.text = text;
       this.split(part);
     }
-    this.tell();
+    this.next();
   }
 
   /** A saved reply: whatever was not said while it was written follows. Telling it twice says it once. */
   message(message: { id: string; itemId?: string; turnId?: string; text: string }): void {
     const key = message.itemId ?? message.id;
-    if (!this.onCall() || heard.has(key)) return;
+    const begun = this.unfinished.get(key);
+    if (!this.onCall() || (heard.has(key) && !begun)) return;
     const part = this.replyOf(key, message.turnId);
-    if (part.final) return;
+    if (part.final && !begun) return;
+    this.unfinished.delete(key);
+    if (begun) part.closed = [...begun];
     part.final = true;
+    part.split = false;
     part.text = stripLeakedSystemHarnessMessages(message.text);
     this.split(part);
     this.tell();
@@ -142,9 +148,17 @@ export class TurnsCallVoice {
     this.next();
   }
 
-  /** The bot's turn is over: a reply that neither streams nor was saved is not coming. */
-  turnOver(items: readonly LiveReplyItem[]): void {
-    this.remove((part) => !part.final && !items.some((item) => item.itemId === part.key));
+  /** The bot's turn is over: a reply whose stream was lost ends with what was closed, unless its message still comes. */
+  turnOver(): void {
+    for (const part of this.parts) {
+      if (part.final || part.stream !== "lost") continue;
+      if (!part.closed.length) this.drop(part);
+      else {
+        part.final = part.split = true;
+        this.unfinished.set(part.key!, part.closed);
+        if (this.playing?.part === part) this.finish();
+      }
+    }
     this.next();
   }
 
@@ -171,7 +185,7 @@ export class TurnsCallVoice {
   }
 
   private add(kind: Kind, more: { key?: string; turnId?: string }): Part {
-    const part: Part = { kind, ...more, text: "", asked: 0, final: false, awaited: false, split: false, splitting: false, closed: [], blocks: [], failure: null, controller: new AbortController() };
+    const part: Part = { kind, ...more, text: "", asked: 0, final: false, stream: "open", split: false, splitting: false, closed: [], blocks: [], failure: null, controller: new AbortController() };
     this.parts.push(part);
     return part;
   }
@@ -289,6 +303,7 @@ export class TurnsCallVoice {
   }
 
   private remove(which: (part: Part) => boolean): void {
+    this.unfinished.clear();
     for (const part of this.parts.filter(which)) this.drop(part);
   }
 

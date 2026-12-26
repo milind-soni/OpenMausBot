@@ -256,6 +256,11 @@ export function forgetLiveReplies(): void {
   }
 }
 
+/** Whether words of the thread's stream were missed: a reply that was open then can still be saved. */
+export function liveRepliesLost(threadId: string): boolean {
+  return gapped && !boundarySinceGap.has(threadId);
+}
+
 /** Drops the items the transcript now draws as saved messages. */
 export function settleLiveReplies(threadId: string, keys: readonly string[]): void {
   const current = threads.get(threadId);

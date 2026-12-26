@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // A Take turns call with the real voice, the real stream of replies and the server's own splitter. Only the clips and
 // the microphone are stand-ins: a clip plays until the test ends it.
-import { createElement, useMemo, useReducer } from "react";
+import { createElement, Fragment, useMemo, useReducer } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,7 +47,7 @@ const { endCall, startCall } = await import("@/lib/call");
 const { speaker } = await import("@/lib/tts");
 const { speechOwner } = await import("@/lib/spoken-reply-stream");
 const { forgetStops, sendStop } = await import("@/lib/stop-turn");
-const { forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage, resetLiveReplies } = await import("@/state/live-reply");
+const { forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage, resetLiveReplies, useLiveTranscriptLayout } = await import("@/state/live-reply");
 
 const split = (text: string) => toUtterances(text, { firstBlockMaxChars: VOICE_FIRST_BLOCK_MAX_CHARS });
 const THREAD = "thread-ada";
@@ -57,11 +57,15 @@ let root: Root;
 let container: HTMLElement;
 let onScreen = true;
 
+function Transcript({ bot }: { bot: Bot }) {
+  useLiveTranscriptLayout(bot.threadId, bot.messages, bot.messages);
+  return null;
+}
 function Page({ bot }: { bot: Bot }) {
   const [state, dispatch] = useReducer(reducer, { ...initialState, bots: [bot] });
   const actions = useMemo(() => ({ dispatch: (action: Parameters<typeof dispatch>[0]) => { if (action.type !== "decideRequest") dispatch(action); }, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} }), []);
   const value = { state, ...actions };
-  return createElement(BotEditorStore, { value, children: createElement(CallOverlay, { bot }) });
+  return createElement(BotEditorStore, { value, children: createElement(Fragment, null, createElement(Transcript, { bot }), createElement(CallOverlay, { bot })) });
 }
 const show = (change: Partial<Bot> = {}) => {
   bot = { ...bot, ...change };
@@ -182,6 +186,27 @@ describe("a Take turns call reads a reply while it is written", () => {
     expect(phase()).toBe("listening");
   });
 
+  it.each([
+    ["the page draws the saved reply and the end of the turn at once", true],
+    ["the page draws the end of the turn before the saved reply", false],
+  ])("says all of a reply when %s", async (_, together) => {
+    await start();
+    await write("a", ONE);
+    event({ type: "item.completed", itemType: "assistant_text", itemId: idOf("a"), text: ONE } as Partial<RuntimeEvent>);
+    const message = saved("a", ONE);
+    noteLiveReplyMessage(THREAD, message);
+    event({ type: "turn.completed", ok: true } as Partial<RuntimeEvent>);
+    if (!together) {
+      show({ busy: false });
+      await settle();
+    }
+    show({ busy: false, messages: [...bot.messages, message] });
+    await settle();
+    await hearAll();
+    expect(clips()).toEqual(split(ONE));
+    expect(mics()).toBe(2);
+  });
+
   it("asks the splitter only when a sentence can have closed", async () => {
     const long = "The report is ready and the numbers look fine this week. ".repeat(9).trim();
     await start();
@@ -219,6 +244,30 @@ describe("a Take turns call reads a reply while it is written", () => {
     await finish();
     await hearAll();
     expect(clips()).toEqual(split(reply));
+  });
+
+  it("says the saved reply whole after the sentences already written, when its opening is another one", async () => {
+    await start();
+    await write("a", ONE);
+    const other = "I was wrong about that. The report is not ready at all.";
+    await save("a", other);
+    await finish();
+    await hearAll();
+    expect(clips()).toEqual([...split(ONE).slice(0, 2), ...split(other)]);
+    expect(mics()).toBe(2);
+  });
+
+  it("goes on when the window is hidden, as the call does", async () => {
+    await start();
+    await write("a", ONE);
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await save("a", ONE);
+    await finish();
+    await hearAll();
+    expect(clips()).toEqual(split(ONE));
+    expect(mics()).toBe(2);
   });
 
   it("follows a reply the bot changed at the end, and never repeats what stayed the same", async () => {

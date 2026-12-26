@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import type { SpeechStream } from "@/lib/tts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Speaker, type SpeechStream } from "@/lib/tts";
 import type { LiveReplyItem } from "@/state/live-reply";
 import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../../server/tts/speech-text.ts";
 import { turnsPhase, TurnsCallVoice, type TurnsVoiceSink } from "./turns-call-voice";
@@ -89,12 +89,27 @@ describe("TurnsCallVoice", () => {
 
   it("stops waiting for a reply that was cut short and never saved", async () => {
     const { voice } = call();
-    const cut = item("never-saved", "It is all d");
-    voice.streamed([cut]);
-    voice.turnOver([cut]);
+    voice.streamed([item("never-saved", "It is all d")]);
     expect(voice.writing).toBe(true);
-    voice.turnOver([]);
+    voice.streamed([]);
     expect(voice.writing).toBe(false);
+  });
+
+  it("ends a reply whose stream was lost with the turn, and says the rest once if its message comes after all", async () => {
+    const { voice, said } = call();
+    const reply = "It is all done now. And here is what comes next.";
+    voice.streamed([item("lost-late", reply.slice(0, 40))]);
+    await settle();
+    voice.streamed([], true);
+    expect(voice.writing).toBe(true);
+    voice.turnOver();
+    await settle();
+    expect(voice.speaking || voice.writing).toBe(false);
+    for (let time = 0; time < 2; time += 1) {
+      voice.message({ id: "m", itemId: "lost-late", turnId: "t1", text: reply });
+      await settle();
+    }
+    expect(said).toEqual(split(reply));
   });
 
   it("goes on past a message the engine never finished, and says nothing of what it leaked", async () => {
@@ -109,14 +124,14 @@ describe("TurnsCallVoice", () => {
   });
 
   it.each([
-    ["its stream was lost", [[]]],
-    ["it was saved and the page has not drawn it yet", [[item("late", "It is all done now. And here is what comes next.", { savedAs: "m" })]]],
-  ])("waits for a message although the next one has begun, when %s", async (_, between) => {
+    ["its stream was lost", null],
+    ["it was saved and the page has not drawn it yet", item("late", "It is all done now. And here is what comes next.", { savedAs: "m" })],
+  ])("waits for a message although the next one has begun, when %s", async (_, then) => {
     const { voice, said } = call();
-    const key = `late-${between[0]!.length}`;
+    const key = then ? "late-saved" : "late-lost";
     voice.streamed([item(key, "It is all done now. And here is what comes")]);
     await settle();
-    for (const items of between) voice.streamed(items.map((one) => ({ ...one, itemId: key })));
+    voice.streamed(then ? [{ ...then, itemId: key }] : [], !then);
     voice.streamed([item(`${key}-next`, "This is the next one. It goes on for a while.")]);
     await settle();
     expect(said).toEqual(["It is all done now."]);
@@ -155,5 +170,33 @@ describe("TurnsCallVoice", () => {
     await settle();
     expect(said).toEqual([]);
     expect(asked).toEqual([]);
+  });
+});
+
+describe("TurnsCallVoice with the Mac's own voice", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("reads a reply whole once it is saved, and asks no server", async () => {
+    const utterances: Array<{ text: string; onend: (() => void) | null }> = [];
+    vi.stubGlobal("fetch", vi.fn());
+    vi.stubGlobal("window", {
+      ogb: { remoteClient: { active: true }, platform: "darwin" },
+      speechSynthesis: { speak: vi.fn(), cancel: vi.fn(), pause: vi.fn(), resume: vi.fn(), getVoices: () => [] },
+      SpeechSynthesisUtterance: class { onend: (() => void) | null = null; constructor(public text: string) { utterances.push(this); } },
+    });
+    const voice = new TurnsCallVoice(new Speaker(), () => ({ botId: "ada" }), () => true, () => {});
+    const reply = "It is all done now. And here is what comes next.";
+    voice.streamed([item("mac", reply)]);
+    await settle();
+    expect(utterances).toEqual([]);
+    voice.message({ id: "m", itemId: "mac", turnId: "t1", text: reply });
+    await settle();
+    expect(utterances.map((one) => one.text)).toEqual([reply]);
+    expect(voice.speaking).toBe(true);
+    utterances[0]!.onend!();
+    await settle();
+    expect(voice.speaking || voice.writing).toBe(false);
+    expect(utterances).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
