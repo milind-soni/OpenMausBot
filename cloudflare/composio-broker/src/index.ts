@@ -4,6 +4,7 @@ import { planAccountLink } from "../../../shared/connector-account-link";
 import { appEventStats, composioWebhook, pollEvents, presentCloudGrant, queueTestEvent, runHourly } from "./app-events";
 import {
   ACCOUNT_ID,
+  DAY_MS,
   MAX_CONNECTED_ACCOUNT_PAGES,
   actingUser,
   composioRequest,
@@ -23,6 +24,7 @@ import { requestFileUpload } from "./files";
 import { appSandboxUse } from "../../../shared/app-sandbox";
 import { GROK_LINK_ATTACH_PATH, GROK_LINK_MCP_PATH } from "../../../shared/grok-link";
 import { grokLinkCall, grokLinkRoute, redactPath, sweepGrokLinks } from "./grok-link";
+import { edgeCache, keptValues } from "./kept";
 import { adoptSharedUser, me, shareUser } from "./sharing";
 import { createTrigger, deleteTrigger, getTriggerType, listTriggers, listTriggerTypes, updateTrigger } from "./triggers";
 
@@ -156,15 +158,18 @@ function sandboxEcho(workbench: unknown): { sandbox?: boolean } {
   return typeof enable === "boolean" ? { sandbox: enable } : {};
 }
 
+/** Security: requests with the project key go to a Session's MCP address. */
+function atComposio(url: URL) {
+  return url.protocol === "https:" && (url.hostname === "composio.dev" || url.hostname.endsWith(".composio.dev"));
+}
+
 function parseSession(value: SessionWire): ComposioSession {
   const url = new URL(value.mcp.url);
-  if (url.protocol !== "https:" || (url.hostname !== "composio.dev" && !url.hostname.endsWith(".composio.dev"))) {
-    throw new Error("Composio returned an untrusted MCP URL");
-  }
+  if (!atComposio(url)) throw new Error("Composio returned an untrusted MCP URL");
   const headers: Record<string, string> = {};
   if (value.mcp.headers) {
     for (const [name, header] of Object.entries(value.mcp.headers)) {
-      if (/^(host|cookie|content-length)$/i.test(name)) continue;
+      if (/^(host|cookie|content-length|x-api-key)$/i.test(name)) continue;
       headers[name] = header;
     }
   }
@@ -229,7 +234,7 @@ async function listCustomAuthConfigs(env: Env): Promise<AuthConfigMap> {
     const params = new URLSearchParams({ is_composio_managed: "false", limit: "100" });
     if (cursor) params.set("cursor", cursor);
     const response = await composioRequest(env, `/auth_configs?${params}`);
-    if (!response.ok) throw new Error(await upstreamError(response, `Auth config lookup failed (${response.status})`));
+    if (!response.ok) throw Object.assign(new Error(await upstreamError(response, `Auth config lookup failed (${response.status})`)), { status: response.status });
     const body = authConfigsPageSchema.parse(await response.json());
     for (const item of body.items ?? []) {
       const slug = item.toolkit?.slug ? canonicalToolkitSlug(item.toolkit.slug) : "";
@@ -248,20 +253,46 @@ async function listCustomAuthConfigs(env: Env): Promise<AuthConfigMap> {
 }
 
 /** The Worker serves one Composio project, so its auth configs are read once
- *  per isolate every ten minutes. A failed read keeps the last good map (or
- *  none) and retries sooner: Sessions must keep working without it. */
+ *  per data center every ten minutes. A failed read keeps the last good map,
+ *  for up to a day, and is tried again after a minute. */
 const AUTH_CONFIG_TTL_MS = 10 * 60_000;
 const AUTH_CONFIG_RETRY_MS = 60_000;
-let authConfigCache: { configs: AuthConfigMap; expiresAt: number } | undefined;
+const authConfigMapSchema = z.record(z.string(), z.string());
+const keptAuthConfigs = keptValues("auth-configs", DAY_MS, authConfigMapSchema);
+const authConfigsAsked = keptValues("auth-configs-asked", AUTH_CONFIG_RETRY_MS, z.literal(true));
+let authConfigCache: { configs?: AuthConfigMap; expiresAt: number } | undefined;
 
-async function projectAuthConfigs(env: Env): Promise<AuthConfigMap> {
+/** Waiting changes neither: Composio has project keys without access to auth configs
+ *  (https://docs.composio.dev/reference/authenticating-to-composio/project-api-key-permissions),
+ *  and an answer of another shape keeps it. */
+function refusedForGood(error: unknown) {
+  const { status } = error as { status?: number };
+  return error instanceof z.ZodError || (status !== undefined && status < 500 && status !== 408 && status !== 429);
+}
+
+/** Undefined while Composio has not said which auth configs the project has. */
+async function projectAuthConfigs(env: Env, ctx: ExecutionContext): Promise<AuthConfigMap | undefined> {
   if (authConfigCache && Date.now() < authConfigCache.expiresAt) return authConfigCache.configs;
+  const kept = await keptAuthConfigs.read(env, []);
+  const last = kept?.value ?? authConfigCache?.configs;
+  const now = Date.now();
+  if (kept && now - kept.at < AUTH_CONFIG_TTL_MS) {
+    authConfigCache = { configs: last, expiresAt: kept.at + AUTH_CONFIG_TTL_MS };
+    return last;
+  }
+  if (await authConfigsAsked.read(env, [])) return last;
+  const sayAsked = () => ctx.waitUntil(authConfigsAsked.write(env, [], true, now));
+  if (last) sayAsked();
+  let configs: AuthConfigMap | undefined;
   try {
-    authConfigCache = { configs: await listCustomAuthConfigs(env), expiresAt: Date.now() + AUTH_CONFIG_TTL_MS };
+    configs = await listCustomAuthConfigs(env);
   } catch (error) {
     console.error(JSON.stringify({ message: "auth config lookup failed", error: error instanceof Error ? error.message : String(error) }));
-    authConfigCache = { configs: authConfigCache?.configs ?? {}, expiresAt: Date.now() + AUTH_CONFIG_RETRY_MS };
+    if (!last && refusedForGood(error)) configs = {};
   }
+  if (configs) ctx.waitUntil(keptAuthConfigs.write(env, [], configs, now));
+  else if (!last) sayAsked();
+  authConfigCache = configs ? { configs, expiresAt: now + AUTH_CONFIG_TTL_MS } : { configs: last, expiresAt: now + AUTH_CONFIG_RETRY_MS };
   return authConfigCache.configs;
 }
 
@@ -282,7 +313,7 @@ const accountCapRaised = new Set<string>();
 /** A Session made under a lower account cap gets the current one, in place, so
  *  its MCP endpoint stays. If Composio refuses or can't be reached, the old cap
  *  stays, the next link tries again, and this link goes ahead. */
-async function raiseAccountCap(session: ComposioSession, env: Env) {
+async function raiseAccountCap(session: UsableSession, env: Env) {
   if (session.maxAccounts === undefined || session.maxAccounts >= MULTI_ACCOUNT_CONFIG.max_accounts_per_toolkit
     || accountCapRaised.has(session.sessionId)) return;
   const response = await composioRequest(env, `/tool_router/session/${encodeURIComponent(session.sessionId)}`, {
@@ -362,34 +393,95 @@ function logReplaced(installation: InstallationRow, why: ReplacedWhy[]) {
   }));
 }
 
-/** A Session's MCP URL and headers are fixed for its id, so the relay reuses a
- *  recent verification. Keyed by the session_id D1 returned, so a replaced
- *  Session never hits a stale entry. */
-const VERIFIED_SESSION_TTL_MS = 5 * 60_000;
-const VERIFIED_SESSION_LIMIT = 1_000;
-const verifiedSessions = new Map<string, { session: ComposioSession; verifiedAt: number }>();
+/** What requests use of a Session that Composio confirmed, or made, for `userId`. */
+interface UsableSession extends Pick<ComposioSession, "sessionId" | "url" | "headers" | "maxAccounts"> {
+  userId: string;
+}
 
-function rememberSession(session: ComposioSession) {
-  verifiedSessions.delete(session.sessionId);
-  verifiedSessions.set(session.sessionId, { session, verifiedAt: Date.now() });
+interface CheckedSession {
+  session: UsableSession;
+  /** When Composio confirmed it. */
+  confirmedAt: number;
+  /** The project's auth configs it was accepted under, when Composio had said which. */
+  authConfigs?: AuthConfigMap;
+}
+
+/** A Session's MCP URL and headers are fixed for its id, so a recent check is
+ *  reused: for five minutes in the isolate, for an hour in the data center. */
+const VERIFIED_SESSION_TTL_MS = 5 * 60_000;
+const KEPT_SESSION_TTL_MS = 60 * 60_000;
+const VERIFIED_SESSION_LIMIT = 1_000;
+const verifiedSessions = new Map<string, CheckedSession & { heldAt: number }>();
+
+/** Security: without the headers of Composio's answer, which can hold the project key
+ *  (https://docs.composio.dev/docs/sessions-via-mcp#what-the-mcp-headers-carry). */
+const keptSessions = keptValues("session", KEPT_SESSION_TTL_MS, z.object({
+  sessionId: z.string(),
+  userId: z.string(),
+  url: z.url().refine((url) => atComposio(new URL(url))),
+  maxAccounts: z.number().optional(),
+  authConfigs: authConfigMapSchema.optional(),
+}));
+
+function holdSession(checked: CheckedSession) {
+  const { sessionId } = checked.session;
+  verifiedSessions.delete(sessionId);
+  verifiedSessions.set(sessionId, { ...checked, heldAt: Date.now() });
   // Maps iterate in insertion order, so the oldest entries go first.
-  for (const sessionId of verifiedSessions.keys()) {
+  for (const oldest of verifiedSessions.keys()) {
     if (verifiedSessions.size <= VERIFIED_SESSION_LIMIT) break;
-    verifiedSessions.delete(sessionId);
+    verifiedSessions.delete(oldest);
   }
 }
 
-function forgetSession(sessionId: string) {
-  verifiedSessions.delete(sessionId);
+function rememberSession(
+  installation: InstallationRow,
+  session: ComposioSession & UsableSession,
+  authConfigs: AuthConfigMap | undefined,
+  env: Env,
+  ctx: ExecutionContext,
+) {
+  const confirmedAt = Date.now();
+  holdSession({ session, confirmedAt, authConfigs });
+  // Security: a Session that may still have the sandbox stays with this isolate, so that the others go on trying to
+  // replace it. So does one whose address wants headers of its own.
+  if (!sandboxKnownOff(installation, session) || Object.keys(session.headers).length) return;
+  const { sessionId, userId, url, maxAccounts } = session;
+  ctx.waitUntil(keptSessions.write(env, [sessionId, userId], { sessionId, userId, url, maxAccounts, authConfigs }, confirmedAt));
 }
 
-function verifiedSession(installation: InstallationRow) {
+async function forgetSession(sessionId: string | null, userId: string) {
+  if (!sessionId) return;
+  verifiedSessions.delete(sessionId);
+  await keptSessions.drop([sessionId, userId]);
+}
+
+/** What an answer that is not ok says about the Session it was asked under; no status means no answer came. */
+async function doubtSession({ sessionId, userId }: UsableSession, status?: number) {
+  // The request took too long, or the whole project sent too many.
+  if (status === 408 || status === 429) return;
+  // Composio's own trouble, though an MCP address that stopped working looks the same: worth one look-up per isolate in
+  // five minutes, not one per request while Composio is down.
+  const confirmedAt = verifiedSessions.get(sessionId)?.confirmedAt ?? 0;
+  if ((status === undefined || status >= 500) && Date.now() - confirmedAt < VERIFIED_SESSION_TTL_MS) return;
+  await forgetSession(sessionId, userId);
+}
+
+/** Security: the Session id and the user are the installation's own row's, and what is kept must name both. */
+async function checkedSession(installation: InstallationRow, env: Env): Promise<CheckedSession | undefined> {
   const sessionId = installation.session_id;
   if (!sessionId) return undefined;
-  const entry = verifiedSessions.get(sessionId);
-  if (entry && entry.session.userId === actingUser(installation) && Date.now() - entry.verifiedAt < VERIFIED_SESSION_TTL_MS) return entry.session;
+  const userId = actingUser(installation);
+  const own = verifiedSessions.get(sessionId);
+  const now = Date.now();
+  if (own?.session.userId === userId && now - own.heldAt < VERIFIED_SESSION_TTL_MS && now - own.confirmedAt < KEPT_SESSION_TTL_MS) return own;
   verifiedSessions.delete(sessionId);
-  return undefined;
+  const kept = await keptSessions.read(env, [sessionId, userId]);
+  if (kept?.value.sessionId !== sessionId || kept.value.userId !== userId) return undefined;
+  const { authConfigs, ...session } = kept.value;
+  const checked = { session: { ...session, headers: {} }, confirmedAt: kept.at, authConfigs };
+  holdSession(checked);
+  return checked;
 }
 
 const LAST_SEEN_INTERVAL_MS = 60 * 60_000;
@@ -413,21 +505,25 @@ async function limitSessionRequests(installation: InstallationRow, env: Env) {
 }
 
 interface HeldSession {
-  session: ComposioSession;
+  session: UsableSession;
   /** True while the Session is one an earlier request checked, not one Composio confirmed for this request. */
   reused: boolean;
 }
 
-/** The installation's Session. One this isolate checked in the last five minutes is used as it is, when it still covers
- *  the project's auth configs: the row is this request's own read, so its Session id and user are current. */
-async function heldSession(installation: InstallationRow, env: Env, ctx: ExecutionContext): Promise<HeldSession> {
-  await limitSessionRequests(installation, env);
-  const reused = verifiedSession(installation);
-  if (reused && sessionReady(reused, await projectAuthConfigs(env))) {
+/** The installation's Session. One checked before is used as it is while the project's auth configs are those it was
+ *  accepted under: the row is this request's own read, so its Session id and user are current. */
+async function currentSession(installation: InstallationRow, env: Env, ctx: ExecutionContext): Promise<HeldSession> {
+  const [checked, authConfigs] = await Promise.all([checkedSession(installation, env), projectAuthConfigs(env, ctx)]);
+  if (checked && (!authConfigs || JSON.stringify(checked.authConfigs) === JSON.stringify(authConfigs))) {
     touchLastSeen(installation, env, ctx);
-    return { session: reused, reused: true };
+    return { session: checked.session, reused: true };
   }
   return { session: await verifySession(installation, env, ctx), reused: false };
+}
+
+async function heldSession(installation: InstallationRow, env: Env, ctx: ExecutionContext) {
+  await limitSessionRequests(installation, env);
+  return currentSession(installation, env, ctx);
 }
 
 async function ensureSession(installation: InstallationRow, env: Env, ctx: ExecutionContext) {
@@ -435,8 +531,7 @@ async function ensureSession(installation: InstallationRow, env: Env, ctx: Execu
 }
 
 /** A request under the installation's Session. Composio answers 404 or 410 for a Session it dropped, having done nothing:
- *  a reused Session is then looked up again and the request sent once more. Any failure has the next request look the
- *  Session up again. */
+ *  a reused Session is then looked up again and the request sent once more. */
 async function sessionRequest(
   held: HeldSession,
   installation: InstallationRow,
@@ -447,13 +542,13 @@ async function sessionRequest(
 ) {
   let response = await composioRequest(env, path(held.session.sessionId), init);
   if (held.reused && (response.status === 404 || response.status === 410)) {
-    forgetSession(held.session.sessionId);
+    await doubtSession(held.session, response.status);
     await response.body?.cancel();
     held.session = await verifySession(installation, env, ctx);
     held.reused = false;
     response = await composioRequest(env, path(held.session.sessionId), init);
   }
-  if (!response.ok) forgetSession(held.session.sessionId);
+  if (!response.ok) await doubtSession(held.session, response.status);
   return response;
 }
 
@@ -464,17 +559,24 @@ async function currentInstallation(env: Env, id: string) {
 }
 
 async function verifySession(installation: InstallationRow, env: Env, ctx: ExecutionContext) {
-  const authConfigs = await projectAuthConfigs(env);
+  const known = await projectAuthConfigs(env, ctx);
+  const authConfigs = known ?? {};
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const user = actingUser(installation);
     let session = installation.session_id ? await getSession(env, installation.session_id) : null;
-    const usable = session && sessionReady(session, authConfigs) && session.userId === user ? session : null;
-    const why = whyReplaced(installation, session, user, authConfigs);
+    // Until the project's auth configs are known, a Session made could lack the project's own apps, and its MCP address
+    // would change under a bot at work once they are. So none is made: the one there is serves, or the caller tries again.
+    const usable = session && (!known || sessionReady(session, authConfigs)) && session.userId === user ? session : null;
+    if (!known && !usable) {
+      console.error(JSON.stringify({ message: "No Session for this installation: the project's auth configs could not be read yet" }));
+      throw json({ error: NO_SESSION }, 503);
+    }
+    const why = known ? whyReplaced(installation, session, user, authConfigs) : [];
     if (why.length) logReplaced(installation, why);
     // Security: a usable Session that may still have the sandbox is replaced by one made without it. If Composio
     // cannot make one now, the old Session serves this request and the replacement is tried again later.
     let replacement: ComposioSession | null = null;
-    if (usable && !sandboxKnownOff(installation, usable) && mayReplaceForSandbox(installation)) {
+    if (usable && known && !sandboxKnownOff(installation, usable) && mayReplaceForSandbox(installation)) {
       replacement = await createSession(env, user, authConfigs).catch((error: unknown) => {
         console.error(JSON.stringify({ message: "Session not replaced by one without the sandbox; keeping the old one for now", id: installation.id, error: error instanceof Error ? error.message : String(error) }));
         return null;
@@ -520,8 +622,9 @@ async function verifySession(installation: InstallationRow, env: Env, ctx: Execu
       installation.session_id = session.sessionId;
       if (recorded) installation.sandbox_off_session_id = session.sessionId;
     }
-    rememberSession(session);
-    return session;
+    const checked = { ...session, userId: user };
+    rememberSession(installation, checked, known, env, ctx);
+    return checked;
   }
   throw json({ error: "Connected apps changed. Try again." }, 503);
 }
@@ -581,11 +684,10 @@ async function proxyMcp(request: Request, installation: InstallationRow, env: En
   const forwarded = new TextEncoder().encode(JSON.stringify(frame));
   await limitSessionRequests(installation, env);
   Object.assign(installation, await currentInstallation(env, installation.id));
-  const reused = verifiedSession(installation);
-  if (reused) touchLastSeen(installation, env, ctx);
-  let session = reused ?? await verifySession(installation, env, ctx);
+  const held = await currentSession(installation, env, ctx);
+  let session = held.session;
   const incomingMcpSession = request.headers.get("mcp-session-id");
-  const forward = (target: ComposioSession) => {
+  const forward = (target: UsableSession) => {
     const upstreamHeaders = new Headers(target.headers);
     upstreamHeaders.set("x-api-key", env.COMPOSIO_API_KEY);
     upstreamHeaders.set("content-type", request.headers.get("content-type") ?? "application/json");
@@ -596,25 +698,23 @@ async function proxyMcp(request: Request, installation: InstallationRow, env: En
       headers: upstreamHeaders,
       body: forwarded,
       signal: AbortSignal.timeout(10 * 60_000),
-    }).catch((error: unknown) => {
-      forgetSession(target.sessionId);
+    }).catch(async (error: unknown) => {
+      await doubtSession(target);
       throw error;
     });
   };
   let response = await forward(session);
-  if (reused && !incomingMcpSession && (response.status === 404 || response.status === 410)) {
-    // Composio dropped the Session after this isolate verified it. Without an
+  if (held.reused && !incomingMcpSession && (response.status === 404 || response.status === 410)) {
+    // Composio dropped the Session after it was checked. Without an
     // mcp-session-id the client has nothing to re-initialize, so look the
     // Session up again and resend once (a 404 or 410 from the MCP URL
     // dispatched nothing). With one, the 404 passes through.
-    forgetSession(session.sessionId);
+    await doubtSession(session, response.status);
     await response.body?.cancel();
     session = await verifySession(installation, env, ctx);
     response = await forward(session);
   }
-  // Any upstream failure may mean the Session went bad, so look it up again
-  // on the next message.
-  if (!response.ok) forgetSession(session.sessionId);
+  if (!response.ok) await doubtSession(session, response.status);
   const headers = new Headers({
     "content-type": response.headers.get("content-type") ?? "application/json",
     "cache-control": "no-store",
@@ -641,11 +741,6 @@ function keepCatalogPage(cursor: string, body: string, contentType: string, at =
     if (catalogPages.size <= CATALOG_PAGES_KEPT) break;
     catalogPages.delete(oldest);
   }
-}
-
-/** Cloudflare's per-data-center cache; absent outside Workers. */
-function edgeCache(): Cache | undefined {
-  return typeof caches === "undefined" ? undefined : (caches as unknown as { default?: Cache }).default;
 }
 
 function hasToolkits(body: string) {
@@ -972,12 +1067,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext) {
   if (request.method === "GET" && url.pathname === "/v1/me") return me(installation);
   if (request.method === "DELETE" && url.pathname === "/v1/installation") {
     await limitSessionRequests(installation, env);
-    return eraseInstallation(installation, env);
+    const erased = await eraseInstallation(installation, env);
+    await forgetSession(installation.session_id, actingUser(installation));
+    return erased;
   }
   if (request.method === "POST" && url.pathname === "/v1/installation/share") return shareUser(request, installation, env);
   if (request.method === "POST" && url.pathname === "/v1/installation/adopt") {
     const adopted = await adoptSharedUser(request, installation, env);
-    if (adopted.ok) forgetSession(installation.session_id ?? "");
+    if (adopted.ok) await forgetSession(installation.session_id, actingUser(installation));
     return adopted.response;
   }
   if (request.method === "POST" && url.pathname === "/v1/mcp") return proxyMcp(request, installation, env, ctx);
