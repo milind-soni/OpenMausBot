@@ -161,6 +161,22 @@ it("goes through a large folder and its records in steps that let others in", as
   expect(compared).toBeGreaterThanOrEqual(1_500);
 });
 
+it("forgets thousands of files that are gone in steps that let others in", async () => {
+  write(at("kept.txt"), "x");
+  const add = sync.store.db.prepare("INSERT INTO files VALUES (?, ?, 1, 1, 'x')");
+  sync.store.db.exec("BEGIN");
+  for (let i = 0; i < 5_000; i++) add.run(folder.id, `gone/${i}.txt`);
+  sync.store.db.exec("COMMIT");
+  const left = [5_000];
+  let listing = true;
+  const look = () => { left.push(recorded().length); if (listing) setImmediate(look); };
+  setImmediate(look);
+  expect(await paths()).toEqual(["kept.txt"]);
+  listing = false;
+  expect(recorded()).toEqual(["kept.txt"]);
+  expect(Math.max(...[...left, 1].slice(1).map((count, i) => left[i]! - count))).toBeLessThanOrEqual(2_000);
+});
+
 it("empties the trash of what expired in steps that let others in, and keeps the entry of a file it cannot remove", async () => {
   const trash = join(home, "data", "sync", "trash"), add = sync.store.db.prepare("INSERT INTO trash (id, folder, path, size, deleted_at) VALUES (?, 'f', 'x', 1, ?)");
   for (let i = 0; i < 20; i++) { add.run(`old-${i}`, 1); writeFileSync(join(trash, `old-${i}`), "x"); }

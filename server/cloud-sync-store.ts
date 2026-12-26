@@ -63,6 +63,7 @@ const trashEntryOf = (row: TrashRow): TrashEntry => ({ id: row.id, folderId: row
 
 /** A listing killed halfway hashes at most this much again. */
 const LISTING_SAVE_MS = 1_000;
+const FORGOTTEN_AT_ONCE = 2_000;
 const SLICE_MS = 10;
 const SUMMED_AT_ONCE = 2_000;
 const WALKED_AT_ONCE = 2_000;
@@ -334,7 +335,10 @@ export class CloudSyncStore {
         pause = slices();
       }
       if (walked.failed) throw walkError(walked.failed);
-      outdated = [...outdated, ...records.values()];
+      for (const left of records.values()) {
+        if (outdated.length >= FORGOTTEN_AT_ONCE) { save(); await nextTurn(); }
+        outdated.push(left);
+      }
     } finally { save(); }
     return files;
   }
