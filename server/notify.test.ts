@@ -152,6 +152,11 @@ describe("summarize", () => {
     expect(summarize("I added the **cover card** to the deck.")).toBe("I added the cover card to the deck.");
     expect(summarize("Run `pnpm test` and *ship* it.")).toBe("Run pnpm test and ship it.");
   });
+
+  it("keeps the words after a long link following an empty tilde fence", () => {
+    const text = "~~~ts\n~~~\n[Report](https://example.com/" + "x".repeat(160) + ") is ready.";
+    expect(buildNotification("done", bot, bot.threadId, text)?.body).toBe("Report is ready.");
+  });
 });
 
 describe("buildSpendNotification", () => {
