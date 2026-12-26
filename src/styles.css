@@ -1785,16 +1785,6 @@ body,
   }
 }
 
-/* iOS Safari zooms the page into any focused input whose font is smaller
-   than 16px, which pushed the bot browser's address bar out of its row and
-   left the keyboard on screen after the field was left. Give the address
-   input 16px on iOS WebKit only; desktops keep the designed 12px. */
-@supports (-webkit-touch-callout: none) {
-  [data-browser-address] {
-    font-size: 16px;
-  }
-}
-
 /* Standalone phone windows can reach behind the notch and home indicator.
    Keep the app's existing h-full layout inside the usable area. Desktop
    browsers and Electron report zero insets. */
