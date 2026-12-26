@@ -257,6 +257,8 @@ export class Bot {
 
   readonly direct: boolean;
   readonly home: string;
+  /** The server's own copy of browser-engine.ts: it remembers which sessions it has prepared, and a server that starts again has not. */
+  private server: Pick<typeof import("../../../server/browser-engine.ts"), "prepareBrowserSessionState" | "closeBrowserSession"> = { prepareBrowserSessionState, closeBrowserSession };
 
   constructor(name: string, on: Shared, options: { persistent?: boolean; direct?: boolean; home?: boolean } = {}) {
     this.name = name;
@@ -281,39 +283,55 @@ export class Bot {
   }
 
   /** The app started again: a new server with this engine finds what the one before left behind. */
-  async serverStartsAgain(on: Shared): Promise<void> {
+  async serverStartsAgain(on: Shared, sweepsFirst = false): Promise<void> {
     await this.runtime.closeAll();
     this.on = on;
     this.spec = this.specFor(on);
+    this.server = await import(`../../../server/browser-engine.ts?start=${randomBytes(4).toString("hex")}`) as typeof import("../../../server/browser-engine.ts");
     this.runtime = this.newRuntime();
     note(this.name, "the server starts again", { engine: basename(dirname(on.engine)) });
+    if (sweepsFirst) await this.sweep("the new server's sweep at its start", on);
+    const begun = Date.now();
     await this.prepare();
+    note(this.name, "a turn mounts the browser", { ms: Date.now() - begun });
+  }
+
+  /** How the server closes a browser from outside a turn: when the app quits (4 s) and in the sweep at its start (15 s). */
+  async sweep(label: string, on: Shared, timeoutMs?: number): Promise<void> {
+    const begun = Date.now();
+    const env = browserRuntimeEnv({ AGENT_BROWSER_SESSION: this.session, AGENT_BROWSER_SOCKET_DIR: this.sockets, HOME: this.home, USERPROFILE: this.home });
+    note(this.name, label, { closed: await this.server.closeBrowserSession(on.engine, env, timeoutMs), ms: Date.now() - begun });
   }
 
   newRuntime(): BrowserRuntime {
     return new BrowserRuntime({
       ...(this.direct ? {} : { launch: this.on.launcher }),
       applyViewport: (value, size) => setBrowserViewport(value.command, value.env, size),
-      closeBrowser: (session, value) => closeBrowserSession(value.command, browserRuntimeEnv({ ...value.env, AGENT_BROWSER_SESSION: session })),
+      closeBrowser: (session, value) => this.server.closeBrowserSession(value.command, browserRuntimeEnv({ ...value.env, AGENT_BROWSER_SESSION: session })),
     });
   }
 
   /** What a turn does before it mounts the browser. */
   prepare(): Promise<void> {
-    return prepareBrowserSessionState(this.on.engine, this.session, { env: this.spec.env, persistent: this.persistent });
+    return this.server.prepareBrowserSessionState(this.on.engine, this.session, { env: this.spec.env, persistent: this.persistent });
   }
 
   async call(tool: string, args: Record<string, unknown> = {}, label = tool): Promise<Answer> {
     const begun = Date.now();
     let answer: Answer;
+    let preparedMs = 0;
     try {
+      // The server's route for a bot's browser call (/api/internal/browser/mcp) prepares the session twice before every call.
+      await this.prepare();
+      await this.prepare();
+      preparedMs = Date.now() - begun;
       const router = new RuntimeRouter(this.runtime, {} as ChromeEngine);
       const result = await router.agentRpc(this.session, this.spec, "tools/call", { name: tool === "restart_browser" ? tool : `agent_browser_${tool}`, arguments: args }) as { isError?: boolean; content?: Array<{ text?: string }> };
       answer = { ms: Date.now() - begun, ok: result?.isError !== true, text: (result?.content ?? []).map((part) => part.text ?? "").join(" | ") };
     } catch (error) {
       answer = { ms: Date.now() - begun, ok: false, text: `threw: ${error instanceof Error ? error.message : String(error)}` };
     }
-    note(this.name, label, { ms: answer.ms, ok: answer.ok, text: answer.text.replace(/\s+/g, " ").slice(0, 420) });
+    note(this.name, label, { ms: answer.ms, ...(preparedMs > 50 ? { preparedMs } : {}), ok: answer.ok, text: answer.text.replace(/\s+/g, " ").slice(0, 420) });
     return answer;
   }
 

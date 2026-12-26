@@ -28,7 +28,7 @@ const kill = async (bot: Bot) => {
   await bot.survey("after the kill");
 };
 
-const SUITES: Record<string, () => Promise<void>> = {
+const SUITES: Record<string, (persistent?: boolean) => Promise<void>> = {
   /** How long a first open takes, three times in a row, each a fresh browser. */
   async cold() {
     for (let i = 1; i <= 3; i++) {
@@ -55,9 +55,9 @@ const SUITES: Record<string, () => Promise<void>> = {
   },
 
   /** What stops the daemon by itself: pages that make it write to its own error stream. */
-  async deaths() {
-    const each = (kind: string, path: string, work: (bot: Bot) => Promise<void>) => scenario(kind, 200_000, async () => {
-      const bot = new Bot(kind, on);
+  async deaths(persistent = false) {
+    const each = (name: string, path: string, work: (bot: Bot) => Promise<void>) => scenario(persistent ? `${name}-saved` : name, 200_000, async () => {
+      const bot = new Bot(persistent ? `${name}-saved` : name, on, { persistent });
       await bot.prepare();
       await bot.call("open", { url: `${pages.url}${path}` });
       await bot.record("running");
@@ -85,6 +85,8 @@ const SUITES: Record<string, () => Promise<void>> = {
       }),
     ]);
   },
+
+  async deathssaved() { await SUITES.deaths!(true); },
 
   /** The daemon is gone: do the ports stay held, what does the next call say, and does the server get the browser back? */
   async killed() {
@@ -356,15 +358,18 @@ const SUITES: Record<string, () => Promise<void>> = {
         await bot.end();
         await bot.survey("closed");
       }),
-      scenario("update-stalled", 300_000, async () => {
-        const bot = await start("update-stalled");
+      ...["update-stalled", "update-stalled-quit", "update-stalled-sweep"].map((kind) => scenario(kind, 330_000, async () => {
+        const bot = await start(kind);
         await suspend([bot.daemon]);
-        await bot.serverStartsAgain(on);
-        await signedIn(bot, "first open on the new engine");
+        if (kind === "update-stalled-quit") await bot.sweep("the old server quits", old, 4_000);
+        await bot.serverStartsAgain(on, kind === "update-stalled-sweep");
+        await bot.survey("before the first call");
+        const first = await bot.call("open", { url: `${pages.url}/who` }, "first open on the new engine");
+        await signedIn(bot, first.ok ? "open again" : "second open on the new engine");
         await bot.survey("afterwards");
         await bot.end();
         await bot.survey("closed");
-      }),
+      })),
       scenario("update-orphan-temporary", 300_000, async () => {
         const bot = await start("update-orphan-temporary", false);
         await kill(bot);
@@ -401,16 +406,18 @@ const SUITES: Record<string, () => Promise<void>> = {
   },
 
   /** Chrome takes 40 s to start, as on a computer that is still waking or scanning it. */
-  async slowstart() {
-    await scenario("slowstart", 330_000, async () => {
-      const bot = new Bot("slowstart", on);
+  async slowstartsaved() { await SUITES.slowstart!(true); },
+  async slowstart(persistent = false) {
+    const kind = persistent ? "slowstart-saved" : "slowstart";
+    await scenario(kind, 330_000, async () => {
+      const bot = new Bot(kind, on, { persistent });
       await bot.prepare();
       const { caught } = await suspendNext("chrome", 20_000);
       const begun = Date.now();
       const opening = bot.call("open", { url: `${pages.url}/?slowstart` });
       const pid = await caught;
-      note("slowstart", "Chrome suspended", { pid, afterMs: Date.now() - begun });
-      await Promise.all([opening, sleep(40_000).then(async () => note("slowstart", "Chrome runs again", { said: await resume([pid]) }))]);
+      note(kind, "Chrome suspended", { pid, afterMs: Date.now() - begun });
+      await Promise.all([opening, sleep(40_000).then(async () => note(kind, "Chrome runs again", { said: await resume([pid]) }))]);
       await bot.record("after 40 s");
       await bot.call("get_url", {}, "next call");
       await bot.call("get_url", {}, "call after that");
@@ -422,9 +429,11 @@ const SUITES: Record<string, () => Promise<void>> = {
   },
 
   /** Chrome runs but never opens its debugging port (its home has no AppData\\Local), until that is put right. */
-  async neverport() {
-    const run = (kind: string, restart: boolean) => scenario(kind, 420_000, async () => {
-      const bot = new Bot(kind, on, { home: true });
+  async neverportsaved() { await SUITES.neverport!(true); },
+  async neverport(persistent = false) {
+    const run = (name: string, restart: boolean) => scenario(persistent ? `${name}-saved` : name, 420_000, async () => {
+      const kind = persistent ? `${name}-saved` : name;
+      const bot = new Bot(kind, on, { home: true, persistent });
       await bot.prepare();
       await bot.call("open", { url: `${pages.url}/?${kind}` }, "open, and Chrome never opens its port");
       await bot.survey("after the first answer");
@@ -509,7 +518,7 @@ for (const run of plan.runs) {
     const work = SUITES[suite];
     if (!work) { note("setup", "unknown suite", { suite }); continue; }
     note(suite, "suite begins", { engine: run.engine, free: await ports([]) });
-    await work().catch((error: unknown) => note(suite, "suite failed", { error: String(error) }));
+    await work.call(SUITES).catch((error: unknown) => note(suite, "suite failed", { error: String(error) }));
   }
   stopWatching();
   await on.close();
