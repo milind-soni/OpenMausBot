@@ -14,26 +14,36 @@ const patient = { timeout: hostTimeout(30_000), interval: 50 };
 /** An AI that holds every answer until `answer`, and remembers what it was asked. */
 async function heldAi() {
   const asked: string[] = [];
-  const held: (() => void)[] = [];
+  const held: { user: string; answer(): void; fail(): void }[] = [];
   const http = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     if (!raw) return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "stand-in" }] }));
-    asked.push(/I am user (\w+)/.exec(JSON.parse(raw).messages.at(-1).content)?.[1] ?? raw);
+    const user = /I am user (\w+)/.exec(JSON.parse(raw).messages.at(-1).content)?.[1] ?? raw;
+    asked.push(user);
     const answer = () => {
       const chunk = (choice: object, usage?: object) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: "stand-in", choices: [{ index: 0, ...choice }], usage })}\n\n`;
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end(chunk({ delta: { role: "assistant", content: "Hello" }, finish_reason: null }) +
         chunk({ delta: {}, finish_reason: "stop" }, { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 }) + "data: [DONE]\n\n");
     };
-    held.push(answer);
-    res.once("close", () => { if (held.includes(answer)) held.splice(held.indexOf(answer), 1); });
+    const fail = () => { res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "Incorrect API key provided" } })); };
+    const call = { user, answer, fail };
+    held.push(call);
+    res.once("close", () => { if (held.includes(call)) held.splice(held.indexOf(call), 1); });
   });
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
   return {
     url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/v1`, asked,
     waiting: () => held.length,
-    answer: () => held.shift()?.(),
+    answer: () => held.shift()?.answer(),
+    users: () => held.map(call => call.user),
+    /** Takes the held call for one user's message. */
+    call(user: string) {
+      const at = held.findIndex(call => call.user === user);
+      expect(at, `${user} among ${held.map(call => call.user)}`).toBeGreaterThanOrEqual(0);
+      return held.splice(at, 1)[0]!;
+    },
     async close() {
       http.closeAllConnections();
       await new Promise<void>(resolve => http.close(() => resolve()));
@@ -303,3 +313,39 @@ it("says after a restart that a waiting message never started, and never sends i
   await expect.poll(async () => { ai.answer(); return (await gate.client.get(again.id)).status; }, patient).toBe("completed");
   expect(gate.asked().filter(user => user === "Last")).toHaveLength(1);
 }, hostTimeout(90_000));
+
+it("wakes whoever waits for an answer the server carried on after a restart, whether it is given, fails or is stopped", async () => {
+  const ends = {
+    given: { status: "completed", end: async (user: string) => ai.call(user).answer() },
+    refused: { status: "failed", end: async (user: string) => ai.call(user).fail() },
+    stopped: { status: "failed", end: async (_user: string, botId: string, threadId: string) => { await api("POST", `/api/bots/${botId}/interrupt`, { threadId }); } },
+  };
+  const other = await bot("other");
+  const cut = await Promise.all(Object.entries(ends).map(async ([name, end]) => {
+    const own = await bot(name), before = await own.chats(), run = await own.send("Ann");
+    const [threadId] = (await own.chats()).filter(thread => !before.includes(thread));
+    return { ...own, ...end, name, run, threadId: threadId! };
+  }));
+  const held = () => ai.users().filter(user => cut.some(({ name }) => user === `${name}Ann`)).length;
+  await expect.poll(held, patient).toBe(cut.length);
+  await server.stop();
+  await expect.poll(held, patient).toBe(0);
+  await server.start();
+  await expect.poll(held, patient).toBe(cut.length);
+
+  // Nothing happens at the other bot, so a wait there runs out: whoever is answered after it was not woken either.
+  const answered: string[] = [], stop = new AbortController();
+  const unwoken = other.client.events(0, { wait: 20, signal: stop.signal }).then(() => answered.push("other"), () => undefined);
+  for (const { client, run, status, name, id, threadId, end } of cut) {
+    expect(await client.get(run.id)).toMatchObject({ status: "running" });
+    const { events } = await client.events();
+    const waiting = client.events(events.at(-1)!.cursor, { wait: 20 }).then(page => { answered.push(name); return page.events; });
+    await api("GET", "/api/health");
+    await end(`${name}Ann`, id, threadId);
+    expect(await waiting).toMatchObject([{ runId: run.id, status }]);
+  }
+  expect(answered).toEqual(Object.keys(ends));
+  stop.abort();
+  await unwoken;
+  expect(await cut[0]!.client.get(cut[0]!.run.id)).toMatchObject({ status: "completed", reply: "Hello" });
+}, hostTimeout(120_000));
