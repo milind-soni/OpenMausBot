@@ -19,7 +19,7 @@ You need Docker and about 4 GB of free memory. Choose a key once and keep it:
 
 ```sh
 cd deploy/job-hunt
-(umask 077 && echo "JOB_HUNT_KEY=$(openssl rand -hex 32)" > .env) && chmod 600 .env
+[ -e .env ] || (umask 077 && echo "JOB_HUNT_KEY=$(openssl rand -hex 32)" > .env)
 docker compose up -d --build
 ```
 
@@ -59,8 +59,8 @@ the bot that does your job search: whoever uses CamoFox can use the accounts sig
 ### When MausBot runs in Docker too
 
 Use this instead of the command above: everything starts together, so that the containers can reach each other. Create
-`deploy/job-hunt/.env` as above. If the browsers already run on their own, stop them with `docker compose down` in
-`deploy/job-hunt`. Then, from the repository's root:
+`deploy/job-hunt/.env` as above, or keep the one you have. If the browsers already run on their own, stop them with `docker compose down` in
+`deploy/job-hunt`; their sign-ins are kept. Then, from the repository's root:
 
 ```sh
 touch .env

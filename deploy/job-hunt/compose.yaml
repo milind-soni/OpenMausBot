@@ -23,4 +23,6 @@ services:
     environment:
       OBSCURA_MCP_TOKEN: ${JOB_HUNT_KEY}
 volumes:
+  # One name for both ways to start this, so sign-ins carry over.
   camofox:
+    name: ${JOB_HUNT_VOLUME:-openmausbot-job-hunt}
