@@ -15,7 +15,7 @@ it("reads as an app with information only on a Team Cloud, and a caller can't wr
   const dump = join(tmpdir(), `bot-api-team-${randomBytes(6).toString("hex")}.json`);
   const fx = await launchCloudSendFixture({
     onePasswordToken: `ops_fake-${randomBytes(8).toString("hex")}`,
-    team: { id: "team-acme-1", name: "Acme", engine: `process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump)};` },
+    team: { id: "team-acme-1", name: "Acme", alone: true, engine: `process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump)};` },
   });
   try {
     const team = fx.team!;

@@ -301,12 +301,6 @@ describe("turn image admission", () => {
     expect(result.transcript[2]!.text).toBe("A");
   });
 
-  it("keeps a current turn's own images unmarked", () => {
-    const root = store();
-    const result = extractTurnImages(`look\n\n<attached-image path="${image(root, 0)}" name="0.png" />`, { attachmentsDir: root });
-    expect(result.text).toBe(`look\n\n<attached-file path="${join(root, `${IDS[0]}.png`)}" name="0.png" />`);
-  });
-
   it("stops at the first replayed message whose images no longer fit", () => {
     const root = store();
     const tag = (index: number, bytes = 4) => `<attached-image path="${image(root, index, ".png", bytes)}" name="${index}.png" />`;

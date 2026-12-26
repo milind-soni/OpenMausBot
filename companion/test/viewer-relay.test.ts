@@ -314,19 +314,25 @@ describe("VPS companion viewer relay", () => {
         + "Sec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n",
     );
     const viewer = await upstream;
+    const closed = new Promise<void>((resolve) => viewer.once("close", () => resolve()));
     await once(stream, "data");
     stream.pause();
     // How much the system buffers for `viewer` differs by platform, so wait for the relay itself to stop reading.
+    const { localPort } = viewer as Socket;
+    const pause = Socket.prototype.pause;
     const paused = vi.spyOn(Socket.prototype, "pause");
     try {
+      const relayPaused = new Promise<void>((resolve) => paused.mockImplementation(function (this: Socket) {
+        if (this.remotePort === localPort) resolve();
+        return pause.call(this);
+      }));
       viewer.resume().end(Buffer.alloc(32 * 1024 * 1024));
-      const { localPort } = viewer as Socket;
-      await vi.waitFor(() => expect(paused.mock.contexts.some((socket) => (socket as Socket).remotePort === localPort)).toBe(true));
+      await relayPaused;
     } finally {
       paused.mockRestore();
     }
     stream.destroy();
-    await vi.waitFor(() => expect(viewer.destroyed).toBe(true));
+    await closed;
   });
 
   it("closes a Local VM upgrade that keeps sending while its lease check is in flight", async () => {

@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { harnessMcpTokenEnv, type HarnessMcpKind } from "./harness-mcp-token.ts";
 import { MAX_INPUT_BYTES } from "./harness-mcp-request.ts";
@@ -18,6 +18,8 @@ import { childEnv } from "./testing/omb-env.ts";
 
 const GATE = join(dirname(fileURLToPath(import.meta.url)), "mcp-gate.ts");
 const HARNESS_KINDS: readonly HarnessMcpKind[] = ["browser", "computer", "data", "email", "device", "icloudcalendar"];
+/** Every five-second timer of the gate takes 200 ms. */
+const FAST_CLOCK = ["--import", `data:text/javascript,${encodeURIComponent("const later = setTimeout; globalThis.setTimeout = (run, ms, ...rest) => later(run, ms === 5_000 ? 200 : ms, ...rest);")}`];
 
 interface RpcFrame {
   jsonrpc?: string;
@@ -50,8 +52,8 @@ async function within<T>(promise: Promise<T>, label: string): Promise<T> {
   }
 }
 
-function startGate(env: Record<string, string>, extraArgs: string[] = []) {
-  const proc = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", GATE, ...extraArgs], {
+function startGate(env: Record<string, string>, extraArgs: string[] = [], nodeArgs: string[] = []) {
+  const proc = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", ...nodeArgs, GATE, ...extraArgs], {
     stdio: ["pipe", "pipe", "pipe"],
     env: childEnv(env),
   }) as ChildProcessWithoutNullStreams;
@@ -195,6 +197,7 @@ describe("mcp-gate in-process built-ins", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     for (const gate of gates) await waitForExit(gate, { signal: "SIGTERM" });
     if (server) {
       server.closeAllConnections();
@@ -523,6 +526,7 @@ describe("mcp-gate in-process built-ins", () => {
   }, 15_000);
 
   it("bounds a violation drain when output cannot flush", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let violations = 0;
     let resolveExit!: (code: number) => void;
     const exited = new Promise<number>((resolve) => { resolveExit = resolve; });
@@ -535,6 +539,9 @@ describe("mcp-gate in-process built-ins", () => {
     });
     try {
       upstream.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"data_query","arguments":{"pad":"${"x".repeat(1_100_000)}"}}}`);
+      await vi.waitFor(() => expect(violations).toBe(1), 5_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      vi.useRealTimers();
       expect(await within(exited, "bounded violation drain")).toBe(1);
       expect(violations).toBe(1);
     } finally {
@@ -559,7 +566,7 @@ describe("mcp-gate in-process built-ins", () => {
       markSiblingArrived();
     };
     const gated = gateServer({ name: "data", server: dataServer(), threadId: "t-eof-violation", budget: 8_000 })!;
-    const gate = startGate({ ...gated.env, OMB_GATE_SPILL_DIR: join(scratch, "spill-eof-violation") });
+    const gate = startGate({ ...gated.env, OMB_GATE_SPILL_DIR: join(scratch, "spill-eof-violation") }, [], FAST_CLOCK);
     gates.push(gate.proc);
 
     const sibling = gate.rpc(1, "tools/call", { name: "data_query", arguments: {} });

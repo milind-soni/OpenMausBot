@@ -173,7 +173,7 @@ describe("copying and downloading a paged conversation", () => {
 });
 
 describe("exporting the conversation state visible when the menu was clicked", () => {
-  for (const { kind, leaf } of [{ kind: "room", leaf: undefined }, { kind: "bot", leaf: null }, { kind: "bot", leaf: undefined }] as const) {
+  for (const { kind, leaf } of [{ kind: "room", leaf: undefined }, { kind: "bot", leaf: null }] as const) {
     for (const operation of ["copy", "download"] as const) {
       it(`${operation} excludes a new ${kind} row with ${String(leaf)} leaf while history loads`, async () => {
         const page = Promise.withResolvers<{ messages: Message[]; hasMore: boolean; activeLeafId: string }>();

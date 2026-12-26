@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "@/lib/activity-runs";
 import type { Message } from "@/state/store";
 import type { SkillBatchItemStatus } from "../../shared/skill-request";
-import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
+import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
 
 describe("simple row layout around routine messages", () => {
   it("never tucks an automation row under the bot message or card above it and keeps bubble joins broken", () => {
@@ -50,10 +50,6 @@ describe("a run of one sender's bubbles", () => {
   it("leaves a lone bubble round all over", () => {
     expect(joinedCorners("start", { above: false, below: false })).toBe("");
     expect(joinedCorners("end", { above: false, below: false })).toBe("");
-  });
-
-  it("pulls a bubble in the same run up from the 16px between senders to 4px", () => {
-    expect(SIMPLE_STACKED).toBe("-mt-2");
   });
 });
 

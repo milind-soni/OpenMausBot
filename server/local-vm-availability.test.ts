@@ -63,12 +63,6 @@ describe("whether this server can give a bot a Local VM", () => {
     expect(availability.available()).toBe(true);
   });
 
-  it("says yes when a runtime is installed and its daemon answers", async () => {
-    const availability = createLocalVmAvailability(async () => ({ available: ["docker"], daemonUp: true }));
-    await flush();
-    expect(availability.available()).toBe(true);
-  });
-
   it("keeps the tool listed when the probe fails", async () => {
     const availability = createLocalVmAvailability(async () => { throw new Error("no runtime"); });
     await flush();

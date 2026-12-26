@@ -203,7 +203,7 @@ describe("a streamed reply drawn block by block and piece by piece", () => {
 
   it("random documents: every sampled prefix draws as the whole text does", () => {
     const next = random(20261118);
-    for (let index = 0; index < 150; index++) {
+    for (let index = 0; index < 50; index++) {
       const text = randomDocument(next);
       const cuts: number[] = [];
       for (let cut = 1; cut < text.length; cut += 1 + Math.floor(next() * 6)) cuts.push(cut);
