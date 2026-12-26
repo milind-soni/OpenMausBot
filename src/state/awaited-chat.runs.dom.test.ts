@@ -20,7 +20,7 @@ const run = (threadId: string) => ({ ...task(threadId), routineRunId: `r-${threa
 const base = { id: "bot", name: "Morning", title: "", description: "", notifications: true, unread: false, color: "green", modelSelection: { instanceId: "fake", model: "m" } };
 const words = { messages: [{ id: "m", at: 1, role: "bot", kind: "text", text: "Hi", parentId: null }], hasMore: false, activeLeafId: "m" };
 
-let seen!: AppState, root: Root, dispatch: ReturnType<typeof useStore>["dispatch"], cursor = 0, asked: string[] = [];
+let seen!: AppState, root: Root, dispatch: ReturnType<typeof useStore>["dispatch"], cursor = 0, asked: string[] = [], messagesCome!: () => void;
 const answer = new Map<string, () => Promise<Response>>();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 function Probe() { const store = useStore(); seen = store.state; dispatch = store.dispatch; return null; }
@@ -38,7 +38,8 @@ beforeEach(async () => {
     if (path.startsWith("/api/bots?")) return Promise.resolve(json({ bots: [{ ...base, threadId: "main", tasks: [task("main"), task("chat")], messages: [], threadCounts: COUNTS }], groups: [] }));
     return Promise.resolve(json(({ "/api/instances": { instances: [] }, "/api/routines": { routines: [], runs: [] }, "/api/webhooks": { webhooks: [], attempts: [] } } as Record<string, unknown>)[path.split("?")[0]!] ?? {}));
   });
-  answer.set("/api/threads/main/messages?limit=80", async () => json(words));
+  const come = new Promise<void>((resolve) => { messagesCome = resolve; });
+  answer.set("/api/threads/main/messages?limit=80", async () => { await come; return json(words); });
   root = createRoot(document.createElement("div"));
   flushSync(() => root.render(createElement(StoreProvider, null, createElement(Probe))));
   await settle();
@@ -55,7 +56,8 @@ const opens = async (threadId: string, one: object) => {
 const frame = (tasks: object[], extra: object = { threadCounts: COUNTS }) => ({ kind: "bot", bot: { ...base, threadId: "main", tasks, ...extra } });
 const readsMain = async () => {
   expect(bot()).toMatchObject({ threadId: "main", messages: [], awaitingThreadSnapshot: true });
-  await vi.waitFor(() => expect(bot().messages.map((message) => message.id)).toEqual(["m"]), { timeout: 2_000 });
+  messagesCome();
+  await vi.waitFor(() => expect(bot().messages.map((message) => message.id)).toEqual(["m"]), { timeout: 5_000 });
   expect(bot().awaitingThreadSnapshot).toBe(false);
   expect(asked.filter((path) => path.startsWith("/api/threads/main/messages"))).toHaveLength(1);
 };
