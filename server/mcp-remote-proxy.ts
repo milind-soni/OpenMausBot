@@ -51,9 +51,28 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-const CREDENTIALS_REFUSED = "This MCP server refused its credentials (HTTP 401). If it uses a sign-in, send the message again: "
-  + "OpenMausBot refreshes sign-ins when a message starts. If it still fails, open Plugins → MCP servers and sign in to it again, "
-  + "or check its header values.";
+const CREDENTIALS_REFUSED = "This MCP server refused its credentials (HTTP 401). If it uses a sign-in, send the message again: OpenMausBot refreshes sign-ins when a message starts. If it still fails, open Plugins → MCP servers and sign in to it again, or check its header values.";
+const CREDENTIALS_REFUSED_AFTER_REFRESH = "This MCP server refused its credentials (HTTP 401). OpenMausBot could not refresh the sign-in; open Plugins → MCP servers and sign in to it again, or check its header values.";
+
+const REMOTE_MCP_AUTH_ENV = "OMB_REMOTE_MCP_AUTH";
+interface AuthMount { harnessUrl: string; token: string; expiresAt: number | null }
+function parseAuthMount(raw: string | undefined): AuthMount | undefined {
+  if (raw === undefined) return undefined;
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return fail("invalid MCP auth configuration"); }
+  if (!isRecord(value) || typeof value.harnessUrl !== "string" || typeof value.token !== "string" || !value.token
+    || (value.expiresAt !== null && typeof value.expiresAt !== "number")) {
+    return fail("invalid MCP auth configuration");
+  }
+  try {
+    const parsed = new URL(value.harnessUrl);
+    const host = parsed.hostname.replace(/^\[|\]$/g, "");
+    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || (host !== "127.0.0.1" && host !== "localhost" && host !== "::1")) {
+      return fail("invalid MCP auth configuration");
+    }
+    return { harnessUrl: parsed.origin, token: value.token, expiresAt: value.expiresAt };
+  } catch { return fail("invalid MCP auth configuration"); }
+}
 
 /** A refusal of our own: its words carry nothing remote, so they are relayed. */
 class Refusal extends Error {
@@ -64,7 +83,7 @@ class Refusal extends Error {
   }
 }
 
-const SETTINGS = ["OMB_REMOTE_MCP_SERVER", "OMB_REMOTE_MCP_DIRECTORY", REMOTE_MCP_APPS_ENV];
+const SETTINGS = ["OMB_REMOTE_MCP_SERVER", "OMB_REMOTE_MCP_DIRECTORY", REMOTE_MCP_APPS_ENV, REMOTE_MCP_AUTH_ENV];
 /** Codex hands every MCP child one shared environment, so a mount names its own record; settings leave this env once read. */
 function privateSettings(): Record<string, string | undefined> {
   if (process.argv.length === 2) {
@@ -105,6 +124,7 @@ function directorySettings(raw: string | undefined): { server: string; scope: To
   return fail("invalid tool directory configuration");
 }
 const directory = directorySettings(settings.OMB_REMOTE_MCP_DIRECTORY);
+const authMount = parseAuthMount(settings[REMOTE_MCP_AUTH_ENV]);
 const observer = (() => {
   try {
     const mount = parseAppMount(settings[REMOTE_MCP_APPS_ENV]);
@@ -176,6 +196,31 @@ const viaProxy = plainHttpProxyFetch(process.env);
 const client = new RemoteMcpClient(spec, {
   maxBytes: MAX_REMOTE_MCP_BYTES,
   ...(viaProxy ? { fetch: viaProxy } : {}),
+  ...(authMount ? {
+    bearerExpiresAt: authMount.expiresAt,
+    onToken: (token: string) => {
+      if (token.length >= 4 && !configured.includes(token)) {
+        configured.push(token);
+        configured.sort((a, b) => b.length - a.length);
+      }
+    },
+    refreshBearer: async (refused: boolean, failedToken?: string) => {
+      const response = await fetch(`${authMount.harnessUrl}/api/internal/mcp-bearer`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${authMount.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ refused, ...(refused && failedToken ? { token: failedToken } : {}) }),
+        signal: AbortSignal.timeout(15_000),
+        redirect: "error",
+      });
+      if (!response.ok) return null;
+      const body: unknown = await response.json();
+      if (!isRecord(body)) return null;
+      const expiresAt = typeof body.expiresAt === "number" && Number.isFinite(body.expiresAt) ? body.expiresAt : null;
+      if (body.refreshed === true) return { refreshed: true, expiresAt };
+      if (typeof body.token !== "string" || !body.token) return null;
+      return { token: body.token, expiresAt };
+    },
+  } : {}),
   onNotification: (message) => {
     if (directory && message.method === "notifications/tools/list_changed") {
       generation += 1;
@@ -397,7 +442,7 @@ async function handle(message: Json): Promise<void> {
     let reason = "Remote MCP request failed";
     if (failure instanceof Refusal) { code = failure.code; reason = failure.message; }
     else if (failure instanceof McpRpcError) { code = failure.code ?? -32603; reason = remoteErrorText(failure.detail); }
-    else if (failure instanceof McpHttpError && failure.status === 401) reason = CREDENTIALS_REFUSED;
+    else if (failure instanceof McpHttpError && failure.status === 401) reason = authMount ? CREDENTIALS_REFUSED_AFTER_REFRESH : CREDENTIALS_REFUSED;
     else if (failure instanceof McpHttpError && failure.kind === "status" && !signal.aborted) reason = remoteStatusText(failure.status, failure.responseDetail);
     else if (failure instanceof McpHttpError && failure.kind === "network" && failure.message === "request failed" && !signal.aborted) reason = "Could not reach this MCP server. Check its URL and that it is online.";
     else if (failure instanceof McpHttpError && failure.kind === "protocol" && !signal.aborted) reason = remoteErrorText(failure.message);

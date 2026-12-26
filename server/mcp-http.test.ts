@@ -293,3 +293,103 @@ describe("which plain http requests go through HTTP_PROXY", () => {
     }
   });
 });
+
+describe("RemoteMcpClient bearer renewal", () => {
+  it("renews ahead of expiry and retries once on 401 without looping", async () => {
+    const authHeaders: string[] = [];
+    const seenTokens: string[] = [];
+    const refreshes: boolean[] = [];
+    let calls = 0;
+    const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      authHeaders.push(new Headers(init?.headers).get("authorization") ?? "");
+      calls += 1;
+      if (calls === 1) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }), { headers: { "content-type": "application/json" } });
+      if (calls === 2) return new Response("", { status: 401 });
+      if (calls === 3) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { ok: true } }), { headers: { "content-type": "application/json" } });
+      return new Response("", { status: 401 });
+    }) as typeof fetch;
+
+    const client = new RemoteMcpClient(
+      { type: "http", url: "https://mcp.example/mcp", headers: { Authorization: "Bearer old" } },
+      {
+        fetch: mockFetch,
+        bearerExpiresAt: Date.now() + 60_000,
+        onToken: (token) => seenTokens.push(token),
+        refreshBearer: async (refused) => {
+          refreshes.push(refused);
+          return { token: `tok-${refreshes.length}`, expiresAt: Date.now() + 60 * 60_000 };
+        },
+      },
+    );
+
+    const signal = AbortSignal.timeout(5_000);
+    await client.request("ping", undefined, signal);
+    expect(refreshes).toEqual([false]);
+    expect(authHeaders[0]).toBe("Bearer tok-1");
+
+    await client.request("ping", undefined, signal);
+    expect(refreshes).toEqual([false, true]);
+    expect(authHeaders.slice(1)).toEqual(["Bearer tok-1", "Bearer tok-2"]);
+
+    await expect(client.request("ping", undefined, signal)).rejects.toMatchObject({ status: 401 });
+    expect(refreshes).toEqual([false, true, true]);
+    expect(seenTokens).toEqual(["tok-1", "tok-2", "tok-3"]);
+  });
+
+  it("aborts a cancelled caller's wait without cancelling the shared renewal", async () => {
+    let resolveRefresh!: (value: { token: string; expiresAt: number } | null) => void;
+    let refreshCalls = 0;
+    const seen: Array<{ method: string; id?: number; auth: string }> = [];
+    const client = new RemoteMcpClient(
+      { type: "http", url: "https://mcp.example/mcp", headers: { Authorization: "Bearer old" } },
+      {
+        bearerExpiresAt: Date.now() + 60_000,
+        fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+          const payload = JSON.parse(String(init?.body)) as { method: string; id?: number };
+          seen.push({ method: payload.method, ...(payload.id !== undefined ? { id: payload.id } : {}), auth: new Headers(init?.headers).get("authorization") ?? "" });
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: payload.id ?? 2, result: { ok: true } }), { headers: { "content-type": "application/json" } });
+        }) as typeof fetch,
+        refreshBearer: () => {
+          refreshCalls += 1;
+          return new Promise((resolve) => { resolveRefresh = resolve; });
+        },
+      },
+    );
+
+    const ac = new AbortController();
+    const cancelled = client.request("ping", undefined, ac.signal);
+    const active = client.request("ping", undefined, AbortSignal.timeout(5_000));
+    ac.abort(new Error("caller cancelled"));
+    await expect(cancelled).rejects.toThrow("caller cancelled");
+    expect(refreshCalls).toBe(1);
+    expect(seen).toEqual([]);
+
+    resolveRefresh({ token: "shared-tok", expiresAt: Date.now() + 60 * 60_000 });
+    await active;
+    expect(refreshCalls).toBe(1);
+    expect(seen.filter((entry) => entry.method === "ping")).toEqual([{ method: "ping", id: 2, auth: "Bearer shared-tok" }]);
+  });
+
+  it("retries brokered mounts without adding an Authorization header on refreshed: true", async () => {
+    const authHeaders: Array<string | null> = [];
+    let calls = 0;
+    const client = new RemoteMcpClient(
+      { type: "http", url: "http://127.0.0.1:9999/b/tok/mcp-srv", headers: {} },
+      {
+        fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+          authHeaders.push(new Headers(init?.headers).get("authorization"));
+          calls += 1;
+          if (calls === 1) return new Response("", { status: 401 });
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }), { headers: { "content-type": "application/json" } });
+        }) as typeof fetch,
+        refreshBearer: async (refused, failedToken) => {
+          expect({ refused, failedToken }).toEqual({ refused: true, failedToken: undefined });
+          return { refreshed: true, expiresAt: Date.now() + 60 * 60_000 };
+        },
+      },
+    );
+
+    await client.request("ping", undefined, AbortSignal.timeout(5_000));
+    expect(authHeaders).toEqual([null, null]);
+  });
+});

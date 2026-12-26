@@ -468,12 +468,30 @@ export class McpOAuthManager {
   }
 
   accessToken(name: string, url: string): Promise<string | null> {
+    return this.accessTokenAndExpiry(name, url).then((result) => result?.token ?? null);
+  }
+
+  /** Returns the current (or refreshed) access token and its expiry from the same stored revision. */
+  async accessTokenAndExpiry(name: string, url: string): Promise<{ token: string; expiresAt: number | null } | null> {
     [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
-    if (!record || record.state !== "signed-in" || !record.tokens) return Promise.resolve(null);
+    if (!record || record.state !== "signed-in" || !record.tokens) return null;
     const { tokens } = record;
-    if (!tokens.expiresAt || tokens.expiresAt > Date.now() + REFRESH_MARGIN_MS) return Promise.resolve(tokens.access);
-    return this.renew(name, record, false).then((renewed) => renewed.token);
+    if (!tokens.expiresAt || tokens.expiresAt > Date.now() + REFRESH_MARGIN_MS) {
+      return { token: tokens.access, expiresAt: tokens.expiresAt ?? null };
+    }
+    const renewed = await this.renew(name, record, false);
+    if (!renewed.token) return null;
+    const fresh = this.store.get(name, url);
+    const expiresAt = fresh?.state === "signed-in" && fresh.tokens?.access === renewed.token ? fresh.tokens.expiresAt ?? null : null;
+    return { token: renewed.token, expiresAt };
+  }
+
+  /** Expiry timestamp of the currently stored access token, or null when absent or unspecified. */
+  tokenExpiry(name: string, url: string): number | null {
+    [name, url] = this.keyOf(name, url);
+    const record = this.store.get(name, url);
+    return record?.state === "signed-in" && record.tokens?.expiresAt ? record.tokens.expiresAt : null;
   }
 
   /** When this sign-in ends for good: its token's expiry, when nothing can refresh it; null otherwise. */
@@ -486,12 +504,20 @@ export class McpOAuthManager {
 
   /** The server refused this sign-in's token on a real call (HTTP 401): it is refreshed now, or, when nothing can refresh
    * it, the sign-in has ended. A token refused again right after a refresh is left as it is. */
-  async tokenRefused(name: string, url: string): Promise<McpTokenRefusal> {
+  async tokenRefused(name: string, url: string, options: { refusedToken?: string; keepUnrenewable?: boolean } = {}): Promise<McpTokenRefusal> {
     // Per entry, not per sign-in: one Google service refusing says nothing yet about the others that share it.
     const entry = JSON.stringify([name, url]);
     [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
     if (!record || record.state !== "signed-in" || !record.tokens) return record?.state === "needs-sign-in" ? "ended" : "unknown";
+    if (options.refusedToken && options.refusedToken !== record.tokens.access) return "refreshed";
+    if (options.keepUnrenewable && !this.renewable(name, record)) return "ended";
+    const pending = this.refreshing.get(JSON.stringify([name, record]));
+    if (pending) {
+      this.renewedAfterRefusal.set(entry, Date.now());
+      const { outcome } = await pending;
+      return outcome === "refreshed" ? "refreshed" : outcome === "rejected" || outcome === "expired" ? "ended" : "unknown";
+    }
     const renewed = this.renewedAfterRefusal.get(entry);
     if (renewed !== undefined && Date.now() - renewed < REFUSED_RENEW_MS) return "again";
     this.renewedAfterRefusal.set(entry, Date.now());

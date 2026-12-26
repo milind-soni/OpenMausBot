@@ -518,6 +518,17 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
       return out;
     },
 
+    /** The OAuth manager backing a turn's signed-in remote MCP server, if any. */
+    turnMcpOAuth(threadId: string, generation: string, name: string, url: string): McpOAuthManager | null {
+      if (personMcp().includes(name)) {
+        const person = turnPerson(threadId, generation);
+        if (!person) return null;
+        const own = people.oauth(person);
+        return own.authState(name, url) === "signed-in" ? own : null;
+      }
+      return deps.mcpOAuth.authState(name, url) === "signed-in" ? deps.mcpOAuth : null;
+    },
+
     /** The bot's servers with no conversation in view (the setup preview, approval keys, chat apps): the team's only. */
     engineMcp(bot: McpBot): Record<string, McpServerSpec> {
       return withoutPendingSignIn(without(deps.botMcp(bot), personMcp()), deps.mcpOAuth);

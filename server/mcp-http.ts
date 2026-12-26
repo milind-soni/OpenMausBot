@@ -304,6 +304,11 @@ export class RemoteMcpClient {
   private readonly fetchImpl: typeof fetch;
   private readonly maxBytes: number;
   private readonly onNotification: ((message: JsonRpcMessage) => void) | undefined;
+  private readonly refreshBearer: ((refused: boolean, failedToken?: string) => Promise<{ token?: string; refreshed?: boolean; expiresAt: number | null } | null>) | undefined;
+  private readonly onToken: ((token: string) => void) | undefined;
+  private bearerToken: string | undefined;
+  private bearerExpiresAt: number | null;
+  private bearerRefresh: Promise<boolean> | null = null;
   private sessionId: string | null = null;
   private protocolVersion: string | null = null;
   private nextId = 1;
@@ -313,11 +318,21 @@ export class RemoteMcpClient {
   private sseFailure: Error | undefined;
   private readonly sseAbort = new AbortController();
 
-  constructor(target: RemoteMcpSpec, options: { fetch?: typeof fetch; maxBytes?: number; onNotification?: (message: JsonRpcMessage) => void } = {}) {
+  constructor(target: RemoteMcpSpec, options: {
+    fetch?: typeof fetch;
+    maxBytes?: number;
+    onNotification?: (message: JsonRpcMessage) => void;
+    refreshBearer?: (refused: boolean, failedToken?: string) => Promise<{ token?: string; refreshed?: boolean; expiresAt: number | null } | null>;
+    bearerExpiresAt?: number | null;
+    onToken?: (token: string) => void;
+  } = {}) {
     this.target = target;
     this.fetchImpl = options.fetch ?? fetch;
     this.maxBytes = options.maxBytes ?? MAX_REMOTE_MCP_BYTES;
     this.onNotification = options.onNotification;
+    this.refreshBearer = options.refreshBearer;
+    this.bearerExpiresAt = options.bearerExpiresAt ?? null;
+    this.onToken = options.onToken;
   }
 
   extensions: "ok" | "refused" | undefined;
@@ -400,13 +415,51 @@ export class RemoteMcpClient {
   private headers(): Headers {
     const headers = new Headers();
     for (const [name, value] of Object.entries(this.target.headers)) headers.set(name, value);
+    if (this.bearerToken !== undefined) headers.set("authorization", `Bearer ${this.bearerToken}`);
     headers.set("accept", "application/json, text/event-stream");
     if (this.sessionId) headers.set("mcp-session-id", this.sessionId);
     if (this.protocolVersion) headers.set("mcp-protocol-version", this.protocolVersion);
     return headers;
   }
 
-  private async post(url: string, frame: unknown, signal: AbortSignal): Promise<Response> {
+  private ensureBearer(refused: boolean): Promise<boolean> {
+    if (!this.refreshBearer) return Promise.resolve(false);
+    if (!refused && (this.bearerExpiresAt === null || this.bearerExpiresAt > Date.now() + 2 * 60_000)) {
+      return Promise.resolve(false);
+    }
+    if (this.bearerRefresh) return this.bearerRefresh;
+    const failedToken = refused ? (this.bearerToken ?? (/^bearer\s+(.+)$/i.exec(new Headers(this.target.headers).get("authorization") ?? "")?.[1]?.trim() || undefined)) : undefined;
+    const run = this.refreshBearer(refused, failedToken).then((renewed) => {
+      if (!renewed) return false;
+      if (renewed.refreshed === true) {
+        this.bearerExpiresAt = renewed.expiresAt;
+        return true;
+      }
+      if (!renewed.token) return false;
+      this.bearerToken = renewed.token;
+      this.bearerExpiresAt = renewed.expiresAt;
+      this.onToken?.(renewed.token);
+      return true;
+    }).catch(() => false).finally(() => { if (this.bearerRefresh === run) this.bearerRefresh = null; });
+    this.bearerRefresh = run;
+    return run;
+  }
+
+  private async waitForBearer(refused: boolean, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) throw signal.reason ?? new McpHttpError("network", "aborted");
+    const renewal = this.ensureBearer(refused);
+    return new Promise<boolean>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason ?? new McpHttpError("network", "aborted"));
+      signal.addEventListener("abort", onAbort, { once: true });
+      renewal.then(
+        (renewed) => { signal.removeEventListener("abort", onAbort); resolve(renewed); },
+        (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+      );
+    });
+  }
+
+  private async post(url: string, frame: unknown, signal: AbortSignal, retried = false): Promise<Response> {
+    if (!retried && this.refreshBearer) await this.waitForBearer(false, signal);
     const headers = this.headers();
     headers.set("content-type", "application/json");
     let response: Response;
@@ -415,6 +468,10 @@ export class RemoteMcpClient {
     } catch (error) {
       if (signal.aborted) throw error;
       throw new McpHttpError("network", "request failed");
+    }
+    if (response.status === 401 && !retried && this.refreshBearer && await this.waitForBearer(true, signal)) {
+      drain(response);
+      return this.post(url, frame, signal, true);
     }
     if (!response.ok) {
       const detail = await readHttpErrorDetail(response, signal);
@@ -467,15 +524,23 @@ export class RemoteMcpClient {
         for (const entry of this.pending.values()) entry.reject(error);
         this.pending.clear();
       };
-      const headers = this.headers();
-      headers.set("accept", "text/event-stream");
-      // The caller's signal covers only the opening: later requests are answered on this stream.
       const opening = new AbortController();
       const abortOpening = () => opening.abort(signal.reason);
       signal.addEventListener("abort", abortOpening, { once: true });
       if (signal.aborted) abortOpening();
       const streamSignal = AbortSignal.any([opening.signal, this.sseAbort.signal]);
-      this.fetchImpl(this.target.url, { method: "GET", headers, signal: streamSignal, redirect: "manual" })
+      const openGet = async (retried = false): Promise<Response> => {
+        if (!retried && this.refreshBearer) await this.waitForBearer(false, streamSignal);
+        const requestHeaders = this.headers();
+        requestHeaders.set("accept", "text/event-stream");
+        const response = await this.fetchImpl(this.target.url, { method: "GET", headers: requestHeaders, signal: streamSignal, redirect: "manual" });
+        if (response.status === 401 && !retried && this.refreshBearer && await this.waitForBearer(true, streamSignal)) {
+          drain(response);
+          return openGet(true);
+        }
+        return response;
+      };
+      openGet()
         .then(async (response) => {
           if (!response.ok) {
             const detail = await readHttpErrorDetail(response, streamSignal);

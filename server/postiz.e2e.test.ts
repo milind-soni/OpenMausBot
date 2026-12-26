@@ -12,7 +12,7 @@ import { CONFIG_BACKUP_PREFIX } from "./config-backup.ts";
 import { FAKE_POSTIZ_KEY, startFakePostiz, type FakePostiz } from "./testing/fake-postiz.ts";
 import { filesHolding as filesUnderHolding } from "./testing/file-scan.ts";
 
-type Dump = { prompt?: string; systemPrompt: string | null; mcpConfig: { mcpServers: Record<string, { url?: string; alwaysLoad?: boolean }> } };
+type Dump = { prompt?: string; systemPrompt: string | null; mcpConfig: { mcpServers: Record<string, { url?: string; alwaysLoad?: boolean; env?: Record<string, string> }> } };
 
 let cloud: FakePostiz;
 let own: FakePostiz;
@@ -100,7 +100,10 @@ it("signs in with Postiz Cloud, gives the bot the postiz tools behind a hidden t
 
   const bot = await newBot("Buzz");
   const mounted = await turn(bot.id, [{ server: "postiz", name: "schedulePostTool", input: draft }]);
-  expect(mounted.mcpConfig.mcpServers.postiz).toMatchObject({ url: signInUrl });
+  const postizMount = mounted.mcpConfig.mcpServers.postiz;
+  const postizRemote = postizMount?.env?.OMB_REMOTE_MCP_SERVER ? JSON.parse(postizMount.env.OMB_REMOTE_MCP_SERVER) as { url?: string } : postizMount;
+  expect(postizRemote).toMatchObject({ url: signInUrl });
+  expect(postizMount?.env?.OMB_REMOTE_MCP_AUTH).toBeTruthy();
   // A third-party server: Claude Code loads its tools on demand through tool search.
   expect(mounted.mcpConfig.mcpServers.postiz?.alwaysLoad).toBeUndefined();
   expect(cloud.calls).toEqual([{ name: "schedulePostTool", arguments: draft, authorization: `Bearer ${token}` }]);

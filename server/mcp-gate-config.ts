@@ -12,6 +12,20 @@ import { TOOL_SCHEMA_PROFILE_ENV, type ToolSchemaProfileId } from "./tool-schema
 
 export type { AppMount } from "./mcp-app-observer.ts";
 
+export const REMOTE_MCP_AUTH_ENV = "OMB_REMOTE_MCP_AUTH";
+
+export interface McpAuthMount {
+  harnessUrl: string;
+  token: string;
+  expiresAt: number | null;
+}
+
+export function authMountFor(name: string, turn: Pick<SendTurnInput, "integrations">): McpAuthMount | undefined {
+  const auth = turn.integrations?.mcpAuth?.[name];
+  if (!auth || !Object.hasOwn(turn.integrations?.custom ?? {}, name)) return undefined;
+  return auth;
+}
+
 export function appMountFor(name: string, turn: Pick<SendTurnInput, "integrations">): AppMount | undefined {
   const app = turn.integrations?.mcpApps?.[name];
   const agents = turn.integrations?.agents?.env;
@@ -134,6 +148,7 @@ export interface StdioServerOptions {
   directory?: { name: string; toolScope?: ToolScope } & ToolSearchMount;
   configEnvName?: string;
   apps?: AppMount;
+  auth?: McpAuthMount;
 }
 
 export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}): StdioServer | null {
@@ -156,6 +171,7 @@ export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}
     OMB_REMOTE_MCP_SERVER: JSON.stringify(remote),
     ...(directory ? { OMB_REMOTE_MCP_DIRECTORY: directory } : {}),
     ...(options.apps ? { [REMOTE_MCP_APPS_ENV]: JSON.stringify(options.apps) } : {}),
+    ...(options.auth ? { [REMOTE_MCP_AUTH_ENV]: JSON.stringify(options.auth) } : {}),
   };
   return {
     command: options.execPath ?? process.execPath,
@@ -187,8 +203,10 @@ export function gateServer(input: {
   schemaProfile?: ToolSchemaProfileId;
   /** The engine's provider limits how many tools a request carries: the gate lists at most OMB_TOOL_LIMIT of them. */
   limitsTools?: boolean;
+  /** Per-turn bearer-refresh mount for OAuth-backed URL servers. */
+  auth?: McpAuthMount;
 }): { command: string; args: string[]; env: Record<string, string> } | null {
-  const { name, server, budget, apps, schemaProfile, limitsTools } = input;
+  const { name, server, budget, apps, auth, schemaProfile, limitsTools } = input;
   const parsed = parseToolScope(input.toolScope);
   if (!parsed.ok) throw new Error(parsed.error);
   const scoped = parsed.scope !== undefined;
@@ -196,16 +214,17 @@ export function gateServer(input: {
   const search = input.directory === true ? {} : input.directory || undefined;
   const directory = search !== undefined && remote;
   const ownSearch = search !== undefined && !remote;
-  if (budget <= 0 && !scoped && !apps && !schemaProfile && !limitsTools && !ownSearch) return null;
+  if (budget <= 0 && !scoped && !apps && !(auth && remote) && !schemaProfile && !limitsTools && !ownSearch) return null;
   const proxyOptions = {
     nodeEnv: input.nodeEnv,
     execPath: input.execPath,
     sourceEnv: input.sourceEnv,
     ...(directory ? { directory: { name, ...(scoped ? { toolScope: parsed.scope } : {}), ...search } } : {}),
     ...(apps && remote ? { apps } : {}),
+    ...(auth && remote ? { auth } : {}),
   };
   if (!scoped && remote && !(input.gateRemote === true && budget > 0)) {
-    if (!apps && !limitsTools) return null;
+    if (!apps && !auth && !limitsTools) return null;
     const proxy = mcpStdioServer(server, proxyOptions);
     return proxy ? { command: proxy.command, args: proxy.args ?? [], env: proxy.env ?? {} } : null;
   }
