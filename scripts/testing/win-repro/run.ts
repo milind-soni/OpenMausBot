@@ -356,6 +356,15 @@ const SUITES: Record<string, () => Promise<void>> = {
         await bot.end();
         await bot.survey("closed");
       }),
+      scenario("update-stalled", 300_000, async () => {
+        const bot = await start("update-stalled");
+        await suspend([bot.daemon]);
+        await bot.serverStartsAgain(on);
+        await signedIn(bot, "first open on the new engine");
+        await bot.survey("afterwards");
+        await bot.end();
+        await bot.survey("closed");
+      }),
       scenario("update-orphan-temporary", 300_000, async () => {
         const bot = await start("update-orphan-temporary", false);
         await kill(bot);
@@ -389,6 +398,25 @@ const SUITES: Record<string, () => Promise<void>> = {
       run("back-running", async () => undefined),
       run("back-killed", kill),
     ]);
+  },
+
+  /** Chrome named to the engine itself, without our launcher, as our own engine tests do it. */
+  async direct() {
+    const run = (kind: string, options: { direct?: boolean; home?: boolean }) => scenario(kind, 150_000, async () => {
+      const bot = new Bot(kind, on, options);
+      await bot.prepare();
+      const opening = bot.call("open", { url: `${pages.url}/?${kind}` });
+      for (const at of [6_000, 14_000]) {
+        await Promise.race([opening, sleep(at === 6_000 ? 6_000 : 8_000)]);
+        await bot.peek(`after ${at / 1_000} s`);
+      }
+      await opening;
+      await bot.record("running");
+      await bot.call("get_url", {}, "next call");
+      await bot.call("open", { url: `${pages.url}/?again` }, "open again");
+      await bot.end();
+    });
+    await Promise.all([run("direct", { direct: true }), run("direct-home", { direct: true, home: true }), run("launcher-home", { home: true })]);
   },
 
   /** Eight bots at once. */

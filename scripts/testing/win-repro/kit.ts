@@ -234,10 +234,15 @@ export class Bot {
   tree: Proc[] = [];
   known: number[] = [];
 
-  constructor(name: string, on: Shared, options: { persistent?: boolean } = {}) {
+  readonly direct: boolean;
+  readonly home: string;
+
+  constructor(name: string, on: Shared, options: { persistent?: boolean; direct?: boolean; home?: boolean } = {}) {
     this.name = name;
     this.on = on;
     this.persistent = options.persistent === true;
+    this.direct = options.direct === true;
+    this.home = options.home ? mkdtempSync(join(tmpdir(), "omb-h-")) : process.env.USERPROFILE ?? "";
     this.session = `omb-${name}-${randomBytes(3).toString("hex")}`;
     this.sockets = mkdtempSync(join(tmpdir(), "omb-s-"));
     this.temp = mkdtempSync(join(tmpdir(), "omb-t-"));
@@ -246,12 +251,12 @@ export class Bot {
   }
 
   private specFor(on: Shared): BrowserSpawnSpec {
-    const env = { PATH: process.env.PATH ?? "", HOME: process.env.USERPROFILE, USERPROFILE: process.env.USERPROFILE };
+    const env = { PATH: process.env.PATH ?? "", HOME: this.home, USERPROFILE: this.home, ...(this.direct ? { AGENT_BROWSER_EXECUTABLE_PATH: on.chrome } : {}) };
     const integration = agentBrowserIntegration({
       binaryPath: on.engine, session: this.session, encryptionKey: this.encryptionKey, persistent: this.persistent,
-      dataDir: join(this.temp, "data"), launcher: on.launcher.env(), egressPort: on.gatePort, env,
+      dataDir: join(this.temp, "data"), ...(this.direct ? {} : { launcher: on.launcher.env() }), egressPort: on.gatePort, env,
     });
-    return { ...integration, env: { ...integration.env, USERPROFILE: process.env.USERPROFILE, TEMP: this.temp, TMP: this.temp, AGENT_BROWSER_SOCKET_DIR: this.sockets } };
+    return { ...integration, env: { ...integration.env, HOME: this.home, USERPROFILE: this.home, TEMP: this.temp, TMP: this.temp, AGENT_BROWSER_SOCKET_DIR: this.sockets } };
   }
 
   /** The app started again: a new server with this engine finds what the one before left behind. */
@@ -266,7 +271,7 @@ export class Bot {
 
   newRuntime(): BrowserRuntime {
     return new BrowserRuntime({
-      launch: this.on.launcher,
+      ...(this.direct ? {} : { launch: this.on.launcher }),
       applyViewport: (value, size) => setBrowserViewport(value.command, value.env, size),
       closeBrowser: (session, value) => closeBrowserSession(value.command, browserRuntimeEnv({ ...value.env, AGENT_BROWSER_SESSION: session })),
     });
@@ -308,6 +313,19 @@ export class Bot {
     return Object.fromEntries(["pid", "port", "stream", "version"].map((kind) => {
       try { return [kind, readFileSync(join(this.sockets, `${this.session}.${kind}`), "utf8").trim()]; } catch { return [kind, null]; }
     }));
+  }
+
+  /** What Chrome itself says it has open, past the engine. */
+  async peek(label: string): Promise<void> {
+    const found: unknown[] = [];
+    for (const name of this.profiles()) {
+      try {
+        const port = readFileSync(join(this.temp, name, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0];
+        const list = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5_000) })).json() as Array<{ type: string; url: string; title: string }>;
+        found.push({ port, targets: list.map((target) => `${target.type} ${target.url} "${target.title}"`) });
+      } catch (error) { found.push(String(error)); }
+    }
+    note(this.name, `Chrome says ${label}`, { found });
   }
 
   profiles(): string[] {
