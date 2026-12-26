@@ -1,5 +1,5 @@
 // Temporary (experiment branch only). plan.json says which engines run which suites.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -421,6 +421,40 @@ const SUITES: Record<string, () => Promise<void>> = {
     });
   },
 
+  /** Chrome runs but never opens its debugging port (its home has no AppData\\Local), until that is put right. */
+  async neverport() {
+    const run = (kind: string, restart: boolean) => scenario(kind, 420_000, async () => {
+      const bot = new Bot(kind, on, { home: true });
+      await bot.prepare();
+      await bot.call("open", { url: `${pages.url}/?${kind}` }, "open, and Chrome never opens its port");
+      await bot.survey("after the first answer");
+      if (restart) await bot.call("restart_browser");
+      else await bot.call("get_url", {}, "next call");
+      mkdirSync(join(bot.home, "AppData", "Local"), { recursive: true });
+      note(kind, "Chrome can start from now on");
+      for (const attempt of [1, 2, 3]) if ((await bot.call("open", { url: `${pages.url}/?${kind}-again` }, `open again, attempt ${attempt}`)).ok) break;
+      await bot.call("get_url", {}, "call after that");
+      await bot.survey("afterwards");
+      await bot.end();
+    });
+    await Promise.all([run("never-restart", true), run("never-norestart", false)]);
+  },
+
+  /** A Chrome that writes a lot to its error stream, which the engine has to keep reading. */
+  async chatty() {
+    await scenario("chatty", 200_000, async () => {
+      const bot = new Bot("chatty", on);
+      bot.spec.env.AGENT_BROWSER_ARGS = [bot.spec.env.AGENT_BROWSER_ARGS, "--enable-logging=stderr", "--v=1"].filter(Boolean).join("\n");
+      await bot.prepare();
+      await bot.call("open", { url: `${pages.url}/` });
+      await bot.call("open", { url: `${pages.url}/busy?count=600` }, "open busy page");
+      await bot.call("wait_for_text", { text: "fetched 600", waitTimeoutMs: 20_000 });
+      for (const attempt of [1, 2, 3]) await bot.call("get_url", {}, `call ${attempt} afterwards`);
+      await bot.survey("afterwards");
+      await bot.end();
+    });
+  },
+
   /** Chrome named to the engine itself, without our launcher, as our own engine tests do it. */
   async direct() {
     const run = (kind: string, options: { direct?: boolean; home?: boolean }) => scenario(kind, 150_000, async () => {
@@ -437,7 +471,7 @@ const SUITES: Record<string, () => Promise<void>> = {
       await bot.call("open", { url: `${pages.url}/?again` }, "open again");
       await bot.end();
     });
-    await Promise.all([run("direct", { direct: true }), run("direct-home", { direct: true, home: true }), run("launcher-home", { home: true })]);
+    await run("direct", { direct: true });
   },
 
   /** Eight bots at once. */
@@ -459,7 +493,7 @@ const SUITES: Record<string, () => Promise<void>> = {
     for (const name of [
       "native::cdp::windows_process::tests::", "native::daemon::tests::daemon_outlives_its_parents_stderr_pipe",
       "connection::tests::daemon_requires_published_port", "connection::tests::test_is_transient_error_read_timeout_windows",
-      "native::cdp::chrome::tests::test_chrome_child_has_no_console",
+      "native::cdp::chrome::tests::test_chrome_child_has_no_console", "native::cdp::chrome::tests::test_silent_chrome_ends_the_wait_for_devtools",
     ]) {
       const said = await text(tests, [...(name.endsWith("::") ? [] : ["--exact"]), name], undefined, 240_000);
       note("enginetests", name, { result: /test result: [^\n]*/.exec(said)?.[0] ?? said.slice(-600), failures: said.includes("FAILED") ? said.slice(0, 1_500) : undefined });
