@@ -202,6 +202,8 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   for (const key of ["OMB_USAGE_CAP_DAILY_USD", "OMB_USAGE_CAP_MONTHLY_USD", "OMB_USAGE_CAP_DAILY_TOKENS", "OMB_USAGE_CAP_MONTHLY_TOKENS", "OMB_USAGE_CAP_STOPS"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
   // The bots' sandbox required where it cannot start (server/bot-box/box.ts): a test sees a bot's turn refused, not run.
   if (parentEnv.OMB_BOT_BOX === "required") childEnv.OMB_BOT_BOX = "required";
+  // The extension whose browser link the server takes: a test stands in for it.
+  if (parentEnv.OMB_EXTENSION_IDS) childEnv.OMB_EXTENSION_IDS = parentEnv.OMB_EXTENSION_IDS;
   // Claude Code's tool search (server/drivers/claude-tool-search.ts): a test turns it off to see a bridged Claude turn.
   if (parentEnv.ENABLE_TOOL_SEARCH) childEnv.ENABLE_TOOL_SEARCH = parentEnv.ENABLE_TOOL_SEARCH;
   // A loopback fake only: the key never reaches a real provider.

@@ -9,6 +9,7 @@ import type { VoicePlaybackRate } from "../../shared/voice-playback";
 import type { OnboardingStatus } from "@/lib/onboarding";
 import type { ModelSelection } from "./store";
 import type { BotSandboxStatus } from "../../shared/bot-sandbox";
+import type { TeamRules } from "../../shared/team-rules";
 
 /** A saved credential: whether it is set and, for admins, its last four characters. The key itself never comes back. */
 export interface SavedKey { configured: boolean; last4?: string }
@@ -69,6 +70,8 @@ export interface ConfigStatus {
   botSandbox?: BotSandboxStatus;
   /** a fleet agent exists on this server (Settings → Workspaces) */
   fleet?: { available: boolean };
+  /** This server is used to serve customers (SDK tenants): Settings has Customers. Sent to admins only. */
+  customers?: true;
   budgets?: { monthlyUsd?: number; warnAtPercent?: number };
   billing?: { currency?: string; prices?: Record<string, { inputPerMillion: number; outputPerMillion: number; cachedInputPerMillion?: number }> };
   /** `personal`: the saved key is a personal one (uak_), opening the Composio For You apps of `orgName`; `held` while
@@ -104,6 +107,8 @@ export interface ConfigStatus {
   pausedByPerson?: { bots: string[]; departments: string[]; all?: true };
   /** Every bot taking no new work because the person paused it or its department. */
   heldBots?: string[];
+  /** A team's spending limit is reached and has stopped every bot; they start again at `resetsAt`, or once it is raised. */
+  teamLimit?: { resetsAt: number };
   /** The server cannot read its saved routines, so none runs until it can. */
   routinesUnreadable?: true;
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };
@@ -217,7 +222,7 @@ export interface ConfigStatus {
   /** What a paired phone calls this computer; "" uses the default. */
   computerName?: string;
   /** Opt-in flags. Absent means off. */
-  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean };
+  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; teamLayout?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean };
   /** First-run progress: whether the welcome tour was finished and which
    * one-time hints were dismissed. Server-owned so it follows the workspace. */
   onboarding?: OnboardingStatus;
@@ -240,6 +245,8 @@ export interface ConfigStatus {
   /** A Team Cloud: the team this server is the home of, and the Plan page (MausBot Cloud) where its people and plan
    * are managed. Absent everywhere else. */
   team?: { id: string; name: string; cloudPage?: string };
+  /** What a member of the team may do without an admin. Absent off a Team Cloud. */
+  teamRules?: TeamRules;
 }
 
 export interface ManagedPolicySummary {

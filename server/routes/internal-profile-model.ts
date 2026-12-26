@@ -12,6 +12,8 @@ export interface InternalProfileModelDeps {
   bot(id: string): ProfileModelSenderBot | null | undefined;
   connectorThread(botId: string, threadId: string): { group?: unknown } | null | undefined;
   validateProfileTarget(proposerBotId: string, targetBotId: string): string | null;
+  /** Why whoever this turn acts for may not change this bot's setup, or null. */
+  editRefusal(targetBotId: string): string | null;
   profileRequests: Pick<ProfileRequestService, "submit">;
   modelRequests: Pick<ModelRequestService, "submit">;
   appendDecision(row: Omit<DecisionRow, "at">): void;
@@ -51,6 +53,7 @@ export function createInternalProfileModelRoutes(deps: InternalProfileModelDeps)
     bot,
     connectorThread,
     validateProfileTarget,
+    editRefusal,
     profileRequests,
     modelRequests,
     appendDecision,
@@ -106,10 +109,9 @@ export function createInternalProfileModelRoutes(deps: InternalProfileModelDeps)
       if (!sender) return;
       const { from, owner } = sender;
       const targetBotId = body.forBotId?.trim() || from.id;
-      if (body.targetCheck) {
-        const refusal = targetBotId === from.id ? null : validateProfileTarget(from.id, targetBotId);
-        return json(res, refusal ? 403 : 200, refusal ? { error: refusal } : { ok: true });
-      }
+      const refusal = editRefusal(targetBotId) ?? (body.targetCheck && targetBotId !== from.id ? validateProfileTarget(from.id, targetBotId) : null);
+      if (refusal) return json(res, 403, { error: refusal });
+      if (body.targetCheck) return json(res, 200, { ok: true });
       const proposed = profileRequests.submit({
         botId: from.id,
         threadId: body.fromThreadId,
@@ -128,10 +130,13 @@ export function createInternalProfileModelRoutes(deps: InternalProfileModelDeps)
       const sender = resolveSender(res, json, body.fromBotId, body.fromThreadId);
       if (!sender) return;
       const { from, owner } = sender;
+      const targetBotId = body.forBotId?.trim() || from.id;
+      const refusal = editRefusal(targetBotId);
+      if (refusal) return json(res, 403, { error: refusal });
       const proposed = modelRequests.submit({
         botId: from.id,
         threadId: body.fromThreadId,
-        targetBotId: body.forBotId?.trim() || from.id,
+        targetBotId,
         selection: body.modelSelection,
         reason: body.reason,
         from: owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined,

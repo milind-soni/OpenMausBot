@@ -365,6 +365,12 @@ describe("the Simple composer in a group chat", () => {
     expect(container.querySelector("[data-goal-chip]")).toBeNull();
   });
 
+  it("is for a reply where it stands under one message", () => {
+    render({ group: room, members: [bot, peer], replies: true });
+    const field = container.querySelector("textarea")!;
+    expect([field.getAttribute("placeholder"), field.getAttribute("aria-label")]).toEqual(["Reply…", "Reply"]);
+  });
+
   it("keeps the room's @ hint only when the room answers to mentions", () => {
     render({ group: { ...room, defaultResponder: { kind: "mentions" } }, members: [bot, peer] });
     expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("Message Launch planning (@ to bring a bot in)");

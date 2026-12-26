@@ -78,11 +78,11 @@ export function createCloudComputerResetAsks(deps: CloudComputerResetAsksDeps) {
   }
 
   /** A bot's call: says so in the chat and starts the reset. `targetBotId` names another bot, for a Chief. */
-  async function start(from: BotRecord, threadId: string, body: Record<string, unknown>): Promise<Reply> {
+  async function start(from: BotRecord, threadId: string, body: Record<string, unknown>, editRefusal: (botId: string) => string | null): Promise<Reply> {
     const targetId = typeof body.targetBotId === "string" && body.targetBotId.trim() ? body.targetBotId.trim() : from.id;
     const target = store.bot(targetId);
     if (!target) return { status: 404, body: { error: "No bot has that id. Use list_bots for teammate ids." } };
-    const refused = deps.refusal(from, target);
+    const refused = editRefusal(target.id) ?? deps.refusal(from, target);
     if (refused) return { status: 403, body: { error: refused } };
     const why = typeof body.why === "string" ? body.why.trim().slice(0, WHY_LIMIT) : "";
     if (!why) return { status: 400, body: { error: "why is required: one sentence on what is wrong with the computer." } };
@@ -111,11 +111,11 @@ export function createCloudComputerResetAsks(deps: CloudComputerResetAsksDeps) {
 
   return {
     /** POST /api/internal/cloud-computer/reset: { targetBotId?, why? } from a bot's turn. */
-    async internal(args: { method: string; path: string; res: ServerResponse; json: typeof sendJson; sender: BotRecord; threadId: string; readBody(): Promise<unknown> }): Promise<typeof PASS | void> {
+    async internal(args: { method: string; path: string; res: ServerResponse; json: typeof sendJson; sender: BotRecord; threadId: string; /** Why this turn's people may not change that bot. */ editRefusal?(botId: string): string | null; readBody(): Promise<unknown> }): Promise<typeof PASS | void> {
       if (args.path !== PATH) return PASS;
       if (args.method !== "POST") return void args.json(args.res, 405, { error: "POST only" });
       const body = await args.readBody();
-      const reply = await start(args.sender, args.threadId, body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {});
+      const reply = await start(args.sender, args.threadId, body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {}, args.editRefusal ?? (() => null));
       return void args.json(args.res, reply.status, reply.body);
     },
   };

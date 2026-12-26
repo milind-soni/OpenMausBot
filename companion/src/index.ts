@@ -33,6 +33,7 @@ import { E2ERegistry } from "./e2e/registry.ts";
 import { allowFarRelay, RelayClient } from "./e2e/relay-client.ts";
 import { companionOriginSocket, listenCompanionOrigin } from "./origin.ts";
 import { gzipTunnelReplies } from "./tunnel-gzip.ts";
+import { paceUploads } from "./upload-pace.ts";
 import { normalizedPhoneSecretPublicKey } from "./phone-secret-key.ts";
 import { machineNameFromConfig } from "./machine-name.ts";
 
@@ -189,6 +190,7 @@ const proxy = createProxyHandler({
   });
 const e2eOrigin = createE2EOrigin((req, res) => proxy(req, res), (req, socket, head) => proxy.upgrade(req, socket, head));
 const companion = createServer((req, res) => proxy(req, res, "lan"));
+paceUploads(companion);
 const directSockets = new Set<import("node:net").Socket>();
 companion.on("connection", (socket) => {
   if (!acceptsConnection(socket.localAddress, socket.remoteAddress)) return void socket.destroy();
@@ -214,6 +216,7 @@ companion.on("upgrade", (req, socket, head) =>
   isE2EUpgrade(req) ? handleDirectUpgrade(req, socket, head, e2e, e2eOrigin) : proxy.upgrade(req, socket, head, "lan"));
 // Large JSON replies go gzipped here: this is the only listener whose replies go up the home connection to Cloudflare.
 const managedOrigin = PRIVATE_ORIGIN ? createServer(gzipTunnelReplies((req, res) => proxy(req, res, "origin"))) : null;
+if (managedOrigin) paceUploads(managedOrigin);
 managedOrigin?.on("upgrade", (req, socket, head) => proxy.upgrade(req, socket, head, "origin"));
 
 function applyRelay(config: RelayConfig | null): void {

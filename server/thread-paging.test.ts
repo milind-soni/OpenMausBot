@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseThreadCursor, SETTLED_AFTER_MS } from "../shared/wire.ts";
-import { guardsWith, listPagedThreads, MAX_THREAD_PAGE_LIMIT, pageBotTasks, unreadThreadTotals, type PageableTask, type ThreadPageOptions } from "./thread-paging.ts";
+import { guardsWith, listPagedThreads, MAX_THREAD_PAGE_LIMIT, pageBotTasks, unreadThreadTotals, withoutFinishedRuns, type PageableTask, type ThreadPageOptions } from "./thread-paging.ts";
 
 const NOW = 1_750_000_000_000;
 const OLD = NOW - SETTLED_AFTER_MS - 10_000;
@@ -185,5 +185,28 @@ describe("guards", () => {
     expect(["busy", "claimed", "idle"].map((id) => guards.running!.has(id))).toEqual([true, true, false]);
     expect(["team", "card", "idle"].map((id) => guards.waiting!.has(id))).toEqual([true, true, false]);
     expect(guards.armed!.has("armed")).toBe(true);
+  });
+});
+
+describe("a list without finished automation runs", () => {
+  const run = (threadId: string, extra: Partial<PageableTask> = {}) => t(threadId, { routineRunId: `r-${threadId}`, ...extra });
+
+  it("leaves out a finished run and nothing else, in the order given, and counts what is there", () => {
+    const tasks = [
+      run("done"), t("old"), t("closed", { closedBy: {} }), t("archived", { archivedAt: NOW }), run("busy", { busy: true }), run("asks", { activity: "waiting-on-you" }),
+      run("parked", { activity: "parked.computer" }), run("idle", { activity: "idle" }), run("failed", { activity: "dead" }),
+      run("team", { waitingForTeammates: true }), run("unread", { unread: true }), run("read", { unread: false }), run("pinned", { pinned: true }),
+      run("armed"), run("claimed"), run("answer"), run("selected"), run("main"), run("done-archived", { archivedAt: NOW }), t("fresh", { createdAt: NOW }),
+    ];
+    const cut = withoutFinishedRuns(tasks, { now: NOW, keep: ["selected", "main", undefined], guards: { armed: new Set(["armed"]), running: new Set(["claimed"]), waiting: new Set(["answer"]) } })!;
+    expect(ids(tasks).filter((id) => !ids(cut.tasks).includes(id))).toEqual(["done", "idle", "failed", "read", "done-archived"]);
+    expect(ids(cut.tasks)).toEqual(ids(tasks).filter((id) => ids(cut.tasks).includes(id)));
+    for (const task of cut.tasks) expect(tasks).toContain(task);
+    expect(cut.threadCounts).toEqual({ open: 1, settled: 2, archived: 1, runs: 16, settledMore: 0 });
+  });
+
+  it("says nothing of a list it leaves whole", () => {
+    expect(withoutFinishedRuns([t("old"), run("busy", { busy: true })], { now: NOW })).toBeNull();
+    expect(withoutFinishedRuns([], { now: NOW })).toBeNull();
   });
 });

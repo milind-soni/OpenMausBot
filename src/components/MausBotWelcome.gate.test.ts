@@ -120,3 +120,9 @@ it("never comes after a first run that met the Chief, which already introduced M
   await show();
   expect(opened()).toBe(true);
 });
+
+it("never opens in a team's own layout, whose first screen is MausBot's chat", async () => {
+  f.state = { ...f.state, config: { ...(f.state.config as object), team: { id: "team-acme", name: "Acme" }, features: { teamLayout: true } } };
+  await showAs({ hosted: false, canSave: true, cloudHome: true, teamRole: "owner" });
+  expect(opened()).toBe(false);
+});

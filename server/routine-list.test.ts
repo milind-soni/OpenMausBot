@@ -340,7 +340,7 @@ describe("places that want one routine or one run no longer ask for the whole li
         authors: { forget: () => {}, wrote: (id, person) => { writers.push([id, person]); }, writer: () => undefined, remove: () => {} },
         withWriter: (_writer, work) => work(), tasks: () => [], openChat: () => undefined, threadRefusal: () => null,
       });
-      for (const id of ids.slice(0, 100)) host.leaving.handRoutine(id, "p_left", null);
+      for (const id of ids.slice(0, 100)) host.leaving.handRoutine(id, "p_left");
       for (const id of ids.slice(100)) host.leaving.deleteRoutine(id);
       const hidden = ids.map((id) => host.hiddenTrigger({ kind: "schedule", proposal: { routineId: id } }, "t-here"));
       return { writers, hidden, removed: routines.removed, updated: routines.updated };

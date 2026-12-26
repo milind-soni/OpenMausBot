@@ -10,6 +10,22 @@ import { CHUNK_BYTES, MIN_CHUNK_BYTES } from "./cloud-sync-rules.mjs";
 const SLOWEST = 32;
 const tooSlow = () => new Error("The connection to My Cloud is too slow for this file right now; it will carry on next time.");
 
+function readPart(fd, position, length) {
+  const buffer = Buffer.alloc(length);
+  let filled = 0;
+  while (filled < length) {
+    const count = readSync(fd, buffer, filled, length - filled, position + filled);
+    if (count === 0) throw new Error("The file changed while it was being sent.");
+    filled += count;
+  }
+  return buffer;
+}
+
+function readWhole(file, size) {
+  const fd = openSync(file, "r");
+  try { return readPart(fd, 0, size); } finally { closeSync(fd); }
+}
+
 export class SyncAuthError extends Error {}
 export class SyncHttpError extends Error {
   constructor(status, body) {
@@ -22,6 +38,8 @@ export class SyncHttpError extends Error {
 /** `power`: My Cloud's power gate (cloud-power.mjs); while it says asleep no call is made. */
 export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunkBytes = CHUNK_BYTES, minChunkBytes = MIN_CHUNK_BYTES }) {
   let chunk = chunkBytes;
+  /** Bytes My Cloud last said it has free for small files sent together; 0 when it can't take them that way. */
+  let room = 0;
   const call = async (method, path, { body, raw, headers = {}, signal, timeoutMs = 60_000 } = {}) => {
     if (power?.asleep()) throw new CloudAsleepError();
     const response = await fetchImpl(`${origin}${path}`, {
@@ -48,8 +66,19 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
     return body;
   };
   const id = (value) => encodeURIComponent(value);
+  const answered = (status, body) => {
+    if (status === 200) return { ok: true };
+    if (status === 507) return { full: true, neededBytes: body?.neededBytes, freeBytes: body?.freeBytes };
+    if (status === 409 && body && "current" in body) return { conflict: true, current: body.current };
+    return { error: new SyncHttpError(status, body) };
+  };
   return {
-    summary: () => json("GET", "/api/sync"),
+    async summary() {
+      const summary = await json("GET", "/api/sync");
+      room = summary?.together === true ? Math.max(0, summary.disk.freeBytes - summary.disk.reserveBytes) : 0;
+      return summary;
+    },
+    roomTogether: () => room,
     register: (input) => json("POST", "/api/sync/folders", { body: input }).then((result) => result.folder),
     unregister: (folderId, keepCloudCopy) => json("DELETE", `/api/sync/folders/${id(folderId)}?keepCloudCopy=${keepCloudCopy ? 1 : 0}`),
     files: (folderId) => json("GET", `/api/sync/folders/${id(folderId)}/files`).then((result) => result.files),
@@ -74,7 +103,8 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
       try {
         begun = await json("POST", `/api/sync/folders/${id(folderId)}/uploads`, { body: { path, size, sha256, baseSha256 } });
       } catch (error) {
-        if (error.status === 507) return { full: true, neededBytes: error.body?.neededBytes, freeBytes: error.body?.freeBytes };
+        const answer = answered(error.status, error.body);
+        if (answer.full) return answer;
         throw error;
       }
       let received = begun.received;
@@ -82,13 +112,7 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
       try {
         while (received < size) {
           const length = Math.min(chunk, size - received);
-          const buffer = Buffer.alloc(length);
-          let filled = 0;
-          while (filled < length) {
-            const count = readSync(fd, buffer, filled, length - filled, received + filled);
-            if (count === 0) throw new Error("The file changed while it was being sent.");
-            filled += count;
-          }
+          const buffer = readPart(fd, received, length);
           let response;
           try {
             response = await call("PUT", `/api/sync/uploads/${begun.uploadId}?offset=${received}`, { raw: buffer, timeoutMs: 30_000 + Math.ceil(length / SLOWEST) });
@@ -110,9 +134,33 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
         await json("POST", `/api/sync/uploads/${begun.uploadId}/commit`);
         return { ok: true };
       } catch (error) {
-        if (error.status === 409 && error.body && "current" in error.body) return { conflict: true, current: error.body.current };
+        const answer = answered(error.status, error.body);
+        if (answer.conflict) return answer;
         throw error;
       }
+    },
+    /** Small files in one request: what `upload` would answer for each (`error`: what it would throw), or null for one to send with `upload`. */
+    async uploadTogether(folderId, uploads) {
+      const answers = uploads.map(() => null);
+      const sent = [];
+      if (room > 0) uploads.forEach(({ file, size }, index) => {
+        try { sent.push({ index, content: readWhole(file, size) }); } catch {}
+      });
+      if (!sent.length) return answers;
+      const files = sent.map(({ index }) => { const { path, size, sha256, baseSha256 } = uploads[index]; return { path, size, sha256, baseSha256 }; });
+      const raw = Buffer.concat([Buffer.from(`${JSON.stringify(files)}\n`), ...sent.map(({ content }) => content)]);
+      const reply = await json("POST", `/api/sync/folders/${id(folderId)}/together`, { raw, timeoutMs: 30_000 + Math.ceil(raw.length / SLOWEST) }).catch((error) => {
+        room = 0;
+        if (error instanceof SyncHttpError || error instanceof SyncAuthError || error?.name === "TimeoutError") return null;
+        throw error;
+      });
+      if (!Array.isArray(reply?.results)) { room = 0; return answers; }
+      sent.forEach(({ index }, position) => {
+        const result = reply.results[position];
+        if (result) answers[index] = answered(result.status, result.body);
+      });
+      room = answers.some((answer) => answer?.full) ? 0 : Math.max(0, room - raw.length);
+      return answers;
     },
     /** What arrived stays in `temporary`, so a download that timed out carries on from there next time. */
     async download(folderId, path, temporary, size = 0) {

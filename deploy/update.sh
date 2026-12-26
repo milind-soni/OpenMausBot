@@ -502,6 +502,8 @@ services:
       OMB_LICENSE_KEY:
       # Raises the most bots one workspace holds from 100, up to 10000, when .env sets it.
       OMB_MAX_WORKSPACE_BOTS:
+      # "service": programs on this server, bots' commands and this server's own openmausbot command included, must sign in.
+      OMB_LOOPBACK_TRUST:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s

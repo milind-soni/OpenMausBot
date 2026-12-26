@@ -13,6 +13,7 @@ import type { json as sendJson } from "../harness/http.ts";
 import type { PageBundle } from "../pages/bundle.ts";
 import type { OwnerPageViewer } from "../pages/owner-links.ts";
 import type { PagePublisher } from "../pages/publisher.ts";
+import type { PublishedPageRecord } from "../pages/store.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -32,6 +33,8 @@ export interface PagesInternalContext {
   signal: AbortSignal;
   /** The bot's own folders for this turn, and its Local VM's workspace on this computer when it has one. */
   folders: () => Promise<{ roots: readonly string[]; vmWorkspace: string | null }>;
+  /** Why the people behind this turn may not take a page down or replace another bot's, or null. */
+  pageRefusal?(page: PublishedPageRecord): string | null;
   /** Puts a card in the conversation the tool was called from; null when that conversation is gone. A live card comes
    * with the files published, so it can show the page itself. */
   post: (text: string, card: PublishedPageCard, bundle?: PageBundle) => string | null;
@@ -65,12 +68,12 @@ export function createPagesInternalRoutes(publisher: PagePublisher) {
       outcome = await publisher.publish({ botId: ctx.botId, threadId: ctx.threadId, path: hostPath(body.data.path, vmWorkspace), title: body.data.title,
         ...(body.data.page_id ? { pageId: body.data.page_id } : {}), ...(body.data.live !== undefined ? { live: body.data.live } : {}),
         ...(body.data.visibility ? { visibility: body.data.visibility } : {}),
-        roots: folders, post: ctx.post, call });
+        roots: folders, post: ctx.post, call, refusal: ctx.pageRefusal });
     } else {
       const body = unpublishBody.safeParse(raw ?? {});
       if (!body.success) return void ctx.json(ctx.res, 400, { error: "unpublish_page takes page_id, or the path the page was published from." });
       outcome = await publisher.unpublish({ ...(body.data.page_id ? { pageId: body.data.page_id } : {}),
-        ...(body.data.path ? { path: hostPath(body.data.path, vmWorkspace) } : {}), botId: ctx.botId, roots: folders, call });
+        ...(body.data.path ? { path: hostPath(body.data.path, vmWorkspace) } : {}), botId: ctx.botId, roots: folders, call, refusal: ctx.pageRefusal });
     }
     ctx.json(ctx.res, outcome.status, outcome.status === 200 ? { ok: true, text: outcome.text } : { error: outcome.text });
   };
