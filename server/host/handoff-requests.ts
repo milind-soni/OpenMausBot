@@ -22,7 +22,7 @@ export type SignInAsked =
   | { status: number; error: string };
 
 export interface HandoffRequestDeps {
-  store: Pick<Store, "appendMessage" | "activePath" | "patchMessage">;
+  store: Pick<Store, "appendMessage" | "activePath" | "activePathBackTo" | "patchMessage">;
   /** The conversation the asking bot may post in; null when it is not its own. */
   owner(botId: string, threadId: string): { group?: unknown } | null;
   /** Where the asking turn works now. */
@@ -37,8 +37,8 @@ export interface HandoffRequestDeps {
   supersede(threadId: string, prior: Message, next: Message): void;
   requestHelp(bot: BotRecord, threadId: string, place: Surface, reason: string, ref: ComputerHelpRef): void;
   expire(botId: string, threadId: string, messageId: string): void;
-  /** Conversations that may hold an open card asked since then. */
-  threadsWithCards(since: number): readonly string[];
+  /** The conversations that may hold an open card asked since then, each with all of its sign-in cards. */
+  signInCards(since: number): ReadonlyMap<string, readonly Message[]>;
   /** The bot whose conversation this is. */
   botOf(threadId: string): string | null;
   /** The bot has a saved login that fills this site, in per-bot vault scope. Null leaves the fill-first guard out. */
@@ -139,12 +139,13 @@ export function createHandoffRequests(deps: HandoffRequestDeps) {
 
   /** Open handoffs outlive a restart: each is timed again, and one already past its time ends now. */
   function boot(): void {
-    for (const threadId of deps.threadsWithCards(now() - expiryMs - 60 * 60_000)) {
-      for (const message of deps.store.activePath(threadId)) {
-        const card = message.signIn;
-        if (message.kind !== "signin" || !card?.instruction || card.expiresAt === undefined || card.stopped || !signInWaits(card)) continue;
+    for (const [threadId, cards] of deps.signInCards(now() - expiryMs - 60 * 60_000)) {
+      const open = cards.filter(({ signIn: card }) => card?.instruction && card.expiresAt !== undefined && !card.stopped && signInWaits(card));
+      if (!open.length) continue;
+      const shown = new Set(deps.store.activePathBackTo(threadId, open.map((message) => message.id)).map((row) => row.id));
+      for (const message of open) {
         const botId = message.from?.botId ?? deps.botOf(threadId);
-        if (botId) arm(botId, threadId, message.id, card.expiresAt);
+        if (botId && shown.has(message.id)) arm(botId, threadId, message.id, message.signIn!.expiresAt!);
       }
     }
   }

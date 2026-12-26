@@ -164,18 +164,18 @@ it("the app keeps a run it saw work after the run finishes, and drops it only wh
 
 it("a stream that comes back after a long drop hears what was deleted and still gets no finished run", async () => {
   const [kept, gone] = [await runOnce(), await runOnce()];
-  const { runs: counted } = (await listed("&runs=active")).threadCounts;
   const both = "/api/events?screens=off&frames=thread&runs=active&replay=merged";
   const first = await openSse(`${url}${both}`, { origin: url });
   await first.until((frame) => frame.kind === "hello");
   const start = first.frames.find((frame) => frame.kind === "hello").cursor as string;
   first.close();
 
-  let chat = "";
+  let chat = "", counted = 0;
   const live = (await framesDuring(async () => {
     chat = (await api("POST", `/api/bots/${botId}/tasks`, { title: "Harbour" })).task.threadId;
     await api("POST", `/api/bots/${botId}/messages`, { text: "Write a line about the harbour.", threadId: chat });
     await vi.waitFor(async () => expect((await listed()).tasks.find((task: any) => task.threadId === chat)).toMatchObject({ busy: false, unread: true }), { timeout: 30_000, interval: 50 });
+    counted = (await listed("&runs=active")).threadCounts.runs;
     await api("DELETE", `/api/bots/${botId}/tasks/${gone}`);
     const order = ((await api("GET", "/api/bots?messages=0")).bots as any[]).map((bot) => bot.id);
     for (let i = 0; i < 520; i++) await api("PUT", "/api/bots/order", { botIds: order.reverse() });

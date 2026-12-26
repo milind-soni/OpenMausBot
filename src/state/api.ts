@@ -1,6 +1,6 @@
 // The renderer's JSON request helper. A Cloud home that went to sleep is never woken by a background poll
 // (src/lib/cloud-power.ts), and a page out of sight sends none at all.
-import { asleepAnswer, BACKGROUND_HEADER, cloudAsleep, markCloudAsleep, markCloudAwake, pageHidden, pageShown } from "../lib/cloud-power";
+import { asleepAnswer, BACKGROUND_HEADER, cloudAsleep, markCloudAsleep, markCloudAwake, onCloudPower, pageHidden, pageShown } from "../lib/cloud-power";
 import { lacksAdminScope } from "../lib/admin-scope";
 import { isBotLimitRefusal, isBotPausedRefusal, showBotLimit } from "../lib/bot-limit";
 import { noteRefusedRequest } from "../lib/session-ended";
@@ -87,11 +87,17 @@ export function snapshotArrays<T>(answer: T, ...keys: (keyof T)[]): T {
 
 const RETRY_REQUEST_MS = [2_000, 5_000, 15_000, 30_000];
 
-/** Sends `attempt` again after each failure, waiting longer each time, for as long as `wanted()` holds. */
+/** Sends `attempt` again after each failure, waiting longer each time, for as long as `wanted()` holds. A page that shows
+ * again, or a Cloud home that wakes, ends the wait, and the next ones start short again. */
 export function retryRequest(wanted: () => boolean, attempt: () => Promise<unknown>): void {
   const run = (tries: number) => {
     attempt().catch(() => {
-      if (wanted()) setTimeout(() => run(tries + 1), RETRY_REQUEST_MS[Math.min(tries, RETRY_REQUEST_MS.length - 1)]);
+      if (!wanted()) return;
+      const again = (next: number) => { clearTimeout(timer); stop(); globalThis.document?.removeEventListener("visibilitychange", shown); run(next); };
+      const shown = () => { if (!pageHidden()) again(0); };
+      const stop = onCloudPower((asleep) => { if (!asleep) again(0); });
+      const timer = setTimeout(() => again(tries + 1), RETRY_REQUEST_MS[Math.min(tries, RETRY_REQUEST_MS.length - 1)]);
+      globalThis.document?.addEventListener("visibilitychange", shown);
     });
   };
   run(0);
