@@ -126,7 +126,7 @@ export function isSettledBrowserFailure(error: unknown): boolean {
   return (error as { settled?: unknown } | null)?.settled === true;
 }
 
-/** agent-browser 0.37 reports a Windows daemon socket timeout inside a completed MCP reply. */
+/** agent-browser 0.36 reports a Windows daemon socket timeout inside a completed MCP reply. */
 function daemonSocketTimeout(result: unknown): boolean {
   const reply = result as { isError?: boolean; structuredContent?: { response?: { success?: boolean; error?: unknown } } } | null;
   const response = reply?.structuredContent?.response;
