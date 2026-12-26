@@ -1421,16 +1421,17 @@ describe("OpenCode after a login added since its process started", () => {
     expect(f.launches()).toBe(2);
   });
 
-  it("leaves another conversation's turn in the old process to its end", async () => {
+  it("leaves the old process to the conversations that run in it", async () => {
     const f = await open({ held: true });
     const first = f.run("opencode/big-pickle");
     await expect.poll(f.prompts, { timeout: 15_000 }).toBe(1);
     writeFileSync(f.modelsFile, `opencode/big-pickle,${added}`);
     const second = f.run(added, "t-new");
     await expect.poll(f.prompts, { timeout: 15_000 }).toBe(2);
-    expect(f.launches()).toBe(2);
     f.release();
     for (const { done } of await Promise.all([first, second])) expect(done).toMatchObject({ ok: true });
+    expect((await f.run("opencode/big-pickle")).done).toMatchObject({ ok: true });
+    expect(f.launches()).toBe(2);
   });
 
   it("starts one fresh process, then says so, when that one lacks the model too", async () => {
