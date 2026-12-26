@@ -127,6 +127,13 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/bot-defaults$/ },
   { method: "GET", path: /^\/api\/me\/away-emails$/ },
   { method: "PUT", path: /^\/api\/me\/away-emails$/ },
+  // A bot's access: how many tools its last turn listed, the app tools a grant can name, copying one bot's app access to
+  // others (each target must be one the device may edit; Undo restores exactly what the copy changed), and on a Team
+  // Cloud who a bot reports to (the handler lets an Admin or the bot's current owner change it).
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/tool-budget$/ },
+  { method: "GET", path: /^\/api\/connectors\/tools$/ },
+  { method: "POST", path: /^\/api\/bots\/access\/bulk-(?:apply|undo)$/ },
+  { method: "PUT", path: /^\/api\/bots\/[\w-]+\/reports-to$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+$/ },
   // The desktop's own delete. A paired phone can remove one bot it can see,
   // including through a public tunnel. The harness still refuses the default bot.

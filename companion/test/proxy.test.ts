@@ -254,7 +254,7 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(await fetch(`${HARNESS}/api/health`).then((reply) => reply.json())).toMatchObject({ app: "openmausbot", version: DESKTOP_VERSION });
     expect((await device("GET", "/api/health")).body).toEqual({ app: "openmausbot", version: DESKTOP_VERSION });
     expect((await device("GET", "/api/health", { token: "omb_wrong" })).body).toEqual({ app: "openmausbot" });
-    expect((await device("GET", "/api/companion/endpoints")).body).toEqual({ serverName: "Test computer", endpoints: [], version: DESKTOP_VERSION, capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, ...phoneWriteLists(false) } });
+    expect((await device("GET", "/api/companion/endpoints")).body).toEqual({ serverName: "Test computer", endpoints: [], version: DESKTOP_VERSION, capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, ...phoneWriteLists(false) } });
   });
 
   it("refuses what a device has no business doing, by default", async () => {
@@ -363,8 +363,7 @@ describe("the sidecar in front of an unmodified harness", () => {
     }
     for (const protectedPatch of [
       { autoApprove: true },
-      // The approval level, backup AIs, MCP servers, folder and access are the owner's phone's to set; its tools are not.
-      { toolsOff: ["browser"] },
+      // The approval level, backup AIs, MCP servers, folder, access and tools are the owner's phone's to set; its soul is not.
       { soul: "not permitted" },
       { computer: "local" },
       { modelSelection: { instanceId: "ghost", model: "other" } },
@@ -767,7 +766,7 @@ describe("live companion endpoint refresh", () => {
       expect(await direct.json()).toEqual({
         serverName: "Test computer",
         endpoints: [{ kind: "lan", priority: 200, url: "http://192.168.1.42:8810" }],
-        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, ...phoneWriteLists(false) },
+        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, ...phoneWriteLists(false) },
       });
       expect(direct.headers.get("cache-control")).toBe("private, no-store");
 
@@ -778,14 +777,14 @@ describe("live companion endpoint refresh", () => {
       expect(await (await load(TOKEN)).json()).toEqual({
         serverName: "Test computer",
         endpoints,
-        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, ...phoneWriteLists(false) },
+        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, ...phoneWriteLists(false) },
       });
 
       endpoints = [{ kind: "lan", priority: 200, url: "http://192.168.1.42:8810" }];
       expect(await (await load(TOKEN)).json()).toEqual({
         serverName: "Test computer",
         endpoints,
-        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, ...phoneWriteLists(false) },
+        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, ...phoneWriteLists(false) },
       });
 
       endpoints = Array.from({ length: 12 }, (_unused, index) => ({
