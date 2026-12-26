@@ -686,6 +686,54 @@ describe("server-owned browser MCP runtime", () => {
     }
   });
 
+  it("restarts the browser for the bot while a call of its own still runs, and tells that call", async () => {
+    const closeBrowser = vi.fn(async () => true);
+    const value = runtime({ closeBrowser });
+    const daemon = daemonSpec();
+    try {
+      // A step whose script answered without it looks like this: nobody waits for it, and the engine still runs it.
+      const running = value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" });
+      await vi.waitFor(() => expect(daemon.calls()).toContain("hang"), { timeout: 10_000 });
+      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: BROWSER_RESTART_TOOL }))
+        .resolves.toMatchObject({ content: [{ text: expect.stringContaining("Browser restarted") }] });
+      expect(closeBrowser).toHaveBeenCalledOnce();
+      await expect(running).resolves.toMatchObject({ isError: true, content: [{ text: expect.stringContaining("was restarted while this hang call ran") }] });
+      expect(value.interrupted("s")).toBe(false);
+      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: "echo", arguments: { text: "back" } }))
+        .resolves.toMatchObject({ content: [{ text: expect.stringContaining("back") }] });
+    } finally {
+      await value.closeAll();
+      daemon.cleanup();
+    }
+  });
+
+  it("restarts the browser for the bot while it only waits to learn whether its lost call ended", async () => {
+    const value = runtime({ closeBrowser: async () => true, requestTimeoutMs: 250, recoveryCheckMs: 5_000 });
+    const daemon = daemonSpec();
+    try {
+      await value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" });
+      const waiting = value.agentRpc("s", daemon.spec, "tools/call", { name: "echo" });
+      await vi.waitFor(() => expect(daemon.calls()).toContain("agent_browser_get_url"), { timeout: 10_000 });
+      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: BROWSER_RESTART_TOOL }))
+        .resolves.toMatchObject({ content: [{ text: expect.stringContaining("Browser restarted") }] });
+      await expect(waiting).resolves.toMatchObject({ isError: true });
+      expect(value.interrupted("s")).toBe(false);
+      expect(daemon.calls()).not.toContain("echo");
+    } finally {
+      await value.closeAll();
+      daemon.cleanup();
+    }
+  });
+
+  it("says a browser is already closing when the bot restarts it twice at once", async () => {
+    const closing = deferred<boolean>();
+    const value = runtime({ closeBrowser: () => closing.promise });
+    const first = value.agentRpc("s", spec(), "tools/call", { name: BROWSER_RESTART_TOOL });
+    await expect(value.agentRpc("s", spec(), "tools/call", { name: BROWSER_RESTART_TOOL })).rejects.toThrow(/already closing/);
+    closing.resolve(true);
+    await expect(first).resolves.toMatchObject({ content: [{ text: expect.stringContaining("Browser restarted") }] });
+  });
+
   it("stays uncertain without holding the browser when the agent's restart cannot close it", async () => {
     const value = runtime({ closeBrowser: async () => false });
     await value.agentRpc("s", spec(), "tools/list", {});
