@@ -219,6 +219,23 @@ export class PhoneSecretSubmissionRegistry {
     };
   }
 
+  /** Claims a bot and every room it is in, or nothing at all. */
+  claimBotDeletion(botId: string, groups: readonly { id: string; memberIds: readonly string[] }[]): (() => void) | null {
+    const scopes = [{ botId }, ...groups.filter((group) => group.memberIds.includes(botId)).map((group) => ({ groupId: group.id }))];
+    const releases: Array<() => void> = [];
+    for (const scope of scopes) {
+      const release = this.claimMutation(scope);
+      if (!release) {
+        for (const undo of releases.reverse()) undo();
+        return null;
+      }
+      releases.push(release);
+    }
+    return () => {
+      for (const release of releases.reverse()) release();
+    };
+  }
+
   async run(
     scope: { cardKey: string; botId: string; threadId: string; groupId?: string },
     operationId: string,
