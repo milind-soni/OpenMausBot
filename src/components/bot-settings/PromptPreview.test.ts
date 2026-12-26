@@ -11,6 +11,7 @@ const data: PromptPreviewData = {
   ],
   totalBytes: 460,
   approxTokens: 115,
+  delivery: "user",
   note: "Approximate — a real turn can add task notes and per-message skills.",
 };
 
@@ -45,6 +46,18 @@ describe("PromptPreview", () => {
 
     expect(markup).toContain("Couldn’t load the prompt preview.");
     expect(markup).not.toContain("Loading…");
+  });
+
+  it("states honestly whether the engine receives the prompt at system priority or in the user message", () => {
+    const user = renderToStaticMarkup(
+      createElement(PromptPreview, { data, open: false, onToggle: vi.fn() }),
+    );
+    expect(user).toContain("Delivered at the start of the user message, not at system priority.");
+    const system = renderToStaticMarkup(
+      createElement(PromptPreview, { data: { ...data, delivery: "system" }, open: false, onToggle: vi.fn() }),
+    );
+    expect(system).toContain("Delivered at system priority, ahead of user messages.");
+    expect(system).not.toContain("not at system priority");
   });
 
   it("still shows Loading… (not the failure message) while a fetch is in flight", () => {

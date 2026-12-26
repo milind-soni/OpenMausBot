@@ -264,6 +264,8 @@ export interface ProviderAdapter {
   readonly provider: DriverKind;
   readonly capabilities: {
     sessionModelSwitch: "in-session" | "unsupported";
+    /** The driver runs an ACP engine whose session/prompt carries user text unless a driver-specific route holds the system prompt. */
+    acp?: true;
     /** The driver mounts integrations.agents. Every *Mcp flag guards one rule: never tell a bot about tools its driver cannot mount. */
     agentsMcp?: boolean;
     /** The driver mounts isolated computer MCP descriptors. */
