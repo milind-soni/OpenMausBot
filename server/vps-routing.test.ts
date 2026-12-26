@@ -136,14 +136,12 @@ case "$*" in
       exit 1
     fi
     cat "$FAKE_DOCKER_DIR/image.json" ;;
-  *" exec "*"--version"*) echo "cua-driver ${CUA_DRIVER_VERSION}" ;;
+  *" exec "*" /bin/sh -c "*) echo '{"schema_version":"1","overall":"ok","checks":[]}' ;;
   *" exec "*"--screenshot-out-file"*)
     : > "$FAKE_DOCKER_DIR/capture-started"
     while [ -f "$FAKE_DOCKER_DIR/hold-capture" ]; do sleep 0.05; done
     if [ -f "$FAKE_DOCKER_DIR/fail-capture" ]; then echo "fixture capture failed" >&2; exit 1; fi
     echo "{}" ;;
-  *" exec "*"health_report"*) echo '{"schema_version":"1","overall":"ok","checks":[]}' ;;
-  *" exec "*"get_desktop_state"*) echo "{}" ;;
   *" exec "*"base64"*) cat "$FAKE_DOCKER_DIR/screenshot.b64" ;;
   *" exec "*"status"*) echo "running" ;;
   *" exec "*"rm -f"*) : ;;

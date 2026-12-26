@@ -66,6 +66,7 @@ import {
   type VpsCommandRunner,
 } from "./vps-computer.ts";
 import { vpsSshTunnelArgs } from "./vps-viewer.ts";
+import { desktopCheckArgs } from "./vps-desktop-check.ts";
 
 const BOT_ID = "bot-1234-abcd";
 const CONFIG: AppConfig = { vps: { sshAlias: "production-vps" } };
@@ -76,6 +77,7 @@ const screenshot = Buffer.concat([
   Buffer.alloc(600),
   Buffer.from("IEND", "ascii"),
 ]);
+const checksDesktop = (args: string[]) => args.at(-1) === desktopCheckArgs(CONTAINER_ID).at(-1);
 const hasPillow = (() => {
   if (process.platform === "win32") return false;
   try { execFileSync("python3", ["-I", "-c", "from PIL import Image"], { stdio: "ignore" }); return true; }
@@ -105,6 +107,7 @@ function fixture({
   screenshotValid = true,
   screenshotCaptureFails = false,
   desktopProbeFails = false,
+  healthOverall = "ok",
   securityOpt = [],
   memory = 4 * 1024 * 1024 * 1024,
   restartPolicyName = "unless-stopped",
@@ -135,6 +138,7 @@ function fixture({
   screenshotValid?: boolean;
   screenshotCaptureFails?: boolean;
   desktopProbeFails?: boolean;
+  healthOverall?: string;
   securityOpt?: string[];
   memory?: number;
   restartPolicyName?: string;
@@ -238,15 +242,11 @@ function fixture({
       if (args.includes("tail")) {
         return { stdout: "X display :1 did not become ready within 45 seconds\n", stderr: "" };
       }
-      if (args.at(-1) === "--version") {
+      if (checksDesktop(args)) {
         if (desktopProbeFails) throw new Error("driver unavailable");
-        return { stdout: `cua-driver ${CUA_DRIVER_VERSION}\n`, stderr: "" };
+        return { stdout: JSON.stringify({ schema_version: "1", overall: healthOverall, checks: [] }), stderr: "" };
       }
       if (args.includes("status")) return { stdout: "running\n", stderr: "" };
-      if (args.includes("health_report")) {
-        return { stdout: JSON.stringify({ schema_version: "1", overall: "ok", checks: [] }), stderr: "" };
-      }
-      if (args.includes("get_desktop_state")) return { stdout: "{}\n", stderr: "" };
       return { stdout: "{}\n", stderr: "" };
     }
     if (command === "pull") return { stdout: "pulled\n", stderr: "" };
@@ -351,12 +351,10 @@ describe("VPS computer", () => {
     });
     expect(fake.calls[0]?.args).toEqual(["-H", "ssh://production-vps", "image", "inspect", VPS_IMAGE]);
     expect(fake.calls.some(({ args }) => args[2] === "info")).toBe(false);
-    const probes = fake.calls.filter(
-      ({ args }) =>
-        args[2] === "exec" &&
-        (args.at(-1) === "--version" || args.includes("status") || args.includes("health_report") || args.includes("get_desktop_state")),
-    );
-    expect(probes).toHaveLength(4);
+    expect(fake.calls.map(({ args }) => args[2]).filter((command) => command !== "update")).toEqual(["image", "inspect", "exec"]);
+    const probes = fake.calls.filter(({ args }) => args[2] === "exec");
+    expect(probes).toHaveLength(1);
+    expect(checksDesktop(probes[0]!.args)).toBe(true);
     expect(probes.every(({ args }) => args.includes(CONTAINER_ID))).toBe(true);
     expect(probes.every(({ args }) => !args.includes(fake.name))).toBe(true);
     expect(probes.every(({ args }) => args.includes(`DISPLAY=${DISPLAY}`))).toBe(true);
@@ -602,7 +600,7 @@ describe("VPS computer", () => {
     const fake = fixture();
     expect((await vpsComputerAction("provision", CONFIG, BOT_ID, fake.runner)).ready).toBe(true);
     expect(fake.calls.filter(({ args }) => args[2] === "image")).toHaveLength(1);
-    expect(fake.calls.filter(({ args }) => args.includes("get_desktop_state"))).toHaveLength(1);
+    expect(fake.calls.filter(({ args }) => checksDesktop(args))).toHaveLength(1);
   });
 
   it("shares a slow provision instead of rejecting its second caller after five seconds", async () => {
@@ -624,7 +622,7 @@ describe("VPS computer", () => {
       const results = await Promise.all([first, second]);
       expect(results[0]).toEqual(results[1]);
       expect(fake.calls.filter(({ args }) => args[2] === "run")).toHaveLength(1);
-      expect(fake.calls.filter(({ args }) => args.includes("get_desktop_state"))).toHaveLength(1);
+      expect(fake.calls.filter(({ args }) => checksDesktop(args))).toHaveLength(1);
     } finally {
       release();
       await Promise.allSettled([first, second]);
@@ -736,7 +734,7 @@ describe("VPS computer", () => {
     const fake = fixture();
     const frame = await vpsComputerScreenshot(CONFIG, BOT_ID, fake.runner);
     expect(frame).toEqual({ png: screenshot.toString("base64"), format: "png" });
-    expect(fake.calls.some(({ args }) => args.includes("get_desktop_state"))).toBe(true);
+    expect(fake.calls.some(({ args }) => checksDesktop(args))).toBe(true);
     const transfer = fake.calls.find(({ args }) => args.includes("openmausbot-preview"))!.args;
     expect(transfer.slice(2)).toEqual([
       "exec", "-u", "cua", "-e", "HOME=/home/cua", CONTAINER_ID,
@@ -862,7 +860,7 @@ describe("VPS computer", () => {
           await new Promise((resolve) => setTimeout(resolve, timeoutMs + 6_000));
           throw new Error("Docker-over-SSH command timed out");
         }
-        await new Promise((resolve) => setTimeout(resolve, args.includes("--screenshot-out-file") ? 4_000 : 2_000));
+        await new Promise((resolve) => setTimeout(resolve, args.includes("--screenshot-out-file") ? 4_000 : checksDesktop(args) ? 10_000 : 2_000));
         return fake.runner(args, options);
       };
       const start = Date.now();
@@ -969,7 +967,7 @@ describe("VPS computer", () => {
     const fake = fixture();
     mockTransport(async (args, options) => {
       // Every command is healthy, but the full inspection outlasts the preview's budget.
-      await new Promise((resolve) => setTimeout(resolve, 9_000));
+      await new Promise((resolve) => setTimeout(resolve, checksDesktop(args) ? 45_000 : 9_000));
       return fake.runner(args, options);
     });
     try {
@@ -997,7 +995,7 @@ describe("VPS computer", () => {
     const probing = new Promise<void>((resolve) => { entered = resolve; });
     let probes = 0;
     mockTransport(async (args, options) => {
-      if (args.includes("get_desktop_state") && ++probes === 1) { entered(); await gate; }
+      if (checksDesktop(args) && ++probes === 1) { entered(); await gate; }
       return fake.runner(args, options);
     });
     const stale = vpsComputerStatus(cfg, BOT_ID);
@@ -1027,7 +1025,7 @@ describe("VPS computer", () => {
     const diagnosing = new Promise<void>((resolve) => { enteredPoll = resolve; });
     let probes = 0;
     mockTransport(async (args, options) => {
-      if (args.includes("get_desktop_state")) {
+      if (checksDesktop(args)) {
         if (++probes === 1) { enteredReady(); await readyGate; }
         else if (probes === 2) throw new Error("desktop is still starting");
       }
@@ -1092,9 +1090,9 @@ describe("VPS computer", () => {
   });
 
   it("bounds inspection retries and never replays a failed lifecycle command", async () => {
-    const unavailable = vi.fn(async () => { throw new Error("Docker-over-SSH command timed out"); });
+    const unavailable = vi.fn<VpsCommandRunner>(async () => { throw new Error("Docker-over-SSH command timed out"); });
     const status = await vpsComputerStatus(CONFIG, BOT_ID, unavailable);
-    expect(unavailable).toHaveBeenCalledTimes(2);
+    expect(unavailable.mock.calls.map(([args]) => args[2]).sort()).toEqual(["image", "image", "inspect", "inspect"]);
     expect(status).toMatchObject({ ready: false, daemonUp: false });
     expect(status.problem).toContain("Check that the VPS is online");
 
@@ -1179,13 +1177,48 @@ describe("VPS computer", () => {
     expect(fake.calls.some(({ args }) => args[2] === "exec" && args.includes("tail"))).toBe(true);
   });
 
+  it("refuses a desktop whose driver reports it is unhealthy", async () => {
+    const status = await vpsComputerStatus(CONFIG, BOT_ID, fixture({ healthOverall: "failed" }).runner);
+    expect(status).toMatchObject({ desktopReady: false, ready: false });
+  });
+
+  it("blames the desktop, not the connection, when the driver outlasts its limit", async () => {
+    const fake = fixture({ hostConfig: { PidsLimit: PIDS_LIMIT } });
+    const status = await vpsComputerStatus(CONFIG, BOT_ID, async (args, options) => {
+      const answer = await fake.runner(args, options);
+      if (checksDesktop(args)) throw new Error("Cua Driver status timed out");
+      return args.includes("tail") ? { stdout: "", stderr: "" } : answer;
+    });
+    expect(status).toMatchObject({ daemonUp: true, ready: false, problem: "The VPS Cua desktop failed to start: Cua Driver status timed out" });
+    expect(fake.calls.map(({ args }) => args[2])).toEqual(["image", "inspect", "exec", "exec"]);
+  });
+
+  it("looks at the image and the container at the same time, and at the desktop only once both are known to be safe", async () => {
+    const fake = fixture({ hostConfig: { PidsLimit: PIDS_LIMIT } });
+    const releases: Array<() => void> = [];
+    const pending = vpsComputerStatus(CONFIG, BOT_ID, async (args, options) => {
+      const answer = await fake.runner(args, options);
+      if (args[2] !== "exec") await new Promise<void>((resolve) => releases.push(resolve));
+      return answer;
+    });
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    expect(fake.calls.map(({ args }) => args[2])).toEqual(["image", "inspect"]);
+    for (const release of releases) release();
+    expect((await pending).ready).toBe(true);
+    expect(fake.calls.map(({ args }) => args[2])).toEqual(["image", "inspect", "exec"]);
+
+    const unsafe = fixture({ mounts: true });
+    await vpsComputerStatus(CONFIG, BOT_ID, unsafe.runner);
+    expect(unsafe.calls.some(({ args }) => args[2] === "exec")).toBe(false);
+  });
+
   it("waits for readiness with a cheap driver probe and backoff, not full re-inspections", async () => {
     vi.useFakeTimers();
     try {
       const fake = fixture({ container: false });
       let driverProbes = 0;
       const runner: VpsCommandRunner = async (args, options) => {
-        if (args[2] === "exec" && args.includes("status")) {
+        if (checksDesktop(args) || (args[2] === "exec" && args.includes("status"))) {
           driverProbes += 1;
           if (driverProbes < 4) throw new Error("driver not up yet");
         }
@@ -1195,29 +1228,30 @@ describe("VPS computer", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       const status = await pending;
       expect(status.ready).toBe(true);
-      const desktopCalls = fake.calls.filter(({ args }) => args.includes("get_desktop_state"));
+      const desktopCalls = fake.calls.filter(({ args }) => checksDesktop(args));
       expect(desktopCalls).toHaveLength(1);
-      const healthCalls = fake.calls.filter(({ args }) => args.includes("health_report"));
-      expect(healthCalls).toHaveLength(1);
       expect(driverProbes).toBeGreaterThanOrEqual(4);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("bounds readiness checks including slow desktop failures and final diagnostics", async () => {
+  it.each([
+    { hangs: "the link", checks: 1, checkMs: (timeoutMs: number) => timeoutMs + 6_000 },
+    { hangs: "the driver, stopped by its own limit in the container", checks: 2, checkMs: () => 20_000 },
+  ])("bounds readiness checks and final diagnostics when it is $hangs", async ({ checks, checkMs }) => {
     vi.useFakeTimers();
     try {
       const fake = fixture({ container: false });
       const desktopTimeouts: number[] = [];
       const runner: VpsCommandRunner = async (args, options) => {
-        if (args.includes("get_desktop_state")) {
+        if (checksDesktop(args)) {
           const timeoutMs = options?.timeoutMs ?? 120_000;
           desktopTimeouts.push(timeoutMs);
-          await new Promise((resolve) => setTimeout(resolve, timeoutMs + 6_000));
+          await new Promise((resolve) => setTimeout(resolve, checkMs(timeoutMs)));
           throw new Error("Docker-over-SSH command timed out");
         }
-        if (args.includes("tail")) await new Promise((resolve) => setTimeout(resolve, 10_000));
+        if (args.includes("tail")) await new Promise((resolve) => setTimeout(resolve, Math.min(10_000, (options?.timeoutMs ?? 10_000) + 6_000)));
         return fake.runner(args, options);
       };
       const startedAt = Date.now();
@@ -1229,8 +1263,8 @@ describe("VPS computer", () => {
       await vi.advanceTimersByTimeAsync(120_000);
       expect((await pending).ready).toBe(false);
       expect(finishedAt - startedAt).toBeLessThanOrEqual(60_000);
-      expect(desktopTimeouts).toHaveLength(2);
-      expect(desktopTimeouts[1]).toBeLessThan(20_000);
+      expect(desktopTimeouts).toHaveLength(checks);
+      expect(Math.max(...desktopTimeouts)).toBeLessThanOrEqual(54_000);
       expect(vpsLifecycleBusy()).toBe(false);
     } finally { vi.useRealTimers(); }
   });
