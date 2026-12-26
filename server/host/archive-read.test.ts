@@ -18,7 +18,7 @@ function fixture() {
   } as unknown as Store;
   const { prepareArchiveRead } = createArchiveRead({
     archiveRecipient: () => undefined, inbox: { archiveItems: () => [], archiveSeen: vi.fn() },
-    store, pending, seen, personRooms: {}, team: false, live: () => true,
+    store, pending, seen, personRooms: { reads: null }, team: false, live: () => true,
     soleViewer: () => true, privateTo: () => null,
   });
   const commit = prepareArchiveRead({ kind: "loopback", desktopViewer: true, scopes: [] }, "task")!;
@@ -51,6 +51,7 @@ it("stops at the original cursor if a reply arrives while saving it", () => {
 
 it("marks only the archiver's room copies present before the archive save", () => {
   const reader = personKey({ id: "reader", email: "reader@example.invalid" });
+  let revision = "original";
   const ids = ["original"];
   const archiveItems = vi.fn(() => [...ids]), archiveSeen = vi.fn(), seen = vi.fn();
   const auth = { kind: "session", session: { id: "reader", email: "reader@example.invalid" } } as RequestAuth;
@@ -62,7 +63,7 @@ it("marks only the archiver's room copies present before the archive save", () =
   } as unknown as Store;
   const { prepareArchiveRead } = createArchiveRead({
     archiveRecipient: () => reader, store, pending: () => false, seen, inbox: { archiveItems, archiveSeen },
-    personRooms: { personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
+    personRooms: { reads: { unreadRevision: () => revision } as never, personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
     team: true, live: () => true, soleViewer: () => false, privateTo: () => null,
   });
   const commit = prepareArchiveRead(auth, "source")!;
@@ -71,4 +72,8 @@ it("marks only the archiver's room copies present before the archive save", () =
   expect(archiveItems).toHaveBeenCalledWith(reader, "source");
   expect(archiveSeen).toHaveBeenCalledWith(reader, "source", ["original"]);
   expect(seen).not.toHaveBeenCalled();
+  const stale = prepareArchiveRead(auth, "source")!;
+  revision = "manual-unread";
+  stale();
+  expect(archiveSeen).toHaveBeenCalledTimes(1);
 });

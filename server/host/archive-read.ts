@@ -6,7 +6,7 @@ import type { createPersonRooms } from "./room-reads.ts";
 
 interface ArchiveReadDeps {
   store: Pick<Store, "activePath" | "newestMessageId" | "groupByThread" | "groupTaskByThread" | "markGroupThreadUnread" | "botByThread" | "taskByThread" | "patchTask">;
-  personRooms: Pick<ReturnType<typeof createPersonRooms>, "personMarkRoom" | "personMarkThread">;
+  personRooms: Pick<ReturnType<typeof createPersonRooms>, "personMarkRoom" | "personMarkThread" | "reads">;
   team: boolean;
   live(id: string): boolean;
   soleViewer(auth: RequestAuth): boolean;
@@ -33,8 +33,11 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     const items = recipient ? deps.inbox.archiveItems(recipient, threadId) : [];
     const newest = store.newestMessageId(threadId);
     const cursor = readCursor(threadId);
+    const person = deps.team && auth.kind === "session" ? personKey(auth.session) : undefined;
+    const revision = () => person ? personRooms.reads?.unreadRevision(store.groupByThread(threadId)?.id, person, threadId) : undefined;
+    const initialRevision = revision();
     // Saving the archive can synchronously publish a new reply or request.
-    const unchanged = () => newest === store.newestMessageId(threadId)
+    const unchanged = () => revision() === initialRevision && newest === store.newestMessageId(threadId)
       && cursor.lastReadMessageId === readCursor(threadId).lastReadMessageId && !deps.pending(threadId);
     return () => {
       if (!unchanged()) return;
