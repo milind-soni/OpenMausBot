@@ -56,6 +56,21 @@ describe("a real Store on a hand-flipped folder", () => {
     mkdirSync(DATA_DIR, { recursive: true });
   });
 
+  it("keeps the original archive identity for bot and room recovery across restart", () => {
+    const { store } = flippedStore();
+    const bot = store.bots[0]!, room = store.groups[0]!;
+    store.switchTaskModel(bot.id, bot.threadId, REGISTRY_SELECTION(), false, false, { archivedAt: 20, archiveReadId: "bot" });
+    store.patchGroupTask(room.id, room.threadId, { archivedAt: 20, archiveReadId: "room" });
+    const next = restart();
+    expect(next.taskByThread(bot.id, bot.threadId)?.archiveReadId).toBe("bot");
+    expect(next.groupTaskByThread(room.id, room.threadId)?.archiveReadId).toBe("room");
+    next.patchTask(bot.id, bot.threadId, { archivedAt: undefined });
+    next.patchGroupTask(room.id, room.threadId, { archivedAt: null });
+    const reopened = restart();
+    expect(reopened.taskByThread(bot.id, bot.threadId)?.archiveReadId).toBeUndefined();
+    expect(reopened.groupTaskByThread(room.id, room.threadId)?.archiveReadId).toBeUndefined();
+  });
+
   it("loads from rows exactly what the unflipped folder held, through the flipped registry", () => {
     const { store, before } = flippedStore();
     expect(activeFlippedRegistry(), "the flipped registry is the Store's").not.toBeNull();

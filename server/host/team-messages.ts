@@ -470,6 +470,12 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     pass,
     ask,
     inbox,
+    archivePlace: deps.place,
+    archiveViewer(key: string, threadId: string) {
+      const person = byKey(key);
+      return Boolean(person && deps.sees(person).thread(threadId));
+    },
+    archiveRecipient: (auth: RequestAuth) => sessionPerson(auth)?.key,
     noteReach,
     ownerChoices,
     workCandidates(threadId: string) {

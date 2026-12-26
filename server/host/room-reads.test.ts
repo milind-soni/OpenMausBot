@@ -285,3 +285,56 @@ it("finds the newest thing said in any of a room's conversations, past what the 
   ].map((path) => branch(path)))).toEqual({ text: "Here it is", at: 3, botId: "scout", name: "Scout" });
   expect(newestSaid([branch([])])).toBeNull();
 });
+
+it.each(["room", "bot"])("keeps the previous %s read state when an archive read cannot save", (kind) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  const reads = createRoomReads(dir);
+  const frames: unknown[] = [];
+  const rooms = createPersonRooms({
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, branchEnd: () => branch(path), botByThread: () => null, ...noRoom }),
+    shared: () => true, wireBot: () => null, newestMessageId: () => "m3",
+    publicGroupState: (room) => room as never, broadcast: (frame) => frames.push(frame),
+  });
+  const session = { id: "s1", email: "reader@example.test" } as never;
+  const auth = { kind: "session", session, via: "bearer", scopes: [] } as const;
+  const person = personKey(session);
+  const room = { id: "g", threadId: "t", tasks: [{ threadId: "t" }], unread: true } as never;
+  const mark = () => kind === "room" ? rooms.personMarkRoom!(auth, room, false, "t", "archive")
+    : rooms.personMarkThread!(auth, "t", false, "archive");
+  const cursor = (source: typeof reads) => kind === "room" ? source.readUpTo("g", person, "t") : source.readUpTo("thread:t", person);
+  if (kind === "bot") {
+    reads.read("held:t", person, "m2");
+    renameSync(file, join(dir, "saved"));
+  }
+  mkdirSync(file);
+  expect(mark).toThrow();
+  expect(cursor(reads)).toBeUndefined();
+  if (kind === "bot") expect(reads.readUpTo("held:t", person)).toBe("m2");
+  expect(frames).toHaveLength(0);
+  rmdirSync(file);
+  mark();
+  const restarted = createRoomReads(dir);
+  expect(cursor(restarted)).toBe("m3");
+  expect(restarted.readUpTo("held:t", person)).toBeUndefined();
+});
+
+it.each(["room", "bot", "dm"])("distinguishes repeated manual unread on the same %s message after restart", (kind) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const reads = createRoomReads(dir);
+  const rooms = createPersonRooms({
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, branchEnd: () => branch(path), botByThread: () => null, ...noRoom }),
+    shared: () => true, wireBot: () => null, newestMessageId: () => "m3",
+    publicGroupState: (room) => room as never, broadcast: () => {},
+  });
+  const session = { id: "s1", email: "reader@example.test" } as never;
+  const auth = { kind: "session", session, via: "bearer", scopes: [] } as const;
+  const room = { id: "g", dm: kind === "dm", threadId: "t", tasks: [{ threadId: "t" }], unread: true } as never;
+  const mark = () => kind === "bot" ? rooms.personMarkThread!(auth, "t", true) : rooms.personMarkRoom!(auth, room, true);
+  const revision = () => createRoomReads(dir).unreadRevision(kind === "bot" ? undefined : "g", personKey(session), "t");
+  mark();
+  const first = revision();
+  expect(first).toBeTruthy();
+  mark();
+  expect(revision()).not.toBe(first);
+});
