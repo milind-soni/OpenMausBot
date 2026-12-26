@@ -151,7 +151,8 @@ export function simpleRowLayout(items: readonly TranscriptItem[], { botId, showT
     const group = isCancelledTranscriptRow(m) || (speaker && m.inbox?.reason === "shared") ? null : bubbleGroup(m, botId);
     const hidden = !group && (quietRow(m, showToolCalls) || (m.role === "bot" && m.kind === "text" && !m.publishedPage && !m.template && !peerRequest(m, botId) && isPureLeakedSystemHarnessMessage(m.text) && !m.attachments?.length));
     const sender = m.role === "bot" && !peerLine(m) && !peerRequest(m, botId) ? botId : null;
-    const person = group !== "user" ? null : speaker ? speaker(m) : m.sender?.id ?? m.sender?.name ?? null;
+    const person = group === "bot" ? m.from?.botId ?? botId
+      : group === "user" ? (speaker ? speaker(m) : m.sender?.id ?? m.sender?.name ?? null) : null;
     return { group, hidden, breakBefore: stamped || i === 0 || Boolean(m.automation) || (Boolean(m.inbox) && Boolean(speaker)), breakAfter: Boolean(m.setupOffer) && !speaker, stamped, sender, person, card: Boolean(m.media) };
   });
   const belowDivider = dividerAt >= 0 && slots[dividerAt]!.hidden ? slots.findIndex((slot, i) => i > dividerAt && !slot.hidden) : -1;

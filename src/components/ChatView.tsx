@@ -255,8 +255,9 @@ const Bubble = memo(function Bubble({
   };
   const togglePin = () =>
     dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } });
+  const botTrayTime = shell || !timeBelow ? formatTime(message.at) : undefined;
   const botActions = !user && (
-    <MessageActions side="bot" time={shell ? formatTime(message.at) : undefined} forceOpen={viewRaw || speaking} menu={simple ? [...quick(text), ...botMenu, ...shareWork, ...forkAction] : [...botMenu, ...shareWork, ...forkAction]} contextItems={simple ? undefined : quick(text)}>
+    <MessageActions side="bot" time={botTrayTime} forceOpen={viewRaw || speaking} menu={simple ? [...quick(text), ...botMenu, ...shareWork, ...forkAction] : [...botMenu, ...shareWork, ...forkAction]} contextItems={simple ? undefined : quick(text)}>
       {!simple && onReply && <ReplyAction onReply={() => onReply(message)} />}
       {canReact && !peer && <ReactAction threadId={threadId} message={message} />}
       {!simple && text && <CopyButton text={text} className={messageActionClass} />}
@@ -401,7 +402,7 @@ const Bubble = memo(function Bubble({
           )}
         </div>
         {!tabled && botActions}
-        {!timeBelow && <span
+        {!timeBelow && (user || shell) && <span data-message-time-side
           className={cn(
             "select-none self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
             shell && "pb-2.5 text-[13px] font-normal leading-5 group-has-[:focus-visible]:opacity-100", mine ? "order-first me-2" : "order-2 ms-2",
