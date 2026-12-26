@@ -13,7 +13,7 @@ import { harnessCapabilityLines, type DriverCapabilities } from "./harness-capab
 import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "./mcp-registry.ts";
 import { redactSecretsInText } from "./redact.ts"; import { chiefLevel } from "./chief-level.ts"; import { defaultBotRefusal } from "./default-bot.ts";
 import type { BotRecord, OptionCardData } from "./store.ts"; import { outsideDepartmentReason, setupChangeCovered } from "./peer-roster.ts";
-import type { DeletedDepartmentSnapshot, TeamSetupFields, TeamSetupOperation, TeamSetupRequest, TeamSetupResult, TeamSetupUndo } from "../shared/team-setup.ts";
+import type { TeamSetupFields, TeamSetupOperation, TeamSetupRequest, TeamSetupResult, TeamSetupUndo } from "../shared/team-setup.ts";
 import {
   applyDepartmentRenames, createTeamSetupDepartments, departmentCardLines, departmentControlCharFree, departmentOpsCovered,
   departmentRenameMap, departmentUndoProblem, hasDepartmentOps, renamedResourcesRevision, rollbackDepartmentRenames, sectionOrderRevision,
@@ -403,7 +403,7 @@ export class TeamSetupRequestService {
         lines.push(`Authorize @${chief.name} to coordinate and propose setup changes in these new departments.`);
       }
     }
-    lines.push(...departmentCardLines(request));
+    lines.push(...departmentCardLines(request, immediate));
     for (const operation of request.operations) {
       const current = this.options.store.bot(operation.botId);
       lines.push(`\n${operation.action === "create" ? "Create" : "Update"} @${operation.fields.name ?? current?.name} (${operation.action === "create" ? "new bot" : operation.botId})`);
@@ -636,9 +636,20 @@ export class TeamSetupRequestService {
         }))
       : undefined;
     let result = await this.apply(request, true, canCommit);
-    const undo = before && result.state === "applied"
-      ? this.undoRecord(request, result, before, previousSections, deletedSnapshotsBefore)
-      : undefined;
+    let undo: TeamSetupUndo | undefined;
+    if (before && result.state === "applied") {
+      let snapshotsSaved = true;
+      if (result.deletedTeams?.length && this.options.departments) {
+        const snapshots = result.deletedTeams.map((name) => deletedSnapshotsBefore?.get(name) ?? { name });
+        try {
+          this.options.departments.saveDeletedSnapshots(request.requestId, snapshots);
+        } catch (error) {
+          snapshotsSaved = false;
+          console.warn(`[team-setup] Could not persist deleted department undo snapshot: ${(error as Error).message}`);
+        }
+      }
+      if (snapshotsSaved) undo = this.undoRecord(request, result, before, previousSections);
+    }
     const title = result.state === "applied" ? (request.deletion ? `Deleted @${request.deletion.name}` : "Team setup applied") : "Team setup not applied";
     let messageId: string | undefined;
     try {
@@ -647,6 +658,9 @@ export class TeamSetupRequestService {
         teamSetupRequest: { ...request, result, resumed: true, ...(undo ? { undo } : {}) },
       } }).id;
     } catch (error) {
+      if (undo?.deletedTeams?.length) {
+        try { this.options.departments?.clearDeletedSnapshots(request.requestId); } catch { /* best-effort cleanup */ }
+      }
       const detail = redactSecretsInText(error instanceof Error ? error.message : String(error));
       result = { ...result, error: [result.error, `The result could not be added to the conversation: ${detail}`].filter(Boolean).join(" ") };
     }
@@ -688,7 +702,6 @@ export class TeamSetupRequestService {
     result: TeamSetupResult,
     before: TeamSetupUndo["before"],
     previousSections?: string[],
-    deletedSnapshotsBefore?: ReadonlyMap<string, DeletedDepartmentSnapshot>,
   ): TeamSetupUndo {
     const created = result.bots.filter((bot) => bot.action === "created").map((bot) => bot.id);
     const renamedTargets = new Set((result.renamedTeams ?? []).map((entry) => entry.to));
@@ -700,18 +713,12 @@ export class TeamSetupRequestService {
       const bot = this.options.store.bot(id);
       if (bot) revisions[id] = teamSetupRevision(bot);
     }
-    const deletedTeamSnapshots = result.deletedTeams?.length
-      ? result.deletedTeams.map((name) => deletedSnapshotsBefore?.get(name) ?? { name })
-      : undefined;
     const deptUndo = hasDepartmentOps(request) && this.options.departments ? {
       ...(result.renamedTeams?.length ? {
         renamedTeams: result.renamedTeams,
         renamedResourcesRevision: renamedResourcesRevision(result.renamedTeams, this.options.store.bots, this.options.departments, new Set(created)),
       } : {}),
-      ...(result.deletedTeams?.length ? {
-        deletedTeams: result.deletedTeams,
-        ...(deletedTeamSnapshots?.length ? { deletedTeamSnapshots } : {}),
-      } : {}),
+      ...(result.deletedTeams?.length ? { deletedTeams: result.deletedTeams } : {}),
       ...(previousSections?.length ? { previousSections } : {}),
       sectionRevision: sectionOrderRevision(this.options.departments.sections()),
     } : {};
@@ -738,7 +745,7 @@ export class TeamSetupRequestService {
     const ids = Object.keys(revisions);
     if (changed(ids)) return { ...cannot(UNDO_STALE), stale: true };
     if (ids.some((id) => this.options.targetBusy(id))) return cannot("Wait for the bots this setup changed to finish their work, then undo.");
-    const deptProblem = departmentUndoProblem(request.undo, this.options.departments, this.options.store.bots, (id) => this.options.targetBusy(id), UNDO_STALE);
+    const deptProblem = departmentUndoProblem(request.requestId, request.undo, this.options.departments, this.options.store.bots, (id) => this.options.targetBusy(id), UNDO_STALE);
     if (deptProblem) return { claimed: true, state: "invalid", ...deptProblem };
     const refusal = created.map((id) => this.options.deletionRefusal(id)).find((reason) => reason !== null);
     if (refusal) return cannot(refusal);
@@ -766,10 +773,11 @@ export class TeamSetupRequestService {
         const survivingIds = Object.keys(remainingRevisions);
         if (changed(survivingIds)) return { ...cannot(UNDO_STALE), stale: true };
         if (survivingIds.some((id) => this.options.targetBusy(id))) return cannot("Wait for the bots this setup changed to finish their work, then undo.");
-        const postDeleteDeptProblem = departmentUndoProblem(liveRequest.undo!, this.options.departments, this.options.store.bots, (id) => this.options.targetBusy(id), UNDO_STALE);
+        const postDeleteDeptProblem = departmentUndoProblem(request.requestId, liveRequest.undo!, this.options.departments, this.options.store.bots, (id) => this.options.targetBusy(id), UNDO_STALE);
         if (postDeleteDeptProblem) return { claimed: true, state: "invalid", ...postDeleteDeptProblem };
       }
-      if (this.options.departments && (liveRequest.undo!.deletedTeams?.length || liveRequest.undo!.deletedTeamSnapshots?.length || liveRequest.undo!.renamedTeams?.length)) {
+      let restoredPausedDepartments: string[] = [];
+      if (this.options.departments && (liveRequest.undo!.deletedTeams?.length || liveRequest.undo!.renamedTeams?.length)) {
         const renameTargets = new Set((liveRequest.undo!.renamedTeams ?? []).map((entry) => entry.to));
         const managedBeforeUndoRename = renameTargets.size
           ? this.options.store.bots
@@ -777,7 +785,7 @@ export class TeamSetupRequestService {
               .map((bot) => ({ id: bot.id, managedSections: [...bot.managedSections!] }))
           : [];
         try {
-          undoDepartmentDeletesAndRenames(liveRequest.undo!, this.options.departments);
+          restoredPausedDepartments = undoDepartmentDeletesAndRenames(request.requestId, liveRequest.undo!, this.options.departments);
         } catch (error) {
           for (const entry of managedBeforeUndoRename) {
             try { this.options.store.patchBot(entry.id, { managedSections: entry.managedSections }); } catch { /* best-effort rollback */ }
@@ -790,6 +798,7 @@ export class TeamSetupRequestService {
         this.applySetup({ version: 1, requestId: newId(), botId: request.botId, threadId: request.threadId, reason: request.reason,
           createdAt: Date.now(), requesterRevision: request.requesterRevision, newTeams: [],
           operations: restore.map((entry) => ({ action: "update", botId: entry.botId, fields: entry.fields })) }, "user", "revert");
+        if (restoredPausedDepartments.length) this.options.departments?.reapplyDepartmentPauses?.(restoredPausedDepartments);
       }
       for (const entry of before) if (entry.managedSections !== undefined) this.options.store.patchBot(entry.botId, { managedSections: entry.managedSections ?? undefined });
       if (this.options.departments && hasDepartmentOps(request)) {
@@ -809,6 +818,9 @@ export class TeamSetupRequestService {
       this.undoing.delete(request.requestId);
     }
     this.options.store.patchMessage(args.threadId, message.id, { card: { ...liveCard, undone: true } });
+    if (liveRequest.undo?.deletedTeams?.length) {
+      try { this.options.departments?.clearDeletedSnapshots(request.requestId); } catch { /* best-effort cleanup */ }
+    }
     return { claimed: true, state: "undone" };
   }
 

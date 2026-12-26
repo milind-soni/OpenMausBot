@@ -22,7 +22,6 @@ import {
   type DepartmentPerson,
   type DepartmentReach,
 } from "../shared/departments.ts";
-import type { DeletedDepartmentSnapshot } from "../shared/team-setup.ts";
 import { isMausColor, type MausColor } from "../shared/wire.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
@@ -35,6 +34,25 @@ export const SECTION_CONTEXTS_FILE = join(DATA_DIR, "section-contexts.json");
 export interface SectionContextRecord {
   text: string;
   updatedAt: number;
+}
+
+/** Server-only snapshot of a deleted department's metadata, stable memory identity, and pause state for Undo. */
+export interface DeletedDepartmentSnapshot {
+  name: string;
+  memoryKey?: string;
+  context?: { text: string; updatedAt: number };
+  members?: DepartmentPerson[];
+  defaults?: DepartmentBotDefaults;
+  color?: MausColor;
+  noteReview?: true;
+  coordinationLinks?: Array<[string, string]>;
+  publishedTeam?: {
+    packageId: string;
+    lastRelease: string;
+    keys: { bots: Record<string, string>; rooms: Record<string, string>; routines: Record<string, string> };
+  };
+  /** True when the department was paused before deletion (bot-holds.ts). */
+  paused?: true;
 }
 
 interface SectionContextFile {

@@ -410,7 +410,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "propose_team_setup",
-    description: "Chief of Staff only: update/create bots (max 40, 8 new; ids from list_team_setup) and manage authorized departments (newTeams, renameTeams, deleteEmptyTeams, sectionOrder) in ONE plan. New teams need a specialist. Models set defaults for new threads; fallback sets backup AIs (max 5); mcpServers sets an existing bot's MCP servers; no other execution permission changes." + APPLIES_AT_ONCE,
+    description: "Chief of Staff only: update/create bots (max 40, 8 new; ids from list_team_setup) and authorized teams (newTeams, renameTeams, deleteEmptyTeams, sectionOrder) as the person asked, in ONE plan. New teams need a specialist. Models set new-thread defaults; fallback sets max 5 backup AIs; mcpServers sets an existing bot's MCP servers; no other execution permission changes." + APPLIES_AT_ONCE,
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {

@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import type { DirectApply } from "./direct-apply.ts";
+import { createBotHolds } from "./host/bot-holds.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { hasTeamAuthority } from "./peer-roster.ts";
+import { personKey } from "./person-key.ts";
+import { createProfileEditRight } from "./profile-edit-right.ts";
 import { closeThreadRows } from "./registry-dual.ts";
 import { readPublishedTeam, restorePublishedTeam } from "./published-teams.ts";
 import {
@@ -28,6 +31,7 @@ import {
 } from "./section-context.ts";
 import { Store } from "./store.ts";
 import { TeamComputers } from "./team-computers.ts";
+import { TEAM_SETUP_UNDO_FILE } from "./team-setup-departments.ts";
 import { createTeamSetupDepartments, TeamSetupRequestService, type TeamSetupDepartments } from "./team-setup-requests.ts";
 
 const SELECTION: ModelSelection = { instanceId: "claude", model: "sonnet" };
@@ -40,6 +44,13 @@ const specialist = (key: string, section: string) => ({
 function createHarness(opts?: { wrapDepartments?: (base: TeamSetupDepartments) => TeamSetupDepartments; onDeleteBot?: (botId: string) => void | Promise<void> }) {
   const store = new Store(() => SELECTION);
   const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), randomUUID());
+  const holdsChanged = vi.fn();
+  const botHolds = createBotHolds({
+    dataDir: DATA_DIR,
+    bots: () => store.bots,
+    line: (_language, key, params) => `${key}:${params.bot}`,
+    changed: holdsChanged,
+  });
   const sectionEvents: Array<{ from: string; to: string | null }> = [];
   const sectionsRestored = vi.fn();
   const sectionsBroadcast = vi.fn();
@@ -71,7 +82,12 @@ function createHarness(opts?: { wrapDepartments?: (base: TeamSetupDepartments) =
   const baseDepartments = createTeamSetupDepartments({
     store,
     teamComputers,
-    onSectionChanged: (from, to) => sectionEvents.push({ from, to }),
+    botHolds,
+    onSectionChanged: (from, to) => {
+      if (to) botHolds.rename(from, to);
+      else botHolds.forget("department", from);
+      sectionEvents.push({ from, to });
+    },
     onSectionsRestored: sectionsRestored,
     broadcastSections: sectionsBroadcast,
   });
@@ -92,7 +108,7 @@ function createHarness(opts?: { wrapDepartments?: (base: TeamSetupDepartments) =
     departments,
   });
 
-  return { store, teamComputers, chief, opsBot, backendBot, privateBot, autoApply, busyThreads, targetBusy, deleteBot, sectionEvents, sectionsRestored, sectionsBroadcast, departments, service };
+  return { store, teamComputers, botHolds, holdsChanged, chief, opsBot, backendBot, privateBot, autoApply, busyThreads, targetBusy, deleteBot, sectionEvents, sectionsRestored, sectionsBroadcast, departments, service };
 }
 
 describe("propose_team_setup department lifecycle ops", () => {
@@ -147,7 +163,9 @@ describe("propose_team_setup department lifecycle ops", () => {
     });
     expect(res.detail).toContain('Rename departments: "LegacyOps" → "Operations".');
     expect(res.detail).toContain('Delete empty departments: "OldBackend", "EmptyOld".');
+    expect(res.detail).toContain("Deleting a department also removes its people list, shared instructions, defaults, and color.");
     expect(res.detail).toContain('Reorder departments: "Platform" → "Operations".');
+    expect(res.detail).toContain("Adding, deleting, renaming, or reordering any department later blocks Undo.");
 
     // Verify resulting state: Private stayed untouched in its relative slot, renamed key preserved, deleted keys gone.
     expect(h.store.sections).toEqual(["Platform", "Private", "Operations"]);
@@ -329,7 +347,7 @@ describe("propose_team_setup department lifecycle ops", () => {
     // Someone manually adds a department later -> Undo must refuse without clobbering.
     ensureSections(["LaterTeam"]);
     const undone = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
-    expect(undone).toMatchObject({ claimed: true, state: "invalid", stale: true });
+    expect(undone).toMatchObject({ claimed: true, state: "invalid", stale: true, error: expect.stringContaining("added, deleted, renamed, or reordered") });
     expect(h.store.sections).toEqual(["EmptyOld", "OldBackend", "LegacyOps", "Private", "LaterTeam"]);
   });
 
@@ -440,8 +458,22 @@ describe("propose_team_setup department lifecycle ops", () => {
     expect(readDepartmentMeta().colors?.EmptyOld).toBeUndefined();
     expect(readPublishedTeam("EmptyOld")).toBeNull();
 
+    // The chat card keeps only deleted department names; instructions, emails, defaults, and metadata stay server-only.
+    const savedMsg = h.store.messagesFor(h.chief.threadId).find((m) => m.card?.requestId === res.requestId);
+    const cardJson = JSON.stringify(savedMsg?.card);
+    expect(savedMsg?.card?.teamSetupRequest?.undo?.deletedTeams).toEqual(["EmptyOld"]);
+    expect(cardJson).not.toContain("deletedTeamSnapshots");
+    expect(cardJson).not.toContain("Critical empty department handbook");
+    expect(cardJson).not.toContain("ada@example.test");
+    expect(cardJson).not.toContain("Default instructions for EmptyOld.");
+    expect(cardJson).not.toContain("pkg-empty-old");
+    const undoFile = join(DATA_DIR, TEAM_SETUP_UNDO_FILE);
+    expect(existsSync(undoFile)).toBe(true);
+    if (process.platform !== "win32") expect(statSync(undoFile).mode & 0o777).toBe(0o600);
+
     const undone = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
     expect(undone).toEqual({ claimed: true, state: "undone" });
+    expect(JSON.parse(readFileSync(undoFile, "utf8")).entries[res.requestId]).toBeUndefined();
     expect(h.sectionsRestored).toHaveBeenCalledWith(["EmptyOld"]);
     expect(sectionMemoryKey("EmptyOld")).toBe(emptyMemKey);
     expect(readNoteReview("EmptyOld")).toBe(true);
@@ -457,6 +489,95 @@ describe("propose_team_setup department lifecycle ops", () => {
       lastRelease: "1.2.3",
       keys: { bots: { b1: "k1" }, rooms: {}, routines: {} },
     });
+  });
+
+  it("restores a deleted department's pause on Undo so paused bots stay paused", async () => {
+    const h = createHarness();
+    h.botHolds.set("department", "OldBackend", true);
+    h.botHolds.set("department", "EmptyOld", true);
+    expect(h.botHolds.held(h.backendBot.id)).toBe(true);
+
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: {
+        reason: "Move ApiBot out and delete paused departments",
+        operations: [{ action: "update", botId: h.backendBot.id, fields: { section: "LegacyOps" } }],
+        deleteEmptyTeams: ["OldBackend", "EmptyOld"],
+      },
+    });
+    expect(res.applied).toBe(true);
+    expect(h.botHolds.state().departments).toEqual([]);
+    expect(h.botHolds.held(h.backendBot.id)).toBe(false);
+    // Pause metadata must not appear on the chat card either.
+    const savedMsg = h.store.messagesFor(h.chief.threadId).find((m) => m.card?.requestId === res.requestId);
+    expect(JSON.stringify(savedMsg?.card)).not.toContain('"paused"');
+
+    const undone = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(undone).toEqual({ claimed: true, state: "undone" });
+    expect(h.store.bot(h.backendBot.id)?.section).toBe("OldBackend");
+    expect(h.botHolds.state().departments).toEqual(expect.arrayContaining(["OldBackend", "EmptyOld"]));
+    expect(h.botHolds.held(h.backendBot.id)).toBe(true);
+  });
+
+  it("refuses Undo cleanly when the server-side deleted department snapshot is missing", async () => {
+    const h = createHarness();
+    writeSectionContext("EmptyOld", "Confidential guide");
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: { reason: "Delete EmptyOld", deleteEmptyTeams: ["EmptyOld"] },
+    });
+    expect(res.applied).toBe(true);
+    rmSync(join(DATA_DIR, TEAM_SETUP_UNDO_FILE), { force: true });
+
+    const undone = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(undone).toMatchObject({ claimed: true, state: "invalid", status: 409, error: expect.stringContaining("no longer available") });
+    expect(h.store.sections).not.toContain("EmptyOld");
+  });
+
+  it("blocks a Team Cloud member from renaming, deleting, or reordering departments through a Chief while allowing an admin", async () => {
+    const h = createHarness();
+    const adminKey = personKey({ id: "", email: "ada@acme.test" });
+    const memberKey = personKey({ id: "", email: "bob@acme.test" });
+    let behind: string[] = [memberKey];
+    const editRight = createProfileEditRight({
+      bot: (id) => h.store.bot(id),
+      people: () => [
+        { email: "ada@acme.test", role: "admin" },
+        { email: "bob@acme.test", role: "member" },
+      ],
+      level: () => "edit",
+      behind: () => behind,
+      routine: () => undefined,
+      running: () => undefined,
+      fromOutside: () => false,
+    });
+    const turn = { threadId: h.chief.threadId, generation: "g1" };
+    const refusal = (request: Parameters<typeof editRight.setup>[1]) => editRight.setup(turn, request);
+    const sectionsBefore = [...h.store.sections];
+
+    for (const plan of [
+      { reason: "Member rename", renameTeams: [{ from: "LegacyOps", to: "Operations" }] },
+      { reason: "Member delete", deleteEmptyTeams: ["EmptyOld"] },
+      { reason: "Member reorder", sectionOrder: ["EmptyOld", "LegacyOps"] },
+    ]) {
+      await expect(h.service.submit({ botId: h.chief.id, threadId: h.chief.threadId, plan, refusal }))
+        .rejects.toThrow(/Only an admin can rename, delete, or reorder departments/);
+    }
+    expect(h.store.sections).toEqual(sectionsBefore);
+    expect(h.store.messagesFor(h.chief.threadId).filter((m) => m.card)).toEqual([]);
+
+    // Switching the turn to an admin succeeds cleanly.
+    behind = [adminKey];
+    const adminRes = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: { reason: "Admin rename", renameTeams: [{ from: "LegacyOps", to: "Operations" }] },
+      refusal,
+    });
+    expect(adminRes).toMatchObject({ applied: true, state: "applied" });
+    expect(h.store.sections).toContain("Operations");
   });
 
   it("preserves committed department changes and creates an accurate partial Undo when a later deleteEmptySection throws", async () => {

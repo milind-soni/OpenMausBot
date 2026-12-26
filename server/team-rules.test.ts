@@ -132,5 +132,9 @@ describe("a team setup a bot asks for", () => {
     expect(setups(rules, "rui-chat", [move("sales-bot", "Sales")]), "it is there already").toBeNull();
     expect(setups(rules, "rui-chat", [move("own", "Empty")]), "nobody is in it").toBeNull();
     expect(setups(rules, "ada-chat", [create({ section: "Sales" })], "open-chief")).toBeNull();
+    expect(rules.turnSetupRefusal({ threadId: "rui-chat" }, { botId: "chief", operations: [move("own", "Revenue")], renameTeams: [{ from: "Sales", to: "Revenue" }] }))
+      .toContain("with everyone in Revenue. Ask Ada");
+    expect(rules.turnSetupRefusal({ threadId: "rui-chat" }, { botId: "chief", operations: [move("sales-bot", "Revenue")], renameTeams: [{ from: "Sales", to: "Revenue" }] }))
+      .toBeNull();
   });
 });

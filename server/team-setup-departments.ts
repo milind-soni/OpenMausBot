@@ -1,18 +1,75 @@
 import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { botOwner } from "../shared/bot-owner.ts";
-import type { DeletedDepartmentSnapshot, TeamSetupRename, TeamSetupRequest, TeamSetupUndo } from "../shared/team-setup.ts";
+import type { TeamSetupRename, TeamSetupRequest, TeamSetupUndo } from "../shared/team-setup.ts";
+import { writeFileAtomic } from "./atomic.ts";
+import { DATA_DIR } from "./config.ts";
+import type { BotHolds } from "./host/bot-holds.ts";
 import { outsideDepartmentReason, setupChangeCovered } from "./peer-roster.ts";
 import {
   ensureSections as ensureRegisteredSections,
   restoreSections as restoreRegisteredSections,
   sectionContextKey,
   snapshotSection as snapshotRegisteredSection,
+  type DeletedDepartmentSnapshot,
 } from "./section-context.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import type { TeamComputers } from "./team-computers.ts";
 
+export type { DeletedDepartmentSnapshot };
+
 const section = (value?: string) => value?.trim() || "";
+export const TEAM_SETUP_UNDO_FILE = "team-setup-undo.json";
+const MAX_SAVED_UNDO_ENTRIES = 200;
+const DEPARTMENTS_CHANGED_UNDO = "Departments changed since (a department was added, deleted, renamed, or reordered), so this setup can't be undone here.";
+const MISSING_UNDO_SNAPSHOT = "The saved details for the deleted department are no longer available, so this setup can't be undone here.";
+
+interface UndoSnapshotEntry {
+  savedAt: number;
+  snapshots: DeletedDepartmentSnapshot[];
+}
+
+interface UndoSnapshotsFile {
+  version: 1;
+  entries: Record<string, UndoSnapshotEntry>;
+}
+
+function readUndoSnapshotsFile(file: string): { ok: true; entries: Record<string, UndoSnapshotEntry> } | { ok: false } {
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, entries: Object.create(null) };
+    return { ok: false };
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<UndoSnapshotsFile>;
+    if (!parsed || parsed.version !== 1 || !parsed.entries || typeof parsed.entries !== "object" || Array.isArray(parsed.entries)) {
+      return { ok: false };
+    }
+    const entries: Record<string, UndoSnapshotEntry> = Object.create(null);
+    for (const [id, entry] of Object.entries(parsed.entries)) {
+      if (!entry || typeof entry !== "object" || typeof entry.savedAt !== "number" || !Array.isArray(entry.snapshots)) continue;
+      const valid = entry.snapshots.filter((snap): snap is DeletedDepartmentSnapshot => Boolean(snap && typeof snap === "object" && typeof snap.name === "string" && snap.name.trim().length > 0));
+      if (valid.length === entry.snapshots.length) entries[id] = { savedAt: entry.savedAt, snapshots: valid };
+    }
+    return { ok: true, entries };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function writeUndoSnapshotsFile(file: string, entries: Record<string, UndoSnapshotEntry>): void {
+  const ordered = Object.entries(entries)
+    .sort((a, b) => a[1].savedAt - b[1].savedAt)
+    .slice(-MAX_SAVED_UNDO_ENTRIES);
+  const pruned: Record<string, UndoSnapshotEntry> = Object.create(null);
+  for (const [id, entry] of ordered) pruned[id] = entry;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileAtomic(file, `${JSON.stringify({ version: 1, entries: pruned }, null, 2)}\n`, { mode: 0o600 });
+}
 
 export interface TeamSetupDepartments {
   sections(): string[];
@@ -21,7 +78,11 @@ export interface TeamSetupDepartments {
   renameSection(from: string, to: string, ignoreBusyBotId?: string): string | undefined;
   deleteEmptySection(sectionName: string): string | undefined;
   snapshotSection(sectionName: string): DeletedDepartmentSnapshot | null;
+  saveDeletedSnapshots(requestId: string, snapshots: readonly DeletedDepartmentSnapshot[]): void;
+  loadDeletedSnapshots(requestId: string): DeletedDepartmentSnapshot[] | null;
+  clearDeletedSnapshots(requestId: string): void;
   restoreSections(snapshots: readonly DeletedDepartmentSnapshot[]): void;
+  reapplyDepartmentPauses?(names: readonly string[]): void;
   ensureSections(names: readonly string[]): void;
   reorderSections(names: readonly string[]): string[] | null;
 }
@@ -38,11 +99,14 @@ export interface TeamSetupDepartmentStore {
 export function createTeamSetupDepartments(deps: {
   store: TeamSetupDepartmentStore;
   teamComputers: TeamComputers;
+  botHolds?: Pick<BotHolds, "state" | "set">;
+  dataDir?: string;
   onSectionChanged?(from: string, to: string | null): void;
   onSectionsRestored?(names: readonly string[]): void;
   broadcastSections?(): void;
 }): TeamSetupDepartments {
-  const { store, teamComputers, onSectionChanged, onSectionsRestored, broadcastSections } = deps;
+  const { store, teamComputers, botHolds, onSectionChanged, onSectionsRestored, broadcastSections } = deps;
+  const undoFile = join(deps.dataDir ?? DATA_DIR, TEAM_SETUP_UNDO_FILE);
   return {
     sections: () => store.sections,
     hasTeamComputer: (name) => Boolean(teamComputers.forSection(name)),
@@ -58,12 +122,45 @@ export function createTeamSetupDepartments(deps: {
       if (!error) onSectionChanged?.(name, null);
       return error;
     },
-    snapshotSection: (name) => snapshotRegisteredSection(name),
+    snapshotSection: (name) => {
+      const snap = snapshotRegisteredSection(name);
+      if (!snap) return null;
+      const key = sectionContextKey(name);
+      return botHolds?.state().departments.includes(key) ? { ...snap, paused: true as const } : snap;
+    },
+    saveDeletedSnapshots: (requestId, snapshots) => {
+      const current = readUndoSnapshotsFile(undoFile);
+      const entries: Record<string, UndoSnapshotEntry> = current.ok ? current.entries : Object.create(null);
+      entries[requestId] = { savedAt: Date.now(), snapshots: structuredClone([...snapshots]) };
+      writeUndoSnapshotsFile(undoFile, entries);
+    },
+    loadDeletedSnapshots: (requestId) => {
+      const current = readUndoSnapshotsFile(undoFile);
+      if (!current.ok || !Object.hasOwn(current.entries, requestId)) return null;
+      return structuredClone(current.entries[requestId]!.snapshots);
+    },
+    clearDeletedSnapshots: (requestId) => {
+      const current = readUndoSnapshotsFile(undoFile);
+      if (!current.ok || !Object.hasOwn(current.entries, requestId)) return;
+      delete current.entries[requestId];
+      writeUndoSnapshotsFile(undoFile, current.entries);
+    },
     restoreSections: (snapshots) => {
       const added = restoreRegisteredSections(snapshots);
       if (added.length) {
+        const addedSet = new Set(added);
+        for (const snap of snapshots) {
+          const key = sectionContextKey(snap.name);
+          if (snap.paused && addedSet.has(key)) botHolds?.set("department", key, true);
+        }
         broadcastSections?.();
         onSectionsRestored?.(added);
+      }
+    },
+    reapplyDepartmentPauses: (names) => {
+      for (const name of names) {
+        const key = sectionContextKey(name);
+        if (key) botHolds?.set("department", key, true);
       }
     },
     ensureSections: (names) => {
@@ -120,16 +217,22 @@ export function renamedResourcesRevision(
   return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }
 
-export function departmentCardLines(request: TeamSetupRequest): string[] {
+export function departmentCardLines(request: TeamSetupRequest, immediate = false): string[] {
   const lines: string[] = [];
   if (request.renameTeams?.length) {
     lines.push(`Rename departments: ${request.renameTeams.map((entry) => `${JSON.stringify(entry.from)} → ${JSON.stringify(entry.to)}`).join(", ")}.`);
   }
   if (request.deleteEmptyTeams?.length) {
-    lines.push(`Delete empty departments: ${request.deleteEmptyTeams.map((name) => JSON.stringify(name)).join(", ")}.`);
+    lines.push(
+      `Delete empty departments: ${request.deleteEmptyTeams.map((name) => JSON.stringify(name)).join(", ")}.`,
+      "Deleting a department also removes its people list, shared instructions, defaults, and color.",
+    );
   }
   if (request.sectionOrder?.length) {
     lines.push(`Reorder departments: ${request.sectionOrder.map((name) => JSON.stringify(name)).join(" → ")}.`);
+  }
+  if (immediate && lines.length) {
+    lines.push("Adding, deleting, renaming, or reordering any department later blocks Undo.");
   }
   return lines;
 }
@@ -292,17 +395,18 @@ export function rollbackDepartmentRenames(
 
 /** Validates department state before Undo mutates anything; returns null if safe to reverse. */
 export function departmentUndoProblem(
+  requestId: string,
   undo: TeamSetupUndo,
   departments: TeamSetupDepartments | undefined,
   bots: readonly BotRecord[],
   targetBusy: (botId: string) => boolean,
   staleMessage: string,
 ): { error: string; status: number; stale?: true } | null {
-  const hasUndo = Boolean(undo.sectionRevision || undo.renamedTeams?.length || undo.deletedTeams?.length || undo.deletedTeamSnapshots?.length || undo.previousSections?.length);
+  const hasUndo = Boolean(undo.sectionRevision || undo.renamedTeams?.length || undo.deletedTeams?.length || undo.previousSections?.length);
   if (!hasUndo) return null;
   if (!departments) return { error: "Department lifecycle undo is not available in this workspace", status: 409 };
   if (undo.sectionRevision && sectionOrderRevision(departments.sections()) !== undo.sectionRevision) {
-    return { error: staleMessage, status: 409, stale: true };
+    return { error: DEPARTMENTS_CHANGED_UNDO, status: 409, stale: true };
   }
   const currentSections = new Set(departments.sections());
   const renames = undo.renamedTeams ?? [];
@@ -320,15 +424,26 @@ export function departmentUndoProblem(
       return { error: staleMessage, status: 409, stale: true };
     }
   }
-  const deletedNames = undo.deletedTeamSnapshots?.length ? undo.deletedTeamSnapshots.map((entry) => entry.name) : (undo.deletedTeams ?? []);
+  const deletedNames = undo.deletedTeams ?? [];
   for (const name of deletedNames) {
-    if (currentSections.has(name)) return { error: staleMessage, status: 409, stale: true };
+    if (currentSections.has(name)) return { error: DEPARTMENTS_CHANGED_UNDO, status: 409, stale: true };
+  }
+  if (deletedNames.length) {
+    const saved = departments.loadDeletedSnapshots(requestId);
+    const savedNames = new Set((saved ?? []).map((entry) => sectionContextKey(entry.name)));
+    if (!saved || deletedNames.some((name) => !savedNames.has(sectionContextKey(name)))) {
+      return { error: MISSING_UNDO_SNAPSHOT, status: 409 };
+    }
   }
   return null;
 }
 
-/** Step 1 of department undo (after deleting created bots, before restoring bot fields): reverse renames first, then restore deleted department snapshots, rolling back on failure so Undo stays retryable. */
-export function undoDepartmentDeletesAndRenames(undo: TeamSetupUndo, departments: TeamSetupDepartments): void {
+/** Step 1 of department undo (after deleting created bots, before restoring bot fields): reverse renames first, then restore deleted department snapshots from server-only storage, rolling back on failure so Undo stays retryable. Returns restored department names that were paused before deletion. */
+export function undoDepartmentDeletesAndRenames(
+  requestId: string,
+  undo: TeamSetupUndo,
+  departments: TeamSetupDepartments,
+): string[] {
   const renames = undo.renamedTeams ?? [];
   const reversed: TeamSetupRename[] = [];
   const rollbackReversed = () => {
@@ -352,17 +467,21 @@ export function undoDepartmentDeletesAndRenames(undo: TeamSetupUndo, departments
     }
     reversed.push(entry);
   }
-  const snapshots = undo.deletedTeamSnapshots?.length
-    ? undo.deletedTeamSnapshots
-    : (undo.deletedTeams ?? []).map((name) => ({ name }));
-  if (snapshots.length) {
-    try {
-      departments.restoreSections(snapshots);
-    } catch (thrown) {
-      rollbackReversed();
-      throw thrown;
-    }
+  const deletedNames = undo.deletedTeams ?? [];
+  if (!deletedNames.length) return [];
+  const snapshots = departments.loadDeletedSnapshots(requestId);
+  const savedNames = new Set((snapshots ?? []).map((entry) => sectionContextKey(entry.name)));
+  if (!snapshots || deletedNames.some((name) => !savedNames.has(sectionContextKey(name)))) {
+    rollbackReversed();
+    throw new Error(MISSING_UNDO_SNAPSHOT);
   }
+  try {
+    departments.restoreSections(snapshots);
+  } catch (thrown) {
+    rollbackReversed();
+    throw thrown;
+  }
+  return snapshots.filter((snap) => snap.paused).map((snap) => snap.name);
 }
 
 /** Step 2 of department undo (after restoring bot fields & managedSections): restore previous sidebar order. */

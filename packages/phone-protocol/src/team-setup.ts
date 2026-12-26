@@ -1,5 +1,4 @@
-import type { DepartmentBotDefaults, DepartmentPerson } from "./departments.ts";
-import type { MausColor, ModelSelection } from "./wire.ts";
+import type { ModelSelection } from "./wire.ts";
 
 export interface TeamSetupFields {
   name?: string;
@@ -61,22 +60,6 @@ export interface TeamSetupRequest {
   undo?: TeamSetupUndo;
 }
 
-export interface DeletedDepartmentSnapshot {
-  name: string;
-  memoryKey?: string;
-  context?: { text: string; updatedAt: number };
-  members?: DepartmentPerson[];
-  defaults?: DepartmentBotDefaults;
-  color?: MausColor;
-  noteReview?: true;
-  coordinationLinks?: Array<[string, string]>;
-  publishedTeam?: {
-    packageId: string;
-    lastRelease: string;
-    keys: { bots: Record<string, string>; rooms: Record<string, string>; routines: Record<string, string> };
-  };
-}
-
 /** Undo deletes the bots a setup created while still unused, gives each updated bot back the values the card showed and
  * the Chief its earlier teams; `revisions` pin every bot it touched as it applied, so a later change refuses Undo. */
 export interface TeamSetupUndo {
@@ -85,7 +68,6 @@ export interface TeamSetupUndo {
   revisions: Record<string, string>;
   renamedTeams?: TeamSetupRename[];
   deletedTeams?: string[];
-  deletedTeamSnapshots?: DeletedDepartmentSnapshot[];
   previousSections?: string[];
   sectionRevision?: string;
   renamedResourcesRevision?: string;
