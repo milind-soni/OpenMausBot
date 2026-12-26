@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Speaker, type SpeechStream } from "@/lib/tts";
 import type { LiveReplyItem } from "@/state/live-reply";
 import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../../server/tts/speech-text.ts";
-import { turnsPhase, TurnsCallVoice, type TurnsVoiceSink } from "./turns-call-voice";
+import { heardOnCall, turnsPhase, TurnsCallVoice, type TurnsVoiceSink } from "./turns-call-voice";
 
 const split = (text: string) => toUtterances(text, { firstBlockMaxChars: VOICE_FIRST_BLOCK_MAX_CHARS });
 const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
@@ -68,6 +68,44 @@ describe("TurnsCallVoice", () => {
     voice.message({ id: "m", itemId: "late", turnId: "t1", text: "A new first sentence. And the end of it." });
     while (answers.length) { answers.shift()!(); await settle(); }
     expect(said).toEqual(["A new first sentence.", "And the end of it."]);
+  });
+
+  it("says a waiting sentence only as the saved reply has it", async () => {
+    let firstIsSaid = () => {};
+    const first = new Promise<void>((resolve) => { firstIsSaid = resolve; });
+    const { voice, said } = call(undefined, () => first);
+    voice.message({ id: "m1", itemId: "first", turnId: "t1", text: "This one is still being said." });
+    await settle();
+    voice.streamed([item("changed", "The first one stays. The second one is wrong. And a third one grows")]);
+    await settle();
+    voice.message({ id: "m2", itemId: "changed", turnId: "t1", text: "The first one stays. The second one is right." });
+    await settle();
+    firstIsSaid();
+    await settle();
+    expect(said).toEqual(["This one is still being said.", "The first one stays.", "The second one is right."]);
+  });
+
+  it("never lets a slow older answer push out the newer one behind it", async () => {
+    const answers = new Map<string, () => void>();
+    const { voice, said } = call((text) => new Promise((resolve) => { answers.set(text, () => resolve(split(text))); }));
+    const older = "The answer from before.", newer = "The answer that counts now.";
+    voice.message({ id: "o", itemId: "older", turnId: "t1", text: older });
+    voice.message({ id: "n", itemId: "newer", turnId: "t2", text: newer });
+    answers.get(older)!();
+    await settle();
+    answers.get(newer)!();
+    await settle();
+    expect(said.at(-1)).toBe(newer);
+  });
+
+  it("leaves a reply it never began to read-aloud when the person hangs up", async () => {
+    const { voice } = call(undefined, () => new Promise(() => {}));
+    voice.message({ id: "m1", itemId: "begun", turnId: "t1", text: "This one is being said." });
+    voice.streamed([item("waits", "This one waits its turn. It is still being written")]);
+    await settle();
+    voice.end();
+    expect(heardOnCall({ itemId: "begun" })).toBe(true);
+    expect(heardOnCall({ itemId: "waits" })).toBe(false);
   });
 
   it("says the whole reply when the splitter was out of reach only while it was written", async () => {

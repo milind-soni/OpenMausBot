@@ -37,6 +37,9 @@ interface Part {
   controller: AbortController;
 }
 
+/** How many of its blocks the voice was given. */
+const said = (part: Part) => part.closedBlocks.length - part.waiting.length;
+
 export type TurnsPhase = "listening" | "sending" | "working" | "speaking";
 
 /** What a call does once it has nothing else to do. The microphone opens only here: never over the voice, nor while the
@@ -135,7 +138,7 @@ export class TurnsCallVoice {
    * tools never holds up the answer, and so is one that comes when what follows it is already being said. */
   line(text: string, turnId?: string): void {
     const at = this.firstWriting(), after = this.parts[at];
-    if (this.parts[at - 1]?.kind === "line" || (after && after.closedBlocks.length > after.waiting.length)) return;
+    if (this.parts[at - 1]?.kind === "line" || (after && said(after) > 0)) return;
     this.say(text, "line", turnId);
   }
 
@@ -172,8 +175,10 @@ export class TurnsCallVoice {
     this.next();
   }
 
+  /** The person hung up. A reply not begun yet is left to read-aloud. */
   end(): void {
-    this.remove(() => true);
+    this.unfinished.clear();
+    for (const part of this.parts) this.drop(part, said(part) > 0);
   }
 
   private say(text: string, kind: Kind, turnId?: string): void {
@@ -226,6 +231,7 @@ export class TurnsCallVoice {
     while (same < closed.length && closed[same] === part.closedBlocks[same]) same += 1;
     if (!final && same < part.closedBlocks.length) return;
     const fresh = closed.slice(same);
+    part.waiting = part.waiting.slice(0, Math.max(0, same - said(part)));
     if (fresh.length && !part.closedBlocks.length && part.kind === "reply") this.replaceOlderTurns(part);
     part.closedBlocks = closed;
     if (final) part.split = true;
@@ -234,10 +240,11 @@ export class TurnsCallVoice {
     this.next();
   }
 
-  /** The answer to something newer takes over from what is still being read, as the person has moved on. */
+  /** The answer to something newer takes over from what stands before it, as the person has moved on. */
   private replaceOlderTurns(reply: Part): void {
     if (reply.turnId === undefined) return;
-    this.remove((part) => part !== reply && part.turnId !== undefined && part.turnId !== reply.turnId);
+    const before = this.parts.slice(0, this.parts.indexOf(reply));
+    this.remove((part) => before.includes(part) && part.turnId !== undefined && part.turnId !== reply.turnId);
   }
 
   private push(part: Part, block: string): void {
@@ -308,9 +315,9 @@ export class TurnsCallVoice {
     for (const part of this.parts.filter(which)) this.drop(part);
   }
 
-  private drop(part: Part): void {
+  private drop(part: Part, isOver = part.final || part.closedBlocks.length > 0): void {
     this.parts = this.parts.filter((other) => other !== part);
-    if (part.key !== undefined && (part.final || part.closedBlocks.length)) over(part.key);
+    if (part.key !== undefined && isOver) over(part.key);
     part.controller.abort();
     if (this.playing?.part !== part) return;
     const { stream } = this.playing;

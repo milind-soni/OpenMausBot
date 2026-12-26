@@ -411,11 +411,14 @@ describe("tool lines and several messages in one turn", () => {
   it("say what the bot does one line at a time, so many tools never hold up the answer", async () => {
     await start();
     for (const line of ["running a command", "reading a file", "searching"]) await tool(line);
+    await heard();
+    expect(sounding.size).toBe(0);
+    await tool("opening a page");
     await write("a", ONE);
     await save("a", ONE);
     await finish();
     await hearAll();
-    expect(clips()).toEqual(["running a command", ...split(ONE)]);
+    expect(clips()).toEqual(["running a command", "opening a page", ...split(ONE)]);
   });
 });
 
