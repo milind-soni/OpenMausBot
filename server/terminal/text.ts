@@ -15,12 +15,14 @@ const TAB = 4;
 const [ESC, BEL, OSC_START, ST] = ["\u001b", "\u0007", "\u009d", "\u009c"];
 const OSC = new RegExp(`(?:${ESC}\\]|${OSC_START})[^${BEL}${ESC}${ST}]*(?:${BEL}|${ESC}\\\\|${ST})?`, "g");
 
-/** Someone else's text as lines: whole escape sequences gone, tabs as spaces. */
+const BREAK = /\r\n?|[\n\v\f\u0085\u2028\u2029]/;
+
+/** Someone else's text as lines: whole escape sequences gone, tabs as spaces.
+ * Security invariant: `visible` comes last, because taking one sequence out can put another together. */
 export function plainLines(text: string): string[] {
-  return stripVTControlCharacters(text.replace(OSC, "")).replace(/\r\n?/g, "\n").split("\n").map((line) => {
-    if (!line.includes("\t")) return line;
+  return stripVTControlCharacters(text.replace(OSC, "")).split(BREAK).map((line) => {
     let out = "";
-    for (const part of line.split(/(\t)/)) out += part === "\t" ? " ".repeat(TAB - (textWidth(out) % TAB)) : part;
+    for (const part of line.split(/(\t)/)) out += part === "\t" ? " ".repeat(TAB - (textWidth(out) % TAB)) : visible(part);
     return out;
   });
 }
