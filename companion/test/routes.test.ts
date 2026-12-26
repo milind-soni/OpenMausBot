@@ -1000,6 +1000,26 @@ describe("what it may not", () => {
     expect(ask("DELETE", "/api/bots/bot_123", false)?.status).toBe(401);
   });
 
+  it("pauses and wakes bots and stops their work, and nothing beside it", () => {
+    expect(allowed("GET", "/api/paused")).toBe(true);
+    expect(allowed("POST", "/api/paused")).toBe(true);
+    expect(allowed("POST", "/api/turns/stop")).toBe(true);
+    for (const [method, path] of [
+      ["PUT", "/api/paused"],
+      ["DELETE", "/api/paused"],
+      ["POST", "/api/paused/all"],
+      ["GET", "/api/turns/stop"],
+      ["POST", "/api/turns"],
+      ["POST", "/api/turns/stop/bot_123"],
+      ["POST", "/api/starter/awake"],
+      ["POST", "/api/paused/../config"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+    expect(ask("POST", "/api/paused", false)?.status).toBe(401);
+    expect(ask("POST", "/api/turns/stop", false)?.status).toBe(401);
+  });
+
   it("adds and removes one saved command permission, and nothing beside it", () => {
     expect(ask("GET", "/api/bots/bot_123/command-allowlist", false)?.status).toBe(401);
     for (const [method, path] of [
