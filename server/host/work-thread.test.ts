@@ -66,6 +66,14 @@ describe("workThreadFor", () => {
     expect(() => fromLiaison("run-1", true, () => false)).toThrow(/is not a thread you opened/);
   });
 
+  it("keeps reach, archive and reply restrictions for a room selection", () => {
+    const input = { botId: "bugfixer", botName: "Bugfixer", fromBotId: "liaison", fromThreadId: "room", thread: "run-1", notice: false, answering: undefined, also: () => true, reach: () => true, roomSelection: true };
+    expect(workThreadFor(store, input)?.threadId).toBe("run-1");
+    expect(() => workThreadFor(store, { ...input, reach: () => false })).toThrow(OUTSIDE_STAYS_HERE);
+    expect(() => workThreadFor(store, { ...input, thread: "archived-run" })).toThrow(/is not a thread you opened/);
+    expect(() => workThreadFor(store, { ...input, answering: run1 })).toThrow(/handed you work/);
+  });
+
   it("lets post_to_thread reach any open thread of the bot, not only one the sender opened, but never a closed or archived one", () => {
     const post = (thread: string, more: Partial<TaskRecord> = {}) => workThreadFor({ ...store, taskByThread: () => task(thread, undefined, more) },
       { botId: "bugfixer", botName: "Bugfixer", fromBotId: "liaison", fromThreadId: "liaison-chat", thread, notice: true, answering: undefined, also: () => true, reach: () => true, any: true });

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { closeSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,14 @@ const onSharedServer = sharedServer(launch);
 const withRooms = (test: (f: any) => Promise<void>) => onSharedServer((turn) => inRooms(turn, test));
 /** For a test that restarts its server, or reads what the server's own Chief or every engine session on it wrote. */
 const withRoomsOnOwnServer = (test: (f: any) => Promise<void>) => onOwnServer(launch, (turn) => inRooms(turn, test));
+
+/** A server of the test's own, where the desktop app signed in owns it: fetch sends its owner token. */
+const withDesktopRooms = (test: (f: any) => Promise<void>) => {
+  const owner = randomBytes(32).toString("base64url"), realFetch = globalThis.fetch;
+  const launchDesktop = () => launchVerificationServer({ ...process.env, OMB_TEST_DESKTOP_OWNER_TOKEN: owner }, undefined, undefined, undefined, undefined, { scripted: true });
+  globalThis.fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), "x-openmausbot-desktop-owner": owner } });
+  return onOwnServer(launchDesktop, (turn) => inRooms(turn, test)).finally(() => { globalThis.fetch = realFetch; });
+};
 
 async function inRooms({ session, dir, own }: ServerTurn, test: (f: any) => Promise<void>) {
   const env = { OPENMAUSBOT_URL: session.info.url };
@@ -138,6 +147,67 @@ it("runs room-destined work in the room's own conversation, opening no thread on
   await expect.poll(() => booked().length, { timeout: 15_000 }).toBe(3);
   const asked = { threadId: f.source.activeTaskId, turnId: booked()[0].turnId };
   expect(booked().map((row) => [row.botId, row.parent])).toEqual([[f.sender.id, undefined], [f.target.id, asked], [f.sender.id, asked]]);
+}), 45_000);
+
+it("continues a selected personal work thread from a room and returns the result there", () => withRooms(async f => {
+  await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id] });
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], message: "First assignment" } }];
+  f.savePlan();
+  await f.cli("send", "--bot", f.sender.id, "--task", f.sender.activeTaskId, "--text", "Start work");
+  expect((await f.cli("wait", "--bot", f.sender.id, "--task", f.sender.activeTaskId, "--timeout", "30")).status).toBe("settled");
+  const first = f.handoffs().find((node: any) => node.botId === f.target.id);
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], thread: first.threadId, message: "Continue the assignment" } }];
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  const continued = f.handoffs().find((node: any) => node.text === "Continue the assignment");
+  expect(continued).toMatchObject({ botId: f.target.id, threadId: first.threadId, status: "completed" });
+  expect(continued.groupId).toBeUndefined();
+  const send = f.provider().filter((turn: any) => turn.botId === f.sender.id).at(-2).evidence.find((entry: any) => entry.step).response.result;
+  expect(JSON.parse(send.content[0].text).receipts[0].threadId).toBe(first.threadId);
+  const roomMessages = await f.messages(f.source.activeTaskId);
+  expect(roomMessages.some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
+  expect(JSON.stringify(roomMessages)).not.toContain("First assignment");
+}), 60_000);
+
+it("continues an accessible thread opened by another bot without copying its earlier messages", () => withDesktopRooms(async f => {
+  await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id] });
+  const other = (await f.cli("new-bot", "--name", "Other", "--section", "A")).bot;
+  f.plan[other.id] = { steps: [{ arguments: { bot_ids: [f.target.id], message: "Earlier private work" } }], reply: "Assigned" };
+  f.savePlan();
+  await f.cli("send", "--bot", other.id, "--task", other.activeTaskId, "--text", "Start earlier work");
+  expect((await f.cli("wait", "--bot", other.id, "--task", other.activeTaskId, "--timeout", "30")).status).toBe("settled");
+  const first = f.handoffs().find((node: any) => node.botId === f.target.id);
+  expect(first).toBeDefined();
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], thread: first.threadId, message: "Continue other opener work" } }];
+  await f.start(); const outcome = await f.wait(); expect(outcome.status, JSON.stringify({ outcome, evidence: f.provider().flatMap((turn: any) => turn.evidence).filter((row: any) => row.response?.result?.isError) })).toBe("settled");
+  const continued = f.handoffs().find((node: any) => node.text === "Continue other opener work");
+  expect(continued).toMatchObject({ botId: f.target.id, threadId: first.threadId, status: "completed" });
+  const messages = await f.messages(f.source.activeTaskId);
+  expect(messages.some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
+  expect(JSON.stringify(messages)).not.toContain("Earlier private work");
+}), 60_000);
+
+it("opens a new personal work thread from a room", () => withRooms(async f => {
+  await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id] });
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], thread: "new", message: "New personal assignment" } }];
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  const node = f.handoffs()[0];
+  expect(node).toMatchObject({ botId: f.target.id, status: "completed" });
+  expect(node.groupId).toBeUndefined();
+  expect(node.threadId).not.toBe(f.source.activeTaskId);
+  expect((await f.messages(f.source.activeTaskId)).some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
+}), 45_000);
+
+it("refuses an unavailable personal thread instead of dispatching in the room", () => withRooms(async f => {
+  await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id] });
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], thread: "missing-thread", message: "Do not dispatch" }, expectError: true }];
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  expect(f.handoffs()).toEqual([]);
+}), 45_000);
+
+it("refuses a room and an explicit personal thread together", () => withRooms(async f => {
+  f.plan[f.sender.id].steps = [{ arguments: { group_id: f.destination.id, bot_ids: [f.target.id], thread: "new", message: "Ambiguous assignment" }, expectError: true }];
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  expect(f.handoffs()).toEqual([]);
 }), 45_000);
 
 it("frames room work it cannot trace as outside content, and defuses forged envelopes both ways", () => withRooms(async f => {
