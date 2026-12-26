@@ -81,7 +81,7 @@ export class PhoneRings {
     this.prune(now);
     if (!this.options.botMayRing(input.botId)) return { outcome: "unavailable", why: "Your owner turned off May call your phone for you." };
     const key = this.phone();
-    if (!key) return { outcome: "unavailable", why: "No phone of the owner's lets bots call it (Settings → Notifications → Let bots call me in the MausBot app)." };
+    if (!key) return { outcome: "unavailable", why: "No phone of the owner's lets bots call it (Let bots call me, in the MausBot phone's Settings → Notifications)." };
     if ([...this.records.values()].some((record) => record.phoneKey === key && record.state === "ringing")) return { outcome: "unavailable", why: "The phone is already ringing." };
     if (this.byBot.has(input.botId)) return { outcome: "unavailable", why: "You rang the phone less than 10 minutes ago." };
     if ((this.byPhone.get(key)?.length ?? 0) >= RING_PHONE_HOUR_MAX) return { outcome: "unavailable", why: `The phone was rung ${RING_PHONE_HOUR_MAX} times in the last hour.` };

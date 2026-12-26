@@ -28,6 +28,7 @@ past the phone guard (409)	{"everyBotRules":"k"}
 past the phone guard (409)	{"everyBotRules":"Office PC"}
 past the phone guard (409)	{"everyBotRules":" nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn "}
 past the phone guard (409)	{"everyBotRules":"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"}
+past the phone guard (threw)	{"newBotDefaults":{}}
 past the phone guard (threw)	{"newBotDefaults":{"profile":{"computer":"vm"},"skills":[]}}
 past the phone guard (409)	{"threads":{"eventLogRetentionDays":30,"eventLogMaxBytes":262144}}
 past the phone guard (409)	{"threads":{"eventLogRetentionDays":null,"eventLogMaxBytes":null}}

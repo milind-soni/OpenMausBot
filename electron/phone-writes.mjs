@@ -24,7 +24,7 @@ const MB = 1024 * 1024;
 const imageSlot = (value) => value === null || (isRecord(value) && Object.keys(value).every((field) => field === "provider" || field === "model"));
 // Security: This computer is chosen at the desktop only, so New bot defaults from a phone never start a bot on it.
 const botDefaults = (value) => isRecord(value) && Object.keys(value).every((part) => ["profile", "memory", "skills", "routines"].includes(part))
-  && isRecord(value.profile) && value.profile.computer !== "local";
+  && (value.profile === undefined || (isRecord(value.profile) && value.profile.computer !== "local"));
 
 /** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`, or `section: { value:
  * check }` for a setting that is one value. One body stays inside one `set`; a field outside its section's list refuses

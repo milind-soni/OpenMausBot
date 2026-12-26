@@ -66,7 +66,7 @@ describe("the lists a paired phone is sent", () => {
   it("never let New bot defaults start a bot on This computer, and keep a workspace setting in its own body", () => {
     expect(isPhoneSettingsPatch({ newBotDefaults: { profile: { computer: "local" } } })).toBe(false);
     expect(isPhoneSettingsPatch({ newBotDefaults: { profile: { computer: null }, skills: [] } })).toBe(true);
-    for (const defaults of ["ask", {}, { profile: "ask" }, { profile: {}, baseUrl: "https://llm.example.test/v1" }, { key: "k" }]) {
+    for (const defaults of ["ask", { profile: "ask" }, { profile: {}, baseUrl: "https://llm.example.test/v1" }, { key: "k" }]) {
       expect(isPhoneSettingsPatch({ newBotDefaults: defaults }), JSON.stringify(defaults)).toBe(false);
     }
     expect(isPhoneSettingsPatch({ teammateSkills: null })).toBe(true);
