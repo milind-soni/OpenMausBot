@@ -1,1 +1,1 @@
-{ "vendorRun": "51940600862", "runs": [{ "engine": "candidate", "suites": ["enginetests", "cold", "deaths", "killed"] }] }
+{ "vendorRun": "51940600862", "runs": [{ "engine": "candidate", "suites": ["sameturn", "restarts", "update", "goingback", "eight"] }] }
