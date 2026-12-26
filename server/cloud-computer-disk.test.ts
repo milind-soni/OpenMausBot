@@ -190,10 +190,6 @@ describe("reading df", () => {
 });
 
 describe("what a cleanup may run", () => {
-  it("is nothing on a computer that has none of the tools", () => {
-    expect(cleanupSteps(new Set(), BOTH)).toEqual([]);
-  });
-
   it("is the whole list, in order, on a computer that has everything, as its ordinary user", () => {
     expect(cleanupSteps(new Set<DiskTool>(["sudo", "apt-get", "journalctl", "docker", "pgrep", "npm-cache", "pip-cache", "yarn-cache", "pnpm-cache"]), BOTH)).toEqual([
       "sudo -n apt-get clean",

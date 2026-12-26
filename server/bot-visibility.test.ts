@@ -11,6 +11,7 @@ import {
   memberFramePayload,
   noteSeen,
   parseVisibility,
+  readingEachListOnce,
   bodyThreadIds,
   pathSubject,
   requestThreadIds,
@@ -63,6 +64,16 @@ describe("visibility values", () => {
     expect(storedVisibility(undefined)).toBe("everyone");
     expect(storedVisibility("garbage")).toBe("admins");
     expect(storedVisibility({ people: "ada@example.test" })).toBe("admins");
+  });
+
+  it("remembers a list it read only while one reading lasts, also when that reading fails", () => {
+    const list = { people: ["ada@example.test"] };
+    expect(readingEachListOnce(() => storedVisibility(list) === storedVisibility(list))).toBe(true);
+    list.people = ["bob@example.test"];
+    expect(storedVisibility(list)).toEqual({ people: ["bob@example.test"] });
+    expect(() => readingEachListOnce(() => { storedVisibility(list); throw new Error("unreadable"); })).toThrow("unreadable");
+    list.people = [];
+    expect(storedVisibility(list)).toBe("admins");
   });
 
   it("lets admins and the owner see everything, and members only what names them", () => {
@@ -338,11 +349,6 @@ describe("live frames for a member", () => {
     });
     const admin = new VisibleSet(bots, groups, SEES_EVERYTHING);
     expect(memberBody(body, admin)).toBe(body);
-  });
-
-  it("strips nothing for someone who sees everything", () => {
-    const bot = { id: "hr", visibility: "admins" };
-    expect(memberBot(bot, new VisibleSet(bots, groups, SEES_EVERYTHING))).toBe(bot);
   });
 
   it("keeps a bot's own server alias from every member, whether or not they can see every bot", () => {

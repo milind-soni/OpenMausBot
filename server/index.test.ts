@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { BASE, FAKE_CLAUDE_CLI, PORT, ROOT, SERVER_DIR, api, asPairedPerson, chiefRoomRequest, claudePrompts, drainSharedServer, expectStoppedTestServerCleanly, home, mintTestCapability, oneShotTextDump, oneShotTextFile, readJsonFileWhenReady, releaseTurn, staticDir, statusWithHeaders, storedTitle, useIndexServer, waitForIsolatedServer } from "./testing/index-fixture.ts";
 // The starter bot keeps its Chief role here until the team-goal lead test below moves it (see useIndexServer).
@@ -242,7 +243,7 @@ describe("harness HTTP API", () => {
         await removeTempDir(isolatedHome);
       }
     }
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("reconciles durable working goal cards with scheduler truth after a restart", async () => {
     const state = await api("GET", "/api/bots?messages=30");
@@ -385,6 +386,7 @@ describe("harness HTTP API", () => {
       env: {
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
         OMB_DATA_DIR: join(home, ".openmausbot"),
         OMB_PORT: String(contenderPort),
         OMB_STATIC_DIR: staticDir,
@@ -395,9 +397,11 @@ describe("harness HTTP API", () => {
 
     try {
       const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-        // On Windows without wmic the lease reads the other server's start time through Windows PowerShell, whose first
-        // start on a CI runner takes several seconds. Elsewhere the server's own start is the wait: over 5 s on a busy runner.
-        const timer = setTimeout(() => reject(new Error("competing server did not exit")), process.platform === "win32" ? 30_000 : 20_000);
+        // The server's own start is most of the wait: over 5 s on a busy runner. On Windows the lease then asks which
+        // machine this is and when the other server started, and gives those questions up to 25 s
+        // (electron/data-dir-lease.mjs); they do take that long while another test lists the machine's processes.
+        const late = () => reject(new Error(`competing server did not exit; it said: ${contenderStderr || "nothing"}`));
+        const timer = setTimeout(late, process.platform === "win32" ? 60_000 : 20_000);
         timer.unref?.();
         contender.once("close", (code, signal) => {
           clearTimeout(timer);
@@ -411,7 +415,7 @@ describe("harness HTTP API", () => {
     } finally {
       await waitForExit(contender, { signal: "SIGTERM", graceMs: 1_000 });
     }
-  }, 45_000);
+  }, hostTimeout(45_000));
 
   it("serves packaged UI assets and preserves API 404s", async () => {
     const root = await fetch(`${BASE}/`);

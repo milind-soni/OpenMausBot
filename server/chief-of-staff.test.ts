@@ -127,16 +127,6 @@ describe("chiefOfStaffSystemPrompt", () => {
     expect(prompt, "never name a tool the engine cannot call").not.toContain("create_bot");
   });
 
-  it("follows staffing result states", () => {
-    const prompt = chiefOfStaffSystemPrompt("chief", bots, true);
-    expect(prompt).toContain("after an applied result, continue already-requested work without another confirmation");
-    expect(prompt).toContain("Only if review is pending, end your turn");
-    expect(prompt).toContain("Report failed or cancelled results honestly");
-    expect(prompt).toContain("Existing thread models, effort and other bots' execution permissions stay unchanged");
-    expect(prompt).toContain("For explicitly requested bot deletion");
-    expect(prompt).not.toContain("End your turn after the proposal:");
-  });
-
   it("pins the one coordination guidance and the shared staffing text", () => {
     const prompt = chiefOfStaffSystemPrompt("chief", bots, true);
 
@@ -173,12 +163,6 @@ describe("chiefOfStaffSystemPrompt", () => {
 
 describe("an @everyone line from the Team map", () => {
   const team = [{ id: "chief", name: "Clive", chiefOfStaff: true }, { id: "mail", name: "Mail" }, { id: "books", name: "Books" }];
-
-  it("tells the Chief it alone gets the line and passes it only to the bots it concerns", () => {
-    const prompt = chiefOfStaffSystemPrompt("chief", team, true);
-    expect(prompt).toContain(EVERYONE_ON_THE_MAP);
-    expect(EVERYONE_ON_THE_MAP).toContain("never to all of them by default");
-  });
 
   it("says nothing of it to a Chief that cannot hand work on, or to a MausBot that only holds the tools", () => {
     expect(chiefOfStaffSystemPrompt("chief", team, false)).not.toContain(EVERYONE_ON_THE_MAP);

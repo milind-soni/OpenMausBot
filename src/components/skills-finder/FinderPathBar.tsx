@@ -1,4 +1,4 @@
-import { ChevronRight, Folder, RotateCcw } from "lucide-react";
+import { ChevronRight, Folder, RefreshCw, RotateCcw } from "lucide-react";
 import { useState, type DragEvent } from "react";
 
 import { cn } from "@/lib/cn";
@@ -56,6 +56,8 @@ function PathCrumb({
 }
 
 export function FinderPathBar({
+  loading,
+  onRefresh,
   breadcrumbs,
   itemCount,
   selectedCount,
@@ -66,6 +68,8 @@ export function FinderPathBar({
   onDropOnCrumb,
   onUndo,
 }: {
+  loading: boolean;
+  onRefresh: () => void;
   breadcrumbs: readonly FinderBreadcrumb[];
   itemCount: number;
   selectedCount: number;
@@ -77,7 +81,7 @@ export function FinderPathBar({
   onUndo: () => void;
 }) {
   return (
-    <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t border-edge bg-panel/85 px-3 text-[12px] tracking-[-0.01em] text-ink-tertiary">
+    <footer className="flex h-8 touch:h-11 shrink-0 items-center justify-between gap-4 border-t border-edge bg-panel/85 px-3 text-[12px] tracking-[-0.01em] text-ink-tertiary">
       <nav aria-label={t("skillsFinder.breadcrumbAria")} className="flex min-w-0 items-center gap-0.5 overflow-hidden">
         {breadcrumbs.map((crumb, index) => (
           <span key={`${crumb.label}:${index}`} className="flex min-w-0 items-center gap-0.5">
@@ -116,6 +120,16 @@ export function FinderPathBar({
               ? t("skillsFinder.itemOne")
               : t("skillsFinder.itemCount", { count: itemCount })}
         </span>
+        <button
+          type="button"
+          disabled={loading}
+          aria-label={t("skillsFinder.refresh")}
+          title={t("skillsFinder.refresh")}
+          onClick={onRefresh}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-40 touch:size-10"
+        >
+          <RefreshCw size={14} className={cn(loading && "motion-safe:animate-spin")} aria-hidden="true" />
+        </button>
       </div>
     </footer>
   );

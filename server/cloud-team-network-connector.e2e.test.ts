@@ -17,7 +17,7 @@ let program: ChildProcess | null = null, output = "";
 const dirs: string[] = [];
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-network", team: { id: "team-acme-network", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-network", team: { id: "team-acme-network", name: "Acme", alone: true } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   ada = (await team.pair(ADA)).token!;
