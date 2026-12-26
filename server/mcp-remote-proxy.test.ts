@@ -25,6 +25,8 @@ const TOKEN = "disposable-remote-fixture-token";
 type Frame = { id?: string | number; method?: string; params?: Record<string, unknown> };
 
 async function remoteFixture(mode: "http" | "event-stream" | "sse", options: {
+  /** serve 2026-07-28 discovery and per-request metadata; otherwise behave as a legacy initialize server */
+  modern?: boolean;
   strictMetaVersion?: boolean;
   echoProtocolVersion?: string;
   /** after server/discover, refuse any request that leaves out one of the three io.modelcontextprotocol/* _meta
@@ -59,6 +61,20 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: {
       frames.push(frame);
       headers.push({ ...req.headers });
       const meta: unknown = frame.params?._meta;
+      if (options.modern && frame.method !== undefined && frame.id !== undefined && frame.method !== "initialize") {
+        const carried = meta && typeof meta === "object" && !Array.isArray(meta) ? meta as Record<string, unknown> : undefined;
+        const required = ["io.modelcontextprotocol/protocolVersion", "io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/clientCapabilities"];
+        if (!carried || required.some((key) => !Object.hasOwn(carried, key))) {
+          return res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id, error: { code: -32602, message: "Invalid params: missing required request metadata" },
+          }));
+        }
+        if (req.headers["mcp-protocol-version"] !== carried["io.modelcontextprotocol/protocolVersion"] || req.headers["mcp-method"] !== frame.method) {
+          return res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id, error: { code: -32020, message: "Header mismatch" },
+          }));
+        }
+      }
       if (options.strictMetaVersion && frame.method !== "server/discover" && !!meta && typeof meta === "object" && Object.hasOwn(meta, "io.modelcontextprotocol/protocolVersion")) {
         return res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32600, message: "Unsupported protocol version" } }));
       }
@@ -83,13 +99,22 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: {
       }
       let result: unknown;
       let error: unknown;
-      if (options.refuseDiscover && frame.method === "server/discover") {
+      if ((options.refuseDiscover || !options.modern) && frame.method === "server/discover") {
         return res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32601, message: "Method not found" } }));
+      }
+      if (options.modern && frame.method === "initialize") {
+        return res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32022, message: "Unsupported protocol version", data: { supported: ["2026-07-28"] } },
+        }));
       }
       if (frame.method === "initialize") {
         result = { protocolVersion: options.echoProtocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "disposable", version: "1" } };
       } else if (frame.method === "server/discover") {
-        result = { supportedVersions: ["2026-07-28", "2025-06-18"], serverInfo: { name: "disposable", version: "1" } };
+        result = {
+          resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18"], capabilities: { tools: {} },
+          _meta: { "io.modelcontextprotocol/serverInfo": { name: "disposable", version: "1" } },
+          serverInfo: { name: "disposable", version: "1" }, ttlMs: 0, cacheScope: "private",
+        };
       } else if (frame.method === "tools/list") {
         result = frame.params?.cursor === "next" ? { tools: [{ name: "write", inputSchema: { type: "object" } }] }
           : { tools: [{ name: "read", inputSchema: { type: "object" } }, { name: "write", inputSchema: { type: "object" } }], nextCursor: "next" };
@@ -116,15 +141,19 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: {
         if (frame.method === "notifications/cancelled") events.emit("cancelled", frame);
         return res.writeHead(202).end();
       }
-      const answer = JSON.stringify({ jsonrpc: "2.0", id: frame.id, ...(error ? { error } : { result }) });
+      const payload = options.modern && result && typeof result === "object" && !Array.isArray(result)
+        ? { resultType: "complete", ...(result as Record<string, unknown>) }
+        : result;
+      const answer = JSON.stringify({ jsonrpc: "2.0", id: frame.id, ...(error ? { error } : { result: payload }) });
+      const session = options.modern ? {} : { "mcp-session-id": "disposable-session" };
       if (mode === "sse") {
         res.writeHead(202).end();
         for (const stream of streams) stream.write(`event: message\ndata: ${answer}\n\n`);
       } else if (mode === "event-stream") {
-        res.writeHead(200, { "content-type": "text/event-stream", "mcp-session-id": "disposable-session" });
+        res.writeHead(200, { "content-type": "text/event-stream", ...session });
         res.end(`event: message\ndata: ${answer}\n\n`);
       } else {
-        res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "disposable-session" }).end(answer);
+        res.writeHead(200, { "content-type": "application/json", ...session }).end(answer);
       }
     })().catch(() => res.destroy());
   });
@@ -140,6 +169,7 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: {
 describe("scoped remote MCP subprocess", () => {
   let child: ChildProcessWithoutNullStreams | undefined;
   let fixture: Awaited<ReturnType<typeof remoteFixture>> | undefined;
+  let http: FakeHttpMcp | undefined;
   let scratch: string | undefined;
   let lines: string[];
   let waiter: ((line: string) => void) | undefined;
@@ -179,6 +209,7 @@ describe("scoped remote MCP subprocess", () => {
     }
     child = undefined;
     await fixture?.close(); fixture = undefined;
+    await http?.close(); http = undefined;
     if (scratch) await removeTempDir(scratch);
     scratch = undefined;
   });
@@ -300,15 +331,23 @@ describe("scoped remote MCP subprocess", () => {
   });
 
   it("still hands server/discover the engine's protocol metadata", async () => {
-    fixture = await remoteFixture("http", { strictMetaVersion: true });
+    fixture = await remoteFixture("http", { modern: true, strictMetaVersion: true });
     start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
     await initialize();
-    send({ id: 2, method: "server/discover", params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } });
+    send({ id: 2, method: "server/discover", params: { _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
+      "io.modelcontextprotocol/clientCapabilities": { roots: { listChanged: true } },
+    } } });
     const discovered = await answer();
     expect(discovered.error).toBeUndefined();
     expect(discovered.result.supportedVersions).toEqual(["2026-07-28", "2025-06-18"]);
-    const upstreamDiscover = fixture.frames.find((frame) => frame.method === "server/discover")!;
-    expect(upstreamDiscover.params?._meta).toEqual({ "io.modelcontextprotocol/protocolVersion": "2026-07-28" });
+    const upstreamDiscover = fixture.frames.filter((frame) => frame.method === "server/discover").at(-1)!;
+    expect(upstreamDiscover.params?._meta).toEqual({
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
+      "io.modelcontextprotocol/clientCapabilities": { roots: { listChanged: true } },
+    });
   });
 
   it("puts the negotiated revision, not a newer echo, on upstream requests", async () => {
@@ -318,11 +357,13 @@ describe("scoped remote MCP subprocess", () => {
     send({ id: 2, method: "tools/list" });
     await answer();
     expect(fixture.headers.length).toBeGreaterThan(1);
-    for (const header of fixture.headers.slice(1)) expect(header["mcp-protocol-version"]).toBe("2025-11-25");
+    const initialized = fixture.frames.findIndex((frame) => frame.method === "notifications/initialized");
+    expect(initialized).toBeGreaterThan(0);
+    for (const header of fixture.headers.slice(initialized)) expect(header["mcp-protocol-version"]).toBe("2025-11-25");
   });
 
   it("keeps the discovered client identity on every later request, so a Fastmail-style session is not lost", async () => {
-    fixture = await remoteFixture("http", { requireDiscoveryMeta: true });
+    fixture = await remoteFixture("http", { modern: true, requireDiscoveryMeta: true });
     start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
     await initialize();
     send({ id: 2, method: "server/discover", params: { _meta: {
@@ -344,7 +385,7 @@ describe("scoped remote MCP subprocess", () => {
   });
 
   it("carries those fields on the catalog pages the proxy builds itself", async () => {
-    fixture = await remoteFixture("http", { requireDiscoveryMeta: true });
+    fixture = await remoteFixture("http", { modern: true, requireDiscoveryMeta: true });
     start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", directory: true, toolScope: { allow: ["mcp:notes:read", "mcp:notes:write"] } })!);
     await initialize();
     send({ id: 2, method: "server/discover", params: { _meta: {
@@ -371,7 +412,7 @@ describe("scoped remote MCP subprocess", () => {
   });
 
   it("sends the discovered revision in the header as well as the _meta", async () => {
-    fixture = await remoteFixture("http", { requireDiscoveryMeta: true, requireMatchingVersion: true });
+    fixture = await remoteFixture("http", { modern: true, requireDiscoveryMeta: true, requireMatchingVersion: true });
     start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
     await initialize();
     send({ id: 2, method: "server/discover", params: { _meta: {
@@ -383,9 +424,9 @@ describe("scoped remote MCP subprocess", () => {
     send({ id: 3, method: "tools/list" });
     const listed = await answer();
     expect(listed.error).toBeUndefined();
-    const discovered = fixture.frames.findIndex((frame) => frame.method === "server/discover");
+    const discovered = fixture.frames.findLastIndex((frame) => frame.method === "server/discover");
     const upstreamList = fixture.frames.findIndex((frame) => frame.method === "tools/list");
-    expect(fixture.headers[discovered]?.["mcp-protocol-version"]).toBe("2025-06-18");
+    expect(fixture.headers[discovered]?.["mcp-protocol-version"]).toBe("2026-07-28");
     expect(fixture.headers[upstreamList]?.["mcp-protocol-version"]).toBe("2026-07-28");
   });
 
@@ -401,6 +442,69 @@ describe("scoped remote MCP subprocess", () => {
     expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
     const upstreamList = fixture.frames.find((frame) => frame.method === "tools/list")!;
     expect(upstreamList.params?._meta).toBeUndefined();
+  });
+
+  it("connects a modern-only server through the proxy and emits modern call headers", async () => {
+    http = await startFakeHttpMcp({
+      modern: true,
+      tools: [{ name: "read", inputSchema: { type: "object", properties: { region: { type: "string", "x-mcp-header": "Region" } } } }],
+    });
+    start(gateServer({
+      name: "notes", server: { type: "http", url: http.url, headers: { Authorization: `Bearer ${TOKEN}` } },
+      budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] },
+    })!);
+    send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } });
+    const initialized = await answer();
+    expect(initialized.result).toEqual({
+      protocolVersion: "2025-06-18",
+      capabilities: { tools: {} },
+      serverInfo: { name: "fake-http-mcp", version: "1" },
+    });
+    send({ method: "notifications/initialized" });
+    send({ id: 2, method: "tools/list" });
+    const listed = await answer();
+    expect(listed.error).toBeUndefined();
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
+    send({ id: 3, method: "tools/call", params: { name: "read", arguments: { region: "us-east-1" } } });
+    const called = await answer();
+    expect(called.result.content[0].text).toBe("remote execution recorded");
+    const headers = http.seenHeaders.at(-1)!;
+    expect(headers["mcp-protocol-version"]).toBe("2026-07-28");
+    expect(headers["mcp-method"]).toBe("tools/call");
+    expect(headers["mcp-name"]).toBe("read");
+    expect(headers["mcp-param-region"]).toBe("us-east-1");
+    expect(http.initializes).toEqual([]);
+    expect(http.requests.map((request) => request.method)).toEqual(["server/discover", "tools/list", "tools/call"]);
+    const stopped = once(child!, "close"); child!.stdin.end();
+    expect((await stopped)[0]).toBe(0);
+  });
+
+  it("opens a modern-only upstream when the engine probes server/discover before initialize", async () => {
+    http = await startFakeHttpMcp({
+      modern: true,
+      tools: [{ name: "read", inputSchema: { type: "object" } }],
+    });
+    start(gateServer({
+      name: "notes", server: { type: "http", url: http.url, headers: { Authorization: `Bearer ${TOKEN}` } },
+      budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] },
+    })!);
+    const meta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
+      "io.modelcontextprotocol/clientCapabilities": { roots: { listChanged: true } },
+    };
+    send({ id: 1, method: "server/discover", params: { _meta: meta } });
+    const discovered = await answer();
+    expect(discovered.error).toBeUndefined();
+    expect(discovered.result.supportedVersions).toEqual(["2026-07-28"]);
+    send({ id: 2, method: "tools/list" });
+    const listed = await answer();
+    expect(listed.error).toBeUndefined();
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
+    const discovers = http.requests.filter((request) => request.method === "server/discover");
+    expect(discovers).toHaveLength(2);
+    expect((discovers.at(-1)?.params as { _meta?: unknown } | undefined)?._meta).toEqual(meta);
+    expect(http.requests.map((request) => request.method)).toEqual(["server/discover", "server/discover", "tools/list"]);
   });
 
   it("writes an upstream failure to stderr as well as the reply", async () => {
@@ -468,6 +572,12 @@ describe("scoped remote MCP subprocess", () => {
       let body = "";
       req.on("data", (chunk) => { body += chunk; }).on("end", () => {
         const frame = JSON.parse(body || "{}") as { id?: unknown; method?: string };
+        if (frame.method === "server/discover") {
+          res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32601, message: "Method not found" },
+          }));
+          return;
+        }
         if (frame.method === "initialize") {
           res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
             jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "short", version: "1" } },

@@ -188,12 +188,27 @@ const client = new RemoteMcpClient(spec, {
 const pending = new Map<string, AbortController>();
 const tasks = new Set<Promise<void>>();
 let initialized = false;
+let upstreamOpening: Promise<unknown> | undefined;
 let closing = false;
+
+function openUpstream(signal: AbortSignal): Promise<unknown> {
+  if (!upstreamOpening) {
+    const opening = client.initialize("OpenMausBot tool proxy", signal, HANDSHAKE);
+    upstreamOpening = opening;
+    void opening.then(() => {
+      if (client.extensions === "refused") process.stderr.write("mcp-remote-proxy: the server refused the MCP Apps extension; connected without it\n");
+    }, () => {
+      if (upstreamOpening === opening) upstreamOpening = undefined;
+    });
+  }
+  return upstreamOpening;
+}
 
 /** Clients on a newer protocol revision name it in _meta on every request; the upstream session
  * negotiated its own and a strict server refuses a foreign one. server/discover reads that _meta
  * as its input, so it is the one method forwarded whole. */
 const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
+const LEGACY_PROTOCOL_VERSION = "2025-11-25";
 /** What a discovery exchange opens its session with: the upstream judges every later request, and not
  * only the engine's own, by the client identity and revision that discovery carried. */
 const DISCOVERY_META = [PROTOCOL_VERSION_META, "io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/clientCapabilities"] as const;
@@ -231,15 +246,25 @@ function discoveryFields(params: unknown): Record<string, unknown> | undefined {
   return Object.keys(fields).length ? fields : undefined;
 }
 
+function legacyInitializeResult(result: unknown, engineParams: unknown): unknown {
+  if (!isRecord(result) || typeof result.protocolVersion !== "string" || result.protocolVersion <= LEGACY_PROTOCOL_VERSION) return result;
+  const requested = isRecord(engineParams) ? engineParams.protocolVersion : undefined;
+  const version = typeof requested === "string" && /^\d{4}-\d{2}-\d{2}$/.test(requested) && requested <= LEGACY_PROTOCOL_VERSION
+    ? requested
+    : LEGACY_PROTOCOL_VERSION;
+  return { ...result, protocolVersion: version };
+}
+
 /** A tool only an MCP app's view may call is never listed to the engine, and a call to it is refused. */
 async function upstream(method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
   if (method === "initialize") {
-    const result = await client.initialize("OpenMausBot tool proxy", signal, HANDSHAKE);
-    if (client.extensions === "refused") process.stderr.write("mcp-remote-proxy: the server refused the MCP Apps extension; connected without it\n");
-    observer?.initialized(result);
-    return result;
+    const result = await openUpstream(signal);
+    const initialized = legacyInitializeResult(result, params);
+    observer?.initialized(initialized);
+    return initialized;
   }
   if (method === "tools/call" && isRecord(params) && appOnly.has(params.name as string)) throw new Refusal(-32602, APP_ONLY_REFUSAL);
+  await openUpstream(signal);
   const result = await client.request(method, upstreamParams(method, params), signal);
   if (method === "server/discover") {
     const fields = discoveryFields(params);
@@ -343,7 +368,7 @@ async function callTool(params: unknown, signal: AbortSignal): Promise<unknown> 
 
 async function directed(message: Json, signal: AbortSignal): Promise<unknown> {
   if (message.method === "initialize") {
-    const result = await upstream("initialize", undefined, signal);
+    const result = await upstream("initialize", message.params, signal);
     if (!isRecord(result)) return result;
     const info = isRecord(result.serverInfo) ? result.serverInfo : {};
     const title = typeof info.title === "string" ? info.title : typeof info.name === "string" ? info.name : undefined;
