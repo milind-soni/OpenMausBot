@@ -42,11 +42,25 @@ jobs:
           $env:WIN_REPRO_ENGINE_FILE = "$env:RUNNER_TEMP/vendor/agent-browser-win32-x64.exe"
           $env:WIN_REPRO_OUT = "$env:RUNNER_TEMP/win-repro"
           $env:OMB_DATA_DIR = "$env:RUNNER_TEMP/omb-data"
-          node scripts/testing/win-repro/run.ts
+          $plan = Get-Content scripts/testing/win-repro/plan.json -Raw | ConvertFrom-Json
+          if ($plan.smoke) {
+            node scripts/prepare-browser.mjs --current
+            $resources = "$env:RUNNER_TEMP/browser-vendor-resources"
+            New-Item -ItemType Directory -Path $resources | Out-Null
+            Copy-Item -Recurse "$env:GITHUB_WORKSPACE/dist-native/browser/win32-x64" "$resources/browser-engine"
+            New-Item -ItemType Directory -Force -Path $env:WIN_REPRO_OUT | Out-Null
+            node scripts/smoke-browser-bundle.mjs --resources "$resources" --engine-candidate $env:WIN_REPRO_ENGINE_FILE 2>&1 | Tee-Object -FilePath "$env:WIN_REPRO_OUT/smoke.txt"
+            Write-Output "smoke exit $LASTEXITCODE" | Tee-Object -Append -FilePath "$env:WIN_REPRO_OUT/smoke.txt"
+          }
+          if ($plan.tests) { node scripts/testing/win-repro/tests.ts }
+          if ($plan.runs) { node scripts/testing/win-repro/run.ts }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: win-repro
-          path: ${{ runner.temp }}/win-repro/log.jsonl
+          path: |
+            ${{ runner.temp }}/win-repro/log.jsonl
+            ${{ runner.temp }}/win-repro/smoke.txt
+            ${{ runner.temp }}/win-repro/tests/
           if-no-files-found: warn
           retention-days: 7
