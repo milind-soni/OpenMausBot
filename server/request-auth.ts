@@ -11,7 +11,7 @@ import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
 import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
 import { denyReason as companionDenial, isCompanionNotice, isNativeConsentRoute } from "../companion/src/routes.ts";
-import { CLIENT_BOT_FIELDS } from "../electron/phone-writes.mjs";
+import { CLIENT_BOT_FIELDS } from "../shared/phone-writes.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
 import { userError, type UserError, type UserErrorKey } from "./user-errors.ts";
 
@@ -674,7 +674,7 @@ export function clientBotPatchViolation(body: unknown, ownMausBot = false, teamM
   return null;
 }
 
-export { phoneBotPatchViolation as pairedDeviceBotPatchViolation } from "../electron/phone-writes.mjs";
+export { phoneBotPatchViolation as pairedDeviceBotPatchViolation } from "../shared/phone-writes.ts";
 
 /** All a paired device or a Team Cloud move-in may give a bot it makes or brings in: who the bot is, how it looks, its
  * own playbooks, projects and library skills, and which of this place's models it runs on. Everything else (what it may

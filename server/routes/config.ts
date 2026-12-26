@@ -43,7 +43,7 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import { HOSTED_PROVIDER_SETTINGS_ERROR } from "../hosted-models.ts";
 import { forgetKey } from "../key-rejections.ts";
 import type { ComputerIdleTimer } from "../computer-idle.ts";
-import { isPhoneKeyPatch, isPhoneSettingsPatch } from "../../electron/phone-writes.mjs";
+import { isPhoneKeyPatch, isPhoneSettingsPatch } from "../../shared/phone-writes.ts";
 import { PROVIDER_KEY_KINDS } from "../provider-key-check.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import type { SharedComputerControl } from "../shared-computer-control.ts";

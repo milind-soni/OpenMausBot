@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 
 import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./drivers/openai-chat-fetch.ts";
 
-export { isPhoneKeyPatch, isPhoneProviderUrl } from "../electron/phone-writes.mjs";
+export { isPhoneKeyPatch, isPhoneProviderUrl } from "../shared/phone-writes.ts";
 
 export type ProviderKeyKind = "anthropic" | "openai" | "openrouter" | "openaiCompat" | "xai" | "mistral" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta";
 

@@ -10,7 +10,7 @@ describe("the lists a paired phone is sent", () => {
     const sample = {
       "profile.avatarUrl": "/api/attachments/photo.png", "profile.aboutMe": "I work nights.",
       "privacy.offTheGrid": true, "privacy.usageData": false, "privacy.dailyCheckin": true,
-      "features.skillBurger": true, "features.threadTabs": false, "features.suggestedReplies": true, "features.skillsLibrary": true, "features.promotions": false,
+      "features.skillBurger": true, "features.threadTabs": false, "features.teamLayout": true, "features.suggestedReplies": true, "features.skillsLibrary": true, "features.promotions": false,
       "imageGen.primary": { provider: "openai", model: "gpt-image-2" }, "imageGen.fallback": null, "imageGen.provider": null, "imageGen.maxPerTurn": 3, "imageGen.complexity": "low",
       "videoGen.provider": "xai", "videoGen.model": "grok-imagine-video-1.5", "videoGen.maxPerTurn": 4, "videoGen.dailyUsd": 10,
       "hindsight.enabled": true,

@@ -22,7 +22,7 @@ import {
   isMessageFileDownload,
   isNativeConsentRoute,
 } from "./routes.ts";
-import { phoneConfigGoesToHarness, phoneWriteLists } from "../../electron/phone-writes.mjs";
+import { phoneConfigGoesToHarness, phoneWriteLists } from "../../shared/phone-writes.ts";
 import { sendTunnelJson } from "./tunnel-gzip.ts";
 import { allowLongUpload } from "./upload-pace.ts";
 import { forwardWebSession, forwardWebSessionUpgrade, webSessionPeer, type WebSessionTarget } from "./session-route.ts";

@@ -1,4 +1,4 @@
-// Security invariant: what a paired phone may change is exactly what phone-write-gates.golden.txt lists. The matrix
+// Security invariant: what a paired phone may change is exactly what the phone-write-gates.*.golden.txt files list. The matrix
 // below goes through every gate a phone's write passes; a body that is not listed there is refused.
 import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,7 @@ const FIELDS = [
   "url", "baseUrl", "customUrl", "model", "headers", "providerKeys", "everyClaudeBot", "enabled", "bank", "replaceMemory",
   "avatarUrl", "aboutMe", "name", "email",
   "offTheGrid", "usageData", "dailyCheckin", "offTheGridForcedBy",
-  "skillBurger", "threadTabs", "suggestedReplies", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
+  "skillBurger", "threadTabs", "teamLayout", "suggestedReplies", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
   "roomMemoryCapture", "skillAuthoring",
   "primary", "fallback", "provider", "maxPerTurn", "complexity", "dailyUsd", "voice", "playbackRate", "admins",
   "toString", "__proto__", "constructor", "Key", "key ",
