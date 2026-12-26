@@ -452,7 +452,7 @@ import { browserRestartRefusal } from "./browser-live.ts";
 import { browserEngineStatus } from "./browser-engine.ts";
 import { chromeLauncher } from "./browser/chrome/launcher.ts";
 import { botThreadLimitText, botThreadsHost, maxConcurrentBotThreads, maxConcurrentChildThreads } from "./bot-thread-limits.ts"; import { createBrowserSeats } from "./host/browser-seats.ts"; import { createBrowserHost } from "./host/browser.ts"; import { createCloudPlanTier } from "./host/cloud-plan-tier.ts";
-import { createScreenFrameSource, rememberTurnFrame, type ScreenCapture } from "./screen-frame-source.ts";
+import { createScreenFrameSource, pollWhileWatched, rememberTurnFrame, type ScreenCapture } from "./screen-frame-source.ts";
 import { screenFrameHash, screenPictureTool, screenSurfaceForTool, screenTouchingTool, settledFrameIsNews } from "./screen-frame-gate.ts";
 import { routineScriptChecks } from "./host/routine-script-host.ts";
 import { awaitsScriptApproval } from "../shared/routine-request.ts";
@@ -7164,7 +7164,7 @@ function startScreenPoller(
     botId,
     touched: screenIsTheWork,
   });
-  entry.timer = setInterval(() => void entry.capture(), SCREEN_POLL_MS);
+  entry.timer = pollWhileWatched(() => entry.capture(), () => Array.from(sseClients).some((client) => client.screens), SCREEN_POLL_MS);
   screenPollers.set(threadId, entry);
 }
 
@@ -14027,7 +14027,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           ? replayBuffer.resume(since, lastSeq, url.searchParams.get("replay") === "merged" && threadFramesFor(client), (frame) => streamJson(client, frame)) : null;
         if (!client.send("hello", JSON.stringify({ kind: "hello", cursor: `${STREAM_ID}:${lastSeq}`, resumed: missed !== null, showToolCalls: showToolCallsEnabled(cfg) } satisfies ServerFrame))) return;
         for (const { kind, json, at } of missed ?? []) if (!client.send(kind, json, streamCursorText(STREAM_ID, at))) return;
-        sseClients.add(client);
+        sseClients.add(client); if (client.screens) for (const poller of screenPollers.values()) void poller.capture();
       }, () => { if (active) sseClients.delete(active); });
     }
 
