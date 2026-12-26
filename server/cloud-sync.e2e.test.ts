@@ -3,7 +3,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { request } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -227,4 +227,24 @@ it("a desktop's open long poll does not block a backup or a restore on My Cloud"
   const backup = await api("POST", "/api/workspace-backup/export", { body: { password: "correct horse battery staple" } });
   expect(backup.status, JSON.stringify(backup.body)).not.toBe(409);
   await poll;
+}, 30_000);
+
+// A file of 64 GB that takes no room keeps the listing reading until it is cut short; Windows would need the room.
+it.skipIf(process.platform === "win32")("a folder still being listed does not block a backup, and nothing is listed while one is made", async () => {
+  const { folder } = (await api("POST", "/api/sync/folders", { body: { computerId: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a95", computerName: "Listed-PC", pcPath: "/p", name: "P" } })).body;
+  const large = join(folder.cloudPath, "large.bin");
+  writeFileSync(large, "");
+  truncateSync(large, 64 * 1024 ** 3);
+  let listed = false, backedUp = false;
+  const listing = api("GET", `/api/sync/folders/${folder.id}/files`).finally(() => { listed = true; });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const backup = api("POST", "/api/workspace-backup/export", { body: { password: "correct horse battery staple" } }).finally(() => { backedUp = true; });
+    const answers = new Set<number>();
+    while (!backedUp) answers.add((await api("GET", "/api/sync")).status);
+    expect((await backup).status, JSON.stringify((await backup).body)).toBe(200);
+    expect(answers).toContain(503);
+    expect(listed).toBe(false);
+  } finally { truncateSync(large, 0); }
+  expect((await listing).status).toBe(200);
 }, 30_000);
