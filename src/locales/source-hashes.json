@@ -6644,7 +6644,8 @@
       "teamAutomations.time": "33b93476cf597a3330653b66a658983d892ac264b5d6029a2dc642b9b1f30870",
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
-      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b"
+      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -15102,7 +15103,8 @@
       "teamAutomations.time": "33b93476cf597a3330653b66a658983d892ac264b5d6029a2dc642b9b1f30870",
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
-      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b"
+      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -21114,7 +21116,8 @@
       "teamAutomations.time": "33b93476cf597a3330653b66a658983d892ac264b5d6029a2dc642b9b1f30870",
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
-      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b"
+      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -26986,7 +26989,8 @@
       "teamAutomations.time": "33b93476cf597a3330653b66a658983d892ac264b5d6029a2dc642b9b1f30870",
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
-      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b"
+      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -41219,7 +41223,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -56288,7 +56293,9 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
+      "settings.ai.noModels": "155f78889168cdfdd6f33907851a0ff4b5c54e4d363a44db156bdb1823ad99eb"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -70382,7 +70389,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -85391,7 +85399,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -91651,7 +91660,8 @@
       "teamAutomations.time": "33b93476cf597a3330653b66a658983d892ac264b5d6029a2dc642b9b1f30870",
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
-      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b"
+      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -99768,7 +99778,8 @@
       "teamAutomations.time": "33b93476cf597a3330653b66a658983d892ac264b5d6029a2dc642b9b1f30870",
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
-      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b"
+      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -114382,7 +114393,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -123475,7 +123487,8 @@
       "teamAutomations.time": "33b93476cf597a3330653b66a658983d892ac264b5d6029a2dc642b9b1f30870",
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
-      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b"
+      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -132618,7 +132631,8 @@
       "teamAutomations.time": "33b93476cf597a3330653b66a658983d892ac264b5d6029a2dc642b9b1f30870",
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
-      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b"
+      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -147027,7 +147041,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -162639,7 +162654,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -176420,7 +176436,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -180336,7 +180353,8 @@
       "teamAutomations.time": "33b93476cf597a3330653b66a658983d892ac264b5d6029a2dc642b9b1f30870",
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
-      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b"
+      "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -195558,7 +195576,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "nl": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -210632,7 +210651,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     },
     "ar": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -225706,7 +225726,8 @@
       "teamAutomations.past": "578fb0a80f6fd2ad953e3893cb8ec95e18c86eecbd9120e19c6983f9c989db2b",
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
-      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0"
+      "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
+      "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af"
     }
   }
 }
