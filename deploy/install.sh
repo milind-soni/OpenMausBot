@@ -454,9 +454,14 @@ check_sandbox() {
   ok "bots' sandbox: AppArmor is on, so this server can be prepared for it"
 }
 
-# Whether this server has customers of the SDK: it keeps this file from the first one on (journalPresent in
-# server/platform/tenants.ts).
-serves_customers() { [ -f "$INSTALL_DIR/data/.openmausbot/platform-v1/runs.db" ]; }
+# Whether this server has customers of the SDK: it keeps their history from the first one on (journalPresent in
+# server/platform/tenants.ts), and a workspace moved here without it still names them in bot-api.json. A data folder this
+# user can't look into (--check without sudo) may hold some.
+serves_customers() {
+  if [ -d "$INSTALL_DIR/data" ] && [ ! -x "$INSTALL_DIR/data" ]; then return 0; fi
+  [ -f "$INSTALL_DIR/data/.openmausbot/platform-v1/runs.db" ] ||
+    grep -q '"platform": {' "$INSTALL_DIR/data/.openmausbot/bot-api.json" 2>/dev/null
+}
 
 # How a message offers to go on without the sandbox; not on a server with customers, whose keys a bot could then read.
 or_without_sandbox() {
@@ -552,7 +557,7 @@ note_sandbox() { # tag or sha256:digest
   [ "$SANDBOX" = yes ] || return 0
   if [ "$(registry_sandbox "$1" || true)" = no ]; then
     if install_has_sandbox; then
-      fix "This install runs its bots in the sandbox, and the version chosen ($1) has none, so it would run them without it. Name a version that has it with OMB_INSTALL_IMAGE, or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+      fix "This install runs its bots in the sandbox, and the version chosen ($1) has none, so it would run them without it. Name a version that has it with OMB_INSTALL_IMAGE and run this again$(or_without_sandbox)."
       return
     fi
     note "This version has no bots' sandbox, so bots would run beside the server, able to read its settings and keys. That is only for a server you alone sign in to; run this again once a version with the sandbox is out."
@@ -961,6 +966,7 @@ prepare_sandbox() {
     write_nobox
     set_compose_files compose.yaml:compose.nobox.yaml
     note "Bots will run without the sandbox, as asked; Settings shows it as switched off."
+    if serves_customers; then note "This server has customers of the SDK: without the sandbox its bots can read and replace their keys. To put the bots back in it, run this again without --no-sandbox."; fi
     return
   fi
   # compose.nobox.yaml stays until .env names other files: removed earlier, a failed download or preparation below would
@@ -973,7 +979,7 @@ prepare_sandbox() {
       kept=$(docker inspect -f '{{.Config.Image}}' "$(compose ps -a -q omb 2>/dev/null | head -n 1)" 2>/dev/null || true)
       [ -n "$kept" ] || kept=$PREVIOUS_IMAGE
       if [ -n "$kept" ]; then set_env OMB_IMAGE "$kept"; fi
-      fail "This install runs its bots in the sandbox, and $IMAGE has none, so it would run them without it. The server was not restarted. Name a version that has the sandbox with OMB_INSTALL_IMAGE, or run this again with --no-sandbox, on a server you alone sign in to."
+      fail "This install runs its bots in the sandbox, and $IMAGE has none, so it would run them without it. The server was not restarted. Name a version that has the sandbox with OMB_INSTALL_IMAGE and run this again$(or_without_sandbox)."
     fi
     set_compose_files ""
     rm -f "$INSTALL_DIR/compose.nobox.yaml"
@@ -1000,8 +1006,11 @@ sandbox_fail() { # why
   compose_quietly stop omb || true
   back=""
   last="$INSTALL_DIR/.update/last"
-  if [ -f "$last" ]; then
-    # update.sh's record of the update that its --rollback undoes: the version from before, and when its data was copied.
+  # update.sh's record of the update that its --rollback undoes. It is the way back only while that update's version is the
+  # one here (this run may have put on another) and its copy of the data is still in Docker.
+  if [ -f "$last" ] && [ "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" = "$(sed -n 's/^target_id=//p' "$last")" ] &&
+    docker volume inspect "$(sed -n 's/^backup=//p' "$last")" >/dev/null 2>&1; then
+    # The version from before, and when its data was copied.
     before=$(sed -n 's/^previous_version=//p' "$last")
     taken=$(sed -n 's/^started=\(.*\)T\(..:..\):..Z$/\1 \2 UTC/p' "$last")
     back="

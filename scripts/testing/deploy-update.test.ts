@@ -171,6 +171,12 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     expect(refused.calls()).not.toContain("compose stop");
     expect(refused.state().containers.omb).toMatchObject({ image: OLD.id, status: "running" });
     expect(refused.journal()).toBe(false);
+    // On a server with customers of the SDK it doesn't say how: a bot outside the sandbox could read their keys.
+    const serving = install({ env: ["PATH=/usr/bin"] });
+    writeFileSync(join(serving.deploy, ".env"), boxed);
+    mkdirSync(join(serving.data, ".openmausbot", "platform-v1"));
+    writeFileSync(join(serving.data, ".openmausbot", "platform-v1", "runs.db"), "");
+    expect(serving.run().said.at(-1)).toMatch(/Nothing was changed\.$/);
     // An image with the sandbox goes ahead, and so does any image where the install has no sandbox to lose.
     const sandboxed = install({ env: ["PATH=/usr/bin", "OMB_SERVER_IMAGE=1"] });
     writeFileSync(join(sandboxed.deploy, ".env"), boxed);
@@ -751,6 +757,25 @@ services:
     expect(box.command()).toBe(oldCommand);
     expect(box.kept()).toEqual([]);
     expect(box.last()).toBe(true);
+  });
+
+  it("puts back a whole openmausbot command or none: not the piece a full disk left, nor over one the owner put there since", () => {
+    const full = withCommand(oldCommand, installer);
+    // As cp ends on a full disk: the copy is there, cut short, and cp fails.
+    const cp = join(full.root, "bin", "cp");
+    writeFileSync(cp, `#!/bin/sh\ncase "$3" in */openmausbot.before) head -c 20 "$2" >"$3"; exit 1 ;; esac\nPATH=/usr/bin:/bin exec cp "$@"\n`);
+    chmodSync(cp, 0o755);
+    const done = full.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.stdout).toContain("could not be renewed");
+    expect(full.kept()).toEqual([]);
+    expect(full.run(["--rollback", "--yes"]).status).toBe(0);
+    expect(full.command()).toBe(oldCommand);
+    const own = withCommand(oldCommand, installer);
+    expect(own.run().status).toBe(0);
+    writeFileSync(own.file, "#!/bin/sh\necho my own\n");
+    expect(own.run(["--rollback", "--yes"]).status).toBe(0);
+    expect(own.command()).toBe("#!/bin/sh\necho my own\n");
   });
 
   it("leaves an openmausbot of somebody's own alone, and writes through no link when the server asked for the update", () => {

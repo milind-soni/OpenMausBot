@@ -426,6 +426,7 @@ restore_env() {
   elif [ -f "$STATE/env.absent" ]; then rm -f .env; fi
   local file
   for file in compose.yaml Caddyfile openmausbot; do
+    if [ "$file" = openmausbot ] && ! installer_command; then continue; fi
     if [ -f "$STATE/$file.before" ]; then cp -p "$STATE/$file.before" "$DIR/$file.update.tmp" && mv "$DIR/$file.update.tmp" "$file"; fi
   done
 }
@@ -435,6 +436,8 @@ restore_env() {
 # containers looked healthy. The installer rewrites its own two files at every run; an update does the same, with the
 # copies below, which are the installer's own (scripts/server-installer.test.ts keeps them equal).
 INSTALLER_MARK="# Written by MausBot's installer (deploy/install.sh)"
+# The openmausbot command beside the server, when it is the installer's: never a link, nor a file of the owner's own.
+installer_command() { [ -f openmausbot ] && [ ! -L openmausbot ] && grep -qF "$INSTALLER_MARK" openmausbot; }
 old_installer_layout() { [ -f compose.yaml ] && grep -qF "$INSTALLER_MARK" compose.yaml && grep -q '^ *network_mode: "service:omb"' compose.yaml; }
 # A Compose file of this repository's (path B) with Caddy in the server's network: `git pull` brings the current one.
 old_repository_layout() { [ -f docker-compose.yml ] && grep -q '^ *network_mode: "service:omb"' docker-compose.yml; }
@@ -708,14 +711,19 @@ renew_command() {
     END { exit !whole }
   ' >"$tmp" && grep -qF "$INSTALLER_MARK" "$tmp" && sh -n "$tmp" 2>/dev/null || return 1
   cmp -s "$tmp" openmausbot && return 0
-  cp -p openmausbot "$STATE/openmausbot.before" && mv "$tmp" openmausbot && say "The openmausbot command on this server was renewed too."
+  if ! cp -p openmausbot "$STATE/openmausbot.before" || ! mv "$tmp" openmausbot; then
+    # A copy a full disk cut short is not one to go back to.
+    rm -f "$STATE/openmausbot.before"
+    return 1
+  fi
+  say "The openmausbot command on this server was renewed too."
 }
 
 finish() {
   cp "$JOURNAL" "$LAST.tmp" && mv "$LAST.tmp" "$LAST"
   rm -f "$JOURNAL"
   say "Updated from $(old_name) to $(new_name)."
-  if [ -f openmausbot ] && [ ! -L openmausbot ] && grep -qF "$INSTALLER_MARK" openmausbot; then
+  if installer_command; then
     # The update is done and stands, so Ctrl-C has nothing to undo here.
     trap '' INT TERM
     renew_command || say "Note: the openmausbot command on this server could not be renewed, so it stays the one from before. Running the install command again renews it."
@@ -1032,7 +1040,10 @@ fi
 # sandbox, so looser than Docker's own) it would run every bot unconfined. --allow-older does not lift this.
 if install_has_sandbox && ! image_has_sandbox "$J_target_id"; then
   abandon
-  refuse "This install runs its bots in the sandbox, and $(new_name) has none, so it would run them without it. Nothing was changed. To move to it anyway, first take the sandbox away: run the install command again with --no-sandbox (only on a server you alone sign in to), then run this again."
+  anyway=" To move to it anyway, first take the sandbox away: run the install command again with --no-sandbox (only on a server you alone sign in to), then run this again."
+  # Not on a server with customers of the SDK, whose keys a bot could then read (serves_customers in deploy/install.sh).
+  if helper "$J_previous_id" "$J_data:/from:ro" -- 'cd /from/.openmausbot && { [ -f platform-v1/runs.db ] || grep -q "\"platform\": {" bot-api.json; }' >/dev/null 2>&1; then anyway=""; fi
+  refuse "This install runs its bots in the sandbox, and $(new_name) has none, so it would run them without it. Nothing was changed.$anyway"
 fi
 if [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then
   abandon
