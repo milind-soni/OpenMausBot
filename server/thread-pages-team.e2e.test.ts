@@ -25,6 +25,9 @@ const scoutOf = (who: keyof typeof tokens, extra = "") => botOf(who, scout.id, e
 const idsOf = (tasks: any[]) => tasks.map((task) => task.threadId as string);
 const listen = (who: keyof typeof tokens, query = "") => openSse(`${team.base}/api/events${query}`, { ...fx.edge, authorization: `Bearer ${tokens[who]}` });
 
+/** The desktop app's own code, loaded at run time: the server suite cannot type-import it (separate tsconfig). */
+const ROOT = new URL("..", import.meta.url), app = (path: string) => import(pathToFileURL(fileURLToPath(new URL(path, ROOT))).href);
+
 /** An automation of Ada's, and one run of it: the conversation it ran in, once it is over. */
 const automation = async (name: string, more: Record<string, unknown>, botId: string = scout.id): Promise<string> => {
   const made = await team.as(tokens.ada, "POST", "/api/routines", { name, prompt: "Look at the list", botId, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 }, ...more });
@@ -215,8 +218,6 @@ it("finished automation runs: each person's list leaves out only theirs, and onl
 }, hostTimeout(180_000));
 
 it("the app's first list asks for both, no finished runs and each bot on the person's own chat: everyone gets theirs, and is told only of runs they can read", async () => {
-  // The server suite cannot type-import the desktop app (separate tsconfig), so its question and its reducer load at run time.
-  const ROOT = new URL("..", import.meta.url), app = (path: string) => import(pathToFileURL(fileURLToPath(new URL(path, ROOT))).href);
   const { reducer, initialState } = await app("src/state/store.tsx");
   const question = (await app("src/state/first-snapshot.ts")).chatSnapshotPath([]) as string;
   for (const part of ["runs=active", "own=1"]) expect(question).toContain(part);
@@ -298,6 +299,139 @@ it("the app's first list asks for both, no finished runs and each bot on the per
   } finally {
     for (const stream of Object.values(streams)) stream.close();
     await team.as(tokens.owner, "PATCH", "/api/config", { features: { teamLayout: true } });
+  }
+}, hostTimeout(180_000));
+
+it("a conversation somebody may no longer read leaves their app, and nothing of it reaches them after, live or replayed; every app shows its person's own list", async () => {
+  type Person = (typeof PEOPLE)[number];
+  const { reducer, initialState } = await app("src/state/store.tsx");
+  const question = (await app("src/state/first-snapshot.ts")).chatSnapshotPath([]) as string;
+  const { liveEventsUrl } = await app("src/lib/live-events.ts");
+  const shown = (state: any, frame: any) => frame.kind === "bot" ? reducer(state, { type: "botPatched", bot: frame.bot, ...(frame.tasksPartial ? { tasksPartial: true } : {}) })
+    : frame.kind === "bot.deleted" ? reducer(state, { type: "deleteBot", botId: frame.botId })
+    : frame.kind === "thread.deleted" ? reducer(state, { type: "threadsDeleted", botId: frame.botId, threadIds: frame.threadIds }) : state;
+
+  /** One person's app: its first list, its live events, and all it was ever sent. */
+  const opened = async (who: Person, state: any = initialState, since = "") => {
+    const page = { state, cursor: since, sent: [] as any[], stream: undefined as unknown as SseRecorder, read: 0, loads: 0 };
+    const load = async () => {
+      const { body } = await get(who, question);
+      page.loads++;
+      page.sent.push(body);
+      page.state = reducer(page.state, { type: "hydrate", bots: body.bots, groups: body.groups, sections: body.sections, computerControl: body.computerControl, home: body.home });
+      return body.cursor as string;
+    };
+    const connect = async () => {
+      page.stream = await listen(who, (liveEventsUrl({ since: page.cursor, screens: false }) as string).slice("/api/events".length));
+      page.read = 0;
+      const hello = await page.stream.until((frame) => frame.kind === "hello");
+      if (!hello.resumed) await load();
+      page.cursor = hello.resumed ? page.cursor : hello.cursor;
+    };
+    if (!page.cursor) page.cursor = await load();
+    await connect();
+    const bot = (id: string) => (page.state.bots as any[]).find((one) => one.id === id);
+    /** Takes in what has arrived. A stream the server ended is opened again from where it was, as the app does. */
+    const takeIn = async () => {
+      for (const frame of page.stream.frames.slice(page.read)) {
+        page.read++;
+        page.sent.push(frame);
+        page.state = shown(page.state, frame);
+        if (frame.seq) page.cursor = `${page.cursor.split(":")[0]}:${frame.seq}`;
+      }
+      if (page.stream.closed) await connect();
+    };
+    return { page, bot, takeIn, sent: () => JSON.stringify(page.sent) };
+  };
+  type App = Awaited<ReturnType<typeof opened>>;
+
+  const made = async (body: object) => (await team.as(tokens.owner, "POST", "/api/bots", body)).body.bot.id as string;
+  const desk = await made({ name: "Desk" }), notices = await made({ name: "Notices", visibility: "everyone" });
+  const done = async (who: Person, method: string, path: string, body?: unknown) => {
+    const answer = await team.as(tokens[who], method, path, body);
+    expect(answer.status, `${method} ${path}: ${JSON.stringify(answer.body)}`).toBeLessThan(300);
+    return answer.body;
+  };
+  await done("owner", "PUT", `/api/bots/${desk}/access`, { everyone: "none", people: { [ADA.email]: "chat", [CLEO.email]: "chat" } });
+  const apps = {} as Record<Person, App>;
+  const others: App[] = [];
+  let steps = 0, raise = "";
+  /** A bot everyone sees is changed last: once an app shows that, all that was sent before has arrived. */
+  const settled = async (of: Record<Person, App> = apps) => {
+    const mark = `Notice ${++steps}`;
+    await done("owner", "PATCH", `/api/bots/${notices}`, { description: mark });
+    for (const who of PEOPLE) await vi.waitFor(async () => { await of[who].takeIn(); expect(of[who].bot(notices)?.description, who).toBe(mark); }, { timeout: hostTimeout(20_000), interval: 50 });
+  };
+  const checked = async (step: string, readers: readonly Person[], without: readonly Person[] = [], of: Record<Person, App> = apps) => {
+    await settled(of);
+    for (const who of PEOPLE) {
+      const own = await botOf(who, desk);
+      expect(own === undefined, `${who}'s own list, ${step}`).toBe(without.includes(who));
+      expect(of[who].bot(desk)?.tasks, `${who}'s app, ${step}`).toEqual(own?.tasks);
+      expect(idsOf(own?.tasks ?? []).includes(raise), `${who}, ${step}`).toBe(readers.includes(who));
+    }
+  };
+
+  try {
+    for (const who of PEOPLE) apps[who] = await opened(who);
+    const first = Object.fromEntries(PEOPLE.map((who) => [who, apps[who].page.cursor])) as Record<Person, string>;
+    const renamed = (title: string) => done("ada", "PATCH", `/api/bots/${desk}/tasks/${raise}`, { title });
+    raise = (await done("ada", "POST", `/api/bots/${desk}/tasks`, { title: "Raise, first draft" })).task.threadId;
+    await checked("a private conversation is opened", ["ada"]);
+    await renamed("Raise, second draft");
+    await checked("it is renamed", ["ada"]);
+    expect(apps.cleo.sent(), "nothing of it before it is shared").not.toContain("Raise");
+    await done("ada", "POST", `/api/bots/${desk}/tasks/${raise}/share`, { with: { email: CLEO.email } });
+    await checked("it is shared with Cleo", ["ada", "cleo"]);
+
+    const people = (...list: Array<typeof CLEO>) => done("owner", "PUT", "/api/sidebar-sections/members?section=Desks", { people: list.map(({ email }) => ({ name: email.split("@")[0], email })) });
+    const sharing = (level: "chat" | null) => done("owner", "PATCH", `/api/bots/${desk}/access`, { people: { [CLEO.email]: level } });
+    for (const { way, before, lose, regain } of [
+      { way: "the bot's sharing", before: async () => {}, lose: () => sharing(null), regain: () => sharing("chat") },
+      { way: "her department", before: async () => { await done("owner", "POST", "/api/sidebar-sections", { name: "Desks", botIds: [desk] }); await people(CLEO); await sharing(null); }, lose: () => people(), regain: () => people(CLEO) },
+    ]) {
+      await before();
+      await checked(`before Cleo loses the bot by ${way}`, ["ada", "cleo"]);
+      await lose();
+      await checked(`Cleo lost the bot by ${way}`, ["ada"], ["cleo"]);
+      const from = apps.cleo.page.sent.length;
+      await renamed(`Raise, while Cleo is out of ${way}`);
+      await done("ada", "POST", `/api/bots/${desk}/tasks`, { title: `Ada alone, ${way}` });
+      await done("owner", "PATCH", `/api/bots/${desk}`, { description: `Changed while Cleo is out of ${way}` });
+      await checked(`it changes while Cleo has no access by ${way}`, ["ada"], ["cleo"]);
+      for (const word of [desk, raise, "while Cleo is out", "Ada alone"]) expect(JSON.stringify(apps.cleo.page.sent.slice(from)), `Cleo is sent nothing of it: ${word}`).not.toContain(word);
+      await renamed("Raise, third draft");
+      await done("owner", "PATCH", `/api/bots/${desk}`, { description: "Back" });
+      await regain();
+      await checked(`Cleo has the bot again by ${way}`, ["ada", "cleo"]);
+    }
+
+    // From here nobody's access changes, so every app that comes back is sent what it missed.
+    const later = Object.fromEntries(PEOPLE.map((who) => [who, { state: apps[who].page.state, cursor: apps[who].page.cursor }])) as Record<Person, { state: any; cursor: string }>;
+    await done("cleo", "POST", `/api/bots/${desk}/tasks`, { title: "Cleo alone" });
+    await renamed("Raise, last draft");
+    await checked("Cleo opens one of her own", ["ada", "cleo"]);
+    await done("ada", "DELETE", `/api/bots/${desk}/tasks/${raise}`);
+    await checked("Ada deletes the one she shared", []);
+
+    const back = {} as Record<Person, App>, start = {} as Record<Person, App>;
+    for (const who of PEOPLE) {
+      others.push(back[who] = await opened(who, later[who].state, later[who].cursor));
+      expect(back[who].page.loads, `${who}: what was missed is replayed`).toBe(0);
+      others.push(start[who] = await opened(who, initialState, first[who]));
+      expect(start[who].page.loads, `${who}: across a change of access a member loads a new list`).toBe(who === "ada" || who === "cleo" ? 1 : 0);
+    }
+    await checked("apps that come back", [], [], back);
+    await settled(start);
+
+    for (const who of PEOPLE) {
+      const sent = [apps[who], back[who], start[who]].map((one) => one.sent()).join("\n");
+      expect.soft(sent.includes("tasksPartial"), `${who} is sent whole bots cut to what they may read`).toBe(false);
+      const mayNot = { owner: ["Raise", raise, "Ada alone", "Cleo alone"], ben: ["Raise", raise, "Ada alone", "Cleo alone"], ada: ["Cleo alone"], cleo: ["Ada alone", "while Cleo is out"] }[who];
+      for (const word of mayNot) expect.soft(sent.includes(word), `${who} is sent nothing of: ${word}`).toBe(false);
+    }
+  } finally {
+    for (const one of [...Object.values(apps), ...others]) one.page.stream.close();
   }
 }, hostTimeout(180_000));
 

@@ -52,6 +52,7 @@ it("sends only the conversations a change touched, and every app ends with the b
   { ...initialState, bots: [{ ...from, messages: [] }], selectedId: "other" }).bots[0];
   const releasedBy = (frames: any[]) => frames.reduce((seen, frame) => frame.tasksPartial ? releasedWholeFrame(seen, frame.bot) : frame.bot, known);
 
+  const besidesTasks = ({ seq, bot: { tasks: _tasks, ...own } }: any) => ({ seq, ...own });
   /** Runs one change and gives the conversations its frames carried, or null when one came whole. */
   let steps = 0;
   const carried = async (change: () => Promise<unknown>): Promise<string[] | null> => {
@@ -67,6 +68,7 @@ it("sends only the conversations a change touched, and every app ends with the b
     expect(shownBy(framesOf(partial)).tasks, "today's app").toEqual(now.tasks);
     expect(shownBy(framesOf(whole)).tasks, "an app that takes whole bots").toEqual(now.tasks);
     expect(framesOf(whole).every((frame) => frame.tasksPartial === undefined && frame.bot.tasks.length > 0)).toBe(true);
+    expect(framesOf(partial).slice(from, upTo() + 1).map(besidesTasks), "both forms say the same of the bot itself").toEqual(framesOf(whole).slice(from, upTo() + 1).map(besidesTasks));
     expect(orderedThreadList(releasedBy(framesOf(partial)).tasks), "a released app's list").toEqual(orderedThreadList(now.tasks));
     if (frames.some((frame) => !frame.tasksPartial)) return null;
     return [...new Set(frames.flatMap((frame) => frame.bot.tasks.map((task: any) => task.threadId)))] as string[];
