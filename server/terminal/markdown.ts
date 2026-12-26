@@ -4,27 +4,41 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 
 import { highlight } from "./highlight.ts";
-import { clip, hang, lineWidth, pad, restyle, span, wrap, type Line, type Style } from "./style.ts";
+import { clip, hang, lineText, lineWidth, pad, restyle, span, wrap, type Line, type Style } from "./style.ts";
 import { plainLines, textWidth } from "./text.ts";
 import type { Theme } from "./theme.ts";
 
 const EXTENSIONS = { extensions: [gfm({ singleTilde: false })], mdastExtensions: [gfmFromMarkdown()] };
 const MIN_COLUMN = 6;
 const GAP = "  ";
+/** Characters of an address beside the words of a link. */
+const ADDRESS = 48;
 
 interface Context { theme: Theme; definitions: Map<string, string> }
 
-/** The address a link goes to, short: never hidden behind its words. */
-function shortAddress(url: string): string {
-  const bare = url.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/^mailto:/i, "").replace(/\/$/, "");
-  return bare.length > 48 ? `${bare.slice(0, 47)}…` : bare;
+const bare = (address: string): string => address.replace(/^(?:https?:\/\/|mailto:)/i, "").replace(/\/$/, "");
+
+/** Where an address leads, as a browser reads it, and the rest as it is written. */
+function parted(url: string): [to: string, rest: string] {
+  const read = URL.parse(url);
+  if (read?.protocol === "mailto:") return [read.pathname, read.search];
+  if (!read?.host) return ["", bare(url)];
+  return [/^https?:$/.test(read.protocol) ? read.host : `${read.protocol}//${read.host}`, url.replace(/^[a-z][\w+.-]*:[\\/]*[^\\/?#]*/i, "").replace(/\/$/, "")];
 }
 
-function linked(words: Line, url: string, { theme }: Context): Line {
-  const said = words.map((part) => part.text).join("").trim();
+/** The address a link goes to, short: never hidden behind its words, and where it leads is never cut. */
+function shortAddress(url: string): string {
+  const [host, rest] = parted(url);
+  const to = host.replace(/^www\./, "");
+  const room = Math.max(1, ADDRESS - to.length);
+  return to + (rest.length > room ? `${rest.slice(0, room - 1)}…` : rest);
+}
+
+function linked(given: Line, url: string, { theme }: Context): Line {
+  const words = lineText(given).trim() ? given : [span(url)];
   const shown = restyle(words, { ...theme.link, link: url });
-  const same = [url, url.replace(/^https?:\/\//i, ""), url.replace(/^mailto:/i, "")].some((form) => form.replace(/\/$/, "") === said.replace(/\/$/, ""));
-  return same || !said ? (said ? shown : [span(url, { ...theme.link, link: url })]) : [...shown, span(` (${shortAddress(url)})`, theme.muted)];
+  const same = bare(lineText(words).trim()) === bare(url) && bare(url).toLowerCase().startsWith(parted(url)[0].toLowerCase());
+  return same ? shown : [...shown, span(` (${shortAddress(url)})`, theme.muted)];
 }
 
 function inline(nodes: readonly PhrasingContent[], style: Style, context: Context): Line {

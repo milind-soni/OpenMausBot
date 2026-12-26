@@ -69,10 +69,11 @@ export function sgr(style: Style | undefined, depth: Depth): string {
   return codes.length ? `\u001b[${codes.join(";")}m` : "";
 }
 
-/** The address as OSC 8 takes it, or none: only a web or mail address, in printable ASCII. */
+/** The address as OSC 8 takes it, or none: only a web or mail address, in printable ASCII, and without a name and password, which a window may show in place of the host. */
 export function linkTarget(url: string | undefined): string | undefined {
   if (!url || url.length > 2_000 || !/^(?:https?:\/\/|mailto:)[\x21-\x7e]+$/i.test(url)) return undefined;
-  return url;
+  const read = URL.parse(url);
+  return read && !read.username && !read.password ? url : undefined;
 }
 
 export function encode(line: Line, depth: Depth): string {

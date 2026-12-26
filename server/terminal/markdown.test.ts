@@ -81,6 +81,26 @@ describe("a reply in the terminal", () => {
     expect(spanWith(markdown("[docs](https://a.example/x)", 80, BASE_THEME), "docs")!.style!.link).toBe("https://a.example/x");
   });
 
+  it("never cuts away the place a link leads to", () => {
+    const beside = (url: string) => /\((.*)\)$/s.exec(lineText(markdown(`[here](${url})`, 400, BASE_THEME)[0]!))?.[1];
+    const sub = `accounts.google.com.${"a".repeat(60)}.evil.example`;
+    expect(beside(`https://${sub}/login`)).toBe(`${sub}…`);
+    expect(beside("https://accounts.google.com:password-for-your-own-account@evil.example/login")).toBe("evil.example/login");
+    expect(beside("https://accounts.google.com%2f@evil.example")).toBe("evil.example");
+    expect(beside("https://good.example\\\\@evil.example")).toBe("good.example\\@evil.example");
+    expect(beside("https://g\u043e\u043egle.com/login")).toBe("xn--ggle-55da.com/login");
+    expect(beside(`mailto:${sub.replace(".", "@")}?subject=Hi`)).toBe(`${sub.replace(".", "@")}…`);
+    expect(beside(`https://www.a.example:8443/${"p".repeat(60)}/end`)).toBe(`a.example:8443/${"p".repeat(32)}…`);
+    expect(beside("https://ja.wikipedia.org/wiki/\u65e5\u672c/")).toBe("ja.wikipedia.org/wiki/\u65e5\u672c");
+    expect(beside("docs/readme.md")).toBe("docs/readme.md");
+  });
+
+  it("names the place beside an address that begins with another", () => {
+    const url = "https://accounts.google.com:password@evil.example/login";
+    for (const written of [`<${url}>`, `[](${url})`]) expect(drawn(written, 200)).toBe(`${url} (evil.example/login)`);
+    expect(drawn("<https://ja.wikipedia.org/wiki/\u65e5\u672c> www.a.example <ana@a.example>", 200)).toBe("https://ja.wikipedia.org/wiki/\u65e5\u672c www.a.example ana@a.example");
+  });
+
   it("keeps what a reply says when it is not Markdown at all", () => {
     expect(drawn("a < b && c > d\n  two   spaces\n#hashtag 5 * 3 * 2 snake_case_name ~/file~", 80)).toBe("a < b && c > d\ntwo   spaces\n#hashtag 5 * 3 * 2 snake_case_name ~/file~");
     expect(drawn("", 80)).toBe("");

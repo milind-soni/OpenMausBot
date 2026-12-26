@@ -48,7 +48,7 @@ describe("terminal lines", () => {
 
   it("links only to a web or mail address, and never lets one end the sequence", () => {
     expect(linkTarget("https://example.com/a?b=1")).toBe("https://example.com/a?b=1");
-    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "https://a.b/\u001b\\x", "https://a.b/ü", "https://a b"]) expect(linkTarget(bad)).toBeUndefined();
+    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "https://a.b/\u001b\\x", "https://a.b/ü", "https://a b", "https://[", "https://good.example:x@evil.example", "https://good.example@evil.example"]) expect(linkTarget(bad)).toBeUndefined();
     const screen = new Screen(20, 2);
     screen.write(encode([span("docs", { link: "https://example.com" }), span(" plain"), span("bad", { link: "javascript:1" })], 24));
     expect([screen.linkAt(0, 0), screen.linkAt(0, 5), screen.linkAt(0, 11)]).toEqual(["https://example.com", "", ""]);
