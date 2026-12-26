@@ -47,6 +47,12 @@ export const BROWSER_ACTION_ROUTE = {
   path: /^\/api\/bots\/[\w-]+\/browser\/action$/,
 } as const;
 
+/** Stills of the isolated browsers a room's bots use: the same grant as watching a bot's browser. */
+export const ROOM_BROWSER_PREVIEWS_ROUTE = {
+  method: "GET",
+  path: /^\/api\/groups\/[\w-]+\/browser-previews(?:\/[\w-]+\/[\w-]+)?$/,
+} as const;
+
 /** The harness grants it only while a person holds that bot's computer. */
 export const LOCAL_VM_JOIN_ROUTE = {
   method: "POST",
@@ -79,7 +85,8 @@ export function isCloudDesktopAccess(method: string, path: string): boolean {
  * already past the line. */
 export function isBrowserControlAccess(method: string, path: string): boolean {
   return (method === BROWSER_LIVE_ROUTE.method && BROWSER_LIVE_ROUTE.path.test(path))
-    || (method === BROWSER_ACTION_ROUTE.method && BROWSER_ACTION_ROUTE.path.test(path));
+    || (method === BROWSER_ACTION_ROUTE.method && BROWSER_ACTION_ROUTE.path.test(path))
+    || (method === ROOM_BROWSER_PREVIEWS_ROUTE.method && ROOM_BROWSER_PREVIEWS_ROUTE.path.test(path));
 }
 
 /** A Vault item's own route: the store names every item with randomUUID(). */
@@ -378,6 +385,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/groups\/[\w-]+\/meetings$/ },
   { method: "POST", path: /^\/api\/groups\/[\w-]+\/meetings\/[\w-]+\/(?:beat|hearing|end)$/ },
   { method: "GET", path: /^\/api\/groups\/[\w-]+\/meetings\/[\w-]+\/open-items$/ },
+  // A room's own actions: delete (the harness refuses a working room), the shared order (only rooms the device sees), and
+  // a fork from one of its finished messages. The browser stills are behind the device's browser grant.
+  { method: "DELETE", path: /^\/api\/groups\/(?!order$)[\w-]+$/ },
+  { method: "PUT", path: /^\/api\/groups\/order$/ },
+  { method: "POST", path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+\/forks$/ },
+  ROOM_BROWSER_PREVIEWS_ROUTE,
 
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages$/ },
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/goals$/ },
