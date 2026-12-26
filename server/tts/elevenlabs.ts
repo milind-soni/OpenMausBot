@@ -207,7 +207,7 @@ export function synthesize(text: string, voiceId: string, key: string, api: stri
 }
 
 /** Speech-to-text with Scribe, for listening where no Fish Audio key is saved. Only the person's own key comes here. */
-export async function transcribe(audio: Uint8Array, mime: RecordingMime, key: string, api: string, language?: string, noVerbatim = false): Promise<string> {
+export async function transcribe(audio: Uint8Array, mime: RecordingMime, key: string, api: string, signal: AbortSignal, language?: string, noVerbatim = false): Promise<string> {
   const form = new FormData();
   form.append("model_id", HEARING_MODEL);
   if (language) form.append("language_code", language);
@@ -221,7 +221,7 @@ export async function transcribe(audio: Uint8Array, mime: RecordingMime, key: st
       headers: { "xi-api-key": key },
       body: form,
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal,
     });
   } catch {
     throw userErrorThrown("serverError.voice.elevenLabsTranscribeConnection");

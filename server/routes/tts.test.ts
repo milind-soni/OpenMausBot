@@ -272,7 +272,7 @@ describe("a compressed recording", () => {
     expect(heard).toEqual([expect.objectContaining({ url: expect.stringMatching(/\/tools\/asr$/), name: "speech.wav", type: "audio/wav" })]);
     expect(wavSeconds(heard[0]!.bytes)).toBe(2);
     service();
-    expect((await send(oggSilence(121), deepseekCfg))[0]![0]).toBe(413);
+    expect(await send(oggSilence(121), deepseekCfg)).toEqual([[413, { error: "DeepSeek hears at most 120 seconds at once." }]]);
     expect(heard).toEqual([]);
   });
 
@@ -300,6 +300,20 @@ describe("a compressed recording", () => {
     answering([], [""]);
     expect(await send(wav(1), fishCfg, "audio/wav")).toEqual([[200, { text: "" }]]);
     expect(heard).toHaveLength(1);
+  });
+
+  it.each([["Fish Audio", fishCfg], ["ElevenLabs", elevenCfg]] as const)("has one time limit for both sends to %s", async (_name, cfg) => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      service(400);
+      expect(await send(oggSilence(2), cfg)).toEqual([[200, { text: "words" }]]);
+      expect(timeout.mock.calls).toEqual([[60_000]]);
+      const [first, second] = vi.mocked(fetch).mock.calls.map(([, init]) => init?.signal);
+      expect(first).toBeInstanceOf(AbortSignal);
+      expect(second).toBe(first);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it.each([401, 402, 403, 413, 429, 500, 503])("is not sent again after a %s", async (status) => {

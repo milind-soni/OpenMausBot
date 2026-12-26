@@ -158,7 +158,12 @@ function micFailure(error: unknown): End {
 const transcribe = (body: Uint8Array<ArrayBuffer>, type: "audio/ogg" | "audio/wav", signal: AbortSignal) =>
   api<{ text?: string }>("/api/tts/transcribe", { method: "POST", body, headers: { "content-type": type }, signal, timeoutMs: UPLOAD_TIMEOUT_MS });
 
-/** Compressed where the browser can and the server takes it (one from before Ogg Opus answers 400), else as WAV. */
+/** What a server answers to a compressed recording it cannot read, and a server older than Ogg Opus to any. */
+const NOT_COMPRESSED = ["invalid_ogg_opus", "content-type must be audio/wav"];
+const refusedCompressed = (error: unknown) =>
+  error instanceof ApiError && error.status === 400 && NOT_COMPRESSED.includes(String(error.body?.error));
+
+/** Compressed where the browser can and the server takes it, else as WAV. */
 async function transcribeSmallest(frames: Float32Array[], signal: AbortSignal) {
   const compressed = await encodeOggOpus(frames, SAMPLE_RATE);
   signal.throwIfAborted();
@@ -166,7 +171,7 @@ async function transcribeSmallest(frames: Float32Array[], signal: AbortSignal) {
     try {
       return await transcribe(compressed, "audio/ogg", signal);
     } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 400) throw error;
+      if (!refusedCompressed(error)) throw error;
       signal.throwIfAborted();
     }
   }

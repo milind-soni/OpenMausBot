@@ -339,9 +339,9 @@ describe("Fish Audio listener", () => {
     expect(lines).toEqual([{ partial: false, text: "hello bot" }]);
   });
 
-  it("sends WAV to a server that does not take the compressed one", async () => {
+  it.each(["content-type must be audio/wav", "invalid_ogg_opus"])("sends WAV to a server that answers %s to the compressed one", async (answer) => {
     sent.encode.mockResolvedValue(new Uint8Array(3));
-    sent.api.mockRejectedValueOnce(new ApiError("content-type must be audio/wav", 400));
+    sent.api.mockRejectedValueOnce(new ApiError(answer, 400, { error: answer }));
     await dictate();
     expect(types()).toEqual(["audio/ogg", "audio/wav"]);
     expect(new TextDecoder().decode(sent.api.mock.calls[1]![1].body.slice(0, 4))).toBe("RIFF");
@@ -349,9 +349,9 @@ describe("Fish Audio listener", () => {
     expect(ends).toEqual([{ code: 0, reason: "completed" }]);
   });
 
-  it.each([401, 402, 409, 413, 429, 502])("does not send again after a %s", async (status) => {
+  it.each([400, 401, 402, 409, 413, 429, 502])("does not send again after a %s", async (status) => {
     sent.encode.mockResolvedValue(new Uint8Array(3));
-    sent.api.mockRejectedValue(new ApiError("no", status));
+    sent.api.mockRejectedValue(new ApiError("no", status, { error: "no" }));
     await dictate();
     expect(types()).toEqual(["audio/ogg"]);
     expect(ends).toEqual([{ code: 1, reason: "transcribe-failed", message: "no" }]);
