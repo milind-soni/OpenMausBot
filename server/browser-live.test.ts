@@ -5,6 +5,7 @@ import { BrowserRuntime } from "./browser-runtime.ts";
 import { HOLD_LIMITS } from "./browser/hold.ts";
 import { BrowserActionFailedError, BrowserLive, browserRestartRefusal, browserStreamPort, normalizeBrowserLiveMessage, parseBrowserLiveAction } from "./browser-live.ts";
 import type { Cdp, CdpListeners } from "./browser-sites.ts";
+import { LONG_TABS, slowStream } from "./testing/slow-stream.ts";
 
 const execute = vi.hoisted(() => vi.fn());
 const nativeClose = vi.hoisted(() => vi.fn());
@@ -26,7 +27,7 @@ class ResponseFixture extends EventEmitter {
   headers: Record<string, string> = {};
   writeHead(_status: number, headers: Record<string, string>) { this.headersSent = true; this.headers = headers; }
   flushHeaders() {}
-  write(value: string) { this.chunks.push(value); return !this.backpressure; }
+  write(value: string | Uint8Array) { this.chunks.push(String(value)); return !this.backpressure; }
   end() { this.writableEnded = true; }
   destroy() { this.destroyed = true; this.emit("close"); }
   events(type: string) {
@@ -463,6 +464,22 @@ describe("authenticated browser viewer relay", () => {
     expect(a.res.writableEnded).toBe(false); expect(a.res.destroyed).toBe(false);
     expect(a.socket.messages).toEqual([{ type: "ack", seq: 1 }, { type: "ack", seq: 3 }]);
   });
+  it("goes on once a slow view has taken long titles outside ASCII", async () => {
+    const stream = await slowStream();
+    try {
+      await live.open({ botId: "bot-a", session: "profile-a", owner: "admin-a", isCurrent: () => true, res: stream.res,
+        spec: { command: "/trusted/agent-browser", args: ["mcp", "--tools", "core"], env: { AGENT_BROWSER_SESSION: "profile-a", AGENT_BROWSER_SOCKET_DIR: "/isolated/socket" } } });
+      const socket = SocketFixture.instances.at(-1)!;
+      await stream.fill(() => socket.receive({ type: "tabs", tabs: LONG_TABS }));
+      await stream.read();
+      await vi.waitFor(() => {
+        socket.receive({ type: "url", url: "https://example.com/after" });
+        expect(stream.text()).toContain("https://example.com/after");
+      }, 5_000);
+    } finally {
+      await stream.close();
+    }
+  }, 15_000);
   it("tells its view how many inputs one request may carry", async () => {
     const { res } = await open();
     expect(res.events("ready")[0]).toMatchObject({ inputBatch: 64 });

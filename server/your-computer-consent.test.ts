@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { claimWithYourComputerConsent, yourComputerCallFrom, YourComputerDeclined } from "./your-computer-consent.ts";
+import { botsWorking } from "./bots-working.ts";
+import { Store } from "./store.ts";
+import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, resolveYourComputerAsk, yourComputerCallFrom, yourComputerCallWaits, YourComputerDeclined } from "./your-computer-consent.ts";
 
 describe("claimWithYourComputerConsent", () => {
   const run = (levels: boolean[], answer: "allow" | "deny" = "allow") => {
@@ -43,5 +45,24 @@ describe("what a call on the person's computer asks about", () => {
     expect(yourComputerCallFrom(new URLSearchParams("files=1&app=Chrome"))).toEqual({ files: true });
     expect(yourComputerCallFrom(new URLSearchParams("files=yes&app=Chrome"))).toEqual({ app: "Chrome" });
     expect(yourComputerCallFrom(new URLSearchParams(""))).toBeUndefined();
+  });
+});
+
+describe("a room turn that asks to use the person's computer", () => {
+  it.each(["allowed", "denied", "closed"] as const)("waits on them until the card is %s, then works again", async (end) => {
+    const store = new Store(() => ({ instanceId: "claude", model: "m" }));
+    const bot = store.createBot({ name: "Scout" });
+    const { threadId } = store.createGroup("Launch", [bot.id]);
+    store.setActivity(bot.id, "working", threadId);
+    const returned = yourComputerCallWaits({ threadId, generation: "turn" });
+    const asked = askToUseYourComputer({ store }, bot, { threadId, generation: "turn" }).then(() => "allowed", () => "refused");
+    expect(store.roomActivities.of(bot.id, threadId).activity).toBe("waiting-on-you");
+    expect(botsWorking(store)).toBe(false);
+    if (end === "closed") cancelYourComputerAsks(threadId, "turn");
+    else resolveYourComputerAsk(store.messagesFor(threadId).at(-1)!.card!.requestId!, end === "allowed" ? "allow" : "deny");
+    expect(await asked).toBe(end === "allowed" ? "allowed" : "refused");
+    expect(store.roomActivities.of(bot.id, threadId).activity).toBe("working");
+    expect(botsWorking(store)).toBe(true);
+    returned();
   });
 });

@@ -5,6 +5,7 @@ import { randomUuid } from "@/lib/random-uuid";
 import { isNoAiRefusal } from "./chat-error";
 import { optimisticUserMessage } from "./optimistic-send";
 import type { Action, AppState, Bot, Message } from "./store";
+import { rememberOwnChat, teamChats } from "./team-chats";
 
 /** The first message sent in a blank chat, drawn at once while its conversation is made; `failed` when that could not be. */
 export type NewChatPending = { message: Message; failed?: string };
@@ -22,7 +23,7 @@ const THREAD_PREFIX = "new-chat-";
 export const newChatThreadId = (botId: string) => `${THREAD_PREFIX}${botId}`;
 export const isNewChatThread = (threadId: unknown): threadId is string => typeof threadId === "string" && threadId.startsWith(THREAD_PREFIX);
 
-const LEAVING = new Set<Action["type"]>(["select", "switchTask", "taskSwitched", "newGroupTask", "switchGroupTask", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showTeamBots", "showDirect", "showAnnouncements", "showSkills"]);
+const LEAVING = new Set<Action["type"]>(["select", "switchTask", "taskSwitched", "newGroupTask", "switchGroupTask", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showTeam", "showTeamBots", "showDirect", "showAnnouncements", "showSkills"]);
 
 /** The reducer's first step: `done` when the action belongs to the blank chat alone and the rest of the reducer must not
  * see it. */
@@ -115,7 +116,9 @@ export function createNewChat(effects: Effects) {
     heldWhileMaking.set(open.session, open.held);
     const ahead = prepared.get(open.session)?.threadId ?? Promise.resolve(null);
     prepared.delete(open.session);
+    const team = teamChats()?.teamId;
     const made = ahead.catch(() => null).then(() => effects.create(open.botId, open.projectId, keyOf(open.session))).then(({ bot }) => {
+      if (team) rememberOwnChat(team, bot.threadId);
       const now = effects.state().newChat;
       if (now?.session === open.session && now.botId === open.botId) effects.dispatch({ type: "taskSwitched", bot });
       for (const held of heldWhileMaking.get(open.session) ?? open.held) effects.dispatch({ ...held, threadId: bot.threadId });

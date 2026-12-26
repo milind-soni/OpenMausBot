@@ -1,10 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { createRoomSpeechConsent } from "./room-speech-consent.mjs";
 
-/** Per selected desktop page. No speech data goes to a renderer, including on failure. */
+const micCode = value => typeof value === "string" && /^[a-z]+(?:-[a-z]+){0,5}$/.test(value) ? value : "microphone";
+
+/** While the microphone is open with no approval stream to end the call, the server is asked this often whether it still
+ * may be: a device removed elsewhere stops listening here. */
+export const LIVE_CHECK_MS = 10_000;
+
+/** Per selected desktop page. No speech data goes to a renderer, including on failure: a call that ends says only why, as
+ * "person", "told", "approval", "connection", "signed-out", "microphone" or the speech helper's own code.
+ * `approve` resolves to a grant, or to true where the server takes this session's speech with no approved Mac. */
 export function createRoomSpeechSession({ page, selected, speech, paired, fetch, approve, confirm, indicator, notify }) {
   let active;
-  function stop() {
+  function stop(why) {
+    if (active) active.why ??= why;
     active?.gate.stop();
   }
 
@@ -17,14 +26,18 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
       active = undefined;
       const owner = state.turn?.owner;
       if (owner) speech.stop(owner);
+      clearInterval(state.watch);
       state.dismiss?.();
-      notify("ended");
+      notify("ended", state.why ?? (state.approving ? "approval" : undefined));
     }
     const gate = createRoomSpeechConsent({
       fetch, paired, stop: close,
-      confirm: (detail, signal) => {
+      confirm: async (detail, signal) => {
         state.detail = detail;
-        return selected() && confirm(detail, signal);
+        if (!selected()) return false;
+        const allowed = await confirm(detail, signal);
+        if (allowed !== true && !signal.aborted) state.why ??= "person";
+        return allowed;
       },
     });
     state.gate = gate;
@@ -38,13 +51,17 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
     }
     try {
       if (approve) {
-        state.grant = await approve(call, fetch);
-        if (!state.grant || !await call.check() || !call.current() || !selected() || speech.busy()) {
+        state.approving = true;
+        const approval = await approve(call, fetch);
+        if (approval === true) watch(state, call);
+        else state.grant = approval;
+        state.approving = !approval;
+        if (!approval || !await call.check() || !call.current() || !selected() || speech.busy()) {
           call.stop();
           return false;
         }
       }
-      state.dismiss = indicator(state.detail, call.stop);
+      state.dismiss = indicator(state.detail, () => stop("person"));
       if (typeof state.dismiss !== "function" || !call.current()) {
         call.stop();
         return false;
@@ -55,6 +72,17 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
       call.stop();
       return false;
     }
+  }
+
+  function watch(state, call) {
+    let asking = false;
+    state.watch = setInterval(() => {
+      if (!state.turn?.owner) return;
+      if (asking) return call.stop();
+      asking = true;
+      void call.check().finally(() => { asking = false; });
+    }, LIVE_CHECK_MS);
+    state.watch.unref?.();
   }
 
   function pause() {
@@ -81,6 +109,7 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
     }
     async function transcript(line) {
       if (!mine() || !turn.owner) return;
+      if (line.error) state.why ??= micCode(line.error);
       if (line.error || !valid()) return call.stop();
       if (line.partial !== false) return;
       const owner = turn.owner;
@@ -110,10 +139,12 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
         if (mine()) call.stop();
         return false;
       }
-      const end = () => {
-        if (mine() && turn.owner) call.stop();
+      const end = info => {
+        if (!mine() || !turn.owner) return;
+        state.why ??= micCode(info?.reason);
+        call.stop();
       };
-      turn.owner = { transcript, replaced: end, end };
+      turn.owner = { transcript, replaced: () => end(), end };
       speech.start(turn.owner, { endpointMs: Number.isFinite(endpointMs) ? endpointMs : 1200 });
       return mine();
     } catch {

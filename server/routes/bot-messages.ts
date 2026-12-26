@@ -33,7 +33,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
 import { pendingDirectSend, settleRecordedSteers, type DirectSendInput, type DirectSendReceipt } from "../direct-send.ts";
-import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
+import { cancelSteeredMessage, hasQueuedSteeredMessages, holdSteeredQueue, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue, withQueueHeldBack } from "../steer-queue.ts";
 import { handleBotQueueReorder } from "./bot-queue-reorder.ts";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
@@ -48,7 +48,7 @@ import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
 import { createPutBackTurnFiles, redoStep, type PutBackFiles } from "./put-back-files.ts";
-import { isTurnCommand } from "../turn-commands.ts";
+import { isTurnCommand } from "../turn-commands.ts"; import type { createQueuedSteers } from "../host/queued-steers.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { ReviewReport } from "../skill-review.ts";
 import { refineFocus } from "../review-signals.ts";
@@ -68,6 +68,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   ownsPointUpload?(auth: RequestAuth, name: string): boolean;
   pointEnabled?(): boolean;
   admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
+  ownCloudSpeech?: import("../own-cloud-speech.ts").OwnCloudSpeech;
   speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
   speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>;
   store: Pick<Store,
@@ -80,8 +81,9 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   skipBotForPersonMention?(bot: BotRecord, threadId: string, text: string, mentions?: readonly string[]): boolean;
   routines(): RoutineManager | null;
   reviewSkillsNow?(botId: string, threadId: string, focus?: string, later?: (report: ReviewReport) => void): Promise<ReviewReport> | null;
-  reviewSkillsLine?(botId: string, threadId: string, state: "started" | "nothing" | "queued" | "failed"): void;
+  /** On a Team Cloud: why this person may not have a bot's skills reviewed, which changes them for everyone. */ reviewRefusal?(auth: RequestAuth, bot: BotRecord): { error: string } | null; reviewSkillsLine?(botId: string, threadId: string, state: "started" | "nothing" | "queued" | "failed"): void;
   handoffs: Pick<Handoffs, "current" | "steered">;
+  queuedSteers?: Pick<ReturnType<typeof createQueuedSteers>, "beforeSteer" | "beforeStopAndSend">;
   /** The turn running in a thread now, as its runtime events name it. */
   liveTurn(threadId: string): string | undefined;
   phoneSecretSubmissions: Pick<PhoneSecretSubmissionRegistry, "hasThread">;
@@ -358,7 +360,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const refine = !guarded && !press && !appSent && !pointed && !pageAttached ? refineFocus(text) : null;
       // A resent /refine answers with the line already saved and starts no second review.
       const resent = refine !== null && retried && sendId ? acceptedSendMatch(store.messagesFor(threadId), sendId, text) : null;
-      if (resent?.kind === "match") return json(res, 202, { ok: true, threadId, message: resent.message });
+      if (resent?.kind === "match") return json(res, 202, { ok: true, threadId, message: resent.message }); const mayNot = refine !== null ? deps.reviewRefusal?.(auth, bot) : null; if (mayNot) return json(res, 403, mayNot);
       const reviewLine = (report: ReviewReport) => {
         const line = reviewLineState(report);
         if (line) deps.reviewSkillsLine?.(bot.id, threadId, line);
@@ -468,17 +470,20 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const body = await readBody(req);
       requirePinnedClientThread(m[1], body?.threadId);
       const bot = requestedTaskBot(m[1], body?.threadId);
-      // Hold the whole queue atomically: a racing settle drains it or this request steers it, never both.
-      const held = holdSteeredQueue(bot.id, bot.threadId, m[2]);
+      const currentAtStart = store.projectBotForTask(bot.id, bot.threadId);
+      const instance = currentAtStart?.busy ? runningTurnInstance(currentAtStart, bot.threadId) : undefined;
+      // Hold what steers atomically: a racing settle drains it or this request steers it, never both. A command keeps
+      // waiting for its own turn, and never keeps the messages around it from joining this one.
+      const held = holdSteeredQueue(bot.id, bot.threadId, m[2],
+        (item) => instance?.adapter.capabilities.agentsMcp === true && !item.peerAsk && isTurnCommand(item.text));
       if (!held) return json(res, 404, { error: "no such queued message" });
+      if (!held.items.length) return json(res, 200, { ok: true, queued: true, threadId: bot.threadId });
       const senders = held.items.map((item) => item.sender);
       const waitsItsTurn = owners.joinRefusal(auth, bot.threadId, senders);
       if (waitsItsTurn) {
         restoreHeldSteeredQueue(held);
         return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
       }
-      const currentAtStart = store.projectBotForTask(bot.id, bot.threadId);
-      const instance = currentAtStart?.busy ? runningTurnInstance(currentAtStart, bot.threadId) : undefined;
       const engineCanSteer = Boolean(currentAtStart?.busy && instance?.adapter.capabilities.queueing && instance.adapter.steer);
       const steerInput = extractSteerImages(held.items.map((item) => item.prompt));
       const steerAdmission = admit("direct-busy", {
@@ -486,7 +491,6 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
         pendingComputerSelection: pendingComputerSelection(bot.threadId),
         engineCanSteer,
-        ownTurn: instance?.adapter.capabilities.agentsMcp === true && held.items.some((item) => !item.peerAsk && isTurnCommand(item.text)),
       });
       if (steerAdmission.action === "queue" && steerAdmission.blockedBy) {
         restoreHeldSteeredQueue(held);
@@ -495,12 +499,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const prompt = (steerInput?.texts ?? held.items.map((item) => item.prompt)).join("\n\n");
       const images = steerInput?.images ?? [];
       const steerTarget = handoffs.current(bot.threadId);
-      const turn = liveTurn(bot.threadId);
+      const turn = liveTurn(bot.threadId), waitOnTurn = deps.queuedSteers?.beforeSteer(bot.id, bot.threadId);
       let steered: SteerOutcome = "refused";
       if (steerAdmission.action === "steer" && instance?.adapter.steer) {
-        steered = await (images.length > 0 && instance.adapter.capabilities.steerImages
-          ? instance.adapter.steer(bot.threadId, prompt, images)
-          : instance.adapter.steer(bot.threadId, prompt))
+        const steer = instance.adapter.steer.bind(instance.adapter), native = images.length > 0 && instance.adapter.capabilities.steerImages;
+        steered = await withQueueHeldBack(bot.threadId, drainQueuedSends, () => native ? steer(bot.threadId, prompt, images) : steer(bot.threadId, prompt))
           .catch((): SteerOutcome => "indeterminate");
       }
       const current = store.projectBotForTask(bot.id, bot.threadId);
@@ -531,6 +534,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         for (const message of messages) handoffs.steered(bot.threadId, steerTarget, instance?.instanceId, message.id);
         const queueIds = held.items.map((item) => item.messageId);
         settleRecordedSteers(queueIds);
+        if (sameRun && (auth.kind === "session" || DESKTOP_MANAGED)) waitOnTurn?.(held.items, messages, steered === "steered");
+        if (!current.busy && hasQueuedSteeredMessages(bot.id, bot.threadId)) drainQueuedSends();
         return json(res, 200, { ok: true, steered: true, threadId: bot.threadId, messages, queueIds });
       }
       if (delivered) {
@@ -934,9 +939,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // The turn the person saw running. Once it is over (the second click of a double click), the Stop is done:
       // the turn after it, often their queued message, is not theirs to stop with it.
       const turnId = typeof body.turnId === "string" ? body.turnId : undefined;
-      if (body.turnId !== undefined && (!turnId || turnId.length > 200)) {
-        return json(res, 400, { error: "turnId must name a turn" });
-      }
+      if (body.turnId !== undefined && (!turnId || turnId.length > 200)) return json(res, 400, { error: "turnId must name a turn" });
+      const stop = (threadId: string) => {
+        if (body.sendQueued === true) deps.queuedSteers?.beforeStopAndSend(bot.id, threadId);
+        return stopThreadForPerson(bot.id, threadId, messageSender(auth));
+      };
       const stopRefused = (threadId: string): boolean => {
         const refusal = owners.stopRefusal(auth, threadId);
         if (refusal) json(res, 403, { error: refusal, code: "stop_not_yours" });
@@ -945,7 +952,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (typeof expectedThreadId === "string" && store.taskByThread(bot.id, expectedThreadId)) {
         if (!stopReachesLiveTurn(turnId, liveTurn(expectedThreadId))) return json(res, 200, { ok: true, outcome: "already-stopped" });
         if (stopRefused(expectedThreadId)) return;
-        await stopThreadForPerson(bot.id, expectedThreadId, messageSender(auth));
+        await stop(expectedThreadId);
         return json(res, 200, { ok: true });
       }
       const directClaim = directTurnDispatchClaims.get(bot.threadId);
@@ -984,7 +991,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
       if (!stopReachesLiveTurn(turnId, liveTurn(expectedThreadId ?? bot.threadId))) return json(res, 200, { ok: true, outcome: "already-stopped" });
       if (stopRefused(expectedThreadId ?? bot.threadId)) return;
-      await stopThreadForPerson(bot.id, expectedThreadId ?? bot.threadId, messageSender(auth));
+      await stop(expectedThreadId ?? bot.threadId);
       return json(res, 200, { ok: true });
     }
     return PASS;

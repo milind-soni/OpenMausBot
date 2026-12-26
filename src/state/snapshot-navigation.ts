@@ -19,7 +19,7 @@ export function advancesSelection(action: Action, state: AppState): boolean {
       return !action.preserveSelection;
     case "select": case "newTask": case "switchTask": case "newGroupTask": case "switchGroupTask":
     case "showChat": case "showRoutines": case "showTeamMap": case "showFiles": case "showWebPanel":
-    case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showTeamBots":
+    case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showTeam": case "showTeamBots":
     case "showDirect": case "showAnnouncements": case "showSkills": case "openForkPanel":
       return true;
     default:
@@ -32,7 +32,7 @@ export function switchedBot(previous: Bot, snapshot: Bot): Bot {
     ...previous, ...snapshot,
     computer: snapshot.computer, toolScope: snapshot.toolScope, managedSections: snapshot.managedSections,
     vpsAlias: snapshot.vpsAlias, liveVoice: snapshot.liveVoice, liveOverride: snapshot.liveOverride, newThreadModel: snapshot.newThreadModel,
-    messages: snapshot.messages ?? [], hasMore: snapshot.hasMore,
+    threadCounts: snapshot.threadCounts, messages: snapshot.messages ?? [], hasMore: snapshot.hasMore,
     awaitingThreadSnapshot: false, switchingTo: undefined,
   };
 }
@@ -86,12 +86,19 @@ export function visibleMessages(bot: Pick<Bot, "messages" | "activeLeafId">): Me
   return path;
 }
 
+type Listed = Pick<Bot, "id" | "hidden">;
+
+/** Where the page goes when it has no conversation to stay on: `home`, the person's own MausBot on a Team Cloud, else the
+ * first bot that is not archived. */
+export const homeSelection = (bots: readonly Listed[], home: string | undefined): string =>
+  (bots.find((bot) => bot.id === home && !bot.hidden) ?? bots.find((bot) => !bot.hidden) ?? bots[0])?.id ?? "";
+
 /** The conversation a snapshot opens on: the one already open when the snapshot still has it, else the one to resume,
- * else the first bot. */
-export function hydratedSelectedId(selectedId: string, bots: readonly Pick<Bot, "id" | "hidden">[], groups: readonly Pick<Group, "id">[], resumeId: string | undefined): string {
+ * else `home`. */
+export function hydratedSelectedId(selectedId: string, bots: readonly Listed[], groups: readonly Pick<Group, "id">[], resumeId: string | undefined, home?: string): string {
   const known = (id: string) => bots.some((b) => b.id === id) || groups.some((g) => g.id === id);
   const resumed = resumeId && (bots.some((b) => b.id === resumeId && !b.hidden) || groups.some((g) => g.id === resumeId)) ? resumeId : "";
-  return selectedId && known(selectedId) ? selectedId : resumed || (bots[0]?.id ?? "");
+  return selectedId && known(selectedId) ? selectedId : resumed || homeSelection(bots, home);
 }
 
 export function navigatedSince(

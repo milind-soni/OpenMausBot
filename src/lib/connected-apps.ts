@@ -1,5 +1,5 @@
 import { api } from "@/state/store";
-import { unlessRefused } from "@/lib/admin-scope";
+import { asAdmin } from "@/lib/admin-scope";
 import { readCachedInventory, writeCachedInventory } from "@/lib/connected-apps-cache";
 import type { ConnectorStatus } from "@/lib/connector-status";
 
@@ -42,7 +42,7 @@ export function preloadConnectedApps(force = false, background = false): Promise
   }
   if (connectorStatusRequest) return connectorStatusRequest;
   type ConnectedAnswer = { services?: Record<string, ConnectorStatus>; credentialStore?: string; inventoryComplete?: boolean; ownApps?: boolean };
-  connectorStatusRequest = unlessRefused<ConnectedAnswer | null>("/api/connectors/connected", () => api("/api/connectors/connected", force || background ? { ...(force ? { headers: { "cache-control": "no-cache" } } : {}), ...(background ? { background: true } : {}) } : undefined), null)
+  connectorStatusRequest = asAdmin<ConnectedAnswer | null>("/api/connectors/connected", () => api("/api/connectors/connected", force || background ? { ...(force ? { headers: { "cache-control": "no-cache" } } : {}), ...(background ? { background: true } : {}) } : undefined), null)
     .then((response): ConnectorInventory => {
       if (!response) return REFUSED_INVENTORY;
       ownAppsHere = response.ownApps === true;

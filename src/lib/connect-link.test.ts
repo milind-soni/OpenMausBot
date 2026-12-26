@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { takeConnectRequest } from "./connect-link";
+import { CUSTOMERS_LINK, takeConnectRequest } from "./connect-link";
 
 it("a bot's connect link opens the page that connects it and leaves the address clean", () => {
   expect(takeConnectRequest("https://omb-u-1.fly.dev/?connect=mcp%3Alinear&x=1#top")).toEqual({ rest: "/?x=1#top", surface: "mcp" });
@@ -17,4 +17,8 @@ it("a Team admin link from the Admin opens a Team Cloud's apps, MCP servers, key
   expect(takeConnectRequest("https://omb-t-1.fly.dev/?connect=bots&x=1")).toEqual({ rest: "/?x=1", teamAdminSection: "botAccess" });
   expect(takeConnectRequest("https://omb-t-1.fly.dev/?connect=vault")).toEqual({ rest: "/", teamAdminSection: "logins" });
   expect(takeConnectRequest("https://omb-t-1.fly.dev/?connect=mcp%3ABad%20Name")).toEqual({ rest: "/", surface: "apps" });
+});
+
+it("the sign-in link for SDK customers opens them in Settings", () => {
+  expect(takeConnectRequest(`https://admin.example.test${CUSTOMERS_LINK}`)).toEqual({ rest: "/", customers: true });
 });

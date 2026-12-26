@@ -1,3 +1,4 @@
+import { readAdvancedMode } from "../lib/interface-mode";
 import { readLastConversation } from "../lib/last-conversation";
 import { serverFetch } from "../lib/relay-server";
 
@@ -7,10 +8,12 @@ export const MESSAGE_PAGE_SIZE = 200;
  * the sidebar, the unread divider or the team map reads an older line. */
 export const SNAPSHOT_TAIL = 20;
 
-/** Every bot and room, with one page of each conversation in `open` and a tail of the others. */
+/** Every bot and room, with one page of each conversation in `open` and a tail of the others, without the finished runs
+ * of automations (left-out-runs.ts). In Simple mode a Team Cloud is asked for each bot on the person's own chat (`own`);
+ * any other server ignores that. */
 export function chatSnapshotPath(open: ReadonlyArray<string | null | undefined>): string {
   const ids = [...new Set(open.filter(Boolean))].map((id) => encodeURIComponent(id!)).join(",");
-  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}${ids ? `&open=${ids}` : ""}`;
+  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}&runs=active&rooms=tail${readAdvancedMode() ? "" : "&own=1"}${ids ? `&open=${ids}` : ""}`;
 }
 
 /** The snapshot a fresh store asks for first: nothing selected yet, the last conversation to resume. */

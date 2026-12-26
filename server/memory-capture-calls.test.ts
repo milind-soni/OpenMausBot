@@ -110,6 +110,7 @@ describe("capture calls", () => {
   const HELPER: UpkeepBot = { id: "bot-calls-helper", name: "Pixel" };
   let bots: UpkeepBot[];
   let captures: { botId: string; prompt: string }[];
+  let askers: (string | undefined)[];
   let organizes: number;
   let running: number;
   let most: number;
@@ -121,8 +122,9 @@ describe("capture calls", () => {
   const loop = () => createMemoryUpkeep({
     bots: () => bots,
     bot: (id) => bots.find((bot) => bot.id === id),
-    engine: (botId) => ({
+    engine: (botId, asker) => ({
       generateText: async (prompt) => {
+        askers.push(asker);
         if (prompt.includes(ORGANIZE_MARKER)) {
           organizes += 1;
           return '{"moves": []}';
@@ -170,6 +172,7 @@ describe("capture calls", () => {
     rmSync(WORKSPACES_DIR, { recursive: true, force: true });
     bots = [LEAD, HELPER];
     captures = [];
+    askers = [];
     organizes = 0;
     running = 0;
     most = 0;
@@ -198,6 +201,21 @@ describe("capture calls", () => {
     expect(captures[0]!.prompt).toContain("6 separate conversations");
     for (let i = 1; i <= 6; i += 1) expect(captures[0]!.prompt).toContain(`Conversation ${i}:\nPerson: ${note(i)}\nScout: ${ACK}`);
     expect(memory(LEAD.id)).toContain('from chat "t3" (noticed) · The person keeps bees on the roof');
+  });
+
+  it("names whoever's words a call reads, and nobody when it reads two people's", async () => {
+    answer = () => JSON.stringify([{ text: "The person keeps bees on the roof", kind: "fact", evidence: "the person keeps bees on the roof" }]);
+    const upkeep = loop();
+    const read = async (turns: Array<[string, string | undefined]>) => {
+      askers = [];
+      for (const [threadId, asker] of turns) upkeep.noteTurn(LEAD.id, threadId, { person: note(1), bot: ACK, asker });
+      for (const [threadId] of turns) upkeep.flushThread(threadId);
+      await upkeep.idle();
+      return [...new Set(askers)];
+    };
+    expect(await read([["t1", "ada"], ["t1", "ada"], ["t2", "ada"]])).toEqual(["ada"]);
+    expect(await read([["t1", "ada"], ["t1", "bob"]])).toEqual([undefined]);
+    expect(await read([["t1", "ada"], ["t1", undefined]])).toEqual([undefined]);
   });
 
   it("gives two bots a call each, one after the other, never two at once", async () => {

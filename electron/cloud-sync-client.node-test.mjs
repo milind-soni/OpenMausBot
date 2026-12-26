@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,4 +105,45 @@ test("a part that times out is sent again smaller, and a timed-out download fail
   const error = await slow.download("f", "a.txt", join(dir(t), ".a.txt.omb-sync-1a2b3c4d")).catch((caught) => caught);
   assert.notEqual(error.name, "TimeoutError");
   assert.match(error.message, /too slow/);
+});
+
+/** Files fetched together from a Cloud whose answer arrives as `chunks`; `given` in the order they were ready. */
+async function fetchedTogether(chunks, files) {
+  let pulled = 0;
+  const body = () => new ReadableStream({ pull(stream) { const chunk = chunks(pulled++); if (chunk) stream.enqueue(new Uint8Array(chunk)); else stream.close(); } }, { highWaterMark: 0 });
+  const client = createSyncClient({ origin: ORIGIN, fetch: async (url) => (url.endsWith("/api/sync") ? reply(200, { fetchTogether: true }) : new Response(body())) });
+  await client.summary();
+  const given = [];
+  for await (const { file, content } of client.downloadTogether("f", files)) given.push([file.path, content.toString(), pulled]);
+  return { given, pulled, offered: client.fetchesTogether() };
+}
+const wanted = (path, content) => ({ path, size: Buffer.byteLength(content), sha256: createHash("sha256").update(content).digest("hex") });
+
+test("files together: each is given as soon as it is whole, wherever the answer was cut into pieces", async () => {
+  const files = [wanted("a", "first"), wanted("gone", "not there"), wanted("empty", ""), wanted("b", "s\u00e9cond\n[true]\n"), wanted("c", "last")];
+  const answer = Buffer.from("[true,false,true,true,true]\nfirsts\u00e9cond\n[true]\nlast");
+  for (const size of [1, 3, 7, answer.length]) {
+    const { given, offered } = await fetchedTogether((n) => (n * size < answer.length ? answer.subarray(n * size, (n + 1) * size) : null), files);
+    assert.deepEqual(given.map(([path, content]) => [path, content]), [["a", "first"], ["empty", ""], ["b", "s\u00e9cond\n[true]\n"], ["c", "last"]]);
+    assert.equal(offered, true);
+    if (size === 1) assert.ok(given[0][2] < answer.length / 1.5, "the first file did not wait for the last");
+  }
+});
+
+test("files together: an answer longer than what was asked for is not read to its end, and is not trusted again this pass", async () => {
+  const endless = Buffer.alloc(64 * 1024, 32);
+  const noLine = await fetchedTogether((n) => (n < 1_000 ? endless : null), [wanted("a", "a"), wanted("b", "b")]);
+  assert.deepEqual([noLine.given, noLine.pulled < 5, noLine.offered], [[], true, false]);
+  const more = await fetchedTogether((n) => (n === 0 ? Buffer.from("[true,true]\nab") : n < 1_000 ? endless : null), [wanted("a", "a"), wanted("b", "b")]);
+  assert.deepEqual([more.given.length, more.pulled < 5, more.offered], [2, true, false]);
+});
+
+test("files together: an answer that does not say of each file whether it is there gives nothing, and is not trusted again this pass", async () => {
+  const files = [wanted("a", "a"), wanted("b", "b")];
+  for (const line of ["[]", "[true]", "[true,1]", "[false,false,false]", "{}"]) {
+    const { given, offered } = await fetchedTogether((n) => (n === 0 ? Buffer.from(`${line}\na`) : null), files);
+    assert.deepEqual([line, given, offered], [line, [], false]);
+  }
+  const none = await fetchedTogether((n) => (n === 0 ? Buffer.from("[false,false]\n") : null), files);
+  assert.deepEqual([none.given, none.offered], [[], true]);
 });

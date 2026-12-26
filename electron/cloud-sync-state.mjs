@@ -16,6 +16,21 @@ export function openSyncState(file) {
       return new Map(db.prepare("SELECT path, sha256, size, mtime FROM base WHERE folder = ?").all(folder).map((row) => [row.path, { sha256: row.sha256, size: row.size, mtimeMs: row.mtime }]));
     },
     setBase(folder, path, row) { db.prepare("INSERT OR REPLACE INTO base VALUES (?, ?, ?, ?, ?)").run(folder, path, row.sha256, row.size, row.mtimeMs); },
+    /** Many files' rows at once, all or none: `records` are set, then `forgets` dropped. */
+    recordBase(folder, records, forgets = []) {
+      if (!records.length && !forgets.length) return;
+      const set = db.prepare("INSERT OR REPLACE INTO base VALUES (?, ?, ?, ?, ?)");
+      const drop = db.prepare("DELETE FROM base WHERE folder = ? AND path = ?");
+      db.exec("BEGIN");
+      try {
+        for (const { path, sha256, size, mtimeMs } of records) set.run(folder, path, sha256, size, mtimeMs);
+        for (const { path } of forgets) drop.run(folder, path);
+        db.exec("COMMIT");
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw error;
+      }
+    },
     dropBase(folder, path) { db.prepare("DELETE FROM base WHERE folder = ? AND path = ?").run(folder, path); },
     dropFolder(folder) { db.prepare("DELETE FROM base WHERE folder = ?").run(folder); },
     place(folder) { return db.prepare("SELECT local FROM places WHERE folder = ?").get(folder)?.local ?? null; },

@@ -1,9 +1,13 @@
 // A key is read from an environment variable or a file and never printed; an engine already set up is left alone unless --rotate.
 import { readFileSync } from "node:fs";
 
+import { whyUnread } from "../given-token.ts";
 import { EXIT, flag, usageError } from "./args.ts";
 import type { HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
+import { checkEngineKey } from "./key-check.ts";
+import { engineState } from "./model-names.ts";
+import { hostCommand } from "./output.ts";
 
 type Rec = Record<string, any>;
 
@@ -20,11 +24,11 @@ export const ENGINE_KINDS: Record<string, { config: string; instance: string; ap
   cerebras: { config: "cerebras", instance: "cerebras", baseUrl: "no" },
 };
 
-/** Never from the command line itself. */
+/** Never from the command line itself, and never repeated: the key may stand where its variable or file belongs. */
 export function readSecret(source: { env?: string; file?: string }, env: NodeJS.ProcessEnv, what: string): string {
   if (source.env !== undefined) {
     const value = env[source.env]?.trim();
-    if (!value) throw usageError(`${what}: the environment variable ${source.env} is not set`);
+    if (!value) throw usageError(`${what}: the environment variable ${/^[A-Z][A-Z0-9_]*$/.test(source.env) ? `${source.env} ` : ""}is not set`);
     return value;
   }
   if (source.file !== undefined) {
@@ -32,9 +36,9 @@ export function readSecret(source: { env?: string; file?: string }, env: NodeJS.
     try {
       value = readFileSync(source.file, "utf8").trim();
     } catch (error) {
-      throw usageError(`${what}: ${source.file} could not be read (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+      throw usageError(`${what}: its file could not be read (${whyUnread(error)})`);
     }
-    if (!value) throw usageError(`${what}: ${source.file} is empty`);
+    if (!value) throw usageError(`${what}: its file is empty`);
     return value;
   }
   throw usageError(`${what}: put the key in an environment variable or a file`);
@@ -48,6 +52,8 @@ export interface EngineRequest {
   install?: boolean;
   rotate?: boolean;
   dryRun?: boolean;
+  /** Try a new key at its provider before it is saved, and refuse one the provider refuses. */
+  check?: boolean;
   progress?(event: Rec): void;
 }
 
@@ -95,6 +101,10 @@ export async function applyEngine(client: HeadlessClient, request: EngineRequest
   const result: Rec = { ok: true, kind: request.kind, instanceId, configured: configured || changed.includes("key"), changed, ...(request.dryRun ? { dryRun: true } : {}),
     ...(unverified ? { warnings: [`${request.kind} already has a key and the server does not show its base URL, so --base-url was not written: pass --rotate to write both`] } : {}) };
   if (request.dryRun) return result;
+  if (request.check && patch.key !== undefined) {
+    const unchecked = await checkEngineKey(client, { kind: request.kind, config: kind.config, key: request.key, ...(request.baseUrl !== undefined ? { baseUrl: request.baseUrl } : {}) });
+    if (unchecked) result.warnings = [...(result.warnings ?? []), unchecked];
+  }
   if (Object.keys(patch).length) await client.json("/api/config", { method: "PUT", body: JSON.stringify({ [kind.config]: patch }) });
   if (request.install) {
     const state = ((await client.json<Rec>("/api/instances")).instances as Rec[] | undefined)?.find((instance) => instance.instanceId === instanceId)?.snapshot?.state;
@@ -118,7 +128,7 @@ export async function engineVerb(ctx: VerbContext): Promise<VerbOutcome> {
     return {
       result: { instances, keys }, exitCode: EXIT.done,
       human: [
-        ...instances.map((instance) => `${instance.instanceId} · ${instance.displayName ?? instance.driverKind} · ${instance.snapshot?.state ?? "unknown"}`),
+        ...instances.map((instance) => `${instance.instanceId} · ${instance.displayName ?? instance.driverKind} · ${engineState(instance)}`),
         `Keys set: ${Object.entries(keys).filter(([, set]) => set).map(([kind]) => kind).join(", ") || "none"}`,
       ],
     };
@@ -132,12 +142,13 @@ export async function engineVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const result = await applyEngine(client, {
     kind, key, ...(flag(ctx.flags, "base-url") ? { baseUrl: flag(ctx.flags, "base-url")!.trim() } : {}),
     onlyClaudeApi: ctx.flags["only-claude-api"] === true, install: ctx.flags.install === true,
-    rotate: ctx.flags.rotate === true, dryRun: ctx.flags["dry-run"] === true, progress: (event) => ctx.output.progress(event),
+    rotate: ctx.flags.rotate === true, check: ctx.flags["no-check"] !== true, dryRun: ctx.flags["dry-run"] === true, progress: (event) => ctx.output.progress(event),
   });
   const done = result.changed.length
     ? `${result.dryRun ? "Would set" : "Set"} ${result.changed.join(", ")} for ${kind}`
     : `${kind} was already set up; nothing changed (pass --rotate to replace its key)`;
   const installed = result.installed === undefined ? "" : result.installed === "already" ? " Its command was already installed." : " Installed its command.";
-  return { result, exitCode: EXIT.done, human: [`${done}.${installed} Bots use it as ${result.instanceId}/MODEL (openmausbot models).`,
-    ...((result.warnings ?? []) as string[]).map((line) => `warning: ${line}`)] };
+  const human = [`${done}.${installed} Bots use it as ${result.instanceId}/MODEL (openmausbot models).`,
+    ...((result.warnings ?? []) as string[]).map((line) => `warning: ${line}`)];
+  return { result, exitCode: EXIT.done, human: human.map((line) => hostCommand(line, ctx.env)) };
 }

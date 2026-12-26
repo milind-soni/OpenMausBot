@@ -1,11 +1,9 @@
 # Boat (https://docs.boat.dev/ci): while the repository variable BOAT_CI is "on", a run from this repository's own
 # branches (a push to main, a pull request, a merge group) that the repository owner both authored and started does its
-# Linux work on one 16 vCPU Boat VM, one Boat start per run: the static job runs on boat-xlarge and, after its checks,
-# runs the Linux vitest shards, behavior evals and the Linux packaged server smoke side by side
-# (scripts/ci-linux-lanes.mjs) instead of as GitHub-hosted jobs. Boat runs a public repository's job only for the users
-# on its allow-list (`boat ci public`) and fails any other at once, so every other run, a fork's, the nightly and manual
-# runs (the release lane among them), and every run while BOAT_CI is anything else run on GitHub's runners exactly as
-# before. `boat ci` and the dashboard's CI on Boat VMs tab list the Boat jobs (docs/ci.md).
+# required Linux jobs on Boat VMs, one VM a job, so they never wait for the account's GitHub runners. Boat runs a public
+# repository's job only for the users on its allow-list (`boat ci public`) and fails any other at once, so every other
+# run, a fork's, the nightly and manual runs (the release lane among them), and every run while BOAT_CI is anything else
+# run on GitHub's runners. `boat ci` and the dashboard's CI on Boat VMs tab list the Boat jobs (docs/ci.md).
 name: CI
 
 on:
@@ -51,19 +49,14 @@ jobs:
   # platform, and every smoke reports on its own. One final `CI` check
   # aggregates the required jobs (see docs/ci.md for ruleset migration).
   static:
-    name: >-
-      ${{ vars.BOAT_CI == 'on' && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
-      && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-      && github.event.pull_request.user.login == github.repository_owner)
-      && 'preflight + Linux tests (Boat)' || 'preflight' }}
+    name: preflight
     runs-on: >-
       ${{ vars.BOAT_CI == 'on' && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
       && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.user.login == github.repository_owner)
-      && 'boat-xlarge' || 'ubuntu-latest' }}
-    timeout-minutes: ${{ vars.BOAT_CI == 'on' && 45 || 15 }}
+      && 'boat' || 'ubuntu-latest' }}
+    timeout-minutes: 15
     permissions:
       contents: read
       # ci-scope reads whether the commit before a push got its own green run,
@@ -78,6 +71,15 @@ jobs:
       packaged_server_os: ${{ steps.scope.outputs.packaged_server_os }}
       draft: ${{ steps.scope.outputs.draft }}
       skip_pointer_helper: ${{ steps.scope.outputs.skip_pointer_helper }}
+      # The jobs below that follow this one onto Boat also ask who re-ran them: Boat fails a job another person started.
+      boat: ${{ runner.environment == 'self-hosted' }}
+      # Boat's runner gives every process cap_dac_read_search as an ambient capability, so a test can still read a file
+      # it set to mode 000, and Boat's image sets DISPLAY and en_US.UTF-8, whose collation is Intl's default. GitHub's
+      # runners have no such capability or display and use C.UTF-8 and UTC.
+      linux_shell: >-
+        ${{ runner.environment == 'self-hosted'
+        && 'setpriv --inh-caps=-all --ambient-caps=-all -- env -u DISPLAY -u XAUTHORITY LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC bash -e {0}'
+        || 'bash -e {0}' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,11 +99,10 @@ jobs:
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
-          OMB_CI_LINUX_IN_STATIC: ${{ runner.environment == 'self-hosted' }}
         run: node scripts/ci-scope.mjs
       - run: pnpm install --frozen-lockfile
       - name: Verify CI selection and documentation references
-        run: pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-linux-lanes.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts scripts/testing/no-shell-spawn.test.ts
+        run: pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts scripts/testing/no-shell-spawn.test.ts
       - name: Validate locale catalogs
         run: pnpm i18n:check
       - name: Validate the model manifest
@@ -121,60 +122,17 @@ jobs:
         # scripts/ci-scope.mjs). On Nov 3-4 2026 one of them was red on main for 11 hours, and each PR heard about it after
         # about 70 minutes, once its shards had found a runner.
         run: pnpm exec vitest run src/locales/ scripts/testing/file-size-ratchet.test.ts scripts/testing/index-route-ratchet.test.ts scripts/testing/store-read-ratchet.test.ts scripts/testing/tighten-ratchets.test.ts scripts/testing/comment-history.test.ts scripts/testing/lazy-server-modules.test.ts scripts/testing/duration-sequencer.test.ts scripts/testing/host-e2e.test.ts scripts/testing/ci-retry-list.test.ts scripts/testing/workflow-permissions.test.ts scripts/testing/source-coverage-map.test.ts scripts/testing/dependency-advisories.test.ts src/lib/copy-text.guard.test.ts src/components/Select.guard.test.ts --reporter=default --reporter=github-actions
-      # The rest runs only on a Boat VM, where ci-scope moved the Linux jobs' work into this job.
-      - name: Remove what Boat installs and GitHub's runners lack
-        if: steps.scope.outputs.linux_lanes
-        # The server starts an engine it finds on PATH: Boat's Hermes then downloads its own Python, Node and tools
-        # into each test's home, about nine seconds for every test that adds a bot. A Team Cloud runs its turns in a
-        # bubblewrap box wherever bwrap works: here, once the step below drops the capability bwrap refuses to start
-        # with, and never on a GitHub runner. GitHub's image has no ffmpeg, so the tests that need it skip there; Boat's
-        # is Ubuntu's 6.1, whose ffprobe counts an MP3's encoder padding into its length (server/tts/audio-length.test.ts).
-        run: |
-          sudo rm -f /usr/bin/bwrap /usr/local/bin/{agent,claude,codex,cua-driver,cursor-agent,hermes,hermes-acp,hermes-agent,kimi,openclaw,opencode,pi,prime-agent,vibe,vibe-acp}
-          sudo rm -f $(type -ap ffmpeg ffprobe)
-          # All eight lanes share one machine, so outgoing connections draw local ports far more often than on a
-          # runner. Linux draws them from 32768-60999, where the tests' own ports (server/testing/worker-port.ts, all
-          # below 50000) sit, so a test's server could find its port taken (EADDRINUSE). Draw them above instead.
-          sudo sysctl -w net.ipv4.ip_local_port_range="50000 65000"
-      - name: Prepare Electron test runtime
-        if: steps.scope.outputs.linux_lanes
-        run: node --input-type=commonjs -e "require('electron')"
-      - name: Linux tests (vitest shards, behavior evals, packaged server), side by side
-        if: steps.scope.outputs.linux_lanes
-        env:
-          OMB_CI_LINUX_LANES: ${{ steps.scope.outputs.linux_lanes }}
-          # How many lanes run at once on the one VM (repository variable BOAT_LANES_AT_ONCE; unset runs them all).
-          OMB_CI_LANES_AT_ONCE: ${{ vars.BOAT_LANES_AT_ONCE }}
-          # Boat's image sets en_US.UTF-8, whose collation is Intl's default; GitHub's runners use C.UTF-8 and UTC.
-          LANG: C.UTF-8
-          LC_ALL: C.UTF-8
-          TZ: UTC
-        # Boat's runner gives every process cap_dac_read_search as an ambient capability, so a test can still read a
-        # file it set to mode 000, and Boat's desktop sets DISPLAY. GitHub's runners have neither.
-        shell: setpriv --inh-caps=-all --ambient-caps=-all -- env -u DISPLAY -u XAUTHORITY bash --noprofile --norc -eo pipefail {0}
-        run: node scripts/ci-linux-lanes.mjs
-      - name: Report flaky tests that needed a retry
-        if: ${{ !cancelled() && steps.scope.outputs.linux_lanes }}
-        env:
-          OMB_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
-        run: node scripts/testing/ci-retry-summary.mjs
-      - name: Upload eval run reports on failure
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: failure() && steps.scope.outputs.linux_lanes
-        with:
-          name: behavior-evals-reports-${{ github.sha }}-${{ github.run_attempt }}
-          path: evals/reports/runs/
-          if-no-files-found: warn
-          retention-days: 7
 
   build:
     needs: static
     if: contains(needs.static.outputs.jobs, '"build"')
     # The slow checks, about three minutes, beside the shards rather than ahead
     # of them. A pull request that changes only docs, tests under scripts/ or
-    # the control plane cannot change what they check.
+    # the control plane cannot change what they check. boat-large has a GitHub
+    # runner's 16 GB: Node caps its heap at 2 GB on boat's 8, and the UI build
+    # needs more.
     name: typecheck + build
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.static.outputs.boat == 'true' && github.triggering_actor == github.repository_owner && 'boat-large' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -216,8 +174,7 @@ jobs:
     # the renderer runs the renderer's tests in two shards. A pull request's
     # Windows run is four shards of four files at once, and it leaves the slow
     # e2e files its change does not reach to main (OMB_VITEST_SKIP,
-    # prDeferredE2e in scripts/ci-scope.mjs). On a Boat VM the static
-    # job runs the Linux entries itself. Linux runs every file;
+    # prDeferredE2e in scripts/ci-scope.mjs). Linux runs every file;
     # Windows and macOS run every file but the e2e files that test only OMB's
     # own logic (OMB_VITEST_E2E=host, scripts/testing/host-e2e.ts). The split
     # is deterministic, so a failure names the same shard on every run, and
@@ -232,7 +189,10 @@ jobs:
     # boxed and the real-box *.linux tests run for the first time; on 24.04
     # the box does not start, so they run unboxed or skip, as they always
     # have here. Move to 26.04 once those suites pass with a real box.
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
+    runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || needs.static.outputs.boat == 'true' && github.triggering_actor == github.repository_owner && 'boat' || 'ubuntu-24.04' }}
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'pwsh' || matrix.os == 'ubuntu-latest' && needs.static.outputs.linux_shell || 'bash -e {0}' }}
     # scripts/testing/duration-sequencer.ts splits each platform's files by
     # their recorded seconds on that platform, about 6 minutes a Linux shard
     # (four files at once); a Windows shard runs two files at once. The cap
@@ -249,6 +209,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Remove what Boat's image has and GitHub's lacks
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-boat-vm.sh
       - name: Prepare Electron test runtime
         # Electron lazily downloads its runtime on first import. Resolve it
         # before Vitest starts so a cold download cannot consume the fixture
@@ -293,7 +256,10 @@ jobs:
     # env, and the last step proves the offline gate holds by asserting the
     # skip line is what CI gets.
     name: behavior evals (offline tiers 1-3)
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.static.outputs.boat == 'true' && github.triggering_actor == github.repository_owner && 'boat' || 'ubuntu-latest' }}
+    defaults:
+      run:
+        shell: ${{ needs.static.outputs.linux_shell }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -303,6 +269,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Remove what Boat's image has and GitHub's lacks
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-boat-vm.sh
       - name: Eval suite typecheck (standalone tsconfig)
         # The root typecheck builds src and server only; evals carries its
         # own tsconfig, so its type gate runs here with the rest of the
@@ -338,7 +307,10 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.static.outputs.packaged_server_os) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && needs.static.outputs.boat == 'true' && github.triggering_actor == github.repository_owner && 'boat' || matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'pwsh' || matrix.os == 'ubuntu-latest' && needs.static.outputs.linux_shell || 'bash -e {0}' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -348,6 +320,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Remove what Boat's image has and GitHub's lacks
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-boat-vm.sh
       - run: pnpm test:packaged-server
 
   windows-cua:
@@ -431,7 +406,7 @@ jobs:
     # Still report failed/skipped dependencies, but don't keep a superseded
     # workflow alive just to schedule its summary jobs.
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.static.outputs.boat == 'true' && github.triggering_actor == github.repository_owner && 'boat' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Every required job passed
@@ -487,7 +462,10 @@ jobs:
     # open-source edition. Prove it on runtime changes: typecheck, the edition
     # tests, and a boot that reports "oss" even with a key set.
     name: open-source edition builds without enterprise/
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.static.outputs.boat == 'true' && github.triggering_actor == github.repository_owner && 'boat' || 'ubuntu-latest' }}
+    defaults:
+      run:
+        shell: ${{ needs.static.outputs.linux_shell }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -497,6 +475,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Remove what Boat's image has and GitHub's lacks
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-boat-vm.sh
       - name: Delete the enterprise folder
         run: rm -rf enterprise
       - run: pnpm typecheck
@@ -520,7 +501,7 @@ jobs:
     needs: static
     if: contains(needs.static.outputs.jobs, '"control-plane"')
     name: control-plane check + workerd tests + dry run
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.static.outputs.boat == 'true' && github.triggering_actor == github.repository_owner && 'boat' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -653,8 +634,8 @@ jobs:
     if: contains(needs.static.outputs.jobs, '"ui-smoke"')
     # Advisory, outside the required `test` matrix: the renderer recipe in
     # docs/verification/chat-ui.md run by a machine. It downloads the pinned
-    # agent-browser release (digest verified) and its Chrome, drives the real
-    # <App/> against the isolated fake-engine fixture, and keeps the screenshot.
+    # agent-browser release (digest verified) and its Chrome, bundles the real
+    # <App/> once, drives it against the isolated fake-engine fixture, and keeps the screenshot.
     name: renderer smoke (control-omb ui, Ubuntu 24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -674,9 +655,14 @@ jobs:
         # This is Chrome's own documented fix for 23.10+; a developer machine
         # needs nothing, and the sandbox itself stays on.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Get Chrome and bundle the app's page
+        run: node --experimental-strip-types scripts/testing/prepare-ui-tests.ts "$RUNNER_TEMP/previews"
       - name: Drive the real renderer through control-omb ui
         env:
           OMB_UI_E2E: "1"
+          # Each test opens the page in a new Chrome. A dev server would send it every module of the app each time.
+          OMB_PREVIEW_BUNDLE: ${{ runner.temp }}/previews
+          OMB_VITEST_WORKERS: "2"
           OMB_UI_EVIDENCE_DIR: .omb-scratch/verify-evidence
         run: pnpm exec vitest run scripts/testing/control-omb-ui.e2e.test.ts scripts/testing/bot-tools-ui.e2e.test.ts scripts/testing/thinking-timer-ui.e2e.test.ts scripts/testing/team-share-ui.e2e.test.ts scripts/testing/org-library-ui.e2e.test.ts scripts/testing/browser-evidence.e2e.test.ts scripts/testing/browser-fill.e2e.test.ts scripts/testing/browser-input.e2e.test.ts scripts/testing/rich-table-composer-ui.e2e.test.ts scripts/testing/computer-panel-focus-ui.e2e.test.ts scripts/testing/mobile-code-blocks-ui.e2e.test.ts scripts/testing/inline-page-height-ui.e2e.test.ts scripts/testing/room-pages-ui.e2e.test.ts scripts/testing/room-feed-ui.e2e.test.ts
       - name: Upload the renderer screenshot
@@ -758,7 +744,11 @@ jobs:
       - name: Prove overlay-free X11 input routing
         run: dbus-run-session -- xvfb-run -a pnpm smoke:cua-x11-input
       - name: Package from the verified offline CUA stage
-        run: pnpm package:linux:offline
+        # The smokes below use these packages once, on this runner, so they are gzipped at the fastest level (FPMOPTS is
+        # fpm's own). A release keeps electron-builder's xz, which is smaller and takes minutes.
+        env:
+          FPMOPTS: --deb-compression-level 1 --rpm-compression-level 1
+        run: pnpm package:linux:offline -c.deb.compression=gz -c.rpm.compression=gzip
       - run: node scripts/verify-linux-package.mjs
       - name: Match a normal Ubuntu package parent on the ephemeral runner
         run: |

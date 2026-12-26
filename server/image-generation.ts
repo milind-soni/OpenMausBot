@@ -99,6 +99,29 @@ export interface GeneratedSlotImage extends GeneratedImage, ImageSlot {
 const OPENAI_SIZES: Record<ImageAspect, string> = { "1:1": "1024x1024", "16:9": "1536x1024", "9:16": "1024x1536" };
 /** The size a fixed-size provider gets for a shape: only the three it maps reach it (checked first). */
 const openaiSize = (aspect?: string) => OPENAI_SIZES[(aspect ?? "1:1") as ImageAspect] ?? OPENAI_SIZES["1:1"];
+const askedQuality = (request: ImageRequest) => request.params?.quality;
+
+/** GPT Image 2 and later take any WIDTHxHEIGHT inside these bounds
+ * (https://developers.openai.com/api/docs/guides/image-generation, read 2026-12-25). */
+const OPENAI_MAX_EDGE = 3840;
+const OPENAI_MAX_PIXELS = 8_294_400;
+const OPENAI_ASPECTS: readonly string[] = ["1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "4:5", "5:4", "21:9", "9:21", "2:1", "1:2", "3:1", "1:3"];
+const OPENAI_TIER_EDGES: Record<string, number> = { "1K": 1024, "2K": 2048, "4K": 2880 };
+const flexibleOpenaiModel = (model: string) => /^gpt-image-(?:[2-9])(?:[.-]|$)/.test(model);
+
+function openaiFlexibleSize(aspect = "1:1", resolution?: string): string {
+  const [w = 1, h = 1] = aspect.split(":").map(Number);
+  const ratio = w / h;
+  const edge = resolution ? OPENAI_TIER_EDGES[resolution] ?? 1024 : undefined;
+  const long = Math.max(ratio, 1 / ratio);
+  const width = edge ? edge * Math.sqrt(ratio) : ratio === 1 ? 1024 : ratio > 1 ? 1536 : 1536 * ratio;
+  const height = edge ? edge / Math.sqrt(ratio) : width / ratio;
+  const scale = Math.min(1, OPENAI_MAX_EDGE / (Math.min(width, height) * long), Math.sqrt(OPENAI_MAX_PIXELS / (width * height)));
+  const edges = [width, height].map((value) => Math.floor((value * scale) / 16 + 1e-6) * 16);
+  // Both edges round down to a multiple of 16, which can take a 3:1 shape past the 3:1 limit.
+  return edges.map((value) => Math.min(value, Math.min(...edges) * 3)).join("x");
+}
+
 const OPENAI_EDITS_URL = "https://api.openai.com/v1/images/edits";
 const MODELGO_IMAGES_URL = `${MODELGO_API}/modelgo/images`;
 /** ModelGo takes a request body up to 10 MiB, reference images included, on its unified and its OpenAI Images API
@@ -115,6 +138,9 @@ interface ReferenceWire {
   /** The answer's base64 image when it is not an Images API answer: undefined when there is none. */
   image?: (answer: unknown) => string | undefined;
 }
+
+/** An edit with no shape asked keeps the source's: every provider here then follows the input image. */
+const shapeFor = (request: ImageRequest) => request.aspect ?? (request.edit ? undefined : "1:1");
 
 const dataUrl = (image: ImageInput) => `data:${image.mime};base64,${image.bytes.toString("base64")}`;
 const inputReferences = (references: readonly ImageInput[]) => references.map((image) => ({ type: "image_url", image_url: { url: dataUrl(image) } }));
@@ -134,10 +160,15 @@ const imageEdits = (url: string): ReferenceWire => ({ url: () => url, body: (pla
  * parts. Without `auth`, the key goes as a bearer token. */
 const geminiGenerateContent = (base: string, auth?: (key: string) => Record<string, string>): ReferenceWire => ({
   url: (slot) => `${base}/models/${encodeURIComponent(slot.model)}:generateContent`,
-  body: (_plain, references, request) => ({
-    contents: [{ parts: [{ text: request.prompt }, ...references.map((image) => ({ inlineData: { mimeType: image.mime, data: image.bytes.toString("base64") } }))] }],
-    generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { ...extraParams(request.params), aspectRatio: request.aspect ?? "1:1", ...(request.resolution && { imageSize: request.resolution }) } },
-  }),
+  body: (_plain, references, request) => {
+    const { seed } = extraParams(request.params);
+    const aspect = shapeFor(request);
+    const imageConfig = { ...(aspect && { aspectRatio: aspect }), ...(request.resolution && { imageSize: request.resolution }) };
+    return {
+      contents: [{ parts: [{ text: request.prompt }, ...references.map((image) => ({ inlineData: { mimeType: image.mime, data: image.bytes.toString("base64") } }))] }],
+      generationConfig: { responseModalities: ["TEXT", "IMAGE"], ...(seed !== undefined && { seed }), ...(Object.keys(imageConfig).length && { imageConfig }) },
+    };
+  },
   ...(auth ? { auth } : {}),
   // A thinking model may also return draft images as thought parts; the final image is the last other one.
   image: (answer) => geminiResponseSchema.safeParse(answer).data?.candidates[0]?.content?.parts.findLast((part) => part.inlineData && !part.thought)?.inlineData?.data,
@@ -179,9 +210,11 @@ type ImageProviderEntry = KeySource<ImageCredentials> & {
 
 /** What a provider can be asked for. A shape, size tier or file type outside these lists is refused before any request. */
 interface ImageOptions {
-  aspect: readonly string[];
-  resolution: readonly string[];
+  aspect: readonly string[] | undefined;
+  resolution: readonly string[] | undefined;
   outputFormat: readonly string[];
+  /** The image qualities it takes; left out when it takes no quality at all. */
+  quality?: readonly string[];
   /** The most reference images it takes; null: not known here, so the model's own refusal decides. */
   maxReferences: number | null;
 }
@@ -189,18 +222,23 @@ interface ImageOptions {
 /** The shapes every fixed-size provider maps to a pixel size. */
 const noExtras = { resolution: [], outputFormat: [] } as const;
 /** xAI's documented ratios (docs.x.ai image generation): the Imagine models take these and 1k or 2k. */
-const XAI_OPTIONS: ImageOptions = { aspect: ["1:1", "3:4", "4:3", "9:16", "16:9", "2:3", "3:2", "9:19.5", "19.5:9", "9:20", "20:9", "1:2", "2:1"], resolution: ["1K", "2K"], outputFormat: [], maxReferences: 5 };
-/** Gemini's imageConfig presets (ai.google.dev image generation): 3.1 Flash Image adds the 1:4, 4:1, 1:8 and 8:1 ratios. */
+const XAI_OPTIONS: ImageOptions = { aspect: ["1:1", "3:4", "4:3", "9:16", "16:9", "2:3", "3:2", "9:19.5", "19.5:9", "9:20", "20:9", "1:2", "2:1", "21:9", "5:2"], resolution: ["1K", "2K"], outputFormat: [], quality: ["auto", "low", "medium"], maxReferences: 5 };
+/** Gemini's imageConfig presets (ai.google.dev image generation, read 2026-12-25): the newer Flash models add the
+ * 1:4, 4:1, 1:8 and 8:1 ratios. */
 const GEMINI_BASE_ASPECTS: readonly string[] = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"];
-const GEMINI_31_FLASH_ASPECTS: readonly string[] = ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"];
-/** Gemini's imageSize is a model's own: 2.5 Flash Image is fixed at 1K, the 3.x models take tiers. */
-function geminiResolutions(model: string): readonly string[] {
-  if (model === "gemini-2.5-flash-image") return [];
-  if (model === "gemini-3.1-flash-image") return ["512", "1K", "2K", "4K"];
-  return model.startsWith("gemini-3") ? ["1K", "2K", "4K"] : [];
-}
-function geminiAspects(model: string): readonly string[] {
-  return model === "gemini-3.1-flash-image" ? GEMINI_31_FLASH_ASPECTS : GEMINI_BASE_ASPECTS;
+const GEMINI_WIDE_ASPECTS: readonly string[] = [...GEMINI_BASE_ASPECTS, "1:4", "4:1", "1:8", "8:1"];
+/** imageSize is a model's own. A model not named here is asked whatever the call says, and Google decides. */
+const GEMINI_MODELS: ReadonlyArray<readonly [prefix: string, aspect: readonly string[], resolution: readonly string[]]> = [
+  ["gemini-2.5-flash-image", GEMINI_BASE_ASPECTS, []],
+  ["gemini-3.1-flash-lite-image", GEMINI_WIDE_ASPECTS, ["1K"]],
+  ["gemini-3.1-flash-image", GEMINI_WIDE_ASPECTS, ["512", "1K", "2K", "4K"]],
+  ["gemini-3-pro-image", GEMINI_BASE_ASPECTS, ["1K", "2K", "4K"]],
+  ["gemini-nano-banana-2.1", GEMINI_WIDE_ASPECTS, ["1K", "2K", "4K"]],
+  ["gemini-nano-banana-3", GEMINI_WIDE_ASPECTS, ["1K", "2K", "4K", "8K"]],
+];
+function geminiOptions(model: string): Pick<ImageOptions, "aspect" | "resolution"> {
+  const known = GEMINI_MODELS.find(([prefix]) => model === prefix || model === `${prefix}-preview`);
+  return { aspect: known?.[1], resolution: known?.[2] };
 }
 
 const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
@@ -212,7 +250,11 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
     url: () => "https://api.openai.com/v1/images/generations",
     editUrl: OPENAI_EDITS_URL,
     body: (request) => ({ size: openaiSize(request.aspect), quality: request.draft ? "low" : "auto", output_format: request.outputFormat ?? "webp" }),
-    options: { aspect: BASE_ASPECTS, ...noExtras, outputFormat: ["png", "jpeg", "webp"], maxReferences: 16 },
+    options: { aspect: BASE_ASPECTS, ...noExtras, outputFormat: ["png", "jpeg", "webp"], quality: ["auto", "low", "medium", "high"], maxReferences: 16 },
+    optionsFor: (model) => ({
+      ...PROVIDERS.openai.options,
+      ...(flexibleOpenaiModel(model) && { aspect: OPENAI_ASPECTS, resolution: Object.keys(OPENAI_TIER_EDGES) }),
+    }),
     references: imageEdits(OPENAI_EDITS_URL),
   },
   xai: {
@@ -220,10 +262,19 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
     missing: "Add an xAI API key first",
     connection: "xai",
     url: () => "https://api.x.ai/v1/images/generations",
-    body: (request) => ({ response_format: "b64_json", aspect_ratio: request.aspect ?? "1:1", ...(request.resolution && { resolution: request.resolution.toLowerCase() }) }),
+    body: (request) => {
+      const aspect = shapeFor(request);
+      return { response_format: "b64_json", ...(aspect && { aspect_ratio: aspect }), ...(request.resolution && { resolution: request.resolution.toLowerCase() }) };
+    },
     options: XAI_OPTIONS,
     // Multi-image editing takes up to five source images.
-    references: { url: () => "https://api.x.ai/v1/images/edits", body: (plain, references) => ({ ...plain, images: references.map((image) => ({ type: "image_url", url: dataUrl(image) })) }) },
+    references: {
+      url: () => "https://api.x.ai/v1/images/edits",
+      body: (plain, references) => {
+        const images = references.map((image) => ({ type: "image_url", url: dataUrl(image) }));
+        return { ...plain, ...(images.length === 1 ? { image: images[0] } : { images }) };
+      },
+    },
   },
   gemini: {
     name: "Gemini",
@@ -243,7 +294,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
     connection: "openrouter",
     url: () => "https://openrouter.ai/api/v1/images",
     body: (request) => ({
-      aspect_ratio: request.aspect ?? "1:1",
+      ...(shapeFor(request) && { aspect_ratio: shapeFor(request) }),
       ...(request.resolution && { resolution: request.resolution }),
       ...(request.outputFormat && { output_format: request.outputFormat }),
     }),
@@ -286,7 +337,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
 const GEMINI_IMAGE_MODELS: ImageProviderEntry = {
   ...PROVIDERS.gemini,
   native: PROVIDERS.gemini.references,
-  optionsFor: (model) => ({ ...PROVIDERS.gemini.options, aspect: geminiAspects(model), resolution: geminiResolutions(model), outputFormat: [] }),
+  optionsFor: (model) => ({ ...PROVIDERS.gemini.options, ...geminiOptions(model), outputFormat: [] }),
 };
 const geminiImageModel = (model: string) => model.startsWith("gemini-");
 
@@ -470,20 +521,27 @@ export async function generateImageWith(
   const gpt26 = supportsImageComplexity(slot);
   const nativeEdit = Boolean(edit && gpt26 && provider.editUrl);
   if (nativeEdit && request.aspect) fail("Native edits retain the input shape. Omit aspect.", 400, true);
+  if (nativeEdit && request.resolution) fail("Native edits retain the input size. Omit resolution.", 400, true);
   const references = edit && !nativeEdit
     ? [edit.image, ...(request.references ?? [])]
     : request.references?.length ? request.references : undefined;
   // What the model can be asked for: OpenRouter publishes it, the other providers declare it on their entry.
   // OpenRouter is asked only for something beyond the shapes every model has always taken, and an unreadable
   // catalog refuses nothing: OpenRouter clamps or refuses it itself.
+  const quality = askedQuality(request);
   const beyondBasics = Boolean(request.resolution || request.outputFormat || (request.aspect && !BASE_ASPECTS.includes(request.aspect)) || references?.length);
-  if (slot.provider === "openrouter" || beyondBasics) {
+  if (slot.provider === "openrouter" || beyondBasics || quality !== undefined) {
     const options = slot.provider === "openrouter"
       ? beyondBasics ? await openrouterImageCapabilities(slot.model, fetchImpl, cancel) : null
       : provider.optionsFor?.(slot.model) ?? provider.options;
     const problem = capabilitiesProblem(options, { aspect: request.aspect, resolution: request.resolution, outputFormat: request.outputFormat, references: references?.length });
     if (problem) fail(problem, 400, true);
+    if (slot.provider !== "openrouter" && slot.provider !== "custom" && slot.provider !== "modelgo" && typeof quality === "string" && quality !== "auto") {
+      const allowed = (provider.optionsFor?.(slot.model) ?? provider.options).quality;
+      if (!allowed?.includes(quality)) fail(allowed ? `This model does not take the quality ${quality}. It takes: ${allowed.join(", ")}.` : "This model takes no quality choice; leave it out.", 400, true);
+    }
   }
+  if (edit && slot.provider === "openai" && request.resolution && !request.aspect) fail("An OpenAI edit with a resolution needs an aspect too. Give the source image's own, such as 3:2.", 400, true);
   const wire = provider.native ?? (references && provider.references);
   if (edit?.markup && !nativeEdit) fail("Markup editing needs a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
   if (edit && !nativeEdit && !wire) {
@@ -505,7 +563,10 @@ export async function generateImageWith(
   const gif = request.gif && {
     output_format: "gif", ...(frames && { frame_count: frames }), ...(frameDurationMs && { frame_duration_ms: frameDurationMs }),
   };
-  const { size: generatedSize, ...params } = provider.body(request);
+  const { size: plannedSize, ...params } = provider.body(request);
+  const flexible = slot.provider === "openai" && flexibleOpenaiModel(slot.model);
+  const keepsShape = Boolean(edit && !request.aspect && !request.resolution && plannedSize !== undefined && slot.provider === "openai");
+  const generatedSize = keepsShape ? "auto" : flexible && (request.aspect || request.resolution) ? openaiFlexibleSize(request.aspect, request.resolution) : plannedSize;
   const extras = extraParams(request.params);
   const url = wire ? wire.url(slot) : (nativeEdit && provider.editUrl) || provider.url(cfg);
   const body = {
