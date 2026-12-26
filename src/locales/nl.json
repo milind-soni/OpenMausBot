@@ -1703,6 +1703,7 @@
   "customers.backup": "Laatste back-up van hun geschiedenis: {when}.",
   "customers.noBackup": "Hun geschiedenis heeft nog geen back-up.",
   "customers.locked.run": "Je kunt kijken, maar niets wijzigen. Voer dit uit op de server om klanten te wijzigen, en open de link in deze browser:",
+  "customers.locked.runApp": "Je kunt kijken, maar niets wijzigen. Voer dit uit op de server om klanten te wijzigen, en plak de link onder ＋ → {action}:",
   "customers.locked.copy": "Kopieer opdracht",
   "customers.locked.origin": "Je kunt kijken, maar niets wijzigen. Dat doe je op",
   "customers.locked.originRun": "Voer dit uit op de server om daar in te loggen, en open de link met “SDK customers” erbij:",
