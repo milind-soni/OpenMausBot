@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "@/lib/activity-runs";
 import type { Message } from "@/state/store";
 import type { SkillBatchItemStatus } from "../../shared/skill-request";
-import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, chatTailAnchor, transcriptTailAnchor, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
+import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, roomTailAnchor, chatTailAnchor, transcriptTailAnchor, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
 
 describe("simple row layout around routine messages", () => {
   it("never tucks an automation row under the bot message or card above it and keeps bubble joins broken", () => {
@@ -202,6 +202,15 @@ describe("transcript tail anchors", () => {
       expect(anchor(row)).toBe(false);
       expect(anchor({ ...row, signIn: { ...signIn, done: true } })).toBe(true);
     }
+  });
+
+  it("retains a standalone room plan across bots but skips one folded with the next tool", () => {
+    const plan: Message = { id: "p", role: "bot", kind: "activity", at: 1, from: { botId: "a", name: "A", color: "blue" }, tool: { name: "TodoWrite", ok: true } };
+    const tool = { ...plan, id: "t", tool: { name: "Read", ok: true } };
+    const other: Message = { ...tool, from: { botId: "b", name: "B", color: "blue" } };
+    const select = (messages: Message[]) => roomTailAnchor(messages, true);
+    expect(select([plan, tool])(plan)).toBe(false);
+    expect(select([plan, other])(plan)).toBe(true);
   });
 
   it("keeps chat plan cards and pending room tools but skips folded room plans", () => {
