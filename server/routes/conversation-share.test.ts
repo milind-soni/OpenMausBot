@@ -147,6 +147,30 @@ describe("someone leaving while a save fails", () => {
     expect(kept.sort()).toEqual(["{ first", "{ second"]);
   });
 
+  it("ends nothing until every file it kept can be read, and then takes them all back", () => {
+    const file = join(dir, CONVERSATION_SHARES_FILE), good: Buffer[] = [];
+    for (const threadId of ["plan", "budget"]) {
+      const { starters, shares } = started();
+      starters.set(threadId, ben);
+      shares.share(threadId, ben, ana);
+      good.push(readFileSync(file));
+      writeFileSync(file, `{ broken with ${threadId}`);
+    }
+    started().shares.share("notes", rui, ana);
+    const kept = readdirSync(dir).filter((name) => name.includes(".unreadable")).sort().map((name) => join(dir, name));
+    expect(kept).toHaveLength(2);
+    for (const [index, path] of kept.entries()) {
+      expect(started().leave, `with ${2 - index} to repair`).toThrow("can't be read");
+      expect(started().starters.get("budget")).toBe(ben);
+      writeFileSync(path, good[index]!);
+    }
+    const again = started();
+    again.leave();
+    expect([again.audienceOf("plan"), again.audienceOf("budget")]).toEqual([memberAudience(ana), memberAudience(ana)]);
+    expect(again.shares.readers("notes"), "shared since").toEqual([rui, ana]);
+    expect(readdirSync(dir).some((name) => name.includes(".unreadable"))).toBe(false);
+  });
+
   it("names nobody new for a conversation while its handover can't be saved", () => {
     const { starters } = started();
     starters.set("plan", ben);

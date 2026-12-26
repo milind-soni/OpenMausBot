@@ -5,8 +5,8 @@
 // it. Security invariant: a share is never undone into a narrower audience by anyone's request; only someone leaving the
 // team dissolves one with one reader, into a private chat of the reader who stays.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { z } from "zod";
 
 import { writeFileAtomic } from "../atomic.ts";
@@ -34,6 +34,8 @@ export interface DissolvedShare { threadId: string; to: string }
 export function createConversationShares(deps: { dataDir: string; team: boolean }) {
   const file = join(deps.dataDir, CONVERSATION_SHARES_FILE);
   const unreadFile = `${file}.unreadable`;
+  /** Every file kept aside because it could not be read, the first one first. */
+  const keptAside = () => readdirSync(deps.dataDir).filter((name) => name.startsWith(basename(unreadFile))).sort().map((name) => join(deps.dataDir, name));
   /** What a shares file holds: undefined when there is none, null when it can't be read. */
   const read = (path: string): Record<string, ConversationShare> | null | undefined => {
     try {
@@ -51,20 +53,22 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
   const save = (next: typeof shares) => {
     const entries = Object.entries(next);
     if (entries.length > MAX_SHARES) next = Object.fromEntries(entries.slice(-MAX_SHARES));
-    if (unread && existsSync(unreadFile)) keepUnreadableAside(file);
-    else if (unread) renameSync(file, unreadFile);
+    if (unread && !existsSync(unreadFile)) renameSync(file, unreadFile);
+    else if (unread && existsSync(file) && !keepUnreadableAside(file)) throw new Error(`conversation shares: ${file} can't be read, and no copy of it could be kept`);
     writeFileAtomic(file, `${JSON.stringify(next)}\n`, { mode: 0o600 });
     unread = false;
     shares = next;
     shareKeys = keys();
   };
-  // The copy kept aside can be read again (repaired, or by a version that knows more): what was shared since stays.
-  const aside = deps.team && !unread ? read(unreadFile) : undefined;
-  if (aside) try {
-    save({ ...aside, ...shares });
-    rmSync(unreadFile);
-  } catch (error) {
-    console.warn(`conversation shares: ${unreadFile} was not taken back: ${error instanceof Error ? error.message : String(error)}`);
+  // A copy kept aside can be read again (repaired, or by a version that knows more): what was shared since stays.
+  if (deps.team && !unread) for (const path of keptAside().reverse()) {
+    const aside = read(path);
+    if (aside) try {
+      save({ ...aside, ...shares });
+      rmSync(path);
+    } catch (error) {
+      console.warn(`conversation shares: ${path} was not taken back: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   return {
@@ -117,7 +121,8 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
      * Security invariant: throws while some shares can't be read, since a conversation with an unknown share would be
      * deleted as the private chat of the person who leaves. */
     endingWith(key: string): DissolvedShare[] {
-      if (unread || existsSync(unreadFile)) throw new Error(`conversation shares: ${existsSync(unreadFile) ? unreadFile : file} can't be read`);
+      const unreadable = [...(unread ? [file] : []), ...keptAside()];
+      if (unreadable.length) throw new Error(`conversation shares: ${unreadable.join(", ")} can't be read`);
       return Object.entries(shares)
         .filter(([, share]) => share.with !== "team" && (share.owner === key || share.with === key))
         .map(([threadId, share]) => ({ threadId, to: share.owner === key ? share.with : share.owner }));

@@ -194,8 +194,9 @@ export class BotApiManager {
     try {
       this.save();
     } catch (error) {
-      // Keep platform access revoked even when persistence fails, but retain the minter for a retry.
+      // Keep access revoked even when persistence fails, but retain the minter for a retry.
       this.bots = previous;
+      for (const record of previous) if (record.mintedBy === person) record.keyHash = hashBotApiKey(newKey());
       for (const record of held) record.platform!.mintedBy = person;
       throw error;
     }

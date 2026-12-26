@@ -108,7 +108,9 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
       deps.sharesLeft?.(person);
     } catch (error) {
       // The request comes again, for as long as it takes: until then nothing of theirs acts for somebody who is gone.
-      for (const routine of ownRoutines) try { deps.pauseRoutine?.(routine.id); } catch {}
+      for (const routine of ownRoutines) try { deps.pauseRoutine?.(routine.id); } catch (failure) {
+        console.error(`routine ${routine.id} of somebody who left could not be paused: ${failure instanceof Error ? failure.message : String(failure)}`);
+      }
       throw error;
     }
     for (const routine of written) {

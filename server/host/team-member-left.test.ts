@@ -106,7 +106,7 @@ describe("createTeamMemberLeft", () => {
     fx.messages.set("bob-private", [{ text: "hi" }]);
     fx.routines.push({ id: "r1", name: "Daily", botId: "scout", home: bob, writer: bob, files: [] }, { id: "r2", name: "Weekly", botId: "scout", home: null, writer: bob, files: [] });
     const paused: string[] = [];
-    fx.deps.pauseRoutine = (id) => { paused.push(id); };
+    fx.deps.pauseRoutine = (id) => { paused.push(id); if (paused.length === 1) throw new Error("not saved"); };
     fx.deps.sharesLeft = () => { throw new Error("unreadable"); };
     await expect(createTeamMemberLeft(fx.deps)(BOB)).rejects.toThrow("unreadable");
     expect([fx.routines.length, fx.handed, fx.messages.has("bob-private"), fx.deletedBots]).toEqual([2, [], true, []]);
