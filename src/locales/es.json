@@ -1005,6 +1005,7 @@
   "customers.backup": "Última copia de seguridad de su historial: {when}.",
   "customers.noBackup": "Su historial aún no tiene copia de seguridad.",
   "customers.locked.run": "Puedes mirar, pero no hacer cambios. Para cambiar clientes, ejecuta esto en el servidor y abre su enlace en este navegador:",
+  "customers.locked.runApp": "Puedes mirar, pero no hacer cambios. Para cambiar clientes, ejecuta esto en el servidor y pega su enlace en ＋ → {action}:",
   "customers.locked.copy": "Copiar el comando",
   "customers.locked.origin": "Puedes mirar, pero no hacer cambios. Hazlos en",
   "customers.locked.originRun": "Para iniciar sesión allí, ejecuta esto en el servidor y abre el enlace marcado como “SDK customers”:",

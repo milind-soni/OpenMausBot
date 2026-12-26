@@ -9,7 +9,8 @@ export function openCodeModelId(value: string): string | null {
 
 /** The saved model id of a `provider/model` id typed by hand for OpenCode, or null when `value` cannot be one. OpenCode
  * (1.19.4) runs a model its catalog lacks once the model is declared under its provider in OpenCode's config, which the
- * server does for a typed id only: a plain saved id OpenCode no longer lists still falls back to its default. */
+ * server does for a typed id only: a plain saved id OpenCode no longer lists is refused, or was free and gives way to
+ * another free one. */
 export function typedOpenCodeModelId(value: string): string | null {
   const id = openCodeModelId(value);
   return id ? `${TYPED_PREFIX}${id}` : null;
@@ -36,3 +37,6 @@ export const OPENCODE_GO_MODEL_PREFIX = "opencode-go/";
 
 /** Go lists Beam Contributor at no charge without "free" in its id (opencode.ai/zen/go/v1/models, 2026-12-25). */
 export const UNMARKED_FREE_GO_MODEL = "opencode-go/beam-contributor";
+
+/** Zen offers Big Pickle at no charge without "free" in its id (opencode.ai/docs/zen, 2026-12-26). */
+export const UNMARKED_FREE_ZEN_MODEL = "opencode/big-pickle";

@@ -1,4 +1,4 @@
-// The shape of `usageCaps` in config.json, apart from the engine that reads the ledger (usage-caps.ts).
+// The shape of `usageCaps` and `customerCaps` in config.json, apart from the engine that reads the ledger (usage-caps.ts).
 import { z } from "zod";
 
 const amount = z.number().finite().min(0).max(1_000_000);
@@ -23,5 +23,10 @@ export const usageCapsSchema = z.object({
   bots: z.record(z.string().min(1).max(128), limitsSchema).optional(),
 }).strict();
 
+/** `config.json` → `customerCaps`: the same four for one SDK customer, by tenant ID. Apart from `usageCaps`, which the app's
+ * card and older servers save whole and would take these away. */
+export const customerCapsSchema = z.record(z.string().regex(/^[A-Za-z0-9_-]{1,96}$/), limitsSchema);
+
 export type CapLimits = z.output<typeof limitsSchema>;
 export type UsageCapsConfig = z.output<typeof usageCapsSchema>;
+export type CustomerCapsConfig = z.output<typeof customerCapsSchema>;

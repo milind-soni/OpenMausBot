@@ -17,6 +17,7 @@ let container: HTMLDivElement;
 beforeEach(() => {
   vi.useFakeTimers();
   session.noteRefusedRequest.mockClear();
+  at("https://office.example/");
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -26,6 +27,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+const at = (url: string) => (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(url);
 const draw = (connected: boolean, hydrated = true, brief = false) => act(() => root.render(createElement(LiveConnectionStrip, { connected, hydrated, brief })));
 
 it("says the app is reconnecting once the live stream has been down for a moment, and goes when it is back", async () => {
@@ -109,6 +111,43 @@ it("never asks an offline device or a sleeping Cloud", async () => {
   expect(session.noteRefusedRequest).not.toHaveBeenCalled();
 });
 
+it("a stream that never answers during the first load is reported within 4 s of the chats, and after 20 s without them", async () => {
+  draw(false, false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(container.textContent).toBe("");
+  draw(false, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS - 1); });
+  expect(container.textContent).toBe("");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(container.textContent).toContain(t("liveConnection.reconnecting"));
+  act(() => root.unmount());
+  root = createRoot(container);
+  draw(false, false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
+  expect(container.textContent).toContain(t("liveConnection.help"));
+});
+
+it("says nothing when the page reads the stream's answer only after drawing the first chats", async () => {
+  draw(false, false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  draw(false, true);
+  expect(container.textContent).toBe("");
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(container.textContent).toBe("");
+  draw(true, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
+  expect(container.textContent).toBe("");
+});
+
+it("counts a drop after the first load from the drop itself", async () => {
+  draw(false, false);
+  draw(true, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  draw(false, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS); });
+  expect(container.textContent).toContain(t("liveConnection.reconnecting"));
+});
+
 it("cancels delayed help when an initial connection recovers", async () => {
   draw(false, false);
   await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS); });
@@ -116,4 +155,16 @@ it("cancels delayed help when an initial connection recovers", async () => {
   draw(true);
   await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
   expect(container.textContent).toBe("");
+});
+
+it("a page whose server is on this computer never says it is offline, and still says when its stream is down", async () => {
+  at("http://127.0.0.1:8799/");
+  vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  draw(true);
+  expect(container.textContent).toBe("");
+  act(() => { window.dispatchEvent(new Event("offline")); });
+  expect(container.textContent).toBe("");
+  draw(false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS); });
+  expect(container.textContent).toContain(t("liveConnection.reconnecting"));
 });

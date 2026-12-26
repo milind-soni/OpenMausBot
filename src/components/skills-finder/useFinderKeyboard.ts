@@ -9,6 +9,7 @@ function ownsItsKeys(target: EventTarget | null): boolean {
 }
 
 export function useFinderKeyboard(params: {
+  dialog: RefObject<HTMLElement | null>;
   disabled: boolean;
   location: FinderLocation;
   searchRef: RefObject<HTMLInputElement | null>;
@@ -31,14 +32,14 @@ export function useFinderKeyboard(params: {
   onRemove: (skills: WorkspaceSkillItem[]) => void;
 }) {
   const {
-    disabled, location, searchRef, selectedIds, visibleSkills, allSkills, activeSkill, hasUndo,
+    dialog, disabled, location, searchRef, selectedIds, visibleSkills, allSkills, activeSkill, hasUndo,
     onNewSkill, onUp, onBack, onForward, onSelectIds, onCopy, onCut, onPaste, onDuplicate,
     onUndo, onToggleInspector, onRemove,
   } = params;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (disabled || ownsItsKeys(e.target)) return;
+      if (disabled || e.defaultPrevented || e.isComposing || ownsItsKeys(e.target)) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
 
@@ -87,10 +88,11 @@ export function useFinderKeyboard(params: {
         onSelectIds(new Set([ids[nextIdx]!]));
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const root = dialog.current;
+    root?.addEventListener("keydown", onKey);
+    return () => root?.removeEventListener("keydown", onKey);
   }, [
-    disabled, location, searchRef, selectedIds, visibleSkills, allSkills, activeSkill, hasUndo,
+    dialog, disabled, location, searchRef, selectedIds, visibleSkills, allSkills, activeSkill, hasUndo,
     onNewSkill, onUp, onBack, onForward, onSelectIds, onCopy, onCut, onPaste, onDuplicate,
     onUndo, onToggleInspector, onRemove,
   ]);

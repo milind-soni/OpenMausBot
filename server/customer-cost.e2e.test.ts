@@ -1,8 +1,11 @@
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { createAdminClient, createPlatformClient, createSessionClient } from "../packages/mausbot-sdk/src/index.ts";
+import { RUNS_KEPT } from "./platform/journal.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
@@ -31,11 +34,12 @@ async function northAndOwnBots(server: RestartableServer) {
   const { call, pair, newBot, send } = owner(server.url);
   const admin = createAdminClient({ endpoint: server.url, token: await pair("Billing job", ["admin", "client"]) });
   const today = new Date().toISOString().slice(0, 10);
-  await admin.bots.provision({ id: "north001", name: "North help", tenant: "north", instructions: "Answer briefly." });
+  const { installation } = await admin.bots.provision({ id: "north001", name: "North help", tenant: "north", instructions: "Answer briefly." });
   const stock = await newBot("Stock"), own = await newBot("Own work");
   for (const bot of [stock, own]) await call("PATCH", `/api/bots/${bot}`, { visibility: "admins" });
   return {
     admin, stock, own, call, send,
+    api: createPlatformClient({ endpoint: installation.endpoint, tenant: "north", token: installation.key }),
     file: (name: string) => join(server.dataDir, name),
     plan: (bots: object) => writeFileSync(server.planPath, JSON.stringify(bots)),
     handOnTo: (bot: string) => ({ arguments: { bot_ids: [bot], message: "NORTH: count the shelf.", reply: "none" } }),
@@ -232,5 +236,42 @@ it("leaves out what the owner asks in a customer's chat after stopping the work 
     await expect.poll(used, wait).toEqual([["north", 2, 20], [null, 1, 10]]);
   } finally {
     await server.close();
+  }
+}, hostTimeout(120_000));
+
+it("counts the same for a customer whose oldest message makes room for a new one, and whose stored message goes while the bot answers it", async () => {
+  const answers = mkdtempSync(join(tmpdir(), "omb-answers-")), go = join(answers, "go");
+  writeFileSync(go, "");
+  const server = await launchRestartableServer({ env: { ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: go } });
+  try {
+    const { admin, api, file } = await northAndOwnBots(server);
+    const today = new Date().toISOString().slice(0, 10);
+    const spent = async () => (await admin.usage.tenants({ from: today, to: today })).tenants.map(({ tenant, turns, costUsd }) => [tenant, turns, Number(costUsd?.toFixed(6))]);
+    const ask = (message: string, idempotencyKey: string) => api.send({ subject: "user-1", resource: "booking-1", message }, { idempotencyKey });
+    const store = (change: string, ...values: string[]) => {
+      const db = new DatabaseSync(file("platform-v1/runs.db"), { timeout: 5_000 });
+      try { db.exec("PRAGMA foreign_keys=ON"); return db.prepare(change).run(...values).changes; } finally { db.close(); }
+    };
+    const first = await ask("Is it in stock?", "first");
+    await expect.poll(() => api.get(first.id), wait).toMatchObject({ status: "completed" });
+    await expect.poll(spent, wait).toEqual([["north", 1, 0.01]]);
+
+    await server.stop();
+    store("UPDATE runs SET updated=updated-2*86400000");
+    store(`WITH RECURSIVE copies(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM copies WHERE n<${RUNS_KEPT - 1})
+      INSERT INTO runs SELECT id||n,installation,subject,resource,request||n,digest,state,updated,NULL,data FROM runs,copies`);
+    rmSync(go);
+    await server.start();
+    const second = await ask("How many?", "second");
+    await expect.poll(() => api.get(second.id), wait).toMatchObject({ status: "running" });
+    await expect(api.get(first.id)).rejects.toMatchObject({ status: 404 });
+    expect(await spent()).toEqual([["north", 1, 0.01]]);
+
+    expect(store("DELETE FROM runs WHERE id=?", second.id)).toBe(1);
+    writeFileSync(go, "");
+    await expect.poll(spent, wait).toEqual([["north", 2, 0.02]]);
+    await expect(api.get(second.id)).rejects.toMatchObject({ status: 404 });
+  } finally {
+    try { await server.close(); } finally { await removeTempDir(answers); }
   }
 }, hostTimeout(120_000));

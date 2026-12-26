@@ -24,6 +24,7 @@ import { MessageBoundary } from "./ChatView";
 import { BOT_BUBBLE_FINISH, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_USER_BUBBLE } from "./chat-bubble";
 import { ReplyBlocks } from "./ReplyBlocks";
 import { CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "./MessageActions";
+import { SendStatus } from "./SendStatus";
 import { ReactAction, ReactionChips } from "./Reactions";
 import { useShareWork, replyAndCopy, roomPin, useBotMessageMenu, userMessageMenu } from "./message-menu";
 import { forkMessageItem, ForkLinks } from "./ForkMessage";
@@ -242,6 +243,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
           {formatTime(m.at)}
         </span>
       </div>
+      {user && m.id.startsWith("optimistic-") && <SendStatus message={m} />}
       <ReactionChips threadId={threadId} message={m} bots={members} align={user ? "end" : "start"} canReact={canReact} />
       <ForkLinks kind="group" ownerId={groupId} threadId={threadId} messageId={m.id} phone={phone} />
       {!user && m.routedBy && <RoutedByLine routedBy={m.routedBy} />}

@@ -376,6 +376,29 @@ describe("MCP servers each person connects", () => {
     expect(host.engineMcp(BOT).mail, "with no conversation in view: the team's only").toBeUndefined();
   });
 
+  it("names the sign-in a turn uses for a server: the team's, or her own while the turn acts for her", () => {
+    const { host, dataDir, mcpOAuth } = setup({ requester: { "main-chat": "" } });
+    adaConnected(host, dataDir);
+    const mail = "https://mail.example/mcp", console = "https://console.example/mcp";
+    const signIn = (manager: McpOAuthManager, name: string, url: string) => manager.adopt(name, url, { url, state: "signed-in", tokens: { access: "a-token" } });
+    signIn(mcpOAuth, "console", console);
+    signIn(mcpOAuth, "mail", mail);
+    expect(host.turnMcpOAuth("ada-chat", "g", "mail", mail), "her own server, before she signed in").toBeNull();
+    signIn(host.people.oauth(ADA), "mail", mail);
+    // Between two turns the conversation's latest counts, and none is named.
+    for (const generation of ["g", undefined]) {
+      const own = host.turnMcpOAuth("ada-chat", generation, "mail", mail)!, team = host.turnMcpOAuth("ada-chat", generation, "console", console)!;
+      expect([own.oauth === host.people.oauth(ADA), own.person]).toEqual([true, ADA]);
+      expect([team.oauth === mcpOAuth, team.person]).toEqual([true, null]);
+    }
+    for (const thread of ["room-chat", "work-chat", "main-chat", "cleo-chat"]) expect(host.turnMcpOAuth(thread, "g", "mail", mail), thread).toBeNull();
+    expect(host.turnMcpOAuth("ada-chat", "g", "mail", "https://elsewhere.example/mcp"), "re-pointed").toBeNull();
+    const admin = setup({ requester: { "ada-chat": BEN } });
+    adaConnected(admin.host, admin.dataDir);
+    signIn(admin.host.people.oauth(ADA), "mail", mail);
+    expect(admin.host.turnMcpOAuth("ada-chat", "g", "mail", mail), "Ben writing in Ada's chat").toBeNull();
+  });
+
   it("pins a member's key to the server's address: re-pointed, it is not sent", async () => {
     const { host, dataDir } = setup({ servers: { mail: { type: "http", url: "https://elsewhere.example/mcp", headers: {}, enabled: true } } });
     adaConnected(host, dataDir);

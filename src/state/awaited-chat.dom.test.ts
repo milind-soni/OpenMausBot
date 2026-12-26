@@ -7,6 +7,7 @@ import type { ServerFrame } from "../../shared/wire";
 const server = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...await original<typeof import("./api")>(), api: server.api }));
 
+import { markCloudAsleep, markCloudResumed, resetCloudPowerForTests } from "@/lib/cloud-power";
 import { createAppStore } from "./app-store";
 import { useAwaitedChat } from "./awaited-chat";
 import { initialState, reducer, type Action, type AppState, type Bot, type BotAnnouncement, type Message } from "./store";
@@ -28,6 +29,7 @@ const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsyn
 const bot = () => store.getState().bots[0]!;
 const shown = () => bot().messages.map((message) => message.id);
 const paths = () => server.api.mock.calls.map(([path]) => path);
+const turnsTo = (state: DocumentVisibilityState) => { vi.spyOn(document, "visibilityState", "get").mockReturnValue(state); document.dispatchEvent(new Event("visibilitychange")); };
 function Page() {
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
   useAwaitedChat(state, store.getState, store.dispatch);
@@ -44,7 +46,7 @@ beforeEach(async () => {
   root = createRoot(document.createElement("div"));
   await act(async () => root.render(createElement(Page)));
 });
-afterEach(async () => { await act(async () => root.unmount()); vi.useRealTimers(); });
+afterEach(async () => { await act(async () => root.unmount()); resetCloudPowerForTests(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("an open chat whose conversation was deleted on another device", () => {
   it("reads the messages of the one it moves to, once, with what was said there meanwhile", async () => {
@@ -86,6 +88,42 @@ describe("an open chat whose conversation was deleted on another device", () => 
     expect(shown()).toEqual(["one", "two"]);
     await later(120_000);
     expect(server.api).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["the page shows again", () => turnsTo("hidden"), () => turnsTo("visible")],
+    ["the Cloud wakes", () => markCloudAsleep(), () => markCloudResumed()],
+  ])("reads again at once when %s, once each time, and its waits start short again", async (_name, leaves, returns) => {
+    server.api.mockRejectedValue(new Error("offline"));
+    await dispatch({ type: "botPatched", bot: frame });
+    await later(300 + 2_000 + 5_000);
+    for (const read of [3, 4]) {
+      await act(async () => leaves());
+      expect(server.api).toHaveBeenCalledTimes(read);
+      await act(async () => returns());
+      expect(server.api).toHaveBeenCalledTimes(read + 1);
+    }
+    await later(2_000);
+    expect(server.api).toHaveBeenCalledTimes(6);
+    await later(5_000);
+    expect(server.api).toHaveBeenCalledTimes(7);
+    await later(14_999);
+    expect(server.api, "the 15 s that were left before are over").toHaveBeenCalledTimes(7);
+    server.api.mockResolvedValue(page);
+    await later(1);
+    expect(shown()).toEqual(["one", "two"]);
+    await act(async () => { leaves(); returns(); });
+    await later(120_000);
+    expect(server.api).toHaveBeenCalledTimes(8);
+  });
+
+  it.each([["before", {}], ["with", page]])("forgets the pinned message of the one it left, when the bot comes %s the messages", async (_when, messages) => {
+    await dispatch({ type: "botPatched", bot: { ...announced, pinnedMessageId: "old" } });
+    expect(bot()).toMatchObject({ threadId: "deleted", pinnedMessageId: "old" });
+    await dispatch({ type: "botPatched", bot: { ...frame, ...messages } });
+    await later(300);
+    expect(shown()).toEqual(["one", "two"]);
+    expect(bot().pinnedMessageId).toBeUndefined();
   });
 
   it("is read for a bot nobody looks at only when it is opened", async () => {

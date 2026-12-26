@@ -371,6 +371,21 @@ describe("native video clips", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it("reserves Antigravity media space for current images before replaying the newest history", () => {
+    const root = folder();
+    try {
+      const earlier = IDS.map(id => png(root, `${id}.png`, 5 * MiB));
+      const transcript = earlier.map(file => ({ role: "user" as const, text: `<attached-image path="${file.path}" name="e.png" />` }));
+      const options = { attachmentsDir: root, driverKind: "antigravityAgent" as const };
+      const replay = extractReplayImages(transcript, [], options);
+      expect(replay.images.map(item => item.path)).toEqual(earlier.slice(-3).map(item => item.path));
+      expect(replay.transcript.slice(0, 2)).toEqual(transcript.slice(0, 2));
+      expect(extractReplayImages(transcript, [image(9 * MiB)], options).images).toHaveLength(2);
+      expect(extractReplayImages(transcript, [image(9 * MiB + 1)], options).images).toHaveLength(1);
+      expect(extractReplayImages(transcript, [], { ...options, driverKind: "codex" }).images).toHaveLength(5);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("leaves out replayed pictures that would push a turn with a clip past the request's budget", () => {
     const root = folder();
     try {
