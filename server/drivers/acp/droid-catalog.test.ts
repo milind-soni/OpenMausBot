@@ -73,7 +73,7 @@ describe("droid built-in catalog", () => {
     expect(parseDroidHelpModels("")).toBeNull();
   });
 
-  it("offers the installed CLI's catalog, custom models first", async () => {
+  it.each(["signed out", "no session models"])("offers help and custom models first when %s", async (state) => {
     ensureDirs();
     chmodSync(FAKE_CLI, 0o755);
     const home = scratch("omb-droid-catalog-");
@@ -84,9 +84,12 @@ describe("droid built-in catalog", () => {
       JSON.stringify({ customModels: [{ id: "custom:Local-0", displayName: "Local" }] }),
     );
     const instance = await DroidAgentDriver.create({
-      instanceId: "droid-cli-catalog",
+      instanceId: state === "signed out" ? "droid-cli-catalog" : "droid-empty-session",
       displayName: undefined,
-      environment: { HOME: home, USERPROFILE: home, FAKE_DROID_HELP: join(home, "help.txt") },
+      environment: {
+        HOME: home, USERPROFILE: home, FAKE_DROID_HELP: join(home, "help.txt"),
+        ...(state === "signed out" ? {} : { FACTORY_API_KEY: "test" }),
+      },
       enabled: true,
       config: { cli: FAKE_CLI, fullAuto: false },
     });
@@ -99,6 +102,36 @@ describe("droid built-in catalog", () => {
       expect(instance.models.options.find((o) => o.id === "claude-sonnet-5")?.variants?.map((v) => v.id))
         .toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
       expect(instance.adapter.capabilities.modelVariants).toBe(true);
+    } finally {
+      await instance.dispose();
+    }
+  });
+
+  it("adds signed-in session models missing from help without replacing effort levels or exposing local injections", async () => {
+    ensureDirs();
+    chmodSync(FAKE_CLI, 0o755);
+    const home = scratch("omb-droid-session-");
+    writeFileSync(join(home, "help.txt"), HELP);
+    const instance = await DroidAgentDriver.create({
+      instanceId: "droid-session-catalog",
+      displayName: undefined,
+      environment: {
+        HOME: home, USERPROFILE: home, FACTORY_API_KEY: "test",
+        FAKE_DROID_HELP: join(home, "help.txt"),
+        FAKE_ACP_SESSION_MODELS: "claude-sonnet-5|Sonnet,claude-haiku-5-5|Haiku 5.5,custom:openmausbot-local|Local",
+      },
+      enabled: true,
+      config: { cli: FAKE_CLI, fullAuto: false },
+    });
+    try {
+      await instance.startupModelRefresh;
+      const options = instance.models.options;
+      expect(options).toContainEqual({ id: "claude-haiku-5-5", label: "Haiku 5.5" });
+      expect(options.filter((o) => o.id === "claude-sonnet-5")).toEqual([
+        { id: "claude-sonnet-5", label: "Sonnet 5", variants: levels("off", "low", "medium", "high", "xhigh", "max") },
+      ]);
+      expect(options.some((o) => o.id.startsWith("custom:"))).toBe(false);
+      expect(instance.models.default).toBe("claude-opus-5-5");
     } finally {
       await instance.dispose();
     }
