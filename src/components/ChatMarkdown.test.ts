@@ -257,6 +257,13 @@ describe("math rendering", () => {
     expect(html).not.toContain("katex-error");
   });
 
+  it("renders a standalone formula as a block even at the start of the reply", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: "$$a + b$$\n\n## Next" }));
+    expect(html).toContain("katex-display");
+    expect(html).not.toContain("katex-error");
+    expect(html).toMatch(/class="md-heading[^"]*">Next</);
+  });
+
   it("preserves list indentation for display math delimiter fences", () => {
     const bracketText = "- Step 1:\n  \\[\n  x = 1\n  \\]\n- Step 2";
     const bracketNorm = normalizeMathDelimiters(bracketText);
@@ -309,6 +316,144 @@ describe("math rendering", () => {
     const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
     expect(html).not.toContain("katex-error");
     expect(html).toContain("Step two");
+  });
+
+  it.each([
+    ["before inline display math", "Let me compute:\n$$\n1 + 2\n\n# Step two\n- **item**\n\nThen $$x^2$$ done.", "Step two", 1],
+    ["before a display block", "Total:\n$$ a = b\n\n## Results\n- [link](https://example.com)\n\n$$\ny = mx + c\n$$\n\nEnd.", "Results", 1],
+    ["before two inline pairs", "Let me compute:\n$$\n1 + 2\n\n# Step two\n- item\n\nSo $$E=mc^2$$ holds and $$a^2$$ too.", "Step two", 2],
+  ])("escapes an unclosed display fence %s instead of pairing it with the later math", (_name, text, heading, katex) => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).not.toContain("katex-error");
+    expect(html).toMatch(new RegExp(`class="md-heading[^"]*">${heading}<`));
+    expect(html.match(/class="katex"/g)?.length ?? 0).toBe(katex);
+  });
+
+  it.each(["-", "+", ">"])("keeps %s after a blank line inside a closed display formula", (operator) => {
+    const text = "$$\nx\n\n" + operator + " y\n$$\n\n$$z$$\n\n## Next";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html.match(/class="katex-display"/g)).toHaveLength(2);
+    expect(html).not.toContain("katex-error");
+    expect(html).toMatch(/class="md-heading[^"]*">Next</);
+  });
+
+  it.each([
+    ["next to the final term", "$$x\n\n- y$$\n\n$$z$$", 2],
+    ["after a multiline expression", "$$\nx\n\n- y$$\n\n$$z$$", 2],
+    ["before a paragraph", "$$\nx\n\n- y\n\n$$\nNext paragraph.\n\n$$z$$", 2],
+    ["before an unfinished formula", "$$\nx\n\n- y\n$$\n\nLater:\n$$\nz", 1],
+  ])("keeps a subtraction when the formula closes %s", (_name, text, count) => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: text + "\n\n## Next" }));
+    expect(html.match(/class="katex-display"/g)).toHaveLength(count);
+    expect(html).not.toMatch(/<li\b/);
+    expect(html).not.toContain("katex-error");
+    expect(html).toMatch(/class="md-heading[^"]*">Next</);
+  });
+
+  it.each([
+    ["## Middle\n", "$$\nz\n$$", ["x - y", "z"]],
+    ["First paragraph.\n", "$$\nz\n$$", ["x - y", "z"]],
+    ["", "$$\nz\n$$", ["x - y", "z"]],
+    ["Later:\n", "$$\nz", ["x - y"]],
+    ["", "$$\nz", ["x - y"]],
+  ] as const)("keeps the first subtraction before %s%s", (middle, next, formulas) => {
+    const text = "$$\nx\n\n- y\n\n$$\n" + middle + next;
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    const math = host.querySelectorAll(".katex-display annotation");
+    expect(Array.from(math, (node) => node.textContent?.trim().replace(/\s+/g, " "))).toEqual(formulas);
+    expect(host.querySelector(".katex-error, li")).toBeNull();
+    if (middle) expect(host.querySelector(middle.startsWith("#") ? ".md-heading" : "p")?.textContent).toContain(middle.trim().replace(/^## /, ""));
+  });
+
+  it.each([["- item", "li"], ["1. item", "li"], ["> note", "blockquote"]])("keeps %s between an unclosed formula and the next display block", (line, tag) => {
+    const text = "$$\nx\n\n" + line + "\n\n$$\nz\n$$\n\n## Next";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).toMatch(new RegExp("<" + tag + "\\b"));
+    expect(html).toContain('encoding="application/x-tex">z</annotation>');
+    expect(html).not.toContain("katex-error");
+    expect(html).toMatch(/class="md-heading[^"]*">Next</);
+  });
+
+  it.each([
+    ["$$\nx\n\n- total\n$$\nThen solve a = b.\n$$\n\nz\n$$", ["x - total", "z"], "Then solve a = b."],
+    ["$$\nx\n\n- 清单。\n\n$$\nspeed = 3\n$$", ["speed = 3"], "清单。"],
+    ["$$\nx\n\n\\[y\\]\n\n$$\nz\n$$", ["y", "z"], "x"],
+  ] as const)("keeps prose and separate display blocks in %s", (text, formulas, prose) => {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    const math = host.querySelectorAll(".katex-display annotation");
+    expect(Array.from(math, (node) => node.textContent?.trim().replace(/\s+/g, " "))).toEqual(formulas);
+    expect(host.querySelector(".katex-error")).toBeNull();
+    expect(host.textContent).toContain(prose);
+  });
+
+  it.each(["n!", "xy!"])("keeps %s after a list and before a heading", (formula) => {
+    const text = "$$\nx\n\n- item\n\n$$\n" + formula + "\n$$\n## Next";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).toContain("<li>item</li>");
+    expect(html).toContain('encoding="application/x-tex">' + formula + '</annotation>');
+    expect(html).toMatch(/class="md-heading[^"]*">Next</);
+  });
+
+  it("keeps a list after a power and the following factorial", () => {
+    const text = "$$\na^2\n\n- first item\n- second item\n\n$$\nxy!\n$$\n\nEnd.";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).toContain("<li>first item</li>");
+    expect(html).toContain("<li>second item</li>");
+    expect(html).toContain('encoding="application/x-tex">xy!</annotation>');
+  });
+
+  it("keeps the labelled list before a display when a paragraph follows", () => {
+    const text = "$$\nx\n\nOptions:\n\n- Plan A\n- Plan B\n\n$$\nz\n$$\n\nEnd.";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).toContain("<li>Plan A</li>");
+    expect(html).toContain("<li>Plan B</li>");
+    expect(html).toContain('encoding="application/x-tex">z</annotation>');
+    expect(html).toContain("End.");
+  });
+
+  it("keeps a subtraction inside the first list item's display formula", () => {
+    const text = "- Step 1:\n  $$\n  x\n\n  - y\n  $$\n- Step 2";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html.match(/<li\b/g)).toHaveLength(2);
+    expect(html).toMatch(/<li\b(?:(?!<\/li>)[\s\S])*class="katex-display"/);
+    expect(html).not.toContain("katex-error");
+  });
+
+  it("keeps a display block whose aligned rows hold a blank line paired", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "$$\n\\begin{aligned}\na &= 1 \\\\\n\nb &= 2\n\\end{aligned}\n$$\n\n# After",
+    }));
+    expect(html).not.toContain("katex-error");
+    expect(html).toContain("katex-display");
+    expect(html).toMatch(/class="md-heading[^"]*">After</);
+  });
+
+  it.each([
+    ["display math inside a sentence", "Energy is $$E = mc^2$$ here.\n\n## Next\n- **item**", 1],
+    ["display math ending a sentence", "$$E = mc^2$$ is famous.\n\n## Next", 1],
+    ["display math after a label", "Area: $$\\pi r^2$$\n\n## Next", 1],
+    ["display math in ordered list items", "1. Compute $$a+b$$\n2. Then $$c$$\n\n## Next", 2],
+    ["display math leading a bullet", "- $$x^2 + 1$$\n- next\n\n## Next", 1],
+    ["price tiers on two bullets", "Hotels:\n- Hotel A ($$) - near the station\n- Hotel B ($$) - quiet\n\n## Next\nBook early.", 0],
+  ])("keeps %s inline instead of swallowing the following heading", (_name, text, katex) => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).not.toContain("katex-error");
+    expect(html).not.toContain("katex-display");
+    expect(html.match(/class="katex"/g)?.length ?? 0).toBe(katex);
+    expect(html).toMatch(/class="md-heading[^"]*">Next</);
+  });
+
+  it("keeps price-tier table cells on their rows and own-line display math as a block", () => {
+    const table = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "| Place | Price |\n|---|---|\n| A | $$ |\n| B | $$$ |\n\n## Notes",
+    }));
+    expect(table.match(/<tr\b/g)).toHaveLength(3);
+    expect(table).not.toContain("katex-error");
+    const block = renderToStaticMarkup(createElement(ChatMarkdown, { text: "Area:\n\n  $$\\pi r^2$$  \n\nAfter" }));
+    expect(block).toContain("katex-display");
+    expect(block).not.toContain("katex-error");
   });
 
   it("keeps prices literal instead of rendering the text between them as math", () => {
@@ -1890,21 +2035,32 @@ describe("a code block far from the screen", () => {
 });
 
 describe("an inline local image in one part of a message", () => {
-  it("asks for the image at its offset in the whole message, not in the part", async () => {
+  beforeAll(async () => { await ensureChatKatex(); });
+
+  const options = "$$\nx^2\n\n- total\n\n$$\nOptions\n\n+ Plan 1\n+ Plan 2\n$$\nz\n$$\n\n";
+  it.each([
+    ["", "", ""],
+    ["See $$x^2$$ now.\n\n", "", "x^2"],
+    ["See $$x^2$$ now.\r\n\r\n", "", "x^2"],
+    [options, "\n\n$$", "x^2 - total"],
+    [options.replaceAll("\n", "\r\n"), "\r\n\r\n$$", "x^2 - total"],
+  ])("uses the image offset in the whole message after %j", async (intro, tail, formula) => {
     const image = "![Chart](file:///work/chart.png)";
-    const message = `Numbers:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n${image}`;
+    const part = intro + image + tail;
+    const message = `Numbers:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n${part}`;
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
     try {
       await act(async () => root.render(createElement(ChatMarkdown, {
-        text: image,
-        sourceStart: message.indexOf(image),
+        text: part,
+        sourceStart: message.indexOf(part),
         message: { threadId: "thread-1", messageId: "message-1" },
       })));
       await vi.waitFor(() => expect(host.querySelector("img")?.getAttribute("src")).toBe(
         `/api/threads/thread-1/messages/message-1/file?preview=1&ref=${message.indexOf(image)}`,
       ));
+      if (formula) expect(host.querySelector("annotation")?.textContent?.trim().replace(/\s+/g, " ")).toBe(formula);
     } finally {
       await act(async () => root.unmount());
       host.remove();

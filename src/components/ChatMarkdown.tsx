@@ -18,7 +18,7 @@ import { streamedReply, StreamingReplyContext } from "@/state/live-reply"; impor
 import { downloadSnippetFile, parseFenceInfo, startsWrapped } from "../lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "../lib/markdown-image";
 import { repairMarkdownTables } from "../lib/markdown-tables";
-import { escapeLiteralDollars, formatDisplayMathBlock } from "../lib/markdown-math";
+import { escapeLiteralDollars, formatDisplayMathBlock, normalizeDisplayDollars, pendingDisplayList } from "../lib/markdown-math";
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { linkPlainPaths } from "../../shared/markdown-plain-paths";
@@ -517,7 +517,7 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
 
 export const MARKDOWN_IMAGE = "![";
 
-export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>): string {
+export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>, keepList = false): string {
   if (!imageOffsets && !mayHoldMath(text)) return text;
   const protectedCode: Array<{ value: string; sourceOffset: number }> = [];
   const protect = (value: string, sourceOffset: number): string => {
@@ -549,23 +549,12 @@ export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number,
     cursor = end;
   }
   pieces.push(text.slice(cursor));
-  text = pieces.join("");
-  let normalized = text
+  const tex = normalizeDisplayDollars(pieces.join(""), keepList)
     .replace(/(?:(^|\n)([ \t]*))?\\\[([\s\S]*?)\\\]/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
       formatDisplayMathBlock(prefix, indent, math),
     )
-    .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`)
-    // remark-math treats flow math as a block only when the fences occupy their own lines.
-    .replace(/(?:(^|\n)([ \t]*))?\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
-      formatDisplayMathBlock(prefix, indent, math),
-    );
-  // An unpaired display fence makes remark-math swallow the rest of the message into one math block, so a KaTeX parse error paints the whole remainder red; escape the orphan fence.
-  const fences = [...normalized.matchAll(/\$\$/g)];
-  if (fences.length % 2 === 1) {
-    const last = fences.at(-1)!;
-    normalized = normalized.slice(0, last.index) + "\\$\\$" + normalized.slice(last.index + 2);
-  }
-  normalized = escapeLiteralDollars(normalized);
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`);
+  let normalized = escapeLiteralDollars(tex);
   let shift = 0;
   // oxlint-disable-next-line no-control-regex -- restore opaque code and image sentinels
   normalized = normalized.replace(/\u0000OMB_CODE_(\d+)\u0000/g, (token, index: string, at: number) => {
@@ -587,9 +576,9 @@ const normalizedCache = new Map<string, Pick<MessageScope, "imageOffsets"> & { s
 const NORMALIZED_CACHE_MAX = TRANSCRIPT_WINDOW_SIZE * 2;
 
 /** Tables are repaired only in a message without images; `repair` carries that choice to a block of the message. */
-function normalizeMarkdown(text: string, repair = !text.includes(MARKDOWN_IMAGE)) {
+function normalizeMarkdown(text: string, repair = !text.includes(MARKDOWN_IMAGE), keepList = false) {
   const imageOffsets = text.includes(MARKDOWN_IMAGE) ? new Map<number, number>() : undefined;
-  return { source: normalizeMathDelimiters(repair ? repairMarkdownTables(text) : text, imageOffsets), imageOffsets };
+  return { source: normalizeMathDelimiters(repair ? repairMarkdownTables(text) : text, imageOffsets, keepList), imageOffsets };
 }
 
 function normalizeMessageMarkdown(text: string, repair = !text.includes(MARKDOWN_IMAGE)) {
@@ -869,7 +858,7 @@ function remarkLooseList() {
 
 /** A finished message is one part. A streaming one is its blocks: the finished ones are parsed once and kept, and only
  * the last is parsed again as text arrives. */
-function markdownParts(text: string, streaming: boolean, streamed: boolean): MarkdownPart[] {
+function markdownParts(text: string, streaming: boolean, streamed: boolean, keepList: boolean): MarkdownPart[] {
   const repair = !text.includes(MARKDOWN_IMAGE);
   if (!streaming) {
     const blocks = streamed && repair ? splitMarkdownBlocks(text) : null;
@@ -882,7 +871,7 @@ function markdownParts(text: string, streaming: boolean, streamed: boolean): Mar
     const fence = openFence(block);
     const pieces = fence ? null : splitStreamPieces(block);
     if (pieces) return { text: block, source: block, finished: false, pieces, repair };
-    if (!fence) return { text: block, ...normalizeMarkdown(block, repair), finished: false };
+    if (!fence) return { text: block, ...normalizeMarkdown(block, repair, keepList), finished: false };
     const [info = "", ...meta] = fence.info.split(/\s+/);
     return { text: block, source: block, finished: false, fence: { ...parseFenceInfo(info, meta.join(" ")), code: fence.code } };
   });
@@ -903,7 +892,11 @@ function ChatMarkdownComponent({ text, sourceStart, message, mentionPeers = NO_M
   const wasStreaming = useRef(streaming);
   if (streaming) wasStreaming.current = true;
   const fromStream = !streaming && (wasStreaming.current || (message !== undefined && streamedReply(message.messageId)));
-  const parts = useMemo(() => markdownParts(text, streaming, fromStream), [text, streaming, fromStream]);
+  const [previousList, setPreviousList] = useState("");
+  const list = streaming ? pendingDisplayList(text, previousList) : "";
+  if (list !== previousList) setPreviousList(list);
+  const keepList = !!list && list !== text;
+  const parts = useMemo(() => markdownParts(text, streaming, fromStream, keepList), [text, streaming, fromStream, keepList]);
   // One answer for the whole text, as a finished message gets: a block alone may hold half of a pair.
   const needsMath = useMemo(() => normalizedSourceHasMath(parts.length === 1 ? parts[0]!.source : parts.map((part) => part.source).join("")), [parts]);
   const [katexReady, setKatexReady] = useState(() => katexPlugin !== null);
