@@ -138,6 +138,11 @@ describe("engine set", () => {
     const w = workspace();
     const unset = await w.run(["engine", "set", "claude", "--key-env", "NOT_SET", "--json"], {});
     expect(JSON.parse(unset.out)).toMatchObject({ exitCode: 2, error: "the claude key: the environment variable NOT_SET is not set" });
+    for (const swapped of ["--key-env", "--key-file"]) {
+      const { code, out, err } = await w.run(["engine", "set", "claude", swapped, "a-key-in-place-of-its-name"]);
+      expect({ code, says: /the claude key: (the environment variable is not set|its file could not be read \(not found\))/.test(err) }).toEqual({ code: 2, says: true });
+      expect(out + err).not.toContain("a-key-in-place-of-its-name");
+    }
     const both = await w.run(["engine", "set", "claude", "--key-env", "A", "--key-file", "B", "--json"]);
     expect(JSON.parse(both.out)).toMatchObject({ exitCode: 2, error: "give the key one way: --key-env VAR or --key-file FILE" });
     const dry = await w.run(["engine", "set", "claude", "--key-env", "ANTHROPIC_API_KEY", "--dry-run", "--json"]);

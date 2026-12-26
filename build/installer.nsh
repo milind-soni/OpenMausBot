@@ -133,3 +133,15 @@
     System::Free $0
     System::Store L
 !macroend
+
+; Electron 43 stops at launch (0x80000003) when the install folder's ACL names
+; an AppContainer package but not ALL APPLICATION PACKAGES (S-1-15-2-1), which
+; some Windows 11 machines pass down from %LOCALAPPDATA%. S-1-15-2-2 is
+; ALL RESTRICTED APPLICATION PACKAGES. Windows applies an inheritable grant to
+; the files already in the folder. The full path keeps an icacls.exe beside a
+; downloaded setup.exe from running instead.
+; https://github.com/milind-soni/OpenMausBot/issues/8592
+!macro customInstall
+  nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /grant *S-1-15-2-1:(OI)(CI)(RX) *S-1-15-2-2:(OI)(CI)(RX) /C /Q'
+  Pop $R0
+!macroend

@@ -371,7 +371,7 @@ export function planFleetAction(input: FleetInput, deps: FleetDeps): FleetStep[]
       if (input.brandFile && brandJson === null) throw new Error(`${input.brandFile} not found`);
       if (brandJson) JSON.parse(brandJson);
       const anthropicKey = input.anthropicKey?.trim() || (input.anthropicKeyFile ? deps.readText(input.anthropicKeyFile)?.trim() : undefined);
-      if (input.anthropicKeyFile && !anthropicKey) throw new Error(`${input.anthropicKeyFile} is missing or empty`);
+      if (input.anthropicKeyFile && !anthropicKey) throw new Error("the file given with --anthropic-key-file is missing or empty");
       return createPlan({
         registry,
         slug: input.slug,

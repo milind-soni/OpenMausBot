@@ -174,6 +174,7 @@ function BotApiSection({ bot, webhooksLink = false, className }: { bot: Bot; web
           data-testid="bot-api-switch"
         />
       </div>
+      {view?.tenantBound && <div className="mt-2 text-[13px] text-ink-secondary" data-testid="bot-api-customer">{t("customers.bot.managed")}</div>}
       {view?.canTakeCalls === false && <div className="mt-2 text-[13px] text-warning" data-testid="bot-api-cant-take">{t("botApi.cantTake")}</div>}
       {view?.enabled && !view.tenantBound && (
         <div className="mt-3 flex flex-col gap-2">

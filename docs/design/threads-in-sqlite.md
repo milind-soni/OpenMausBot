@@ -1588,14 +1588,16 @@ memory.
   - `src/state/thread-navigation.ts` ("That thread is no longer here");
   - `src/components/ThreadRefs.tsx` and `use-thread-prefetch.ts`.
 - **What the server part does today** (`server/thread-paging.ts`, `server/routes/thread-pages.ts`,
-  `server/host/thread-pages-host.ts`). No client uses it yet.
+  `server/host/thread-pages-host.ts`). The app uses the smaller step below and the fetch by id; nothing pages its
+  lists yet.
   - **One view.** Every route cuts its answer from the bot exactly as that viewer's snapshot carries it (the wired bot,
     narrowed to the viewer), so a list, a search, the unread total and a fetch by id agree with the snapshot about
     which conversations exist, their titles and their unread marks. The cost is that a bot's conversations are all
     wired before a page is cut: about 14 ms a call for a bot with 10,000 conversations, of which 13 ms is the wiring.
-  - **Who.** The list, search, unread and fetch-by-id routes are an owner's or an admin's only; a member and a phone
-    are refused until those routes are opened to them on purpose. `GET /api/bots?threads=page` is the snapshot route,
-    so whoever reads the snapshot may ask for its first page.
+  - **Who.** The list, search and unread routes are an owner's or an admin's only; a member and a phone are refused
+    until those routes are opened to them on purpose. The fetch by id is open to a member too, who gets what their own
+    snapshot shows and 404 for anything else. `GET /api/bots?threads=page` and `?runs=active` are the snapshot route, so
+    whoever reads the snapshot may ask for them.
   - **The first page** carries every open conversation, the newest 25 settled, and, whatever its state or age: a
     pinned one, a running one, one waiting on a person or on teammates, one with a check-back or a wait armed, an
     unread one, the bot's selected conversation and its main chat. `threadCounts` gives the size of each list and how
@@ -1608,13 +1610,30 @@ memory.
     counted (`threadCounts.runs`), the first page still carries one that is running or selected, and any one can be
     fetched by id. The route for older runs is not built.
   - **`thread.deleted`** is sent from the store's own change, so every way a bot's conversation is removed sends it:
-    one frame per bot for what one delete removed. It goes only to a stream opened with `/api/events?threads=page`, and of those only to a viewer who could read the
-    conversation; a conversation made ahead and never used is told to nobody. A room's conversations and a deleted
-    bot's are not sent (the room's frame and `bot.deleted` say it). A bot frame is still whole for every stream.
+    one frame per bot for what one delete removed. It goes only to a stream opened with `/api/events?threads=page` or `?runs=active`, and of those only to a viewer who
+    could read the conversation, and ahead of the bot's own frame; a conversation made ahead and never used is told to nobody. A room's conversations and a deleted
+    bot's are not sent (the room's frame and `bot.deleted` say it). A bot frame is still whole for a stream that only pages.
   - **Deleted or unknown.** The fetch by id answers 410 for a conversation this run of the server saw deleted, to a
     viewer who could have read it; anything else missing is 404. Until a folder keeps deleted rows there is no durable
     record (the `tombstones` table of section 2 exists, and nothing writes it before the flip), so after a restart a deleted conversation is 404 like one that never was. A paging client therefore
     removes a conversation on the frame or on a 410, and treats 404 as "not known", never as deleted.
+- **The step before full paging: no finished automation runs** (`?runs=active` on `GET /api/bots` and `/api/events`).
+  Almost every list in the app skips an automation's run conversations, and one bot can have thousands of them.
+  - **What is sent.** Every conversation that is not a run's, and the runs that are running, waiting on a person or on
+    teammates, armed, pinned or unread, with the bot's selected conversation and its main chat. A run nobody opened is
+    not unread: the store keeps a run's own mark clear, and on a Team Cloud a person has one only when a reply came
+    after they read it. The event stream cuts a whole bot frame the same way, for that viewer; a frame of one changed
+    thread is never cut.
+  - **`threadCounts` marks a list that lacks something.** It comes only with such a list. Without it the list is whole,
+    so a client drops what it lacks: that is every older server, which ignores the question, and every answer that
+    still carries the bot whole (a switch, a new conversation).
+  - **The app** (`src/state/left-out-runs.ts`) keeps a run it knows when a marked list lacks it, now finished, and drops
+    it on `thread.deleted`. What names a run that is not held (its automation, the line it posted, a link, a notice)
+    asks for it by id; opening one asks the server for it, and a 404 or 410 says it is gone. An action on every
+    conversation of a bot reads the bot whole first. A list that is read again after a gap keeps only the run the chat
+    stays on. That one is asked for again whenever a list lacks it, because its bot may have changed or it may be gone;
+    when it is, the chat moves to the one the server has open.
+  - With `threads=page` as well, the snapshot is the page.
 - **Size.** About 100 files under `src/` read a bot's threads. Most render what they are given and keep working on a
   partial list. Server M, clients L. It does not depend on the flip.
 

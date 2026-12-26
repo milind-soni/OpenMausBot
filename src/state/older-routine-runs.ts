@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
 import type { RoutineRun } from "@/lib/routines";
+import { useLeftOutThread } from "./use-left-out-threads";
 import { api } from "./store";
 import { useStoreDispatch, useStoreSelector } from "./store-select";
 
@@ -31,5 +32,7 @@ export function useThreadRoutineRun(botId: string, threadId: string): RoutineRun
       .catch(() => {});
     return () => { live = false; };
   }, [missing, threadId, dispatch]);
+  // Its banner links to the conversation it reported in, which may itself be an older run's.
+  useLeftOutThread(botId, run && (run.resultsThreadId ?? run.sourceThreadId));
   return run;
 }

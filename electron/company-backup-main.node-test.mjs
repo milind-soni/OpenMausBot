@@ -59,7 +59,7 @@ function fixture() {
       return store;
     },
     createManagedDesktopClient: options => { f.onState = options.onState; f.clientOptions = options; return client; },
-    tailnetShare: { recheck: () => { f.tailnetRechecks = (f.tailnetRechecks ?? 0) + 1; } },
+    phoneLinkPolicy: { recheck: () => { f.policyRechecks = (f.policyRechecks ?? 0) + 1; } },
     createOrgLibrary: options => { f.libraryOptions = options; return f.library; },
     managedDesktopRelay: { sendLibrary: async (proc, library) => { f.librarySent.push({ proc, library }); } },
     installCloudPlanIpc: () => {},
@@ -325,7 +325,7 @@ test("every change to the organization's state reaches the tailnet share, which 
   const f = fixture();
   f.onState({ status: "connected", cloudBackups: true });
   f.onState({ status: "connected", cloudBackups: true });
-  assert.equal(f.tailnetRechecks, 2);
+  assert.equal(f.policyRechecks, 2);
 });
 
 test("backup IPC requires the local main window's exact main frame", async () => {

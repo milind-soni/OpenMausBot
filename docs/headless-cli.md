@@ -158,7 +158,7 @@ one of its conversations.
 | `engine set KIND`, `engine list` | Gives the workspace an engine key without a screen (below). |
 | `connect [URL]` | Gets a token for a workspace elsewhere. |
 | `token create NAME`, `token list`, `token revoke ID` | Access tokens for CI that end on their date (above). |
-| `platform provision BOT`, `platform install`, `rotate`, `recover`, `disable BOT` | The embedded platform's tenant installations, run on the server itself ([details](platform-operators.md#on-the-server-itself)). The keys go to the file `--out FILE` names, which is required (`--out -` sends them to a standard output that is not a terminal). From the next release, `provision` then sends the bot one test message, a normal message on your AI account, and prints the reply or what to fix; `--no-test` leaves it out. A failed test keeps the bot, its keys and exit code 0; `--json` has it in `test`. With `--out -` it is sent only when `OMB_KEYS_KEPT=1` says the caller keeps the keys as they arrive, as the command of a server made by the installer does. |
+| `platform provision BOT`, `platform install`, `rotate`, `recover`, `disable BOT` | The embedded platform's tenant installations, run on the server itself ([details](platform-operators.md#on-the-server-itself)). The keys go to the file `--out FILE` names, which is required (`--out -` sends them to a standard output that is not a terminal). From 0.1.218, `provision` then sends the bot one test message, a normal message on your AI account, and prints the reply or what to fix; `--no-test` leaves it out. A failed test keeps the bot, its keys and exit code 0; `--json` has it in `test`. With `--out -` it is sent only when `OMB_KEYS_KEPT=1` says the caller keeps the keys as they arrive, as the command of a server made by the installer does. |
 | `new-bot`, `new-channel`, `set-model`, `edit` | Make a bot or a room, change a bot's model, rewrite an earlier message. |
 | `mcp` | The OpenMausBot MCP server on stdin and stdout ([docs/mcp-server.md](mcp-server.md)). |
 
@@ -371,10 +371,10 @@ have none. Bot lines carry no origin.
 ```sh
 openmausbot engine set claude --key-env ANTHROPIC_API_KEY --base-url https://gateway.example.com --install
 openmausbot engine list
-openmausbot models openai          # from the next release
+openmausbot models openai          # from 0.1.218
 ```
 
-From the next release, `engine list` and `models` say `key refused` for a key
+From 0.1.218, `engine list` and `models` say `key refused` for a key
 its provider refused, once the server knows (not yet for Anthropic keys), and
 `not signed in` for an engine that needs a sign-in. `models ENGINE` prints the
 names to use with `--model`.
@@ -383,7 +383,7 @@ KIND is `claude`, `openai`, `openrouter`, `openai-compatible` (needs
 `--base-url`), `xai`, `groq`, `greenference`, `modelgo`, `mistral` or
 `cerebras`. The key comes from an environment variable (`--key-env`) or a file
 (`--key-file`), is written once through the same setting the Settings screen
-uses, and is never printed or read back. From the next release, the server tries
+uses, and is never printed or read back. From 0.1.218, the server tries
 it at its provider before it is saved. A key the provider refuses is not saved
 (exit 1); when the check cannot be made, the key is saved with a warning. A key
 with limited permissions can be refused by this check and still work for chat:
