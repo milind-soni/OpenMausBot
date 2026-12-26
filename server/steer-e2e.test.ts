@@ -771,7 +771,7 @@ posixOnly("mid-turn steering e2e", () => {
     }
     expect(second.status).toBe(202);
     expect(second.body.steered).toBe(true);
-    const steerRow = nativeRows().find((row) => row.dir === "out" && row.msg?.method === "session/prompt" && row.msg.params.prompt[0].text.startsWith("/steer "));
+    const steerRow = (await nativeLog(created.threadId)).find((row) => row.dir === "out" && row.msg?.method === "session/prompt" && row.msg.params.prompt[0].text.startsWith("/steer "));
     expect(steerRow?.msg.params.prompt[0].text).toContain("and also this");
 
     await waitFor(async () => (await getBot(created.id)).busy === false, "the steered Hermes turn to settle");
