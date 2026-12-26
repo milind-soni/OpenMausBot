@@ -6,6 +6,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { Monitor, Square, Webhook } from "lucide-react";
 import { WorkingDots } from "@/components/WorkingIndicator";
 import { ChatBusyContext, CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "@/components/MessageActions";
+import { SendStatus } from "./SendStatus";
 import { ReactAction, ReactionChips } from "@/components/Reactions";
 import { shareWorkItems, replyAndCopy, useBotMessageMenu, userMessageMenu } from "@/components/message-menu";
 import { forkMessageItem, ForkLinks, useForkedMessages } from "@/components/ForkMessage";
@@ -124,9 +125,7 @@ import { ThreadGoals } from "./ThreadGoals";
 const USER_COLLAPSE_CHARS = 600;
 const USER_COLLAPSE_LINES = 8;
 
-
 export { ErrorRow, FailedTurnRow, MessageBoundary };
-
 const Bubble = memo(function Bubble({
   message: row,
   emerging = false,
@@ -410,6 +409,7 @@ const Bubble = memo(function Bubble({
           {formatTime(message.at)}
         </span>}
       </div>
+      {user && message.id.startsWith("optimistic-") && <SendStatus message={message} />}
       {Boolean(message.reactions?.length) && <ReactionChips threadId={threadId} message={message} bots={bots} align={mine ? "end" : "start"} canReact={canReact} />}
       {timeBelow && <span data-message-time title={stampTitle} className="mt-0.5 px-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary">{formatTime(message.at)}</span>}
       {peer && expanded && peerLong && <PeerOpenedActions peer={peer} bots={bots} botId={botId} botName={botName} onFold={() => { setExpanded(false); setFolded(true); }} />}{earlierRound !== undefined && expanded && <button type="button" onClick={() => setExpanded(false)} className="mt-1 pl-0.5 text-[13px] text-ink-secondary hover:text-ink">{t("chat.showLess")}</button>}

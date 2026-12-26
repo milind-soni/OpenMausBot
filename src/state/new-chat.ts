@@ -172,7 +172,7 @@ export function createNewChat(effects: Effects) {
       action.onError?.();
       return true;
     }
-    const sending = { ...action, sendId: action.sendId ?? randomUuid() };
+    const sending = { ...action, startedAt: Date.now(), sendId: action.sendId ?? randomUuid() };
     const first = !open.pending || open.pending.failed ? sending : null;
     if (first) {
       firstSends.set(open.session, first);
