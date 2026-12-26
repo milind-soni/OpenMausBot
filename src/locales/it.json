@@ -13193,6 +13193,7 @@
   "customers.backup": "Ultimo backup della loro cronologia: {when}.",
   "customers.noBackup": "La loro cronologia non ha ancora un backup.",
   "customers.locked.run": "Puoi guardare, ma non fare modifiche. Per modificare i clienti, esegui questo sul server e apri il suo link in questo browser:",
+  "customers.locked.runApp": "Puoi guardare, ma non fare modifiche. Per modificare i clienti, esegui questo sul server e incolla il suo link in ＋ → {action}:",
   "customers.locked.copy": "Copia comando",
   "customers.locked.origin": "Puoi guardare, ma non fare modifiche. Falle su",
   "customers.locked.originRun": "Per accedere lì, esegui questo sul server e apri il link contrassegnato “SDK customers”:",

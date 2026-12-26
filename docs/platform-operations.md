@@ -19,7 +19,7 @@ if (health.status === "degraded") console.warn(health.alerts)
 | `worker_offline` | Work is pending and no worker polled in two minutes or since restart. Check worker credentials, logs and connectivity. |
 | `approval_backlog` | A step has awaited execution for over five minutes. Check the handler allowlist and permissions. |
 | `reconciliation_due` | Execution has exceeded five minutes. Query the destination by step key before deciding any outcome. |
-| `capacity` | At least 200 open or 16,000 stored runs. Limits are 250 and 20,000. Review stuck work and retention. |
+| `capacity` | At least 200 open runs, or 16,000 in the last 24 hours. Limits are 250 and [20,000](#what-a-bot-keeps). Review stuck work. |
 | `recent_failures` | At least one failed run in the past hour. Inspect the affected tenant's events. |
 | `backup_due` | No recorded verified snapshot or the latest is older than 24 hours. Check the scheduled job and off-host copy. |
 
@@ -57,6 +57,16 @@ An open chat page keeps one request waiting for news (`watch`, or `events` with 
 - A page needs a session, and a session stays until it ends or you revoke it, also when the page is gone. A bot holds 4,096 of them and a server 16,384, the last 2,048 only for bots with fewer than 256. One more is refused with 429 `session_limit`. So open one for each page, not one for each call, and only when the visitor opens the chat, not when the web page loads. With sessions of 5 minutes a bot takes about 800 new visitors a minute, with 15 minutes about 270.
 
 Older servers let 64 requests wait at one bot and 512 in all, your backend's and workers' among them. With 64 pages open there, a worker's `run` ends with 429 `watch_limit` and approved work stays undone. They hold 1,024 sessions of a bot.
+
+## What a bot keeps
+
+A bot keeps 20,000 runs. Each new one clears a few finished ones: those that last changed 30 days ago, and past 20,000 the oldest. None goes within a day of its last change, while it isn't finished, or while an unfinished run goes on from it. With 20,000 runs in one day, one more is refused with 429 `capacity`, and `Retry-After` says when there is room.
+
+- A cleared run takes its request key, receipts and changes with it. The conversation stays in the app, and what it cost stays under **Settings → Spending**.
+- **To keep everything**, let your backend follow `watch()` and save each run when it ends, with the reply or receipts that `get(id)` gives. A [backup](#back-up) at least every 24 hours holds each finished run too.
+- **Settings → Customers** counts the runs that are still stored. For a bot with more than 20,000 in seven days it shows too few.
+- The day is measured with the server's clock. If the clock jumps ahead by a day or more, new messages at a bot with 20,000 runs can clear some of the last real day, so keep it synchronised.
+- Servers up to 0.1.219 clear only what is older than 30 days, and refuse every new run at 20,000. So does a server that goes back to one of them.
 
 ## Back up
 

@@ -756,6 +756,7 @@
   "customers.backup": "Letztes Backup ihres Verlaufs: {when}.",
   "customers.noBackup": "Von ihrem Verlauf gibt es noch kein Backup.",
   "customers.locked.run": "Du kannst alles ansehen, aber nichts ändern. Um Kunden zu ändern, führe das auf dem Server aus und öffne den Link in diesem Browser:",
+  "customers.locked.runApp": "Du kannst alles ansehen, aber nichts ändern. Um Kunden zu ändern, führe das auf dem Server aus und füge den Link unter ＋ → „{action}“ ein:",
   "customers.locked.copy": "Befehl kopieren",
   "customers.locked.origin": "Du kannst alles ansehen, aber nichts ändern. Ändern kannst du es unter",
   "customers.locked.originRun": "Um dich dort anzumelden, führe das auf dem Server aus und öffne den Link mit der Aufschrift „SDK customers“:",

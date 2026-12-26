@@ -1746,6 +1746,7 @@
   "customers.state.off": "Stopped",
   "customers.state.hold": "On hold",
   "customers.locked.run": "You can look, but not make changes. To change customers, run this on the server and open its link in this browser:",
+  "customers.locked.runApp": "You can look, but not make changes. To change customers, run this on the server and paste its link under ＋ → {action}:",
   "customers.locked.copy": "Copy command",
   "customers.locked.confirm": "You can look, but not make changes. This browser needs a sign-in link made on the server itself.",
   "customers.locked.ownPage": "You can look, but not make changes. Open this page at the server's own address.",

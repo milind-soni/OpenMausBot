@@ -2364,6 +2364,18 @@ describe("thread ordering stamps", () => {
     expect(state.bots[0].tasks?.[0]?.lastThreadOrderAt).toBe(expected);
   });
 
+  it.each(["bot", "group"] as const)("leaves an empty %s thread as it was when its first send fails", owner => {
+    const task = { threadId: "first", createdAt: 1, updatedAt: 1 };
+    const bot = { id: "b", threadId: "first", messages: [], tasks: [task] } as never as Bot;
+    const group = { id: "g", threadId: "first", createdAt: 1, messages: [], tasks: [task] } as never as Group;
+    let state = { ...initialState, bots: owner === "bot" ? [bot] : [], groups: owner === "group" ? [group] : [] };
+    state = reducer(state, owner === "bot"
+      ? { type: "send", botId: "b", text: "Pending", sendId: "send" }
+      : { type: "sendGroup", groupId: "g", text: "Pending", sendId: "send" });
+    state = reducer(state, { type: "optimisticMessageRemoved", threadId: "first", sendId: "send" });
+    expect((owner === "bot" ? state.bots[0] : state.groups[0]).tasks?.[0]).toEqual(task);
+  });
+
   it("restores a channel stamp when rollback history is incomplete", () => {
     const group = { id: "g", threadId: "room", createdAt: 1, messages: [], hasMore: true,
       tasks: [{ threadId: "room", createdAt: 1, lastThreadOrderAt: 25 }] } as never as Group;

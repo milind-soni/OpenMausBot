@@ -1728,6 +1728,7 @@
   "customers.backup": "Cadangan terakhir riwayat mereka: {when}.",
   "customers.noBackup": "Riwayat mereka belum punya cadangan.",
   "customers.locked.run": "Anda dapat melihat, tetapi tidak dapat membuat perubahan. Untuk mengubah pelanggan, jalankan ini di server dan buka tautannya di browser ini:",
+  "customers.locked.runApp": "Anda dapat melihat, tetapi tidak dapat membuat perubahan. Untuk mengubah pelanggan, jalankan ini di server dan tempel tautannya di ＋ → {action}:",
   "customers.locked.copy": "Salin perintah",
   "customers.locked.origin": "Anda dapat melihat, tetapi tidak dapat membuat perubahan. Buat perubahan di",
   "customers.locked.originRun": "Untuk masuk di sana, jalankan ini di server dan buka tautan bertanda “SDK customers”:",

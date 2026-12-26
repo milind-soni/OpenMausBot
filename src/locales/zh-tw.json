@@ -11503,6 +11503,7 @@
   "customers.backup": "客戶歷史記錄的最近一次備份：{when}。",
   "customers.noBackup": "客戶的歷史記錄還沒有備份。",
   "customers.locked.run": "你可以檢視，但不能變更。若要變更客戶，請在伺服器上執行這個指令，並在這個瀏覽器中開啟它的連結：",
+  "customers.locked.runApp": "你可以檢視，但不能變更。若要變更客戶，請在伺服器上執行這個指令，然後將它的連結貼到 ＋ →「{action}」：",
   "customers.locked.copy": "複製指令",
   "customers.locked.origin": "你可以檢視，但不能變更。請在這裡變更：",
   "customers.locked.originRun": "若要在那裡登入，請在伺服器上執行這個指令，並開啟標示為「SDK customers」的連結：",

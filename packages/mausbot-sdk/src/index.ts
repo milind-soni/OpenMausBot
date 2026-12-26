@@ -33,6 +33,8 @@ export type PlatformHealth = {
   counts: Partial<Record<Status, number>>;
   total: number;
   pending: number;
+  /** Runs that changed in the last 24 hours. Servers up to 0.1.219 don't say. */
+  lastDay?: number;
   failedLastHour: number;
   oldestApprovedMs: number;
   oldestExecutingMs: number;

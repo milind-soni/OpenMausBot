@@ -1,6 +1,6 @@
 // Which conversations the Inbox's finished list shows.
 import { describe, expect, it } from "vitest";
-import type { Bot, Group, GroupTask, Task } from "@/state/store";
+import { initialState, reducer, type Bot, type Group, type GroupTask, type Task } from "@/state/store";
 import type { InboxView } from "../../../shared/inbox";
 import { finishedThreads } from "./FinishedThreads";
 import { withUnreadNews } from "./InboxActive";
@@ -69,6 +69,26 @@ describe("finishedThreads", () => {
       { threadId: "room-archived", title: "archived", createdAt: 0, updatedAt: 10, archivedAt: 1 },
     ]);
     expect(finishedThreads([], [room]).map((row) => [row.kind, row.task.threadId])).toEqual([["group", "room-main"]]);
+  });
+
+  it("shows a room's thread whose first line came in the millisecond it was opened, and none where nothing was said", () => {
+    const room = group([
+      { threadId: "room-main", title: "New thread", createdAt: 5, updatedAt: 5 },
+      { threadId: "opened-with-a-line", title: "piece", createdAt: 5, updatedAt: 5, lastThreadOrderAt: 5 },
+    ]);
+    expect(finishedThreads([], [room]).map((row) => row.task.threadId)).toEqual(["opened-with-a-line"]);
+  });
+
+  it("leaves out a new bot's chat, whose greeting carries the time the chat was made", () => {
+    expect(finishedThreads([bot("eli", [task("greeted", { createdAt: 5, updatedAt: 5, lastThreadOrderAt: 5 })])])).toEqual([]);
+  });
+
+  it("leaves out a room's thread whose first message could not be sent", () => {
+    const room = group([{ threadId: "room-main", title: "New thread", createdAt: 5, updatedAt: 5 }], { messages: [] });
+    const sending = reducer({ ...initialState, groups: [room] }, { type: "sendGroup", groupId: "room", text: "Hello", sendId: "one" });
+    expect(finishedThreads([], sending.groups).map((row) => row.task.threadId)).toEqual(["room-main"]);
+    const failed = reducer(sending, { type: "optimisticMessageRemoved", threadId: "room-main", sendId: "one" });
+    expect(finishedThreads([], failed.groups)).toEqual([]);
   });
 
   it("leaves out a room whose latest word waits on the person", () => {
