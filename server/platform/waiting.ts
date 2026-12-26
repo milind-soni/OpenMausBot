@@ -2,6 +2,8 @@ import { refuse } from "./actions.ts";
 
 /** Longer than most answers take, so a place nearly always comes free in time; about as long as a person watches a chat. */
 export const LONGEST_WAIT_MS = 2 * 60_000;
+/** A routine, webhook or app event run that waited this long for a bot goes before the messages waiting there. */
+export const RUN_FIRST_AFTER_MS = 5 * 60_000;
 export const WAITING_PER_BOT = 50;
 /** Room at a bot whose answers are slow or not known yet: enough for answers of half a minute. */
 export const WAITING_PER_PLACE = 4;
@@ -29,21 +31,29 @@ export interface WaitingMessage {
 }
 
 /** Messages that found no free place at their bot, held in memory only. The oldest goes first, but starting one of a
- * user's messages puts that user's others behind everyone who waits by then. */
-export function createWaitingLine({ placeFree, places, now }: {
+ * user's messages puts that user's others behind everyone who waits by then. The bot's own runs wait for the same places:
+ * messages go before them, except that a run which waited RUN_FIRST_AFTER_MS and a message take turns. */
+export function createWaitingLine({ placeFree, places, now, runWaited = () => 0 }: {
   /** Whether the bot would start a turn now, in `thread` or else in a new conversation. */
   placeFree(bot: string, thread?: string): boolean;
   /** How many conversations the bot works on at once. */
   places(bot: string): number;
   now(): number;
+  /** For how long the bot's longest waiting run that could start now has waited; 0 when there is none. */
+  runWaited?(bot: string): number;
 }) {
   const waiting = new Map<string, WaitingMessage & { turn: number }>();
   /** How long each of a bot's last turns held its place. */
   const lastTurns = new Map<string, number[]>();
+  /** Bots whose last free place went to a run while messages waited. */
+  const messageNext = new Set<string>();
   let lastTurn = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
 
   const lineOf = (bot: string) => [...waiting.values()].filter(message => message.bot === bot);
+
+  const startable = (bot: string) => ({ thread }: WaitingMessage) => !thread || placeFree(bot, thread);
+  const runFirst = (bot: string, waited: number) => waited >= RUN_FIRST_AFTER_MS && !messageNext.has(bot);
 
   /** As many messages as the bot can start within the longest wait when it goes on answering as fast as it last did. */
   function roomAt(bot: string) {
@@ -66,8 +76,9 @@ export function createWaitingLine({ placeFree, places, now }: {
       const status = !message.allowed() ? "cancelled" : now() - message.since >= LONGEST_WAIT_MS ? "failed" : undefined;
       if (status && take(message.run)) message.end(status);
     }
-    while (placeFree(bot)) {
-      const next = lineOf(bot).sort((a, b) => a.turn - b.turn).find(({ thread }) => !thread || placeFree(bot, thread));
+    while (placeFree(bot) && !runFirst(bot, runWaited(bot))) {
+      const next = lineOf(bot).sort((a, b) => a.turn - b.turn).find(startable(bot));
+      messageNext.delete(bot);
       if (!next?.start()) return;
       take(next.run);
       for (const message of lineOf(bot)) if (message.subject === next.subject) message.turn = ++lastTurn;
@@ -97,6 +108,13 @@ export function createWaitingLine({ placeFree, places, now }: {
     /** A turn of the bot has ended that held a place for `ms`. */
     turnEnded(bot: string, ms: number) {
       lastTurns.set(bot, [...(lastTurns.get(bot) ?? []), ms].slice(-TURNS_COUNTED));
+    },
+    /** Whether a message gets the bot's next place before a run of the bot that waited for `ms`. */
+    goesBefore: (bot: string, ms: number) => !runFirst(bot, ms) && placeFree(bot) &&
+      lineOf(bot).some(message => message.allowed() && startable(bot)(message)),
+    /** A run of the bot took one of its places. */
+    runStarted(bot: string) {
+      if (lineOf(bot).length) messageNext.add(bot);
     },
     has: (run: string) => waiting.has(run),
     /** Looks now instead of at the next turn: what may no longer start ends at once. */

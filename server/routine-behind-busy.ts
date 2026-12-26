@@ -16,8 +16,9 @@ export class BehindBusy {
   }
 
   add(runId: string): void { this.runs.add(runId); }
+  has(runId: string): boolean { return this.runs.has(runId); }
 
-  /** A pass begins to go through the runs: it adds again what still waits. */
+  /** A pass begins: it adds again what still waits. */
   passBegins(): void {
     this.runs.clear();
     this.passing = true;
