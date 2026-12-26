@@ -352,12 +352,27 @@ describe("someone leaving", () => {
     const plan = await opened("leaver", scout, "Plan");
     await turn("leaver", scout, plan, "The plan nobody may lose");
     expect((await as("leaver", "POST", `/api/bots/${scout}/tasks/${plan}/share`, { with: { email: ANA.email } })).status).toBe(200);
+    const own = (await as("leaver", "POST", "/api/bots", { name: "Errand" })).body.bot.id as string;
+    const key = (await as("leaver", "POST", `/api/bots/${own}/bot-api`, { enabled: true })).body.key as string;
+    const hooks = new URL(team.base);
+    hooks.port = String(Number(hooks.port) + 1);
+    const calls = async () => (await fetch(new URL(`/hooks/api/bots/${own}/messages`, hooks), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ message: "Hi" }) })).status;
+    expect(await calls()).toBe(200);
+    const alone = await opened("leaver", scout, "Alone");
+    const made = await as("leaver", "POST", "/api/routines", { name: "Errand", prompt: "Check", botId: scout, resultsThreadId: alone, schedule: { type: "daily", time: "09:00" } });
+    const runs = () => (JSON.parse(readFileSync(join(team.home, ".openmausbot", "routines.json"), "utf8")).routines as Array<{ id: string; enabled: boolean }>).find((one) => one.id === made.body.routine.id)?.enabled;
+    expect(runs()).toBe(true);
+
     const shares = readFileSync(file);
     writeFileSync(file, "{ not a shares file");
     await team.relaunch();
     for (const _again of [1, 2]) expect((await team.signed("POST", "/api/cloud/team/member-left", { email })).status).toBe(500);
-    writeFileSync(file, shares);
+    expect([await calls(), runs()], "nothing of theirs goes on meanwhile").toEqual([403, false]);
+    const since = await opened("ana", scout, "Since");
+    expect((await as("ana", "POST", `/api/bots/${scout}/tasks/${since}/share`, { with: { email: OLIVE.email } })).status).toBe(200);
+    writeFileSync(`${file}.unreadable`, shares);
     await team.relaunch();
+    expect((await messages("olive", since)).status, "what was shared meanwhile").toBe(200);
     expect((await team.signed("POST", "/api/cloud/team/member-left", { email })).status).toBe(200);
     expect(JSON.stringify((await messages("ana", plan)).body)).toContain("The plan nobody may lose");
   }, hostTimeout(120_000));

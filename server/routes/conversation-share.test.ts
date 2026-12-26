@@ -1,6 +1,6 @@
 // The routes refuse anything but a team member's own signed-in session: the server itself (a bot's loopback call, a
 // service), a session the team's Admin never signed and any server that is not a team's reach nothing here.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -119,6 +119,39 @@ describe("someone leaving while a save fails", () => {
     const again = started();
     again.leave();
     expect(again.audienceOf("plan")).toBe(memberAudience(ana));
+  });
+
+  it("takes back the copy it kept once that can be read, with what was shared since", () => {
+    const file = join(dir, CONVERSATION_SHARES_FILE), unreadable = `${file}.unreadable`;
+    const before = started();
+    for (const threadId of ["plan", "budget"]) before.starters.set(threadId, ben);
+    before.shares.share("plan", ben, ana);
+    const good = readFileSync(file);
+    writeFileSync(file, "{ not a shares file");
+    started().shares.share("budget", ben, ana);
+    writeFileSync(unreadable, good);
+    const again = started();
+    expect([again.shares.readers("plan"), again.shares.readers("budget"), existsSync(unreadable)]).toEqual([[ben, ana], [ben, ana], false]);
+    again.leave();
+    expect([again.audienceOf("plan"), started().audienceOf("budget")]).toEqual([memberAudience(ana), memberAudience(ana)]);
+  });
+
+  it("keeps a second file that can't be read beside the first", () => {
+    const file = join(dir, CONVERSATION_SHARES_FILE);
+    for (const broken of ["{ first", "{ second"]) {
+      writeFileSync(file, broken);
+      const { shares } = started();
+      for (const threadId of ["plan", "budget"]) shares.share(threadId, ben, ana);
+    }
+    const kept = readdirSync(dir).filter((name) => name.includes(".unreadable")).map((name) => readFileSync(join(dir, name), "utf8"));
+    expect(kept.sort()).toEqual(["{ first", "{ second"]);
+  });
+
+  it("names nobody new for a conversation while its handover can't be saved", () => {
+    const { starters } = started();
+    starters.set("plan", ben);
+    blocked("thread-starters.json", () => expect(() => starters.handTo("plan", ana)).toThrow());
+    expect(starters.get("plan")).toBe(ben);
   });
 
   it("hands over a conversation nobody was recorded for, and ends no share it can't hand over", () => {

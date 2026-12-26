@@ -105,9 +105,12 @@ describe("createTeamMemberLeft", () => {
     const fx = fixture();
     fx.messages.set("bob-private", [{ text: "hi" }]);
     fx.routines.push({ id: "r1", name: "Daily", botId: "scout", home: bob, writer: bob, files: [] }, { id: "r2", name: "Weekly", botId: "scout", home: null, writer: bob, files: [] });
+    const paused: string[] = [];
+    fx.deps.pauseRoutine = (id) => { paused.push(id); };
     fx.deps.sharesLeft = () => { throw new Error("unreadable"); };
     await expect(createTeamMemberLeft(fx.deps)(BOB)).rejects.toThrow("unreadable");
     expect([fx.routines.length, fx.handed, fx.messages.has("bob-private"), fx.deletedBots]).toEqual([2, [], true, []]);
+    expect(paused, "theirs alone runs no more; the shared place's does").toEqual(["r1"]);
   });
 
   it("deletes the departing member's own MausBot with its chats, and counts them", async () => {

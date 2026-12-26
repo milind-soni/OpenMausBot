@@ -78,6 +78,8 @@ export interface TeamMemberLeftDeps {
    * `files` the attachments/ names it carries. */
   routines(): ReadonlyArray<{ id: string; name: string; botId: string; home: string | null; writer: string | undefined; files: readonly string[] }>;
   deleteRoutine(id: string): void;
+  /** Stops a routine of theirs from running while the leave can't be finished. */
+  pauseRoutine?(id: string): void;
   /** The routine is nobody's from now on, and stops reporting into a chat of `left`, the person who left. */
   handRoutine(id: string, left: string): void;
   /** Takes the address off every bot's sharing and "Looked after by"; how many bots they looked after. */
@@ -102,7 +104,13 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     const everyRoutine = deps.routines();
     const ownRoutines = everyRoutine.filter((routine) => routine.home === person);
     const written = everyRoutine.filter((routine) => routine.home === null && routine.writer === person);
-    deps.sharesLeft?.(person);
+    try {
+      deps.sharesLeft?.(person);
+    } catch (error) {
+      // The request comes again, for as long as it takes: until then nothing of theirs acts for somebody who is gone.
+      for (const routine of ownRoutines) try { deps.pauseRoutine?.(routine.id); } catch {}
+      throw error;
+    }
     for (const routine of written) {
       deps.handRoutine(routine.id, person);
       deps.record({ category: "bot", action: "routine.handover", target: { kind: "routine", id: routine.id, name: routine.name }, after: { owner: null } });

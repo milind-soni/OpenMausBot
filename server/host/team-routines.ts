@@ -122,7 +122,8 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
       routines: () => (deps.routines()?.listRoutines() ?? []).map((routine) => ({ id: routine.id, name: routine.name, botId: routine.botId, home: home(routine),
         writer: deps.authors?.writer(routine.id), files: (routine.attachments ?? []).map((file) => basename(file.path)) })),
       deleteRoutine: (id: string) => { const routine = heldRoutineOf(deps.routines(), id); if (routine) { deps.routines()!.removeForBot(routine.botId, id); deps.authors?.remove(id); } },
+      pauseRoutine: (id: string) => { if (heldRoutineOf(deps.routines(), id)?.enabled) deps.routines()!.update(id, { enabled: false }); },
       handRoutine: handToNobody,
-    } satisfies Pick<TeamMemberLeftDeps, "routines" | "deleteRoutine" | "handRoutine">,
+    } satisfies Pick<TeamMemberLeftDeps, "routines" | "deleteRoutine" | "pauseRoutine" | "handRoutine">,
   };
 }

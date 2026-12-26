@@ -5,12 +5,13 @@
 // it. Security invariant: a share is never undone into a narrower audience by anyone's request; only someone leaving the
 // team dissolves one with one reader, into a private chat of the reader who stays.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
 import { writeFileAtomic } from "../atomic.ts";
 import { memberAudience, type Audience } from "../audience.ts";
+import { keepUnreadableAside } from "../unreadable-aside.ts";
 
 export const CONVERSATION_SHARES_FILE = "conversation-shares.json";
 const MAX_SHARES = 50_000;
@@ -33,28 +34,38 @@ export interface DissolvedShare { threadId: string; to: string }
 export function createConversationShares(deps: { dataDir: string; team: boolean }) {
   const file = join(deps.dataDir, CONVERSATION_SHARES_FILE);
   const unreadFile = `${file}.unreadable`;
-  let shares: Record<string, ConversationShare> = {};
-  let unread = false;
-  if (deps.team) {
+  /** What a shares file holds: undefined when there is none, null when it can't be read. */
+  const read = (path: string): Record<string, ConversationShare> | null | undefined => {
     try {
-      const parsed = fileSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-      if (parsed.success) shares = parsed.data;
-      else unread = true;
+      return fileSchema.safeParse(JSON.parse(readFileSync(path, "utf8"))).data ?? null;
     } catch (error) {
-      unread = (error as NodeJS.ErrnoException).code !== "ENOENT";
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
     }
-    if (unread) console.warn(`conversation shares: ${file} can't be read; nothing is shared, and nobody's leaving is finished until it can`);
-  }
+  };
+  const held = deps.team ? read(file) : undefined;
+  let unread = held === null;
+  let shares = held ?? {};
+  if (unread) console.warn(`conversation shares: ${file} can't be read; nothing is shared, and nobody's leaving is finished until it can`);
   const keys = () => new Set(Object.entries(shares).filter(([, share]) => share.with !== "team").map(([threadId]) => shareKey(threadId)));
   let shareKeys = keys();
   const save = (next: typeof shares) => {
     const entries = Object.entries(next);
     if (entries.length > MAX_SHARES) next = Object.fromEntries(entries.slice(-MAX_SHARES));
-    if (unread && !existsSync(unreadFile)) renameSync(file, unreadFile);
+    if (unread && existsSync(unreadFile)) keepUnreadableAside(file);
+    else if (unread) renameSync(file, unreadFile);
     writeFileAtomic(file, `${JSON.stringify(next)}\n`, { mode: 0o600 });
+    unread = false;
     shares = next;
     shareKeys = keys();
   };
+  // The copy kept aside can be read again (repaired, or by a version that knows more): what was shared since stays.
+  const aside = deps.team && !unread ? read(unreadFile) : undefined;
+  if (aside) try {
+    save({ ...aside, ...shares });
+    rmSync(unreadFile);
+  } catch (error) {
+    console.warn(`conversation shares: ${unreadFile} was not taken back: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   return {
     get(threadId: string): ConversationShare | undefined {
