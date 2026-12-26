@@ -1,4 +1,5 @@
 import { boxMemory, isSmallBox } from "./box-memory.ts";
+import type { BranchEnd } from "./branch-end.ts";
 import type { ThreadRows } from "./message-db.ts";
 import type { OpenCardPath } from "./open-card-path.ts";
 import type { Message } from "./store.ts";
@@ -34,7 +35,7 @@ export function approxBytes(value: unknown, depth = 0): number {
   return bytes;
 }
 
-/** Of the transcripts' budget, what the branches kept for open cards may hold. */
+/** Of the transcripts' budget, what the branches kept for open cards may hold, and what the ends kept for unread marks may. */
 const KEPT_PATHS_SHARE = 1 / 16;
 
 interface Entry { state: ThreadState; usedAt: number; bytes: number }
@@ -47,6 +48,8 @@ export class ThreadCache {
   /** Branches read for open cards of conversations that are not loaded: the least recently used first. */
   private paths = new Map<string, { path: OpenCardPath; usedAt: number }>();
   private pathBytes = 0;
+  /** The ends of branches (branch-end.ts) of conversations that are not loaded: the least recently used first. */
+  private ends = new Map<string, BranchEnd>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly busyThreadIds: () => ReadonlySet<string>;
   private readonly maxBytes: number;
@@ -69,6 +72,12 @@ export class ThreadCache {
     // retry once those protections expire, even when no transcript grows.
     if (now >= this.nextBudgetRetryAt) this.shrink(threadId);
     return entry.state;
+  }
+
+  /** The transcript if it is loaded, without that counting as a use of it: a look at its last lines, which every frame
+   * takes, does not keep the whole of it in memory. */
+  peek(threadId: string): ThreadState | undefined {
+    return this.entries.get(threadId)?.state;
   }
 
   /** Rows stored without a parentId chain onto the row before them. */
@@ -149,8 +158,29 @@ export class ThreadCache {
     this.paths.delete(threadId);
   }
 
+  /** The end kept for this conversation, or the one `begin` makes. It stays as a kept path does, and grows as it is read. */
+  keptEnd(threadId: string, begin: () => BranchEnd): BranchEnd {
+    this.sweep(Date.now());
+    const end = this.ends.get(threadId) ?? begin();
+    this.ends.delete(threadId);
+    this.ends.set(threadId, end);
+    return end;
+  }
+
+  /** Counted here and not as they grow: they are small, and one dropped too late or read again costs little. */
+  private trimEnds(): void {
+    let bytes = 0;
+    for (const end of this.ends.values()) bytes += end.bytes;
+    for (const [threadId, end] of this.ends) {
+      if (bytes <= this.maxBytes * KEPT_PATHS_SHARE) break;
+      bytes -= end.bytes;
+      this.ends.delete(threadId);
+    }
+  }
+
   delete(threadId: string): void {
     this.dropPath(threadId);
+    this.ends.delete(threadId);
     const entry = this.entries.get(threadId);
     if (!entry) return;
     this.bytes -= entry.bytes;
@@ -196,6 +226,7 @@ export class ThreadCache {
   private sweep(now: number): void {
     if (now - this.sweptAt < SWEEP_EVERY_MS) return;
     this.sweptAt = now;
+    this.trimEnds();
     let busy: ReadonlySet<string> | undefined;
     for (const [threadId, entry] of this.entries) {
       if (now - entry.usedAt < THREAD_IDLE_MS) continue;
