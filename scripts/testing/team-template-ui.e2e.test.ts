@@ -45,7 +45,7 @@ describe("additive template imports in the real renderer", () => {
     expect(await control("wait", "--bot", info!.botId, "--timeout", "30")).toMatchObject({ status: "settled" });
     const original = await api("/api/bots");
     // Viewing a chat marks it read at any moment; an import must leave everything else as it was.
-    const withoutReadState = (value: unknown) => JSON.parse(JSON.stringify(value, (key, field) => key === "unread" || key === "lastReadMessageId" ? undefined : field));
+    const withoutReadState = (value: unknown) => JSON.parse(JSON.stringify(value, (key, field) => key === "unread" || key === "lastReadMessageId" || key === "asOf" ? undefined : field));
     const transcript = await control("messages", "--bot", info!.botId, "--limit", "10");
     const manifest = { format: "openmaus.team", version: 2, team: { name: "Sales crew", members: [
       { key: "researcher", name: "Lead finder", appearance: { color: "cyan" } },

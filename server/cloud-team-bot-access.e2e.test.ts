@@ -519,7 +519,7 @@ describe("copying connected-app access to several bots", () => {
       }
     }
     expect(await appsOf("ada", target.id)).toEqual({});
-    expect(await botOf("cara", caras.id)).toEqual(carasBefore);
+    expect(await botOf("cara", caras.id)).toEqual({ ...carasBefore, asOf: expect.any(String) });
   });
 
   it("lets Cara copy to and from her own MausBot, and nobody undo it for her", async () => {

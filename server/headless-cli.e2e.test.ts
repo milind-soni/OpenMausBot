@@ -30,7 +30,8 @@ function cli(args: string[], env: NodeJS.ProcessEnv = {}): Promise<Ran> {
   });
 }
 const json = (ran: Ran) => JSON.parse(ran.stdout);
-const botsNow = async () => json(await cli(["bots", "--json"])).bots as any[];
+/** Without when each was read, which moves on with every live event. */
+const botsNow = async () => (json(await cli(["bots", "--json"])).bots as any[]).map((bot) => ({ ...bot, asOf: undefined }));
 
 beforeAll(async () => {
   // A port range of its own (19975-19999), and a scripted fake engine.
