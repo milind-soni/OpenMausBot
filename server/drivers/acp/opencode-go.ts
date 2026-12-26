@@ -20,7 +20,7 @@ import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
 import { disableOpenCodeAutomations, disableOpenCodeSubagents, parseJsonc } from "./opencode-config.ts";
 import { catalogPrices, isFreeOfGoLimit, preferredOpenCodeFallback, preferredOpenCodeModel } from "./opencode-free-models.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
-import { parseVersionTriple, versionFromProbe } from "./version-probe.ts";
+import { parseVersionTriple, versionAtLeast, versionFromProbe } from "./version-probe.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
 import {
   declareLiveOpenCodeModels,
@@ -81,6 +81,12 @@ const preparedContexts = new WeakMap<OpenCodeEnv, { context: DiscoveryContext; c
 export function isOpenCodeV2OrNewer(version: string | null | undefined): boolean {
   const parsed = version ? parseVersionTriple(version) : null;
   return parsed !== null && parsed[0] >= 2;
+}
+
+/** From 2.3.0 OpenCode's own subagents always run in the background; before it, their result comes back in the turn. */
+export function openCodeSubagentsRunInBackground(version: string | null | undefined): boolean {
+  const parsed = version ? parseVersionTriple(version) : null;
+  return parsed !== null && versionAtLeast(parsed, [2, 3, 0]);
 }
 
 const VERSION_PROBE_TIMEOUT_MS = 15_000;
@@ -368,10 +374,7 @@ export async function discoverOpenCodeModels(
     : 0;
   // A listing ends long before a catalog refetch would: it reads the cache, unless it waits for OpenCode 2's own refetch.
   const listing = settleMs ? { ...environment } : { ...environment, OPENCODE_DISABLE_MODELS_FETCH: "1" };
-  if (isOpenCodeV2OrNewer(version)) {
-    disableOpenCodeAutomations(listing);
-    disableOpenCodeSubagents(listing);
-  }
+  if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(listing);
   const probeSession = () => probeOpenCodeSession(cli, listing, DISCOVERY_TIMEOUT_MS, settleMs, allowEnv);
   const readMetadata = () => runOpenCodeModelsVerbose(cli, listing, allowEnv).then(parseOpenCodeModels);
   let [session, verbose] = await Promise.allSettled([probeSession(), readMetadata()]);
@@ -807,10 +810,8 @@ const support = (
     },
     resolveCommand: async (env, config) => {
       const version = await cachedOpenCodeVersion(config.cli, env, preparedContexts.get(env)?.allowEnv ?? []);
-      if (isOpenCodeV2OrNewer(version)) {
-        disableOpenCodeAutomations(env);
-        disableOpenCodeSubagents(env);
-      }
+      if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(env);
+      if (openCodeSubagentsRunInBackground(version)) disableOpenCodeSubagents(env);
       return { command: config.cli };
     },
     modelCatalogContext: (env) => preparedContexts.get(env)!.context,
@@ -833,7 +834,6 @@ const support = (
       const usageEnv = { ...environment };
       if (isOpenCodeV2OrNewer(await cachedOpenCodeVersion(config.cli, usageEnv, allowEnv))) {
         disableOpenCodeAutomations(usageEnv);
-        disableOpenCodeSubagents(usageEnv);
       }
       return readOpenCodeGoUsage(config.cli, usageEnv, allowEnv);
     },

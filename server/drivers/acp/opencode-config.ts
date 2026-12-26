@@ -79,9 +79,10 @@ export function disableOpenCodeAutomations(env: Record<string, string | undefine
 
 const SUBAGENT_DENY_POLICY = { action: "tool.use", resource: "subagent:*", effect: "deny" } as const;
 
-/** OpenCode 2.3+ subagents always run in the background and report through a turn nobody prompted; the ACP driver ends
- * and discards woken turns, so the report never reaches a bot turn and the fork/delete races OpenCode's own execution
- * records. A `tool.use` policy deny overrides Full access and saved approvals, steering bots to MausBot's own threads. */
+/** For the turns of OpenCode 2.3.0 and newer, whose own subagents always run in the background and report through a turn
+ * nobody prompted: the driver ends and discards such a turn (opencode-background.ts), so the report never reaches the
+ * chat. Older versions keep them: there the result comes back in the turn. A `tool.use` policy deny also holds under Full
+ * access, a saved approval and the person's own permission rules. Bots have MausBot's threads for side work. */
 export function disableOpenCodeSubagents(env: Record<string, string | undefined>): void {
   const config = parseOpenCodeConfigContent(env.OPENCODE_CONFIG_CONTENT);
   if (!config) return;

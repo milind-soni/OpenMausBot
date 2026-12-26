@@ -9,7 +9,7 @@ import { registerPathDir, unregisterPathDir } from "../../env-path.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents } from "../../testing/events.ts";
 import { disableOpenCodeAutomations, disableOpenCodeSubagents } from "./opencode-config.ts";
-import { cliBinaryStamp, createOpenCodeDriver, discoverOpenCodeModels, isOpenCodeV2OrNewer, resetOpenCodeModelCache } from "./opencode-go.ts";
+import { cliBinaryStamp, createOpenCodeDriver, discoverOpenCodeModels, isOpenCodeV2OrNewer, openCodeSubagentsRunInBackground, resetOpenCodeModelCache } from "./opencode-go.ts";
 import type { ModelCatalog, ProviderInstance } from "../../contracts.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
@@ -104,6 +104,17 @@ describe("isOpenCodeV2OrNewer", () => {
     }
     for (const version of ["1.4.9", "1.19.4", "fake-acp 1.0.0", "", null, undefined]) {
       expect(isOpenCodeV2OrNewer(version), String(version)).toBe(false);
+    }
+  });
+});
+
+describe("openCodeSubagentsRunInBackground", () => {
+  it("starts at 2.3.0", () => {
+    for (const version of ["2.3.0", "2.3.0-beta.1", "opencode v2.3.2", "2.10.0", "3.0.0"]) {
+      expect(openCodeSubagentsRunInBackground(version), version).toBe(true);
+    }
+    for (const version of ["1.19.6", "2.0.14", "opencode v2.2.7", "fake-acp 1.0.0", "", null, undefined]) {
+      expect(openCodeSubagentsRunInBackground(version), String(version)).toBe(false);
     }
   });
 });
@@ -216,6 +227,25 @@ describe("OpenCode automations", () => {
     }
   });
 
+  it("keeps OpenCode's own subagents before 2.3.0, where their result comes back in the turn", async () => {
+    const scratch = makeScratch();
+    const dump = join(scratch, "before-dump.json");
+    const instance = await start({
+      id: "opencode-subagent-before",
+      scratch,
+      env: { FAKE_ACP_VERSION: "opencode v2.2.7", FAKE_ACP_DUMP: dump },
+    });
+    const recorder = recordEvents(instance.adapter);
+    try {
+      const turn = await instance.adapter.sendTurn({ threadId: "t-before", botId: "bot-1", text: "hi", model: "opencode/big-pickle" });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turn.turnId)).toMatchObject({ ok: true });
+      const dumped = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
+      expect(JSON.parse(dumped.env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false });
+    } finally {
+      recorder.stop();
+    }
+  });
+
   it("leaves OPENCODE_CONFIG_CONTENT alone on OpenCode 1.x turns", async () => {
     const scratch = makeScratch();
     const dump = join(scratch, "dump.json");
@@ -269,7 +299,7 @@ describe("OpenCode automations", () => {
     const foundV2 = await discoverOpenCodeModels(v2Env, FAKE_CLI);
     expect(foundV2.options.map((option) => option.id)).toContain("opencode/big-pickle");
     expect(v2Env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
-    expect(JSON.parse((JSON.parse(readFileSync(v2Dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false, policies: [{ action: "tool.use", resource: "subagent:*", effect: "deny" }] });
+    expect(JSON.parse((JSON.parse(readFileSync(v2Dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false });
 
     const v1Dump = join(scratch, "probe-v1.json");
     const v1Env: Record<string, string | undefined> = {
