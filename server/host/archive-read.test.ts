@@ -84,16 +84,19 @@ function teamFixture(reads: ReturnType<typeof createRoomReads>) {
 
 it("allows a manual archive without a read update if the room file cannot load", () => {
   const dir = mkdtempSync(join(tmpdir(), "archive-read-"));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     const file = join(dir, "room-reads.json");
     const original = JSON.stringify({ version: 2, reads: {} });
     writeFileSync(file, original);
     const { prepareArchiveRead, auth, prepare, archiveSeen } = teamFixture(createRoomReads(dir));
     expect(prepareArchiveRead(auth, "source")).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith("Skipping archive read update: room reads unavailable");
     expect(prepare).not.toHaveBeenCalled();
     expect(archiveSeen).not.toHaveBeenCalled();
     expect(readFileSync(file, "utf8")).toBe(original);
   } finally {
+    warn.mockRestore();
     rmSync(dir, { recursive: true, force: true });
   }
 });
