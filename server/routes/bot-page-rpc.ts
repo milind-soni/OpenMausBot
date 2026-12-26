@@ -33,15 +33,16 @@ const INTEGER_TYPE = /^(?:U?TINYINT|U?SMALLINT|U?INTEGER|U?BIGINT|U?HUGEINT)$/;
 /** Rows as objects by column name, with whole numbers and decimals as JS numbers where they fit. A repeated column name
  * gets `_2`, `_3`… so no cell is lost. */
 export function pageRows(result: Pick<RunResult, "columns" | "rows">): { columns: Array<{ name: string; type: string }>; rows: Array<Record<string, unknown>> } {
-  const seen = new Map<string, number>();
-  const columns = result.columns.map((column) => {
-    const count = (seen.get(column.name) ?? 0) + 1;
-    seen.set(column.name, count);
-    return { name: count === 1 ? column.name : `${column.name}_${count}`, type: column.type };
+  const suffixes = new Map(result.columns.map(({ name }) => [name, 0]));
+  const columns = result.columns.map(({ name, type }) => {
+    let suffix = suffixes.get(name)! + 1;
+    while (suffix > 1 && suffixes.has(`${name}_${suffix}`)) suffix++;
+    suffixes.set(name, suffix);
+    return { name: suffix === 1 ? name : `${name}_${suffix}`, type };
   });
   const numeric = columns.map((column) => INTEGER_TYPE.test(column.type) ? "integer" : column.type.startsWith("DECIMAL") ? "decimal" : null);
   const rows = result.rows.map((row) => {
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> = Object.create(null);
     columns.forEach((column, index) => {
       const cell = row[index] ?? null;
       const kind = numeric[index];
