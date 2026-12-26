@@ -315,6 +315,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/vault\/secrets$/ },
   { method: "PATCH", path: VAULT_ITEM("vault\\/secrets") },
   { method: "DELETE", path: VAULT_ITEM("vault\\/secrets") },
+  // Masked words: their labels and bots, and adding one. Revealing or unmasking one answers or frees a masked value, so
+  // it stays at the owner's seat (server/routes/vault-masked.ts).
+  { method: "GET", path: /^\/api\/vault\/masked$/ },
+  { method: "POST", path: /^\/api\/vault\/masked\/words$/ },
   { method: "POST", path: /^\/api\/logins$/ },
   { method: "PATCH", path: VAULT_ITEM("logins") },
   { method: "DELETE", path: VAULT_ITEM("logins") },

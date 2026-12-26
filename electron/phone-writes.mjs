@@ -17,6 +17,9 @@ const shortText = (value) => typeof value === "string" && value.length <= 200;
 const onePair = (value) => isRecord(value) && Object.keys(value).length === 1 && Object.values(value).every(text);
 const deciderJobs = (value) => isRecord(value) && Object.keys(value).length > 0
   && Object.entries(value).every(([job, on]) => ["roomRouting", "inboxTriage", "turnEffort", "meetingRouting"].includes(job) && bool(on));
+/** null puts the desktop's default back; otherwise a whole number in the desktop schema's own bounds. */
+const wholeOrNull = (min, max) => (value) => value === null || (Number.isSafeInteger(value) && value >= min && value <= max);
+const MB = 1024 * 1024;
 /** A provider and model for an image slot, or null for none: never an address or a key. */
 const imageSlot = (value) => value === null || (isRecord(value) && Object.keys(value).every((field) => field === "provider" || field === "model"));
 // Security: This computer is chosen at the desktop only, so New bot defaults from a phone never start a bot on it.
@@ -40,14 +43,16 @@ export const PHONE_CONFIG = Object.freeze({
   // `provider` only as null, which puts Automatic back: a choice reaches only an address the computer already holds.
   imageGen: { set: "media", fields: { primary: imageSlot, fallback: imageSlot, provider: onlyNull, maxPerTurn: any, complexity: any } },
   videoGen: { set: "media", fields: { provider: any, model: any, maxPerTurn: any, dailyUsd: any } },
-  hindsight: { set: "hindsight", fields: { enabled: bool } },
+  hindsight: { set: "hindsight", fields: { enabled: bool, replaceMemory: bool, bank: oneOf("perBot", "shared") } },
   // Settings › Bots: what every bot follows and starts with, and the workspace's limits.
   everyBotRules: { set: "workspace", value: text },
   newBots: { set: "workspace", fields: { effort: any } },
   newBotDefaults: { set: "workspace", value: botDefaults },
   rooms: { set: "workspace", fields: { turnTimeoutMinutes: any } },
   mcp: { set: "workspace", fields: { callTimeoutMinutes: any } },
-  threads: { set: "workspace", fields: { maxConcurrentPerBot: any } },
+  // Conversation cleanup deletes only finished threads' event-log files, never threads or transcripts.
+  threads: { set: "workspace", fields: { maxConcurrentPerBot: any, eventLogRetentionDays: wholeOrNull(1, 3650), eventLogMaxBytes: wholeOrNull(MB / 4, 4096 * MB) } },
+  attachmentsMaxBytes: { set: "workspace", value: wholeOrNull(256 * MB, 1024 * 1024 * MB) },
   cacheKeepWarm: { set: "workspace", fields: { enabled: bool, windowMinutes: any } },
   teammateSkills: { set: "workspace", value: oneOf("apply", "ask", "off", null) },
   // Security: `baseUrl` (a local voice server's address) stays on the computer; a provider reaches only an address the
@@ -71,6 +76,7 @@ export const PHONE_CONFIG = Object.freeze({
   // A key OpenCode reads by its env name: the desktop saves these through this same config write, and
   // mergeOpenCodeProviderKeys refuses a name it keeps for itself.
   opencodeGo: { set: "opencodeKeys", fields: { providerKeys: onePair } },
+  computerName: { set: "computer", value: (value) => text(value) && value.trim().length <= 63 },
 });
 
 /** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.

@@ -3,7 +3,35 @@ import { describe, expect, it } from "vitest";
 import { CREDENTIAL_PATCH } from "./credential-patch.mjs";
 import { isPhoneKeyPatch, isPhoneSettingsPatch, PHONE_KEYS, phoneBotPatchViolation, phoneKeyCredential, phoneWriteLists } from "./phone-writes.mjs";
 
+import { MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../server/config.ts";
+import { MAX_ATTACHMENTS_MAX_BYTES, MIN_ATTACHMENTS_MAX_BYTES } from "../server/config-switches.ts";
+
 const nested = (path, value) => path.split(".").reduceRight((inner, name) => ({ [name]: inner }), value);
+
+describe("a phone's data settings", () => {
+  it("take exactly the desktop schema's bounds, or null for the default", () => {
+    const bounds = { "threads.eventLogRetentionDays": [1, 3650], "threads.eventLogMaxBytes": [MIN_THREAD_EVENT_LOG_BYTES, MAX_THREAD_EVENT_LOG_BYTES], attachmentsMaxBytes: [MIN_ATTACHMENTS_MAX_BYTES, MAX_ATTACHMENTS_MAX_BYTES] };
+    for (const [path, [min, max]] of Object.entries(bounds)) {
+      for (const value of [min, max, null]) expect(isPhoneSettingsPatch(nested(path, value)), `${path} ${value}`).toBe(true);
+      for (const value of [min - 1, max + 1, min + 0.5, String(min), true]) expect(isPhoneSettingsPatch(nested(path, value)), `${path} ${value}`).toBe(false);
+    }
+  });
+
+  it("take a computer name the desktop's schema keeps, and nothing else at the top of the config", () => {
+    expect(isPhoneSettingsPatch({ computerName: "" })).toBe(true);
+    expect(isPhoneSettingsPatch({ computerName: ` ${"n".repeat(63)} ` })).toBe(true);
+    expect(isPhoneSettingsPatch({ computerName: "n".repeat(64) })).toBe(false);
+    expect(isPhoneSettingsPatch({ computerName: null })).toBe(false);
+    expect(isPhoneSettingsPatch({ maxTurnToolCalls: 100 })).toBe(false);
+    expect(isPhoneSettingsPatch({ hindsight: { bank: "everyone" } })).toBe(false);
+  });
+
+  it("keep one set per body", () => {
+    expect(isPhoneSettingsPatch({ threads: { eventLogRetentionDays: 30 }, attachmentsMaxBytes: null })).toBe(true);
+    expect(isPhoneSettingsPatch({ attachmentsMaxBytes: null, computerName: "PC" })).toBe(false);
+    expect(isPhoneSettingsPatch({ hindsight: { bank: "shared" }, threads: { eventLogRetentionDays: 30 } })).toBe(false);
+  });
+});
 
 describe("the lists a paired phone is sent", () => {
   it("name every setting the config guard takes, and each one passes it", () => {
@@ -13,7 +41,6 @@ describe("the lists a paired phone is sent", () => {
       "features.skillBurger": true, "features.threadTabs": false, "features.teamLayout": true, "features.suggestedReplies": true, "features.skillsLibrary": true, "features.promotions": false, "features.continueAfterLimit": true,
       "imageGen.primary": { provider: "openai", model: "gpt-image-2" }, "imageGen.fallback": null, "imageGen.provider": null, "imageGen.maxPerTurn": 3, "imageGen.complexity": "low",
       "videoGen.provider": "xai", "videoGen.model": "grok-imagine-video-1.5", "videoGen.maxPerTurn": 4, "videoGen.dailyUsd": 10,
-      "hindsight.enabled": true,
       "profile.name": "Omar", "profile.email": "omar@example.com",
       everyBotRules: "Answer in British English.", "newBots.effort": "high",
       newBotDefaults: { profile: { approvalMode: "ask", computer: "vm" } },
@@ -26,6 +53,9 @@ describe("the lists a paired phone is sent", () => {
       "decider.enabled": true, "decider.provider": "openrouter", "decider.openrouterModel": "google/gemini-3-flash", "decider.openrouterApi": "chat",
       "decider.workersAiAccountId": "0123456789abcdef0123456789abcdef", "decider.jobs": { meetingRouting: false },
       "opencodeGo.providerKeys": { VENICE_API_KEY: "k" },
+      "hindsight.enabled": true, "hindsight.replaceMemory": false, "hindsight.bank": "shared",
+      "threads.eventLogRetentionDays": 30, "threads.eventLogMaxBytes": null,
+      attachmentsMaxBytes: 8 * 1024 ** 3, computerName: "Office PC",
     };
     const { configPaths } = phoneWriteLists(true);
     expect([...configPaths].sort()).toEqual(Object.keys(sample).sort());

@@ -221,6 +221,8 @@ describe("what the app may do", () => {
     ["POST", "/api/vault/secrets"],
     ["PATCH", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"],
     ["DELETE", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"],
+    ["GET", "/api/vault/masked"],
+    ["POST", "/api/vault/masked/words"],
     ["POST", "/api/logins"],
     ["PATCH", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
     ["DELETE", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
@@ -324,6 +326,17 @@ describe("what it may not", () => {
   it("never opens a password manager's items or a login's fill to a phone", () => {
     expect(ask("PATCH", "/api/logins/1password/items/v/i")).not.toBeNull();
     expect(ask("GET", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")).not.toBeNull();
+  });
+
+  it("never lets a phone reveal or unmask a masked word, which the server keeps for the owner's seat", () => {
+    for (const [method, path] of [
+      ["POST", "/api/vault/masked/custom%3A1/reveal"],
+      ["POST", "/api/vault/masked/custom:1/reveal"],
+      ["DELETE", "/api/vault/masked/words/custom%3A1"],
+      ["GET", "/api/vault/masked/words"],
+      ["PATCH", "/api/vault/masked"],
+      ["POST", "/api/vault/masked"],
+    ]) expect(ask(method, path), `${method} ${path}`).not.toBeNull();
   });
 
   it("never lets a phone disconnect or refresh a password manager, which share the logins path", () => {
