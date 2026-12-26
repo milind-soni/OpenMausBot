@@ -109,8 +109,8 @@ describe("createTeamMemberLeft", () => {
     fx.deps.pauseRoutine = (id) => { paused.push(id); if (paused.length === 1) throw new Error("not saved"); };
     fx.deps.sharesLeft = () => { throw new Error("unreadable"); };
     await expect(createTeamMemberLeft(fx.deps)(BOB)).rejects.toThrow("unreadable");
-    expect([fx.routines.length, fx.handed, fx.messages.has("bob-private"), fx.deletedBots]).toEqual([2, [], true, []]);
-    expect(paused, "theirs alone runs no more; the shared place's does").toEqual(["r1"]);
+    expect([fx.routines.length, fx.handed, fx.messages.has("bob-private"), fx.deletedBots]).toEqual([2, [["r2", bob]], true, []]);
+    expect(paused, "theirs alone runs no more; the shared place's does, as nobody's").toEqual(["r1"]);
   });
 
   it("deletes the departing member's own MausBot with its chats, and counts them", async () => {

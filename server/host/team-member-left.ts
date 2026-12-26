@@ -51,7 +51,7 @@ export interface TeamMemberLeftDeps {
   openedBy(person: string): string[];
   /** The person a conversation is private to (audience.ts), else null. */
   privateTo(threadId: string): string | null;
-  /** Their conversations shared with one person become that person's own, before anything of theirs goes; throws when it
+  /** Their conversations shared with one person become that person's own, before anything of theirs is deleted; throws when it
    * can't say which those are. */
   sharesLeft?(person: string): void;
   prepareFolderRemoval(person: string): void;
@@ -104,6 +104,10 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     const everyRoutine = deps.routines();
     const ownRoutines = everyRoutine.filter((routine) => routine.home === person);
     const written = everyRoutine.filter((routine) => routine.home === null && routine.writer === person);
+    for (const routine of written) {
+      deps.handRoutine(routine.id, person);
+      deps.record({ category: "bot", action: "routine.handover", target: { kind: "routine", id: routine.id, name: routine.name }, after: { owner: null } });
+    }
     try {
       deps.sharesLeft?.(person);
     } catch (error) {
@@ -112,10 +116,6 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
         console.error(`routine ${routine.id} of somebody who left could not be paused: ${failure instanceof Error ? failure.message : String(failure)}`);
       }
       throw error;
-    }
-    for (const routine of written) {
-      deps.handRoutine(routine.id, person);
-      deps.record({ category: "bot", action: "routine.handover", target: { kind: "routine", id: routine.id, name: routine.name }, after: { owner: null } });
     }
     for (const routine of ownRoutines) deps.deleteRoutine(routine.id);
     const mine = new Set(deps.openedBy(person).filter((threadId) => deps.privateTo(threadId) === person));
