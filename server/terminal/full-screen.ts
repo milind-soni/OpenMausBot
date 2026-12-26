@@ -34,6 +34,7 @@ const ASK = "\u001b]10;?\u001b\\\u001b]11;?\u001b\\\u001b[c";
 const ESCAPE_MS = 40;
 const LOST_PASTE_MS = 1_000;
 const ANSWER_MS = 250;
+const STOP_MS = 100;
 const ENDS = ["SIGTERM", "SIGHUP", "SIGINT"] as const;
 
 export interface FullScreenEvents {
@@ -106,6 +107,7 @@ export class FullScreen {
   /** Gives the terminal back as it was. More than once does no harm. */
   readonly close = (): void => {
     this.leave();
+    clearTimeout(this.timer);
     this.keyboard.off("data", this.onData);
     this.keyboard.off("end", this.onGone);
     this.keyboard.off("error", this.onGone);
@@ -123,6 +125,8 @@ export class FullScreen {
     process.once("SIGCONT", this.onContinue);
     // The whole job stops, with the npx or shell script that may have started this.
     process.kill(0, "SIGTSTP");
+    // Still running: this is all its window runs, with no shell to go back to.
+    this.timer = setTimeout(this.onContinue, STOP_MS);
   }
 
   /** Something else wrote on the screen. */
@@ -170,6 +174,8 @@ export class FullScreen {
   private readonly onResize = (): void => { this.events.redraw(); };
   private readonly onGone = (): void => { this.events.gone(); };
   private readonly onContinue = (): void => {
+    process.off("SIGCONT", this.onContinue);
+    clearTimeout(this.timer);
     this.enter();
     this.events.redraw();
   };

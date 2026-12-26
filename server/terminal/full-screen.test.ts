@@ -98,6 +98,42 @@ describe("holding the whole terminal", () => {
     expect([screen.title, write.mock.calls.length]).toEqual(["Mochi · MausBot", 1]);
   });
 
+  describe.runIf(process.platform !== "win32")("Ctrl-Z", () => {
+    const away = () => {
+      vi.useFakeTimers();
+      const stopped = vi.spyOn(process, "kill").mockReturnValue(true);
+      let redraws = 0;
+      const seat = sit(40, 8, { redraw: () => { redraws++; } });
+      seat.full.open();
+      seat.full.suspend();
+      expect([stopped.mock.calls, seat.keys.raw, seat.keys.flowing, [...seat.screen.modes]]).toEqual([[[0, "SIGTSTP"]], false, false, []]);
+      return { ...seat, here: () => [seat.keys.raw, seat.keys.flowing, seat.screen.modes.has(1049), redraws, process.listenerCount("SIGCONT")] };
+    };
+    afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+    it("leaves the terminal to the shell, and takes it again once when the shell says so", () => {
+      const { terminal, here } = away();
+      const write = vi.spyOn(terminal, "write");
+      process.emit("SIGCONT", "SIGCONT");
+      vi.advanceTimersByTime(1_000);
+      expect([here(), write.mock.calls.length]).toEqual([[true, true, true, 1, 0], 1]);
+    });
+
+    it("comes back by itself where there is no shell to stop it", () => {
+      const { terminal, here } = away();
+      const write = vi.spyOn(terminal, "write");
+      vi.advanceTimersByTime(1_000);
+      expect([here(), write.mock.calls.length]).toEqual([[true, true, true, 1, 0], 1]);
+    });
+
+    it("stays away when it ended meanwhile", () => {
+      const { full, here } = away();
+      full.close();
+      vi.advanceTimersByTime(1_000);
+      expect(here()).toEqual([false, false, false, 0, 0]);
+    });
+  });
+
   it("hands over keys, not the terminal's answers", async () => {
     let redraws = 0;
     const { keys, inputs, full } = sit(40, 8, { redraw: () => { redraws++; } });
