@@ -129,10 +129,13 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   visibility: any, checkWork: any, memoryModel: any, cacheKeepWarm: any, maxThreads: any, mainThreadChoice: any,
   // A bot's access and permissions, as the owner sets them in its panel; the harness validates each value.
   connectorTools: any, toolsOff: any, phoneApps: any, browserProfile: any, teamFilesEdit: any, vpsAlias: any, autoStartVps: any,
-  outbound: any, chiefOfStaff: bool, managedSections: any, acknowledgePeerScope: any, imageModelSelection: any,
+  outbound: any, imageModelSelection: any,
   // A bot's memory upkeep and whether it learns facts into About me.
   memoryUpkeep: bool, memoryLearnAboutMe: bool,
   voiceNotes: bool, voiceNoteEveryReply: (value) => value === null || bool(value), liveVoice: any, liveOverride: any,
+  // Chief of Staff and the other departments it is in charge of (the Team map's lines): the bot route checks the names and
+  // asks for acknowledgePeerScope before a Chief takes on a new department.
+  chiefOfStaff: bool, managedSections: any, acknowledgePeerScope: any,
 });
 
 const KEYS_BY_SECTION = {};

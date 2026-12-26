@@ -434,7 +434,6 @@ describe("what it may not", () => {
       ["PATCH", "/api/bots/bot_123/projects"],
       ["POST", "/api/bots/bot_123/projects/proj_1"],
       ["DELETE", "/api/bots/bot_123/projects/../tasks"],
-      ["POST", "/api/groups/default"],
       ["POST", "/api/groups/cross-department"],
       ["GET", "/api/groups/room-1/holds"],
       ["POST", "/api/calendar-calls/call_1/room"],
@@ -454,7 +453,39 @@ describe("what it may not", () => {
       ["POST", "/api/decider/test"],
       ["POST", "/api/decider/models"],
       ["PUT", "/api/sidebar-sections"],
+      ["PUT", "/api/sidebar-sections/bots"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("opens a department's settings, its brief, its room and the bot-notes choice, and nothing beside them", () => {
+    for (const [method, path] of [
+      ["GET", "/api/sidebar-sections/meta"],
       ["PUT", "/api/sidebar-sections/members"],
+      ["PUT", "/api/sidebar-sections/defaults"],
+      ["PUT", "/api/sidebar-sections/color"],
+      ["PUT", "/api/sidebar-sections/coordination"],
+      ["DELETE", "/api/sidebar-sections"],
+      ["GET", "/api/section-context"],
+      ["PUT", "/api/section-context"],
+      ["PUT", "/api/team-memory/review"],
+      ["POST", "/api/groups/default"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(true);
+    }
+    for (const [method, path] of [
+      ["POST", "/api/sidebar-sections/meta"],
+      ["GET", "/api/sidebar-sections/members"],
+      ["PUT", "/api/sidebar-sections/meta"],
+      ["PUT", "/api/sidebar-sections/colour"],
+      ["DELETE", "/api/sidebar-sections/order"],
+      ["DELETE", "/api/section-context"],
+      ["GET", "/api/team-memory/review"],
+      ["PUT", "/api/team-memory/review/extra"],
+      ["GET", "/api/groups/default"],
+      ["POST", "/api/groups/default/extra"],
+      ["POST", "/api/groups/cross-department"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
@@ -829,7 +860,6 @@ describe("what it may not", () => {
     expect(allowed("GET", "/api/bots/bot_123/overview/extra")).toBe(false);
     expect(allowed("PATCH", "/api/bots/bot_123/profile/execution-policy")).toBe(false);
     expect(allowed("GET", "/api/sidebar-sections")).toBe(false);
-    expect(allowed("DELETE", "/api/sidebar-sections")).toBe(false);
     expect(allowed("POST", "/api/sidebar-sections/extra")).toBe(false);
     expect(allowed("PATCH", "/api/config")).toBe(false);
     expect(allowed("GET", "/api/attachments/../config.json")).toBe(false);
