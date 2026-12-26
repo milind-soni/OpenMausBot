@@ -113,6 +113,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
     watchdog: { settle: (threadId: string) => watched.delete(threadId) },
     closeOpenApprovals: (threadId: string) => approvals.delete(threadId),
     finalizeDelegationWatch() {}, routines: { failThread() {} },
+    cancelIncidentRetry() {},
     settleDirectFollowup: (generation: string) => settled.push(generation),
   });
   context.runningTurnInstance = (bot: Bot) => context.registry.get(bot.modelSelection.instanceId);
