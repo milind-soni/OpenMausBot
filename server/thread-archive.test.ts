@@ -5,10 +5,10 @@ import { readRegistry } from "./testing/registry.ts";
 
 describe("thread archive through an isolated HTTP fixture", () => {
   let fixture: VerificationServer;
-  const api = async (method: string, path: string, body?: unknown) => {
+  const api = async (method: string, path: string, body?: unknown, browser = false) => {
     const response = await fetch(`${fixture.info.url}${path}`, {
       method,
-      headers: { "content-type": "application/json", origin: fixture.info.url },
+      headers: { "content-type": "application/json", origin: fixture.info.url, ...(browser ? { "sec-fetch-site": "same-origin" } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: response.status, body: await response.json() as any };
@@ -39,6 +39,27 @@ describe("thread archive through an isolated HTTP fixture", () => {
     expect(restored.body.task.archivedAt).toBeUndefined();
     expect((await getBot(bot.id)).tasks.find((entry: any) => entry.threadId === task.threadId).archivedAt).toBeUndefined();
     expect("archivedAt" in persistedTask(bot.id, task.threadId)).toBe(false);
+  });
+
+  it("clears a private thread mark only on a successful new archive", async () => {
+    const bot = (await api("POST", "/api/bots", { name: "Archive reader" })).body.bot;
+    const task = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Report" })).body.task;
+    const mark = async () => {
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { unread: true })).status).toBe(200);
+      expect(persistedTask(bot.id, task.threadId).unread).toBe(true);
+    };
+    const archive = (archivedAt: unknown, browser = true) => api("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { archivedAt }, browser);
+    await mark();
+    expect((await archive(-1)).status).toBe(400);
+    expect(persistedTask(bot.id, task.threadId).unread).toBe(true);
+    expect((await archive(100, false)).status).toBe(200);
+    expect(persistedTask(bot.id, task.threadId).unread).toBe(true);
+    expect((await archive(101)).status).toBe(200);
+    expect((await archive(null)).status).toBe(200);
+    expect(persistedTask(bot.id, task.threadId).unread).toBe(true);
+    expect((await archive(123)).status).toBe(200);
+    expect(persistedTask(bot.id, task.threadId).unread).toBe(false);
+    expect(persistedTask(bot.id, task.threadId).heldUnread).toBeUndefined();
   });
 
   it("rejects values that are not timestamps so the flag cannot drift into junk", async () => {

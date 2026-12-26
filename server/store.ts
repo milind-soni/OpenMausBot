@@ -33,7 +33,7 @@ import { tagsEveryone } from "../shared/everyone-mention.ts"; import { resolveMe
 import type { HandedState } from "./delta-context.ts"; import { archivedOnResult } from "./host/finished-work.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
 import {
-  type BotActivity, type GroupDefaultResponder, type GroupTask as GroupTaskRecord, type TaskClosedBy, type TaskOpenedBy, type TaskUsage,
+  type BotActivity, type GroupDefaultResponder, type GroupTask, type TaskClosedBy, type TaskOpenedBy, type TaskUsage,
   type WireBot, type WireGroup, type WireMessage, type WireTask, type BotProject as BotProjectRecord, movesThreadToTop, nextOpenThread,
 } from "../shared/wire.ts";
 import { parseConnectorTools } from "./connector-tools.ts"; import { recoverThreadGrantsOnce, rewriteGrantLists, type GrantRewrite } from "./always-allow.ts";
@@ -53,7 +53,10 @@ import { activeGroupTask, applyGroupTaskPinnedMessage, groupTaskByThread, groupT
 export { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
 export { threadTitleFrom, UNTITLED_THREAD } from "./task-record.ts";
 export type { BotActivity, GroupDefaultResponder, OptionCardData, Surface } from "../shared/wire.ts";
-export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
+export type GroupTaskRecord = GroupTask & { archiveReadId?: string };
+import type { TaskWireDerivedKeys } from "./task-wire.ts";
+export { toWireTask, toWireGroupTask, taskWireProjectionIsExact, type TaskWireDerivedKeys, type TaskWirePrivateKeys, type TaskWireProjection, type TaskWireProjectionIsExact } from "./task-wire.ts";
+export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
 export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
@@ -78,6 +81,7 @@ export function isProjectEmoji(value: unknown): value is string {
 }
 
 export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
+  archiveReadId?: string;
   resumeCursors: Record<string, unknown>;
   lastInstanceId?: string;
   handedMessages?: Record<string, HandedState>;
@@ -91,23 +95,8 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   botApiRoot?: { messageId: string; id: string; verifiedReply?: string; failed?: true; previous?: Array<{ messageId: string; id: string; verifiedReply?: string; failed?: true }> };
 }
 
-export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "botApiRoot";
-export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
-export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 type AssertSameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never;
-/** TS lets an optional extra field through (a type without it still extends {field?: T}), so keys are checked too. */
-export type TaskWireProjectionIsExact = AssertExact<WireTask, TaskWireProjection> & AssertSameKeys<WireTask, TaskWireProjection>;
-export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
-
-export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
-  const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
-    appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
-    surfaceSource, askedAt: _askedAt, botApiRoot: _botApiRoot, ...stored } = task;
-  const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
-  return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
-}
-
 const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow: [] as string[] };
 
 const TASK_PATCH_FIELDS = [
@@ -115,9 +104,9 @@ const TASK_PATCH_FIELDS = [
   "unread", "heldUnread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
   "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "botApiRoot", "botApiPlatform", "outside", "quiet",
 ] as const satisfies readonly (keyof TaskRecord)[];
-export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
+export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number] | "archiveReadId">>;
 
-export type GroupTaskPatch = Partial<Pick<GroupTaskRecord, "title" | "titleMode" | "pinned">> & { pinnedMessageId?: string | null; turnTimeoutMinutes?: number | null; archivedAt?: number | null; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null; owner?: NonNullable<GroupTaskRecord["owner"]> | null };
+export type GroupTaskPatch = Partial<Pick<GroupTaskRecord, "title" | "titleMode" | "pinned">> & { pinnedMessageId?: string | null; turnTimeoutMinutes?: number | null; archivedAt?: number | null; archiveReadId?: string; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null; owner?: NonNullable<GroupTaskRecord["owner"]> | null };
 
 
 
@@ -921,7 +910,10 @@ export class Store {
     if (group?.dm && group.threadId === threadId) return this.patchGroup(groupId, { unread, ...(!unread && lastReadMessageId ? { lastReadMessageId } : {}) });
     const task = this.groupTaskByThread(groupId, threadId);
     if (!group || !task) return null;
-    this.commitGroupChange(group, "the thread's read state", threadChanged(task), () => setGroupTaskRead(group, task, unread, lastReadMessageId, manual));
+    this.commitGroupChange(group, "the thread's read state", threadChanged(task), () => {
+      if (manual && unread) delete task.archiveReadId;
+      setGroupTaskRead(group, task, unread, lastReadMessageId, manual);
+    });
     this.emit({ type: "group", groupId });
     return group;
   }
@@ -964,6 +956,8 @@ export class Store {
     this.commitGroupChange(group, "the thread change", threadChanged(task), () => {
       if (patch.title !== undefined) Object.assign(task, { title: patch.title.trim().slice(0, 80) || UNTITLED_TASK, titleMode: patch.titleMode ?? "manual" });
       if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned; if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity; applyGroupTaskPinnedMessage(group, task, patch);
+      if (patch.archivedAt === null) delete task.archiveReadId;
+      else if (patch.archivedAt !== undefined && task.archivedAt === undefined && patch.archiveReadId) task.archiveReadId = patch.archiveReadId;
       for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
       if (patch.closed) Object.assign(task, { closedAt: patch.closed.at, closedBy: structuredClone(patch.closed.by) }); else if (patch.closed === null) { delete task.closedAt; delete task.closedBy; }
       if (patch.owner) task.owner = structuredClone(patch.owner); else if (patch.owner === null) delete task.owner;
@@ -1976,7 +1970,10 @@ export class Store {
     if (!bot || !task) return null;
     if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null;
     const revocation = keptRevocation(threadApproval(task, bot), threadApproval({ ...task, ...patch }, bot), patch);
+    const supersedesArchive = task.archiveReadId !== undefined && patch.unread === true && patch.heldUnread !== undefined;
     this.commitBotChange(bot, "the thread change", threadChanged(task), () => {
+      if (supersedesArchive || (Object.hasOwn(patch, "archivedAt") && patch.archivedAt === undefined)) delete task.archiveReadId;
+      else if (patch.archivedAt !== undefined && task.archivedAt === undefined && patch.archiveReadId) task.archiveReadId = patch.archiveReadId;
       if (options.botAlwaysAllow && patch.alwaysAllow) bot.alwaysAllow = structuredClone(options.botAlwaysAllow); for (const key of TASK_PATCH_FIELDS) if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
       if (patch.title !== undefined) { task.titleMode = patch.titleMode ?? "manual"; this.taskTitleChanges.set(task, Symbol()); }
       if (patch.unread !== undefined && !Object.prototype.hasOwnProperty.call(patch, "heldUnread")) delete task.heldUnread;
@@ -1986,7 +1983,7 @@ export class Store {
       if (task.routineRunId) task.unread = false;
       if (bot.threadId === threadId) this.mirrorActiveTask(bot, task);
       bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
-    }, revocation && (() => Object.assign(task, revocation)), touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true);
+    }, revocation && (() => Object.assign(task, revocation)), supersedesArchive || patch.archiveReadId || (task.archiveReadId && patch.unread === false) || touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true);
     this.emit({ type: "bot", botId, threadId });
     return task;
   }
@@ -2021,6 +2018,7 @@ export class Store {
     const own = sameModelSelection(selection, updateBotDefault ? selection : bot.modelSelection) ? undefined : structuredClone(selection);
     const nextTask = persistedPin({ ...task, ...taskPatch, modelSelection: own, ...approval,
       ...(typeof taskPatch.title === "string" ? { title: taskPatch.title.trim().slice(0, 80) || UNTITLED_THREAD, titleMode: taskPatch.titleMode ?? "manual" } : {}) });
+    if (nextTask.archivedAt === undefined && task.archiveReadId) nextTask.archiveReadId = undefined;
     const others = updateBotDefault ? this.withDefaultModel(bot, selection)! : bot.tasks!;
     const nextTasks = bot.tasks!.map((candidate, index) => candidate === task ? nextTask : others[index]!);
     const botPatch = updateBotDefault ? { modelSelection: structuredClone(selection), newThreadModel: undefined, ...approval }

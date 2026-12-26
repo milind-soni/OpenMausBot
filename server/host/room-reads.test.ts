@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, renameSync, rmdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, renameSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -284,4 +284,80 @@ it("finds the newest thing said in any of a room's conversations, past what the 
       { id: "e", role: "bot", kind: "text", text: "thinking", turnId: "t1", at: 6, from }],
   ].map((path) => branch(path)))).toEqual({ text: "Here it is", at: 3, botId: "scout", name: "Scout" });
   expect(newestSaid([branch([])])).toBeNull();
+});
+
+it.each(["room", "bot"])("keeps the previous %s read state when an archive read cannot save", (kind) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  const reads = createRoomReads(dir);
+  const frames: unknown[] = [];
+  const rooms = createPersonRooms({
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, branchEnd: () => branch(path), botByThread: () => null, ...noRoom }),
+    shared: () => true, wireBot: () => null, newestMessageId: () => "m3",
+    publicGroupState: (room) => room as never, broadcast: (frame) => frames.push(frame),
+  });
+  const session = { id: "s1", email: "reader@example.test" } as never;
+  const auth = { kind: "session", session, via: "bearer", scopes: [] } as const;
+  const person = personKey(session);
+  const room = { id: "g", threadId: "t", tasks: [{ threadId: "t" }], unread: true } as never;
+  const mark = () => kind === "room" ? rooms.personMarkRoom!(auth, room, false, "t", "archive")
+    : rooms.personMarkThread!(auth, "t", false, "archive");
+  const cursor = (source: typeof reads) => kind === "room" ? source.readUpTo("g", person, "t") : source.readUpTo("thread:t", person);
+  if (kind === "bot") {
+    reads.read("held:t", person, "m2");
+    renameSync(file, join(dir, "saved"));
+  }
+  mkdirSync(file);
+  expect(mark).toThrow();
+  expect(cursor(reads)).toBeUndefined();
+  if (kind === "bot") expect(reads.readUpTo("held:t", person)).toBe("m2");
+  expect(frames).toHaveLength(0);
+  rmdirSync(file);
+  mark();
+  const restarted = createRoomReads(dir);
+  expect(cursor(restarted)).toBe("m3");
+  expect(restarted.readUpTo("held:t", person)).toBeUndefined();
+});
+
+it.each(["room", "bot", "dm"])("distinguishes repeated manual unread on the same %s message after restart", (kind) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const reads = createRoomReads(dir);
+  const rooms = createPersonRooms({
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, branchEnd: () => branch(path), botByThread: () => null, ...noRoom }),
+    shared: () => true, wireBot: () => null, newestMessageId: () => "m3",
+    publicGroupState: (room) => room as never, broadcast: () => {},
+  });
+  const session = { id: "s1", email: "reader@example.test" } as never;
+  const auth = { kind: "session", session, via: "bearer", scopes: [] } as const;
+  const room = { id: "g", dm: kind === "dm", threadId: "t", tasks: [{ threadId: "t" }], unread: true } as never;
+  const mark = () => kind === "bot" ? rooms.personMarkThread!(auth, "t", true) : rooms.personMarkRoom!(auth, room, true);
+  const revision = () => createRoomReads(dir).unreadRevision(kind === "bot" ? undefined : "g", personKey(session), "t");
+  mark();
+  const first = revision();
+  expect(first).toBeTruthy();
+  mark();
+  expect(revision()).not.toBe(first);
+});
+
+it.each(["{", '{"version":2,"reads":{}}'])("preserves an unreadable cursor file during archive replay: %s", (contents) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  writeFileSync(file, contents);
+  const reads = createRoomReads(dir);
+  expect(() => reads.markRead("g", "ada", "t", "m3")).toThrow();
+  expect(readFileSync(file, "utf8")).toBe(contents);
+});
+
+it("invalidates pending reads when an older writer updates a hold without advancing its revision", () => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  const reads = createRoomReads(dir);
+  reads.markUnread("g", "ada", "t", "m1");
+  const revision = reads.unreadRevision("g", "ada", "t");
+  reads.read("g", "bob", "m2", "t");
+  expect(createRoomReads(dir).unreadRevision("g", "ada", "t")).toBe(revision);
+  const legacy = JSON.parse(readFileSync(file, "utf8"));
+  legacy.reads["g/held:t"].ada = "m3";
+  writeFileSync(file, JSON.stringify({ version: 1, reads: legacy.reads }));
+  expect(createRoomReads(dir).unreadRevision("g", "ada", "t")).not.toBe(revision);
 });

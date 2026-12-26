@@ -42,7 +42,7 @@ import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, StopReceipts, taskCreationKey, type SendSequencer } from "../send-idempotency.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { assertWithinBudget } from "../spend.ts";
-import { mentionedBots, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
+import { mentionedBots, toWireGroupTask, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
 import { roomLeadId, steerMeantForSpeaker } from "../room-steer-addressee.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
 import { extractSteerImages } from "../turn-images.ts";
@@ -104,6 +104,7 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
   groupIsWorking(group: GroupRecord): boolean;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   readCursor(threadId: string): { lastReadMessageId?: string };
+  prepareArchiveRead?(auth: RequestAuth, threadId: string): import("../host/archive-read.ts").ArchiveCommit | undefined;
   /** A person opened this room (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
   /** A Team Cloud: marks the room read or unread for this person alone and answers the room as they see it; null where a
@@ -205,7 +206,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (existing) {
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
-        return json(res, 200, { group: own(groupWithThread(group)), task: existing } satisfies RoomTaskCreateResponse);
+        return json(res, 200, { group: own(groupWithThread(group)), task: toWireGroupTask(existing) } satisfies RoomTaskCreateResponse);
       }
       const restarting = deps.restarting?.();
       if (restarting) return json(res, 409, { error: restarting, code: "restarting" });
@@ -291,13 +292,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported channel thread setting" });
       const existing = store.groupTaskByThread(group.id, m[2]);
       if (!existing || (deps.threadShown && !deps.threadShown(auth, m[2]))) return json(res, 404, { error: "no such channel task" });
-      const pinning = body.pinned !== undefined;
-      const renaming = body.title !== undefined;
+      const pinning = body.pinned !== undefined, renaming = body.title !== undefined;
       const limiting = Object.prototype.hasOwnProperty.call(body, "turnTimeoutMinutes");
-      const archiving = body.archivedAt !== undefined;
-      const closing = body.closed !== undefined;
-      const owning = Object.prototype.hasOwnProperty.call(body, "owner");
-      const pinningMessage = Object.prototype.hasOwnProperty.call(body, "pinnedMessageId");
+      const archiving = body.archivedAt !== undefined, closing = body.closed !== undefined;
+      const owning = Object.hasOwn(body, "owner"), pinningMessage = Object.hasOwn(body, "pinnedMessageId");
       if (!pinning && !renaming && !limiting && !archiving && !closing && !owning && !pinningMessage) return json(res, 400, { error: "unsupported channel thread setting" });
       if (closing && typeof body.closed !== "boolean") return json(res, 400, { error: "closed must be true or false" });
       if (pinning && typeof body.pinned !== "boolean") return json(res, 400, { error: "pinned must be a boolean" });
@@ -345,10 +343,12 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         ...(owning ? { owner: resolvedOwner } : {}),
       };
       const before = { ...(existing.owner ? { owner: existing.owner } : {}), ...(existing.closedAt !== undefined ? { closedAt: existing.closedAt } : {}) };
-      const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], patch) : existing;
+      const markRead = typeof patch.archivedAt === "number" && existing.archivedAt === undefined && deps.prepareArchiveRead?.(auth, m[2]);
+      const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], markRead ? { ...patch, archiveReadId: markRead.archiveReadId } : patch) : existing;
       if (!task) return json(res, 404, { error: "no such channel task" });
+      if (markRead) markRead();
       if (Object.keys(patch).length) deps.threadChanged?.(messageSender(auth), m[2], before, { ...(task.owner ? { owner: task.owner } : {}), ...(task.closedAt !== undefined ? { closedAt: task.closedAt } : {}) });
-      return json(res, 200, { task } satisfies RoomTaskUpdateResponse);
+      return json(res, 200, { task: toWireGroupTask(task) } satisfies RoomTaskUpdateResponse);
     }
     if (m && method === "DELETE") {
       const group = store.group(m[1]);

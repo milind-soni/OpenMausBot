@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -11,10 +12,12 @@ import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { GroupRecord } from "../store.ts";
 
+export class RoomReadsUnavailable extends Error {}
+
 const ROOM_READS_FILE = "room-reads.json";
 /** The lines of a long conversation read back in one go ahead of a list. */
 const READ_STEP = 50;
-const fileSchema = z.object({ version: z.literal(1), reads: z.record(z.string(), z.record(z.string(), z.string())) });
+const fileSchema = z.object({ version: z.literal(1), epoch: z.string().optional(), reads: z.record(z.string(), z.record(z.string(), z.string())) });
 
 /** The newest thing a person or a bot said on any of these branches. */
 export function newestSaid(branches: readonly Pick<BranchEnd, "said">[]): RoomSaid | null {
@@ -97,14 +100,30 @@ export function stillHeldUnread(branch: BranchEnd, held: string | undefined): bo
 export function createRoomReads(dataDir: string, alsoForget?: (person: string) => void) {
   const file = join(dataDir, ROOM_READS_FILE);
   let reads: Record<string, Record<string, string>> = {};
+  let epoch = "empty";
+  let unavailable = false;
   try {
-    const parsed = fileSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    if (parsed.success) reads = parsed.data.reads;
-    else console.warn(`room reads: ${file} is not a room reads file; starting fresh`);
+    const parsed = fileSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+    reads = parsed.reads;
+    // Older writers preserve the read buckets but drop the epoch, so their manual marks invalidate pending reads.
+    if (parsed.epoch) epoch = parsed.epoch;
+    else {
+      const { ino, mtimeNs } = statSync(file, { bigint: true });
+      epoch = `legacy:${ino}:${mtimeNs}`;
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`room reads: ${file} is unreadable; starting fresh`);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      unavailable = true;
+      console.warn(`room reads: ${file} is unreadable; writes disabled`);
+    }
   }
-  const write = (next: typeof reads) => writeFileAtomic(file, `${JSON.stringify({ version: 1, reads: next })}\n`, { mode: 0o600 });
+  const requireLoaded = () => {
+    if (unavailable) throw new RoomReadsUnavailable("Room reads could not be loaded");
+  };
+  const write = (next: typeof reads) => {
+    requireLoaded();
+    writeFileAtomic(file, `${JSON.stringify({ version: 1, epoch, reads: next })}\n`, { mode: 0o600 });
+  };
   const save = () => {
     try {
       write(reads);
@@ -113,6 +132,8 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
     }
   };
   const key = (groupId: string, threadId?: string) => threadId ? `${groupId}/${threadId}` : groupId;
+  const revisionKey = (groupId: string | undefined, threadId: string) => groupId === undefined
+    ? threadRevisionKey(threadId) : key(groupId, threadRevisionKey(threadId));
   return {
     readUpTo: (groupId: string, person: string, threadId?: string): string | undefined => reads[key(groupId, threadId)]?.[person],
     read(groupId: string, person: string, messageId: string, threadId?: string): void {
@@ -127,14 +148,35 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
       delete reads[bucket]![person];
       save();
     },
-    markThread(groupId: string, person: string, threadId: string, unread: boolean, newest?: string): void {
-      const hold = key(groupId, threadHoldKey(threadId)), line = key(groupId, threadId);
+    unreadRevision(groupId: string | undefined, person: string, threadId: string): string | undefined {
+      requireLoaded();
+      return JSON.stringify([epoch, reads[revisionKey(groupId, threadId)]?.[person]]);
+    },
+    markUnread(groupId: string | undefined, person: string, threadId: string, from?: string, previous?: string): void {
+      const revision = revisionKey(groupId, threadId);
+      const next = { ...reads, [revision]: { ...reads[revision], [person]: randomUUID() } };
+      const set = (bucket: string, value?: string) => {
+        const entries = { ...reads[bucket] };
+        if (value === undefined) delete entries[person];
+        else entries[person] = value;
+        next[bucket] = entries;
+      };
+      if (groupId === undefined) {
+        set(threadReadKey(threadId), previous);
+        set(threadHoldKey(threadId), from);
+      } else if (from === undefined) {
+        set(key(groupId, threadId));
+        set(groupId);
+      } else set(key(groupId, threadHoldKey(threadId)), from);
+      write(next);
+      reads = next;
+    },
+    markRead(groupId: string | undefined, person: string, threadId: string, newest?: string): void {
+      const hold = groupId === undefined ? threadHoldKey(threadId) : key(groupId, threadHoldKey(threadId));
+      const line = groupId === undefined ? threadReadKey(threadId) : key(groupId, threadId);
       const next = { ...reads, [hold]: { ...reads[hold] } };
-      if (unread) next[hold]![person] = newest ?? "";
-      else {
-        delete next[hold]![person];
-        if (newest) next[line] = { ...reads[line], [person]: newest };
-      }
+      delete next[hold]![person];
+      if (newest) next[line] = { ...reads[line], [person]: newest };
       write(next);
       reads = next;
     },
@@ -159,6 +201,7 @@ export type RoomReads = ReturnType<typeof createRoomReads>;
 /** A bot's shared conversation's key in `room-reads.json`, apart from every room's id. */
 export const threadReadKey = (threadId: string) => `thread:${threadId}`;
 /** A person's "marked unread with it open" on a shared conversation, scoped to the room for a room thread. */
+const threadRevisionKey = (threadId: string) => `unread-revision:${threadId}`;
 const threadHoldKey = (threadId: string) => `held:${threadId}`;
 
 /** One stream frame's `group` payload as a person's own room, built once per person for that frame; null: theirs is the
@@ -264,7 +307,7 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     /** A deleted room's or conversation's read lines go with it. */
     forgetDeleted(change: { type: string; groupId?: string; threadId?: string }): void {
       if (change.type === "group.deleted" && change.groupId) reads?.forgetRoom(change.groupId);
-      else if (change.type === "thread.deleted" && change.threadId) for (const key of [threadReadKey, threadHoldKey]) reads?.forgetRoom(key(change.threadId));
+      else if (change.type === "thread.deleted" && change.threadId) for (const key of [threadReadKey, threadHoldKey, threadRevisionKey]) reads?.forgetRoom(key(change.threadId));
     },
     groupForAuth: (auth: RequestAuth, group: WireGroup): WireGroup => groupForPerson(group, auth.kind === "session" ? personKey(auth.session) : null),
     ownGroupPayload(ownGroups: OwnGroupFrames, person: string, payload: Record<string, unknown>) {
@@ -278,33 +321,30 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     },
     /** Marks a room read or unread for the person signed in (server/routes/channels.ts `personMarkRoom`), told to their
      * streams alone; absent anywhere but a Team Cloud. */
-    ...(reads ? { personMarkRoom: (auth: RequestAuth, room: GroupRecord, unread: boolean, threadId = room.threadId): WireGroup | null => {
+    ...(reads ? { personMarkRoom: (auth: RequestAuth, room: GroupRecord, unread: boolean, threadId = room.threadId, source?: "archive"): WireGroup | null => {
       if (auth.kind !== "session") return null;
       const person = personKey(auth.session);
       const newest = deps.newestMessageId(threadId);
       const hold = threadHoldKey(threadId);
-      if (!room.dm && (unread || reads.readUpTo(room.id, person, hold) !== undefined)) {
-        reads.markThread(room.id, person, threadId, unread, newest);
-      } else if (unread) {
-        reads.forget(room.id, person, threadId);
-        reads.forget(room.id, person);
-      } else {
-        if (newest) reads.read(room.id, person, newest, threadId);
-      }
+      if (unread) {
+        reads.markUnread(room.id, person, threadId, room.dm ? undefined : newest ?? "");
+      } else if (source === "archive" || (!room.dm && reads.readUpTo(room.id, person, hold) !== undefined)) {
+        reads.markRead(room.id, person, threadId, newest);
+      } else if (newest) reads.read(room.id, person, newest, threadId);
       const group = deps.publicGroupState(room);
       deps.broadcast({ kind: "group", group }, { person });
       return groupForPerson(group, person);
     },
     /** Marks a bot's shared conversation read or unread for the person signed in, told to their streams alone; false for
      * a private chat, which keeps its one mark. Unread reads up to just before the conversation's newest reply. */
-    personMarkThread: (auth: RequestAuth, threadId: string, unread: boolean): boolean => {
+    personMarkThread: (auth: RequestAuth, threadId: string, unread: boolean, source?: "archive"): boolean => {
       if (auth.kind !== "session" || !deps.shared(threadId)) return false;
       const person = personKey(auth.session), key = threadReadKey(threadId), newest = deps.newestMessageId(threadId);
       if (unread) {
         const path = deps.store().activePath(threadId), reply = path.findLastIndex(isReply);
-        if (reply > 0) reads.read(key, person, path[reply - 1]!.id);
-        else reads.forget(key, person);
-        reads.read(threadHoldKey(threadId), person, heldFrom(path, deps.store().messagesFor(threadId)));
+        reads.markUnread(undefined, person, threadId, heldFrom(path, deps.store().messagesFor(threadId)), reply > 0 ? path[reply - 1]!.id : undefined);
+      } else if (source === "archive") {
+        reads.markRead(undefined, person, threadId, newest);
       } else {
         reads.forget(threadHoldKey(threadId), person);
         if (newest) reads.read(key, person, newest);
