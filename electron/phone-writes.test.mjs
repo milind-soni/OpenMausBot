@@ -20,6 +20,8 @@ describe("the lists a paired phone is sent", () => {
       "rooms.turnTimeoutMinutes": 30, "mcp.callTimeoutMinutes": 10, "threads.maxConcurrentPerBot": 3,
       "cacheKeepWarm.enabled": true, "cacheKeepWarm.windowMinutes": 120, teammateSkills: "ask",
       "features.skillAuthoring": true, "features.skillReview": false, "features.skillReviewSteps": 12, "features.shareLearnedSkills": "ask", "features.roomMemoryCapture": true,
+      "tts.provider": "gemini", "tts.voice": "Kore", "tts.model": "gemini-2.5-flash-preview-tts", "tts.fishModel": "s1", "tts.playbackRate": 1.25,
+      "tts.callPauseMs": 2500, "tts.everyReply": true, "tts.hearWith": "elevenlabs", "tts.hearLanguage": "nl",
     };
     const { configPaths } = phoneWriteLists(true);
     expect([...configPaths].sort()).toEqual(Object.keys(sample).sort());
@@ -53,9 +55,32 @@ describe("the lists a paired phone is sent", () => {
     expect(harness.filter((path) => !desktop.includes(path))).toEqual([]);
   });
 
+  it("keep the voice service's address on the computer and take each voice key alone", () => {
+    expect(isPhoneSettingsPatch({ tts: { baseUrl: "https://tts.example.test" } })).toBe(false);
+    expect(isPhoneSettingsPatch({ tts: { voice: "Kore", baseUrl: "https://tts.example.test" } })).toBe(false);
+    expect(isPhoneSettingsPatch({ tts: { voice: "v".repeat(201) } })).toBe(false);
+    expect(isPhoneSettingsPatch({ tts: { hearWith: "phone" } })).toBe(false);
+    expect(isPhoneSettingsPatch({ tts: { everyReply: "yes" } })).toBe(false);
+    expect(isPhoneSettingsPatch({ tts: { voice: "Kore" }, privacy: { usageData: false } })).toBe(false);
+    const keys = phoneWriteLists(true).keyKinds;
+    for (const path of ["tts.key", "tts.fishKey", "tts.geminiKey", "tts.cartesiaKey", "live.key"]) expect(keys, path).toContain(path);
+    expect(phoneKeyCredential({ tts: { key: "k", voice: "v" } })).toBeNull();
+    expect(phoneKeyCredential({ tts: { key: "k", fishKey: "k" } })).toBeNull();
+    expect(phoneKeyCredential({ live: { key: "k", customEndpoint: "https://live.example.test" } })).toBeNull();
+    expect(phoneKeyCredential({ live: { key: "k" } })).toEqual({ name: "openaiLiveKey", value: "k", options: undefined });
+  });
+
+  it("take a bot's voice notes and Live voice, and nothing but true or false for voice notes", () => {
+    for (const body of [{ voiceNotes: true }, { voiceNoteEveryReply: null }, { voiceNoteEveryReply: false }, { liveVoice: "marin" }, { liveOverride: { provider: "openai" } }, { liveOverride: null }]) {
+      expect(phoneBotPatchViolation(body), JSON.stringify(body)).toBeNull();
+    }
+    expect(phoneBotPatchViolation({ voiceNotes: "yes" })).toBe("voiceNotes");
+    expect(phoneBotPatchViolation({ voiceNoteEveryReply: "always" })).toBe("voiceNoteEveryReply");
+  });
+
   it("name every bot field the paired-device guard takes", () => {
     const { botFields } = phoneWriteLists(true);
-    const sample = { computer: "vm", cloudBackend: "vps", chiefOfStaff: true, memoryUpkeep: false, memoryLearnAboutMe: true };
+    const sample = { computer: "vm", cloudBackend: "vps", chiefOfStaff: true, memoryUpkeep: false, memoryLearnAboutMe: true, voiceNotes: true, voiceNoteEveryReply: false };
     for (const field of botFields) expect(phoneBotPatchViolation({ [field]: sample[field] ?? "x" }), field).toBeNull();
     expect(botFields).toEqual(expect.arrayContaining(["unread", "approvalMode", "mainThreadChoice"]));
     expect(phoneBotPatchViolation({ soul: "x" })).toBe("soul");
