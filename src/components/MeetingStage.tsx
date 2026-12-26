@@ -9,10 +9,11 @@ import type { MeetingNow } from "@/lib/meeting-seats";
 import type { Bot, ConfigStatus, Message } from "@/state/store";
 import { BotAvatar } from "./Avatar";
 import { CallNote } from "./CallNote";
-import { useCaptionChrome } from "./DesktopCapabilities";
+import { useCaptionChrome, useDesktopCapabilities } from "./DesktopCapabilities";
 import { Layer } from "./Layer";
 import { MeetingGallery } from "./MeetingGallery";
 import { LevelMeter, type TurnsPhase } from "./TurnsCallBar";
+import { WindowCaptionButtons } from "./WindowCaptionButtons";
 import type { KeyId } from "./keys/key-catalog";
 
 type StageProps = {
@@ -116,6 +117,7 @@ export function MeetingStage(props: StageProps) {
   const historyButton = useRef<HTMLButtonElement>(null);
   const transcriptId = useId();
   const [history, setHistory] = useState(false);
+  const { capabilities } = useDesktopCapabilities();
   const { dragProps, windowsCaption, linuxCsd, captionLeft, captionRight, draggable } = useCaptionChrome();
   const closeHistory = () => {
     setHistory(false);
@@ -142,7 +144,7 @@ export function MeetingStage(props: StageProps) {
         data-meeting-stage={phase} className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-app px-3 text-ink outline-none sm:px-5">
         <header
           {...dragProps}
-          style={linuxCsd ? { ...dragProps.style, ...(captionLeft ? { paddingLeft: captionLeft } : null), ...(captionRight ? { paddingRight: captionRight } : null) } : dragProps.style}
+          style={linuxCsd ? { ...dragProps.style, ...(captionLeft ? { paddingLeft: `calc(var(--rail-beside, 0px) + ${captionLeft}px)` } : null), ...(captionRight ? { paddingRight: captionRight } : null) } : dragProps.style}
           className={cn("flex h-14 shrink-0 items-center gap-3 sm:h-16", draggable && !linuxCsd && (windowsCaption ? "pr-[140px]" : "pl-[72px]"))}
         >
           <h1 className="min-w-0 truncate text-[17px] leading-[22px] font-semibold tracking-[-0.01em] sm:text-xl" title={name}>{name}</h1>
@@ -212,6 +214,12 @@ export function MeetingStage(props: StageProps) {
             <ScrollText size={16} aria-hidden="true" /><span className="hidden min-[820px]:inline">{t("call.group.transcript")}</span>
           </button>
         </footer>
+        <WindowCaptionButtons
+          visible={linuxCsd && Boolean(window.ogb?.windowControls)}
+          variant="linux-csd"
+          layout={capabilities.windowControlsLayout}
+          icons={capabilities.windowControlsIcons}
+        />
       </div>
     </Layer>
   );

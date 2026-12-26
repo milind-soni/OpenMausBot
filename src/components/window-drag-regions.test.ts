@@ -28,6 +28,7 @@ vi.mock("@/lib/desktop", async (importOriginal) => {
 
 const { ChatView } = await import("./ChatView");
 const { GroupView } = await import("./GroupView");
+const { NotificationsPanel } = await import("./NotificationsPanel");
 const { ToolPageHeader } = await import("./ToolPageShell");
 const { DesktopCapabilitiesProvider, WindowDragStrip, captionChrome, windowFramed } = await import("./DesktopCapabilities");
 
@@ -96,6 +97,7 @@ describe("caption chrome", () => {
     expect(windowFramed({ windowChrome: "linux-csd", windowFrame: false }), "the person turned it off").toBe(false);
     expect(captionChrome("mac-inset").draggable, "the headers still drag a window with no title bar of its own").toBe(true);
     expect(captionChrome("linux-csd", { left: ["close"], right: ["minimize", "maximize"] })).toMatchObject({ linuxCsd: true, captionLeft: 54, captionRight: 91 });
+    expect(captionChrome("linux-csd", { left: [], right: [] })).toMatchObject({ linuxCsd: true, captionLeft: 0, captionRight: 0 });
     expect(captionChrome("linux-csd", undefined)).toMatchObject({ linuxCsd: true, captionLeft: 0, captionRight: 128 });
     expect(captionChrome("linux-csd").dragProps).not.toHaveProperty("onDoubleClick");
     expect(captionChrome("mac-inset").dragProps).not.toHaveProperty("onDoubleClick");
@@ -116,6 +118,21 @@ describe("caption chrome", () => {
     expect(css).toContain('[data-look="app"][data-linux-csd-right]');
     const appSource = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
     expect(appSource).toContain("calc(var(--rail-beside, 0px) + ${captionChrome.captionLeft}px)");
+    const meetingSource = readFileSync(new URL("./MeetingStage.tsx", import.meta.url), "utf8");
+    expect(meetingSource).toContain("<WindowCaptionButtons");
+    expect(meetingSource).toContain("calc(var(--rail-beside, 0px) + ${captionLeft}px)");
+  });
+
+  it("splits NotificationsPanel actions below its draggable title row when Linux CSD has right-side buttons", () => {
+    fixture.chrome = "linux-csd";
+    fixture.windowControlsLayout = { left: [], right: ["minimize", "maximize", "close"] };
+    const rightDoc = dom(createElement(NotificationsPanel));
+    expect(rightDoc.querySelector("[data-notifications-actions]")).not.toBeNull();
+    expect(rightDoc.querySelector("[data-window-drag]")?.className).toContain("min-h-[60px]");
+
+    fixture.windowControlsLayout = { left: ["close", "minimize", "maximize"], right: [] };
+    const leftDoc = dom(createElement(NotificationsPanel));
+    expect(leftDoc.querySelector("[data-notifications-actions]")).toBeNull();
   });
 
   it("opts controls, menus and dialogs out of a drag region in styles.css", () => {

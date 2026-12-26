@@ -11,6 +11,7 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { api, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { useIsTopLayer } from "../Layer";
 import { LicenseExpiryBanner } from "../LicenseExpiryBanner";
 import { SeatLimitBanner } from "../LicenceCard";
@@ -55,6 +56,7 @@ export function revealAnchor(scroller: HTMLElement | null, anchor: string | null
 }
 
 export function SettingsWindow({ paged = false }: { paged?: boolean }) {
+  const { capabilities } = useDesktopCapabilities();
   const isTop = useIsTopLayer();
   const section = useStoreSelector((state) => state.appSettingsSection), asked = useStoreSelector((state) => state.appSettingsAnchor), config = useStoreSelector((state) => state.config);
   const unreachable = useStoreSelector((state) => Boolean(state.error)), dispatch = useStoreDispatch();
@@ -194,7 +196,7 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   return (
     <SettingsLook.Provider value={true}>
       <SettingsShellContext.Provider value={shell}>
-        <div className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"} data-settings-sheet data-settings-paged={paged ? "" : undefined} data-settings-look="simple" style={{ ...glassPopupFrameStyle(), ["--settings-narrow-top" as string]: `calc(${glassPopupTopInset() === GLASS_POPUP_GUTTER ? 12 : glassPopupTopInset()}px + env(safe-area-inset-top, 0px))` }} onMouseDown={(event) => event.target === event.currentTarget && close()}>
+        <div className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"} data-settings-sheet data-settings-paged={paged ? "" : undefined} data-settings-look="simple" style={{ ...glassPopupFrameStyle(capabilities.windowChrome), ["--settings-narrow-top" as string]: `calc(${glassPopupTopInset(capabilities.windowChrome) === GLASS_POPUP_GUTTER ? 12 : glassPopupTopInset(capabilities.windowChrome)}px + env(safe-area-inset-top, 0px))` }} onMouseDown={(event) => event.target === event.currentTarget && close()}>
           {!paged && <div aria-hidden="true" className="glass-scrim pointer-events-none absolute inset-0" />}
           <div ref={dialogRef} role="dialog" data-look="settings" aria-modal="true" aria-labelledby="app-settings-title" tabIndex={-1} style={{ outline: "none" }}
             data-settings-page-open={target.page} data-settings-advanced={ctx.advanced ? "" : undefined}

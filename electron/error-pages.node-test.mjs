@@ -57,3 +57,13 @@ test("a start that was installing a restored backup says so in place of the usua
   assert.ok(html.includes("This computer didn&#39;t open because it couldn&#39;t finish restoring a backup.") || html.includes("This computer didn't open because it couldn't finish restoring a backup."));
   assert.ok(!html.includes("Every OpenMausBot port answered"));
 });
+
+test("in frameless Linux CSD mode the error page adds a top drag bar and a close button", () => {
+  const plain = page(buildErrorPage({ allPortsOccupied: false, logDir }));
+  const frameless = page(buildErrorPage({ allPortsOccupied: false, logDir, frameless: true }));
+  assert.ok(!plain.includes("-webkit-app-region:drag"));
+  assert.ok(frameless.includes("-webkit-app-region:drag"));
+  assert.ok(frameless.includes("-webkit-app-region:no-drag"));
+  assert.ok(frameless.includes('aria-label="Close"'));
+  assert.ok(frameless.includes("window.ogb?.windowControls?.close?.()||window.close()"));
+});

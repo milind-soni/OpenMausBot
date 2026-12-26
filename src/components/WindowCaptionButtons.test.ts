@@ -133,6 +133,16 @@ describe("WindowCaptionButtons", () => {
     expect(controls.close).toHaveBeenCalledOnce();
   });
 
+  it("renders no button groups when Linux CSD receives an explicit empty layout", async () => {
+    await mount(createElement(WindowCaptionButtons, {
+      visible: true,
+      variant: "linux-csd",
+      layout: { left: [], right: [] },
+      icons: SYSTEM_ICONS,
+    }));
+    expect(host.querySelector("[data-window-caption-group]")).toBeNull();
+  });
+
   it("rejects unsafe icon URLs and falls back to built-in Adwaita symbolic SVG data URIs", async () => {
     await mount(createElement(WindowCaptionButtons, {
       visible: true,

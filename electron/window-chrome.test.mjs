@@ -3,6 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import buttonLayoutMod from "./gnome-button-layout.cjs";
+import symbolicIconsMod from "./gnome-symbolic-icons.cjs";
+
+const { normalizeButtonLayout } = buttonLayoutMod;
+const { iconSearchDirs, resolveThemeChainAsync } = symbolicIconsMod;
 
 import {
   DEFAULT_BUTTON_LAYOUT,
@@ -155,12 +160,17 @@ describe("GNOME button layout and XDG Portal settings", () => {
     });
   });
 
-  it("deduplicates buttons, normalizes case/whitespace, and falls back on empty or malformed input", () => {
+  it("deduplicates buttons, normalizes case/whitespace, preserves explicit empty layouts, and falls back on malformed input", () => {
     expect(parseGnomeButtonLayout(" ' Close , close : Minimize , close , MAXIMIZE ' ")).toEqual({
       left: ["close"],
       right: ["minimize", "maximize"],
     });
-    for (const bad of ["", "''", "':'", "'appmenu:'", "close", null, undefined, 42]) {
+    for (const empty of [":", "':'", "'appmenu:'", " ' : ' "]) {
+      expect(parseGnomeButtonLayout(empty)).toEqual({ left: [], right: [] });
+    }
+    expect(normalizeButtonLayout({ left: [], right: [] })).toEqual({ left: [], right: [] });
+    expect(normalizeButtonLayout({})).toEqual(DEFAULT_BUTTON_LAYOUT);
+    for (const bad of ["", "''", "close", null, undefined, 42]) {
       expect(parseGnomeButtonLayout(bad)).toEqual(DEFAULT_BUTTON_LAYOUT);
     }
   });
@@ -390,6 +400,38 @@ describe("GNOME symbolic SVG loader, file safety checks, and data URI validation
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it("respects absolute XDG_DATA_HOME and traverses index.theme Inherits depth-first (sync and async)", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omb-icons-dfs-"));
+    try {
+      const xdgHome = path.join(tmpRoot, "xdg-home");
+      const fakeHome = path.join(tmpRoot, "home");
+      expect(iconSearchDirs({ env: { XDG_DATA_HOME: xdgHome, XDG_DATA_DIRS: "/usr/share" }, homeDir: fakeHome })[0])
+        .toBe(path.join(xdgHome, "icons"));
+      expect(iconSearchDirs({ env: { XDG_DATA_HOME: "relative/path", XDG_DATA_DIRS: "/usr/share" }, homeDir: fakeHome })[0])
+        .toBe(path.join(fakeHome, ".local", "share", "icons"));
+
+      // ThemeA -> Inherits=ThemeB,ThemeC; ThemeB -> Inherits=ThemeD,ThemeA (cycle); ThemeD -> Inherits=ThemeE; ThemeC -> Inherits=ThemeF.
+      // Freedesktop DFS order: A -> B -> D -> E -> C -> F -> Adwaita -> hicolor.
+      const iconsDir = path.join(xdgHome, "icons");
+      const writeTheme = (name, inherits) => {
+        const dir = path.join(iconsDir, name);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "index.theme"), `[Icon Theme]\nName=${name}\n${inherits ? `Inherits=${inherits}\n` : ""}`, "utf8");
+      };
+      writeTheme("ThemeA", "ThemeB,ThemeC");
+      writeTheme("ThemeB", "ThemeD,ThemeA");
+      writeTheme("ThemeD", "ThemeE");
+      writeTheme("ThemeE", "");
+      writeTheme("ThemeC", "ThemeF");
+      writeTheme("ThemeF", "");
+
+      expect(resolveThemeChain("ThemeA", [iconsDir]).chain).toEqual(["ThemeA", "ThemeB", "ThemeD", "ThemeE", "ThemeC", "ThemeF", "Adwaita", "hicolor"]);
+      expect((await resolveThemeChainAsync("ThemeA", [iconsDir])).chain).toEqual(["ThemeA", "ThemeB", "ThemeD", "ThemeE", "ThemeC", "ThemeF", "Adwaita", "hicolor"]);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("Linux CSD portal monitor", () => {
@@ -474,6 +516,44 @@ describe("Linux CSD portal monitor", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("runs a queued rerunRequested refresh when start() is called while a stopped refresh is still in flight", async () => {
+    const proc = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), kill: vi.fn() });
+    let releaseFirst;
+    let calls = 0;
+    const readSettings = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        await new Promise((resolve) => { releaseFirst = resolve; });
+        return { buttonLayout: { left: ["close"], right: [] }, iconTheme: "Stale" };
+      }
+      return { buttonLayout: { left: [], right: ["close"] }, iconTheme: "Fresh" };
+    });
+    const onChange = vi.fn();
+    const monitor = createLinuxCsdMonitor({
+      platform: "linux",
+      env: GNOME_ENV,
+      spawn: vi.fn(() => proc),
+      readSettings,
+      loadIcons: vi.fn(async () => ({ icons: FALLBACK_WINDOW_ICONS })),
+      onChange,
+    });
+
+    monitor.start();
+    expect(readSettings).toHaveBeenCalledTimes(1);
+    monitor.stop();
+    monitor.start();
+    // Release the stale in-flight read: its result is discarded, and the queued rerun executes under the new generation.
+    releaseFirst();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(readSettings).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(monitor.current().layout).toEqual({ left: [], right: ["close"] });
+    expect(monitor.current().iconTheme).toBe("Fresh");
+    monitor.stop();
   });
 
   it("does not spawn gdbus or refresh on non-GNOME Linux desktops", async () => {

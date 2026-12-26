@@ -87,8 +87,13 @@ function iconSearchDirs({ env = process.env, homeDir = os.homedir() } = {}) {
     const normalized = path.resolve(dir);
     if (!dirs.includes(normalized)) dirs.push(normalized);
   };
-  if (homeDir) {
+  const xdgDataHome = String(env?.XDG_DATA_HOME ?? "").trim();
+  if (xdgDataHome && path.isAbsolute(xdgDataHome)) {
+    add(path.join(xdgDataHome, "icons"));
+  } else if (homeDir) {
     add(path.join(homeDir, ".local", "share", "icons"));
+  }
+  if (homeDir) {
     add(path.join(homeDir, ".icons"));
   }
   const xdgDirs = String(env?.XDG_DATA_DIRS ?? "").trim() || "/usr/local/share:/usr/share";
@@ -214,32 +219,29 @@ function resolveThemeChain(iconTheme, searchDirs, fsModule = fs) {
   const visited = new Set();
   const directoriesByTheme = new Map();
 
-  const visit = (start) => {
-    const queue = [];
-    const enqueue = (name) => {
-      if (!isSafeThemeName(name) || visited.has(name)) return;
-      visited.add(name);
-      queue.push(name);
-    };
-    enqueue(start);
-    for (let i = 0; i < queue.length; i += 1) {
-      const theme = queue[i];
-      chain.push(theme);
-      const themeDirs = [];
-      for (const baseDir of searchDirs) {
-        const themeRoot = path.join(baseDir, theme);
-        const indexFile = path.join(themeRoot, "index.theme");
-        const allowedRoots = resolveAllowedRootsSync(searchDirs, themeRoot, fsModule);
-        const raw = readSafeTextFileSync(indexFile, MAX_INDEX_THEME_BYTES, allowedRoots, fsModule);
-        if (raw == null) continue;
-        const parsed = parseIndexTheme(raw);
-        for (const parent of parsed.inherits) enqueue(parent);
-        for (const dir of parsed.directories) {
-          if (!themeDirs.includes(dir)) themeDirs.push(dir);
-        }
+  // Freedesktop Icon Theme Specification: depth-first traversal of Inherits, with cycle protection.
+  const visit = (theme) => {
+    if (!isSafeThemeName(theme) || visited.has(theme)) return;
+    visited.add(theme);
+    chain.push(theme);
+    const themeDirs = [];
+    const parents = [];
+    for (const baseDir of searchDirs) {
+      const themeRoot = path.join(baseDir, theme);
+      const indexFile = path.join(themeRoot, "index.theme");
+      const allowedRoots = resolveAllowedRootsSync(searchDirs, themeRoot, fsModule);
+      const raw = readSafeTextFileSync(indexFile, MAX_INDEX_THEME_BYTES, allowedRoots, fsModule);
+      if (raw == null) continue;
+      const parsed = parseIndexTheme(raw);
+      for (const parent of parsed.inherits) {
+        if (!parents.includes(parent)) parents.push(parent);
       }
-      directoriesByTheme.set(theme, themeDirs);
+      for (const dir of parsed.directories) {
+        if (!themeDirs.includes(dir)) themeDirs.push(dir);
+      }
     }
+    directoriesByTheme.set(theme, themeDirs);
+    for (const parent of parents) visit(parent);
   };
 
   if (iconTheme) visit(iconTheme);
@@ -254,32 +256,28 @@ async function resolveThemeChainAsync(iconTheme, searchDirs, fsPromises = fs.pro
   const visited = new Set();
   const directoriesByTheme = new Map();
 
-  const visit = async (start) => {
-    const queue = [];
-    const enqueue = (name) => {
-      if (!isSafeThemeName(name) || visited.has(name)) return;
-      visited.add(name);
-      queue.push(name);
-    };
-    enqueue(start);
-    for (let i = 0; i < queue.length; i += 1) {
-      const theme = queue[i];
-      chain.push(theme);
-      const themeDirs = [];
-      for (const baseDir of searchDirs) {
-        const themeRoot = path.join(baseDir, theme);
-        const indexFile = path.join(themeRoot, "index.theme");
-        const allowedRoots = await resolveAllowedRootsAsync(searchDirs, themeRoot, fsPromises);
-        const raw = await readSafeTextFileAsync(indexFile, MAX_INDEX_THEME_BYTES, allowedRoots, fsPromises);
-        if (raw == null) continue;
-        const parsed = parseIndexTheme(raw);
-        for (const parent of parsed.inherits) enqueue(parent);
-        for (const dir of parsed.directories) {
-          if (!themeDirs.includes(dir)) themeDirs.push(dir);
-        }
+  const visit = async (theme) => {
+    if (!isSafeThemeName(theme) || visited.has(theme)) return;
+    visited.add(theme);
+    chain.push(theme);
+    const themeDirs = [];
+    const parents = [];
+    for (const baseDir of searchDirs) {
+      const themeRoot = path.join(baseDir, theme);
+      const indexFile = path.join(themeRoot, "index.theme");
+      const allowedRoots = await resolveAllowedRootsAsync(searchDirs, themeRoot, fsPromises);
+      const raw = await readSafeTextFileAsync(indexFile, MAX_INDEX_THEME_BYTES, allowedRoots, fsPromises);
+      if (raw == null) continue;
+      const parsed = parseIndexTheme(raw);
+      for (const parent of parsed.inherits) {
+        if (!parents.includes(parent)) parents.push(parent);
       }
-      directoriesByTheme.set(theme, themeDirs);
+      for (const dir of parsed.directories) {
+        if (!themeDirs.includes(dir)) themeDirs.push(dir);
+      }
     }
+    directoriesByTheme.set(theme, themeDirs);
+    for (const parent of parents) await visit(parent);
   };
 
   if (iconTheme) await visit(iconTheme);

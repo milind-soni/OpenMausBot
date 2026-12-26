@@ -4,6 +4,7 @@ import { api, type Bot, type InstanceInfo } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { imeComposing } from "@/lib/send-key";
+import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { ToolPageHeader } from "./ToolPageShell";
 import { glassPopupFrameStyle } from "@/lib/glass-popup";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
@@ -528,11 +529,12 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
     ? "bg-ink text-app"
     : "bg-control/70 text-ink-secondary hover:bg-raised-hover hover:text-ink";
 
+  const { capabilities } = useDesktopCapabilities();
   return (
     <div
       data-plugins-paged={paged ? "" : undefined}
       className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"}
-      style={paged ? undefined : glassPopupFrameStyle()}
+      style={paged ? undefined : glassPopupFrameStyle(capabilities.windowChrome)}
       onMouseDown={(event) => event.target === event.currentTarget && close()}
     >
       {/* A sibling, not the parent: a backdrop-filter on an ancestor would stop the pop-up's own glass from seeing the app behind it. */}

@@ -83,6 +83,9 @@ export function resolveWindowControlsLayout(
   layout?: Partial<WindowControlsLayout> | null,
 ): WindowControlsLayout {
   if (windowChrome !== "linux-csd") return EMPTY_BUTTON_LAYOUT;
+  if (!layout || (!Array.isArray(layout.left) && !Array.isArray(layout.right))) {
+    return DEFAULT_LINUX_BUTTON_LAYOUT;
+  }
   const seen = new Set<WindowControlButton>();
   const pick = (side: readonly WindowControlButton[] | undefined) => (Array.isArray(side)
     ? side.filter((button): button is WindowControlButton => {
@@ -91,9 +94,9 @@ export function resolveWindowControlsLayout(
       return true;
     })
     : []);
-  const left = pick(layout?.left);
-  const right = pick(layout?.right);
-  return left.length > 0 || right.length > 0 ? { left, right } : DEFAULT_LINUX_BUTTON_LAYOUT;
+  const left = pick(layout.left);
+  const right = pick(layout.right);
+  return { left, right };
 }
 
 export function linuxCaptionSideWidth(count: number): number {

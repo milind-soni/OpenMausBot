@@ -49,7 +49,7 @@ function parseSide(segment, seen) {
   return buttons;
 }
 
-/** Parses GNOME `org.gnome.desktop.wm.preferences button-layout` (e.g. `'appmenu:close'`, `':minimize,maximize,close'`, `'close,minimize,maximize:'`). */
+/** Parses GNOME `org.gnome.desktop.wm.preferences button-layout` (e.g. `'appmenu:close'`, `':minimize,maximize,close'`, `'close,minimize,maximize:'`, `':'`). */
 function parseGnomeButtonLayout(raw) {
   if (typeof raw !== "string") return DEFAULT_BUTTON_LAYOUT;
   const value = unquoteGVariantString(raw).trim();
@@ -58,13 +58,13 @@ function parseGnomeButtonLayout(raw) {
   const seen = new Set();
   const left = parseSide(value.slice(0, colon), seen);
   const right = parseSide(value.slice(colon + 1), seen);
-  if (left.length === 0 && right.length === 0) return DEFAULT_BUTTON_LAYOUT;
   return Object.freeze({ left: Object.freeze(left), right: Object.freeze(right) });
 }
 
 function normalizeButtonLayout(layout) {
   if (typeof layout === "string") return parseGnomeButtonLayout(layout);
   if (!layout || typeof layout !== "object") return DEFAULT_BUTTON_LAYOUT;
+  if (!Array.isArray(layout.left) && !Array.isArray(layout.right)) return DEFAULT_BUTTON_LAYOUT;
   const seen = new Set();
   const pick = (list) => (Array.isArray(list) ? list.filter((item) => typeof item === "string").flatMap((item) => {
     const name = item.trim().toLowerCase();
@@ -74,7 +74,6 @@ function normalizeButtonLayout(layout) {
   }) : []);
   const left = pick(layout.left);
   const right = pick(layout.right);
-  if (left.length === 0 && right.length === 0) return DEFAULT_BUTTON_LAYOUT;
   return Object.freeze({ left: Object.freeze(left), right: Object.freeze(right) });
 }
 

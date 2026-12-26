@@ -311,16 +311,19 @@ describe("sidebar top row", () => {
     expect(rightOnly).not.toContain("data-linux-caption-space");
     expect(rightOnly).toContain("data-rail-toggle");
 
-    // Left-aligned buttons (close,minimize,maximize:): reserves horizontal space in top row and moves search below in Simple.
+    // Left-aligned buttons (close,minimize,maximize:): reserves horizontal space, wraps cleanly in 280px, and moves search below in Simple.
     fixture.windowControlsLayout = { left: ["close", "minimize", "maximize"], right: [] };
     const leftAdv = topRow(render());
     expect(leftAdv).toContain('data-linux-caption-space="true"');
     expect(leftAdv).toContain("width:112px");
+    expect(classesOf(leftAdv, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["min-h-[60px]", "flex-wrap"]));
+    expect(classesOf(leftAdv, "data-sidebar-top-buttons")).toContain("ms-auto");
     fixture.advanced = false;
     const leftSimpleHtml = render();
     const leftSimple = topRow(leftSimpleHtml);
     expect(leftSimple).toMatch(/^data-sidebar-top-row="simple"/);
     expect(leftSimple).toContain('data-linux-caption-space="true"');
+    expect(classesOf(leftSimple, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["min-h-[60px]", "flex-wrap"]));
     expect(leftSimple).not.toContain("data-sidebar-search-pill");
     expect(leftSimpleHtml.slice(leftSimpleHtml.indexOf('aria-label="New or share"'))).toContain("data-sidebar-search-pill");
 

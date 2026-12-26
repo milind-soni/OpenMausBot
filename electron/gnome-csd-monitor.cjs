@@ -100,7 +100,7 @@ function createGnomeCsdProvider({
         return false;
       } finally {
         if (inFlight === run) inFlight = null;
-        if (rerunRequested && runGeneration === generation) {
+        if (rerunRequested) {
           rerunRequested = false;
           void refresh({ force: true });
         }
