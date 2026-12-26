@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react";
 
+import { activeLocale, documentLanguage, resolveLocale } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { chiefScope, type OwnedBot } from "../../shared/bot-owner";
-import { defaultBotPerson, viewersDefaultBot, type DefaultBotFields } from "../../shared/default-bot";
+import { defaultBotPerson, viewersDefaultBot, type DefaultBotFields, type HelperIntroField, type HelperWords } from "../../shared/default-bot";
 
 export { DEFAULT_BOT_NAME } from "../../shared/default-bot";
 
@@ -64,6 +65,11 @@ export function meetsMausBot<T extends ChiefCandidate>(bots: readonly T[], maus:
  * someone already has is never replaced. */
 export function createChiefPatch(maus: DefaultBotFields, chief: { id: string } | undefined): { welcomed: true; sidebarHidden?: false; chiefOfStaff?: true } {
   return { welcomed: true, ...(maus.sidebarHidden ? { sidebarHidden: false as const } : {}), ...(chief ? {} : { chiefOfStaff: true as const }) };
+}
+
+/** The operator's words on this intro in the language the app shows, else in English. */
+export function shownHelperWords({ helperWords }: Pick<HelperIntroField, "helperWords">): HelperWords | undefined {
+  return helperWords?.[resolveLocale(documentLanguage(activeLocale()), new Set(Object.keys(helperWords)))];
 }
 
 export type SetupStep = "ai" | "bots" | "apps" | "phone" | "cloud";

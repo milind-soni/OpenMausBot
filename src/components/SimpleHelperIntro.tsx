@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
-import { introChips, introStaged, stageIntro, useWelcomingBot } from "@/lib/default-bot";
+import { introChips, introStaged, shownHelperWords, stageIntro, useWelcomingBot } from "@/lib/default-bot";
 import { promotionsEnabled } from "@/lib/feature-flags";
 import { offersNotificationChip, useNotificationStatus } from "@/lib/notification-status";
 import { activeLocale, t } from "@/lib/i18n";
@@ -125,7 +125,8 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
   const bot = state.bots.find((candidate) => candidate.id === botId);
   const team = bot?.defaultBot?.person ? state.config?.team?.name : undefined;
   const person = greetingName(state.config?.profile?.name) || undefined;
-  const lines = introLines({ name: bot?.name ?? "MausBot", chief: Boolean(bot?.chiefOfStaff), person, team });
+  const words = shownHelperWords(message);
+  const lines = words?.intro ?? introLines({ name: bot?.name ?? "MausBot", chief: Boolean(bot?.chiefOfStaff), person, team });
   const look = useLookAround(!answered);
   const ai = thinksWith(bot, state.instances);
   const connects = whoConnectsAi(useTeamPeople());
@@ -165,7 +166,7 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
   const notifications = useNotificationStatus().status;
   if (hidden) return null;
 
-  const bubbles = [...lines.slice(0, Math.min(shown, 3)), ...(shown >= 5 && facts ? [followupLine(facts)] : [])];
+  const bubbles = [...lines.slice(0, Math.min(shown, 3)), ...(shown >= 5 && facts ? [words?.followup?.[facts.ai] ?? followupLine(facts)] : [])];
   const chips = answered || shown < ALL || !facts ? [] : introChips({
     aiReady: ai === "own",
     ownBots: state.bots.filter((candidate) => !candidate.hidden && !candidate.defaultBot).length,
@@ -186,11 +187,11 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
           key={index}
           data-chat-bubble="simple"
           data-helper-line={index}
-          {...(index === 3 ? { "data-helper-followup": "" } : {})}
-          className={cn("w-fit", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE, joinedCorners("start", { above: index > 0, below: index < bubbles.length - 1 }),
+          {...(index === lines.length ? { "data-helper-followup": "" } : {})}
+          className={cn("w-fit [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE, joinedCorners("start", { above: index > 0, below: index < bubbles.length - 1 }),
             staged && "animate-msg-in")}
         >
-          {text}
+          <bdi>{text}</bdi>
         </div>
       ))}
       {typing && bot && (
