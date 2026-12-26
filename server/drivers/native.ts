@@ -182,10 +182,12 @@ function take(threadId: string): string {
 // 'exit' runs no asynchronous work, so one synchronous append writes what is held, and first what an append cut off by
 // the exit had not written yet: a line twice is better than a line lost.
 process.once("exit", () => {
+  // With every append stuck, a log that waited behind them may well be on the same disk.
+  const allStuck = writing.size >= MAX_APPENDS && [...writing.values()].every(stuck);
   for (const threadId of new Set([...writing.keys(), ...held.keys()])) {
     const cut = writing.get(threadId);
     // Writing to a stuck log would never return, and the other logs' lines are still to come.
-    if (cut?.payload && stuck(cut)) continue;
+    if ((cut?.payload && stuck(cut)) || (allStuck && stuck(waiting.get(threadId)))) continue;
     const payload = (cut?.payload ?? "") + take(threadId);
     try {
       if (payload) appendFileSync(nativeLog(threadId), payload, { mode: 0o600 });

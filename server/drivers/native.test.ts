@@ -280,4 +280,12 @@ describe("the native tee", () => {
     expect(child.signal, child.stderr).toBe("SIGKILL");
     expect(rows("t-exit-beside").map((row) => row.msg.n)).toEqual([1]);
   });
+
+  it.skipIf(process.platform === "win32")("ends the process also when the logs of many conversations do not answer", () => {
+    const stuck = ["t-exit-stuck-1", "t-exit-stuck-2", "t-exit-stuck-3", "t-exit-stuck-4"];
+    for (const threadId of stuck) execFileSync("mkfifo", [file(threadId)]);
+    const child = runScript(`for (const threadId of ${JSON.stringify(stuck)}) line(threadId, "out", 0);
+      setTimeout(() => exitPastStuckLogs(0), 1_500);`);
+    expect(child.signal, child.stderr).toBe("SIGKILL");
+  });
 });
