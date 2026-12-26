@@ -254,7 +254,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
   const notificationFeed = useNotificationFeed() && !remoteClient;
   const advanced = useAdvancedMode(), skillBurger = useFeature("skillBurger");
-  useTeamPresence({ activeView, selectedId, bots, groups, newChat, feed: roomFeed, panel: sidebarInline || roomFeed ? forkPanel : null });
+  useTeamPresence({ activeView, selectedId, bots, groups, newChat, skillsFinder, feed: roomFeed, panel: sidebarInline || roomFeed ? forkPanel : null });
   // A thread opened from a room's feed sits beside it while both fit, and takes the feed's place when they don't.
   const feedThreadFull = useFeedThreadFull(group && roomFeed && forkPanel?.kind === "group" && forkPanel.ownerId === group.id ? forkPanel.threadId : null);
   const roomPanelOpen = useRoomPanelShown({ group, state: { selectedId, activeView, settingsOpen }, simple: !advanced && !remoteClient });
