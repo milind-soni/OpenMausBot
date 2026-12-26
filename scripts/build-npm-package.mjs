@@ -152,6 +152,14 @@ For a service, use \`serve --tunnel\` after \`login\` for managed HTTPS,
 \`login\` command signs in to an OpenMausBot account, not an AI provider;
 it does not start the tunnel itself.
 
+Talk to your bots without leaving the terminal: every bot, group chat and
+conversation in one window, live.
+
+\`\`\`sh
+openmausbot chat
+openmausbot completion     # Tab finishes commands and the names of your bots
+\`\`\`
+
 Scripts, CI and other agents can drive a running workspace without a screen:
 set a team up from a file, give a bot one job and wait until it and every
 teammate it asked are done, and export what they made.

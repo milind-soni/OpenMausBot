@@ -41,6 +41,13 @@ export function onDay(at: number, now = Date.now()): string {
   return then.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(then.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) });
 }
 
+/** "Today", "Yesterday", or the day itself. */
+export function dayName(at: number, now = Date.now()): string {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  if (at >= midnight) return "Today";
+  return at >= new Date(midnight - 1).setHours(0, 0, 0, 0) ? "Yesterday" : onDay(at, now);
+}
+
 export function ago(at: number | null | undefined, now = Date.now()): string {
   if (!at) return "";
   const spent = now - at;

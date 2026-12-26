@@ -45,7 +45,7 @@ describe("parseCommand", () => {
     for (const verb of ["doctor", "bots", "bots list", "bots get", "status", "whoami", "threads list", "computers list", "wait", "messages", "export", "events", "team export", "engine list"]) {
       expect(MUTATING_VERBS.has(verb), verb).toBe(false);
     }
-    expect([...HEADLESS_VERBS].sort()).toEqual(["bots", "channels", "completion", "computers", "connect", "doctor", "edit", "engine", "events", "export", "interrupt", "login",
+    expect([...HEADLESS_VERBS].sort()).toEqual(["bots", "channels", "chat", "completion", "computers", "connect", "doctor", "edit", "engine", "events", "export", "interrupt", "login",
       "logout", "mcp", "messages", "models", "new-bot", "new-channel", "platform", "run", "send", "send-channel", "servers", "set-model", "status", "stop", "team",
       "threads", "token", "use", "wait", "whoami"]);
   });

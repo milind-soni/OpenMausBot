@@ -6,12 +6,13 @@ export { HEADLESS_VERBS as HEADLESS_VERB_NAMES };
  * as before) and the other classic commands to cli.ts, the headless verbs and `help COMMAND` to headless/main.ts. */
 export function routeCli(argv: readonly string[]): { headless: boolean; argv: string[] } {
   if (argv[0] === "account") return ["login", "logout", "status"].includes(argv[1] ?? "") ? { headless: false, argv: argv.slice(1) } : { headless: true, argv: ["help", "account"] };
-  if (argv[0] === "help" && argv[1]) return { headless: true, argv: [...argv] };
+  if (argv[0] === "help" && argv[1]) return { headless: !["sentinel", "config"].includes(argv[1]), argv: [...argv] };
   if (argv[0] === "login" && argv.some((arg) => /^--(?:email|relay)(?:=|$)/.test(arg))) return { headless: false, argv: [...argv] };
   return { headless: HEADLESS_VERBS.has(argv[0] ?? ""), argv: [...argv] };
 }
 
 export const HEADLESS_USAGE = `Drive a running workspace (scripts, CI, other agents):
+  openmausbot chat [BOT]                your bots and conversations in this terminal, live
   openmausbot login [SERVER]            sign this terminal in once: MausBot shows a card to allow it (logout, whoami, use NAME, servers)
   openmausbot status                    every bot at a glance: working, waiting on you, paused, failed or idle, and its computer
   openmausbot bots delete|pause|resume|stop (BOT… | --team T | --all)   act on bots; delete asks first (--yes, --dry-run)

@@ -14,7 +14,8 @@ export interface VerbContext {
   env: NodeJS.ProcessEnv;
   io: HeadlessIo;
   output: Output;
-  client(): Promise<HeadlessClient>;
+  /** `again` opens another one, once a sign-in was saved. */
+  client(again?: boolean): Promise<HeadlessClient>;
   signal: AbortSignal;
   defaultWaitMs: number;
   /** Running in a bot's own shell: it acts as that bot (bot-shell.ts). */

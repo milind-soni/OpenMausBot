@@ -2,6 +2,7 @@ import { COMMAND_NAMES } from "./args.ts";
 
 /** Every command in a few words, for the short help and for Tab. */
 export const ABOUT: Readonly<Record<string, string>> = {
+  chat: "Talk to your bots here",
   run: "Give a bot a job and watch it work",
   send: "Send a message and return at once",
   "send-channel": "Send to a group chat by its id",

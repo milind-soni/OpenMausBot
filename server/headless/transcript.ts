@@ -1,13 +1,15 @@
 import { isStoppedTurnName } from "../../shared/client-cancel.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
-import { cardKind, toolPhrase } from "../../shared/live-approval.ts";
+import { cardKind } from "../../shared/live-approval.ts";
+import type { OptionCardData } from "../../shared/wire.ts";
 import { face, FACE_WIDTH } from "../terminal/faces.ts";
 import { markdown } from "../terminal/markdown.ts";
 import { hang, lineWidth, restyle, span, type Line, type Style } from "../terminal/style.ts";
 import { oneLineOf, plainLines } from "../terminal/text.ts";
 import type { Theme } from "../terminal/theme.ts";
+import { cardTitle, cardVerdict } from "./card-words.ts";
 import { stepCount, toolWords } from "./live.ts";
-import { elapsed, READABLE } from "./view.ts";
+import { dayName, elapsed, READABLE } from "./view.ts";
 
 type Rec = Record<string, any>;
 
@@ -20,8 +22,12 @@ export interface TranscriptLook {
   bot(id?: string): Speaker;
   /** A room: each reply says whose it is. */
   room?: boolean;
-  /** The folded steps shown one by one. */
-  open?: ReadonlySet<string>;
+  /** The steps of a turn one by one instead of folded. */
+  open?: boolean;
+  /** Says when it was, seen from this moment, above the first message, each new day and after a quiet spell. */
+  now?: number;
+  /** The open cards that stand elsewhere on the screen, by request id; any other one waits for the app, and says so. */
+  elsewhere?: readonly string[];
 }
 
 export interface Block {
@@ -123,21 +129,23 @@ export function said(speaker: Speaker, body: Line[], look: TranscriptLook, lead 
 export const measure = (look: TranscriptLook): number => Math.max(20, Math.min(READABLE, look.columns - GUTTER - 1));
 
 /** What a card asks, or how it was settled. */
-function card(data: Rec, look: TranscriptLook, name: string): Line[] {
-  const { theme } = look;
-  const kind = cardKind(data as Parameters<typeof cardKind>[0]);
-  const title = kind === "approval" ? `${name} wants to ${toolPhrase(data.tool)}` : data.title || (kind === "question" ? "A question" : "A request");
-  const verdict = data.answeredText || { allow: "Approved", deny: "Declined", answer: "Answered" }[String(data.answered)] || data.answered
-    || (data.stopped ? "Cancelled" : data.expired ? "No answer in time. It did not run" : data.dismissed ? "Closed" : undefined);
+function card(data: OptionCardData, look: TranscriptLook, name: string): Line[] {
+  const { theme, elsewhere } = look;
+  const kind = cardKind(data);
+  const title = cardTitle(data, name);
+  const asked = data.subtitle || (kind === "question" ? data.title : "");
+  const verdict = cardVerdict(data);
   if (verdict) {
-    const declined = data.answered === "deny" || data.stopped || data.expired || data.dismissed;
-    return hang([...MARGIN, span(declined ? "✗ " : "✓ ", declined ? theme.muted : theme.good)], [...MARGIN, span("  ")],
-      [span(oneLineOf(String(verdict))), span(`  ${oneLineOf(kind === "approval" ? data.subtitle || title : title)}`, theme.muted)], look.columns - 1).slice(0, 2);
+    const about = kind === "review" || data.outboundRequest ? title : asked || title;
+    return hang([...MARGIN, span(verdict.good ? "✓ " : "✗ ", verdict.good ? theme.good : theme.muted)], [...MARGIN, span("  ")],
+      [span(oneLineOf(verdict.words)), span(`  ${oneLineOf(about)}`, theme.muted)], look.columns - 1).slice(0, 2);
   }
+  if (data.requestId && elsewhere?.includes(data.requestId)) return [];
   const edge = span("▌ ", theme.warn);
   const inside = look.columns - GUTTER - 4;
-  const rows = [hang([], [], [span(title, theme.strong)], inside), ...(data.subtitle ? plainLines(String(data.subtitle)) : []).slice(0, 12).map((line) => hang([], [], [span(line)], inside)),
-    ...(kind === "question" ? (data.options ?? []).map((option: string) => hang([span("· ", theme.muted)], [span("  ")], [span(option)], inside)) : [])].flat();
+  const rows = [hang([], [], [span(title, theme.strong)], inside), ...(asked ? plainLines(asked) : []).slice(0, 12).map((line) => hang([], [], [span(line)], inside)),
+    ...(kind === "question" ? (data.options ?? []).map((option) => hang([span("· ", theme.muted)], [span("  ")], [span(option)], inside)) : []),
+    ...(elsewhere ? [[[span(kind === "review" ? "Review it in MausBot" : "Answer it in MausBot", theme.muted)]]] : [])].flat();
   return rows.map((row) => [...MARGIN, edge, ...row]);
 }
 
@@ -190,22 +198,32 @@ function messageLines(message: Rec, look: TranscriptLook, before: Rec | undefine
   }
 }
 
-export function stepsBlock(item: Extract<Item, { kind: "steps" }>, look: TranscriptLook): Block {
-  const open = look.open?.has(item.id) ?? false;
-  return { id: item.id, lines: [[...MARGIN, span(`${open ? "▾" : "▸"} ${item.label}`, look.theme.muted)], ...(open ? item.steps.flatMap((message) => step(message, look)) : [])] };
+const stepLines = ({ label, steps }: Extract<Item, { kind: "steps" }>, look: TranscriptLook): Line[] =>
+  [[...MARGIN, span(`${look.open ? "▾" : "▸"} ${label}`, look.theme.muted)], ...(look.open ? steps.flatMap((message) => step(message, look)) : [])];
+
+const QUIET_MS = 15 * 60_000;
+
+function stamp(at: number, before: number | undefined, look: TranscriptLook): Block[] {
+  const { now, columns } = look;
+  const [then, last] = [new Date(at), new Date(before ?? 0)];
+  const newDay = before === undefined || then.toDateString() !== last.toDateString();
+  if (now === undefined || !(at > 0) || (!newDay && at - before < QUIET_MS)) return [];
+  const words = `${newDay ? `${dayName(at, now)} ` : ""}${then.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  return [{ id: `at:${at}`, lines: [[span(" ".repeat(Math.max(0, Math.floor((columns - words.length) / 2)))), span(words, look.theme.muted)]] }];
 }
 
 /** The conversation as blocks, in order; a caller puts one empty row between two. */
 export function blocksOf(messages: readonly Rec[], look: TranscriptLook): Block[] {
   let before: Rec | undefined;
+  let at: number | undefined;
   return itemsOf(messages).flatMap((item) => {
-    if (item.kind === "steps") {
-      before = undefined;
-      return [stepsBlock(item, look)];
-    }
-    const lines = messageLines(item.message, look, before);
-    before = item.message;
-    return lines.length ? [{ id: item.message.id, lines }] : [];
+    const message = item.kind === "steps" ? item.steps[0]! : item.message;
+    const lines = item.kind === "steps" ? stepLines(item, look) : messageLines(message, look, before);
+    before = item.kind === "steps" ? undefined : message;
+    if (!lines.length) return [];
+    const when = stamp(message.at, at, look);
+    at = message.at ?? at;
+    return [...when, { id: item.kind === "steps" ? item.id : message.id, lines }];
   });
 }
 

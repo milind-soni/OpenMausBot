@@ -58,6 +58,7 @@ const env = {
     FAKE_CLAUDE_TOOL_CALLS_FILE: join(dataDir, 'tool-calls.json'),
     FAKE_STREAM_SCRIPT: join(dataDir, 'stream.json'), FAKE_STREAM_CADENCE: '5:24',
   }, dataDir, port),
+  OMB_SERVER_NAME: 'Studio Mac mini',
 };
 const seeded = JSON.parse(execFileSync(process.execPath, ['--experimental-strip-types', join(HERE, 'seed.mjs')], {
   cwd: ROOT, env: { ...env, STUDIO_TEMPLATES: JSON.stringify({ templates }) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],

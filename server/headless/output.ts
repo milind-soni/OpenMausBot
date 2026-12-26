@@ -3,6 +3,7 @@
 // terminal gets the same answers drawn; a pipe, a file, CI and a bot's shell get the plain lines, which scripts read.
 import { redactSecretsInText } from "../../shared/redact.ts";
 import { span, type Line } from "../terminal/style.ts";
+import type { Keyboard } from "../terminal/full-screen.ts";
 import { drawLines, LiveLines, type Terminal } from "../terminal/terminal.ts";
 import { BASE_THEME } from "../terminal/theme.ts";
 import type { HeadlessError } from "./args.ts";
@@ -15,11 +16,14 @@ export interface HeadlessIo {
   readStdin(): Promise<string>;
   /** Set for each of the two that is a person's terminal. */
   screen?: { out?: Terminal | undefined; err?: Terminal | undefined };
+  /** Standard input, when a person types into it. */
+  keyboard?: Keyboard | undefined;
 }
 
 export function processIo(): HeadlessIo {
   return {
     screen: { out: personsTerminal(process.stdout), err: personsTerminal(process.stderr) },
+    keyboard: process.stdin.isTTY ? process.stdin : undefined,
     out: (text) => { process.stdout.write(`${text}\n`); },
     err: (text) => { process.stderr.write(`${text}\n`); },
     readStdin: async () => {

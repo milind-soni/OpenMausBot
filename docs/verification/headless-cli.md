@@ -47,6 +47,20 @@ tmux -L omb-check capture-pane -p          # add -e for the colours
 tmux -L omb-check send-keys C-c
 ```
 
+`chat` is tested the way it is used: `server/testing/chat-seat.ts` types the
+bytes a keyboard sends, plays the server's frames, and reads the screen back.
+`server/headless/chat/cards.test.ts` holds what may never answer a request: a
+paste, keys that came in one lump, a key from before the card was drawn, the Tab
+that was meant to send a line, and a yes to a text that was not read to its end.
+To see one by hand, set the bot to **Ask** (`PATCH /api/bots/ID
+{"approvalMode":"ask"}`), give it a turn that takes a while
+(`FAKE_STREAM_SCRIPT`), and write a line to the `askSocket` named in the
+fixture's `fake-claude-dump.json`:
+
+```json
+{"t":"ask","id":"1","tool":"Bash","input":{"command":"git push"}}
+```
+
 Tab: `source <(openmausbot completion zsh)` in a shell of its own, then press
 it. The tests check the zsh, bash, fish and PowerShell scripts with each shell
 the computer has.

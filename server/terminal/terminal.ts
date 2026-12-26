@@ -8,9 +8,11 @@ export interface Terminal {
   columns(): number;
   rows(): number;
   write(text: string): void;
+  onResize?(listener: () => void): void;
+  offResize?(listener: () => void): void;
 }
 
-type Stream = Pick<WriteStream, "columns" | "rows" | "write"> & Partial<Pick<WriteStream, "isTTY" | "getColorDepth">>;
+type Stream = Pick<WriteStream, "columns" | "rows" | "write"> & Partial<Pick<WriteStream, "isTTY" | "getColorDepth" | "on" | "off">>;
 
 export function terminalOn(stream: Stream, env: NodeJS.ProcessEnv = process.env): Terminal | undefined {
   if (!stream.isTTY || !stream.getColorDepth || env.TERM === "dumb" || env.CI) return undefined;
@@ -19,6 +21,8 @@ export function terminalOn(stream: Stream, env: NodeJS.ProcessEnv = process.env)
     columns: () => Math.max(20, stream.columns || 80),
     rows: () => Math.max(6, stream.rows || 24),
     write: (text) => { stream.write(text); },
+    onResize: (listener) => { stream.on?.("resize", listener); },
+    offResize: (listener) => { stream.off?.("resize", listener); },
   };
 }
 

@@ -154,6 +154,10 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   terminal, openmausbot login is simpler. On a server you started with openmausbot serve the code is made for you;
   for the desktop app or a server elsewhere, get one from Settings → Devices.
   Then use it: --url URL --token-file FILE (or OPENMAUSBOT_URL and OPENMAUSBOT_TOKEN).`,
+  chat: `openmausbot chat [BOT] [--thread ID]
+  Your bots, group chats and conversations in this terminal, live. Without BOT it opens where someone wrote last.
+  Enter sends. / lists the commands and @ your bots, Ctrl+K goes to any conversation, and F1 shows every key.
+  Ctrl+C twice leaves; the bots keep working.`,
   mcp: "openmausbot mcp\n  Serve the OpenMausBot MCP tools on stdin and stdout, for an agent (docs/mcp-server.md).",
   completion: `openmausbot completion [zsh|bash|fish|powershell]
   Finish commands, options and the names of your bots, rooms and conversations with Tab.
@@ -216,6 +220,7 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb,
   "platform provision": platformVerb, "platform install": platformVerb, "platform rotate": platformVerb, "platform recover": platformVerb,
   "platform disable": platformVerb,
+  chat: async (ctx) => (await import("./chat/verb.ts")).chatVerb(ctx),
   login: loginVerb, logout: logoutVerb, whoami: whoamiVerb, use: useVerb, servers: serversVerb, status: statusVerb,
   "bots list": list, "bots get": botsVerb, "bots delete": botsVerb, "bots pause": botsVerb, "bots resume": botsVerb, "bots stop": botsVerb,
   stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb, "threads archive": threadsVerb, "threads unarchive": threadsVerb,
@@ -240,15 +245,16 @@ async function execute(argv: readonly string[], options: HeadlessOptions, io: He
   const saved = botShell || options.requireExplicitForMutations ? null : new SavedServers({ env, ...(options.platform ? { platform: options.platform } : {}), ...(options.security ? { security: options.security } : {}) });
   let client: HeadlessClient | undefined;
   let opening: Promise<HeadlessClient> | undefined;
+  const open = (): Promise<HeadlessClient> => openClient(parsed.flags, { env, ...(options.callTool ? { callTool: options.callTool } : {}),
+    ...(options.request ? { request: options.request } : {}), requireExplicitForMutations: options.requireExplicitForMutations === true,
+    ...(saved ? { saved } : {}) },
+  MUTATING_VERBS.has(parsed.verb)).then((opened) => (client = opened), (error) => {
+    opening = undefined;
+    throw error;
+  });
   const ctx: VerbContext = {
     verb: parsed.verb, flags: parsed.flags, positionals: parsed.positionals, env, io, output,
-    client: () => (opening ??= openClient(parsed.flags, { env, ...(options.callTool ? { callTool: options.callTool } : {}),
-      ...(options.request ? { request: options.request } : {}), requireExplicitForMutations: options.requireExplicitForMutations === true,
-      ...(saved ? { saved } : {}) },
-    MUTATING_VERBS.has(parsed.verb)).then((opened) => (client = opened), (error) => {
-      opening = undefined;
-      throw error;
-    })),
+    client: (again = false) => (opening = (!again && opening) || open()),
     signal: options.signal ?? new AbortController().signal,
     defaultWaitMs: options.defaultWaitMs ?? 30 * 60_000,
     botShell, saved,

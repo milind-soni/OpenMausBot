@@ -20,7 +20,7 @@ const DISCOVERY_PORTS = [8799, 18799, 28799];
 const LOOPBACK = /^https?:\/\/(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])(?::\d+)?$/i;
 
 /** The desktop app runs this server: it shows the Allow card itself, and its local changes need a sign-in. */
-const desktopApp = (environment: Rec) => environment.capabilities?.selfUpdate === "desktop-managed";
+export const desktopApp = (environment: Rec) => environment.capabilities?.selfUpdate === "desktop-managed";
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 const reach = (scopes: readonly string[]) => (scopes.includes("admin") ? "full control" : "chat only");
 

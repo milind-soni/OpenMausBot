@@ -17,10 +17,15 @@ const EYES: Record<Mood, readonly string[]> = {
 
 export const FACE_WIDTH = 4;
 
+const inkOn = (colour: number): number => (luminance(colour) > 0.36 ? 0x1e2833 : 0xffffff);
+const eyesOf = (mood: Mood, tick: number): string => EYES[mood][tick % EYES[mood].length]!;
+
 /** The maus in one row: two eyes on the bot's colour. A working one blinks as `tick` counts. */
-export function face(colour: number, mood: Mood = "idle", tick = 0): Line {
-  const frames = EYES[mood];
-  const eyes = frames[tick % frames.length]!;
-  const ink = luminance(colour) > 0.36 ? 0x1e2833 : 0xffffff;
-  return [span("▐", { fg: colour }), span(eyes, { fg: ink, bg: colour }), span("▌", { fg: colour })];
+export const face = (colour: number, mood: Mood = "idle", tick = 0): Line =>
+  [span("▐", { fg: colour }), span(eyesOf(mood, tick), { fg: inkOn(colour), bg: colour }), span("▌", { fg: colour })];
+
+/** A room as one face its first two members share, half in the colour of each. */
+export function sharedFace([left = 0x8a8f98, right = left]: readonly number[], mood: Mood = "idle", tick = 0): Line {
+  const [one, other] = eyesOf(mood, tick);
+  return [span("▐", { fg: left }), span(one!, { fg: inkOn(left), bg: left }), span(other!, { fg: inkOn(right), bg: right }), span("▌", { fg: right })];
 }

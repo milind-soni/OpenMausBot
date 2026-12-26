@@ -1,3 +1,4 @@
+import { redactSecretsInText } from "../../shared/redact.ts";
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import { botColour } from "../terminal/faces.ts";
 import type { HeadlessClient } from "./client.ts";
@@ -17,6 +18,15 @@ export async function pausedBots(client: HeadlessClient): Promise<Set<string> | 
 /** Bot frames then carry only the thread that changed, and no pictures of screens come. */
 const QUERY = { screens: "off", frames: "thread" };
 
+/** A line that goes once the turn is over. */
+export interface Queued {
+  queueId: string;
+  text: string;
+  why?: string;
+  /** Who else sent it, where several people write. */
+  sender?: unknown;
+}
+
 /** The bots, rooms and running turns of a server, kept as they are now by its live frames. */
 export class Workspace {
   bots: Rec[] = [];
@@ -25,7 +35,7 @@ export class Workspace {
   /** The paused bots; null when this sign-in may not know. */
   held: ReadonlySet<string> | null = null;
   /** Messages waiting for a running turn to end, by conversation. */
-  queues: Record<string, Rec[]> = {};
+  queues: Record<string, Queued[]> = {};
   readonly turns = new LiveTurns();
   private readonly client: HeadlessClient;
 
@@ -50,7 +60,7 @@ export class Workspace {
 
   speaker(id: string | undefined, name = "Bot"): Speaker {
     const bot = this.bot(id);
-    return { name: String(bot?.name ?? name), colour: botColour(bot ?? {}) };
+    return { name: redactSecretsInText(String(bot?.name ?? name)), colour: botColour(bot ?? {}) };
   }
 
   /** The bot or room a conversation belongs to. */
@@ -61,9 +71,10 @@ export class Workspace {
     return { ...(bot ? { bot } : {}), ...(room ? { room } : {}) };
   }
 
-  /** The same frames for as long as `signal` allows, with what was missed read again after a gap. `onRead` runs then. */
-  async *frames(signal: AbortSignal, { onDrop, onRead }: { onDrop?(inMs: number): void; onRead?(): void } = {}): AsyncGenerator<Frame> {
-    const since = await this.read();
+  /** The same frames for as long as `signal` allows, with what was missed read again after a gap. `onRead` runs then.
+   * They go on from `since`, where an earlier `read` ended, else from a new one. */
+  async *frames(signal: AbortSignal, { since: read, onDrop, onRead }: { since?: string | undefined; onDrop?(inMs: number): void; onRead?(): void } = {}): AsyncGenerator<Frame> {
+    const since = read ?? await this.read();
     for await (const { frame } of follow(this.client, { query: QUERY, since, signal, onDrop: (inMs) => onDrop?.(inMs) })) {
       if (frame.kind === "hello") {
         if (frame.resumed === false) {
@@ -91,6 +102,12 @@ export class Workspace {
         return;
       }
       case "bot.deleted": this.bots = this.bots.filter((bot) => bot.id !== frame.botId); return;
+      case "thread.deleted": {
+        const left = (one: Rec): Rec => (one.tasks?.some((task: Rec) => frame.threadIds?.includes(task.threadId)) ? { ...one, tasks: one.tasks.filter((task: Rec) => !frame.threadIds.includes(task.threadId)) } : one);
+        this.bots = this.bots.map(left);
+        this.rooms = this.rooms.map(left);
+        return;
+      }
       case "group.deleted": this.rooms = this.rooms.filter((room) => room.id !== frame.groupId); return;
       case "bots.order": this.bots = ordered(this.bots, frame.botIds); return;
       case "groups.order": this.rooms = ordered(this.rooms, frame.groupIds); return;

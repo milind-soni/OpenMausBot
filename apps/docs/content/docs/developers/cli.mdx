@@ -37,6 +37,22 @@ openmausbot doctor --wait 2m --port 8799
 
 This starts MausBot on this computer and waits until it is ready. It uses the Claude Code or Codex you are signed in to here. For an API key instead, run `openmausbot engine set claude --key-env ANTHROPIC_API_KEY --install`. Commands on the same computer need no `login`.
 
+## Chat with your bots
+
+```sh
+openmausbot chat
+```
+
+<Shot name="terminal-chat" alt="A terminal with every bot on the left, Scout’s comparison of three venues on the right, and a reply being typed under it" />
+
+Every bot, group chat and conversation in one window, live. Write and press **Enter**. `openmausbot chat Scout` opens Scout’s.
+
+- **A bot is working?** **Enter** adds your words to what it is doing, **Tab** sends them when it is done, and **Esc** twice stops it.
+- **A bot asks something?** Press **Tab**. Then **y** approves and **n** declines, or pick an answer. Some requests need the app, and the chat says which.
+- **Ctrl+K** goes anywhere, **Ctrl+T** starts a new conversation, **/** lists commands and skills, and **F1** shows every key.
+
+**Ctrl+C** twice leaves. Your bots keep working.
+
 ## Type less
 
 **Tab** finishes commands, options and the names of your bots, group chats and conversations. Run `openmausbot completion` once and add the line it shows to your shell: zsh, bash, fish or PowerShell.
@@ -207,7 +223,7 @@ When a bot needs a person, `run` stops with exit code 3 and says how to pick the
    Answer it in MausBot, then openmausbot wait --thread b8b1118c-166b-4359-953d-1e0ba51cc378 --since 1798150527593
 ```
 
-Answer in the app. No command can approve for you.
+Answer in the app or in [the chat](#chat-with-your-bots). Only a person can: no command approves for you.
 
 ## Read the result in a script
 
@@ -310,6 +326,7 @@ CI then needs two variables, `OPENMAUSBOT_URL` and `OPENMAUSBOT_TOKEN`. This tok
 
 | Command | What it does |
 |---|---|
+| `chat [TARGET]` | [Your bots in one window](#chat-with-your-bots). It needs a terminal. |
 | `run TARGET "TEXT"` | Gives a job and waits. [Options above](#give-a-bot-a-job). |
 | `send TARGET "TEXT"` | Sends a message and returns at once. `--task new`, `--title`, `--send-id`, `--dry-run`. |
 | `wait TARGET` | Waits for work already running. `--for job` or `turn`, `--since MS`, and `run`’s `--timeout`, `--on-input`, `--on-timeout`, `--strict`. |
