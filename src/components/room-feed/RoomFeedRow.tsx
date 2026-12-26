@@ -1,6 +1,6 @@
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { BellDot, MoreHorizontal, Pin } from "lucide-react";
-import type { RoomThreadLine, RoomThreadSpeaker } from "../../../shared/room-threads";
+import type { RoomThreadLine, RoomThreadSpeaker, RoomThreadSummary } from "../../../shared/room-threads";
 import { splitTranscriptCitations, withoutCutCitationMarker } from "@/lib/citations";
 import { cn } from "@/lib/cn";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
@@ -14,6 +14,7 @@ import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message
 import { BotAvatar } from "../Avatar";
 import { ChatMarkdown } from "../ChatMarkdown";
 import { THREAD_MENU_WIDTH, threadMenuAt, threadUpdatedLabel, useThreadRowMenu, type ThreadMenuAt } from "../SidebarThreadRow";
+import { contextMenuFromKey, contextMenuFromMouse, renameMenuItem, ThreadContextMenu, type ContextMenuAt } from "../ThreadContextMenu";
 import { ThreadRenameField } from "./ThreadRenameField";
 import { PersonFace } from "../TeamOwner";
 import { ThreadRefText } from "../ThreadRefs";
@@ -24,6 +25,8 @@ export interface FeedRowData {
   speaker: RoomThreadSpeaker;
   text: string;
   clipped?: boolean;
+  /** Nobody has said anything in it yet, so it has no first line to draw. */
+  unsaid?: true;
   at: number;
   replies: number;
   lastReplyAt: number | null;
@@ -32,6 +35,10 @@ export interface FeedRowData {
   latest?: RoomThreadLine[];
   /** Waiting for the person wins over unread. */
   mark: "waiting" | "unread" | null;
+  /** The person marked it unread themselves. */
+  held?: boolean;
+  /** What stands at its end in place of an answer. */
+  excuse?: RoomThreadSummary["excuse"];
   /** The bot answering in it now. */
   workingBotId: string | null;
   working: boolean;
@@ -47,6 +54,8 @@ export interface FeedRowData {
   owner?: RoomThreadOwner;
   /** Where its piece of work stands, when a bot split it off as one. */
   work?: WorkStatus | null;
+  /** Whom that work was given to. */
+  workFor?: string;
 }
 
 /** What a thread row's menu does, the same as the sidebar's room thread rows. */
@@ -101,7 +110,7 @@ function previewText(line: { text: string; clipped?: boolean }, bot: boolean): s
 
 /** One thread in a room's feed: its first line and who said it, its last replies, then how many replies it has, who
  * wrote them and when the last came. The whole row opens the thread beside the feed. */
-export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, yourPicture, now, open, onOpen, actions }: {
+export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, yourPicture, now, open, onOpen, actions, onRename }: {
   row: FeedRowData;
   /** The room, which the menu's thread link names. */
   groupId: string;
@@ -114,14 +123,24 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   open: boolean;
   onOpen: (threadId: string) => void;
   actions?: FeedRowActions;
+  /** Renames the thread from a right-click when the row has no `actions` menu. */
+  onRename?: (task: { threadId: string }, title: string) => void;
 }) {
   const speaker = who(row.speaker, bots, you, yourPicture);
   const [menu, setMenu] = useState<ThreadMenuAt | null>(null);
+  const [renameMenu, setRenameMenu] = useState<ContextMenuAt | null>(null);
   const [renaming, setRenaming] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
-  const titled = row.title !== undefined && row.threadId !== "" && actions ? row.title : undefined;
-  const task = useMemo(() => ({ threadId: row.threadId, title: titled ?? "", pinned: row.pinned, archivedAt: row.archived ? 0 : undefined, busy: row.working, closedBy: row.closedBy }),
-    [row.threadId, titled, row.pinned, row.archived, row.working, row.closedBy]);
+  const rowRef = useRef<HTMLButtonElement>(null);
+  const baseTitle = row.title !== undefined && row.threadId !== "" ? row.title : undefined;
+  const titled = actions ? baseTitle : undefined;
+  const renamableTitle = actions || onRename ? baseTitle : undefined;
+  useEffect(() => {
+    if (titled !== undefined || renamableTitle === undefined) setRenameMenu(null);
+    if (renamableTitle === undefined) setRenaming(false);
+  }, [titled, renamableTitle]);
+  const task = useMemo(() => ({ threadId: row.threadId, title: renamableTitle ?? "", pinned: row.pinned, archivedAt: row.archived ? 0 : undefined, busy: row.working, closedBy: row.closedBy }),
+    [row.threadId, renamableTitle, row.pinned, row.archived, row.working, row.closedBy]);
   // A name a person gave is shown as typed everywhere, the action labels included.
   const actionTitle = row.named ? task.title : localizedTaskTitle(task.title);
   const menuSheet = useThreadRowMenu({ task, displayTitle: actionTitle, ownerId: groupId, menu, setMenu, actionRef: moreRef,
@@ -156,21 +175,34 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const label = [heading, speaker.name, text || t("room.feed.attachment"), ...latest.map((line) => `${line.who.name}, ${line.text || t("room.feed.attachment")}`), row.replies > 0 ? replies : t("room.feed.noReplies"), row.owner ? t("room.thread.owner", { name: row.owner.name }) : null, work ? work.label : row.closedBy ? t("task.closed") : null, markLabel].filter(Boolean).join(", ");
   const quiet = row.archived || Boolean(row.closedBy);
   const openMenuAt = (x: number, y: number) => setMenu(threadMenuAt(x, y));
-  const rename = (title: string | null) => {
+  const onRowContextMenu = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (titled !== undefined) { event.preventDefault(); openMenuAt(event.clientX, event.clientY); return; }
+    if (renamableTitle !== undefined) setRenameMenu(contextMenuFromMouse(event));
+  };
+  const onRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (titled !== undefined) {
+      if (!opensRowMenuFromKey(event.key, event.shiftKey, false)) return;
+      event.preventDefault();
+      const rect = event.currentTarget.getBoundingClientRect();
+      openMenuAt(rect.left, rect.bottom);
+      return;
+    }
+    if (renamableTitle !== undefined) {
+      const at = contextMenuFromKey(event);
+      if (at) setRenameMenu(at);
+    }
+  };
+  const rename = (title: string | null, refocus?: boolean) => {
     setRenaming(false);
-    if (title && actions) actions.onRename(task, title);
+    if (title) (actions?.onRename ?? onRename)?.(task, title);
+    if (refocus) requestAnimationFrame(() => rowRef.current?.focus());
   };
   return (
     <li data-feed-thread={row.threadId} className={cn("group relative flex gap-3 rounded-xl px-3 py-2.5 transition-colors duration-[120ms] motion-reduce:transition-none",
-      open || menu ? "bg-raised" : "hover:bg-ink/[0.06] active:bg-ink/[0.08]")}>
-      {!renaming && <button type="button" aria-label={label} aria-current={open ? "true" : undefined} onClick={() => onOpen(row.threadId)}
-        onContextMenu={titled === undefined ? undefined : (event) => { event.preventDefault(); openMenuAt(event.clientX, event.clientY); }}
-        onKeyDown={titled === undefined ? undefined : (event) => {
-          if (!opensRowMenuFromKey(event.key, event.shiftKey, false)) return;
-          event.preventDefault();
-          const rect = event.currentTarget.getBoundingClientRect();
-          openMenuAt(rect.left, rect.bottom);
-        }}
+      open || menu || renameMenu ? "bg-raised" : "hover:bg-ink/[0.06] active:bg-ink/[0.08]")}>
+      {!renaming && <button ref={rowRef} type="button" aria-label={label} aria-current={open ? "true" : undefined} onClick={() => onOpen(row.threadId)}
+        onContextMenu={titled !== undefined || renamableTitle !== undefined ? onRowContextMenu : undefined}
+        onKeyDown={titled !== undefined || renamableTitle !== undefined ? onRowKeyDown : undefined}
         className="absolute inset-0 z-[1] rounded-xl" />}
       <span className="mt-0.5 flex shrink-0"><Face who={speaker} size={32} /></span>
       <div inert={!renaming} className="min-w-0 flex-1">
@@ -186,7 +218,7 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
           {markLabel && <span aria-hidden="true" data-feed-mark={row.mark} title={markLabel}
             className={cn("size-2 shrink-0 self-center rounded-full", row.mark === "waiting" ? "bg-warning" : "bg-accent")} />}
         </div>
-        {renaming && titled !== undefined ? <ThreadRenameField title={titled} onDone={rename} className="mt-1 w-full" /> : (<>
+        {renaming && renamableTitle !== undefined ? <ThreadRenameField title={renamableTitle} onDone={rename} className="mt-1 w-full" /> : (<>
           {heading && <div dir="auto" data-feed-title="" className="mt-0.5 truncate text-[15px] font-semibold leading-[22px] text-ink">{heading}</div>}
           <div dir="auto" className={cn("chat-text mt-0.5 text-[15px] leading-[22px] text-ink [overflow-wrap:anywhere]",
             long && "max-h-[calc(5*var(--chat-text-line-height,22px))] overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]", !text && "text-ink-secondary", quiet && "text-ink-secondary")}>
@@ -226,6 +258,10 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
         <MoreHorizontal size={16} aria-hidden="true" />
       </button>}
       {menuSheet}
+      {titled === undefined && renamableTitle !== undefined && (
+        <ThreadContextMenu menu={renameMenu} label={t("task.actions", { title: actionTitle })}
+          items={[renameMenuItem(() => { setRenameMenu(null); setRenaming(true); })]} onClose={() => setRenameMenu(null)} />
+      )}
     </li>
   );
 });

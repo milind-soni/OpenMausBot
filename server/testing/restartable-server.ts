@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { verificationServerArgs, verificationServerEnvironment } from "../../scripts/control-omb.ts";
 import { removeTempDir, waitForExit } from "./cleanup.ts";
+import { hostTimeout } from "./host-timeout.ts";
 import { freePortBlock } from "./ports.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -27,17 +28,19 @@ export interface RestartableServer {
   close(): Promise<void>;
 }
 
-export async function launchRestartableServer(options: { scripted?: boolean; dataDirRoot?: string } = {}): Promise<RestartableServer> {
+export async function launchRestartableServer(options: { scripted?: boolean; dataDirRoot?: string; env?: NodeJS.ProcessEnv; configure?: (config: Record<string, any>) => void } = {}): Promise<RestartableServer> {
   const port = await freePortBlock([0, 1]);
   // Native browser daemons use UNIX sockets, and a macOS temp home can exceed their path limit.
   const dataDir = mkdtempSync(join(options.dataDirRoot ?? tmpdir(), "omb-restartable-"));
   mkdirSync(join(dataDir, "tmp"), { recursive: true });
   const planPath = join(dataDir, "room-plan.json");
   if (options.scripted) writeFileSync(planPath, "{}");
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ language: "en", instances: { claude: {
+  const config = { language: "en", instances: { claude: {
     driver: "claudeAgent", displayName: "Verification fixture", config: { cli: join(ROOT, "server", "testing", "fake-claude-cli.ts") },
     ...(options.scripted ? { environment: { FAKE_CLAUDE_ROOM_PLAN: planPath } } : {}),
-  } } }, null, 2));
+  } } };
+  options.configure?.(config);
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify(config, null, 2));
   // Kept after close, for a failed run's evidence.
   const evidenceDir = join(tmpdir(), "openmausbot-verification-evidence");
   mkdirSync(evidenceDir, { recursive: true });
@@ -46,11 +49,11 @@ export async function launchRestartableServer(options: { scripted?: boolean; dat
   let child: ChildProcess | undefined;
 
   const start = async () => {
-    const env = verificationServerEnvironment(process.env, dataDir, port);
+    const env = verificationServerEnvironment(options.env ?? process.env, dataDir, port);
     const log = openSync(logPath, "a", 0o600);
     child = spawn(process.execPath, verificationServerArgs(env), { cwd: ROOT, env, stdio: ["ignore", log, log] });
     closeSync(log);
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + hostTimeout(30_000);
     for (;;) {
       if (child.exitCode !== null) throw new Error(`the server exited before it was ready; see ${logPath}`);
       try {

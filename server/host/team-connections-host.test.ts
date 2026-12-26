@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import { McpOAuthManager } from "../mcp-oauth.ts";
 import { personKey } from "../person-key.ts";
 import { excludedWorkspaceAuthPath } from "../workspace-backup-policy.ts";
 import { appsFromCreator } from "../inherited-apps.ts";
+import { ConnectionScopes } from "../team-connections.ts";
 import { APP_TOOLS_ENV } from "../connector-app-tools.ts";
 import { createTeamConnectionsHost } from "./team-connections-host.ts";
 
@@ -34,7 +35,7 @@ const ROSTER = [
   { person: ADA, email: "ada@acme.test", role: "member" as const }, { person: CLEO, email: "cleo@acme.test", role: "member" as const },
 ];
 
-function setup(options: { team?: boolean; requester?: Record<string, string>; servers?: Record<string, unknown>; roster?: typeof ROSTER; fullAccess?: (botId: string, threadId: string) => boolean } = {}) {
+function setup(options: { team?: boolean; requester?: Record<string, string>; servers?: Record<string, unknown>; roster?: typeof ROSTER; fullAccess?: (botId: string, threadId: string) => boolean; rule?: () => boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "omb-team-connections-"));
   const requester = { "ada-chat": ADA, "cleo-chat": CLEO, "room-chat": ADA, "main-chat": ADA, "work-chat": ADA, "ada-work": ADA, "cleo-work": CLEO, ...options.requester };
   const cfg = { mcpServers: options.servers ?? {
@@ -67,6 +68,7 @@ function setup(options: { team?: boolean; requester?: Record<string, string>; se
     isOwnerLive: () => true,
     ...(options.roster ? { roster: () => options.roster! } : {}),
     ...(options.fullAccess ? { fullAccess: options.fullAccess } : {}),
+    ...(options.rule ? { addAppRefusal: (person, app) => (options.rule!() && person !== OLIVE && person !== BEN ? { error: `Only admins of Acme can add new apps. Ask Olive to add ${app}.`, code: "team_rule" as const, rule: "connectApps" as const } : null) } : {}),
     brokerUrl: () => ADA_ACCESS.url,
     composio: composio as never,
   });
@@ -285,7 +287,9 @@ describe("apps each person connects", () => {
   it("answers a connection card for a person's app with the one plain line, never a card", () => {
     const { host } = setup({ requester: { "main-chat": "" } });
     host.scopes.set("app", "gmail", "person");
-    expect(host.connectRefusal({ threadId: "ada-chat", generation: "g" }, ["gmail"])).toContain("\"Connect your Gmail here: https://cloud.example.test/cloud/team/team-acme-1\"");
+    const refusal = host.connectRefusal({ threadId: "ada-chat", generation: "g" }, ["gmail"]);
+    expect(refusal).toContain("\"Connect your Gmail here: https://cloud.example.test/cloud/team/team-acme-1\"");
+    expect(refusal).toContain("If they ask to use the browser, prepend \"I can't use the browser because it may be signed in to a different account.");
     expect(host.connectRefusal({ threadId: "room-chat", generation: "g" }, ["gmail"]), "her own room line: where to connect hers").toContain("\"Connect your Gmail here: https://cloud.example.test/cloud/team/team-acme-1\"");
     expect(host.connectRefusal({ threadId: "main-chat", generation: "g" }, ["gmail"])).toMatch(/this work doesn't act for one person/);
     expect(host.connectRefusal({ threadId: "room-chat", generation: "g" }, ["slack"]), "a team app keeps its card").toBeNull();
@@ -408,11 +412,17 @@ describe("what the bot and the admins are told", () => {
     expect(shared).toContain("hand that part on: to yourself with start_thread, or to a teammate with coordinate_bots. It runs in that bot's chat with ada@acme.test");
     const cleos = setup({ requester: { "room-chat": CLEO } }).host;
     cleos.scopes.set("app", "gmail", "person");
-    expect(cleos.prompt("room-chat", "g", {}), "Cleo connected nothing yet").toMatch(/and this person hasn't connected any yet\. .*"Connect your <name> here: https:\/\/cloud\.example\.test\/cloud\/team\/team-acme-1"\./);
+    const roomPrompt = cleos.prompt("room-chat", "g", {});
+    expect(roomPrompt, "Cleo connected nothing yet").toMatch(/and this person hasn't connected any yet\. .*"Connect your <name> here: https:\/\/cloud\.example\.test\/cloud\/team\/team-acme-1"\./);
+    expect(roomPrompt).toContain("If they ask to use the browser, prepend \"I can't use the browser because it may be signed in to a different account.");
     const missing = host.prompt("ada-chat", "g", { custom: {} });
     expect(missing).toContain("Each person connects these for themselves, and ada@acme.test hasn't connected them yet, or their sign-in ended: Gmail, Outlook and mail.");
     expect(missing).toContain("\"Connect your <name> here: https://cloud.example.test/cloud/team/team-acme-1\"");
-    expect(missing).toContain("don't try it another way (the browser or another tool)");
+    for (const prompt of [roomPrompt, missing]) {
+      expect(prompt).toContain("If the task needs one, don't try it another way (the browser or another tool). Only in that case: Reply in one line");
+      expect(prompt).not.toContain("(the browser or another tool). Reply in one line");
+    }
+    expect(missing).toContain("If they ask to use the browser, prepend \"I can't use the browser because it may be signed in to a different account.");
     const nobody = host.prompt("main-chat", "g", {});
     expect(nobody).toContain("Gmail, Outlook and mail are each person's own in Acme: they work for the person whose own message started the work");
     expect(nobody).toContain("Ask me yourself and I'll use yours, or an admin can connect <name> for the whole team: https://cloud.example.test/cloud/team/team-acme-1/apps.");
@@ -672,5 +682,67 @@ describe("a new connection is each person's own", () => {
       made.mcpOAuth.requireSignIn("signin", "https://notes.example/mcp");
       expect(made.host.scopes.person("mcp")).toEqual([]);
     });
+  });
+});
+
+describe("who adds an app, when only admins may", () => {
+  const ada = { threadId: "ada-chat", generation: "g" }, cleo = { threadId: "cleo-chat", generation: "g" }, olive = { threadId: "olive-chat", generation: "g" };
+  const refused = (app: string) => `Only admins of Acme can add new apps. Ask Olive to add ${app}.`;
+  const ruled = () => { const rule = { on: true }; return { rule, ...setup({ roster: ROSTER, requester: { "olive-chat": OLIVE }, rule: () => rule.on }) }; };
+
+  it("refuses a member a new one before anything is recorded, and gives an admin theirs", async () => {
+    const { host } = ruled();
+    expect(await host.cardRefusal(ada, ["slack"])).toMatch(refused("Slack"));
+    expect(await host.cardRefusal({ ...ada, connectorsFor: ADA }, ["slack"]), "through her own bridge").toMatch(refused("Slack"));
+    expect(host.scopes.recorded("app", "slack")).toBe(false);
+    expect(await host.cardRefusal(ada, ["google_search_console"]), "the team's own is no new app").toBeNull();
+    expect(await host.cardRefusal(olive, ["slack"])).toContain("Connect your Slack here");
+  });
+
+  it("keeps an app someone only asked for from the others until an admin chooses it", async () => {
+    const { host, rule } = ruled();
+    rule.on = false;
+    expect(await host.cardRefusal(ada, ["slack"])).toContain("Connect your Slack here");
+    expect(await host.addRefusal(CLEO, ["slack"])).toBeNull();
+    rule.on = true;
+    expect(await host.addRefusal(CLEO, ["slack"])).toMatchObject({ error: refused("Slack"), code: "team_rule" });
+    expect(await host.cardRefusal(cleo, ["slack"])).toMatch(refused("Slack"));
+    expect(await host.callRefusal(cleo, [{ slug: "SLACK_SEND_MESSAGE" }])).toMatch(refused("Slack"));
+    expect(host.prompt("cleo-chat", "g", {}), "nor is it offered").not.toContain("Slack");
+    host.scopes.set("app", "slack", "person");
+    expect(await host.addRefusal(CLEO, ["slack"])).toBeNull();
+    expect(host.prompt("cleo-chat", "g", {})).toContain("Slack");
+    expect(await host.callRefusal(cleo, [{ slug: "SLACK_SEND_MESSAGE" }])).toContain("Connect your Slack here");
+  });
+
+  it("lets a member connect again what is already theirs", async () => {
+    const { host, rule } = ruled();
+    rule.on = false;
+    await host.cardRefusal(ada, ["gmail"]);
+    rule.on = true;
+    vi.spyOn(host.people, "appsAccess").mockImplementation((person) => (person === ADA ? ADA_ACCESS : null));
+    expect(await host.addRefusal(ADA, ["gmail"])).toBeNull();
+    expect(await host.addRefusal(CLEO, ["gmail"])).not.toBeNull();
+    expect(await host.addRefusal(ADA, ["slack"]), "an account with one app is no way to another").not.toBeNull();
+  });
+
+  it("counts an app an admin connects in Settings as brought by an admin, also after a member's ask", async () => {
+    const { host, rule } = ruled();
+    expect(await host.settingsScope("figma")).toBe("person");
+    expect(await host.addRefusal(ADA, ["figma"])).toBeNull();
+    rule.on = false;
+    await host.cardRefusal(ada, ["slack"]);
+    rule.on = true;
+    expect(await host.settingsScope("slack")).toBe("person");
+    expect(await host.addRefusal(CLEO, ["slack"])).toBeNull();
+  });
+
+  it("remembers what was only asked for, and takes an older file's apps as chosen", () => {
+    const { host, dataDir } = ruled();
+    host.scopes.claimNew("app", "slack");
+    const file = join(dataDir, "team-connection-scopes.json");
+    expect(new ConnectionScopes(file).chosen("slack")).toBe(false);
+    writeFileSync(file, JSON.stringify({ v: 1, apps: { slack: "person" }, mcp: {}, team: { apps: {}, mcp: {} } }));
+    expect(new ConnectionScopes(file).chosen("slack")).toBe(true);
   });
 });

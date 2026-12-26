@@ -3,8 +3,9 @@ import { closeInbox, readInboxLine, selectInboxWork, type TeamWorkView } from "@
 import { ArrowLeft, ArrowUpRight, Bot, CheckCircle2, Circle, CircleAlert, FileText, Plus, Search, Sparkles } from "lucide-react";
 import { PersonFace } from "../TeamOwner";
 import { TeamDeliverable, TeamDownload } from "../TeamDeliverable";
+import { WorkText } from "../WorkText";
+import { workProblem } from "../team/work-actions";
 import type { BoardFileRef, BoardItem, BoardItemCreateBody, BoardItemPatchBody, BoardItemResponse } from "../../../shared/board";
-import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { Select } from "../Select";
 import { groupDisplayName } from "@/lib/group-name";
@@ -12,7 +13,7 @@ import { t, intlLocale } from "@/lib/i18n";
 import { workStatus } from "@/lib/room-work";
 import { isPending, late, needsAttention, needsOwner } from "@/lib/team-work";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { api, ApiError } from "@/state/api";
+import { api } from "@/state/api";
 import { openThread } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import { useStoreRef } from "@/state/store-ref";
@@ -25,13 +26,6 @@ const tabs = ["recent", "attention", "decisions", "finished"] as const;
 const modes = ["assign", "decision"] as const;
 const date = (at: number) => new Date(at).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" });
 const icon = "ui-icon-button size-9 shrink-0 hover:bg-raised max-md:size-11";
-
-function Result({ text }: { text: string }) {
-  return <p className="whitespace-pre-wrap text-[14px] leading-5 [overflow-wrap:anywhere]" dir="auto">
-    {text.split(/(https:\/\/[^\s<>"]+)/g).map((part, i) => i % 2 === 0 ? part :
-      <button key={i} type="button" className="text-start underline underline-offset-2 [overflow-wrap:anywhere]" onClick={() => void openExternalLink(part)}>{part}</button>)}
-  </p>;
-}
 
 function WorkActions({ item, you, manage, busy, patch, reassign }: {
   item: BoardItem; you: string | null; manage: boolean; busy: boolean;
@@ -128,7 +122,7 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
       setMode(undefined); setBase(undefined);
       if (creating) { setTab("recent"); setSearch(""); setGroupId(""); }
     } catch (reason) {
-      setError(reason instanceof ApiError && reason.status === 409 && reason.body?.code !== "board_file_changed" ? t("home.stale") : reason instanceof Error ? reason.message : t("home.failed"));
+      setError(workProblem(reason));
     } finally { setBusy(false); }
   };
   const back = () => {
@@ -190,21 +184,21 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
               isPending(selected) && selected.handoff?.dueAt && t("home.dueOn", { date: date(selected.handoff.dueAt) }),
             ].filter(Boolean).join(" · ")}</p>
           </div>
-          {selected.question && <Result text={selected.question.text} />}
+          {selected.question && <WorkText text={selected.question.text} />}
           {selected.needs.map(key => byThread.get(key)).map(item => item && <button key={item.threadId} className="text-start underline" onClick={() => setThread(item.threadId)}>{t("home.need", { title: item.title })} · {status(item)}</button>)}
           {changes && last && <div className="space-y-1">
             <p className="text-[14px] font-medium">{t("home.changesBy", { name: changes })}</p>
-            <Result text={last.feedback!} />
+            <WorkText text={last.feedback!} />
           </div>}
           {!changes && (last || selected.result) && <div className="space-y-2">
             {last && <div className="flex items-center gap-2 text-[14px] font-medium">
               {author && <PersonFace person={author} size={26} />}
               <span>{personalReview ? t("home.asksApproval", { name: botName(last.by) ?? last.by }) : botName(last.by) ?? last.by}</span>
             </div>}
-            {(!last?.file || (selected.result || last.text) !== last.file.path) && <Result text={selected.result || last?.text || ""} />}
+            {(!last?.file || (selected.result || last.text) !== last.file.path) && <WorkText text={selected.result || last?.text || ""} />}
             {last?.file && <TeamDownload file={last.file} />}
             {last?.reviewer && <p className="pt-2 text-[13px] font-medium">{t("home.reviewed", { name: last.reviewer })}</p>}
-            {last?.feedback && <Result text={last.feedback} />}
+            {last?.feedback && <WorkText text={last.feedback} />}
           </div>}
           {writable && <WorkActions key={selected.threadId + (review ? "review" : "work") + selected.handoff?.deliveries.length} item={selected} you={you} manage={Boolean(manage)} busy={busy} patch={command}
             reassign={() => { setBase(selected); setMode("reassign"); }} />}
@@ -214,9 +208,9 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
             {(selected.handoff?.deliveries.length ?? 0) > (changes ? 0 : 1) && <>
               <p className="py-1 font-medium">{t("home.history")}</p>
               {selected.handoff?.deliveries.slice(0, changes ? undefined : -1).reverse().map(d => <div key={d.at} className="mt-2 border-s-2 border-hairline ps-3 text-ink">
-                <p className="text-[13px] text-ink-secondary">{botName(d.by) ?? d.by} · {date(d.at)}</p><Result text={d.text} />
+                <p className="text-[13px] text-ink-secondary">{botName(d.by) ?? d.by} · {date(d.at)}</p><WorkText text={d.text} />
                 {d.file && <TeamDownload file={d.file} />}
-                {d !== last && d.reviewer && <p className="mt-1 font-medium">{d.reviewer}</p>}{d !== last && d.feedback && <Result text={d.feedback} />}
+                {d !== last && d.reviewer && <p className="mt-1 font-medium">{d.reviewer}</p>}{d !== last && d.feedback && <WorkText text={d.feedback} />}
               </div>)}
             </>}
             {canCancel && <button className="min-h-10 text-danger hover:underline" disabled={busy} onClick={() => {

@@ -67,7 +67,7 @@ export const RENDERER_TESTS_ELSEWHERE = [
   "server/index.test.ts",
   "server/model-providers-docs.test.ts",
   "server/task-timeline.test.ts",
-  "server/thread-page-frames.e2e.test.ts",
+  "server/thread-page-frames.e2e.test.ts", "server/automation-runs-off-list.e2e.test.ts",
 ];
 
 /** The vitest files a pull request runs on Linux when it runs no full Linux
@@ -92,13 +92,13 @@ export const VITEST_SUBSETS = {
       "scripts/testing/bot-tools-ui.e2e.test.ts",
       "scripts/testing/department-access-ui.e2e.test.ts",
       "scripts/testing/department-reach-ui.e2e.test.ts",
-      "scripts/testing/key-readback.e2e.test.ts",
+      "scripts/testing/key-readback.e2e.test.ts", "scripts/testing/new-bot-audience.e2e.test.ts",
       "scripts/testing/one-workspace-ui.e2e.test.ts",
       "scripts/testing/point-and-tell.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
       "scripts/testing/routine-model-ui.e2e.test.ts",
       "scripts/testing/secret-card-descriptions.test.ts",
-      "scripts/testing/team-conversation-share-ui.e2e.test.ts",
+      "scripts/testing/team-conversation-share-ui.e2e.test.ts", "scripts/testing/team-layout-ui.e2e.test.ts",
       "scripts/testing/team-own-chat.e2e.test.ts",
       "scripts/testing/team-private-default-ui.e2e.test.ts",
       "scripts/testing/team-reach-ui.e2e.test.ts",
@@ -128,7 +128,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-send-routine-merge.e2e.test.ts",
       "server/cloud-send-store.e2e.test.ts",
       "server/cloud-send.e2e.test.ts",
-      "server/cloud-sync.e2e.test.ts",
+      "server/cloud-sync",
       "server/cloud-team-asker-owns.e2e.test.ts",
       "server/cloud-team-away.e2e.test.ts",
       "server/cloud-team-bitwarden.e2e.test.ts",
@@ -223,10 +223,10 @@ export const VITEST_SUBSETS = {
       "server/routine-requests.test.ts",
       "server/routine-request-script.test.ts",
       "server/cloud-send-arrived.test.ts",
-      "server/cloud-team-bot-access.e2e.test.ts",
+      "server/cloud-team-bot-access.e2e.test.ts", "server/own-cloud-speech.e2e.test.ts",
       "server/room-thread-summaries.e2e.test.ts",
       "server/room-thread-close.e2e.test.ts",
-      "server/cloud-team-one-answer.e2e.test.ts",
+      "server/cloud-team-one-answer.e2e.test.ts", "server/cloud-team-member-rules.e2e.test.ts", "server/cloud-team-bot-greeting.e2e.test.ts", "server/cloud-team-own-servers.e2e.test.ts", "server/cloud-team-group-maker.e2e.test.ts", "server/cloud-team-asking-rights.e2e.test.ts", "server/limit-lines.test.ts",
       "server/cloud-team-preference.e2e.test.ts",
       "server/cloud-team-rules.e2e.test.ts",
       "server/cloud-team-rules-running-turn.e2e.test.ts",
@@ -605,10 +605,10 @@ export const SOURCE_GUARDS = [
   "src/locales/", "scripts/testing/file-size-ratchet.test.ts", "scripts/testing/index-route-ratchet.test.ts", "scripts/testing/store-read-ratchet.test.ts",
   "scripts/testing/tighten-ratchets.test.ts", "scripts/testing/comment-history.test.ts", "scripts/testing/lazy-server-modules.test.ts",
   "scripts/testing/duration-sequencer.test.ts", "scripts/testing/host-e2e.test.ts", "scripts/testing/ci-retry-list.test.ts",
-  "scripts/testing/workflow-permissions.test.ts", "scripts/testing/source-coverage-map.test.ts", "src/lib/copy-text.guard.test.ts", "src/components/Select.guard.test.ts",
+  "scripts/testing/workflow-permissions.test.ts", "scripts/testing/source-coverage-map.test.ts", "scripts/testing/dependency-advisories.test.ts", "src/lib/copy-text.guard.test.ts", "src/components/Select.guard.test.ts",
 ];
 /** SOURCE_GUARDS as vite.config.ts's exclude reads them (OMB_VITEST_SKIP): a folder as a glob. */
-export const SOURCE_GUARD_SKIP = SOURCE_GUARDS.map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
+export const SOURCE_GUARD_SKIP = [...SOURCE_GUARDS, "scripts/testing/no-shell-spawn.test.ts"].map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
 
 /** ci.yml's vitest matrix: every shard of every selected platform, and which e2e files that platform runs. A pull
  * request's (`lane` "pr") has fewer Windows shards, and leaves out the test files in `skip` (prDeferredE2e). */
@@ -745,6 +745,8 @@ export function ciOutputs({ checks }, oses, { lane = "main", skip = [], only = n
   const linuxOnly = only && platforms.includes("ubuntu-latest");
   const { include } = vitestMatrix(linuxOnly ? platforms.filter((os) => os !== "ubuntu-latest") : platforms, { lane, skip });
   const linux = (part, files, shards, nodeTests) => {
+    // ci.yml expands these contributor-controlled paths unquoted in a shell.
+    if (files.some(file => !/^(?!-)[A-Za-z0-9._/-]+$/.test(file))) throw new Error("Cannot run a selected test with an unsupported path in the CI matrix.");
     for (let shard = 1; shard <= shards; shard++) {
       include.push({
         os: "ubuntu-latest", part: shards > 1 ? `${part} ${shard}/${shards}` : part, shard, shards,
@@ -767,29 +769,6 @@ export function ciOutputs({ checks }, oses, { lane = "main", skip = [], only = n
     packaged_server_os: oses.filter((os) => os !== "macos-latest"),
     // GitHub refuses an empty matrix, so a vitest job its `if` skips keeps the full one.
     vitest_matrix: include.length > 0 ? { include } : vitestMatrix(oses),
-  };
-}
-
-/** The outputs for a static job that does the Linux work itself (on a Boat VM, `OMB_CI_LINUX_IN_STATIC`): the Linux
- * vitest entries, behavior evals and the Linux packaged server smoke become `linux_lanes`
- * (scripts/ci-linux-lanes.mjs), and the jobs left with nothing to run drop out of the selection. */
-export function moveLinuxIntoStatic(outputs) {
-  const vitest = outputs.jobs.includes("vitest") ? outputs.vitest_matrix.include : [];
-  const others = vitest.filter((entry) => entry.os !== "ubuntu-latest");
-  const packagedOs = outputs.packaged_server_os.filter((os) => os !== "ubuntu-latest");
-  const packaged = outputs.jobs.includes("packaged-server");
-  return {
-    ...outputs,
-    jobs: outputs.jobs.filter((job) => job !== "behavior-evals" && !(job === "vitest" && others.length === 0)
-      && !(job === "packaged-server" && packagedOs.length === 0)),
-    // A job that drops out keeps its old matrix: GitHub refuses an empty one, even for a skipped job.
-    vitest_matrix: others.length > 0 ? { include: others } : outputs.vitest_matrix,
-    packaged_server_os: packaged && packagedOs.length > 0 ? packagedOs : outputs.packaged_server_os,
-    linux_lanes: {
-      vitest: vitest.filter((entry) => entry.os === "ubuntu-latest"),
-      evals: outputs.jobs.includes("behavior-evals"),
-      packaged_server: packaged && outputs.packaged_server_os.includes("ubuntu-latest"),
-    },
   };
 }
 
@@ -975,14 +954,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.warn(`CI scope: using main's checks because the push diff or its CI is unavailable: ${error.message}`);
     }
   }
-  const linuxInStatic = process.env.OMB_CI_LINUX_IN_STATIC === "true";
   const options = fewerShards ? { lane, skip: deferred, only } : {};
-  const outputs = linuxInStatic ? moveLinuxIntoStatic(ciOutputs(scope, vitestOs, options)) : ciOutputs(scope, vitestOs, options);
+  const outputs = ciOutputs(scope, vitestOs, options);
   console.log(`CI scope: ${scope.areas.join(", ")} -> ${outputs.jobs.join(", ") || "static checks only"}`);
-  if (linuxInStatic) {
-    const { vitest, evals, packaged_server: packaged } = outputs.linux_lanes;
-    console.log(`CI scope: this job runs ${vitest.length} Linux vitest lane(s)${evals ? ", behavior evals" : ""}${packaged ? ", the packaged server smoke" : ""}`);
-  }
   // The gate fails a draft's run: its green would stay on the commit after the draft is marked ready, until that run's
   // gate reports, and the pull request could merge on the static checks alone.
   if (draft) outputs.draft = true;

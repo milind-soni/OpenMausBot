@@ -3,6 +3,7 @@ import { Download, FolderDown, Github, Globe, Library, Upload } from "lucide-rea
 
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
+import { useTeamPeople } from "@/state/team-people";
 import { ShareTemplateDialog } from "./lazy-screens";
 import type { SidebarMenuItem } from "./SidebarPopoverMenu";
 import { useRepoPublishOffered, useTeamTemplatesOwner } from "./TemplateCard";
@@ -33,9 +34,9 @@ export interface PublishChoice { key: PublishAction; label: string; icon: ReactN
  * a bot this person may only look at, who can't ask it to share itself either. */
 export function usePublishChoices(): (bot: Pick<Bot, "id" | "name" | "yourAccess">) => PublishChoice[] {
   const team = useTeamTemplatesOwner();
-  const repo = useRepoPublishOffered();
+  const repo = useRepoPublishOffered(), member = useTeamPeople()?.admin === false;
   return (bot) => {
-    if (bot.yourAccess === "view") return [];
+    if (member || bot.yourAccess === "view") return [];
     const desktop = Boolean(window.ogb?.pickFolder) && window.ogb?.remoteClient?.active !== true;
     const choices: Array<Omit<PublishChoice, "onSelect">> = [
       { key: "community", label: t("template.publishToCommunity"), icon: <Globe size={16} /> },

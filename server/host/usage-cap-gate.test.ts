@@ -14,8 +14,8 @@ describe("the usage cap gate", () => {
   let caps: UsageCapsConfig | undefined;
   let notices: Array<{ about: string | undefined; title: string; body: string }>;
   let log: string[];
-  const gate = (env: NodeJS.ProcessEnv = {}) => createUsageCapGate({
-    dataDir, caps: () => caps, botName: (botId) => ({ a: "Ada", b: "Bo" } as Record<string, string>)[botId], now: () => now, env,
+  const gate = (env: NodeJS.ProcessEnv = {}, team = false) => createUsageCapGate({
+    teamLayout: () => team, dataDir, caps: () => caps, botName: (botId) => ({ a: "Ada", b: "Bo" } as Record<string, string>)[botId], now: () => now, env,
     notice: (about, title, body) => notices.push({ about, title, body }), log: (line) => log.push(line),
   });
   const spend = async (at: string, botId: string, costUsd: number, tokens = 1_000) => {
@@ -98,6 +98,54 @@ describe("the usage cap gate", () => {
     expect(() => open.assertTurn("a", true)).toThrow(/Ada’s monthly usage cap/);
     caps = { bots: { a: { monthlyTokens: 50_000 } } };
     open.assertTurn("a", false);
+  });
+
+  it("says a team's limit without its amount, its place or the hour it resets", async () => {
+    caps = { stops: "everything", server: { monthlyUsd: 10 }, bots: { b: { dailyUsd: 1 } } };
+    await spend("2026-09-15T08:00:00.000Z", "b", 2);
+    const open = gate({}, true);
+    expect(open.refusal("b", true)).toBe("Bo's limit is reached. It starts again tomorrow.");
+    expect(open.refusal("a", true)).toBeNull();
+    await spend("2026-09-15T09:00:00.000Z", "a", 9);
+    open.booked("a");
+    const line = "The team's limit is reached. Bots start again on Oct 1.";
+    expect(() => open.assertTurn("a", true)).toThrow(line);
+    expect(notices.at(-1)).toMatchObject({ title: "Limit reached", body: line });
+    expect(open.handoff("a", "outside")).toContain(`"${line}"`);
+
+    caps = { server: { monthlyUsd: 10 } };
+    expect(open.refusal("a", true)).toBeNull();
+    expect(open.refusal("a", false)).toBe("The team's limit is reached. Automations start again on Oct 1.");
+  });
+
+  it("has a team's admins told once, and says to every open page that all bots stopped", async () => {
+    caps = { stops: "everything", server: { monthlyUsd: 10 }, bots: { b: { dailyUsd: 1 } } };
+    const told: unknown[] = [];
+    let reached = 0, someone = true, team = true;
+    const open = createUsageCapGate({
+      teamLayout: () => team, dataDir, caps: () => caps, botName: () => "Bo", now: () => now, env: {}, log: () => {},
+      notice: (about, title, body) => notices.push({ about, title, body }), tellAdmins: (limit) => { told.push(limit); return someone; }, reached: () => { reached += 1; },
+    });
+    await spend("2026-09-15T08:00:00.000Z", "b", 2);
+    open.booked("b");
+    expect(told).toEqual([{ period: "day", resetsAt: Date.parse("2026-09-16T00:00:00Z"), bot: "Bo", automationsOnly: false }]);
+    expect(open.stopped(), "one bot's own limit stops only that bot").toBeUndefined();
+    await spend("2026-09-15T09:00:00.000Z", "a", 9);
+    open.booked("a");
+    open.booked("a");
+    expect(told).toHaveLength(2);
+    expect([reached, notices]).toEqual([2, []]);
+    expect(open.stopped()).toEqual({ resetsAt: Date.parse("2026-10-01T00:00:00Z") });
+
+    caps = { stops: "everything", server: { monthlyUsd: 11 } };
+    someone = false;
+    expect(open.refusal("a", true)).not.toBeNull();
+    expect(notices, "nobody could be told in their own chat").toMatchObject([{ title: "Limit reached" }]);
+    caps = { server: { monthlyUsd: 11 } };
+    expect(open.stopped(), "only automations stop").toBeUndefined();
+    caps = { stops: "everything", server: { monthlyUsd: 11 } };
+    team = false;
+    expect(open.stopped(), "off a team's layout").toBeUndefined();
   });
 
   it("gives a routine one counted row a period, a queued run its line, and a bot handing work on what to say", async () => {

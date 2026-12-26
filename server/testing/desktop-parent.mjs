@@ -1,5 +1,6 @@
 // The desktop app's private parent port, for a server a test or the launcher's desktop mode starts as if Electron had:
-// the server runs as Electron's utility process, and only what the app itself would send crosses.
+// the server runs as Electron's utility process, and only what the app itself would send crosses. What the server posts
+// back reaches a test that spawned it with an IPC channel.
 // OMB_TEST_DESKTOP_OWNER_TOKEN (with OMB_DESKTOP_PARENT=1): the test's owner capability.
 // OMB_TEST_DESKTOP_PAGES_ACCESS: the published pages' access the app hands over for a signed-in MausBot account, as JSON.
 // OMB_TEST_DESKTOP_TAILNET_SHARE: the share on the tailnet the app asks its server for, as JSON.
@@ -53,7 +54,7 @@ if (token || cuaFile) {
           for (const data of queued) for (const hear of present) hear({ data });
         });
       },
-      postMessage() {},
+      postMessage(message) { process.send?.(message); },
     },
   });
 }

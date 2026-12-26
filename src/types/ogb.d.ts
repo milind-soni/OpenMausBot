@@ -120,7 +120,7 @@ const __APP_VERSION__: string;
     keepAwake: boolean;
     /** a power assertion is held right now */
     hold: boolean;
-    /** "due" | "running" while held; "off" | "battery" | "idle" | "stopped" otherwise */
+    /** "due" | "running" | "finishing" (the minute after the last work) while held; "off" | "battery" | "idle" | "stopped" otherwise */
     reason: string;
     /** the due routine's time, when the hold is for a due routine */
     at: number | null;
@@ -151,6 +151,8 @@ const __APP_VERSION__: string;
       /** Point and ask's captures in the foreground on the local page or the owner's My Cloud. */
       pointCaptures?: import("../../shared/point-and-ask").PointCapturesBridge;
       softwareRendering?: boolean;
+      /** Main-process alarm for reconnects while Chromium throttles hidden windows. */
+      retryDelay?(ms: number): Promise<void>;
       /** This app's own version, and whether this page is this app's own: false on a server added in the Server menu,
        * whose page carries that server's version. Absent in desktop builds before it. */
       app?: { version: string; ownPage: boolean; ownHomePage?: boolean };
@@ -411,6 +413,15 @@ const __APP_VERSION__: string;
         frame(serial: string): Promise<{ serial: string; dataUrl: string }>;
         input(serial: string, payload: AndroidDeviceInput): Promise<void>;
       };
+      roomSpeech?: {
+        /** This app speaks on the person's own My Cloud with no emailed approval. Absent on an older app, which can't. */
+        ownCloud?: true;
+        begin(key: string, room: string, thread: string, direct?: boolean, meetingId?: string): Promise<boolean>;
+        listen(key: string, endpointMs: number): Promise<boolean>;
+        pause(key: string): Promise<boolean>;
+        stop(key: string): Promise<boolean>;
+        subscribe(key: string, report: (status: "sent" | "busy" | "address" | "ended", reason?: string) => void): () => void;
+      };
       meetingAccess?(): Promise<"mic" | "speech" | "dictation" | "ready" | null>;
       /** Calls supply endpointMs. Default Mac meetings can also use measured quiet.
        * Decisions retain the full pause. Manual dictation omits both settings.
@@ -551,8 +562,6 @@ const __APP_VERSION__: string;
       /** Points this computer's file manager at a file a bot linked outside
        * its workspace, without opening or reading it. Local app only. */
       revealInFolder?(filePath: string): Promise<"shown" | "missing" | "invalid">;
-      /** Opens a local document, picture or media file in its default app; any other kind is "blocked". */
-      openFileInApp?(filePath: string): Promise<"opened" | "missing" | "invalid" | "blocked" | "failed">;
       /** Opens a folder (never a file) in Finder or Explorer; "not-folder" means keep the page's own handling. */
       openFolder?(folderPath: string): Promise<"opened" | "not-folder" | "missing" | "invalid" | "failed">;
       /** Opens this app's logs folder in Explorer or Finder and says where it is. */

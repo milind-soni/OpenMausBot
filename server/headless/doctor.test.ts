@@ -53,6 +53,27 @@ describe("doctor on a shared server, without a session", () => {
   });
 });
 
+describe("doctor --wait", () => {
+  it("finds a server that starts while it waits, without being given its address", async () => {
+    let started = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const { origin } = new URL(input instanceof Request ? input.url : input);
+      if (!started || origin !== "http://127.0.0.1:8799") throw new TypeError("fetch failed");
+      return Response.json({ app: "openmausbot" });
+    }));
+    const err: string[] = [];
+    const io: HeadlessIo = { out: () => {}, err: (text) => { err.push(text); started = true; }, readStdin: async () => "" };
+    const callTool = vi.fn(async (name: string) => name === "get_system_health" ? { app: "openmausbot" } : { instances: [{ instanceId: "openai", snapshot: { state: "available" } }] });
+    const request = vi.fn(async () => ({ version: "0.1.217", capabilities: { jobs: true } }));
+    try {
+      expect(await runHeadless(["doctor", "--wait", "5s"], { env: {}, io, callTool: callTool as any, request: request as any })).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(err.join("")).toContain("the server did not answer");
+  });
+});
+
 describe("doctor --data", () => {
   async function local(argv: string[], dataDir?: string) {
     const out: string[] = [], err: string[] = [];

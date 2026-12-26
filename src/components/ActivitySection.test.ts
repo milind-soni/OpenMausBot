@@ -26,6 +26,7 @@ describe("activity helpers", () => {
   it("says what happened in the reader's words", () => {
     expect(describeEntry(visibility)).toBe("Changed who can see a bot: Payroll");
     expect(describeEntry(approval)).toBe("Approved: Bash in Ops");
+    expect(describeEntry({ ...visibility, action: "rules.connect-apps", target: undefined })).toBe("Changed who can add new apps");
     expect(describeEntry({ ...visibility, action: "future.thing", target: undefined })).toBe("future.thing");
     expect(whoLabel("Command line")).toBe("Command line");
     expect(whoLabel("")).toBe("—");

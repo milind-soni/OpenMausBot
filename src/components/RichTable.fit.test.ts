@@ -65,8 +65,10 @@ describe("a table in a reply", () => {
     expect(fitsColumns({ wrap: true, virtual: false, minimums, available: needed - 1 })).toBe(false);
     const reports: Array<(entries: ResizeObserverEntry[]) => void> = [];
     vi.stubGlobal("ResizeObserver", class { constructor(callback: (entries: ResizeObserverEntry[]) => void) { reports.push(callback); } observe() {} disconnect() {} });
-    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.getAttribute("role") === "region" ? 300 : 0;
+    const width = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const rect = new DOMRect();
+      if (this.getAttribute("role") === "region") rect.width = 300;
+      return rect;
     });
     const host = document.createElement("div");
     const root = createRoot(host);
@@ -82,6 +84,41 @@ describe("a table in a reply", () => {
     } finally {
       root.unmount();
       width.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("measures a width a scrollbar cannot change, so a table near the fit boundary cannot oscillate", () => {
+    const reports: Array<(entries: ResizeObserverEntry[]) => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(callback: (entries: ResizeObserverEntry[]) => void) { reports.push(callback); } observe() {} disconnect() {} });
+    // A classic scrollbar shrinks clientWidth the moment `fit` goes false, and the old measurement read clientWidth,
+    // so a table whose narrowest columns sat between the two widths flipped fit every pass and jittered the view.
+    const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "region" ? 283 : 0;
+    });
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const box = new DOMRect();
+      if (this.getAttribute("role") === "region") box.width = 300;
+      return box;
+    });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      flushSync(() => root.render(createElement(RichTable, { columns: header.map((text) => ({ text })), rows: Array.from({ length: 10 }, () => row.map((text) => ({ text }))) })));
+      const classes = () => host.querySelector("table")!.className;
+      expect(classes()).toContain("table-auto");
+      flushSync(() => { for (const report of reports) report([]); });
+      expect(classes()).toContain("table-fixed");
+      for (let pass = 0; pass < 5; pass++) {
+        flushSync(() => { for (const report of reports) report([]); });
+        expect(classes()).toContain("table-fixed");
+        expect(host.querySelector<HTMLElement>("[role=region]")!.dataset.fit).toBeUndefined();
+      }
+      expect(clientWidth).not.toHaveBeenCalled();
+    } finally {
+      root.unmount();
+      clientWidth.mockRestore();
+      rect.mockRestore();
       vi.unstubAllGlobals();
     }
   });

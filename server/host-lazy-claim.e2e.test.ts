@@ -367,6 +367,7 @@ describe("lazy host claim and pin on use (issue #1650)", () => {
     const unanswered = await first;
     expect(unanswered.value).toEqual({ held: true, helpOpen: false, blockedReason: YOUR_COMPUTER_WAITING });
     expect(unanswered.ms).toBeGreaterThanOrEqual(CALL_WAIT_MS - 200);
+    expect((await threadState(bot.id, task.threadId))?.activity, "the bot may work on something else meanwhile").toBe("working");
     expect(savedTask(bot.id, task.threadId)).not.toHaveProperty("surface");
     expect(await withAnswer(base, task.threadId, client.state(true))).toEqual({ held: false, helpOpen: false });
     // One answer covers the request: later calls go straight through, with no second card.

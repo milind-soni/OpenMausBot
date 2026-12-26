@@ -36,7 +36,7 @@ const tick = setInterval(() => {
   if (process.env.EXIT_ON_RELEASE) process.exit(3);
   released = true; clearInterval(tick); for (const msg of queue.splice(0)) answer(msg);
 }, 20);
-createInterface({ input: process.stdin }).on("line", (line) => { const msg = JSON.parse(line); if (released) answer(msg); else queue.push(msg); });
+createInterface({ input: process.stdin }).on("line", (line) => { const msg = JSON.parse(line); if (released) answer(msg); else queue.push(msg); }).on("close", () => process.exit(0));
 `;
 
 const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });

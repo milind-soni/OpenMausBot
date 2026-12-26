@@ -5,7 +5,7 @@ import type { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import { captureCliTree, killCliTree, spawnCli } from "./procs.ts";
-import { captureWindowsChildren } from "./windows-cli-tree.ts";
+import { captureWindowsChildren, windowsCaptureSettled } from "./windows-cli-tree.ts";
 
 const IDLE = "setInterval(() => {}, 1000)";
 const STUBBORN = `process.on('SIGTERM', () => {}); console.log(process.pid); ${IDLE}`;
@@ -337,6 +337,8 @@ it.runIf(process.platform === "win32")("stops a captured worker after its parent
   try {
     const pid = await reportedPid(parent.stdout);
     await captureWindowsChildren(parent);
+    // A slow PowerShell start outlasts the interrupt's wait; the parent must still be there when the snapshot is taken.
+    await windowsCaptureSettled(parent);
     const closed = once(parent, "close");
     parent.stdin.write("interrupt\n");
     await closed;

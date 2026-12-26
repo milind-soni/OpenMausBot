@@ -56,8 +56,7 @@ describe("ChatErrorBanner", () => {
   it("is the banner both the chat and the room render", () => {
     for (const file of ["components/ChatView.tsx", "components/GroupView.tsx"]) {
       const text = source(file);
-      expect(text).toContain("<ChatErrorBanner");
-      expect(text).toContain('message={state.error}');
+      expect(text).toMatch(/<ChatErrorBanner message=\{state\.error\b/);
       expect(text).toContain('dispatch({ type: "error", message: null })');
     }
     const store = source("state/store.tsx");

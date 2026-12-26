@@ -780,3 +780,23 @@ describe("talking over a bot on a Mac that takes its voice out of the microphone
     expect(speechStart).toHaveBeenLastCalledWith(expect.objectContaining({ playing: true }));
   });
 });
+
+it("binds remote capture to this meeting and stops for an on-screen approval", async () => {
+  const original = window.ogb;
+  const begin = vi.fn(async () => true);
+  const stop = vi.fn(async () => true);
+  const roomSpeech = { begin, stop, listen: vi.fn(async () => true), pause: vi.fn(async () => true), subscribe: () => vi.fn() };
+  window.ogb = { ...original!, app: { ownPage: false, version: "test" }, roomSpeech };
+  try {
+    show([]);
+    await vi.waitFor(() => expect(begin).toHaveBeenCalledWith(expect.any(String), "room", "meeting-thread", false, "meeting"));
+    show([{ id: "request", role: "bot", kind: "options", at: 1,
+      card: { title: "Proceed?", subtitle: "Choose", options: ["Yes", "No"], requestId: "approval", tool: "Bash" } }]);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("Answer on screen");
+    expect(speak).not.toHaveBeenCalled();
+    expect(speechStart).not.toHaveBeenCalled();
+  } finally {
+    window.ogb = original;
+  }
+});

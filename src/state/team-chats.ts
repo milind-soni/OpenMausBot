@@ -7,16 +7,17 @@
 // opened (`openedThreads` on /api/auth/session), and an Admin's own chat is still picked from those: a server from before
 // private chats were theirs alone sent an Admin every member's.
 import { useEffect } from "react";
+import { ownChatIn, type OwnChatTask } from "../../shared/own-chat";
 import { api } from "./api";
 import type { Action, Bot } from "./store";
 import { readSessionState } from "@/lib/session";
 
 /** The team on screen, whether this person is a Member (no admin scope), the conversations the server says they opened
- * and the address they signed in with: null anywhere but a team's Cloud. */
-export type TeamChats = { teamId: string; member: boolean; opened?: readonly string[]; person?: string };
+ * and the address they signed in with: null anywhere but a team's Cloud. `oneList`: the team's own layout, whose list has
+ * no "Just me" and "Team" sides, so every bot opens on the person's own conversation. */
+export type TeamChats = { teamId: string; member: boolean; opened?: readonly string[]; person?: string; oneList?: boolean };
 
-type TaskLike = { threadId: string; createdAt?: number; updatedAt?: number; private?: unknown; inbox?: unknown; routineRunId?: unknown; openedBy?: unknown; archivedAt?: unknown; closedBy?: unknown };
-type BotLike = { id: string; tasks?: TaskLike[]; yourAccess?: string };
+type BotLike = { id: string; tasks?: OwnChatTask[]; yourAccess?: string };
 
 let current: TeamChats | null = null;
 const watchers = new Set<() => void>();
@@ -41,18 +42,11 @@ export function rememberOwnChat(teamId: string, threadId: string) {
  * theirs alone, so it is never shown as the shared chat. */
 export const ownChatStarted = (threadId: string | undefined) => Boolean(threadId && current?.opened?.includes(threadId));
 
-/** A person's own conversation: private, open, and opened by a person (not a routine's report or a bot's thread). */
-const ownKind = (task: TaskLike) => task.private === true && !task.routineRunId && !task.openedBy && !task.archivedAt && !task.closedBy;
-const newest = (tasks: TaskLike[]) => [...tasks].sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))[0];
-
 /** The conversation clicking this team bot opens: the person's inbox when this bot is where it lives (the server marks it
  * for its person alone), else their newest own (for an Admin, of those the server says they opened); null when there is
  * none yet (one is made). Never the main chat, and for an Admin never a chat only marked private. */
 export function ownChatOf(bot: BotLike, team: TeamChats): string | null {
-  const own = (bot.tasks ?? []).filter(ownKind);
-  const opened = new Set(team.opened ?? []);
-  const mine = team.member ? own : own.filter((task) => opened.has(task.threadId));
-  return (own.find((task) => task.inbox === true) ?? newest(mine))?.threadId ?? null;
+  return ownChatIn(bot.tasks, team.member ? undefined : new Set(team.opened ?? []))?.threadId ?? null;
 }
 
 const making = new Set<string>();
@@ -98,26 +92,36 @@ export function teamOfConfig(config: unknown): { id: string } | null {
 const chatsOf = (teamId: string, session: { scopes: string[]; openedThreads?: string[]; email?: string }): TeamChats =>
   ({ teamId, member: !session.scopes.includes("admin"), opened: session.openedThreads ?? [], ...(session.email?.trim() ? { person: session.email.trim().toLowerCase() } : {}) });
 
+/** Whether the page wears the team's own layout, for a session answer that lands later. */
+let oneListShown = false;
+const keep = (next: TeamChats) => setTeamChats(oneListShown ? { ...next, oneList: true } : next);
+
 /** The person's role may have changed: read the session again. */
 export function rereadTeamChats(): void {
   const teamId = current?.teamId;
   if (!teamId) return;
   void readSessionState().then((session) => {
-    if (current?.teamId === teamId && session.kind === "session") setTeamChats(chatsOf(teamId, session));
+    if (current?.teamId === teamId && session.kind === "session") keep(chatsOf(teamId, session));
   }).catch(() => {});
 }
 
 /** Keeps the sidebar's rule in step with the page's server: on a team, the person's own conversations; a Member until
  * the session says otherwise is never assumed (an Admin's rule is the safe one). */
-export function useTeamChats(config: unknown) {
+export function useTeamChats(config: unknown, oneList = false) {
   const teamId = teamOfConfig(config)?.id ?? null;
   useEffect(() => {
+    oneListShown = oneList;
+    if (!current || Boolean(current.oneList) === oneList) return;
+    const { oneList: _worn, ...chats } = current;
+    keep(chats);
+  }, [oneList]);
+  useEffect(() => {
     if (!teamId) { setTeamChats(null); return; }
-    setTeamChats({ teamId, member: false });
+    keep({ teamId, member: false });
     let alive = true;
     void readSessionState().then((session) => {
-      if (alive) setTeamChats(session.kind === "session" ? chatsOf(teamId, session) : { teamId, member: false, opened: [] });
-    }).catch(() => { if (alive) setTeamChats({ teamId, member: false, opened: [] }); });
+      if (alive) keep(session.kind === "session" ? chatsOf(teamId, session) : { teamId, member: false, opened: [] });
+    }).catch(() => { if (alive) keep({ teamId, member: false, opened: [] }); });
     return () => { alive = false; };
   }, [teamId]);
 }
