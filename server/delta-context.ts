@@ -134,14 +134,16 @@ export function withUnseenMessages(block: string, text: string, continuation = f
   return `${block}\n\n${end}\n\n${text}`;
 }
 
-export function recordHanded(state: HandedState, order: readonly string[], received: Iterable<string>): HandedState {
+export function recordHanded(state: HandedState, order: readonly string[], received: Iterable<string>, outsideWindow: readonly string[] = []): HandedState {
   const position = new Map(order.map((id, index) => [id, index]));
   const known = (state.omitted === undefined || position.has(state.omitted)) && (state.through === undefined || position.has(state.through));
   let floor = floorOf(state, position);
+  const explicit = new Set(outsideWindow);
   let through = state.through;
   const ids = new Set<string>();
   for (const id of [...state.ids, ...received]) {
-    if (!position.has(id) || (known && position.get(id)! <= floor)) continue;
+    const index = position.get(id);
+    if (index === undefined || (known && index <= floor && !state.ids.includes(id) && !explicit.has(id))) continue;
     ids.add(id);
   }
   while (known && floor + 1 < order.length && ids.has(order[floor + 1])) {
@@ -165,10 +167,11 @@ export function recordHanded(state: HandedState, order: readonly string[], recei
 export interface SessionStart {
   omitted?: string;
   sent: string[];
+  outsideWindow?: string[];
 }
 
-export function sessionStart(order: readonly string[], window: readonly string[], carried: readonly string[]): SessionStart {
-  const sent = new Set([...window, ...carried]);
+export function sessionStart(order: readonly string[], window: readonly string[], carried: readonly string[], outsideWindow: readonly string[] = []): SessionStart {
+  const sent = new Set([...window, ...carried, ...outsideWindow]);
   let omitted: string | undefined;
   if (!window.length) {
     omitted = order.findLast((id) => !sent.has(id));
@@ -183,7 +186,11 @@ export function sessionStart(order: readonly string[], window: readonly string[]
       if (!sent.has(order[i]!)) { omitted = order[i]; break; }
     }
   }
-  return { ...(omitted === undefined ? {} : { omitted }), sent: [...sent] };
+  return {
+    ...(omitted === undefined ? {} : { omitted }),
+    sent: [...sent],
+    ...(outsideWindow.length ? { outsideWindow: [...new Set(outsideWindow.filter((id) => sent.has(id)))] } : {}),
+  };
 }
 
 export interface HandoffStore {
@@ -372,7 +379,7 @@ export class Handoffs {
       { session, config: pending.config, ...(pending.effort === undefined ? {} : { effort: pending.effort }),
         ...(pending.model === undefined ? {} : { model: pending.model }),
         ...(start.omitted === undefined ? {} : { omitted: start.omitted }), ids: [] },
-      this.store.order(threadId), start.sent));
+      this.store.order(threadId), start.sent, start.outsideWindow));
   }
 
   private add(threadId: string, pending: PendingHandoff, received: readonly string[]): void {

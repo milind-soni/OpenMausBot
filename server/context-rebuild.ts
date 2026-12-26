@@ -265,3 +265,13 @@ export function selectReplay(
   const represented = new Set(representedIds);
   return { transcript, inline, representedIds: history.filter(entry => represented.has(entry.id)).map(entry => entry.id), dropped, compacted: applies ? cut : 0, shortened };
 }
+
+/** A replay window with every shortened entry restored to its full text: a recovery payload that records an entry as delivered must carry it whole. */
+export function withFullTexts(inline: readonly ReplayEntry[], shortened: readonly string[], context: readonly { id: string; text: string }[]): ReplayEntry[] {
+  if (!shortened.length) return [...inline];
+  const full = new Map(shortened.map((id) => [id, context.find((message) => message.id === id)?.text ?? ""]));
+  return inline.map((entry) => {
+    const text = full.get(entry.id);
+    return text ? { ...entry, text } : entry;
+  });
+}

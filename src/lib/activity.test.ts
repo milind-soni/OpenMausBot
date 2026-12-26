@@ -100,4 +100,3 @@ describe("activityLabel", () => {
     expect(activityApp(row({ app: "Computer", appKey: "activity.app.computer" }))).toBe("Computer");
   });
 });
-

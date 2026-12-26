@@ -44,6 +44,11 @@ describe("recordHanded", () => {
     expect(unseenIds(ids(5), state)).toEqual(["m1", "m3"]);
   });
 
+  it("keeps an explicitly carried result before the replay omission marker", () => {
+    const state = recordHanded({ session: "s", omitted: "m5", ids: [] }, ids(10), ["m2", "m6", "m7", "m8", "m9"], ["m2"]);
+    expect(state).toEqual({ session: "s", omitted: "m5", through: "m9", ids: ["m2"] });
+  });
+
   it("ignores ids that are not stored on the active branch (synthetic continuation ids, abandoned forks)", () => {
     const state = recordHanded({ session: "s", through: "m0", ids: [] }, ids(3), ["card-3f0c", "m1", "gone"]);
     expect(state).toEqual({ session: "s", through: "m1", ids: [] });
