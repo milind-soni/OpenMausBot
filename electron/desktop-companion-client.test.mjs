@@ -399,10 +399,13 @@ describe("desktop companion loopback relay", () => {
 
   describe("an upload over the encrypted connection", () => {
     const FILE = Buffer.alloc(2 * 1024 * 1024, 7);
+    // Waits in real time: `vi.waitFor` would move the held clock on with every look.
+    const until = async (ready) => { while (!ready()) await new Promise(setImmediate); };
     /** A file on its way through a relay whose connection takes one write at a time, when the test lets it. */
     async function upload() {
       const writes = [];
-      const stream = new Duplex({ read() {}, write(chunk, _encoding, done) {
+      // One piece at a time, whatever size this system reads them in.
+      const stream = new Duplex({ writableHighWaterMark: 1, read() {}, write(chunk, _encoding, done) {
         if (chunk.length) writes.push({ chunk, done });
         else done();
       } });
@@ -422,7 +425,7 @@ describe("desktop companion loopback relay", () => {
         answer, relay, stream,
         /** The bytes of one write, taken. */
         async take() {
-          await vi.waitFor(() => expect(writes.length).toBeGreaterThan(0));
+          await until(() => writes.length);
           const { chunk, done } = writes.shift();
           done();
           await new Promise(setImmediate);
@@ -455,7 +458,7 @@ describe("desktop companion loopback relay", () => {
       const { answer, relay, take } = await upload();
       try {
         for (let done = 0; done < writes; done++) await take();
-        await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+        await until(() => vi.getTimerCount());
         vi.advanceTimersByTime(30_000);
         await expect(answer).resolves.toMatchObject({ status: 502, text: expect.stringContaining("did not answer") });
       } finally {
