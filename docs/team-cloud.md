@@ -538,6 +538,11 @@ profile. Nothing of it is handed to an admin. Each conversation keeps its starte
 record that still names it (a usage trace, an activity row) stays theirs and no admin reads it there. An export of their
 own chats before they go is not built.
 
+A conversation shared between them and one other person is handed to the other first, and the request can be sent again
+after any failure: a share ends only once its conversation is saved as the other person's. When `conversation-shares.json`
+can't be read, the request answers 500 and deletes nothing. The file is kept (as `conversation-shares.json.unreadable`
+once something new is shared); restore it, remove the `.unreadable` copy and restart, and the next request finishes.
+
 What they did for the team stays, without them. A routine they wrote for a shared place (a bot, a group chat) keeps
 running as nobody's (`routinesHandedOver`): its asks go to the Admins, and it changes no bot's setup, until somebody who
 may edit it saves it as theirs. It never becomes another person's by itself, as its words would then run with what that

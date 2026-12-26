@@ -51,7 +51,8 @@ export interface TeamMemberLeftDeps {
   openedBy(person: string): string[];
   /** The person a conversation is private to (audience.ts), else null. */
   privateTo(threadId: string): string | null;
-  /** Their conversations shared with one person become that person's own, before their private chats go. */
+  /** Their conversations shared with one person become that person's own, before anything of theirs goes; throws when it
+   * can't say which those are. */
   sharesLeft?(person: string): void;
   prepareFolderRemoval(person: string): void;
   /** Ends every session and open pairing code of this address; how many sessions ended. */
@@ -101,12 +102,12 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     const everyRoutine = deps.routines();
     const ownRoutines = everyRoutine.filter((routine) => routine.home === person);
     const written = everyRoutine.filter((routine) => routine.home === null && routine.writer === person);
+    deps.sharesLeft?.(person);
     for (const routine of written) {
       deps.handRoutine(routine.id, person);
       deps.record({ category: "bot", action: "routine.handover", target: { kind: "routine", id: routine.id, name: routine.name }, after: { owner: null } });
     }
     for (const routine of ownRoutines) deps.deleteRoutine(routine.id);
-    deps.sharesLeft?.(person);
     const mine = new Set(deps.openedBy(person).filter((threadId) => deps.privateTo(threadId) === person));
     let chats = 0;
     const files = new Set<string>([...memberUploads(deps.dataDir, person), ...ownRoutines.flatMap((routine) => routine.files)]);

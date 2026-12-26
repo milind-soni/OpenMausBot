@@ -5,7 +5,7 @@
 // it. Security invariant: a share is never undone into a narrower audience by anyone's request; only someone leaving the
 // team dissolves one with one reader, into a private chat of the reader who stays.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -27,26 +27,30 @@ export function shareKey(threadId: string): string {
   return `p_${createHash("sha256").update(`conversation:${threadId}`).digest("base64url").slice(0, 22)}`;
 }
 
-/** What someone leaving did to a share with one reader: the conversation is now `to`'s private chat. */
+/** What someone leaving does to a share with one reader: the conversation becomes `to`'s private chat. */
 export interface DissolvedShare { threadId: string; to: string }
 
 export function createConversationShares(deps: { dataDir: string; team: boolean }) {
   const file = join(deps.dataDir, CONVERSATION_SHARES_FILE);
+  const unreadFile = `${file}.unreadable`;
   let shares: Record<string, ConversationShare> = {};
+  let unread = false;
   if (deps.team) {
     try {
       const parsed = fileSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
       if (parsed.success) shares = parsed.data;
-      else console.warn(`conversation shares: ${file} is not a shares file; nothing is shared`);
+      else unread = true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`conversation shares: ${file} is unreadable; nothing is shared`);
+      unread = (error as NodeJS.ErrnoException).code !== "ENOENT";
     }
+    if (unread) console.warn(`conversation shares: ${file} can't be read; nothing is shared, and nobody's leaving is finished until it can`);
   }
   const keys = () => new Set(Object.entries(shares).filter(([, share]) => share.with !== "team").map(([threadId]) => shareKey(threadId)));
   let shareKeys = keys();
-  const save = (next = shares) => {
+  const save = (next: typeof shares) => {
     const entries = Object.entries(next);
     if (entries.length > MAX_SHARES) next = Object.fromEntries(entries.slice(-MAX_SHARES));
+    if (unread && !existsSync(unreadFile)) renameSync(file, unreadFile);
     writeFileAtomic(file, `${JSON.stringify(next)}\n`, { mode: 0o600 });
     shares = next;
     shareKeys = keys();
@@ -97,22 +101,20 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
       save({ ...shares, [threadId]: share });
       return share;
     },
-    /** Someone left: a conversation they shared with one person becomes that person's, one shared with them becomes its
-     * owner's again. What was shared with the team stays the team's. */
-    personLeft(key: string): DissolvedShare[] {
-      const dissolved: DissolvedShare[] = [];
-      for (const [threadId, share] of Object.entries(shares)) {
-        if (share.with === "team" || (share.owner !== key && share.with !== key)) continue;
-        dissolved.push({ threadId, to: share.owner === key ? share.with : share.owner });
-        delete shares[threadId];
-      }
-      if (dissolved.length) save();
-      return dissolved;
+    /** The shares that end when this person leaves, still in place: a conversation they shared with one person becomes
+     * that person's, one shared with them becomes its owner's again. What was shared with the team stays the team's.
+     * Security invariant: throws while some shares can't be read, since a conversation with an unknown share would be
+     * deleted as the private chat of the person who leaves. */
+    endingWith(key: string): DissolvedShare[] {
+      if (unread || existsSync(unreadFile)) throw new Error(`conversation shares: ${existsSync(unreadFile) ? unreadFile : file} can't be read`);
+      return Object.entries(shares)
+        .filter(([, share]) => share.with !== "team" && (share.owner === key || share.with === key))
+        .map(([threadId, share]) => ({ threadId, to: share.owner === key ? share.with : share.owner }));
     },
     forget(threadIds: readonly string[]): void {
-      const known = threadIds.filter((threadId) => Object.hasOwn(shares, threadId));
-      for (const threadId of known) delete shares[threadId];
-      if (known.length) save();
+      const gone = new Set(threadIds);
+      const kept = Object.entries(shares).filter(([threadId]) => !gone.has(threadId));
+      if (kept.length < Object.keys(shares).length) save(Object.fromEntries(kept));
     },
   };
 }

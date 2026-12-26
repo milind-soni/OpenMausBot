@@ -1,9 +1,16 @@
 // The routes refuse anything but a team member's own signed-in session: the server itself (a bot's loopback call, a
 // service), a session the team's Admin never signed and any server that is not a team's reach nothing here.
-import { describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { memberAudience, threadAudienceFrom } from "../audience.ts";
+import { CONVERSATION_SHARES_FILE, createConversationShares } from "../host/conversation-shares.ts";
+import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
+import { ThreadStarters } from "../thread-starters.ts";
 import { createConversationSharing, type ConversationShareDeps } from "./conversation-share.ts";
 import { PASS, type RouteContext } from "./table.ts";
 
@@ -11,7 +18,7 @@ const share = vi.fn(), add = vi.fn();
 const deps = (team: boolean): ConversationShareDeps => ({
   team: team ? { id: "acme", name: "Acme" } : null,
   store: () => ({ bot: () => ({ id: "scout", name: "Scout" }), taskByThread: () => ({ threadId: "t1", title: "Plan" }), messagesFor: () => [{ id: "m1" }], onChange: () => () => {} }) as never,
-  shares: { get: () => undefined, share, readers: () => null, personLeft: () => [] } as never,
+  shares: { get: () => undefined, share, readers: () => null, endingWith: () => [], forget: () => {} } as never,
   saves: { add, list: () => [], remove: () => "gone", personLeft: () => {} } as never,
   starter: () => undefined, audienceOf: () => "team", sees: () => true, levelOf: () => "edit", levelFor: () => "edit",
   people: () => [], nameOf: (email) => email, language: () => undefined, busy: () => false, routinesIn: () => 0, outside: () => false,
@@ -57,4 +64,83 @@ describe("who reaches sharing and team memory", () => {
   it("leaves every other path to the routes after it", async () => {
     expect(await call(true, member(), "GET", "/api/bots/scout/memory/mine", undefined)).toBe("pass");
   });
+});
+
+describe("someone leaving while a save fails", () => {
+  const [ben, ana, rui] = ["ben", "ana", "rui"].map((name) => personKey({ id: "", email: `${name}@acme.test` })) as [string, string, string];
+  let dir = "";
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "share-leave-")); });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+
+  function started() {
+    const shares = createConversationShares({ dataDir: dir, team: true }), starters = new ThreadStarters(join(dir, "thread-starters.json"));
+    const audienceOf = (threadId: string) => shares.audienceOf(threadId) ?? threadAudienceFrom({ room: null, starter: starters.get(threadId), markers: new Set() });
+    const audienceChanged = vi.fn();
+    return {
+      shares, starters, audienceOf, audienceChanged,
+      leave: () => createConversationSharing({ ...deps(true), shares, audienceChanged, handTo: (threadId, person) => starters.handTo(threadId, person) }).personLeft(ben),
+      privateChatsOf: (person: string) => starters.threadsOf(person, 100).filter((threadId) => audienceOf(threadId) === memberAudience(person)),
+    };
+  }
+  /** Renaming a file onto a folder fails on every system, for root too. */
+  const blocked = (file: string, during: () => void) => {
+    const path = join(dir, file), content = readFileSync(path);
+    rmSync(path);
+    mkdirSync(path);
+    try { during(); } finally { rmSync(path, { recursive: true }); writeFileSync(path, content); }
+  };
+
+  const failures: Array<[string, (team: ReturnType<typeof started>) => void]> = [
+    ["the shares", (team) => blocked(CONVERSATION_SHARES_FILE, () => expect(team.leave).toThrow())],
+    ["the first conversation's new person", (team) => blocked("thread-starters.json", () => expect(team.leave).toThrow())],
+    ["the second conversation's new person", (team) => {
+      const handTo = team.starters.handTo.bind(team.starters);
+      const second = vi.spyOn(team.starters, "handTo").mockImplementationOnce(handTo).mockImplementationOnce((threadId, person) => blocked("thread-starters.json", () => handTo(threadId, person)));
+      expect(team.leave).toThrow();
+      second.mockRestore();
+    }],
+  ];
+  it("ends nothing while the shares can't be read, also once new ones are saved, and goes on when they can", () => {
+    const file = join(dir, CONVERSATION_SHARES_FILE), unreadable = `${file}.unreadable`;
+    const before = started();
+    for (const threadId of ["plan", "budget"]) before.starters.set(threadId, ben);
+    before.shares.share("plan", ben, ana);
+    const good = readFileSync(file);
+    writeFileSync(file, "{ not a shares file");
+    expect(started().leave).toThrow("can't be read");
+    const sharing = started();
+    sharing.shares.share("budget", ben, "team");
+    expect(readFileSync(unreadable, "utf8"), "kept, not overwritten").toBe("{ not a shares file");
+    expect(sharing.leave).toThrow("can't be read");
+    expect(started().leave).toThrow("can't be read");
+    expect(started().starters.get("plan")).toBe(ben);
+    rmSync(unreadable);
+    writeFileSync(file, good);
+    const again = started();
+    again.leave();
+    expect(again.audienceOf("plan")).toBe(memberAudience(ana));
+  });
+
+  for (const restarts of [false, true]) {
+    it.each(failures)(`%s: asked again${restarts ? " after a restart" : ""}, the conversations stay with the teammate`, (_what, fail) => {
+      let team = started();
+      for (const threadId of ["plan", "budget", "alone"]) team.starters.set(threadId, ben);
+      team.starters.set("received", rui);
+      team.shares.share("plan", ben, ana);
+      team.shares.share("budget", ben, ana);
+      team.shares.share("received", rui, ben);
+      fail(team);
+      if (restarts) team = started();
+      expect(team.shares.readers("plan"), "still the two of them until it is saved").toEqual([ben, ana]);
+      expect(team.shares.readers("budget")).toEqual([ben, ana]);
+      expect(team.audienceChanged).not.toHaveBeenCalled();
+
+      team.leave();
+      expect(team.audienceChanged.mock.calls.map(([, threadId]) => threadId)).toEqual(["plan", "budget", "received"]);
+      for (const after of [team, started()]) {
+        expect(after.privateChatsOf(ben)).toEqual(["alone"]);
+        expect([after.audienceOf("plan"), after.audienceOf("budget"), after.audienceOf("received")]).toEqual([memberAudience(ana), memberAudience(ana), memberAudience(rui)]);
+      }
+    });
+  }
 });

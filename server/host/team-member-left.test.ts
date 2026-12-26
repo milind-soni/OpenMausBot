@@ -101,6 +101,15 @@ describe("createTeamMemberLeft", () => {
     expect(result).toMatchObject({ routines: 1, routinesHandedOver: 2 });
   });
 
+  it("deletes nothing, routines included, when it can't say which conversations they shared", async () => {
+    const fx = fixture();
+    fx.messages.set("bob-private", [{ text: "hi" }]);
+    fx.routines.push({ id: "r1", name: "Daily", botId: "scout", home: bob, writer: bob, files: [] }, { id: "r2", name: "Weekly", botId: "scout", home: null, writer: bob, files: [] });
+    fx.deps.sharesLeft = () => { throw new Error("unreadable"); };
+    await expect(createTeamMemberLeft(fx.deps)(BOB)).rejects.toThrow("unreadable");
+    expect([fx.routines.length, fx.handed, fx.messages.has("bob-private"), fx.deletedBots]).toEqual([2, [], true, []]);
+  });
+
   it("deletes the departing member's own MausBot with its chats, and counts them", async () => {
     const fx = fixture();
     fx.messages.set("mausbot-main", [{ role: "user", text: "LC-L2-MAIN-9081" }]);
