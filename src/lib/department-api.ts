@@ -38,7 +38,7 @@ export async function saveDepartmentCoordination(
   });
 }
 
-export type SkippedDepartmentReason = "has-bots" | "has-archived-bots" | "has-rooms" | "has-people" | "has-computer" | "error";
+export type SkippedDepartmentReason = "has-bots" | "has-archived-bots" | "has-rooms" | "has-people" | "has-instructions" | "has-computer" | "error";
 
 export interface DeleteEmptyDepartmentsResult {
   removed: string[];

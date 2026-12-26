@@ -101,13 +101,14 @@ describe("DELETE /api/sidebar-sections/empty", () => {
     teamComputers.assign(computer.id, "ComputerDept");
     store.setBotsSection([], "EmptyAlpha");
     store.setBotsSection([], "EmptyBeta");
-    writeSectionContext("EmptyAlpha", "Old brief");
+    store.setBotsSection([], "BriefOnly");
+    writeSectionContext("BriefOnly", "Answer in French");
     writeDepartmentColor("EmptyAlpha", "coral");
     const chief = store.createBot({ name: "Chief" });
     store.patchBot(chief.id, { chiefOfStaff: true, managedSections: ["EmptyAlpha", "Delivery"] });
 
     const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty", {
-      sections: ["Delivery", "ArchivedDept", "RoomOnly", "PeopleOnly", "ComputerDept", "EmptyAlpha", "EmptyBeta"],
+      sections: ["Delivery", "ArchivedDept", "RoomOnly", "PeopleOnly", "ComputerDept", "EmptyAlpha", "EmptyBeta", "BriefOnly"],
     });
     expect(status).toBe(200);
     expect(payload).toEqual({
@@ -118,13 +119,14 @@ describe("DELETE /api/sidebar-sections/empty", () => {
         { section: "RoomOnly", reason: "has-rooms" },
         { section: "PeopleOnly", reason: "has-people" },
         { section: "ComputerDept", reason: "has-computer" },
+        { section: "BriefOnly", reason: "has-instructions" },
       ],
-      sections: ["Delivery", "ArchivedDept", "RoomOnly", "PeopleOnly", "ComputerDept"],
+      sections: ["Delivery", "ArchivedDept", "RoomOnly", "PeopleOnly", "ComputerDept", "BriefOnly"],
     });
-    expect(store.sections).toEqual(["Delivery", "ArchivedDept", "RoomOnly", "PeopleOnly", "ComputerDept"]);
+    expect(store.sections).toEqual(["Delivery", "ArchivedDept", "RoomOnly", "PeopleOnly", "ComputerDept", "BriefOnly"]);
     expect(readDepartmentMembers("PeopleOnly")).toEqual([expect.objectContaining({ name: "Ada Lovelace", email: "ada@example.test" })]);
     expect(store.bot(chief.id)?.managedSections).toEqual(["Delivery"]);
-    expect(readSectionContext("EmptyAlpha")).toBeNull();
+    expect(readSectionContext("BriefOnly")?.text).toBe("Answer in French");
     expect(readDepartmentMeta().colors?.EmptyAlpha).toBeUndefined();
     expect(renamed.mock.calls).toEqual([["EmptyAlpha", null], ["EmptyBeta", null]]);
     expect(broadcastDepartmentMeta).toHaveBeenCalledTimes(1);

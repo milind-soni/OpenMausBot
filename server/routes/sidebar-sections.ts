@@ -6,7 +6,7 @@ import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
 import { MAUS_COLOR_NAMES } from "../../shared/wire.ts";
-import { readDepartmentCoordination, readDepartmentMembers, readDepartmentMeta, writeDepartmentColor, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
+import { readDepartmentCoordination, readDepartmentMembers, readDepartmentMeta, readSectionContext, writeDepartmentColor, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
 import type { RuleRefusal } from "../team-rules.ts";
@@ -185,7 +185,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       const targetSet = new Set(parsed.data.sections);
       const computerSections = new Set(teamComputers.list().flatMap((entry) => entry.section ? [entry.section] : []));
       const removed: string[] = [];
-      const skipped: Array<{ section: string; reason: "has-bots" | "has-archived-bots" | "has-rooms" | "has-people" | "has-computer" | "error"; error?: string }> = [];
+      const skipped: Array<{ section: string; reason: "has-bots" | "has-archived-bots" | "has-rooms" | "has-people" | "has-instructions" | "has-computer" | "error"; error?: string }> = [];
       try {
         for (const section of store.sections.slice()) {
           if (!targetSet.has(section)) continue;
@@ -210,6 +210,10 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
             skipped.push({ section, reason: "has-people" });
             continue;
           }
+          if (readSectionContext(section)?.text.trim()) {
+            skipped.push({ section, reason: "has-instructions" });
+            continue;
+          }
           let error: string | undefined;
           try {
             error = store.changeEmptySection(section, null);
@@ -221,7 +225,11 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
             continue;
           }
           removed.push(section);
-          deps.renamed?.(section, null);
+          try {
+            deps.renamed?.(section, null);
+          } catch (cause) {
+            console.warn("[departments] could not tidy up after removing a department", cause);
+          }
         }
       } finally {
         if (removed.length > 0) deps.broadcastDepartmentMeta?.();
