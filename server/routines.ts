@@ -33,7 +33,7 @@ import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { after
 import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
 import { planOccurrence, runsDueOccurrence, settleRestored, skipsLateScript, staggered, willCatchUp } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
 import { eventReceipt, EVENT_RETRY_WINDOW_MS, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts"; import { waitsToWakeAgain, wakeGiveUp, wakeRetry, wakeRetryEnded, type WakeRetryMark } from "./routine-wake-retry.ts";
-import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRoutine, cloneRun, heldRun, routinesWithHealth, routineWithHealth, runHeldById } from "./routine-list.ts";
+import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRoutine, cloneRun, heldRun, routinesWithHealth, routineWithHealth, runHeldById, runsNewestFirst } from "./routine-list.ts";
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts"; import { BARRED_WHILE_RUNNING, barredRoutines, switchOff } from "./routine-barred.ts"; import { dueFrom, postponedRoutines, waitsForResume } from "./routine-postponed.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
@@ -398,11 +398,10 @@ export class RoutineManager {
   hasActiveRuns(): boolean { return activeRunsOf(this.runs, this.now()); }
   nextDueAt(): number | null { return nextDueOf(this.planned(this.routines.filter((routine) => routine.target !== "bot" || !lanesPaused(routine, this.options.pausedText)), this.options.pausedText), this.runs, this.now(), (routine) => this.options.checks?.sleepReads?.(routine) ?? "connected"); }
 
-  listRuns(from?: number, to?: number): RoutineRun[] {
-    return this.runs
-      .filter((r) => (from == null || r.scheduledFor >= from) && (to == null || r.scheduledFor <= to))
-      .sort((a, b) => b.scheduledFor - a.scheduledFor)
-      .map(cloneRun);
+  listRuns(from?: number, to?: number): RoutineRun[] { return runsNewestFirst(this.runs, (run) => (from == null || run.scheduledFor >= from) && (to == null || run.scheduledFor <= to)); }
+  /** The runs that began in one of these conversations or report there, as `listRuns()` gives them. */
+  runsOfThreads(threadIds: ReadonlySet<string | undefined>): RoutineRun[] {
+    return runsNewestFirst(this.runs, (run) => threadIds.has(run.sourceThreadId) || threadIds.has(run.resultsThreadId));
   }
   /** The run `listRuns()` lists first under this id, a copy as it gives, without every run sorted and copied to find it. */
   runById(id: string): RoutineRun | undefined { const run = runHeldById(this.runs, id); return run && cloneRun(run); } waitTenantOf(id: string | undefined): string | undefined { return id === undefined ? undefined : runHeldById(this.runs, id)?.waitTenant; }

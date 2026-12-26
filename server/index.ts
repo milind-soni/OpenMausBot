@@ -4453,11 +4453,11 @@ const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecrets
       turnStops.forget(change.threadId);
       repeats.settle(change.threadId);
       routines?.forgetRoutineRequestReceiptsForThread(change.threadId);
+      break;
+    case "threads.deleted":
       // A deleted destination must not strand an approval: keep each run's snapshot.
-      for (const run of routines?.listRuns() ?? []) {
-        if (run.resultsThreadId === change.threadId || run.sourceThreadId === change.threadId) {
-          syncRoutineRunToSource(run);
-        }
+      for (const run of routines?.runsOfThreads(new Set(change.threadIds)) ?? []) {
+        try { syncRoutineRunToSource(run); } catch (error) { console.error("routines: a run kept its deleted destination", error); }
       }
       broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() });
       break;
