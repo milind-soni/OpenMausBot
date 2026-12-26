@@ -10,7 +10,7 @@ const snapshot = z.object({
   cursor: z.string().optional(),
   target: z.object({ kind: z.enum(["room", "bot"]), id: z.string() }),
   viewer: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("sole"), person: z.string().optional() }),
+    z.object({ kind: z.literal("sole"), person: z.string().optional(), items: z.array(z.string()) }),
     z.object({
       kind: z.literal("team"), person: z.string(), revision: z.string().optional(),
       recipient: z.string().optional(), items: z.array(z.string()),

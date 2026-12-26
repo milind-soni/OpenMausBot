@@ -4058,7 +4058,7 @@ const { readCursor, prepareArchiveRead } = createArchiveRead({
   journal: archiveJournal(DATA_DIR),
   store, personRooms, team: Boolean(CLOUD_TEAM), live: id => sessions.isLive(id), soleViewer: auth => !severalPeople() && (!CLOUD_PERSONAL || cloudOwnerSession(auth)),
   inbox: teamMessages.inbox, archiveRecipient: teamMessages.archiveRecipient,
-  privateTo: teamHost.privateTo, seen: teamMessages.seen, pending: id => coordinator.awaitingAnswer(id) || Boolean(openPersonCard(id)) || teamMessages.inbox.openAsks(id) > 0 || teamMessages.inbox.waiting(id).length > 0,
+  privateTo: teamHost.privateTo, place: teamMessages.archivePlace, pending: id => coordinator.awaitingAnswer(id) || Boolean(openPersonCard(id)) || teamMessages.inbox.openAsks(id) > 0 || teamMessages.inbox.waiting(id).length > 0,
 });
 function publicGroupState(record: GroupRecord): WireGroup {
   // The organization library's part hashes stay server-side.

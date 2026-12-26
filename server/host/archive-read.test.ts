@@ -20,7 +20,7 @@ function fixture() {
   } as unknown as Store;
   const { prepareArchiveRead } = createArchiveRead({
     journal, archiveRecipient: () => undefined, inbox: { archiveItems: () => [], archiveSeen: vi.fn() },
-    store, pending, seen, personRooms: { reads: null }, team: false, live: () => true,
+    store, pending, place: { archiveItems: () => ["original"], archiveSeen: seen }, personRooms: { reads: null }, team: false, live: () => true,
     soleViewer: () => true, privateTo: () => null,
   });
   const commit = prepareArchiveRead({ kind: "loopback", desktopViewer: true, scopes: [] }, "task")!;
@@ -64,7 +64,7 @@ it("marks only the archiver's room copies present before the archive save", () =
     groupTaskByThread: () => ({ archivedAt: 123, archiveReadId: "room-generation" }),
   } as unknown as Store;
   const { prepareArchiveRead } = createArchiveRead({
-    journal: { prepare: () => "room-generation", finish: vi.fn() }, archiveRecipient: () => reader, store, pending: () => false, seen, inbox: { archiveItems, archiveSeen },
+    journal: { prepare: () => "room-generation", finish: vi.fn() }, archiveRecipient: () => reader, store, pending: () => false, place: { archiveItems: () => [], archiveSeen: seen }, inbox: { archiveItems, archiveSeen },
     personRooms: { reads: { unreadRevision: () => revision } as never, personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
     team: true, live: () => true, soleViewer: () => false, privateTo: () => null,
   });
@@ -85,7 +85,7 @@ it("binds the snapshot to the archive and ignores a manual unread before commit"
   expect(commit.archiveReadId).toBe("generation");
   expect(journal.prepare).toHaveBeenCalledWith({
     threadId: "task", newest: "report", cursor: "report",
-    target: { kind: "bot", id: "bot" }, viewer: { kind: "sole" },
+    target: { kind: "bot", id: "bot" }, viewer: { kind: "sole", items: ["original"] },
   });
   invalidate();
   commit();
@@ -97,7 +97,8 @@ it("binds the snapshot to the archive and ignores a manual unread before commit"
 it("keeps the snapshot when inbox persistence fails", () => {
   const { journal, commit, seen } = fixture();
   seen.mockImplementation(() => { throw new Error("storage"); });
-  expect(commit).toThrow("storage");
+  expect(commit).not.toThrow();
+  expect(seen).toHaveBeenCalledWith("task", ["original"]);
   expect(journal.prepare).toHaveBeenCalledOnce();
   expect(journal.finish).not.toHaveBeenCalled();
 });

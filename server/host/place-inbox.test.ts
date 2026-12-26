@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -526,4 +526,22 @@ describe("the inbox of a place that is no team's", () => {
       expect(f.inbox.count(SHELL)).toBe(0);
     });
   });
+});
+
+it("archives only the original owner copies and rolls back a failed write", () => {
+  const f = setup();
+  f.inbox.message("eli", "eli-main", "Original");
+  const ids = f.inbox.archiveItems(OWNER, "eli-main");
+  expect(ids).toHaveLength(1);
+  expect(f.inbox.archiveItems(GUEST, "eli-main")).toEqual([]);
+  f.inbox.message("eli", "eli-main", "Later");
+  const file = join(f.dataDir, PLACE_INBOX_FILE);
+  rmSync(file);
+  mkdirSync(file);
+  expect(() => f.inbox.archiveSeen("eli-main", ids)).toThrow();
+  expect(f.inbox.archiveItems(OWNER, "eli-main")).toHaveLength(2);
+  rmSync(file, { recursive: true });
+  f.inbox.archiveSeen("eli-main", ids);
+  expect(f.inbox.archiveItems(OWNER, "eli-main")).toHaveLength(1);
+  expect(f.inbox.archiveItems(OWNER, "eli-main")).not.toContain(ids[0]);
 });

@@ -1,6 +1,7 @@
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Store } from "../store.ts";
+import type { PlaceInbox } from "./place-inbox.ts";
 import type { PersonInbox } from "./person-inbox.ts";
 import type { createPersonRooms } from "./room-reads.ts";
 
@@ -19,7 +20,7 @@ interface ArchiveReadDeps {
   pending(threadId: string): boolean;
   inbox: Pick<PersonInbox, "archiveItems" | "archiveSeen">;
   archiveRecipient(auth: RequestAuth): string | undefined;
-  seen(auth: RequestAuth, threadId: string): void;
+  place: Pick<PlaceInbox, "archiveItems" | "archiveSeen"> | null | undefined;
 }
 
 export function createArchiveRead(deps: ArchiveReadDeps) {
@@ -36,7 +37,9 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     if (!deps.team && !deps.soleViewer(auth)) return;
     const person = auth.kind === "session" ? personKey(auth.session) : undefined;
     const recipient = deps.team ? deps.archiveRecipient(auth) : undefined;
-    const items = recipient ? deps.inbox.archiveItems(recipient, threadId) : [];
+    const items = deps.team
+      ? (recipient ? deps.inbox.archiveItems(recipient, threadId) : [])
+      : deps.place?.archiveItems(auth, threadId) ?? [];
     function snapshot(): ArchiveSnapshot | undefined {
       const room = store.groupByThread(threadId);
       const bot = room ? undefined : store.botByThread(threadId);
@@ -46,7 +49,7 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
         target: room ? { kind: "room", id: room.id } : { kind: "bot", id: bot!.id },
         viewer: deps.team && person
           ? { kind: "team", person, recipient, items, revision: personRooms.reads?.unreadRevision(room?.id, person, threadId) }
-          : { kind: "sole", person },
+          : { kind: "sole", person, items },
       };
     }
     const saved = snapshot();
@@ -78,12 +81,16 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
         }
       }
       if (!unchanged()) return;
-      if (!deps.team) deps.seen(auth, threadId);
+      if (!deps.team) deps.place?.archiveSeen(threadId, items);
       else if (recipient && items.length) deps.inbox.archiveSeen(recipient, threadId, items);
     };
     return Object.assign(() => {
-      apply();
-      deps.journal.finish(archiveReadId);
+      try {
+        apply();
+        deps.journal.finish(archiveReadId);
+      } catch {
+        console.warn("Archive saved but read state is pending recovery");
+      }
     }, { archiveReadId });
   }
 
