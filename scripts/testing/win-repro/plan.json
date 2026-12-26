@@ -1,4 +1,3 @@
-{ "vendorRun": "51951632407", "runs": [
-  { "engine": "candidate", "suites": ["update", "goingback", "eight"] },
-  { "engine": "0.36.0-omb.1", "suites": ["eight"] }
+{ "vendorRun": "51951632407", "stopAfterMs": 540000, "runs": [], "tests": [
+  { "engine": "candidate", "files": ["scripts/testing/browser-identity.e2e.test.ts", "scripts/testing/browser-passkey.e2e.test.ts", "scripts/testing/browser-fill.e2e.test.ts", "scripts/testing/browser-script.e2e.test.ts", "scripts/testing/browser-evidence.e2e.test.ts", "scripts/testing/browser-input.e2e.test.ts"] }
 ] }
