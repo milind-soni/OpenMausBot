@@ -136,6 +136,22 @@ describe("someone leaving while a save fails", () => {
     expect([again.audienceOf("plan"), started().audienceOf("budget")]).toEqual([memberAudience(ana), memberAudience(ana)]);
   });
 
+  it("keeps the later share of a conversation when the earlier copy is repaired first", () => {
+    const file = join(dir, CONVERSATION_SHARES_FILE), good: Buffer[] = [];
+    for (const [at, to] of [[1, ana], [2, "team"]] as const) {
+      const { starters, shares } = started();
+      starters.set("plan", ben);
+      shares.share("plan", ben, to, at);
+      good.push(readFileSync(file));
+      writeFileSync(file, `{ broken ${at}`);
+      started().shares.share(`other-${at}`, rui, ana);
+    }
+    const kept = (words: string) => readdirSync(dir).map((name) => join(dir, name)).find((path) => path.includes(".unreadable") && readFileSync(path, "utf8") === words)!;
+    for (const at of [1, 2]) { writeFileSync(kept(`{ broken ${at}`), good[at - 1]!); started(); }
+    expect(started().shares.audienceOf("plan")).toBe("team");
+    expect(readdirSync(dir).some((name) => name.includes(".unreadable"))).toBe(false);
+  });
+
   it("keeps a second file that can't be read beside the first", () => {
     const file = join(dir, CONVERSATION_SHARES_FILE);
     for (const broken of ["{ first", "{ second"]) {

@@ -161,14 +161,17 @@ describe("how it keeps its records", () => {
 
 it("keeps the keys of a teammate who left shut while that can't be saved, and takes them once it can", () => {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-revoke-")), file = join(dir, "bot-api.json"), manager = new BotApiManager({ file });
-  const key = manager.enable("b1", "p_dan").key, saved = readFileSync(file);
+  const key = manager.enable("b1", "p_dan").key;
+  manager.enable("b2", "p_dan");
+  manager.configurePlatform("b2", "enable", "p_dan");
+  const saved = readFileSync(file);
   rmSync(file);
   mkdirSync(file);
   expect(() => manager.revokeMintedBy("p_dan")).toThrow();
   expect(manager.authorize("b1", key)).toBe(false);
   rmSync(file, { recursive: true });
   writeFileSync(file, saved);
-  expect(manager.revokeMintedBy("p_dan")).toEqual(["b1"]);
+  expect(manager.revokeMintedBy("p_dan").sort()).toEqual(["b1", "b2"]);
   expect(new BotApiManager({ file }).enabled("b1")).toBe(false);
   rmSync(dir, { recursive: true, force: true });
 });

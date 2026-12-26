@@ -104,11 +104,15 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     const everyRoutine = deps.routines();
     const ownRoutines = everyRoutine.filter((routine) => routine.home === person);
     const written = everyRoutine.filter((routine) => routine.home === null && routine.writer === person);
-    for (const routine of written) {
+    const failed: unknown[] = [];
+    for (const routine of written) try {
       deps.handRoutine(routine.id, person);
       deps.record({ category: "bot", action: "routine.handover", target: { kind: "routine", id: routine.id, name: routine.name }, after: { owner: null } });
+    } catch (failure) {
+      failed.push(failure);
     }
     try {
+      if (failed.length) throw failed[0];
       deps.sharesLeft?.(person);
     } catch (error) {
       // The request comes again, for as long as it takes: until then nothing of theirs acts for somebody who is gone.

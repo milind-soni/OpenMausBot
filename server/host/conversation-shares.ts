@@ -60,11 +60,13 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
     shares = next;
     shareKeys = keys();
   };
-  // A copy kept aside can be read again (repaired, or by a version that knows more): what was shared since stays.
-  if (deps.team && !unread) for (const path of keptAside().reverse()) {
+  // A copy kept aside can be read again (repaired, or by a version that knows more). Copies come back in any order, at
+  // different starts, so of two shares of one conversation the later one holds.
+  if (deps.team && !unread) for (const path of keptAside()) {
     const aside = read(path);
     if (aside) try {
-      const both = { ...aside, ...shares };
+      const both = { ...aside };
+      for (const [threadId, share] of Object.entries(shares)) if (!both[threadId] || both[threadId].at <= share.at) both[threadId] = share;
       if (Object.keys(both).length > MAX_SHARES) throw new Error(`together with what was shared since, that is more than ${MAX_SHARES}`);
       save(both);
       rmSync(path);
