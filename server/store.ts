@@ -40,7 +40,7 @@ import { parseConnectorTools } from "./connector-tools.ts"; import { recoverThre
 import { sameModelSelection } from "../shared/thread-model.ts";
 import { initialGreetingMessage } from "./initial-greeting.ts"; import { createDefaultBot, defaultBotRefusal, type DefaultBotIntro } from "./default-bot.ts";
 import { appsFromCreator } from "./inherited-apps.ts"; import { newBotOwner, sharedAsMaker, sharedUnlessRestricted, type NewBotSharingRule } from "./new-bot-sharing.ts";
-import { isLinearPath, ThreadCache, type ThreadState } from "./thread-cache.ts"; import { openCardPath, type JudgedRow } from "./open-card-path.ts";
+import { isLinearPath, ThreadCache, type ThreadState } from "./thread-cache.ts"; import { openCardPath, type JudgedRow } from "./open-card-path.ts"; import { branchEnd, type BranchEnd } from "./branch-end.ts";
 import { lastMessageId, messagesBefore, newestMessageId } from "./thread-history.ts";
 import { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
 import { buildTask, newTaskIdentity, reopenForAsk, taskCountsAsBotUnread, threadTitleFrom, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
@@ -52,10 +52,7 @@ import { afterNewLine } from "./room-thread-close.ts";
 import { activeGroupTask, applyGroupTaskPinnedMessage, groupTaskByThread, groupTasks, migrateGroupTaskRead, mirrorActiveGroupTask, refreshGroupUnread, setGroupTaskRead, syncGroupReadPatch } from "./group-task-state.ts";
 export { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
 export { threadTitleFrom, UNTITLED_THREAD } from "./task-record.ts";
-export type {
-  BotActivity, GroupDefaultResponder, OptionCardData,
-  Surface,
-} from "../shared/wire.ts";
+export type { BotActivity, GroupDefaultResponder, OptionCardData, Surface } from "../shared/wire.ts";
 export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
@@ -252,7 +249,7 @@ export class Store {
   private readonly desktopReceipts: Set<string>;
   bots: BotRecord[] = []; /** Bots that live in another of the person's places (server/bot-link/), by their address here: found by id, never listed, counted, saved, moved or backed up. */ standIns = new Map<string, BotRecord>();
   groups: GroupRecord[] = []; /** Told before a delete of these conversations is tried; "thread.deleted" follows only for those that went. Must not throw. */ threadsGoing: (threadIds: readonly string[]) => void = () => {};
-  private threads = new ThreadCache(() => this.busyThreadIds());
+  private threads = new ThreadCache(() => this.busyThreadIds()); /** What lists show of conversations that are not loaded (host/snapshot-tail.ts). */ readonly tails: Pick<ThreadCache, "keptTail" | "keepTail"> = this.threads;
   private defaultSelection: () => ModelSelection;
   private completeNewBotSelection: (selection: ModelSelection) => ModelSelection;
   private driverKindOf: (instanceId: string) => string | undefined;
@@ -1083,6 +1080,9 @@ export class Store {
 
   /** The newest rows of activePath, back at least to each of `messageIds` that is on it. */
   activePathBackTo(threadId: string, messageIds: readonly string[]): readonly JudgedRow[] { return openCardPath(this.threads, threadId, messageIds) ?? this.activePath(threadId); }
+
+  /** activePath from its newest message back, read only as far as the caller goes. */
+  branchEnd(threadId: string): BranchEnd { return branchEnd(this.threads, threadId); }
 
   markTerminalAssistantMessage(threadId: string, turnId: string): Message | null {
     const t = this.thread(threadId);
