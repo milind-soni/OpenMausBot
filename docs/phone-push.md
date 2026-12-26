@@ -361,6 +361,12 @@ start themselves, in the chat the bot rang from.
   refuses it on any turn that is not the owner's own (the phone tools' rule). It
   rings, waits up to 35 seconds and tells the bot `answered`, `declined`, `missed`
   or `unavailable` (no phone, a limit, the relay refused).
+- **Per bot.** A bot's `mayCallPhone: false` (May call your phone in its desktop
+  settings, May call me on a paired phone, which may set it through
+  `capabilities.botFields`) leaves `call_phone` out for that bot, and the server
+  answers its ring `unavailable` without ringing. Absent means yes, so the phone's
+  switch alone decides until the owner turns a bot off. The desktop shows the
+  switch when `phoneRing` in its config says a bot could ring a phone now.
 - **Limits, on the server.** One ring at a time per phone, a bot once in 10
   minutes, a phone 4 times an hour, and a ring lasts 30 seconds. Rings count in the
   phone's hourly push cap as asks. Quiet hours are the phone's own Focus or Do Not
@@ -376,8 +382,8 @@ start themselves, in the chat the bot rang from.
   phone's ring is `404`, and the same answer twice is not. `answered` is followed by
   the phone's ordinary `POST /api/live/session`.
 - **Not in v1.** Cloud homes relayed by their Admin (the Admin has no ring route
-  yet; a home with its own installation credential can ring), rooms, a per-bot
-  switch, quiet hours of our own.
+  yet; a home with its own installation credential can ring), rooms, quiet hours
+  of our own.
 
 ## Always-on and the grace period
 

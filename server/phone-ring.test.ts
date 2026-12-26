@@ -136,10 +136,10 @@ function fakePush(keys: string[] = [PHONE]) {
   };
 }
 
-function rings(options: { keys?: string[]; owner?: (key: string) => boolean; waitMs?: number } = {}) {
+function rings(options: { keys?: string[]; owner?: (key: string) => boolean; botMayRing?: (botId: string) => boolean; waitMs?: number } = {}) {
   const fake = fakePush(options.keys);
   let next = 0;
-  const manager = new PhoneRings({ push: fake.push, ownerPhone: options.owner ?? (() => true), now: () => clock, waitMs: options.waitMs ?? 50, newId: () => `ring_${++next}` });
+  const manager = new PhoneRings({ push: fake.push, ownerPhone: options.owner ?? (() => true), botMayRing: options.botMayRing ?? (() => true), now: () => clock, waitMs: options.waitMs ?? 50, newId: () => `ring_${++next}` });
   return { manager, ...fake };
 }
 
@@ -203,6 +203,20 @@ describe("ringing the owner's phone", () => {
     refused.refuse();
     expect(refused.manager.available()).toBe(true);
     expect(await refused.manager.ring(bot())).toMatchObject({ outcome: "unavailable" });
+  });
+
+  it("is unavailable to a bot whose May call your phone is off, and lists call_phone for the others only", async () => {
+    const { manager, sent } = rings({ botMayRing: (botId) => botId !== "bot_quiet" });
+    expect(manager.available()).toBe(true);
+    expect(manager.available("bot_quiet")).toBe(false);
+    expect(manager.available("bot_1")).toBe(true);
+    expect(await manager.ring(bot("bot_quiet"))).toEqual({ outcome: "unavailable", why: "Your owner turned off May call your phone for you." });
+    expect(sent).toEqual([]);
+    // The refused bot spent none of the phone's limits.
+    const pending = manager.ring(bot("bot_1"));
+    await settle();
+    manager.answer(PHONE, "ring_1", "answered");
+    expect((await pending).outcome).toBe("answered");
   });
 
   it("rings a phone once at a time, a bot once in 10 minutes and a phone 4 times an hour", async () => {
