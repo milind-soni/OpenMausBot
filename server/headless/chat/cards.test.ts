@@ -121,11 +121,18 @@ describe("a bot that asks leave", () => {
     expect(answers(chat)).toEqual([{ requestId: "r1", behavior: "allow" }]);
   });
 
-  it("writes hidden characters out, and says when the card holds only the beginning", async () => {
+  it("writes hidden characters out", async () => {
     const chat = await sit([ask({ subtitle: "echo hi \u001b]0; rm -rf ~ \u0007 # \u202elmth.x" })]);
     expect(card(chat.see())).toContain("echo hi \\u001b]0; rm -rf ~ \\u0007 # \\u202elmth.x");
-    const long = await sit([ask({ subtitle: "x".repeat(200) })]);
-    expect(card(long.see())).toContain("Only its first 200 characters are shown.");
+  });
+
+  it("says when there may be more than it shows, whatever the bot wrote there", async () => {
+    const says = async (subtitle: string) => card((await sit([ask({ subtitle })])).see()).includes("There may be more than is shown here.");
+    const full = (start: string) => start.padEnd(200, ".");
+    const cut = [full("make"), full("ls\nReason: only to look"), `${full("make")}\nReason: to build`, `${full("ls\nReason: only to look")}\nReason: to build`, "curl -u \u00abredacted 12 chars\u00bb a.example"];
+    expect(await Promise.all(cut.map(says))).toEqual(cut.map(() => true));
+    const whole = ["make", "make\nReason: to build", `make\nReason: ${full("to build")}`, full("make").slice(1), `${full("make")}.`];
+    expect(await Promise.all(whole.map(says))).toEqual(whole.map(() => false));
   });
 
   it("lists what a tool is given field by field, and names the server it belongs to", async () => {

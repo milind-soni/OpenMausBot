@@ -1,9 +1,9 @@
 import type { OptionCardData } from "../../../shared/wire.ts";
-import { COMMAND_SUMMARY_MAX } from "../../tool-summary.ts";
+import { COMMAND_SUMMARY_MAX, previewIsPartial } from "../../tool-summary.ts";
 import { highlight } from "../../terminal/highlight.ts";
 import type { Key } from "../../terminal/keys.ts";
 import { fit, hang, restyle, span, type Line } from "../../terminal/style.ts";
-import { plainLines, spelledOut, textWidth } from "../../terminal/text.ts";
+import { plainLines, spelledCommand, spelledOut, textWidth } from "../../terminal/text.ts";
 import type { Theme } from "../../terminal/theme.ts";
 import { cardTitle, detailsOf, type Detail } from "../card-words.ts";
 import { cardHead, cardPanel, indented, indentOf, type Card, type CardKey, type CardLook, type Said } from "./card.ts";
@@ -16,9 +16,11 @@ const LONGEST_NAME = 20;
 const RUNS_COMMANDS = new Set(["Bash", "shell"]);
 const REASON = "\nReason: ";
 
-/** The server keeps no more than this of what a tool is given, and does not say that there was more. */
+/** The server keeps no more than this of what a tool is given, and does not say that there was more.
+ * Security invariant: the bot may write anything in there, a reason too, so only the place of the server's own counts, or a secret left out, which can move it. */
 const cutShort = ({ subtitle, tool, commandAllowlist, outboundRequest, yourComputer }: OptionCardData): boolean =>
-  Boolean(tool) && !commandAllowlist && !outboundRequest && !yourComputer && subtitle.split(REASON)[0]!.length === COMMAND_SUMMARY_MAX;
+  Boolean(tool) && !commandAllowlist && !outboundRequest && !yourComputer
+  && (subtitle.length === COMMAND_SUMMARY_MAX || subtitle.startsWith(REASON, COMMAND_SUMMARY_MAX) || previewIsPartial(subtitle));
 
 /** Everything a yes lets happen. */
 function wholeOf({ title, subtitle, commandAllowlist, yourComputer }: OptionCardData): string {
@@ -104,7 +106,7 @@ export class Approval implements Card {
     if (this.laid?.key !== key) {
       const whole = wholeOf(this.card);
       const command = RUNS_COMMANDS.has(this.card.tool ?? "");
-      this.laid = { key, rows: command ? plainLines(spelledOut(whole)).flatMap((line) => hang([], [], highlight(line, "sh", theme), columns)) : detailLines(detailsOf(whole), columns, theme) };
+      this.laid = { key, rows: command ? plainLines(spelledCommand(whole)).flatMap((line) => hang([], [], highlight(line, "sh", theme), columns)) : detailLines(detailsOf(whole), columns, theme) };
     }
     return this.laid.rows;
   }
@@ -117,7 +119,7 @@ export class Approval implements Card {
     const rows = this.rows(inside, theme);
     const gap: Line[] = tight ? [] : [[]];
     const said = [...(this.card.held ? hang([], [], [span(this.card.held, theme.muted)], inside) : []),
-      ...(this.cut ? hang([], [], [span(`Only its first ${COMMAND_SUMMARY_MAX} characters are shown. There may be more.`, theme.warn)], inside) : [])];
+      ...(this.cut ? hang([], [], [span("There may be more than is shown here.", theme.warn)], inside) : [])];
     const notes = said.length ? [...gap, ...said] : [];
     const [edges, choice] = [tight ? 0 : 2, 1];
     const room = Math.min(most - edges - head.length - notes.length - 2 * gap.length - choice, this.turned ? Infinity : GLANCE);

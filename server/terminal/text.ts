@@ -10,13 +10,17 @@ const UNSAFE_ALL = new RegExp(UNSAFE.source, "gu");
 /** Security invariant: every string that reaches a terminal passes through here, whoever wrote it. */
 export const visible = (text: string): string => (UNSAFE.test(text) ? text.replace(UNSAFE_ALL, "") : text);
 
-// The joiners stay: ordinary words of some languages are written with them.
-const HIDDEN = /(?![\n\t\u200c\u200d])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
-/** Security invariant: words a person says yes to pass through here first. Left out, a hidden character could take the rest of a command with it. */
-export const spelledOut = (text: string): string => text.replace(/\r\n/g, "\n").replace(HIDDEN, (glyph) => {
+// What nobody would see. A joiner or a variation of the character before it stays: emoji and the words of some languages are written with them.
+const HIDDEN = /(?!(?<=[^\p{ASCII}\p{DI}\p{Cf}]\p{VS}?)[\u200c\u200d\p{VS}]|\ufe0f\u20e3)(?![\n\t])[\p{Cc}\p{Cf}\p{DI}\u2028\u2029\u2800]/gu;
+const OTHER_SPACES = /(?! )\p{Zs}/gu;
+const written = (glyph: string): string => {
   const code = glyph.codePointAt(0)!.toString(16);
   return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`;
-});
+};
+/** Security invariant: words a person says yes to pass through here first. Left out, a hidden character could take the rest of a command with it. */
+export const spelledOut = (text: string): string => text.replace(/\r\n/g, "\n").replace(HIDDEN, written);
+/** A shell takes any other space for a letter. */
+export const spelledCommand = (text: string): string => spelledOut(text).replace(OTHER_SPACES, written);
 
 const TAB = 4;
 // stripVTControlCharacters leaves the address of some OSC 8 links behind as text (nodejs/node#64313).
