@@ -154,6 +154,20 @@ it("sends a call on with the token another renewal brought while it was under wa
   expect(oauth.counts.refresh).toBe(0);
 });
 
+it("does not send a refused call again for an engine that left while the token was renewed", async () => {
+  await start({ oauth: { tokenDelayMs: 1_000 } });
+  const { url, headers } = (await mounted()).docs as RemoteMcpSpec, ended = `Bearer ${await access()}`, before = mcp.seenHeaders.length;
+  const send = (signal: AbortSignal) => fetch(url, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), signal });
+  await endToken();
+  const engine = new AbortController(), left = send(engine.signal).then(() => "answered", () => "left");
+  await expect.poll(() => mcp.seenHeaders.length).toBe(before + 1);
+  engine.abort();
+  expect(await left).toBe("left");
+  // This call waits for the same renewal, so it goes out after the first one would.
+  expect((await send(soon())).status).toBe(200);
+  expect(mcp.seenHeaders.slice(before).filter(({ authorization }) => authorization !== ended)).toHaveLength(1);
+});
+
 it("says so once when a renewed token is refused too, and does not go on renewing", async () => {
   await start({ mcp: { guard: "tools/call", acceptBearer: () => false } });
   const client = await engine();

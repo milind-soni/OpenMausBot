@@ -45,9 +45,9 @@ it("a server someone signed in to keeps working when the sign-in's token ends du
     await expect.poll(async () => (await api("GET", "/api/mcp/servers")).servers[0].auth, { timeout: 20_000 }).toBe("signed-in");
 
     const iris = (await api("POST", "/api/bots", { name: "Iris" }, 201)).bot;
-    const turn = async (text: string, sendId: string, threadId = iris.threadId) => {
+    const turn = async (text: string, sendId: string, threadId = iris.threadId, to = `/api/bots/${iris.id}`) => {
       rmSync(gate, { force: true });
-      await api("POST", `/api/bots/${iris.id}/messages`, { threadId, text, sendId }, 202);
+      await api("POST", `${to}/messages`, { threadId, text, sendId }, 202);
       let engine: any;
       await expect.poll(() => {
         engine = existsSync(fixture.fixtureDumpPath) ? JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) : null;
@@ -96,6 +96,15 @@ it("a server someone signed in to keeps working when the sign-in's token ends du
     const ahead = await turn("Read them in another chat", "signed-in-mcp-e2e-send-0003", task.threadId);
     expect(ahead.pid).toBe(pid);
     expect(ahead.mcpConfig.mcpServers.docs).toEqual(servers.docs);
+
+    // In a room too, with a bearer of the room's own.
+    await endTurn();
+    const bob = (await api("POST", "/api/bots", { name: "Bob" }, 201)).bot;
+    const { group } = await api("POST", "/api/groups", { name: "Studio", memberIds: [iris.id, bob.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: iris.id } } }, 201);
+    const there = (await turn("Read them in the room", "signed-in-mcp-e2e-send-0004", group.threadId, `/api/groups/${group.id}`)).mcpConfig.mcpServers.docs;
+    expect(there).toEqual({ ...docs, headers: { authorization: expect.stringMatching(/^Bearer /) } });
+    expect(there.headers.authorization).not.toBe(docs.headers.authorization);
+    expect(await (await connect(there))()).toEqual(ran);
 
     await api("PATCH", "/api/mcp/servers/docs", { enabled: false });
     expect(await call()).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("was changed or turned off") }] });
