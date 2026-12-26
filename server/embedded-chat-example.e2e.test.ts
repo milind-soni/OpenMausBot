@@ -7,7 +7,7 @@ import { createServer, request, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { transformSync } from "esbuild";
+import { buildSync } from "esbuild";
 import { Window } from "happy-dom";
 import { afterEach, expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
@@ -29,11 +29,8 @@ function installExample(): string {
   cleanups.push(() => removeTempDir(dir));
   cpSync(join(root, "examples", "embedded-chat"), dir, { recursive: true });
   const sdk = join(dir, "node_modules", "@mausbot", "sdk"), source = join(root, "packages", "mausbot-sdk");
-  mkdirSync(join(sdk, "dist"), { recursive: true });
   cpSync(join(source, "package.json"), join(sdk, "package.json"));
-  for (const file of readdirSync(join(source, "src")).filter((name) => /^\w+\.ts$/.test(name))) {
-    writeFileSync(join(sdk, "dist", file.replace(/ts$/, "js")), transformSync(readFileSync(join(source, "src", file), "utf8"), { loader: "ts" }).code);
-  }
+  buildSync({ entryPoints: [join(source, "src", "index.ts")], outfile: join(sdk, "dist", "index.js"), bundle: true, format: "esm", platform: "node" });
   return dir;
 }
 
