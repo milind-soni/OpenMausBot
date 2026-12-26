@@ -1,4 +1,1 @@
-{ "vendorRun": "51940600862", "stopAfterMs": 270000, "tests": [{ "engine": "candidate", "files": [
-  "scripts/testing/browser-fill.e2e.test.ts", "scripts/testing/browser-script.e2e.test.ts", "scripts/testing/browser-evidence.e2e.test.ts",
-  "scripts/testing/browser-input.e2e.test.ts"
-] }] }
+{ "vendorRun": "51945741801", "runs": [{ "engine": "candidate", "suites": ["enginetests", "direct", "cold", "deaths", "killed"] }] }
