@@ -31,7 +31,7 @@ function fixture(initial: BotRecord[]) {
   };
   const routes = createBotAccessBulkRoutes({
     store,
-    levelOf: (_auth, id) => id === "locked" ? "view" : "edit",
+    levelOf: (_auth, id) => id === "locked" ? "view" : id === "hidden" ? "none" : "edit",
     wireBot: (one) => one as never,
     record: (_auth, row) => records.push(row),
     now: () => 1_000,
@@ -111,5 +111,16 @@ describe("bulk connected-app access", () => {
       .toMatchObject({ status: 404 });
     expect(await f.call("/api/bots/access/bulk-apply", { sourceBotId: "source", targetBotIds: ["source", "target"] }))
       .toMatchObject({ status: 400 });
+  });
+
+  it("answers for a bot hidden from the caller as for one that does not exist, wherever it is named", async () => {
+    const f = fixture([bot("source", "Source"), bot("locked", "Locked"), bot("hidden", "Hidden"), bot("target", "Target", { connectorScopes: { apps: {} } })]);
+    const ask = (sourceBotId: string, ...targetBotIds: string[]) => f.call("/api/bots/access/bulk-apply", { sourceBotId, targetBotIds, confirmWiden: true });
+    for (const named of [(id: string) => ask(id, "target"), (id: string) => ask("source", id), (id: string) => ask("source", "target", id), (id: string) => ask("source", "locked", id), (id: string) => ask("locked", id)]) {
+      const answer = await named("hidden");
+      expect(answer).toMatchObject({ status: 404 });
+      expect(answer).toEqual(await named("missing"));
+    }
+    expect(f.store.patchBotsConnectorAccess).not.toHaveBeenCalled();
   });
 });

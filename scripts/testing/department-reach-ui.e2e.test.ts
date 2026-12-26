@@ -59,7 +59,7 @@ async function openApp(token: string, session = "r0") {
     throw new Error(`${js} never held`, { cause });
   });
   const skin = async (name: string) => {
-    await evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(name)}); return true; })`);
+    await evaluate(`document.documentElement.dataset.skin = ${JSON.stringify(name)}; true`);
     await new Promise((resolve) => setTimeout(resolve, 700));
   };
   return {
@@ -110,7 +110,7 @@ async function openApp(token: string, session = "r0") {
     olive = (await team.pair(OLIVE)).token!;
     firstReach = await reachNow();
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     await team.as(olive, "PUT", "/api/me/welcome", { welcomed: true });
 
     // A department's Chief is one nobody owns, and every bot a member makes on a Team Cloud is that member's: the team's
@@ -196,7 +196,7 @@ async function openApp(token: string, session = "r0") {
       await app!.until(`!${DIALOG}.querySelector('[data-department-reach="${reach}"]').disabled`);
       await app!.evaluate(`${DIALOG}.querySelector('[data-department-reach="${reach}"]').click(); true`);
       await expect.poll(reachNow, { timeout: 20_000 }).toBe(reach);
-      const settled = ["open", "chiefs", "closed"].map((one) => one === reach ? `${one}*` : one).join(" ");
+      const settled = ["open", "chiefs", "closed", "coordinator"].map((one) => one === reach ? `${one}*` : one).join(" ");
       await expect.poll(shown, { timeout: 20_000, interval: 400 }).toBe(settled);
     };
     await pick("closed");

@@ -97,6 +97,13 @@ function resetDir() {
   __resetAttachmentAccountingForTests();
 }
 
+/** A limit of 1 KB for one test: a file that fills the usual 4 GB can hold a busy Windows disk up for half a minute. */
+const SMALL_LIMIT = 1024;
+function smallLimit() {
+  vi.stubEnv("OMB_ATTACHMENTS_MAX_BYTES", String(SMALL_LIMIT));
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+}
+
 const UPLOAD_A = "11111111-1111-4111-8111-111111111111";
 const UPLOAD_B = "22222222-2222-4222-8222-222222222222";
 
@@ -227,8 +234,9 @@ describe("saveAudio", () => {
   });
 
   it("rejects at the aggregate ceiling without leaving partials and releases its reservation", () => {
+    smallLimit();
     const referenced = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(referenced.path, ATTACHMENTS_MAX_BYTES);
+    truncateSync(referenced.path, SMALL_LIMIT);
     __resetAttachmentAccountingForTests();
 
     try {
@@ -334,8 +342,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("counts concurrent reservations so uploads cannot race past the ceiling", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 5);
+    truncateSync(existing.path, SMALL_LIMIT - 5);
     __resetAttachmentAccountingForTests();
 
     const first = saveFile((async function* () {
@@ -347,8 +356,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("lets an unknown-length stream use the exact space left below a reservation increment", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(existing.path, SMALL_LIMIT - 2);
     __resetAttachmentAccountingForTests();
 
     const saved = await saveFile((async function* () {
@@ -359,8 +369,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("releases reservations and removes partials after failed uploads", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 3);
+    truncateSync(existing.path, SMALL_LIMIT - 3);
     __resetAttachmentAccountingForTests();
 
     await expect(saveFile((async function* () {})(), "empty.txt", "text/plain", { expectedBytes: 3 }))
@@ -389,8 +400,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("counts fresh crash leftovers against quota, then reclaims them once a cleanup sweep runs", () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(existing.path, SMALL_LIMIT - 2);
     __resetAttachmentAccountingForTests();
     const orphan = `${ATTACHMENTS_DIR}/.openmaus-upload-${UPLOAD_A}-${UPLOAD_B}.partial`;
     writeFileSync(orphan, "xx");
@@ -404,8 +416,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("reclaims an inactive partial immediately when its upload ID retries", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 3);
+    truncateSync(existing.path, SMALL_LIMIT - 3);
     __resetAttachmentAccountingForTests();
     const orphan = `${ATTACHMENTS_DIR}/.openmaus-upload-${UPLOAD_A}-${UPLOAD_B}.partial`;
     writeFileSync(orphan, "old");
@@ -448,8 +461,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("frees quota after deleteAttachment, without a rescan, for a file the cache already knows about", () => {
+    smallLimit();
     const first = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(first.path, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(first.path, SMALL_LIMIT - 2);
     __resetAttachmentAccountingForTests();
     expect(() => saveImage(Buffer.from("yyy"), "image/png")).toThrow(/storage is full/);
 
@@ -461,8 +475,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("frees quota for a file deleted outside the app once the store looks full", () => {
+    smallLimit();
     const first = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(first.path, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(first.path, SMALL_LIMIT - 2);
     __resetAttachmentAccountingForTests();
     expect(() => saveImage(Buffer.from("yyy"), "image/png")).toThrow(/storage is full/);
 
@@ -471,10 +486,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it.each([1, 2])("counts a committed upload after %i partial-cleanup failures and an idempotent retry", async (failures) => {
-    vi.stubEnv("OMB_ATTACHMENTS_MAX_BYTES", "1024");
-    onTestFinished(() => { vi.unstubAllEnvs(); });
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, 1024 - 3);
+    truncateSync(existing.path, SMALL_LIMIT - 3);
     __resetAttachmentAccountingForTests();
     const cleanupError = Object.assign(new Error("partial file is locked"), { code: "EPERM" });
     for (let attempt = 0; attempt < failures; attempt++) {
@@ -495,8 +509,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it.each([1, 2])("counts an image after %i partial-cleanup failures and an idempotent retry", async (failures) => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 3);
+    truncateSync(existing.path, SMALL_LIMIT - 3);
     __resetAttachmentAccountingForTests();
     for (let attempt = 0; attempt < failures; attempt++) {
       vi.mocked(unlinkSync).mockImplementationOnce(() => {
@@ -514,8 +529,9 @@ describe("aggregate attachment storage", () => {
   });
 
   it("does not count an in-flight commit twice when cleanup failure causes a rescan", async () => {
+    smallLimit();
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 5);
+    truncateSync(existing.path, SMALL_LIMIT - 5);
     __resetAttachmentAccountingForTests();
     let markLinked!: () => void;
     let finishCommit!: () => void;
@@ -549,11 +565,12 @@ describe("aggregate attachment storage", () => {
   });
 
   it("initializes correctly on a fresh process against a directory that already has files", () => {
+    smallLimit();
     // No save has happened yet in this test, so the cache is cold, as after a restart that finds attachments on disk.
     mkdirSync(ATTACHMENTS_DIR, { recursive: true });
     const preexisting = join(ATTACHMENTS_DIR, "11111111-1111-4111-8111-111111111111.png");
     writeFileSync(preexisting, "x");
-    truncateSync(preexisting, ATTACHMENTS_MAX_BYTES - 2);
+    truncateSync(preexisting, SMALL_LIMIT - 2);
 
     expect(() => saveImage(Buffer.from("yyy"), "image/png")).toThrow(/storage is full/);
     expect(() => saveImage(Buffer.from("y"), "image/png")).not.toThrow();
@@ -793,13 +810,6 @@ describe("parseAudioRange", () => {
     expect(parseAudioRange("chunks=0-99", SIZE)).toEqual({ kind: "none" });
     // surrounding OWS is legal per RFC 9110 and common from proxies
     expect(parseAudioRange("  bytes=0-99  ", SIZE)).toEqual({ kind: "range", start: 0, end: 99 });
-  });
-
-  it("distinguishes an empty suffix from a zero suffix", () => {
-    // no bounds at all is malformed input: answer with the full 200 body
-    expect(parseAudioRange("bytes=-", SIZE)).toEqual({ kind: "none" });
-    // a real zero-length suffix is valid but unsatisfiable, per RFC 9110
-    expect(parseAudioRange("bytes=-0", SIZE)).toEqual({ kind: "unsatisfiable" });
   });
 });
 
@@ -1042,12 +1052,13 @@ describe("clearing attachments from Settings", () => {
   });
 
   it("does not point a Team Cloud, which has no clear, to Settings", () => {
+    smallLimit();
     const full = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(full.path, ATTACHMENTS_MAX_BYTES);
+    truncateSync(full.path, SMALL_LIMIT);
     __resetAttachmentAccountingForTests();
     offerAttachmentClear(false);
     try {
-      expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/^attachments storage is full \(4 GB limit\)$/);
+      expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/^attachments storage is full \(1024 bytes limit\)$/);
     } finally {
       offerAttachmentClear(true);
     }

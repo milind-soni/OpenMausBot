@@ -17,10 +17,16 @@ afterEach(() => {
 });
 const tempDir = () => { const dir = mkdtempSync(join(tmpdir(), "omb-stall-")); dirs.push(dir); return dir; };
 
-function heldMainThreadForStallWatchTest(ms: number): number {
+/** Holds the main thread until `done`, `ms` at most. Asked ten times a second, so the loop itself stays what a profile shows. */
+function heldMainThreadForStallWatchTest(ms: number, done: () => boolean): number {
   const until = Date.now() + ms;
-  let spins = 0;
-  while (Date.now() < until) spins += Math.sqrt(spins + 1) > 0 ? 1 : 0;
+  let spins = 0, ask = 0;
+  while (Date.now() < until) {
+    spins += Math.sqrt(spins + 1) > 0 ? 1 : 0;
+    if (Date.now() < ask) continue;
+    if (done()) break;
+    ask = Date.now() + 100;
+  }
   return spins;
 }
 
@@ -29,20 +35,29 @@ const waitFor = async (check: () => boolean, ms: number) => {
   while (!check() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
 };
 
+/** What `start` returns, once the watch's thread runs: it first clears what a stopped process left behind. */
+async function onceWatching<T>(dir: string, start: () => T): Promise<T> {
+  const left = join(dir, ".perf-stalls.99999.tmp");
+  writeFileSync(left, "{");
+  const started = start();
+  await waitFor(() => !existsSync(left), 20_000);
+  return started;
+}
+
+/** The first record that is done: it has a profile, or the reason there is none (never "pending"). */
+const doneRecord = (dir: string): StallRecord | undefined =>
+  readStallRecords(join(dir, STALL_FILE)).find((record) => record.kind !== "not-profiled" || record.why !== "pending");
+
 describe("stall watch", () => {
   it("records where the main thread is stuck, in the data folder, while it is stuck", async () => {
     const dir = tempDir();
-    const watch = startStallWatch({ dataDir: dir, thresholdMs: 2_000, profileMs: 1_000, profileFloorMB: 0, log: () => undefined });
+    const watch = await onceWatching(dir, () => startStallWatch({ dataDir: dir, thresholdMs: 2_000, profileMs: 500, profileFloorMB: 0, log: () => undefined }));
     expect(watch).not.toBeNull();
     watches.push(watch!);
-    // Let the thread start before the main thread is held.
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    // Long enough for a slow, busy machine (a shared CI runner): the record needs the threshold, a tick, and the profile.
-    heldMainThreadForStallWatchTest(12_000);
-    // Done: a profile, or the reason there is none (never "pending").
-    const done = (record: StallRecord) => record.kind !== "not-profiled" || record.why !== "pending";
-    await waitFor(() => readStallRecords(join(dir, STALL_FILE)).some(done), 20_000);
-    const record = readStallRecords(join(dir, STALL_FILE)).find(done);
+    // Up to twelve seconds, for a slow, busy machine (a shared CI runner): the record needs the threshold, a tick, and the profile.
+    heldMainThreadForStallWatchTest(12_000, () => doneRecord(dir) !== undefined);
+    await waitFor(() => doneRecord(dir) !== undefined, 20_000);
+    const record = doneRecord(dir);
     expect(record).toBeDefined();
     expect(record!.blockedSinceMs).toBeGreaterThanOrEqual(2_000);
     // On Linux (the Cloud's own platform) it must be profiled; elsewhere a runner short of memory may skip the profile,
@@ -63,10 +78,14 @@ describe("stall watch", () => {
   it("saves the record at once and takes no profile while memory is short", async () => {
     const dir = tempDir();
     // A floor no machine has: memory counts as short.
-    const watch = startStallWatch({ dataDir: dir, thresholdMs: 2_000, profileMs: 1_000, profileFloorMB: 10_000_000, log: () => undefined });
+    const watch = await onceWatching(dir, () => startStallWatch({ dataDir: dir, thresholdMs: 2_000, profileMs: 200, profileFloorMB: 10_000_000, log: () => undefined }));
     watches.push(watch!);
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    heldMainThreadForStallWatchTest(8_000);
+    // Held on after the record for longer than a profile takes: one taken after all would be in it.
+    let recorded = 0;
+    heldMainThreadForStallWatchTest(8_000, () => {
+      if (!recorded && doneRecord(dir)) recorded = Date.now();
+      return recorded > 0 && Date.now() - recorded >= 1_500;
+    });
     await waitFor(() => readStallRecords(join(dir, STALL_FILE)).length > 0, 10_000);
     const records = readStallRecords(join(dir, STALL_FILE));
     expect(records).toHaveLength(1);
@@ -88,15 +107,27 @@ describe("stall watch", () => {
     writeFileSync(script, `import { startStallWatch } from ${JSON.stringify(new URL("./stall-watch.ts", import.meta.url).href)};
 const watch = startStallWatch({ dataDir: ${JSON.stringify(dir)}, thresholdMs: 2_000, profileMs: 500, profileFloorMB: 0, log: () => undefined });
 process.stdout.write(watch ? "started\\n" : "none\\n");
-setTimeout(() => { watch?.stop(); process.exit(0); }, 12_000);
+process.once("SIGUSR2", () => {
+  process.stdout.write("stopping\\n");
+  process.kill(process.pid, "SIGSTOP");
+  // Continued, and busy for a moment: the watch looks before the next heartbeat, and finds the last one as old as the stop.
+  const until = Date.now() + 500;
+  while (Date.now() < until);
+});
+setInterval(() => {}, 1_000);
 `);
-    const child = spawn(process.execPath, [script], { stdio: ["ignore", "pipe", "ignore"] });
-    const said = await new Promise<string>((resolve) => child.stdout!.once("data", (chunk: Buffer) => resolve(chunk.toString())));
-    expect(said.trim()).toBe("started");
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-    child.kill("SIGSTOP");
-    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    const child = await onceWatching(dir, () => spawn(process.execPath, [script], { stdio: ["ignore", "pipe", "ignore"] }));
+    const says = () => new Promise<string>((resolve) => child.stdout!.once("data", (chunk: Buffer) => resolve(chunk.toString().trim())));
+    expect(await says()).toBe("started");
+    // The watch looks once a second: it must have looked before the stop, and looks twice after it.
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const stopping = says();
+    child.kill("SIGUSR2");
+    expect(await stopping).toBe("stopping");
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
     child.kill("SIGCONT");
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    child.kill();
     await new Promise<void>((resolve) => child.once("exit", () => resolve()));
     expect(readStallRecords(join(dir, STALL_FILE))).toEqual([]);
   }, 40_000);

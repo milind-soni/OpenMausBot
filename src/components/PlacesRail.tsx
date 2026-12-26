@@ -19,6 +19,7 @@ import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
+import { imeComposing } from "@/lib/send-key";
 import { REACH_SHORT } from "@/lib/place-reach";
 import { productName } from "@/lib/brand";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -297,7 +298,10 @@ function RenameRow({ current, save: saveName, onSaved }: { current: string; save
   return <form data-rail-rename-form className="flex flex-col gap-1.5 px-1.5 pb-1" onSubmit={(event) => { event.preventDefault(); save(); }}>
     <input autoFocus value={name} maxLength={80} disabled={busy} aria-label={t("rail.rename")} aria-invalid={said ? true : undefined}
       onChange={(event) => { setName(event.target.value); setSaid(null); }}
-      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setEditing(false); } }}
+      onKeyDown={(event) => {
+        if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setEditing(false); }
+      }}
       className="h-8 w-full rounded-md border border-hairline/60 bg-inset px-2 text-[13px] text-ink outline-none focus:border-accent/50" />
     {said && <p role="alert" className="text-[12px] text-danger">{t(said === "taken" ? "rail.localTaken" : "rail.localFailed")}</p>}
     <div className="flex gap-2">
@@ -378,7 +382,10 @@ function MorePlaces({ places, canPair, below = false, onOpen, onMenu, onClose }:
     <label className="flex h-8 items-center gap-2 rounded-md bg-ink/[0.05] px-2">
       <Search size={14} aria-hidden="true" className="shrink-0 text-ink-secondary" />
       <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder={search} aria-label={search}
-        onKeyDown={(event) => { if (event.key === "Enter" && found[0] && placeActs(found[0], canPair)) { onOpen(found[0]); onClose(); } }}
+        onKeyDown={(event) => {
+          if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
+          if (event.key === "Enter" && found[0] && placeActs(found[0], canPair)) { onOpen(found[0]); onClose(); }
+        }}
         className="w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary" />
     </label>
     <ul className="max-h-72 overflow-y-auto">

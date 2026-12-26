@@ -5,6 +5,7 @@ import { onHelper, speechBridge } from "@/lib/speech";
 import { groupDisplayName } from "@/lib/group-name";
 import { useCallThread, useOnCall } from "@/lib/call";
 import { startMeeting } from "@/lib/meeting";
+import { useStoreSelector } from "@/state/store-select";
 import { useStoreRef } from "@/state/store-ref";
 import { track } from "@/lib/analytics";
 import type { Bot, Group } from "@/state/store";
@@ -64,7 +65,8 @@ export function GroupCallButton({ group, members, placement, fill, ink }: { grou
     return () => window.removeEventListener("focus", resume);
   });
   const cancel = () => { request.current++; setBlocked(null); setChecking(false); };
-  if (group.dm) return null;
+  const shared = useStoreSelector(({ config }) => Boolean(config?.team || config?.hostedWorkspace));
+  if (group.dm || shared) return null;
   const nativeRoom = Boolean(globalThis.window?.ogb?.roomSpeech);
   if (ready && !nativeRoom && !capabilities.dictation.available) return null;
   return (

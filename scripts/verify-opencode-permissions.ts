@@ -55,6 +55,7 @@ writeFileSync(join(workspace, "opencode.json"), JSON.stringify({
 }));
 const { ensureDirs, NATIVE_DIR } = await import("../server/config.ts");
 const { createOpenCodeDriver } = await import("../server/drivers/acp/opencode-go.ts");
+const { flushNativeLog } = await import("../server/drivers/native.ts");
 const { recordEvents } = await import("../server/testing/events.ts");
 ensureDirs();
 const instance = await createOpenCodeDriver(async () => ({ default:"fixture/fixture", options:[{id:"fixture/fixture",label:"Fixture"}] })).create({
@@ -91,6 +92,7 @@ try {
   assert.equal(failedRequests, 1);
   assert.ok(recorder.events.some(e => e.turnId === failed.turnId && e.type === "runtime.error"));
   assert.equal(instance.adapter.hasSession("fixture"), false, "The failed turn must release the thread");
+  await flushNativeLog("fixture");
   const nativeEvents = readFileSync(join(NATIVE_DIR, "fixture.ndjson"), "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.equal(nativeEvents.filter(event => event.msg?.close === "rpc-failure").length, 1, "Retire the failed ACP process");
 

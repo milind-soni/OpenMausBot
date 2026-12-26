@@ -241,8 +241,18 @@ function addDescendantsFromEveryProcess(tree: Map<number, string>): void {
   } while (discovered);
 }
 
-function linuxDescendantsStopped(child: ChildProcess): boolean {
-  const tree = [...linuxTrees.get(child) ?? []].filter(([pid]) => pid !== child.pid);
+/** True as well for an exited process that waits to be collected, and for another program that has the number now. */
+function pidInUse(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+/** `identify` false: macOS, where reading a process starts `ps`, answers from signal 0 alone, so a pid in use counts as running. */
+function linuxDescendantsStopped(child: ChildProcess, identify = true): boolean {
+  let tree = [...linuxTrees.get(child) ?? []].filter(([pid]) => pid !== child.pid);
+  if (process.platform === "darwin") {
+    tree = tree.filter(([pid]) => pidInUse(pid));
+    if (tree.length > 0 && !identify) return false;
+  }
   let read: (pid: number) => LinuxProcess | null;
   try { read = treeReader(tree.map(([pid]) => pid)); } catch { return false; }
   for (const [pid, start] of tree) {
@@ -290,6 +300,7 @@ function signalLinuxDescendants(child: ChildProcess, value: NodeJS.Signals): voi
     try {
       const current = read(pid);
       if (current?.start === start && current.state !== "Z" && current.state !== "X" && !leftRunning(current)) process.kill(pid, value);
+      else if (process.platform === "darwin") linuxTrees.get(child)?.delete(pid);
     } catch {}
   }
 }
@@ -629,12 +640,18 @@ export function killCliTree(child: ChildProcess, timeoutMs = 5_000): Promise<boo
   return run;
 }
 
+const IDENTIFY_EVERY_MS = 250;
+
 async function stopCliTree(child: ChildProcess, pid: number, timeoutMs: number): Promise<boolean> {
   const exited = () => child.exitCode !== null || child.signalCode !== null;
   if (process.platform !== "win32") {
     const group = cliGroups.has(child);
-    const settled = () => {
-      if (!exited() || !linuxDescendantsStopped(child)) return false;
+    let identifiedAt = -Infinity;
+    const settled = (last = false) => {
+      if (!exited()) return false;
+      const identify = last || Date.now() - identifiedAt >= IDENTIFY_EVERY_MS;
+      if (identify) identifiedAt = Date.now();
+      if (!linuxDescendantsStopped(child, identify)) return false;
       if (!group || linuxRootIdentityMatches(child) === false) return true;
       if (linuxRootIdentityMatches(child) === undefined) return false;
       try {
@@ -645,9 +662,10 @@ async function stopCliTree(child: ChildProcess, pid: number, timeoutMs: number):
         return (error as NodeJS.ErrnoException).code === "ESRCH";
       }
     };
-    const signal = (value: NodeJS.Signals) => {
-      captureCliTree(child);
+    const signal = (value: NodeJS.Signals, listed = false) => {
+      if (!listed) captureCliTree(child);
       signalLinuxDescendants(child, value);
+      identifiedAt = Date.now();
       try {
         if (group && (!exited() || linuxRootIdentityMatches(child) === true)) process.kill(-pid, value);
         else if (!group && !exited()) child.kill(value);
@@ -664,15 +682,15 @@ async function stopCliTree(child: ChildProcess, pid: number, timeoutMs: number):
         if (remaining <= 0) {
           // Timers run before libuv's poll phase reads SIGCHLD: a blocked loop reaches the deadline with the exit unread.
           await new Promise((resolve) => setImmediate(resolve));
-          return settled();
+          return settled(true);
         }
-        await exitOrDelay(child, Math.min(25, remaining));
+        await exitOrDelay(child, Math.min(process.platform === "darwin" && exited() ? 5 : 25, remaining));
       }
       return true;
     };
     if (settled()) return true;
     if (exited()) processBudget.noteLateReaped();
-    signal("SIGTERM");
+    signal("SIGTERM", process.platform === "darwin");
     if (await wait(timeoutMs)) return true;
     processBudget.noteForceKilled();
     signal("SIGKILL");

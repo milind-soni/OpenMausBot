@@ -1,4 +1,5 @@
 // Auto-managed default groups (per-department and all-team/cross-department) plus cross-department sync room helper.
+import { botOwner } from "../shared/bot-owner.ts";
 import { canCoordinateAcrossDepartments, departmentSectionKey } from "../shared/departments.ts";
 import { narrowestAudience, sameAudience } from "./bot-visibility.ts";
 import { audienceOf } from "./department-access.ts";
@@ -13,6 +14,8 @@ export interface DefaultGroupsDeps {
   roomAudienceConflict: (memberIds: string[]) => string | null;
   /** Called when opening "Everyone" again clears the team's earlier delete of it (e.g. to rebroadcast department meta). */
   everyoneRestored?: () => void;
+  /** A team where people talk among themselves: in its own group a bot answers only when called with @. */
+  answersWhenCalled?: () => boolean;
 }
 
 const eligibleTeamBots = (store: Store): BotRecord[] =>
@@ -46,6 +49,9 @@ function defaultResponderFor(bots: readonly BotRecord[]): GroupRecord["defaultRe
   if (chief) return { kind: "member", botId: chief.id };
   return { kind: "auto" };
 }
+
+const teamResponder = (deps: DefaultGroupsDeps, bots: readonly BotRecord[]): GroupRecord["defaultResponder"] =>
+  bots.length && !deps.answersWhenCalled?.() ? defaultResponderFor(bots) : { kind: "mentions" };
 
 function uniqueRoomName(store: Store, preferred: string): string {
   const existing = new Set(store.groups.filter((g) => !g.dm).map((g) => g.name.trim().toLowerCase()));
@@ -108,10 +114,17 @@ export function ensureDepartmentDefaultGroup(
   return { group: fresh, created: true };
 }
 
+const openToEveryone = (bot: BotRecord): boolean => !bot.hidden && !bot.defaultBot && audienceOf(bot) === "everyone";
+/** The Chief a new team starts with, before anyone has written to it. */
+const untouchedChief = (bot: BotRecord): boolean =>
+  Boolean(bot.chiefOfStaff) && !botOwner(bot) && !(bot.tasks ?? []).some((task) => task.askedAt !== undefined);
+
 /** The bots everyone on the team can see, the only ones "Everyone" seats: a room is seen only by people who see every
- * bot in it, so one restricted bot would narrow it. Past 8, each department's Chiefs (else its first two). */
-function teamWideBots(store: Store): BotRecord[] {
-  const open = eligibleTeamBots(store).filter((bot) => audienceOf(bot) === "everyone");
+ * bot in it, so one restricted bot would narrow it. All of them where a bot answers only when called; elsewhere, past 8,
+ * each department's Chiefs (else its first two). */
+function teamWideBots({ store, answersWhenCalled }: DefaultGroupsDeps): BotRecord[] {
+  const open = store.bots.filter(openToEveryone);
+  if (answersWhenCalled?.()) return open.filter((bot) => !untouchedChief(bot));
   if (open.length <= 8) return open;
   const bySection = new Map<string, BotRecord[]>();
   for (const bot of open) bySection.set(departmentSectionKey(bot.section), [...(bySection.get(departmentSectionKey(bot.section)) ?? []), bot]);
@@ -134,7 +147,7 @@ function narrowedEarlier(store: Store, group: GroupRecord): boolean {
 export function ensureTeamDefaultGroup(
   deps: DefaultGroupsDeps,
 ): { group: GroupRecord; created: boolean } | { error: string; status: number } {
-  const seated = teamWideBots(deps.store);
+  const seated = teamWideBots(deps);
   const memberIds = seated.map((bot) => bot.id);
   let existing = deps.store.groups.find((g) => !g.dm && g.defaultKind === "team");
 
@@ -147,7 +160,7 @@ export function ensureTeamDefaultGroup(
   if (existing) {
     const kept = existing.memberIds.filter((id) => {
       const bot = deps.store.bot(id);
-      return Boolean(bot && !bot.hidden && !bot.defaultBot && audienceOf(bot) === "everyone");
+      return Boolean(bot && openToEveryone(bot));
     });
     const desired = [...new Set([...memberIds, ...kept])];
     const current = existing;
@@ -155,7 +168,7 @@ export function ensureTeamDefaultGroup(
       && !current.crossDepartment;
     if (!unchanged) {
       const responder = current.defaultResponder.kind === "member" && !desired.includes(current.defaultResponder.botId)
-        ? defaultResponderFor(desired.map((id) => deps.store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot))) : current.defaultResponder;
+        ? teamResponder(deps, desired.map((id) => deps.store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot))) : current.defaultResponder;
       const updated = deps.store.patchGroup(current.id, { memberIds: desired, crossDepartment: false, defaultResponder: responder });
       if (updated) {
         deps.afterChange?.(updated, false);
@@ -175,7 +188,7 @@ export function ensureTeamDefaultGroup(
     {
       completed: true,
       defaultKind: "team",
-      defaultResponder: memberIds.length ? defaultResponderFor(seated) : { kind: "mentions" },
+      defaultResponder: teamResponder(deps, seated),
       bulletin: "Default all-team coordination group. Use threads here to coordinate across departments and keep everyone aligned.",
     },
   );
@@ -198,6 +211,15 @@ export function syncExistingDefaultGroups(deps: DefaultGroupsDeps, section?: str
   }
   const existingTeam = deps.store.groups.find((g) => !g.dm && g.defaultKind === "team");
   if (existingTeam) ensureTeamDefaultGroup(deps);
+}
+
+/** A bot changed: "Everyone", once it exists, seats it or lets it go. */
+export function syncEveryoneWith(deps: DefaultGroupsDeps, bot: BotRecord): void {
+  const everyone = deps.store.groups.find((group) => !group.dm && group.defaultKind === "team");
+  if (!everyone) return;
+  const leaves = everyone.memberIds.includes(bot.id) && audienceOf(bot) !== "everyone";
+  const joins = Boolean(deps.answersWhenCalled?.()) && !everyone.memberIds.includes(bot.id) && openToEveryone(bot) && !untouchedChief(bot);
+  if (leaves || joins) ensureTeamDefaultGroup(deps);
 }
 
 /** Creates an explicit cross-department sync group spanning 2+ departments. */

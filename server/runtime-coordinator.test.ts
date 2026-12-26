@@ -288,13 +288,14 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
   });
 
   it("refuses a hand-off a plan's limit refuses, counting the hand-offs still open, and hands out nothing", () => {
-    const counted: number[] = [];
-    const w = world(hold, {}, ":memory:", { refusal: (botId, open) => { counted.push(open()); return botId === "tester" || open() >= 2 ? `no room for ${botId}` : null; } });
+    const counted: number[] = [], from = new Set<string | undefined>();
+    const w = world(hold, {}, ":memory:", { refusal: (botId, open, _origin, thread) => { counted.push(open()); from.add(thread); return botId === "tester" || open() >= 2 ? `no room for ${botId}` : null; } });
     send(w, chief, "gen-1", undefined, builder, "Build it");
     expect(() => send(w, chief, "gen-1", undefined, tester, "Test it")).toThrow("no room for tester");
     send(w, chief, "gen-1", undefined, inRoom("helper", "g1", "helper-work"), "Help");
     expect(() => send(w, chief, "gen-1", undefined, { botId: "writer", threadId: "writer-work" }, "Write it")).toThrow("no room for writer");
     expect(counted.slice(-1)).toEqual([2]);
+    expect([...from], "the conversation the work is handed from").toEqual(["chief-chat"]);
     expect(w.coordinator.active().filter(n => n.parentId).map(n => n.botId)).toEqual(["builder", "helper"]);
   });
 

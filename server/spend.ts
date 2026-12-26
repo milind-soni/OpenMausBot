@@ -40,6 +40,12 @@ export function spendState(
   return { month: monthKeyOf(now), monthlyUsd, spentUsd, percent, warnAtPercent, warn, exceeded: reached };
 }
 
+let refusal: (resetsAt: number) => string | null = () => null;
+/** What a team reads instead, in its own words; null where the sentence below stands. */
+export function setBudgetRefusal(words: typeof refusal): void {
+  refusal = words;
+}
+
 function usd(value: number): string {
   return Number.isInteger(Math.round(value * 1000) / 10) ? value.toFixed(2) : value.toFixed(3);
 }
@@ -52,10 +58,11 @@ export function assertWithinBudget(
 ): void {
   const state = spendState(cfg, dataDir, now, isEntitled);
   if (!state?.exceeded) return;
+  const resetsAt = periodEnd("month", now);
   throw Object.assign(
-    new Error(`${SPEND_LIMIT_REFUSAL} of $${usd(state.monthlyUsd)} — an admin can raise it under Settings → Spending`),
+    new Error(refusal(resetsAt) ?? `${SPEND_LIMIT_REFUSAL} of $${usd(state.monthlyUsd)} — an admin can raise it under Settings → Spending`),
     // When the month rolls over and work may start again: a Bot API caller is told it as Retry-After.
-    { status: 409, code: "spend_cap", resetsAt: periodEnd("month", now) },
+    { status: 409, code: "spend_cap", resetsAt },
   );
 }
 

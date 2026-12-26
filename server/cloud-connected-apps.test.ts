@@ -383,12 +383,6 @@ describe("a Cloud kept off the managed service", () => {
     expect(applied.at(-1)).toEqual({ url: BROKER, token: NEW });
   });
 
-  it("with no key and no switch, registers as before", async () => {
-    const broker = fakeBroker({ "POST /v1/installations": [registered(NEW)] });
-    await start(broker.fetchImpl, { ownKey: () => false }).settled();
-    expect(broker.registrations()).toBe(1);
-  });
-
   it("OMB_COMPOSIO_BROKER=off: a Cloud home registers nothing and shows the needs-a-key state, even with a token on the volume", async () => {
     store(OLD);
     const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));

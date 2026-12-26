@@ -22,11 +22,20 @@ let jobRunning = false;
 const requests: Array<{ method: string; path: string; auth: string; command?: string; at: number }> = [];
 
 const stops = () => requests.filter(request => request.method === "POST" && request.path.endsWith("/stop"));
+/** Requests the code under test sent and has no answer to yet. */
+let unanswered = 0;
+/** Lets that long pass on the idle timers' clock, which stands still while a request is under way. */
+const pass = async (ms: number) => {
+  for (let left = ms; left > 0; left--) {
+    do await new Promise(resolve => setImmediate(resolve)); while (unanswered > 0);
+    vi.advanceTimersByTime(1);
+  }
+};
 const waitFor = async (accept: () => boolean, ms = hostTimeout(5_000)) => {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   while (!accept()) {
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(requests)}`);
-    await new Promise(resolve => setTimeout(resolve, 25));
+    if (performance.now() > end) throw new Error(`timed out: ${JSON.stringify(requests)}`);
+    await pass(1);
   }
 };
 
@@ -104,17 +113,25 @@ describe("a cloud computer goes to sleep after its idle window", () => {
     vi.stubEnv("OMB_CLOUD_BOAT_URL", `${base}/relay/api/box/v1`);
     vi.stubEnv("OMB_CLOUD_BOAT_TOKEN", INCLUDED);
     vi.stubEnv("OMB_CLOUD_COMPUTER_IDLE_MS", "1000");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const send = fetch;
+    vi.stubGlobal("fetch", async (...request: Parameters<typeof fetch>) => {
+      unanswered++;
+      try { return await send(...request); } finally { unanswered--; }
+    });
   });
 
   afterEach(() => {
     power?.close();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
     vi.unstubAllEnvs();
   });
 
   it("with a person's own Boat key, stops it at boat.dev, asking Chrome to exit first", async () => {
     await powerFor({ box: { token: OWN } });
     power.used(botId);
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await pass(600);
     expect(stops()).toEqual([]);
     await asleep();
     expect(stops()[0]).toMatchObject({ path: `/boat/api/v1/sandboxes/${boxId}/stop`, auth: `Bearer ${OWN}` });
@@ -145,7 +162,7 @@ describe("a cloud computer goes to sleep after its idle window", () => {
     await powerFor({ box: { token: OWN } });
     busy = true;
     power.used(botId);
-    await new Promise(resolve => setTimeout(resolve, 3_500));
+    await pass(3_500);
     expect(requests).toEqual([]);
     busy = false;
     state = "archived";
@@ -163,7 +180,7 @@ describe("a cloud computer goes to sleep after its idle window", () => {
     const background = await import("./cloud-computer-background.ts");
     await background.startInBackground(cfg, boxId, "python3 job.py", new AbortController().signal);
     power.used(botId);
-    await new Promise(resolve => setTimeout(resolve, 3_500));
+    await pass(3_500);
     await waitFor(() => requests.filter(request => request.path === `${root}/${boxId}/commands/7`).length >= 2);
     expect(stops()).toEqual([]);
     expect(power.awake()).toBe(true);
@@ -181,8 +198,7 @@ describe("a cloud computer goes to sleep after its idle window", () => {
       expect(line).toBe("cloud computer auto-sleep-test: could not go to sleep, retrying in 1 min: boat sleep failed: Cloud computers are not available right now.");
     }
     const [first, second, third] = stops().map(stop => stop.at);
-    // A Node timer may fire up to a millisecond before its delay by Date.now().
-    expect(second! - first!).toBeGreaterThanOrEqual(1_000 - 5);
-    expect(third! - second!).toBeGreaterThanOrEqual(2_000 - 5);
+    expect(second! - first!).toBeGreaterThanOrEqual(1_000);
+    expect(third! - second!).toBeGreaterThanOrEqual(2_000);
   });
 });

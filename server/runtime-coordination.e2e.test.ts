@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { launchVerificationServer, runControlOmb, verificationServerArgs, verifi
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -17,8 +18,6 @@ const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
 const RERUN_NOTE = "OpenMausBot restarted while your previous turn here was running";
 const TEAMMATES_CUT = "A restart cut these teammates' turns";
 
-const jsonl = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 type Row = Record<string, any>;
 interface RuntimeDb {
@@ -84,7 +83,7 @@ async function scenario(test: (f: any) => Promise<void>) {
     const roots = () => db().assignments.filter((row) => !row.parentId && row.assignee?.botId === clive.id);
     const children = () => db().assignments.filter((row) => row.parentId);
     const eventsOf = (id: string) => db().events.filter((event) => event.assignmentId === id);
-    const turns = (botId?: string): any[] => jsonl(`${planPath}.evidence.jsonl`).filter((turn) => !botId || turn.botId === botId);
+    const turns = (botId?: string): any[] => jsonLines(`${planPath}.evidence.jsonl`).filter((turn) => !botId || turn.botId === botId);
     const turn = (key: string) => turns().find((candidate) => candidate.planKey === key);
     const own = (record: any): string => ownTurnText(record?.prompt);
     const body = (record: any): string => own(record).replace(/^\s*Current time when this message was sent:[^\n]*\n+/, "");
@@ -231,7 +230,8 @@ it("S2b resumes the Chief once with a parked question, keeps one question chip a
   const brief = "S2B-BRIEF: tag the release in the repository and report the tag.";
   f.script(f.clive.id,
     { key: "C0", match: ["S2B-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: brief } }], reply: "C0: Mira is tagging it." },
-    { key: "C-ASKED", match: ["stopped on a question for", "[From @Mira (bot) · question on assignment", "which repository?"], reply: "C-ASKED: Mira needs the repository." });
+    { key: "C-ASKED", match: ["stopped on a question for", "[From @Mira (bot) · question on assignment", "which repository?"], reply: "C-ASKED: Mira needs the repository." },
+    { key: "C-CLOSED", match: [SETTLED, "S2B-JOB"], reply: "C-CLOSED: the tag is no longer wanted." });
   f.script(f.mira.id, { key: "M1", match: ["S2B-BRIEF"], reply: `I can tag it once I know where.\nNEEDS INPUT: ${ASKED}` });
   const job = f.clive.activeTaskId;
   await f.say(f.clive.id, job, "S2B-JOB: have Mira tag the release and own the result.");
@@ -270,6 +270,8 @@ it("S2b resumes the Chief once with a parked question, keeps one question chip a
   expect(listed).toMatch(new RegExp(`\\(on @Mira, waiting on the person\\) \\[thread id: ${work}\\]`));
   expect(closed).not.toContain("waiting on the person's answer");
   await expect.poll(() => f.children()[0]?.status, { timeout: 15_000 }).toBe("cancelled");
+  // The work he closed was all his first request still waited for, so he is resumed there once more.
+  await expect.poll(() => f.turns(f.clive.id).filter((record: any) => record.planKey === "C-CLOSED").length, { timeout: 30_000 }).toBe(1);
 }), hostTimeout(90_000));
 
 it("S2c keeps a line that carries a page from the browser for the bot, not as the answer to the parked teammate's question", () => scenario(async (f) => {

@@ -1,11 +1,12 @@
 import { EventEmitter } from "node:events";
 import { createPointConsent } from "./room-speech-consent.mjs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import http, { createServer } from "node:http";
 import { createConnection } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { Duplex } from "node:stream";
 import {
   DESKTOP_COMPANION_FIELD,
   pointTransport,
@@ -394,6 +395,100 @@ describe("desktop companion loopback relay", () => {
     const response = await fetch(`http://127.0.0.1:${relay.address().port}/api/bots`);
     expect(response.status).toBe(502);
     expect(fallback).not.toHaveBeenCalled();
+  });
+
+  describe("an upload over the encrypted connection", () => {
+    const FILE = Buffer.alloc(2 * 1024 * 1024, 7);
+    // Waits in real time: `vi.waitFor` would move the held clock on with every look.
+    const until = async (ready) => { while (!ready()) await new Promise(setImmediate); };
+    /** A file on its way through a relay whose connection takes one write at a time, when the test lets it. */
+    async function upload(file = FILE) {
+      const writes = [];
+      // One piece at a time, whatever size this system reads them in.
+      const stream = new Duplex({ writableHighWaterMark: 1, read() {}, write(chunk, _encoding, done) {
+        if (chunk.length) writes.push({ chunk, done });
+        else done();
+      } });
+      const relay = await startDesktopCompanionRelay({
+        access, session: { openStream: async () => stream, shutdown() {} }, ports: [0],
+      });
+      let begin;
+      const begun = new Promise((resolve) => { begin = resolve; });
+      const answer = new Promise((resolve, reject) => {
+        const request = http.request(`${relay.speech.origin}/api/attachments`, { method: "POST" }, async (response) => {
+          response.on("error", reject);
+          begin();
+          let text = "";
+          for await (const chunk of response) text += chunk;
+          resolve({ status: response.statusCode, text });
+        });
+        request.on("error", reject);
+        request.end(file);
+      });
+      return {
+        answer, begun, relay, stream,
+        /** The bytes of one write, taken. */
+        async take() {
+          await until(() => writes.length);
+          const { chunk, done } = writes.shift();
+          done();
+          await new Promise(setImmediate);
+          return chunk;
+        },
+      };
+    }
+
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("lasts as long as the other computer takes it", async () => {
+      const { answer, relay, stream, take } = await upload();
+      try {
+        const first = await take();
+        let left = FILE.length - (first.length - first.indexOf("\r\n\r\n") - 4);
+        while (left > 0) {
+          vi.advanceTimersByTime(100_000);
+          left -= (await take()).length;
+        }
+        vi.advanceTimersByTime(100_000);
+        stream.push("HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}");
+        await expect(answer).resolves.toEqual({ status: 201, text: "{}" });
+      } finally {
+        relay.close();
+      }
+    });
+
+    it("leaves an answer that has begun as long as it takes", async () => {
+      const { answer, begun, relay, stream, take } = await upload(Buffer.from("hello"));
+      try {
+        await take();
+        stream.push("HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 10\r\n\r\nfirst");
+        await begun;
+        vi.advanceTimersByTime(300_000);
+        stream.push(" last");
+        await expect(answer).resolves.toEqual({ status: 200, text: "first last" });
+      } finally {
+        relay.close();
+      }
+    });
+
+    it.each([
+      ["file it takes nothing of", FILE, 0, 120],
+      ["file it takes only the beginning of", FILE, 3, 120],
+      ["message", Buffer.from("hello"), 0, 30],
+    ])("ends when the other computer doesn't answer a %s", async (_what, body, writes, seconds) => {
+      const { answer, relay, stream, take } = await upload(body);
+      try {
+        for (let done = 0; done < writes; done++) await take();
+        await until(() => vi.getTimerCount());
+        vi.advanceTimersByTime((seconds - 1) * 1_000);
+        expect(stream.destroyed).toBe(false);
+        vi.advanceTimersByTime(1_000);
+        await expect(answer).resolves.toMatchObject({ status: 502, text: expect.stringContaining("did not answer") });
+      } finally {
+        relay.close();
+      }
+    });
   });
 
   it.each([false, true])("closes an outbound event stream when its loopback client disconnects (session %s)", async (paired) => {

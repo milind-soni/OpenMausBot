@@ -16,9 +16,18 @@ export const SIMPLE_CARD = "settings-card relative rounded-[12px] bg-menu after:
 export function Switch({
   checked,
   compact = false,
+  small = false,
   className,
   ...props
-}: Omit<ComponentProps<"button">, "children" | "role" | "aria-checked"> & { checked: boolean; compact?: boolean }) {
+}: Omit<ComponentProps<"button">, "children" | "role" | "aria-checked"> & {
+  checked: boolean;
+  compact?: boolean;
+  /** 32 by 20, with room around it for a finger. */
+  small?: boolean;
+}) {
+  const track = small ? "h-5 w-8 before:absolute before:-inset-x-2 before:-inset-y-3" : compact ? "h-4 w-7" : "h-6 w-11";
+  const knob = small ? "top-0.5 size-4" : compact ? "top-0.5 size-3" : "top-[3px] size-[18px]";
+  const on = small || compact ? "start-3.5" : "start-[21px]", off = small || compact ? "start-0.5" : "start-[3px]";
   return (
     <button
       {...props}
@@ -28,7 +37,7 @@ export function Switch({
       data-switch="" data-look="switch"
       className={cn(
         "relative cursor-pointer shrink-0 rounded-full transition-colors enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none",
-        compact ? "h-4 w-7" : "h-6 w-11",
+        track,
         checked ? "bg-accent" : "bg-control",
         className,
       )}
@@ -36,8 +45,7 @@ export function Switch({
       <span
         className={cn(
           "absolute rounded-full bg-white transition-[inset-inline-start] motion-reduce:transition-none",
-          compact ? "top-0.5 size-3" : "top-[3px] size-[18px]",
-          checked ? (compact ? "start-3.5" : "start-[21px]") : (compact ? "start-0.5" : "start-[3px]"),
+          knob, checked ? on : off,
         )}
       />
     </button>
@@ -227,7 +235,7 @@ export function SettingsLinkRow({ title, subtitle, value, badge, leading, extern
     <button type="button" onClick={onClick} {...data}
       className="group flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none">
       {leading !== undefined && <span data-settings-slot="" className={SLOT}>{leading}</span>}
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
         <span className="text-[14px] leading-5 text-ink">{title}</span>
         {subtitle && <span className="text-[13px] leading-[18px] text-pretty text-ink-secondary">{subtitle}</span>}
       </span>

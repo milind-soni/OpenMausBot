@@ -149,8 +149,12 @@ or `off`) and `refreshDetail` (the refusal's reason, or why it failed).
 session's `/api/edition` leaves out `expiresInDays`, `graceEndsAt` and the
 notice. From 30 days
 before it, the server logs a warning at startup and admins see a banner in
-Settings. After the expiry date the features keep working for a 14-day grace
-period (or the licence's shorter `graceDays`, see Automatic renewal), with the
+Settings. While a licence renews itself on time, neither appears. They come
+back when the issuer answers `blocked`, when it has nothing newer although the
+next payment was due (3 days before a paid licence expires, or when a trial
+expires), when no renewed licence has arrived a day after that for any other
+reason, or when the renewed licence can't be saved. After the expiry date the
+features keep working for a 14-day grace period (or the licence's shorter `graceDays`, see Automatic renewal), with the
 notice above and a banner saying until when; then they stop,
 without a restart. The key format and its signature check do not change: the
 layer simply accepts a key that expired less than the grace period ago.
@@ -169,7 +173,7 @@ must not silently fall back to standalone email or pairing credentials.
 | `sso` | sign-in through a company identity provider | planned: nothing checks it yet |
 | `admin` | Settings → Installations and the optional hosted workspace sign-in adapter | shipped |
 | `budgets` | one monthly spend limit for the whole workspace, refusing new turns at the cap, with a warning percentage and admin notices (not per bot or per section) | shipped |
-| `billing` | sell prices per model: a billable column in Usage → History and its CSV, and per-model prices that replace list prices in cost estimates | shipped |
+| `billing` | sell prices per model: a billable column in Usage → History and its CSV, and, in US dollars, a model's cost estimate when the sell price isn't above its list price or it has none | shipped |
 
 [FEATURES](./FEATURES) is the authoritative list.
 

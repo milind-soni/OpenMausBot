@@ -9,6 +9,13 @@ export function cliPrefix(env: NodeJS.ProcessEnv = process.env, script = process
   return "openmausbot";
 }
 
+/** The command that makes a sign-in link on this server's own machine. `docker compose` finds the server only from its
+ * folder, which is the installer's here, as in the licence card's command. */
+export function pairCommand(env?: NodeJS.ProcessEnv, script?: string): string {
+  const command = cliCommand("pair", env, script);
+  return command.startsWith("docker compose ") ? `cd /opt/openmausbot && sudo ${command}` : command;
+}
+
 /** `openmausbot <rest>` the way this CLI was started. */
 export function cliCommand(rest: string, env?: NodeJS.ProcessEnv, script?: string): string {
   return `${cliPrefix(env, script)} ${rest}`;

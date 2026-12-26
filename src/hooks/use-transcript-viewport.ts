@@ -70,7 +70,7 @@ interface TranscriptVisit {
   restore?: { rowId: string; offsetWithinRow: number } & TranscriptWindowBounds;
 }
 
-type HeldWindow = { key: string; first: string | undefined } & TranscriptWindowBounds;
+type HeldWindow = { key: string; first: string | undefined; rowsWhenSet: number } & TranscriptWindowBounds;
 
 function openVisit(key: string, messages: readonly { id: string }[]): TranscriptVisit {
   const remembered = readTranscriptPosition(key);
@@ -91,7 +91,8 @@ function nextWindow(window: HeldWindow, messages: readonly { id: string; role?: 
     const start = bounds.end === null ? followWindowStart(messages, bounds.start) : tailWindowStart(messages.length);
     return { start, end: null, added };
   }
-  if (bounds.end !== null) return { ...bounds, added };
+  const noNewRows = messages.length <= window.rowsWhenSet;
+  if (bounds.end !== null || noNewRows) return { ...bounds, added };
   const capped = capWindowEnd(bounds, messages.length);
   if (capped.end === null || !readingBottom()) return { ...capped, added };
   return { start: Math.max(bounds.start, messages.length - TRANSCRIPT_WINDOW_MAX), end: null, added };
@@ -176,7 +177,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   // One visit per conversation: switching back opens where the reader left it, or at the end if they were there.
   const [visit, setVisit] = useState(() => openVisit(transcriptKey, messages));
   const [transcriptWindow, setTranscriptWindow] = useState<HeldWindow>(
-    () => ({ key: transcriptKey, first: messages[0]?.id, start: visit.restore?.start ?? tailStart, end: visit.restore?.end ?? null }),
+    () => ({ key: transcriptKey, first: messages[0]?.id, rowsWhenSet: messages.length, start: visit.restore?.start ?? tailStart, end: visit.restore?.end ?? null }),
   );
   const followNow = useRef<{ key: string; follow: TranscriptFollow }>({ key: visit.key, follow: visit.follow });
   const followRef = useRef(visit.follow.mode === "following");
@@ -198,7 +199,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   if (switched || next.start !== transcriptWindow.start || next.end !== transcriptWindow.end || first !== transcriptWindow.first) {
     // Rows came in front of the drawn ones or left their top: the DOM is still the last commit's, so it is read now.
     if (!switched && !following && (next.added > 0 || next.start > transcriptWindow.start)) holdRow();
-    setTranscriptWindow({ key: transcriptKey, first, start: next.start, end: next.end });
+    setTranscriptWindow({ key: transcriptKey, first, rowsWhenSet: messages.length, start: next.start, end: next.end });
   }
   const {
     visible: windowedMessages,
@@ -343,9 +344,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     followEvent({ type: "navigated" });
     followEvent({ type: "leftEnd" });
     if (drawFromRef.current) setFirstFrame(null);
-    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, ...keepSelection(range) });
+    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, rowsWhenSet: messages.length, ...keepSelection(range) });
   }, [threadId, messages, followEvent, focusMessage, transcriptKey]);
-  useFocusMessage(threadId, messages.length > 0, scrollRef);
+  useFocusMessage(threadId, messages.length > 0, scrollRef, noteEnd);
 
   // Before paint, so a conversation opens at its end with no frame elsewhere. `follow` is omitted on purpose: re-arming
   // only arms future content and never scrolls.
@@ -419,7 +420,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     const target = keepSelection(keepOnScreen(step(drawnBounds, messages.length)), drawnBounds);
     if (target.start === drawnBounds.start && target.end === drawnBounds.end) return false;
     holdRow(windowRef.current);
-    startTransition(() => setTranscriptWindow((w) => w.key === transcriptKey ? { ...w, ...target } : w));
+    startTransition(() => setTranscriptWindow((w) => w.key === transcriptKey ? { ...w, ...target, rowsWhenSet: messages.length } : w));
     return true;
   };
   const showEarlier = () => {
@@ -513,7 +514,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const canScrollUp = () => canScroll() || hiddenCount > 0 || Boolean(hasMore);
   const jumpToLatest = () => {
     setBottomFollow(true);
-    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, ...keepSelection({ start: tailStart, end: null }) });
+    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, rowsWhenSet: messages.length, ...keepSelection({ start: tailStart, end: null }) });
     requestAnimationFrame(() => {
       scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
     });

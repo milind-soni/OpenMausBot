@@ -4,6 +4,7 @@
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 
+import { answerDeadline } from "./answer-deadline.ts";
 import { bearerToken } from "./devices.ts";
 import type { E2EContext } from "./e2e/registry.ts";
 
@@ -50,17 +51,6 @@ export function webSessionHeaders(req: IncomingMessage, deviceId: string, upgrad
   return out;
 }
 
-/** `http.request` has no deadline of its own for the headers phase. */
-function headersDeadline(upstream: ReturnType<typeof httpRequest>, ms: number) {
-  let fired = false;
-  const deadline = setTimeout(() => {
-    fired = true;
-    upstream.destroy(new Error("the harness sent no response headers"));
-  }, ms);
-  deadline.unref?.();
-  return { deadline, timedOut: () => fired };
-}
-
 const reply = (res: ServerResponse, status: number, error: string) => {
   const body = JSON.stringify({ error });
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(body) }).end(body);
@@ -79,7 +69,7 @@ export function forwardWebSession(target: WebSessionTarget, deviceId: string, re
   const upstream = httpRequest(
     { hostname: "127.0.0.1", port: target.harnessPort, path: req.url, method: req.method, headers },
     (harness) => {
-      clearTimeout(deadline);
+      deadline.clear();
       const hop = hopByHop(harness.headers);
       const headers = Object.fromEntries(Object.entries(harness.headers).filter(([name]) => !hop.has(name)));
       res.writeHead(harness.statusCode ?? 502, harness.statusMessage, headers);
@@ -88,11 +78,11 @@ export function forwardWebSession(target: WebSessionTarget, deviceId: string, re
       harness.once("close", () => { if (!harness.complete) res.destroy(); });
     },
   );
-  const { deadline, timedOut } = headersDeadline(upstream, target.headersTimeoutMs);
+  const deadline = answerDeadline(upstream, target.headersTimeoutMs, req);
   upstream.once("error", () => {
-    clearTimeout(deadline);
+    deadline.clear();
     if (res.headersSent) res.destroy();
-    else if (timedOut()) reply(res, 504, "OpenMausBot did not respond");
+    else if (deadline.timedOut()) reply(res, 504, "OpenMausBot did not respond");
     else reply(res, 502, "OpenMausBot is not running on this computer");
   });
   // Also before the reply starts: a device that leaves must not keep a stream open on the server.
@@ -113,10 +103,10 @@ function responseHead(status: number, message: string, rawHeaders: string[], ski
 
 export function forwardWebSessionUpgrade(target: WebSessionTarget, deviceId: string, req: IncomingMessage, socket: Duplex, head: Buffer): void {
   const upstream = httpRequest({ hostname: "127.0.0.1", port: target.harnessPort, path: req.url, method: req.method, headers: webSessionHeaders(req, deviceId, true) });
-  const { deadline, timedOut } = headersDeadline(upstream, target.headersTimeoutMs);
+  const deadline = answerDeadline(upstream, target.headersTimeoutMs);
   let answered = false;
   upstream.once("upgrade", (harness, harnessSocket, harnessHead) => {
-    clearTimeout(deadline);
+    deadline.clear();
     answered = true;
     if (socket.destroyed) return harnessSocket.destroy();
     const upgrade = `connection: Upgrade\r\nupgrade: ${String(harness.headers.upgrade ?? req.headers.upgrade)}`;
@@ -134,7 +124,7 @@ export function forwardWebSessionUpgrade(target: WebSessionTarget, deviceId: str
     socket.once("error", close);
   });
   upstream.once("response", (harness) => {
-    clearTimeout(deadline);
+    deadline.clear();
     answered = true;
     // Refused: the body is read to its end, then the socket closes (no chunked framing is passed on).
     socket.write(responseHead(harness.statusCode ?? 502, harness.statusMessage ?? "", harness.rawHeaders, hopByHop(harness.headers), "connection: close"));
@@ -142,8 +132,8 @@ export function forwardWebSessionUpgrade(target: WebSessionTarget, deviceId: str
     harness.once("close", () => { if (!harness.complete) socket.destroy(); });
   });
   upstream.once("error", () => {
-    clearTimeout(deadline);
-    if (!answered && socket.writable) socket.end(responseHead(timedOut() ? 504 : 502, timedOut() ? "Gateway Timeout" : "Bad Gateway", [], undefined, "connection: close"));
+    deadline.clear();
+    if (!answered && socket.writable) socket.end(responseHead(deadline.timedOut() ? 504 : 502, deadline.timedOut() ? "Gateway Timeout" : "Bad Gateway", [], undefined, "connection: close"));
     else socket.destroy();
   });
   socket.once("close", () => upstream.destroy());

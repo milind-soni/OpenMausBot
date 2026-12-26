@@ -14,6 +14,45 @@ const GREETINGS: { en: Greeting } & Record<string, Greeting> = {
   it: (name, person) => `Ciao${person ? ` ${person}` : ""}, sono ${name}. Cosa vorresti che facessi?`,
 };
 
+type MakerGreeting = { own(name: string): string; team(name: string): string };
+
+/** What a new team bot says to the person who made it. The answer gives the bot its job. */
+const MAKER_GREETINGS: { en: MakerGreeting } & Record<string, MakerGreeting> = {
+  en: {
+    own: (name) => `Hi, I'm ${name}. What should I help you with? A sentence is plenty, for example 'sort my inbox every morning' or 'keep track of my receipts'.`,
+    team: (name) => `Hi, I'm ${name}, your team's new bot. What should I help the team with? A sentence is plenty, for example 'answer questions about holidays and expenses' or 'sum up our customer calls every Friday'.`,
+  },
+  es: {
+    own: (name) => `Hola, soy ${name}. ¿En qué te ayudo? Basta con una frase, por ejemplo «ordena mi correo cada mañana» o «lleva la cuenta de mis recibos».`,
+    team: (name) => `Hola, soy ${name}, el nuevo bot de tu equipo. ¿En qué ayudo al equipo? Basta con una frase, por ejemplo «responde preguntas sobre vacaciones y gastos» o «resume nuestras llamadas con clientes cada viernes».`,
+  },
+  "pt-br": {
+    own: (name) => `Oi, eu sou ${name}. Em que posso ajudar você? Uma frase basta, por exemplo “organize meu e-mail toda manhã” ou “controle meus recibos”.`,
+    team: (name) => `Oi, eu sou ${name}, o novo bot da sua equipe. Em que posso ajudar a equipe? Uma frase basta, por exemplo “responda perguntas sobre férias e despesas” ou “resuma nossas ligações com clientes toda sexta”.`,
+  },
+  ko: {
+    own: (name) => `안녕하세요. 저는 ${name}입니다. 무엇을 도와드릴까요? 한 문장이면 충분해요. 예: '매일 아침 받은편지함 정리해 줘', '내 영수증 관리해 줘'.`,
+    team: (name) => `안녕하세요. 저는 팀의 새 봇 ${name}입니다. 팀을 위해 무엇을 도와드릴까요? 한 문장이면 충분해요. 예: '휴가와 경비 질문에 답해 줘', '매주 금요일 고객 통화를 요약해 줘'.`,
+  },
+  "zh-tw": {
+    own: (name) => `嗨，我是 ${name}。我可以幫你做什麼？一句話就夠了，例如「每天早上整理我的收件匣」或「幫我記錄收據」。`,
+    team: (name) => `嗨，我是 ${name}，你們團隊的新機器人。我可以幫團隊做什麼？一句話就夠了，例如「回答休假和報帳的問題」或「每週五整理客戶通話重點」。`,
+  },
+  zh: {
+    own: (name) => `你好，我是 ${name}。我可以帮你做什么？一句话就够了，例如“每天早上整理我的收件箱”或“帮我记录收据”。`,
+    team: (name) => `你好，我是 ${name}，你们团队的新机器人。我可以帮团队做什么？一句话就够了，例如“回答休假和报销的问题”或“每周五总结客户通话”。`,
+  },
+  it: {
+    own: (name) => `Ciao, sono ${name}. In cosa posso aiutarti? Basta una frase, per esempio «ordina la mia posta ogni mattina» o «tieni traccia delle mie ricevute».`,
+    team: (name) => `Ciao, sono ${name}, il nuovo bot del tuo team. In cosa posso aiutare il team? Basta una frase, per esempio «rispondi alle domande su ferie e spese» o «riassumi le chiamate con i clienti ogni venerdì».`,
+  },
+};
+
+export function makerGreeting(name: string, team: boolean, language?: string): string {
+  const said = byLanguage(MAKER_GREETINGS, language);
+  return team ? said.team(name) : said.own(name);
+}
+
 /** What the bot says the moment Set me up is pressed: no model is asked, so it is written here. */
 const SETUP_REQUEST_LINES: { en: string } & Record<string, string> = {
   en: "Great. Tell me what you'd like help with, in your own words, and I'll set myself up for it. For example: \"sort my inbox every morning\" or \"research our competitors every week\".",

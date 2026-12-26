@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AppConfig } from "./config.ts";
-import { claudeUserSkillsDir, settingsTurnFields } from "./turn-settings.ts";
+import { claudeUserSkillsDir, codexUserSkillsEnabled, settingsTurnFields, userSkillsStatus } from "./turn-settings.ts";
 
 const dirs: string[] = [];
 const temp = () => {
@@ -99,5 +99,21 @@ describe("turn fields from Settings", () => {
     expect(settingsTurnFields(on, temp(), false, temp()).mcpFromUserConfig).toBe(true);
     expect(settingsTurnFields(on, temp(), true, temp()).mcpFromUserConfig).toBe(false);
     expect(settingsTurnFields(on, temp(), false, temp())).not.toHaveProperty("userSkillsDir");
+  });
+});
+
+describe("Codex personal skills", () => {
+  it("stay on unless features.codexUserSkills is false", () => {
+    expect(codexUserSkillsEnabled({} as AppConfig)).toBe(true);
+    expect(codexUserSkillsEnabled({ features: {} } as AppConfig)).toBe(true);
+    expect(codexUserSkillsEnabled({ features: { codexUserSkills: true } } as AppConfig)).toBe(true);
+    expect(codexUserSkillsEnabled({ features: { codexUserSkills: false } } as AppConfig)).toBe(false);
+    expect(settingsTurnFields({} as AppConfig, temp(), false, temp())).not.toHaveProperty("codexUserSkills");
+    expect(settingsTurnFields({ features: { codexUserSkills: false } } as AppConfig, temp(), false, temp()).codexUserSkills).toBe(false);
+  });
+
+  it("report both personal-skills switches in the config status", () => {
+    expect(userSkillsStatus({} as AppConfig)).toEqual({ claudeUserSkills: false, codexUserSkills: true });
+    expect(userSkillsStatus({ features: { claudeUserSkills: true, codexUserSkills: false } } as AppConfig)).toEqual({ claudeUserSkills: true, codexUserSkills: false });
   });
 });

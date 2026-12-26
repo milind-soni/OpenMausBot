@@ -138,6 +138,8 @@ export interface FakeHttpMcp {
   refusedCalls: unknown[];
   /** tools/list requests now waiting out `toolsDelayMs` */
   readonly delayedToolsLists: number;
+  /** tools/call requests now waiting out `callDelayMs` */
+  readonly delayedCalls: number;
   /** tools/list requests answered so far */
   readonly toolsLists: number;
   /** replace the catalog later tools/list requests answer with */
@@ -169,6 +171,7 @@ export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promis
   const refusedCalls: unknown[] = [];
   let origin = "";
   let delayedToolsLists = 0;
+  let delayedCalls = 0;
   let toolsLists = 0;
   let tools = options.tools;
   const replies: unknown[] = [];
@@ -304,7 +307,9 @@ export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promis
       }
       if (frame.method === "tools/list" && options.silentTools) return;
       if (frame.method === "tools/call" && options.callDelayMs) {
-        await new Promise((resolve) => setTimeout(resolve, options.callDelayMs));
+        const delayed = new Promise((resolve) => setTimeout(resolve, options.callDelayMs));
+        delayedCalls += 1;
+        await delayed;
       }
       if (frame.method === "tools/list" && options.toolsDelayMs) {
         const delayed = new Promise((resolve) => setTimeout(resolve, options.toolsDelayMs));
@@ -364,6 +369,7 @@ export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promis
     calls,
     refusedCalls,
     get delayedToolsLists() { return delayedToolsLists; },
+    get delayedCalls() { return delayedCalls; },
     get toolsLists() { return toolsLists; },
     replies,
     initializes,

@@ -185,6 +185,58 @@ describe("the person's message goes first", () => {
     expect(h.requeued).toEqual([stoppedNote("Bash: npm test", PERSON_FIRST_MS)]);
   });
 
+  it("tells the turn of a message that waited in the queue what was stopped, and never that it may have read it", async () => {
+    const h = harness();
+    const notes: string[] = [];
+    h.turnStarted();
+    h.toolStarted("first");
+    h.first.wait(T, { note: (note) => notes.push(note) });
+    h.toolDone("first");
+    h.toolStarted("second", "npm test");
+    await h.advance(MIN);
+    expect(h.stops).toHaveLength(1);
+    expect(notes).toEqual([stoppedNote("Bash: npm test", MIN)]);
+  });
+
+  it("queues every unread steered message again before a stop after which the queue runs", async () => {
+    const h = harness();
+    h.turnStarted();
+    h.toolStarted("first");
+    h.first.wait(T, h.steered());
+    h.toolDone("first");
+    h.toolStarted("second");
+    h.first.wait(T, h.steered());
+    h.first.wait(T, { ...h.steered(), current: () => false });
+    h.first.requeueUnread(T);
+    expect(h.requeued, "the first may have been read").toEqual([""]);
+    h.first.requeueUnread(T);
+    expect(h.requeued).toHaveLength(1);
+  });
+
+  it("tells a waiting command's own turn too when a steered message is queued again", async () => {
+    const h = harness();
+    const notes: string[] = [];
+    h.turnStarted();
+    h.toolStarted("poll");
+    h.first.wait(T, { alone: true, note: (note) => notes.push(note) });
+    h.first.wait(T, h.steered());
+    await h.advance(MIN);
+    const note = stoppedNote("Bash: gh run view 42; sleep 30", MIN);
+    expect([h.requeued, notes]).toEqual([[note], [note]]);
+  });
+
+  it("notes only the steered message when another that runs in the same turn waits in the queue", async () => {
+    const h = harness();
+    const notes: string[] = [];
+    h.turnStarted();
+    h.toolStarted("poll");
+    h.first.wait(T, { note: (note) => notes.push(note) });
+    h.first.wait(T, h.steered());
+    await h.advance(MIN);
+    expect(h.requeued).toEqual([stoppedNote("Bash: gh run view 42; sleep 30", MIN)]);
+    expect(notes).toEqual([]);
+  });
+
   it("notes a read message and an unread one separately when both are queued", async () => {
     const h = harness();
     h.turnStarted();

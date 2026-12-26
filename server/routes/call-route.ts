@@ -20,7 +20,7 @@ export interface RouteReply {
 export async function callRoute(route: RouteHandler, call: RouteCall): Promise<RouteReply> {
   let reply: RouteReply | null = null;
   const url = new URL(call.path, "http://127.0.0.1");
-  const res = { headersSent: false, writableEnded: false } as ServerResponse;
+  const res = { headersSent: false, writableEnded: false, setHeader: () => res } as unknown as ServerResponse;
   const out = await route({
     req: { headers: { "content-type": "application/json" } } as unknown as IncomingMessage, res, url, path: url.pathname, method: call.method, auth: call.auth,
     json: (_res, status, body) => { reply = { status, body: (body ?? {}) as Record<string, unknown> }; },

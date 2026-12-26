@@ -92,10 +92,12 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
     const stat = fstatSync(fd);
     const total = options.total === false ? 0 : countLines(fd, file, stat);
     let position = stat.size;
-    let bytes = Buffer.alloc(0);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let newlines = 0;
     let lines: T[] = [];
-    while (position > 0 && bytes.length < MAX_TAIL_BYTES) {
-      const remaining = MAX_TAIL_BYTES - bytes.length;
+    while (position > 0 && size < MAX_TAIL_BYTES) {
+      const remaining = MAX_TAIL_BYTES - size;
       const start = Math.max(0, position - Math.min(READ_CHUNK, remaining));
       const length = position - start;
       const chunk = Buffer.allocUnsafe(length);
@@ -106,16 +108,18 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
         read += next;
       }
       if (read <= 0) break;
-      bytes = Buffer.concat([chunk.subarray(0, read), bytes]);
+      const part = chunk.subarray(0, read);
+      chunks.unshift(part);
+      size += read;
       position = start;
-      const text = bytes.toString("utf8");
-      if (position === 0 || text.split("\n").length - 1 >= limit) {
-        lines = parseRecent(text, position === 0, limit, valid);
+      for (let at = part.indexOf(0x0a); at !== -1; at = part.indexOf(0x0a, at + 1)) newlines++;
+      if (position === 0 || newlines >= limit) {
+        lines = parseRecent(Buffer.concat(chunks).toString("utf8"), position === 0, limit, valid);
         if (lines.length >= limit || position === 0) break;
       }
     }
-    if (lines.length === 0 && bytes.length > 0) {
-      lines = parseRecent(bytes.toString("utf8"), position === 0, limit, valid);
+    if (lines.length === 0 && size > 0) {
+      lines = parseRecent(Buffer.concat(chunks).toString("utf8"), position === 0, limit, valid);
     }
     return { lines, total };
   } finally {

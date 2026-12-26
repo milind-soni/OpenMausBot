@@ -1,0 +1,87 @@
+---
+title: Skills
+description: Teach a bot a way of working once, and reuse it.
+---
+
+A skill is a way of working, written down. The bot opens it whenever a task calls for it, so you explain a job once.
+
+## Teach a bot in the chat
+
+Do the job together first. When you like the result, say so.
+
+<Prompts>
+<Prompt>Good list. Do it exactly like this every time I ask for suppliers.</Prompt>
+<Prompt>Save what we did here as a skill for all my bots.</Prompt>
+<Prompt>From now on, leave out suppliers that can’t deliver within a week.</Prompt>
+</Prompts>
+
+The chat shows one line, such as “Scout added a skill: compare-suppliers”. **Details** shows the whole text, and **Undo** takes it back.
+
+## Use a skill
+
+Ask for the job in your own words, and the bot picks the skill that fits. To pick one yourself, type `/` in the message box and choose it from the list.
+
+## Add someone else’s skill
+
+<Steps>
+<Step>
+Click the bot’s picture at the top of its chat, then the gear, and open **Skills**.
+</Step>
+<Step>
+Paste a link from GitHub or skills.sh and press **Add**. In the desktop app, **Choose folder** adds one from your computer.
+</Step>
+<Step>
+It arrives switched off. Switch it on, read it, and press **Enable reviewed skill**.
+</Step>
+</Steps>
+
+<Shot name="skills" alt="Scout’s skills: both are on, one is shared with all bots, and a field below adds more" />
+
+<Callout type="warn" title="Read it before you switch it on">
+A skill can’t give a bot more access, but the bot follows it with the access it already has. MausBot warns you about hidden characters and commands that run a download. No warning doesn’t mean it is safe.
+</Callout>
+
+## Give a skill to every bot
+
+In **Skills**, click the people icon beside a skill: **Use on all bots**. Bots you add later get it too. **Manage all skills** opens the Skill Finder, where you can sort and search the skills of all your bots.
+
+## Repeat the exact steps
+
+After a job with several steps, a small button above the message box counts them. Click it to see each step and leave some out, then press **Save as skill**. This is a Skill Burger. A normal skill tells a bot how to work; a Skill Burger repeats what it did.
+
+To run one again, click your picture at the bottom left and open **Skill Burgers**. Press **Run**, change what is different this time, such as a date, and press **Run now**.
+
+<Accordions>
+<Accordion title="Write a skill yourself">
+
+A skill is a folder with a file named `SKILL.md`:
+
+```md title="compare-suppliers/SKILL.md"
+---
+name: compare-suppliers
+description: Compare suppliers of studio materials. Use when asked for suppliers or prices.
+---
+
+1. Check the price, the delivery time, and whether each item is lead-free.
+2. Put the links in one file, cheapest first.
+```
+
+The name takes lowercase letters, numbers and single hyphens. The description is what the bot goes by when it picks a skill, so say when to use it.
+
+</Accordion>
+<Accordion title="Make a command">
+
+In [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), **Skills** in the bot’s settings has **Write a command**. Name it `shorten`, write `Cut {input} to three sentences`, and typing `/shorten announcement.md` in the chat does it.
+
+</Accordion>
+<Accordion title="Bring skills from Claude Code, Codex or Cursor">
+
+Open **Settings** → **Import & export** → **From your AI apps**.
+
+</Accordion>
+<Accordion title="Stop bots from writing skills">
+
+In Advanced mode, open **Settings** → **You and your bots** → **Early features** and turn off **Bots may write their own skills**.
+
+</Accordion>
+</Accordions>

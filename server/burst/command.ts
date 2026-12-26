@@ -1,9 +1,9 @@
 // `/swarm <task>`: like /setup, a rewrite of this turn's text only; the transcript keeps what the person typed.
 // `/burst`, the command's earlier name, still works for people used to it, but no menu lists it.
-const BURST_COMMAND = /^\/(?:swarm|burst)(?:\s+|$)([\s\S]*)$/i;
+import { SWARM_COMMAND } from "../../shared/turn-command.ts";
 
 export function parseBurstCommand(text: string): { request: string } | null {
-  const match = BURST_COMMAND.exec(text.trim());
+  const match = SWARM_COMMAND.exec(text.trim());
   return match ? { request: match[1]!.trim() } : null;
 }
 
