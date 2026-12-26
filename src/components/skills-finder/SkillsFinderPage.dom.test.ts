@@ -1,0 +1,169 @@
+// @vitest-environment happy-dom
+import { createElement, createRef } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as store from "@/state/store";
+import { SkillsFinderPage } from "./SkillsFinderPage";
+
+vi.mock("./finder-api", async (original) => ({
+  ...await original<typeof import("./finder-api")>(),
+  readSkillFileApi: async () => "Original",
+  fetchWorkspaceSkills: async () => ({
+    skills: [{
+      id: "ws:demo", name: "demo", description: "Demo", origin: "workspace", source: "Created here", sourceKind: "created",
+      enabled: true, scope: { allBots: true, departments: [], bots: [] }, botOff: [], editable: true,
+      readOnly: false, warnings: [], files: ["SKILL.md"], importedAt: "2026-01-01T00:00:00Z",
+    }],
+    computerLocations: [], linkedFolders: [], localAvailable: false,
+  }),
+}));
+
+let root: Root | undefined;
+
+function mount() {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+  const dispatch = vi.fn();
+  vi.spyOn(store, "useStore").mockReturnValue({
+    state: store.initialState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn(),
+  } as unknown as ReturnType<typeof store.useStore>);
+  const launcher = document.createElement("button");
+  const host = document.createElement("div");
+  document.body.append(launcher, host);
+  launcher.focus();
+  root = createRoot(host);
+  const backRef = createRef<() => void>();
+  flushSync(() => root!.render(createElement(SkillsFinderPage, { backRef })));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][data-skills-finder]')!;
+  return { launcher, dialog, dispatch, backRef };
+}
+
+function press(key: string, options: KeyboardEventInit = {}) {
+  flushSync(() => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
+  });
+}
+
+afterEach(() => {
+  root?.unmount();
+  root = undefined;
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("Skills Finder window", () => {
+  it("keeps the current view and pending chat intact while browsing another bot", () => {
+    const before = { ...store.initialState, newChat: { botId: "a", session: 1, held: [] } };
+    const open = store.reducer(before, { type: "showSkills", botId: "b" });
+    expect(open.skillsFinder?.botId).toBe("b");
+    expect(open.newChat).toBe(before.newChat);
+    expect(store.reducer(open, { type: "closeSkills" })).toEqual(before);
+    const files = { ...store.initialState, activeView: "files" as const, filesSuggest: ["a"] };
+    expect(store.reducer(files, { type: "showSkills" })).toMatchObject(files);
+  });
+
+  it("keeps history and preview controls out of the toolbar until useful", () => {
+    const { dialog } = mount();
+    const control = (name: string) => dialog.querySelector<HTMLButtonElement>(`header button[aria-label="${name}"]`);
+    expect(control("Back")).toBeNull();
+    expect(control("Forward")).toBeNull();
+    expect(control("Toggle preview")).toBeNull();
+    expect(dialog.querySelector('footer button[aria-label="Rescan skills"]')).toBeTruthy();
+    flushSync(() => dialog.querySelector<HTMLButtonElement>('[data-finder-nav="root"]')!.click());
+    expect(control("Back")).toBeTruthy();
+    flushSync(() => control("Back")!.click());
+    expect(control("Back")).toBeNull();
+    expect(control("Forward")).toBeTruthy();
+  });
+
+  it("keeps the Add menu inside the dialog and returns focus on Escape", () => {
+    const { dialog, dispatch } = mount();
+    const add = dialog.querySelector<HTMLButtonElement>("[data-finder-add]")!;
+    add.focus();
+    flushSync(() => add.click());
+    const items = dialog.querySelectorAll('[role="menuitem"]');
+    expect(items.length).toBeGreaterThan(1);
+    expect(document.activeElement).toBe(items[0]);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(items[1]);
+    press("Escape");
+    expect(dialog.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(add);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("supports search, expand, restore, Escape and return focus", () => {
+    const { launcher, dialog, dispatch } = mount();
+    expect(document.activeElement).toBe(dialog);
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    const resize = dialog.querySelector<HTMLButtonElement>('button[aria-label="Maximize"]')!;
+    flushSync(() => resize.click());
+    expect(dialog.dataset.expanded).toBe("true");
+    flushSync(() => resize.click());
+    expect(dialog.dataset.expanded).toBe("false");
+    press("f", { ctrlKey: true });
+    expect(document.activeElement).toBe(dialog.querySelector("header input"));
+    press("Escape");
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
+    root!.unmount();
+    root = undefined;
+    expect(document.activeElement).toBe(launcher);
+  });
+
+  it("keeps shortcuts inside the window and protects an unsaved editor on dismissal", async () => {
+    const { dialog, dispatch } = mount();
+    const outside = vi.fn();
+    window.addEventListener("keydown", outside);
+    try {
+      press("k", { metaKey: true });
+      expect(outside).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", outside);
+    }
+    const button = (selector: string) => dialog.querySelector<HTMLElement>(selector)!;
+    await vi.waitFor(() => expect(button("[data-finder-row]")).toBeTruthy());
+    flushSync(() => button("[data-finder-row]").click());
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Original"));
+    flushSync(() => button("[data-finder-edit]").click());
+    const editor = dialog.querySelector("textarea")!;
+    flushSync(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "Unsaved");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    dialog.focus();
+    press("Escape");
+    expect(document.activeElement).toBe(editor);
+    expect(dispatch).not.toHaveBeenCalled();
+    flushSync(() => button('[data-finder-inspector] [aria-label="Close"]').click());
+    expect(dialog.querySelector("textarea")?.value).toBe("Unsaved");
+    const cancel = button("[data-finder-save]").previousElementSibling as HTMLButtonElement;
+    cancel.focus();
+    flushSync(() => cancel.click());
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
+    press("Escape");
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
+  });
+
+  it("handles phone Back before the page underneath", () => {
+    const { backRef, dispatch } = mount();
+    press("n", { ctrlKey: true });
+    flushSync(() => backRef.current!());
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(dispatch).not.toHaveBeenCalled();
+    flushSync(() => backRef.current!());
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
+  });
+
+  it("closes a nested prompt first and only dismisses on the backdrop", () => {
+    const { dialog, dispatch } = mount();
+    press("n", { metaKey: true });
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    press("Escape");
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    dialog.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(dispatch).not.toHaveBeenCalled();
+    dialog.parentElement!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
+  });
+});

@@ -125,7 +125,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     config, bots, groups, notifications, forkPanel, hydrated, connected, cloudAdd,
     activeView, directPeer, selectedId, newChat, pluginsOpen, settingsOpen, notificationsOpen,
     computerOpen, inspectorOpen, activityOpen, routinesFocus, instances,
-    shortcutsOpen, webPanelId, appSettingsOpen, notice, skillsFocusBotId,
+    shortcutsOpen, webPanelId, appSettingsOpen, notice, skillsFinder,
   } = useStoreSelector((s) => ({
     config: s.config,
     bots: s.bots,
@@ -136,7 +136,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     connected: s.connected,
     cloudAdd: s.cloudAdd,
     activeView: s.activeView, directPeer: s.directPeer,
-    skillsFocusBotId: s.skillsFocusBotId,
+    skillsFinder: s.skillsFinder,
     selectedId: s.selectedId,
     newChat: s.newChat,
     pluginsOpen: s.pluginsOpen,
@@ -215,8 +215,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, config);
-  useExternalChatLinks({ hydrated, read: store.state }, dispatch);
-  useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch);
+  const finderBack = useRef<(() => void) | null>(null);
+  const dismissFinder = useCallback(() => {
+    if (finderBack.current) finderBack.current();
+    else dispatch({ type: "closeSkills" });
+  }, [dispatch]);
+  useExternalChatLinks({ hydrated, read: store.state }, dispatch, dismissFinder);
+  useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch, dismissFinder);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);
@@ -268,6 +273,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const preview = activeView === "chat" && (appPreview !== null || filePreview !== null);
   const backPlace = { calendar: calendarFocus, drawerOpen, panelOpen, preview, appsPage: pluginsOpen, drawerSteps: drawerBackSteps };
   const stepBack = () => {
+    if (skillsFinder) return dismissFinder();
     const step = phoneBackStep(backPlace);
     if (step === "calendar") return dispatch({ type: "showRoutines", view: "list", botId: routinesFocus.botId });
     if (step === "apps-page") dispatch({ type: "togglePlugins", open: false });
@@ -308,7 +314,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || shortcutsOpen) return;
+      if (e.defaultPrevented || e.isComposing || shortcutsOpen || skillsFinder) return;
       if (shouldOpenKeyboardShortcuts(e)) {
         e.preventDefault();
         dispatch({ type: "toggleShortcuts", open: true });
@@ -374,11 +380,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bots, selectedId, activeView, shortcutsOpen, chatBot, showThreads, makesBots, dispatch]);
+  }, [bots, selectedId, activeView, shortcutsOpen, skillsFinder, chatBot, showThreads, makesBots, dispatch]);
 
   useThreadCycleKeys();
   usePanelKeys({ notifications: notificationTray, uncover: drawerOpen ? closeDrawer : hideDrawer });
-  useReadShownChatOnFocus();
+  useReadShownChatOnFocus(Boolean(skillsFinder));
   useEffect(() => {
     if (window.ogb?.setUnreadCount) window.ogb.setUnreadCount(unreadCount);
     else showBrowserUnread(unreadCount);
@@ -441,6 +447,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const nativeViewOverlayOpen =
     drawerOpen ||
     paletteOpen ||
+    Boolean(skillsFinder) ||
     settingsOpen ||
     computerOpen ||
     inspectorOpen ||
@@ -493,7 +500,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const strips = <>
     <UpdateBanner sidebarIndicator={framed || sidebarShown} />
     {shell ? <TeamStrip>{lines}</TeamStrip> : lines}
-    <LazyAppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
+    <LazyAppNotices quiet={paletteOpen || Boolean(skillsFinder) || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
     <CliLoginCard />
     <LazyCliUpdateCorner />
     <ExtensionLoginCard />
@@ -501,7 +508,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   if (!layoutKnown) return <div data-look="app" aria-busy="true" className="h-full bg-app" />;
   return (
     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
-      <PhoneBack enabled={phoneLayout || (shell && touchScreen)} layered={shell} steps={phoneLayout ? phoneBackSteps(backPlace) : 0} onBack={stepBack} />
+      {/* The team layout counts Skills Finder with the other open dialogs. */}
+      <PhoneBack enabled={phoneLayout || (shell && touchScreen)} layered={shell} steps={(phoneLayout ? phoneBackSteps(backPlace) : 0) + (skillsFinder && !shell ? 1 : 0)} onBack={stepBack} />
       <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
       <BotLimitPopup />
       <LazyConversationShareDialogs />
@@ -552,8 +560,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <WebPanelPage />
       ) : activeView === "skill-burgers" && skillBurger ? (
         <SkillBurgersPage />
-      ) : activeView === "skills" ? (
-        <SkillsFinderPage initialBotId={skillsFocusBotId} />
       ) : activeView === "published-apps" ? (
         <PublishedAppsPage />
       ) : activeView === "announcements" ? (
@@ -630,6 +636,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       </div>
       </div>
       {appSettingsOpen && <SettingsModal />}
+      {skillsFinder && <SkillsFinderPage backRef={finderBack} initialBotId={skillsFinder.botId} />}
       {cloudAddOpened.current && <CloudAddDialog />}
       <CloudHowTo />
       {shell ? <LazyTeamFirstRun viewer={viewer} /> : <CloudSetup viewer={viewer} welcomeShown={welcomeOnScreen} />}
