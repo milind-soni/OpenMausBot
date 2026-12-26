@@ -2,6 +2,7 @@
 import type { FishSynthesis, FishTtsModel } from "../../shared/fish-voice.ts";
 import { userErrorThrown } from "../user-errors.ts";
 import { readAudioBody } from "./audio-body.ts";
+import { recordingName, TRANSCRIBE_TIMEOUT_MS, transcribeFailure, type RecordingMime } from "./audio-refused.ts";
 
 const API = (process.env.OMB_FISH_AUDIO_API || "https://api.fish.audio").replace(/\/+$/, "");
 export const DEFAULT_FISH_MODEL: FishTtsModel = "s2.1-pro";
@@ -222,9 +223,9 @@ export async function synthesize(
   return { bytes: await readAudioBody(res), mime: "audio/mpeg" };
 }
 
-export async function transcribe(audio: Uint8Array, mime: string, key: string): Promise<string> {
+export async function transcribe(audio: Uint8Array, mime: RecordingMime, key: string, signal = AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)): Promise<string> {
   const form = new FormData();
-  form.append("audio", new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), "speech.wav");
+  form.append("audio", new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), recordingName(mime));
   form.append("ignore_timestamps", "true");
   form.append("diarize", "false");
   form.append("tag_audio_events", "false");
@@ -235,13 +236,14 @@ export async function transcribe(audio: Uint8Array, mime: string, key: string): 
       headers: { authorization: `Bearer ${key}`, model: "transcribe-1-pro" },
       body: form,
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal,
     });
   } catch {
     throw userErrorThrown("serverError.voice.fishTranscribeConnection");
   }
   const body = await safeBody(res);
-  if (!res.ok) throw new Error(errorMessage(res.status, "hearing you", body));
+  if (!res.ok) throw transcribeFailure(res.status, errorMessage(res.status, "hearing you", body));
+  if (body === null) throw userErrorThrown("serverError.voice.fishTranscribeConnection");
   const text = body && typeof body === "object" ? (body as Record<string, unknown>).text : undefined;
   return typeof text === "string" ? text.trim() : "";
 }
