@@ -1,5 +1,5 @@
 import { readTranscriptPosition } from "@/lib/transcript-follow";
-import { api, snapshotArrays } from "./api";
+import { readSnapshot, snapshotArrays } from "./api";
 import { chatSnapshotPath, MESSAGE_PAGE_SIZE, takeFirstSnapshot } from "./first-snapshot";
 import { noteSnapshotTails } from "./held-tails";
 import { shortHeld } from "./message-history";
@@ -26,7 +26,7 @@ const roomsHeldWhole = (groups: readonly Group[] = [], pendingQueued: AppState["
  * snapshot will open on (or the one open by the time it lands) gets its whole page before it is applied, as does a room
  * that needs one by then; when a page cannot be read, the tail is applied and paged back once the conversation opens.
  */
-export async function readChatSnapshot(current: () => Open, resumeId: string | undefined, read: Read = api): Promise<ChatSnapshot> {
+export async function readChatSnapshot(current: () => Open, resumeId: string | undefined, read: Read = readSnapshot): Promise<ChatSnapshot> {
   const asking = current();
   const path = chatSnapshotPath([asking.selectedId, resumeId, ...roomsHeldWhole(asking.groups, asking.pendingQueued)]);
   const started = await takeFirstSnapshot(path);

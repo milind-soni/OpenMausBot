@@ -947,9 +947,9 @@ export interface BotAssignedSkillsWire {
 }
 
 export type ServerFrame =
-  /** Always the first frame of an event stream. `cursor` is `<stream id>:<last seq>`; `resumed`: the frames after the
-   * client's `since` follow, so it keeps what it has; otherwise it loads everything again. */
-  | { kind: "hello"; cursor: string; resumed: boolean }
+  /** Always the first frame of an event stream. `cursor` is `<stream id>:<last seq>`; `resumed`: the frames after `since`
+   * follow, else the client reloads. `showToolCalls`: Settings › Show tool calls, for a phone with no choice of its own. */
+  | { kind: "hello"; cursor: string; resumed: boolean; showToolCalls?: boolean }
   /** From a computer's companion, on a phone's own stream, when where the phone may connect changes. It has no seq. */
   | ({ kind: "companion.endpoints" } & CompanionEndpointsSnapshot)
   | { kind: "sections"; sections: string[] } | { kind: "departmentMeta"; departmentMeta: DepartmentMetaSnapshot }

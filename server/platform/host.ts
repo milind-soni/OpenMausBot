@@ -104,6 +104,10 @@ export interface PlatformDeps {
   placeFree(bot: string, thread?: string): boolean;
   /** How many conversations the bot works on at once. */
   places(bot: string): number;
+  /** For how long the bot's longest waiting run that could start now has waited; 0 when there is none. */
+  runWaited?(bot: string): number;
+  /** Has the scheduler look at once whether one of the runs that wait for a bot may start. */
+  lookAtRuns?(): void;
   dispatch(bot: string, message: string, thread: string | undefined, bind: (thread: string, messageId: string) => void): Promise<void>;
   current(bot: string, thread: string, messageId: string): boolean;
   inspect(bot: string, thread: string, messageId: string): AgentState;
@@ -134,7 +138,7 @@ export function createPlatformHost(deps: PlatformDeps) {
   const sessions = new Map<string, Grant>();
   const metrics = new Map<string, { poll?: number; service: Window; worker: Window; monitor: Window }>();
   const dispatching = new Set<string>();
-  const waiting = createWaitingLine({ placeFree: deps.placeFree, places: deps.places, now });
+  const waiting = createWaitingLine({ placeFree: deps.placeFree, places: deps.places, now, runWaited: deps.runWaited, lookAtRuns: deps.lookAtRuns });
   const pace = createPace(now);
 
   function fail(installation: string, entry: Entry, failure: FailureCode = "internal") {
@@ -654,7 +658,7 @@ export function createPlatformHost(deps: PlatformDeps) {
     forget(bot: string) {
       if (!closed && (storage || existsSync(join(deps.home, "platform-v1", "runs.db")))) journal().remove(bot);
     },
-    turnEnded: waiting.turnEnded,
+    turnEnded: waiting.turnEnded, goesBefore: waiting.goesBefore, runStarted: waiting.runStarted,
     messageEnded, conversationChanged,
     close() {
       closed = true;

@@ -50,19 +50,20 @@ async function finishSignIn(authorizationUrl: string): Promise<string> {
   });
 }
 
-/** One turn in which the bot calls the notes server: the bearer it was given for it, and how the step went. */
+/** One turn in which the bot calls the notes server: the sign-in that reached it, if any, and how the step went. */
 async function readNotes(who: "ada" | "bob") {
   const dump = join(team.home, "dump.json"), path = `/api/threads/${thread[who]}/messages?limit=200`;
   type Row = { kind: string; tool?: { name?: string; ok?: boolean; output?: string } };
   const steps = async () => ((await as(who, "GET", path)).body.messages as Row[]).filter((row) => row.tool?.name?.includes("read_notes") && row.tool.ok !== undefined);
   writeFileSync(join(team.home, "tool-calls.json"), JSON.stringify([{ name: "read_notes", server: "notes", input: {} }]));
   rmSync(dump, { force: true });
-  const before = (await steps()).length;
+  const before = (await steps()).length, seen = notes.seenHeaders.length;
   const sent = await as(who, "POST", `/api/bots/${botId}/messages`, { text: "Read my notes.", threadId: thread[who] });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(async () => existsSync(dump) && (await steps()).length > before, { timeout: 60_000, interval: 100 }).toBe(true);
-  const servers = (JSON.parse(readFileSync(dump, "utf8")) as { mcpConfig?: { mcpServers?: Record<string, unknown> } }).mcpConfig?.mcpServers ?? {};
-  return { bearer: /Bearer ([\w.-]+)/.exec(JSON.stringify(servers.notes ?? ""))?.[1], step: (await steps()).at(-1)!.tool! };
+  const signIn = notes.seenHeaders.slice(seen).at(-1)?.authorization;
+  if (signIn) expect(readFileSync(dump, "utf8"), "the engine never holds it").not.toContain(signIn.slice("Bearer ".length));
+  return { signIn, step: (await steps()).at(-1)!.tool! };
 }
 const mineOf = async (who: Who) => ((await as(who, "GET", "/api/team/my-connections")).body.mcp as Array<{ name: string; connected: boolean }>).find((server) => server.name === "notes");
 let bobs = "";
@@ -85,11 +86,11 @@ it("an admin adds a server for each person, and a member's own sign-in reaches o
 
   const bob = await readNotes("bob");
   expect(bob.step, "his conversation calls it").toMatchObject({ ok: true });
-  bobs = bob.bearer!;
-  expect(oauth.isValid(`Bearer ${bobs}`)).toBe(true);
+  bobs = bob.signIn!;
+  expect(oauth.isValid(bobs)).toBe(true);
   const ada = await readNotes("ada");
   expect(ada.step.ok, "hers has no account to call it with").toBe(false);
-  expect(ada.bearer).toBeUndefined();
+  expect(ada.signIn).toBeUndefined();
 }, hostTimeout(180_000));
 
 it("an admin who signs in where the team's servers are listed gets her own account, in her own conversation", async () => {
@@ -106,8 +107,9 @@ it("an admin who signs in where the team's servers are listed gets her own accou
   expect((await as("ada", "POST", "/api/mcp/servers/notes/test")).body, "Test asks as her").toMatchObject({ ok: true });
   const ada = await readNotes("ada");
   expect(ada.step).toMatchObject({ ok: true });
-  expect(ada.bearer).not.toBe(bobs);
-  expect((await readNotes("bob")).bearer, "bob's conversation keeps his").toBe(bobs);
+  expect(oauth.isValid(ada.signIn)).toBe(true);
+  expect(ada.signIn).not.toBe(bobs);
+  expect((await readNotes("bob")).signIn, "bob's conversation keeps his").toBe(bobs);
 
   expect((await as("ada", "POST", "/api/mcp/servers/notes/sign-out")).status).toBe(200);
   expect(await mineOf("ada")).toMatchObject({ connected: false });

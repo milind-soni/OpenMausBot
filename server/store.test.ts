@@ -2336,6 +2336,7 @@ describe("Store change stream", () => {
     expect(events).toHaveLength(7);
     store.deleteBot(bot.id);
     expect(events).toContainEqual({ type: "thread.deleted", threadId: bot.threadId });
+    expect(events.filter((e) => e.type === "threads.deleted")).toHaveLength(1);
     expect(events.at(-1)).toEqual({ type: "bot.deleted", botId: bot.id });
   });
 
@@ -2353,6 +2354,7 @@ describe("Store change stream", () => {
     expect(store.group(g.id)?.unread).toBe(true);
     store.deleteGroup(g.id);
     expect(events).toContainEqual({ type: "thread.deleted", threadId: g.threadId });
+    expect(events).toContainEqual({ type: "threads.deleted", threadIds: [g.threadId] });
     expect(events.at(-1)).toEqual({ type: "group.deleted", groupId: g.id });
   });
 

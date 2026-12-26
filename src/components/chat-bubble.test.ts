@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "@/lib/activity-runs";
 import type { Message } from "@/state/store";
-import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
+import type { SkillBatchItemStatus } from "../../shared/skill-request";
+import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
 
 describe("simple row layout around routine messages", () => {
   it("never tucks an automation row under the bot message or card above it and keeps bubble joins broken", () => {
@@ -99,5 +100,44 @@ describe("a run of bubbles in a chat of several people", () => {
     const layout = (speaker?: (message: Message) => string | null) => simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: null, speaker }).joins;
     expect(layout((message) => message.sender?.name ?? null)).toEqual([{ above: false, below: true }, { above: true, below: false }, { above: false, below: false }]);
     expect(layout()[1]).toEqual({ above: true, below: true });
+  });
+});
+
+describe("skill-update cards with Show tool calls off", () => {
+  const skill = (answered?: string): Message => ({
+    id: "s1", role: "bot", kind: "options", at: 1,
+    card: { title: "Update weekly-report?", subtitle: "", options: ["Allow", "Deny"], requestId: "r1", tool: "stage_skill", ...(answered ? { answered } : {}),
+      skillRequest: { version: 1, requestId: "r1", botId: "b", threadId: "t", stagedId: "st", action: "update", name: "weekly-report", gist: "", warnings: [], createdAt: 1 } },
+  });
+
+  const withCard = (more: Partial<NonNullable<Message["card"]>>): Message => {
+    const message = skill("allow");
+    return { ...message, card: { ...message.card!, ...more } };
+  };
+
+  it("keeps a settled one out of the chat, and shows it with tool calls on", () => {
+    expect(quietRow(skill("allow"), false)).toBe(true);
+    expect(quietRow(skill("allow"), true)).toBe(false);
+  });
+
+  it("always shows one still waiting for an answer", () => {
+    expect(quietRow(skill(), false)).toBe(false);
+  });
+
+  it("keeps the line of one the bot applied on its own: Undo and Share are nowhere else", () => {
+    expect(quietRow(withCard({ autoApplied: true }), false)).toBe(false);
+  });
+
+  it("keeps one that says what went wrong", () => {
+    const batch = (...statuses: SkillBatchItemStatus[]) => withCard({
+      skillRequest: undefined,
+      skillBatch: {
+        version: 1, batchId: "r1", botId: "b", threadId: "t", decisionVersion: 1, createdAt: 1,
+        items: statuses.map((status) => ({ ...skill().card!.skillRequest!, status })),
+      },
+    });
+    expect(quietRow(batch("applied", "rejected"), false)).toBe(true);
+    expect(quietRow(batch("applied", "failed"), false)).toBe(false);
+    expect(quietRow(withCard({ held: "the skill changed since" }), false)).toBe(false);
   });
 });

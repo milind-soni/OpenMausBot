@@ -90,6 +90,10 @@ export interface BotApiHostDeps {
   capped?(botId: string): boolean;
   /** How many conversations this bot works on at once. */
   places(botId: string): number;
+  /** For how long the bot's longest waiting run that could start now has waited; 0 when there is none. */
+  runWaited?(botId: string): number;
+  /** Has the scheduler look at once whether one of the runs that wait for a bot may start. */
+  lookAtRuns?(): void;
   /** Something that passes by itself refuses this bot's turns now: a restart, or a change of its AI, approvals or
    * computer. While its AI changes, `canConfine` is false too. */
   settling?(botId: string, threadId?: string): boolean;
@@ -449,6 +453,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     available: botId => included() && !!deps.store.bot(botId) && (deps.canConfine(botId) || !!deps.settling?.(botId)),
     placeFree: (botId, thread) => !deps.settling?.(botId, thread) && !full(botId, thread) && !(thread && deps.threadBusy(botId, thread)),
     places: deps.places,
+    runWaited: deps.runWaited,
+    lookAtRuns: deps.lookAtRuns,
     async dispatch(botId, message, thread, bind) {
       try {
         const answer = await runCall(botId, { message, thread, wait: 0 }, () => {}, false, bind);
@@ -752,6 +758,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       rememberReply(botId, threadId);
       conversationChanged(botId, threadId);
     },
+    messages: { goesBefore: platform.goesBefore, runStarted: platform.runStarted },
     close: platform.close,
   };
 }
