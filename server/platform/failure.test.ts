@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
+import { STOPPED_TURN_NAME } from "../../shared/client-cancel.ts";
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import type { Message } from "../store.ts";
-import { runFailure } from "./failure.ts";
+import { answered, runFailure } from "./failure.ts";
 
 type Flags = Parameters<typeof failedTurnTool>[1];
 const row = (cause: string, flags?: Flags) => ({ id: "m", at: 1, role: "bot", kind: "activity", tool: failedTurnTool(cause, flags) }) as Message;
@@ -47,4 +48,21 @@ it("reads the last failed turn, and never a failed tool step", () => {
   const step = { id: "s", at: 3, role: "bot", kind: "activity", tool: { name: "Read", ok: false, output: "HTTP 401" } } as Message;
   expect(runFailure([row("OpenAI HTTP 429: slow down"), row("OpenAI HTTP 401: no"), step])).toBe("engine_auth");
   expect(runFailure([step])).toBe("internal");
+});
+
+const words = (turnSucceeded?: boolean) => ({ id: "w", at: 1, role: "bot", kind: "text", text: "Let me look.", turnSucceeded }) as Message;
+const activity = (name: string) => ({ id: "a", at: 1, role: "bot", kind: "activity", tool: { name, ok: true } }) as Message;
+
+it.each<[boolean, string, Message[], boolean?]>([
+  [true, "the bot's words", [words(), activity("Read"), words(true)]],
+  [false, "a turn without words", [activity("Read")]],
+  [false, "its words before a turn that failed", [words(false), activity("Read"), row("OpenAI HTTP 400: no")]],
+  [false, "its words before a turn that was stopped", [words(false), activity("Read"), activity(STOPPED_TURN_NAME)]],
+  [false, "its words in a turn that failed, before any line says so", [words()], true],
+  [true, "its words when only a step had failed", [words(false), row("the tool call failed", { partial: true })], true],
+  [true, "its words when a step had failed, whatever fails later", [words(false), row("the tool call failed", { partial: true }), row("the notes were not saved")]],
+  [true, "its words after a turn that failed", [words(false), row("OpenAI HTTP 503: busy"), words()]],
+  [true, "its words in a turn that succeeded, whatever fails later", [words(true), row("the notes were not saved")]],
+])("answers %s for %s", (whole, _what, lines, failed = false) => {
+  expect(answered(lines, failed)).toBe(whole);
 });

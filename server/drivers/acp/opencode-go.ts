@@ -20,7 +20,7 @@ import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
 import { disableOpenCodeAutomations, parseJsonc } from "./opencode-config.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
 import { parseVersionTriple, versionFromProbe } from "./version-probe.ts";
-import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
+import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel, UNMARKED_FREE_GO_MODEL } from "../../../shared/opencode-model-id.ts";
 import {
   declareLiveOpenCodeModels,
   keepOpenCodeModelsFresh,
@@ -198,6 +198,10 @@ export function isFreeOpenCodeModel(id: string, catalog?: ModelCatalog): boolean
   if (prices?.paid.includes(id)) return false;
   return /(?:^|[-_/])free$/iu.test(id);
 }
+
+/** Whether Go's allowance leaves this model out: "If you reach the usage limit, you can continue using the free models" (opencode.ai/docs/go). */
+export const isFreeOfGoLimit = (id: string, catalog?: ModelCatalog): boolean => isFreeOpenCodeModel(id, catalog)
+  || (id === UNMARKED_FREE_GO_MODEL && !(catalog && catalogPrices.get(catalog)?.paid.includes(id)));
 
 /** OpenCode 2 with a key picks a paid model on its own, so a free model wins unless the catalog is all paid. */
 export function preferredOpenCodeModel(offered: readonly string[], current?: string | null, catalog?: ModelCatalog): string {
@@ -855,6 +859,7 @@ const support = (
     },
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
+    freeOfPlanLimit: (model) => isFreeOfGoLimit(model, priceCatalog ?? currentCache()?.lastSuccessfulCatalog),
     limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog, currentCache()?.lastSuccessfulCatalog),
     describeAccountError: describeOpenCodeAccountError,
     modelConfigMtimeMs: openCodeConfigMtimeMs,
@@ -917,9 +922,14 @@ export function openCodeLimitFacts(
       : failing?.includes("/") ? failing.slice(0, failing.indexOf("/")) : "";
     if (!provider) return { limit: "engine" };
     const prefix = `${provider}/`;
-    const listed = (catalog ?? lastSuccessful)?.options.map((option) => option.id) ?? [];
-    const paid = provider === "opencode-go" ? ((catalog && catalogPrices.get(catalog)?.paid) ?? []) : [];
-    const models = [...new Set([failing ?? "", ...paid, ...listed].filter((id) => id.startsWith(prefix)))];
+    const known = catalog ?? lastSuccessful;
+    const listed = known?.options.map((option) => option.id) ?? [];
+    const paid = provider === "opencode-go" ? ((known && catalogPrices.get(known)?.paid) ?? []) : [];
+    const shared = provider === "opencode-go" ? listed.filter((id) => !isFreeOfGoLimit(id, known)) : listed;
+    const own = (ids: string[]) => [...new Set(ids.filter((id) => id.startsWith(prefix)))];
+    const charged = own([failing ?? "", ...paid, ...shared]);
+    // With only free Go models listed, the refused one is unknown: they are held rather than every provider's models.
+    const models = charged.length ? charged : own(listed);
     // No model of the named provider is known to hold: the account is held rather than a wrong model guessed.
     return models.length ? { limit: "model", limitModels: models } : { limit: "engine" };
   }

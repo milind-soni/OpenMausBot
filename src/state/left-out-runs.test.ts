@@ -379,6 +379,47 @@ describe("the open run, once a list has left it out", () => {
   });
 });
 
+describe("on a Team Cloud, where a list opens each bot on the person's own chat", () => {
+  const list = [task("main"), task("own", { private: true })], asked = ["olive@acme.test"];
+  const bots = [{ ...sent(list, { threadId: "own", threadCounts: COUNTS, accessAsked: asked }), messages: [] }, { ...announced, id: "maus", messages: [], tasks: [task("main")] }];
+  const read = (start: AppState, extra: object = {}) => {
+    let state = reducer(start, { type: "hydrate", bots, groups: [], home: "maus", ...extra } as unknown as Action);
+    recheckOpenRuns((action) => { state = reducer(state, action); }, () => state, bots);
+    return () => state;
+  };
+
+  it("goes there off a finished run that was open, asking for nothing; a page with nothing open starts at home", () => {
+    const id = fresh(), state = read(app([...list, run(id)], { threadId: id, threadCounts: COUNTS }))();
+    expect(state).toMatchObject({ selectedId: "bot", home: "maus" });
+    expect(state.bots[0]).toMatchObject({ threadId: "own", threadCounts: COUNTS, accessAsked: asked });
+    expect(ids(state)).toEqual(["main", "own"]);
+    expect(read(initialState)().selectedId).toBe("maus");
+    expect(server.api).not.toHaveBeenCalled();
+  });
+
+  it("stays on the finished run somebody opened while it was read, and asks for that one alone", async () => {
+    const id = fresh();
+    server.api.mockResolvedValue({ thread: run(id, { title: "Newer" }) });
+    const state = read({ ...app([...list, run(id)], { threadId: id }), transcriptGeneration: { [id]: 1 } }, { preserveNavigation: true, navigationSince: {} });
+    await vi.waitFor(() => expect(known(state(), id)!.title).toBe("Newer"));
+    expect(ids(state())).toEqual(["main", "own", id]);
+    expect(state().bots[0]).toMatchObject({ threadId: id, threadCounts: COUNTS, accessAsked: asked });
+    expect(server.api.mock.calls).toEqual([[`/api/bots/bot/threads/${id}`]]);
+  });
+
+  it("learns whom the person asked for access and what is left out from one frame, and one changed thread changes no count", () => {
+    const start = app(list, { threadId: "own" });
+    const told = reducer(start, { type: "botPatched", bot: sent(list, { threadCounts: COUNTS, accessAsked: asked }) });
+    expect(told.bots[0]).toMatchObject({ threadId: "own", threadCounts: COUNTS, accessAsked: asked });
+    const renamed = reducer(told, { type: "botPatched", bot: sent([task("main", { title: "Renamed" })], { accessAsked: asked }), tasksPartial: true });
+    expect(renamed.bots[0]).toMatchObject({ threadId: "own", threadCounts: COUNTS, accessAsked: asked });
+    const answered = reducer(told, { type: "botPatched", bot: sent([task("main")]), tasksPartial: true }).bots[0]!;
+    expect([answered.threadCounts, answered.accessAsked]).toEqual([COUNTS, undefined]);
+    const whole = reducer(told, { type: "botPatched", bot: sent(list) }).bots[0]!;
+    expect([whole.threadCounts, whole.accessAsked]).toEqual([undefined, undefined]);
+  });
+});
+
 describe("what draws a run", () => {
   let container: HTMLDivElement, root: Root, current: AppState;
   let actions: Action[];

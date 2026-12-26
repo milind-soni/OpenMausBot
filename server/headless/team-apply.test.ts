@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import type { HeadlessClient } from "./client.ts";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
 
 import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -523,6 +524,26 @@ describe("botPatch", () => {
   });
 });
 
+const exportContext = (client: HeadlessClient, out: string) => ({
+  verb: "team export", flags: { out }, positionals: [], env: {}, io: { out: () => undefined, err: () => undefined, readStdin: async () => "" },
+  output: new Output({ out: () => undefined, err: () => undefined, readStdin: async () => "" }, {}), client: async () => client,
+  signal: new AbortController().signal, defaultWaitMs: 1_000, botShell: false, saved: null, interactive: false, confirm: async () => false, openBrowser: async () => false,
+} as VerbContext);
+
+const failingSkillDetail = (client: HeadlessClient, statuses: Record<string, number>): HeadlessClient => ({
+  ...client,
+  json: async (path, init) => {
+    if ((init?.method ?? "GET") === "GET") {
+      for (const [name, status] of Object.entries(statuses)) {
+        if (path === `/api/bots/bot-1/skills/${encodeURIComponent(name)}`) {
+          throw Object.assign(new Error(`OpenMausBot API error (${status}): ${JSON.stringify({ error: status === 404 ? "no such skill" : "server error" })}`), { status });
+        }
+      }
+    }
+    return client.json(path, init);
+  },
+});
+
 describe("team export", () => {
   it("names a skill's file with /, so a file exported on Windows applies on Linux", () => {
     expect(skillFilePath("room-lead", "launch-report")).toBe("skills/room-lead/launch-report/SKILL.md");
@@ -626,6 +647,92 @@ describe("team export", () => {
       const reapplied = await reconcile(client, back, options());
       expect(reapplied).toMatchObject({ created: 0, changed: 0, deleted: 0, writes: 0 });
       expect(state.routines.find((r) => r.id === "r2")!.prompt).toContain(KEY);
+    } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it.each(["yaml", "json"])("writes the rest of the %s export, names a listed skill whose details return 404, and says so in the file", async (extension) => {
+    const { client, state } = workspace();
+    await reconcile(client, file(), options());
+    state.skills["bot-1"]!["missing-notes"] = { text: "---\nname: missing-notes\ndescription: Gone.\n---\nBody\n", enabled: true };
+    state.skills["bot-1"]!["handbook"] = { text: "---\nname: handbook\ndescription: Kept.\n---\nHandbook body\n", enabled: true };
+    const broken = failingSkillDetail(client, { "missing-notes": 404 });
+    const dir = mkdtempSync(join(tmpdir(), "omb-team-export-missing-skill-"));
+    try {
+      const out = join(dir, `team.${extension}`);
+      const exported = await teamExportVerb(exportContext(broken, out));
+      const leadBack = loadTeamFile(out).bots.find((bot) => bot.name === "Room Lead")!;
+      expect(leadBack.skills.map((skill) => skill.name)).toEqual(["launch-report", "handbook"]);
+      expect(leadBack.skills[0]!.text).toContain("Body");
+      expect(leadBack.skills[1]!.text).toContain("Handbook body");
+      expect(existsSync(join(dir, "skills/room-lead/launch-report/SKILL.md"))).toBe(true);
+      expect(existsSync(join(dir, "skills/room-lead/handbook/SKILL.md"))).toBe(true);
+      expect(existsSync(join(dir, "skills/room-lead/missing-notes/SKILL.md"))).toBe(false);
+      const skipped = [`skill "missing-notes" for "Room Lead": the server can't read its text (changed after review, or gone)`];
+      expect(exported.result).toMatchObject({ skills: 2, skipped });
+      expect(parseYaml(readFileSync(out, "utf8")).notExported).toEqual(skipped);
+      expect(exported.human).toContain(`not exported: skill "missing-notes" for "Room Lead": the server can't read its text (changed after review, or gone)`);
+    } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it("still writes the team file when every listed skill is missing, and names each one", async () => {
+    const { client, state } = workspace();
+    await reconcile(client, file(), options());
+    const ghostText = "---\nname: ghost\ndescription: Gone.\n---\nBody\n";
+    state.skills["bot-1"]!["ghost-a"] = { text: ghostText, enabled: true };
+    state.skills["bot-1"]!["ghost-b"] = { text: ghostText, enabled: true };
+    const broken = failingSkillDetail(client, { "launch-report": 404, "ghost-a": 404, "ghost-b": 404 });
+    const dir = mkdtempSync(join(tmpdir(), "omb-team-export-all-missing-"));
+    try {
+      const out = join(dir, "team.yaml");
+      const exported = await teamExportVerb(exportContext(broken, out));
+      const skipped = [
+        `skill "launch-report" for "Room Lead": the server can't read its text (changed after review, or gone)`,
+        `skill "ghost-a" for "Room Lead": the server can't read its text (changed after review, or gone)`,
+        `skill "ghost-b" for "Room Lead": the server can't read its text (changed after review, or gone)`,
+      ];
+      expect(exported.result).toMatchObject({ skills: 0, skipped });
+      expect(parseYaml(readFileSync(out, "utf8")).notExported).toEqual(skipped);
+      const back = loadTeamFile(out);
+      const leadBack = back.bots.find((bot) => bot.name === "Room Lead")!;
+      expect(leadBack.skills).toEqual([]);
+      expect(leadBack.title).toBe("Launch rehearsal lead");
+      expect(back.bots.some((bot) => bot.name === "Priya")).toBe(true);
+      expect(existsSync(join(dir, "skills", "room-lead"))).toBe(false);
+    } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it.each(["yaml", "json"])("lists nothing as left out of a complete %s export", async (extension) => {
+    const { client } = workspace();
+    await reconcile(client, file(), options());
+    const dir = mkdtempSync(join(tmpdir(), "omb-team-export-complete-"));
+    try {
+      const out = join(dir, `team.${extension}`);
+      const exported = await teamExportVerb(exportContext(client, out));
+      expect(exported.result).toMatchObject({ skipped: [] });
+      expect(parseYaml(readFileSync(out, "utf8"))).not.toHaveProperty("notExported");
+      expect(exported.human.some((line) => line.startsWith("not exported:"))).toBe(false);
+      expect(loadTeamFile(out).bots.find((bot) => bot.name === "Room Lead")!.skills.map((skill) => skill.name)).toEqual(["launch-report"]);
+    } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it("fails the export on a non-404 skill read instead of writing a partial team file", async () => {
+    const { client } = workspace();
+    await reconcile(client, file(), options());
+    const broken = failingSkillDetail(client, { "launch-report": 500 });
+    const dir = mkdtempSync(join(tmpdir(), "omb-team-export-server-error-"));
+    try {
+      const out = join(dir, "team.yaml");
+      await expect(teamExportVerb(exportContext(broken, out))).rejects.toThrow(/500/);
+      expect(existsSync(out)).toBe(false);
+      expect(existsSync(join(dir, "skills", "room-lead"))).toBe(false);
     } finally {
       await removeTempDir(dir);
     }

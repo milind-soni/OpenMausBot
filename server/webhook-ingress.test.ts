@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -399,6 +400,21 @@ describe("advertised base URL", () => {
     } finally {
       await new Promise<void>((resolve) => receiver.server.close(() => resolve()));
       await new Promise<void>((resolve) => receiver.socketServer?.close(() => resolve()) ?? resolve());
+    }
+  });
+
+  // Every open chat page comes back at once after a restart, and Caddy answers 502 for each one the socket's queue can't take.
+  it.runIf(process.platform === "linux")("takes a thousand connections at the same moment on its Unix socket", async () => {
+    const socketPath = join(dir, "crowd.sock");
+    const receiver = await listenWebhookIngress(manager, { port: 0, socketPath });
+    try {
+      const pages = Array.from({ length: 1_000 }, () => connect(socketPath));
+      const refused = await Promise.all(pages.map((page) => new Promise<Error | undefined>((resolve) => page.once("connect", () => resolve(undefined)).once("error", resolve))));
+      for (const page of pages) page.destroy();
+      expect(refused.filter(Boolean)).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => receiver.server.close(() => resolve()));
+      await new Promise<void>((resolve) => receiver.socketServer!.close(() => resolve()));
     }
   });
 

@@ -150,9 +150,11 @@ export function digestTools(d: Pick<TurnDigest, "tools" | "toolsDropped">): stri
   return `${tools}${d.toolsDropped ? ` +${d.toolsDropped} more` : ""}`;
 }
 
-/** Never multi-line, so it sits in a transcript replay or a room window like any speaker line. */
-export function digestPromptLine(d: TurnDigest, botName: string): string {
-  const body = renderDigest(d).replace(/^\[digest\]\s*/, "").replace(/\s+/g, " ").trim();
+/** Never multi-line, so it sits in a transcript replay or a room window like any speaker line. `outside`: in a conversation
+ * someone holds through the bot's API it says that a turn failed and not why, because they can have the bot repeat it, and
+ * the cause holds the AI provider's own words, which can name a key, an account or a path. */
+export function digestPromptLine(d: TurnDigest, botName: string, outside = false): string {
+  const body = renderDigest(outside && d.error ? { ...d, error: "the cause is not shown here" } : d).replace(/^\[digest\]\s*/, "").replace(/\s+/g, " ").trim();
   return `[What ${botName} did in an earlier turn: ${body}]`;
 }
 

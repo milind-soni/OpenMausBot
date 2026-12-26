@@ -51,6 +51,14 @@ export function fakeCloud({ freeBytes = 100 * GB, together = true } = {}) {
       for (const upload of uploads) answers.push(await client.upload({ folderId, ...upload }).catch((error) => { if (passStopper(error)) throw error; return { error }; }));
       return answers;
     },
+    fetchesTogether: () => together,
+    async *downloadTogether(folderId, wanted) {
+      calls.push(["downloadTogether", wanted.length]);
+      for (const file of wanted) {
+        const content = files(folderId).get(file.path);
+        if (content && sha(content) === file.sha256) yield { file, content };
+      }
+    },
     download: async (folderId, path, temporary) => {
       calls.push(["download", path]);
       const bytes = files(folderId).get(path);

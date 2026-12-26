@@ -125,6 +125,14 @@ describe("the pages", () => {
     }
   });
 
+  it("shows People and Customers side by side to a team's admin, and neither to its members", () => {
+    for (const advanced of [true, false]) {
+      const both = (who: "a team admin" | "a team member") => ids({ ...PEOPLE[who], customers: true, advanced }).filter((id) => id === "people" || id === "customers");
+      expect(both("a team admin")).toEqual(["people", "customers"]);
+      expect(both("a team member")).toEqual([]);
+    }
+  });
+
   it("offers a team's member none of the installation's admin pages, and a team's admin all of them", () => {
     for (const page of ["ai", "desktops", "usage", "transfer", "data"] as const) {
       expect(ids(PEOPLE["a team member"])).not.toContain(page);
@@ -322,6 +330,14 @@ describe("the simple team layout", () => {
     expect(own.map((page) => page.id)).toEqual(["app", "account", "appearance", "devices", "privacy"]);
     expect(team.map((page) => page.id)).toEqual(["ai", "vault", "transfer", "storage", "features"]);
     expect(ids(admin)).toEqual([...own, ...team].map((page) => page.id));
+  });
+
+  it("lists every other page of the place that an admin has in Simple mode, but the ones its Team page holds", () => {
+    const everything = { ...admin, customers: true, installations: true, voice: true, plan: true };
+    const listed = ids({ ...everything, teamLayout: false });
+    expect(listed).toEqual(expect.arrayContaining(["customers", "installations"]));
+    expect([...ids(everything), "overview", "people", "usage"].sort()).toEqual([...listed].sort());
+    expect(teamLayoutPages({ ...member, customers: true }).team).toEqual([]);
   });
 
   it("opens on the first page, also for a page the person has not, and still opens a page it leaves out by its link", () => {

@@ -38,12 +38,25 @@ A customer's message that finds every place taken waits, as `starting`, and star
 - A backup, or a change of the bot's AI account, approvals or computer, holds the line up. It moves on by itself.
 - Pausing the tenant, replacing its keys, revoking the session a message came from, or `cancel` ends the wait as `cancelled`. So does anything your team writes in the same conversation meanwhile. A session that only runs out doesn't.
 - The text of a waiting message is held in memory only. It isn't in the journal, a backup or the app until it starts. Restarting the server ends every wait as `failed` with `busy`.
-- The bot goes on with an answer that a restart cut off. If your app reads the run in the first seconds after the restart, it still ends as `failed` with `internal`, and only the chat in the app shows the answer. Read later, the run is `running` and then `completed`.
+- The bot goes on with an answer that a restart cut off, and the run stays `running` until it's done. It doesn't go on where it had already done something outside, such as sending an email, so that nothing happens twice, or where a second restart cuts the same answer off. The run then ends as `failed`.
 - Where the whole server has a limit on turns ([`OMB_TURNS_MAX_RUNNING`](self-hosting.md)), a message with a place at its bot may still wait for the server. It is `running` then, and the two minutes don't count.
 
 `recent_failures` counts messages that waited too long as well. If that happens often, raise the number.
 
 Each user (`subject`) can send a bot ten new messages a minute, and a bot takes 120 from all its users. More are refused with 429 `rate_limited`. A busy bot can therefore run up costs quickly: give it a [usage cap](usage-caps.md). Once one is reached, its messages end as `failed` with `spend_cap`.
+
+## How many chat pages can be open
+
+An open chat page keeps one request waiting for news (`watch`, or `events` with `wait`). Up to 1,024 of them can wait at one bot, and 4,096 on one server. The server's last 512 places are only for bots with fewer than 64 pages, so a few busy bots never shut out the others. Your backend's and workers' requests have as many places of their own, so open pages never hold up approved work.
+
+- One more is refused with 429 `watch_limit`, and `Retry-After` says 5 seconds. The page misses nothing: without a place, `events` still answers at once when there is something new. A page that asks again every few seconds shows the answer a little later.
+- A backend that passes the news on to its pages itself needs one `watch` for each bot, not one for each page. Every change wakes all of a key's requests, and a key may make 6,000 a minute.
+- On a server with 2 CPUs and 4 GB of memory that answered 60 messages a minute, 1,000 open pages took 80 MB of memory and no measurable CPU time. 4,000 took 170 MB and 9% of one CPU. Answers came as fast as without them.
+- A proxy in front needs memory and two connections for each page. With the repository's Caddyfile settings, Caddy took 130 MB for 1,000 pages and 460 MB for 4,000. nginx allows each worker process 512 connections, or 768 on Debian and Ubuntu, and turns further pages away: raise `worker_connections`. A machine made from `deploy/fly/fly.toml` takes 250 connections in all, your team's own among them.
+- Every open page counts as an open file of the server, so the hard limit for those (`ulimit -Hn`) must be above the number of pages.
+- A page needs a session, and a session stays until it ends or you revoke it, also when the page is gone. A bot holds 4,096 of them and a server 16,384, the last 2,048 only for bots with fewer than 256. One more is refused with 429 `session_limit`. So open one for each page, not one for each call, and only when the visitor opens the chat, not when the web page loads. With sessions of 5 minutes a bot takes about 800 new visitors a minute, with 15 minutes about 270.
+
+Older servers let 64 requests wait at one bot and 512 in all, your backend's and workers' among them. With 64 pages open there, a worker's `run` ends with 429 `watch_limit` and approved work stays undone. They hold 1,024 sessions of a bot.
 
 ## Back up
 
@@ -88,7 +101,7 @@ When the teammate who provisioned an installation, or who made the bot's Bot API
 
 ## Pause a tenant
 
-From the next release, `{"action":"pause","tenant":"north"}` on the installation route switches a tenant off with nothing lost, for example while a bill is unpaid. Its backend and worker keys answer 403 `paused`, its open sessions end and it can start no new work. Pause every bot the tenant has: each installation is paused separately. Routines and messages you or your team send in the app still run, and a chat waiting for your approval continues if you allow it. A step a worker had already claimed can still report its result, a chat reply being written still finishes, and the monitor key still reads `/health`, where `worker_offline`, and after five minutes `approval_backlog`, are expected while paused. Runs, receipts and the tenant's place in the licence stay. `{"action":"resume","tenant":"north"}` switches it on again with the same keys; issue new sessions. Approvals that expired meanwhile stay expired. `rotate` leaves a paused tenant paused. An installation on hold can be paused too, but not resumed until it is recovered. While every installation a tenant has is paused or on hold, and at least one is paused, one you add or `recover` starts paused as well (`"paused": true` in the answer), so new keys don't give access back. An installation without a tenant can't be paused: it answers 409 `tenant_required`.
+From 0.1.218, `{"action":"pause","tenant":"north"}` on the installation route switches a tenant off with nothing lost, for example while a bill is unpaid. Its backend and worker keys answer 403 `paused`, its open sessions end and it can start no new work. Pause every bot the tenant has: each installation is paused separately. Routines and messages you or your team send in the app still run, and a chat waiting for your approval continues if you allow it. A step a worker had already claimed can still report its result, a chat reply being written still finishes, and the monitor key still reads `/health`, where `worker_offline`, and after five minutes `approval_backlog`, are expected while paused. Runs, receipts and the tenant's place in the licence stay. `{"action":"resume","tenant":"north"}` switches it on again with the same keys; issue new sessions. Approvals that expired meanwhile stay expired. `rotate` leaves a paused tenant paused. An installation on hold can be paused too, but not resumed until it is recovered. While every installation a tenant has is paused or on hold, and at least one is paused, one you add or `recover` starts paused as well (`"paused": true` in the answer), so new keys don't give access back. An installation without a tenant can't be paused: it answers 409 `tenant_required`.
 
 A backup from before the pause doesn't contain it, so pause again after restoring one.
 

@@ -728,4 +728,19 @@ describe("serve readiness wait", () => {
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "120000" })).toBe(120_000);
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "90" })).toBe(60_000);
   });
+
+  it("waits half an hour while a restore is waiting to be installed", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-serve-restore-"));
+    try {
+      const env = { OMB_DATA_DIR: dataDir };
+      mkdirSync(join(dataDir, ".backups"));
+      expect(serveReadyTimeoutMs(env), "backups, none being restored").toBe(60_000);
+      writeFileSync(join(dataDir, ".backups", "pending-restore.json"), JSON.stringify({ id: "fixture" }));
+      expect(serveReadyTimeoutMs(env)).toBe(1_800_000);
+      expect(serveReadyTimeoutMs({ ...env, OMB_SERVE_READY_TIMEOUT_MS: "5m" }), "set for slow starts, too short for a restore").toBe(1_800_000);
+      expect(serveReadyTimeoutMs({ ...env, OMB_SERVE_READY_TIMEOUT_MS: "45m" })).toBe(2_700_000);
+    } finally {
+      await removeTempDir(dataDir);
+    }
+  });
 });

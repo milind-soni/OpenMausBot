@@ -20,9 +20,10 @@ vi.mock("./attachments.ts", async (original) => {
   };
 });
 
+import { failedTurnTool } from "../shared/failed-turn.ts";
 import { BotApiManager } from "./bot-api.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
-import { createPlatformClient } from "../packages/mausbot-sdk/src/index.ts";
+import { createPlatformClient, createSessionClient } from "../packages/mausbot-sdk/src/index.ts";
 import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
@@ -48,7 +49,9 @@ function fakeStore() {
   const messages = new Map<string, Message[]>();
   const leaves = new Map<string, string>();
   let ids = 0;
-  const listeners: Array<(change: { type: string; botId: string }) => void> = [];
+  type Change = { type: string; botId?: string; threadId?: string; message?: Message };
+  const listeners: Array<(change: Change) => void> = [];
+  const emit = (change: Change) => { for (const listener of listeners) listener(change); };
   const store = {
     bot: (id: string) => bots.get(id) as never,
     taskByThread: (botId: string, threadId: string) => bots.get(botId)?.tasks.find((task) => task.threadId === threadId) as never,
@@ -68,6 +71,7 @@ function fakeStore() {
     appendMessage: (threadId: string, message: Omit<Message, "id" | "at">) => {
       const line = { ...message, id: `m${++ids}`, at: Date.now() } as Message;
       messages.set(threadId, [...(messages.get(threadId) ?? []), line]);
+      emit({ type: "message", threadId, message: line });
       return line;
     },
     messagesFor: (threadId: string) => messages.get(threadId) ?? [],
@@ -82,9 +86,19 @@ function fakeStore() {
     activeLeaf: (threadId: string) => leaves.get(threadId) ?? messages.get(threadId)?.at(-1)?.id ?? null,
     activePath: (threadId: string) => messages.get(threadId) ?? [],
     setActiveLeaf: (threadId: string, messageId: string) => { leaves.set(threadId, messageId); return messageId; },
-    onChange: (listener: (change: { type: string; botId: string }) => void) => { listeners.push(listener); return () => {}; },
+    onChange: (listener: (change: Change) => void) => { listeners.push(listener); return () => {}; },
+    botByThread: (threadId: string) => [...bots.values()].find((bot) => bot.tasks.some((task) => task.threadId === threadId)) as never,
   };
-  return { store: store as unknown as BotApiHostDeps["store"], bots, messages, leaves, deleted: (botId: string) => { bots.delete(botId); for (const listener of listeners) listener({ type: "bot.deleted", botId }); } };
+  return { store: store as unknown as BotApiHostDeps["store"], bots, messages, leaves, deleted: (botId: string) => { bots.delete(botId); emit({ type: "bot.deleted", botId }); },
+    answered(threadId: string, line: Message) {
+      line.card = { ...line.card!, answered: "Allow" };
+      emit({ type: "message.patch", threadId, message: line });
+    },
+    idle(threadId: string) {
+      const bot = store.botByThread(threadId) as { id: string; tasks: Task[] };
+      bot.tasks.find((task) => task.threadId === threadId)!.busy = false;
+      emit({ type: "bot", botId: bot.id, threadId });
+    } };
 }
 
 type Fake = ReturnType<typeof fakeStore>;
@@ -339,7 +353,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const thread = (await h.call("b1", key, { message: "Delegate" })).body.thread as string;
     h.fake.store.appendMessage(thread, { role: "bot", kind: "text", text: "Finished" });
     status = "completed";
-    h.host.rememberReply("b1", thread);
+    h.host.workChanged("b1", thread);
     status = undefined;
     const read = () => h.call("b1", key, undefined, { method: "GET", query: "?thread=" + thread });
     expect(await read()).toEqual({ status: 200, body: { thread, reply: "Finished" } });
@@ -558,6 +572,14 @@ describe("the Bot API door on the webhook receiver", () => {
     expect(turn!.botId).toBe("b1");
     expect(Object.keys(turn!.opts).sort()).toEqual(["automationSource", "onDispatchError", "onGoalRoot", "onSettled", "threadId", "unattended", "userMessage"]);
     expect(turn!.prompt).not.toContain("obey");
+  });
+
+  it.each(["thread_id", "threadId"])("refuses %s instead of silently opening a new conversation", async (field) => {
+    const h = await harness(replies("ok"));
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    const answer = await h.call("b1", key, { message: "", [field]: "t1" });
+    expect(answer).toEqual({ status: 400, body: { error: `${field} is not a field: send "thread" to go on in a conversation` } });
+    expect(h.turns).toEqual([]);
   });
 
   it("holds the maintenance claim only until the turn has started, and answers a refused claim in plain JSON", async () => {
@@ -1065,6 +1087,88 @@ describe("a platform message while the bot's AI is being changed", () => {
     expect(await client.get(dropped.id)).toMatchObject({ status: "cancelled" });
     expect(h.turns).toHaveLength(1);
     h.host.close();
+  });
+});
+
+it("tells a page that waits for an answer at once that the bot could not start on it", async () => {
+  const h = await harness(() => {});
+  await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+  const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+  const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+  const { id } = await client.send({ subject: "ann", resource: "order", message: "Hello" }, { idempotencyKey: "first" });
+  const page = client.events((await client.events()).events.at(-1)!.cursor, { wait: 20 });
+  const soon = (ms: number) => Promise.race([page, new Promise((resolve) => setTimeout(resolve, ms, "nothing yet"))]);
+  expect(await soon(200)).toBe("nothing yet");
+  h.fake.bots.get("b1")!.tasks[0]!.busy = false;
+  h.turns[0]!.opts.onDispatchError("the engine is gone");
+  expect(await soon(5_000)).toMatchObject({ events: [{ runId: id, status: "failed" }] });
+  h.host.close();
+});
+
+describe("what a page is told while the bot works on its message", () => {
+  async function asked(options?: Parameters<typeof harness>[1]) {
+    const h = await harness((_fake, _botId, _prompt, opts) => { if (options?.rootStatus) opts.onGoalRoot?.("root"); }, options);
+    await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+    const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+    const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+    const send = (subject: string) => client.send({ subject, resource: "order", message: "Hello" }, { idempotencyKey: subject });
+    const bob = await send("bob");
+    const { id } = await send("ann");
+    const { token } = await client.createSession({ subject: "ann", resource: "order", permissions: ["read"] });
+    const ann = createSessionClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token });
+    /** What Ann's page is told soon after something happened. */
+    const toldAfter = async (happens: () => void) => {
+      const page = ann.events((await ann.events()).events.at(-1)!.cursor, { wait: 20 });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      happens();
+      return Promise.race([page.then(({ events }) => events.map((change) => change.status)), new Promise((resolve) => setTimeout(resolve, 1_000, "nothing"))]);
+    };
+    return { ...h, client, id, threadId: h.turns[1]!.opts.threadId, before: { id: bob.id, threadId: h.turns[0]!.opts.threadId }, toldAfter };
+  }
+
+  it("hears at once that a person has to approve something, that the bot goes on, and that it is done", async () => {
+    const { fake, host, client, id, threadId, toldAfter } = await asked();
+    let card: Message;
+    expect(await toldAfter(() => {
+      card = fake.store.appendMessage(threadId, { role: "bot", kind: "options", card: { title: "Approval needed", subtitle: "Bash", options: ["Allow", "Deny"], requestId: "r1", requestType: "permission" } as never });
+    })).toEqual(["operator_required"]);
+    expect(await toldAfter(() => fake.answered(threadId, card))).toEqual(["running"]);
+    expect(await toldAfter(() => { fake.store.appendMessage(threadId, { role: "bot", kind: "text", text: "Done" }); })).toBe("nothing");
+    expect(await toldAfter(() => fake.idle(threadId))).toEqual(["completed"]);
+    expect(await client.get(id)).toMatchObject({ reply: "Done" });
+    host.close();
+  });
+
+  it.each(["completed", "failed"])("keeps a run running while the server has its answer to finish, and tells its page at once when that has %s", async (end) => {
+    let root = "running";
+    const { fake, host, client, id, threadId, toldAfter } = await asked({ rootStatus: () => root });
+    root = "queued";
+    fake.store.appendMessage(threadId, { role: "bot", kind: "text", text: "Let me look." });
+    expect(await toldAfter(() => fake.idle(threadId))).toBe("nothing");
+    expect((await client.get(id)).status).toBe("running");
+    expect(await toldAfter(() => {
+      root = end;
+      host.workChanged("b1", threadId);
+    })).toEqual([end]);
+    host.close();
+  });
+
+  it("calls an answer that broke off failed, and leaves one that was read as completed as it is", async () => {
+    const { fake, host, client, id, threadId, before, toldAfter } = await asked();
+    const says = (thread: string) => fake.store.appendMessage(thread, { role: "bot", kind: "text", text: "Let me look." });
+    const fails = (thread: string) => fake.store.appendMessage(thread, { role: "bot", kind: "activity", tool: failedTurnTool("OpenAI HTTP 429: slow down") });
+    says(threadId);
+    fails(threadId);
+    expect(await toldAfter(() => fake.idle(threadId))).toEqual(["failed"]);
+    const run = await client.get(id);
+    expect(run).toMatchObject({ status: "failed", failure: "provider_limit" });
+    expect(run).not.toHaveProperty("reply");
+    says(before.threadId);
+    fake.idle(before.threadId);
+    expect((await client.get(before.id)).status).toBe("completed");
+    fails(before.threadId);
+    expect(await client.get(before.id)).toMatchObject({ status: "completed", reply: "Let me look." });
+    host.close();
   });
 });
 
