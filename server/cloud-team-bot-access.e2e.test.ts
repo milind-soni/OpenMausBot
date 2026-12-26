@@ -37,10 +37,10 @@ async function until(done: () => Promise<boolean> | boolean, timeoutMs = 60_000)
 }
 const idle = async () => (await bots("ada")).every((bot) => !(bot as { busy?: boolean }).busy);
 
-/** One person's live stream: every frame it was sent. */
-async function listen(who: string) {
+/** One person's live stream: every frame it was sent. With a cursor it is a window that comes back after losing its connection. */
+async function listen(who: string, since?: string) {
   const controller = new AbortController();
-  const stream = await fetch(`${team.base}/api/events`, { headers: { ...fx.edge, authorization: `Bearer ${token[who]}`, accept: "text/event-stream" }, signal: controller.signal });
+  const stream = await fetch(`${team.base}/api/events${since ? `?since=${encodeURIComponent(since)}` : ""}`, { headers: { ...fx.edge, authorization: `Bearer ${token[who]}`, accept: "text/event-stream" }, signal: controller.signal });
   expect(stream.status).toBe(200);
   const reader = stream.body!.getReader();
   const decoder = new TextDecoder();
@@ -51,7 +51,8 @@ async function listen(who: string) {
     const data = part.split("\n").find((line) => line.startsWith("data: "));
     try { return data ? [JSON.parse(data.slice(6)) as Record<string, any>] : []; } catch { return []; }
   });
-  return { frames, ended: () => ended, close: async () => { controller.abort(); await done; } };
+  const cursor = () => [...text.matchAll(/^id: (.+)$/gm)].at(-1)?.[1] ?? (frames()[0]!.cursor as string);
+  return { frames, cursor, ended: () => ended, close: async () => { controller.abort(); await done; } };
 }
 
 beforeAll(async () => {
@@ -473,6 +474,47 @@ describe("a team bot shared with a level per person", () => {
       expect(await botOf("eve", payroll.id)).toMatchObject({ yourAccess: "view" });
     } finally {
       for (const stream of open.values()) await stream.close();
+    }
+  });
+
+  it("cuts someone taken out off in every open window at once, and a window whose connection had dropped comes back to nothing of the bot", async () => {
+    const people = (levels: Record<string, string>) => ({ everyone: "none", people: levels });
+    expect((await share("ada", payroll.id, people({ [BOB.email]: "view", [CARA.email]: "chat" }))).status).toBe(200);
+    const [laptop, phone, tablet, cara, carasPhone] = await Promise.all(["bob", "bob", "bob", "cara", "cara"].map((who) => listen(who)));
+    const back: Array<Awaited<ReturnType<typeof listen>>> = [];
+    const titled = async (id: string, title: string) => expect((await as("ada", "PATCH", `/api/bots/${id}`, { title })).status).toBe(200);
+    const heard = (stream: Awaited<ReturnType<typeof listen>>, title: string) => stream.frames().some((frame) => frame.kind === "bot" && frame.bot?.title === title);
+    try {
+      await titled(payroll.id, "Pays on the 25th");
+      await until(() => [laptop, phone, tablet, cara, carasPhone].every((stream) => heard(stream!, "Pays on the 25th")), 10_000);
+      await Promise.all([tablet!.close(), carasPhone!.close()]);
+
+      expect((await share("ada", payroll.id, people({ [CARA.email]: "chat" }))).status).toBe(200);
+      await titled(payroll.id, "Pays a day late");
+      await until(() => heard(cara!, "Pays a day late"), 10_000);
+      await until(() => laptop!.ended() && phone!.ended(), 2_000);
+      expect(cara!.ended()).toBe(false);
+      expect([laptop, phone].some((stream) => heard(stream!, "Pays a day late"))).toBe(false);
+
+      for (const stream of [laptop, phone, tablet]) back.push(await listen("bob", stream!.cursor()));
+      await titled(payroll.id, "Pays two days late");
+      await titled(helpdesk.id, "Back at the desk");
+      await until(() => back.every((stream) => heard(stream, "Back at the desk")), 10_000);
+      for (const stream of back) {
+        expect(stream.frames()[0]).toMatchObject({ kind: "hello", resumed: false });
+        expect(JSON.stringify(stream.frames())).not.toContain(payroll.id);
+        expect(JSON.stringify(stream.frames())).not.toContain("days late");
+      }
+      expect(await botOf("bob", payroll.id)).toBeUndefined();
+      expect((await as("bob", "GET", `/api/threads/${payroll.threadId}/messages`)).status).toBe(404);
+
+      const returned = await listen("cara", carasPhone!.cursor());
+      back.push(returned);
+      expect(returned.frames()[0]).toMatchObject({ kind: "hello", resumed: false });
+      expect(await botOf("cara", payroll.id)).toMatchObject({ yourAccess: "chat", title: "Pays two days late" });
+    } finally {
+      for (const stream of [laptop, phone, tablet, cara, carasPhone, ...back]) await stream!.close();
+      await share("ada", payroll.id, { everyone: "view", people: {} });
     }
   });
 
