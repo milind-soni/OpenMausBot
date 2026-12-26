@@ -2,8 +2,8 @@
 import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 
-/** Every bot folder under `root`, or every file sync carries in it. */
-export interface WalkAsk { kind: "folders" | "files"; root: string }
+/** Every bot folder under `root`, every file sync carries in it, or none: the directories left empty in it go ("prune"). */
+export interface WalkAsk { kind: "folders" | "files" | "prune"; root: string }
 /** What a walk met, in its order; `failed` is the error that ended it early. */
 export interface Walked<T = unknown> { found: T[]; failed?: { message: string; code?: string } }
 export const walkError = ({ message, code }: NonNullable<Walked["failed"]>): Error => Object.assign(new Error(message), { code });
