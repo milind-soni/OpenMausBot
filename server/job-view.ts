@@ -21,6 +21,8 @@ export interface JobNode {
   botName: string;
   threadId: string;
   threadTitle?: string;
+  personRoot?: true;
+  sourceMessageId?: string;
   groupId?: string;
   status: Assignment["status"];
   outcome?: Assignment["outcome"];
@@ -151,14 +153,17 @@ export function jobView(input: JobInput): JobView {
   const version = createHash("sha256").update(JSON.stringify([
     state, conversation.busy, conversation.activity ?? "", conversation.queued, asking.map((row) => row.id),
     input.rows.map((row) => [row.id, row.status, row.outcome ?? "", row.executions, row.question ?? ""]),
+    listed.map((row) => input.titleOf(row)),
   ])).digest("base64url").slice(0, 16);
   const node = (row: Assignment): JobNode => {
     const { destination } = row.assignee;
     const title = input.titleOf(row);
+    const personRoot = !row.parentId && row.origin.kind === "person" && row.origin.source === "chat" && !destination.groupId && destination.threadId === input.threadId;
     const result = ended(row) || row.status === "waiting" || row.status === "needs_input" ? row.result : "";
     return {
       id: row.id, rootId: row.rootId, ...(row.parentId ? { parentId: row.parentId } : {}), depth: row.depth,
       botId: row.assignee.botId, botName: nameOf(row.assignee.botId), threadId: destination.threadId,
+      ...(personRoot ? { personRoot: true as const, sourceMessageId: row.sourceMessageId } : {}),
       ...(title ? { threadTitle: title } : {}), ...(destination.groupId ? { groupId: destination.groupId } : {}),
       status: row.status, ...(row.outcome ? { outcome: row.outcome } : {}), ...(row.outcomeDetail ? { outcomeDetail: row.outcomeDetail } : {}),
       ...(row.question ? { question: row.question } : {}), mode: row.mode, reply: row.reply,

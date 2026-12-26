@@ -138,3 +138,14 @@ describe("the job of a conversation", () => {
     expect(failed.reason).toBe("Room Lead finished; 1 teammate task did not complete (a teammate)");
   });
 });
+
+it("exposes a person root's anchor only for the requested direct chat and changes version when the worker names it", () => {
+  const rows = [root({ sourceMessageId: "original" }), child("worker", "priya", { sourceMessageId: "not-an-anchor" })];
+  const titled = view(rows, { titleOf: (row) => row.id === "worker" ? "Check invoices" : undefined });
+  expect(titled.version).not.toBe(view(rows).version);
+  expect(titled.nodes[0]).toMatchObject({ personRoot: true, sourceMessageId: "original" });
+  expect(titled.nodes[1]).toMatchObject({ threadTitle: "Check invoices" });
+  expect(titled.nodes[1]).not.toHaveProperty("sourceMessageId");
+  expect(view(rows, { threadId: "another-chat" }).nodes[0]).not.toHaveProperty("personRoot");
+  expect(view(rows, { visible: (id) => id !== "lead-chat" }).nodes[0]).not.toHaveProperty("sourceMessageId");
+});

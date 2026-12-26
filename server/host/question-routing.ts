@@ -43,6 +43,8 @@ export interface QuestionRoutingDeps {
   /** The work runs in one person's private chat and its requester's chat is not that one: its questions stay theirs. */
   keptPrivate(node: HandoffView, requester: HandoffView): boolean;
   steer(threadId: string, text: string): Promise<SteerOutcome>;
+  amendAssignment(id: string, text: string): boolean;
+  isolateAmendment(id: string): boolean;
   /** Work the sender's conversation carries may reach this thread: confined work reaches only what is confined already. */
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
@@ -197,12 +199,12 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
    * own. When the sender chose `threadId` itself (`selected`: a report-back thread it steers), a question it carries from another
    * thread does not take the message. Undefined when it goes into no work; a failed receipt when `answers` names work that no longer asks. */
   async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; message: string; answers?: string;
-    threadId?: string; selected?: boolean; sentThisTurn?: ReadonlySet<string>; lends?: boolean }): Promise<PeerDeliveryReceipt | undefined> {
+    threadId?: string; selected?: boolean; chiefFollowup?: boolean; sentThisTurn?: ReadonlySet<string>; lends?: boolean }): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
     const waiting = waitingOn(target).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
     const ownWork = (node: HandoffView | undefined): node is HandoffView => node !== undefined && node.threadId === input.threadId
       && !input.sentThisTurn?.has(node.id) && handedOnBy(node, sender.id) && deps.mayReach(input.senderThreadId, node.threadId);
-    const pick = input.answers !== undefined ? waiting.find((one) => one.node?.id === input.answers)
+    const pick = input.chiefFollowup ? undefined : input.answers !== undefined ? waiting.find((one) => one.node?.id === input.answers)
       : waiting.find((one) => one.node !== undefined && input.senderNode?.carrying?.includes(one.node.id) === true && (!input.selected || one.threadId === input.threadId))
         ?? waiting.find((one) => ownWork(one.node) && (one.card !== undefined || !one.node.cards?.length));
     const refused = () => input.answers === undefined ? undefined : peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", instructionOnly: true,
@@ -219,7 +221,23 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: late.threadId,
         detail: `${target.name}'s question went to the person because it was not answered in time, and it was answered there; nothing was sent` });
     }
-    if (!pick) return refused() ?? await handOn(input, deps.active().find((node) => node.botId === target.id && node.status === "running" && ownWork(node)));
+    if (!pick) {
+      if (input.answers !== undefined) return refused();
+      const named = input.chiefFollowup ? deps.active().find(node =>
+        node.botId === target.id && node.threadId === input.threadId && !node.groupId && !node.cards?.length &&
+        node.reply === "resume" && node.mode === "work" && node.parentId !== undefined && handedOnBy(node, sender.id) &&
+        deps.node(node.parentId)?.threadId === input.senderThreadId && deps.mayReach(input.senderThreadId, node.threadId)) : undefined;
+      if (named?.status === "running" && !deps.hasLive(named.threadId)) return handOn(input, named);
+      if (named?.status === "queued" && deps.amendAssignment(named.id, message)) {
+        if (!input.lends) deps.handedInUnproven(named.threadId);
+        return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "queued", threadId: named.threadId, requestId: named.id,
+          detail: "saved with the original assignment; the teammate will read the update when that assignment starts" });
+      }
+      if (input.chiefFollowup) return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
+        ...(named ? { threadId: named.threadId, requestId: named.id } : {}),
+        detail: "No update was confirmed on that active assignment. No new assignment was created." });
+      return handOn(input, deps.active().find(node => node.botId === target.id && node.status === "running" && ownWork(node)));
+    }
     const by: Answerer = { kind: "bot", botId: sender.id };
     // Security invariant: first, so what this sender says can never reach a turn still holding the lent computer.
     if (!input.lends) deps.handedInUnproven(pick.threadId);
@@ -243,14 +261,29 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       detail: `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` });
   }
 
-  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string; lends?: boolean }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
+  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string; lends?: boolean; chiefFollowup?: boolean }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
     if (!running) return undefined;
     if (!input.lends) deps.handedInUnproven(running.threadId);
-    const addition = composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf);
-    const outcome = await deps.steer(running.threadId, addition).catch((): SteerOutcome => "indeterminate");
-    if (outcome === "refused") return undefined;
     const work = { botId: target.id, botName: target.name, threadId: running.threadId, requestId: running.id };
+    if (input.chiefFollowup && !deps.isolateAmendment(running.id)) {
+      return peerDeliveryReceipt({ ...work, outcome: "failed", detail: "The assignment is no longer running. No update or new assignment was sent." });
+    }
+    // Once an update is queued, later updates must not overtake it in the live turn.
+    const waitingForEarlierAmendment = input.chiefFollowup && deps.node(running.id)?.hasPendingAmendments;
+    const addition = composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf);
+    const outcome = waitingForEarlierAmendment ? "refused"
+      : await deps.steer(running.threadId, addition).catch((): SteerOutcome => "indeterminate");
+    if (outcome === "refused") {
+      if (!input.chiefFollowup) return undefined;
+      if (deps.amendAssignment(running.id, message)) {
+        return peerDeliveryReceipt({ ...work, outcome: "queued",
+          detail: "saved on the original assignment to apply after its current turn; no extra assignment was created" });
+      }
+      return peerDeliveryReceipt({ ...work, outcome: "failed",
+        detail: waitingForEarlierAmendment ? "The update could not be saved behind earlier amendments. No live update was attempted and no new assignment was created."
+          : "The engine refused the live update. No new assignment was created." });
+    }
     const receipt = outcome === "indeterminate"
       ? peerDeliveryReceipt({ ...work, outcome, detail: "Delivery to the running turn is unconfirmed. Do not resend this addition. Check the original assignment's result before assuming it was included." })
       : peerDeliveryReceipt({ ...work, outcome: "injected", detail: "The running turn accepted this addition to the original assignment." });

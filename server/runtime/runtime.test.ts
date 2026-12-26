@@ -1279,13 +1279,14 @@ describe("Runtime: a cut turn that already acted outward (contract §5)", () => 
     first.runtime.tick();
     expect(first.runner.runs).toHaveLength(2);
     first.runtime.end(root.id, { ok: true, text: "handed out" });
+    store.update({ ...store.get(sender.id)!, pendingAmendments: ["Use the updated source"] });
     first.runtime.close();
 
     const asked: string[] = [];
     const second = world(undefined, {}, store, { outward: a => { asked.push(a.assignee.botId); return a.assignee.botId === "sender" ? ["GMAIL_SEND_EMAIL"] : []; } });
     expect(asked.sort()).toEqual(["quiet", "sender"]);
     expect(store.get(sender.id)).toMatchObject({ status: "failed", outcome: "interrupted", restarts: 0, executions: 1,
-      outcomeDetail: `${INTERRUPTED_OUTWARD} sent an email (GMAIL_SEND_EMAIL); not resumed, so nothing is done twice.` });
+      outcomeDetail: `${INTERRUPTED_OUTWARD} sent an email (GMAIL_SEND_EMAIL); not resumed, so nothing is done twice. The assignment ended before it applied a saved amendment.` });
     expect(store.get(sender.id)?.restart).toBeUndefined();
     expect(store.events(sender.id).map(e => e.kind)).toEqual(["enqueued", "admitted", "started", "restart_reconciled", "settled", "reported", "woken"]);
     expect(store.events(sender.id).find(e => e.kind === "restart_reconciled")?.detail).toBe("failed: outward action done");
@@ -1822,6 +1823,29 @@ describe("Runtime: a turn cut by the restart after a memory freeze", () => {
     expect(checkInvariants(store, runner.live())).toEqual([]);
     runtime.close();
     store.close();
+  });
+});
+
+describe("Runtime: unapplied amendments", () => {
+  it.each(["stall", "validation refusal"] as const)("reports unsent saved amendments after %s", async failure => {
+    const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+    w.store.update({ ...w.store.get(child.id)!, pendingAmendments: ["Use the updated source"] });
+    if (failure === "stall") {
+      w.clock.advance(2_000);
+      w.runtime.tick();
+    } else {
+      w.runner.validate = a => a.id === child.id ? "Route closed" : undefined;
+      await w.runner.release(child.id, { kind: "completed", text: "Previous work" });
+    }
+    const reported = w.runner.reports.find(r => r.a.id === child.id)?.a;
+    expect(reported).toMatchObject({ status: "failed", outcome: failure === "stall" ? "stalled" : "refused" });
+    expect(reported?.result).toContain("before it applied a saved amendment");
+    expect(reported?.outcomeDetail).toContain("before it applied a saved amendment");
+    expect(w.store.get(child.id)?.pendingAmendments).toBeUndefined();
+    invariants(w);
   });
 });
 

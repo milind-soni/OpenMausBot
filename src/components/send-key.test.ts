@@ -331,6 +331,17 @@ describe("a message sent while a one-to-one bot works", () => {
     expect(sends().slice(-2).map((action) => [action.text, action.followUp])).toEqual([["clicked", "steer"], ["ctrl-clicked", "queue"]]);
   });
 
+  it("keeps ordinary Chief messages separate from the running turn by default", () => {
+    fixture.instances = [steers];
+    render(createElement(Composer, { bot: { ...working, chiefOfStaff: true } }));
+    type(textarea(), "an independent request");
+    expect(press(textarea()).defaultPrevented).toBe(true);
+    expect(sends().at(-1)).toMatchObject({ type: "send", followUp: "queue" });
+    type(textarea(), "an explicit live steer");
+    expect(press(textarea(), { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(sends().at(-1)).toMatchObject({ type: "send", followUp: "steer" });
+  });
+
   it("keeps the person's choice when a failed send is retried, and again when the retry fails", () => {
     fixture.instances = [steers];
     render(createElement(Composer, { bot: working }));

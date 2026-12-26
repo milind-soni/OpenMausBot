@@ -179,12 +179,19 @@ export interface Assignment {
   /** While a turn runs: the awaited children whose open questions its input carries. A restart that cuts the turn
    * reruns it with them once more; no other turn carries them again. */
   carrying?: string[];
+  /** Results carried by a direct review that is running or parked in a continuation. */
+  reviewingReports?: string[];
+  reviewDeferred?: true;
   /** A peer-review card allowed this before it was sent. */
   approved?: boolean;
   /** A room brief shown once per call: every recipient of that call shares it. */
   batchKey?: string;
   /** The call that handed this out, when one call reached several teammates. */
   fanOut?: string;
+  independent?: true;
+  amendments?: string[];
+  pendingAmendments?: string[];
+  unshareableAmendment?: true;
   version: 1;
 }
 
@@ -252,6 +259,7 @@ export interface EnqueueRequest {
   batchKey?: string;
   /** One call that hands the same work to several teammates: it counts once against the request budget. */
   fanOut?: string;
+  independent?: true;
   /** A new thread of the requester's own bot (tree.ts ownThread): the requesting turn is not an ancestor it refuses. */
   ownThread?: boolean;
 }
@@ -273,6 +281,7 @@ export interface RunInput {
   answer?: string;
   /** The settled children whose results this (resume) turn returns. */
   settled?: Assignment[];
+  independentReview?: { morePending: boolean };
   /** The awaited children parked on a question this turn passes on: a question not yet delivered, or, in the rerun
    * of a turn a restart cut, the questions that turn carried. */
   asked?: Assignment[];

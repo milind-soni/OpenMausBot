@@ -5,6 +5,10 @@ type Status = "queued" | "running" | "needs_input" | "waiting" | "resume" | "com
 export interface JobNodeRead {
   id: string;
   parentId?: string;
+  rootId?: string;
+  threadTitle?: string;
+  personRoot?: true;
+  sourceMessageId?: string;
   botId: string;
   botName: string;
   threadId: string;

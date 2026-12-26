@@ -260,11 +260,25 @@ export function deleteAttachment(path: string): void {
 
 /** deleteAttachment for many files at once. An upload still on disk keeps its box copies; one gone loses them. A path
  * outside the attachments folder is not ours to remove, so it is left alone before anything is unlinked. */
-export function deleteAttachments(paths: readonly string[]): void {
+export function deleteAttachments(paths: readonly string[]): string[] {
   const ours = paths.filter((path) => resolve(dirname(path)) === resolve(ATTACHMENTS_DIR));
   const gone = ours.filter((path) => unlinkAttachment(path)).map((path) => basename(path));
   dropBoxUploadCopies(gone);
   dropKeptOriginals(gone);
+  return gone;
+}
+
+/** Discard a uniquely named, unpublished copy. Retrying briefly covers busy files without
+ * keeping a review open; Settings Clear can still remove the copy if every attempt fails. */
+export function discardUnpublishedAttachment(path: string): void {
+  if (resolve(dirname(path)) !== resolve(ATTACHMENTS_DIR)) return;
+  const delays = [1_000, 5_000, 30_000];
+  const attempt = (index: number) => {
+    if (deleteAttachments([path]).length > 0) return;
+    const delay = delays[index];
+    if (delay !== undefined) setTimeout(() => attempt(index + 1), delay).unref();
+  };
+  attempt(0);
 }
 
 /** Settings → Data → Storage: what the store holds against its ceiling, rescanned so files removed outside the app count. */

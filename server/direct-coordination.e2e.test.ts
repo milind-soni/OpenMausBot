@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -447,7 +447,9 @@ it("opens a fresh thread on a teammate with coordinate_bots thread \"new\" and g
   expect(child.threadId).not.toBe(f.lead.activeTaskId);
   expect(await f.messages(f.lead.activeTaskId)).toEqual(withHandedLine(originalLead, f.lead.id, child.threadId));
   expect(f.evidence().map((turn: any) => turn.botId)).toEqual([f.chief.id, f.lead.id, f.chief.id]);
-  expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.name === "Engineering lead replied" && message.tool.output === "NEW_THREAD_RESULT verified")).toBe(true);
+  const chiefChat = await f.messages(f.chief.activeTaskId);
+  expect(chiefChat.filter((message: any) => message.role === "bot" && message.text === "The fresh thread reported back")).toHaveLength(1);
+  expect(JSON.stringify(chiefChat)).not.toContain("NEW_THREAD_RESULT verified");
 }), 45_000);
 
 it("closes a thread \"new\" opened once its result is back, and opens it again for a follow-up sent to it", () => fixture(async f => {
@@ -595,7 +597,8 @@ it("keeps a thread \"new\" opened open when a person wrote in it before its resu
   await expect.poll(async () => (await f.messages(child.threadId)).some((message: any) => message.role === "user" && !message.peerAsk && message.text === "Also check the header row while you are there."), { timeout: 15_000 }).toBe(true);
   writeFileSync(gate, "go");
   expect((await f.wait()).status).toBe("settled");
-  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.output === "JOINED_RESULT verified"), { timeout: 15_000 }).toBe(true);
+  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.text === "The fresh thread reported back").length, { timeout: 15_000 }).toBe(1);
+  expect(JSON.stringify(await f.messages(f.chief.activeTaskId))).not.toContain("JOINED_RESULT verified");
   await expect.poll(async () => (await leadTask(child.threadId)).busy, { timeout: 15_000 }).toBeFalsy();
   stream.close();
   expect(stream.frames.some(frame => frame.kind === "bot" && frame.bot?.id === f.lead.id
@@ -1096,6 +1099,10 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
     expect.objectContaining({ requestMessageId: original.id }),
   ]);
   expect(told(resumed)).toContain("Finish reporting this original request");
+  const job = await f.api(`/api/threads/${f.chief.activeTaskId}/job?since=0`);
+  expect(job.nodes.find((node: any) => node.id === assignment.parentId)).toMatchObject({
+    personRoot: true, sourceMessageId: original.id, status: "completed",
+  });
 }), 60_000);
 
 it("parks a message behind outstanding teammate work when the bot opts in, then runs it after", () => fixture(async f => {
@@ -1476,3 +1483,126 @@ it("wakes the requester for a reply that carries something, in any language", ()
   expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id)).toHaveLength(2);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "Es sind keine hinterlegt.")).toBe(true);
 }));
+
+it("reviews independent direct jobs by default as each report arrives", () => fixture(async f => {
+  const later = join(f.session.info.dataDir, "independent-later");
+  f.plan[f.chief.id] = { turns: [
+    { expectContextIncludes: ["Own the result."], steps: [
+      { arguments: { bot_ids: [f.lead.id], message: "Check the catalog independently.", thread: "new" } },
+      { arguments: { bot_ids: [f.specialist.id], message: "Check inventory independently.", thread: "new" } },
+    ], reply: "Both checks started." },
+    { expectContextIncludes: ["CATALOG_REPORT_READY"], reply: "Catalog verified early." },
+    { expectContextIncludes: ["INVENTORY_REPORT_READY"], reply: "Inventory verified separately." },
+  ] };
+  f.plan[f.lead.id] = { reply: "CATALOG_REPORT_READY" };
+  f.plan[f.specialist.id] = { gateFile: later, reply: "INVENTORY_REPORT_READY" };
+  const visible = async () => (await f.messages(f.chief.activeTaskId)).filter((line: any) => line.role === "bot" && line.kind === "text").map((line: any) => line.text);
+  try {
+    await f.start();
+    await expect.poll(visible, { timeout: 15_000 }).toContain("Catalog verified early.");
+    expect(f.nodes().find((n: any) => n.botId === f.specialist.id)?.status).toBe("running");
+    expect(await visible()).not.toContain("Inventory verified separately.");
+    writeFileSync(later, "ready");
+    await expect.poll(visible, { timeout: 15_000 }).toContain("Inventory verified separately.");
+    const messages = await visible();
+    expect(messages.filter((line: string) => line === "Catalog verified early.")).toHaveLength(1);
+    expect(messages.filter((line: string) => line === "Inventory verified separately.")).toHaveLength(1);
+    const evidence = f.evidence().filter((turn: any) => turn.botId === f.chief.id);
+    const final = evidence.find((turn: any) => turn.resumed && told(turn).includes("INVENTORY_REPORT_READY"));
+    expect(final).toBeTruthy();
+    expect(told(final)).not.toContain("CATALOG_REPORT_READY");
+  } finally { writeFileSync(later, "ready"); }
+}), 60_000);
+
+it("drains twenty Chief chat messages together without stopping, losing, or duplicating background work", () => fixture(async f => {
+  const chiefGate = join(f.session.info.dataDir, "chief-inbox-after-dispatch");
+  const aGate = join(f.session.info.dataDir, "chief-inbox-job-a");
+  const bGate = join(f.session.info.dataDir, "chief-inbox-job-b");
+  const chiefFolder = join(f.session.info.dataDir, "workspaces", f.chief.id);
+  mkdirSync(chiefFolder, { recursive: true });
+  writeFileSync(join(chiefFolder, "inventory-draft.txt"), "draft");
+  writeFileSync(join(chiefFolder, "inventory-reviewed.txt"), "reviewed");
+  const chat = f.chief.activeTaskId;
+  const send = (text: string, sendId: string, followUp?: "queue") => f.api(`/api/bots/${f.chief.id}/messages`, { text, threadId: chat, sendId, followUp });
+  const visible = async () => (await f.messages(chat)).filter((line: any) => line.role === "bot" && line.kind === "text").map((line: any) => line.text);
+  const job = (bot: string) => f.nodes().find((n: any) => n.parentId && n.botId === bot);
+  const numbered = [
+    "星期天办公室开门吗？", "目录加一列地区。",
+    "预计多少行？", "另外单独核对上个月的库存。",
+    "库存用最终台账，不要用草稿。", "目录标题短一点。",
+    "下周一是几号？", "库存只能查，不要改。",
+    "目录用公制。", "SKU 是什么意思？",
+    "库存要把退货也算上。", "目录保存为 CSV。",
+    "毛重和净重有什么区别？", "库存里数量为零的行保留。",
+    "目录用 UTF-8 编码。", "表格软件能打开 CSV 吗？",
+    "库存报告标出异常。", "空白单元格是什么意思？",
+    "目录不要重新排序。", "那个改成蓝色。",
+  ];
+  try {
+    f.plan[f.chief.id] = { script: [
+      { key: "start", match: ["Please start the catalog."], steps: [
+        { arguments: { bot_ids: [f.lead.id], message: "Build the catalog", thread: "new" } },
+      ], gateFile: chiefGate, reply: "Catalog started." },
+      { key: "review-a", match: ["CATALOG_CHECK_READY"], reply: "Catalog complete." },
+      { key: "rework-b", match: ["INVENTORY_UNREVIEWED_DRAFT"], steps: [
+        { tool: "attach_file", arguments: { path: "inventory-draft.txt" } },
+        { arguments: { bot_ids: [f.specialist.id], message: "Verify the inventory anomalies against the final ledger", thread: "new", rework: true } },
+      ], reply: "INVENTORY_CHIEF_DRAFT" },
+      { key: "review-b", match: ["INVENTORY_CHECK_READY"], reply: "Inventory complete.",
+        steps: [{ tool: "attach_file", arguments: { path: "inventory-reviewed.txt" } }] },
+    ] };
+    f.plan[f.lead.id] = { reply: "CATALOG_CHECK_READY", gateFile: aGate, echoSteered: true };
+    f.plan[f.specialist.id] = { script: [
+      { key: "inventory-draft", match: ["Check last month's inventory, read-only"], reply: "INVENTORY_UNREVIEWED_DRAFT", gateFile: bGate, echoSteered: true },
+      { key: "inventory-amended", match: ["The requester added changes while you worked", "Inventory update: final ledger only"], reply: "INVENTORY_UNREVIEWED_DRAFT" },
+      { key: "inventory-corrected", match: ["Verify the inventory anomalies against the final ledger"], reply: "INVENTORY_CHECK_READY" },
+    ] };
+    f.save();
+    await send("Please start the catalog.", randomUUID());
+    await expect.poll(() => job(f.lead.id)?.status, { timeout: 20_000 }).toBe("running");
+    const a = job(f.lead.id);
+    f.plan[f.chief.id].script.push({ key: "twenty", match: ["Message 1 of 20:", "Message 20 of 20:", numbered[0], numbered[19]],
+      steps: [
+        { arguments: { bot_ids: [f.lead.id], thread: a.threadId, amend: true, message: "Catalog update: regional column, short title, metric units, UTF-8 CSV, preserve row order." } },
+        { arguments: { bot_ids: [f.specialist.id], thread: "new", message: "Check last month's inventory, read-only" },
+          capture: { inventoryThread: '"threadId"\\s*:\\s*"([^"]+)"' } },
+        { arguments: { bot_ids: [f.specialist.id], thread: "{{inventoryThread}}", amend: true, message: "Inventory update: final ledger only; include returns, zero quantities and anomalies." } },
+      ], reply: "SKU 是库存单位。你想把哪个任务的内容改成蓝色？" });
+    f.save();
+    for (const [index, text] of numbered.entries()) {
+      expect((await send(text, `chief-inbox-test-message-${index}`, index % 2 ? "queue" : undefined)).queued).toBe(true);
+    }
+    writeFileSync(chiefGate, "ready");
+    await expect.poll(visible, { timeout: 25_000 }).toContain("SKU 是库存单位。你想把哪个任务的内容改成蓝色？");
+    expect(job(f.lead.id)?.status).toBe("running");
+    await expect.poll(() => job(f.specialist.id)?.status, { timeout: 20_000 }).toBe("running");
+    const b = job(f.specialist.id);
+    const userLines = (await f.messages(chat)).filter((line: any) => line.role === "user").map((line: any) => line.text);
+    expect(userLines.slice(-20)).toEqual(numbered);
+    const round = f.evidence().find((turn: any) => turn.planKey === "twenty");
+    expect(round).toBeTruthy();
+    numbered.forEach((line, i) => expect(told(round)).toContain(`Message ${i + 1} of 20:\n\n${line}`));
+    const receipts = round.evidence.filter((entry: any) => entry.step).map((entry: any) => JSON.parse(entry.response.result.content[0].text).receipts[0]);
+    expect(receipts[0]).toMatchObject({ requestId: a.id, outcome: "injected" });
+    expect(receipts[2]).toMatchObject({ requestId: b.id, outcome: expect.stringMatching(/^(injected|queued)$/) });
+    expect(f.nodes().filter((n: any) => n.parentId)).toHaveLength(2);
+    writeFileSync(bGate, "ready");
+    await expect.poll(visible, { timeout: 20_000 }).toContain("Inventory complete.");
+    expect(job(f.lead.id)?.status).toBe("running");
+    writeFileSync(aGate, "ready");
+    await expect.poll(visible, { timeout: 20_000 }).toContain("Catalog complete.");
+    await expect.poll(async () => (await f.messages(chat))
+      .filter((line: any) => line.turnTerminal && Number.isFinite(line.turnCompletedAt))
+      .map((line: any) => line.text), { timeout: 10_000 }).toEqual(expect.arrayContaining(["Inventory complete.", "Catalog complete."]));
+    const results = await visible();
+    const transcript = await f.messages(chat);
+    expect(transcript.filter((line: any) => /INVENTORY_(UNREVIEWED|CHIEF)_DRAFT/.test(line.text ?? line.tool?.output ?? "")).map((line: any) => [line.kind, line.text, line.tool?.output, line.roomRequest])).toEqual([]);
+    const files = transcript.flatMap((line: any) => (line.attachments ?? []).map((file: any) => file.name));
+    expect(files).not.toContain("inventory-draft.txt");
+    expect(files.filter((name: string) => name === "inventory-reviewed.txt")).toHaveLength(1);
+    expect(results.filter((line: string) => line === "Catalog complete.")).toHaveLength(1);
+    expect(results.filter((line: string) => line === "Inventory complete.")).toHaveLength(1);
+  } finally {
+    for (const gate of [chiefGate, aGate, bGate]) writeFileSync(gate, "ready");
+  }
+}), 90_000);

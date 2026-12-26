@@ -327,14 +327,16 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
   /** What the turn about to start for `node` is told about files, with the copies made. The brief's files ride every
    * turn that carries the brief; returned files are told once, to the turn their results resume. `undo` takes back
    * that "once" for a turn that did not run to its end. */
-  async function forTurn(node: Node, resumed: boolean, turn: ComposedTurn["turn"]): Promise<{ text: string; undo(): void }> {
+  async function forTurn(node: Node, resumed: boolean, turn: ComposedTurn["turn"], returnedReportIds?: readonly string[]): Promise<{ text: string; undo(): void }> {
     const to = { botId: node.botId, threadId: node.threadId }, shown = { images: 0, bytes: 0 };
     const notes: string[] = [], told: Array<{ batch: Batch; before: number | undefined }> = [];
     if (!resumed) {
       const batch = node.parentId ? batchOf(node.id, "sent") : undefined;
       if (batch) notes.push(note(batch, await deliver(batch, batch.files, to, shown), batch.files.length));
-    } else {
+    }
+    if (resumed || returnedReportIds !== undefined) {
       for (const child of deps.children(node.id)) {
+        if (returnedReportIds && !returnedReportIds.includes(child.id)) continue;
         const batch = returnedBatch(child, node);
         if (!batch) continue;
         const fresh = batch.files.slice(turn === "rerun" ? 0 : batch.listed ?? 0);
@@ -360,9 +362,11 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
 
   /** Whether the turn about to start for `node` has files to be told of. Read at once, so a turn with none starts
    * exactly as it would without this module. */
-  function awaits(node: Node, resumed: boolean, turn: ComposedTurn["turn"]): boolean {
-    if (!resumed) return Boolean(node.parentId && batchOf(node.id, "sent"));
+  function awaits(node: Node, resumed: boolean, turn: ComposedTurn["turn"], returnedReportIds?: readonly string[]): boolean {
+    if (!resumed && node.parentId && batchOf(node.id, "sent")) return true;
+    if (!resumed && returnedReportIds === undefined) return false;
     return deps.children(node.id).some((child) => {
+      if (returnedReportIds && !returnedReportIds.includes(child.id)) return false;
       const batch = returnedBatch(child, node);
       return Boolean(batch) && batch!.files.length > (turn === "rerun" ? 0 : batch!.listed ?? 0);
     });
@@ -373,7 +377,7 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
     const delivered = async (node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> => {
       let files: Awaited<ReturnType<typeof forTurn>> | undefined;
       try {
-        files = await forTurn(node, resumed, composed.turn);
+        files = await forTurn(node, resumed, composed.turn, composed.returnedReportIds);
       } catch (error) {
         deps.log?.(`handoff files: ${node.id}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -386,7 +390,7 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
     return (node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> => {
       let has = false;
       try {
-        has = awaits(node, resumed, composed.turn);
+        has = awaits(node, resumed, composed.turn, composed.returnedReportIds);
       } catch (error) {
         deps.log?.(`handoff files: ${node.id}: ${error instanceof Error ? error.message : String(error)}`);
       }

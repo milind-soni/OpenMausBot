@@ -3,14 +3,15 @@ import { randomUUID } from "node:crypto";
 import { redactSecretsInText } from "../../shared/redact.ts";
 
 import { hostFaultOf, retryCannotFix } from "../host-fault.ts";
-import { composeEnvelope } from "./envelope.ts";
+import { prepareDispatch } from "./dispatch-input.ts";
+import { awaitingReview, readyReviews, resultReady, reviewsIndependently } from "./independent-review.ts";
 import { assignmentLevel } from "./level.ts";
 import { requesterDecides } from "./questions.ts";
 import type { RuntimeStore } from "./store.ts";
-import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardInterruption, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
+import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardInterruption, ownsConversation, ownThread, path, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, STOPPED_BEFORE_RESUME, STOPPED_BEFORE_START, STOPPED_BY_USER, STOPPED_WITH_REQUEST, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
-  type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
+  type Reply, type Requester, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
 
 export interface RuntimeOptions {
   /** Default: Date.now and performance.now. */
@@ -131,8 +132,9 @@ export class Runtime {
         const carried = n.carrying ?? [];
         let stop: string | null;
         const handedOut = childrenSince(this.store, n).length > 0;
-        const outward = handedOut ? undefined : this.outwardOf(n);
-        if (handedOut) {
+        const outward = handedOut && !n.reviewingReports ? undefined : this.outwardOf(n);
+        if (handedOut && !outward) {
+          if (n.reviewDeferred) { delete n.reviewingReports; delete n.reviewDeferred; }
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
           this.touch(n);
@@ -268,7 +270,8 @@ export class Runtime {
       reply, brief, ...(req.doneWhen ? { doneWhen: req.doneWhen } : {}),
       status: "queued", level, levelSource: source, executions: 0, restarts: 0, createdAt: now, lastActivityAt: now, result: "",
       rework: Boolean(req.rework), ...(req.approved !== undefined ? { approved: req.approved } : {}),
-      ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), ...(req.fanOut !== undefined ? { fanOut: req.fanOut } : {}), version: 1,
+      ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), ...(req.fanOut !== undefined ? { fanOut: req.fanOut } : {}),
+      ...(req.independent || root?.id === parent?.id && root?.reviewingReports && req.rework && !target.destination.groupId && !req.fanOut ? { independent: true } : {}), version: 1,
     };
     if (!parent) { node.rootId = node.id; node.budgets = { since: now, requests: 0, executions: 0, wakes: 0 }; }
     const problem = this.safe("validate", () => this.runner.validate(node, parent));
@@ -276,7 +279,12 @@ export class Runtime {
     if (problem) return refuse(problem);
     this.store.transaction(() => {
       this.store.insert(node, { kind: "enqueued", at: now, detail: "queued" });
-      if (root?.budgets && !sameCall) { root.budgets.requests += 1; this.store.update(root); }
+      if (root) {
+        const defersReview = root.id === parent?.id && root.reviewingReports && node.rework && node.reply !== "none";
+        if (defersReview) root.reviewDeferred = true;
+        if (root.budgets && !sameCall) root.budgets.requests += 1;
+        if (defersReview || root.budgets && !sameCall) this.store.update(root);
+      }
     });
     this.touch(node, ...root ? [root] : []);
     return { ok: true, assignment: node, duplicate: false };
@@ -384,7 +392,7 @@ export class Runtime {
         this.settle(n, "completed", "done");
       } else {
         n.status = "resume";
-        this.store.update(n, { kind: "resume_due", at: now, detail: due === "settled" ? "resume" : "resume: a teammate asks" });
+        this.store.update(n, { kind: "resume_due", at: now, detail: due === "asked" ? "resume: a teammate asks" : "resume" });
         this.touch(n);
       }
     }
@@ -447,50 +455,19 @@ export class Runtime {
     const now = this.clock.now();
     const root = n.parentId ? this.store.get(n.rootId) : n;
     if (!root) { this.log(`dispatch(${n.id}): root ${n.rootId} is missing`); return false; }
-    let input: RunInput;
-    let delivered: string[];
-    let carrying: string[];
-    let carried: Set<string>;
-    let reported: Assignment[];
-    let interruption: boolean;
+    let prepared: ReturnType<typeof prepareDispatch>;
     try {
-      const children = this.store.children(n.id);
-      // Every settled result, not only new ones: the host keeps reports out of the transcript it replays.
-      const settled = awaited(children).filter(isTerminal);
-      const ids = new Set(children.map(c => c.id));
-      const inbox = this.store.inbox({ threadId: n.assignee.destination.threadId }, true).filter(i => ids.has(i.assignmentId));
-      const fresh = new Set(inbox.filter(i => i.kind === "needs_input").map(i => i.assignmentId));
-      const again = new Set(n.restart === "rerun" ? n.carrying : undefined);
-      const asked = awaited(children).filter(c => asking(c) && (fresh.has(c.id) || again.has(c.id)));
-      interruption = resumed && n.restart !== "rerun" && asked.length > 0;
-      const names = this.names(n, parent);
-      const turn: RunInput["turn"] = resumed ? "resume" : n.restart === "rerun" ? "rerun" : n.answer !== undefined ? "answered"
-        : n.continuation ? "continued" : "first";
-      reported = turn === "resume" ? settled : [];
-      for (const child of reported) {
-        const withheld = this.runner.validate(child, n);
-        child.delivered = { at: now, ...(withheld ? { withheld } : {}) };
-      }
-      input = {
-        turn,
-        resumed: turn !== "first",
-        restartNote: interruption ? "" : restartNote(n, children, child => this.names(child, n).assignee),
-        envelope: composeEnvelope(n, names, parent),
-        ...(n.answer !== undefined ? { answer: n.answer } : {}),
-        ...(n.continuation ? { continuation: { note: n.continuation.note, ...(n.continuation.handoffPath ? { handoffPath: n.continuation.handoffPath } : {}) } } : {}),
-        ...(settled.length ? { settled } : {}),
-        ...(asked.length ? { asked } : {}),
-        level: n.level, mode: n.mode,
-      };
-      delivered = inbox.map(i => i.id);
-      carrying = asked.map(c => c.id);
-      carried = new Set(settled.map(c => c.id));
+      prepared = prepareDispatch(n, parent, resumed, now, this.store,
+        (node, owner) => this.names(node, owner), (child, owner) => this.runner.validate(child, owner));
     } catch (error) {
       this.log(`dispatch(${n.id}) could not compose the turn: ${String(error)}`);
       return false;
     }
+    const { input, delivered, carrying, carried, reported, interruption, reviewingReports } = prepared;
     n.status = "running"; n.startedAt = now; n.executions += 1; n.lastActivityAt = now;
     delete n.continuation; delete n.cards;
+    if (reviewingReports) n.reviewingReports = reviewingReports;
+    else delete n.reviewingReports;
     if (carrying.length) n.carrying = carrying; else delete n.carrying;
     if (root.id !== n.id) root.lastActivityAt = now;
     if (root.budgets) { root.budgets.executions += 1; root.budgets.total = (root.budgets.total ?? 0) + 1; }
@@ -588,11 +565,17 @@ export class Runtime {
     if (!this.lastThrew && problem) { this.settle(n, "failed", "refused", problem); return; }
     if (result.evidence) n.evidence = result.evidence;
     const root = n.parentId ? this.store.get(n.rootId) : n;
+    const amendmentContinuation = Boolean(n.pendingAmendments?.length && result.kind === "completed");
+    if (amendmentContinuation && result.kind === "completed") {
+      result = { kind: "continue", text: "", note: "The requester added changes while you worked. Continue this same assignment; apply the amendments below without repeating work or outward actions already done.", ...(result.evidence ? { evidence: result.evidence } : {}) };
+    }
     if (result.kind === "continue") {
       // The count comes from events because dispatch deletes n.continuation.
       n.result = clip(result.text, RESULT_MAX);
-      n.guard = nextGuard(n.guard, result.evidence);
-      const stop = loopStop(n.guard, result.text);
+      const guard = amendmentContinuation ? undefined : nextGuard(n.guard, result.evidence);
+      if (guard) n.guard = guard;
+      else delete n.guard;
+      const stop = guard ? loopStop(guard, result.text) : undefined;
       if (stop) {
         this.store.update(n, { kind: "stalled", at: now, detail: `no progress: ${stop.reason}` });
         this.settle(n, "failed", "stalled", stop.detail);
@@ -623,10 +606,14 @@ export class Runtime {
       }
       return;
     }
-    n.result = clip(result.text, RESULT_MAX);
+    delete n.reviewingReports; delete n.reviewDeferred;
+    const unapplied = n.pendingAmendments?.length && result.kind === "failed";
+    n.result = clip(unapplied ? `The assignment ended before it applied a saved amendment. ${result.text}` : result.text, RESULT_MAX);
+    delete n.pendingAmendments;
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
     const kids = awaited(this.store.children(n.id));
-    const unseen = live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id));
+    const unseen = reviewsIndependently(n, kids) ? kids.some(awaitingReview)
+      : live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id));
     const outstanding = unseen || kids.some(c => !isTerminal(c)) || awaited(childrenSince(this.store, n)).length > 0;
     if (outstanding) {
       n.status = "waiting"; n.lastActivityAt = now;
@@ -821,7 +808,14 @@ export class Runtime {
     if (status !== "completed" && detail !== undefined && n.result === "") n.result = clip(detail, RESULT_MAX);
     if (outcome === "refused" && detail !== undefined) { n.result = clip(detail, RESULT_MAX); delete n.evidence; }
     if (outcome === "budget" && detail !== undefined && detail !== STOPPED_WITH_REQUEST) n.result = clip(detail, RESULT_MAX);
-    delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying;
+    if (status !== "completed" && n.pendingAmendments?.length) {
+      const warning = "The assignment ended before it applied a saved amendment.";
+      n.result = clip(n.result ? `${warning} ${n.result}` : warning, RESULT_MAX);
+      // The restart classifier reads the prefix of the original interruption detail.
+      n.outcomeDetail = detail ? `${clip(detail, DETAIL_MAX - warning.length - 1)} ${warning}` : warning;
+    }
+    delete n.pendingAmendments;
+    delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying; delete n.reviewingReports; delete n.reviewDeferred;
     const kind: EventKind = status === "cancelled" ? "cancelled" : outcome === "refused" ? "refused" : "settled";
     const root = n.parentId ? this.store.get(n.rootId) : n;
     this.store.transaction(() => {
@@ -902,19 +896,22 @@ export class Runtime {
    * A routine's run and an outside runtime always take their turn: their last words are what they report. */
   private nothingToAnswer(n: Assignment): boolean {
     if (n.requester.kind !== "person" && n.requester.kind !== "bot_turn") return false;
+    const work = awaited(this.store.children(n.id));
+    if (reviewsIndependently(n, work)) return !n.reviewingReports?.length && readyReviews(work).length === 0;
     const news = settledSince(this.store, n);
     return news.length > 0 && news.every(c => c.status === "completed" && c.statusOnly === true);
   }
 
-  private resumeReason(n: Assignment): "settled" | "asked" | undefined {
+  private resumeReason(n: Assignment): "settled" | "review" | "asked" | undefined {
     const kids = awaited(this.store.children(n.id));
     if (kids.length === 0) return undefined;
-    if (kids.every(c => isTerminal(c) && c.reportedAt !== undefined)) return "settled";
+    if (kids.every(resultReady)) return "settled";
     if (!n.parentId && n.reply === "poll") return undefined;
     const parked = new Set(kids.filter(asking).map(c => c.id));
-    if (parked.size === 0) return undefined;
-    const items = this.store.inbox({ threadId: n.assignee.destination.threadId }, true);
-    return items.some(i => i.kind === "needs_input" && parked.has(i.assignmentId)) ? "asked" : undefined;
+    if (parked.size && this.store.inbox({ threadId: n.assignee.destination.threadId }, true)
+      .some(i => i.kind === "needs_input" && parked.has(i.assignmentId))) return "asked";
+    if (reviewsIndependently(n, kids) && (n.reviewingReports?.length || readyReviews(kids).length)) return "review";
+    return undefined;
   }
 
   private inputExpires(n: Assignment): boolean {
