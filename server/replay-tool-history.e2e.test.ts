@@ -93,6 +93,9 @@ it("names earlier tool calls in a rebuilt session only when switched on", async 
     await control("send", "--bot", bot.id, "--task", thread, "--text", "FOURTH_REQUEST carry on");
     await settled();
     // the harness's own record of what it sent that engine
+    await expect.poll(() => {
+      try { return readFileSync(join(fixture.info.dataDir, "native", `${thread}.ndjson`), "utf8").includes('"method":"turn/start"'); } catch { return false; }
+    }, { timeout: 10_000 }).toBe(true);
     const sent = readFileSync(join(fixture.info.dataDir, "native", `${thread}.ndjson`), "utf8").trim().split("\n")
       .map(line => JSON.parse(line)).findLast(entry => entry.dir === "out" && entry.msg?.method === "turn/start");
     const joined = withoutTurnClock((sent.msg.params.input as Array<{ text?: string }>).map(part => part.text ?? "").join("\n"));

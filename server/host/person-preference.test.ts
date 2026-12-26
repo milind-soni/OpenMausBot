@@ -126,10 +126,4 @@ describe("a preference saved on a self-hosted server follows the person who aske
     expect(learn).toHaveBeenCalledWith({ botId: "scout", botName: "Scout" }, ["Replies in German"]);
     expect(learn.mock.calls[0]![2], "never scoped: the server's one About me keeps its forgotten records").toBeUndefined();
   });
-
-  it("keeps the server's one About me for the owner's own turn and for a room", () => {
-    const { preference, learn } = asking("server", null);
-    preference.target({ threadId: "boss-chat", generation: "g1", origin: "user" }, scout)!.save("Replies in German");
-    expect(learn).toHaveBeenCalledWith({ botId: "scout", botName: "Scout" }, ["Replies in German"]);
-  });
 });

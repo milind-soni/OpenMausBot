@@ -170,6 +170,22 @@ describe("board dispatcher", () => {
     expect(dispatcher.nextDueAt(), "no reset to wake up for any more").toBeNull();
   });
 
+  it("looks again as soon as a raised cap pokes it, not at the reset weeks away", async () => {
+    const { h, dispatcher, add, pastQuiet, state } = harness();
+    const item = add("Report");
+    pastQuiet();
+    h.cap = { resetsAt: h.clock + 30 * 86_400_000 };
+    dispatcher.start();
+    try {
+      await expect.poll(() => dispatcher.nextDueAt()).toBe(h.cap.resetsAt);
+      h.cap = null;
+      dispatcher.poke();
+      await expect.poll(() => state(item.threadId)).toMatchObject({ state: "working", attempts: 1 });
+    } finally {
+      dispatcher.stop();
+    }
+  });
+
   it("passes over a bot with no model for ten minutes", async () => {
     const { h, dispatcher, add, pastQuiet, after, state } = harness({ bots: ["scout", "payroll"] });
     const item = add("Report");

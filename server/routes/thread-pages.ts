@@ -1,8 +1,10 @@
 // A bot's conversations in pages: the list, title search, the unread total and one conversation by id
-// (docs/design/threads-in-sqlite.md, section 13, "Lists and paging"). No client calls these yet.
+// (docs/design/threads-in-sqlite.md, section 13, "Lists and paging"). The app calls only the fetch by id, for an
+// automation's finished run its first list left out (`?runs=active`).
 //
-// Who reaches them: an owner or admin session only. They are in neither the client allow-list (request-auth.ts) nor
-// the phone sidecar's list, so a member gets 403 and a phone gets no route.
+// Who reaches them: the fetch by id is open to a member too (request-auth.ts), who gets what their own snapshot shows.
+// The list, the search and the unread total are an owner's or an admin's only: a member gets 403. The phone sidecar's
+// list has none of them.
 //
 // Every answer is cut from the bot exactly as this viewer's snapshot (`GET /api/bots`) shows it, so the list, the
 // search, the unread total and the fetch by id cannot disagree with the snapshot about which conversations there are,
@@ -18,13 +20,17 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 /** `?threads=page` on a request for the snapshot or the event stream: the client pages its conversation lists. */
 export const asksForThreadPages = (url: URL): boolean => url.searchParams.get("threads") === "page";
 
+/** `?runs=active` on the same requests: the client asks for an automation's run by id once it is finished, so its lists
+ * leave finished runs out. */
+export const asksForActiveRuns = (url: URL): boolean => url.searchParams.get("runs") === "active";
+
 /** The bot as one viewer's snapshot carries it: narrowed to the conversations they may read, each as they see it. */
 export function narrowedBot(wired: WireBot, visible: VisibleSet): WireBot & { tasks: WireTask[] } {
   return memberBot({ ...wired, tasks: wired.tasks ?? [] }, visible);
 }
 
 export interface ThreadPageRouteDeps {
-  store: Pick<Store, "bot">;
+  store: Pick<Store, "bot" | "taskByThread">;
   visibleFor(auth: RequestAuth): VisibleSet;
   /** The bot as the snapshot wires it, before any narrowing: without conversations kept out of every list. */
   wireBot(bot: BotRecord): WireBot;
@@ -39,16 +45,24 @@ const STATES: ReadonlySet<string> = new Set<PagedThreadState>(["open", "settled"
 
 export function createThreadPageRoutes(deps: ThreadPageRouteDeps): RouteHandler {
   const now = deps.now ?? Date.now;
+  const { store } = deps;
 
   return async ({ res, url, path, method, auth, json }: RouteContext) => {
     if (method !== "GET") return PASS;
     const m = path.match(/^\/api\/bots\/([\w-]+)\/threads(?:\/([\w-]+))?$/);
     if (!m) return PASS;
     const visible = deps.visibleFor(auth);
-    const bot = deps.store.bot(m[1]!);
+    const bot = store.bot(m[1]!);
     if (!bot || !visible.bot(bot.id)) return json(res, 404, { error: "no such bot" });
-    const tasks = narrowedBot(deps.wireBot(bot), visible).tasks;
     const threadId = m[2];
+    // A run needs nothing from the bot's other conversations. Any other one does: which is the team's shared chat is
+    // worked out from all of them.
+    const known = threadId === undefined ? null : store.taskByThread(bot.id, threadId);
+    if (known?.routineRunId) {
+      const run = narrowedBot(deps.wireBot({ ...bot, tasks: [known] }), visible).tasks.find((task) => task.threadId === threadId);
+      if (run) return json(res, 200, { thread: run });
+    }
+    const tasks = narrowedBot(deps.wireBot(bot), visible).tasks;
 
     if (threadId === "unread") return json(res, 200, unreadThreadTotals(tasks));
 

@@ -1,8 +1,201 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-12-11T19:36:20Z",
+  "updatedAt": "2026-12-26T09:54:50Z",
   "releases": [
+    {
+      "version": "0.1.220",
+      "date": "2026-12-26T09:52:43Z",
+      "sections": [
+        {
+          "title": "Faster on My Cloud, on your phone and over a slow line",
+          "items": [
+            "**My Cloud keeps answering** while it reads a Files folder with many files, and when you stop sharing one.",
+            "**Pictures load faster** on your phone, on My Cloud and on a server elsewhere. Chats, bot pictures and a bot's Library show a small copy first. When you open a picture, you see that copy until the full one has loaded.",
+            "**A server with much history answers sooner** after a start or an update.",
+            "**On a slow connection your chats show sooner.** A first load that takes longer than five seconds is no longer started again.",
+            "**A file you save in a folder shared with My Cloud** goes up after about two seconds, instead of sometimes after up to five minutes.",
+            "**A Team Cloud keeps answering everyone while somebody opens the app,** and after a restart your bots and chats show up sooner.",
+            "**A connected computer and the web app stay connected** while a large picture or file is sent or loaded on a slow line. Before, the connection could end after 30 seconds.",
+            "**In a Take turns call** the bot starts speaking while it is still writing, so a longer answer begins seconds sooner. With the Mac's own voice nothing changes.",
+            "**An automation that waits for a busy bot** starts as soon as the bot is free, instead of up to ten seconds later.",
+            "**Deleting many conversations at once** no longer makes the app pause, and the page of your published apps opens quickly."
+          ]
+        },
+        {
+          "title": "SDK",
+          "items": [
+            "**A limit for each customer:** how much all bots of one customer may use in a day or a month, in dollars or tokens. At the limit that customer gets a clear answer, and everyone else goes on.",
+            "**Your customers' messages go before a bot's automations** when both wait for the same bot. An automation that has waited five minutes gets the next free place.",
+            "**A busy bot no longer stops at 20,000 stored messages.**"
+          ]
+        },
+        {
+          "title": "Your own server",
+          "items": [
+            "**`update.sh` renews the `openmausbot` command too,** and `--rollback` puts the old one back. Already running your own server? Run its install command once more after this update; from then on every update does it. Your bots, keys and data stay as they are.",
+            "**When the bots' sandbox doesn't hold after an update,** the message shows the quickest way back."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "When a bot your Chief of Staff gave work to asks you something, you can answer in the Chief's chat.",
+            "A room's unread thread without a first message is listed by its title, so you can open it.",
+            "On Team Clouds, a piece of split-up work is no longer missing from the Inbox.",
+            "In a room, a bot whose model has a smaller memory starts fresh in time instead of running into its limit.",
+            "Gemini and Antigravity conversations with many pictures keep working: the newest pictures that fit are sent again.",
+            "Droid's model list also shows the models of your signed-in account.",
+            "In Settings, a provider your bots use stays in view when its model list comes back empty, and says what to check.",
+            "Pictures in finished lists and tables show the right image.",
+            "You can scroll up to the oldest messages, also past long stretches of hidden steps.",
+            "When the chat you have open is deleted elsewhere, the next one shows its messages at once when you come back to the app.",
+            "In the web app on an iPhone, tapping the address field of a bot's browser no longer zooms the page.",
+            "Making a backup no longer fails now and then with \"no such file\" while the server saves something.",
+            "Your computer now accepts three more things from your phone, once your phone app offers them: saving a MiniMax key, choosing a bot's main conversation, and cancelling an app sign-in.",
+            "**A message that gets no answer** is asked again by itself and never sent twice. After ten seconds the chat says \"Sending…\".",
+            "**Without a network,** replies from bots on this computer keep coming in, and the app no longer says it is offline.",
+            "**Skill Finder opens in a window over your chat or page.** Your place and your half-written message stay. Escape or a click beside it closes it, and on a phone Back does.",
+            "With \"Show tool calls\" off, finished skill cards no longer fill the chat. A line with Undo or Share, or one that says what went wrong, stays.",
+            "OpenCode bots stay on the paid model you chose. They no longer switch to another one by themselves, and the chat tells you when OpenCode can't use it.",
+            "Tools you signed in to keep working during long tasks.",
+            "A conversation log on a disk that does not answer no longer freezes the app."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.1.219",
+      "date": "2026-12-26T02:38:29Z",
+      "sections": [
+        {
+          "title": "Teams: one simple screen",
+          "items": [
+            "**Every team's page is one screen now:** one list with your MausBot, every bot, person and group chat, newest first, the chat in the middle, and Share in the corner.",
+            "**The corner of every chat says who can read it.** Share adds people who can view, use or edit it, or the whole team.",
+            "**Your MausBot's chat is your inbox.** Questions, approvals, requests and work given to you stand there as cards.",
+            "**One Team page for owners and admins:** people and what each spent this month, the limit, every bot, rules for members, Pause all bots, and a history in plain sentences.",
+            "**At the limit, bots stop and the chat says why.** Raise it, and waiting work starts again within seconds.",
+            "**Want the old layout back?** An admin can switch it for the whole team in Settings → Features → Simple team layout. Working alone looks as it did.",
+            "**A one-time automation that comes due while its bot is paused** now waits for the resume instead of being lost."
+          ]
+        },
+        {
+          "title": "Costs",
+          "items": [
+            "**Short replies on your own OpenAI key cost much less** for bots whose reply style is Conversational: they run on GPT-6 Luna when your key has it. So do suggestion cards and a swarm's helpers.",
+            "**If your sell prices in US dollars are above the vendors' list prices,** costs are now estimated from the list prices. Your monthly limit and usage caps then trip later. Check them once."
+          ]
+        },
+        {
+          "title": "Faster over a network",
+          "items": [
+            "**Files your bots make on My Cloud arrive together** instead of one by one, once your Cloud has this version too.",
+            "**Moving bots with many files** to My Cloud or a server of your own takes less time.",
+            "**A picture you choose for a bot is stored small,** so pages with many bots open faster.",
+            "**A teammate's reply from another server** arrives within seconds.",
+            "**A bot with a desktop on your own VPS** starts answering sooner.",
+            "**An automation that comes due** no longer holds up the app while much work is handed around."
+          ]
+        },
+        {
+          "title": "SDK",
+          "items": [
+            "**An answer goes on through a server restart,** also on your customer's page.",
+            "**An answer that breaks off is reported as failed,** and the same conversation can go on.",
+            "**Many open chat pages no longer slow the bot down.**",
+            "**Settings → Customers** keeps itself up to date, and the second link of `openmausbot pair` opens it."
+          ]
+        },
+        {
+          "title": "Bots and models",
+          "items": [
+            "**Pictures:** Nano Banana 2.1 and 3 are in the list, an edited picture keeps its shape, and OpenAI, Grok and Gemini offer more shapes and sizes.",
+            "**A chat too long for a vLLM, OpenRouter or DeepSeek model** is shortened and sent again.",
+            "**OpenCode Go's free models keep working** after your plan's limit is reached.",
+            "**Mistral Vibe starts with Mistral Large 4,** and models Mistral has withdrawn are gone from the list.",
+            "**A Chief of Staff can turn a shared skill on or off for a teammate.** Your next change wins.",
+            "**Choose another main thread for a bot,** and automations without a thread of their own report there."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "A Connect card you dismissed stays dismissed.",
+            "You can send a changed secret to My Cloud again.",
+            "When GitHub no longer accepts your sign-in, you can sign in again from the same button.",
+            "A short rate limit from Groq is retried instead of being shown as out of credit.",
+            "A bot's reply no longer shows internal notes about what the bot did.",
+            "The live desktop on your own VPS also opens where SSH forwards only to 127.0.0.1 (new computers, Docker 28 or newer), and says at once when it can't.",
+            "Commands on a Windows PC you lend to your bots answer in plain text, and large downloads work.",
+            "A large backup finishes: `openmausbot serve` waits for it up to 30 minutes.",
+            "`openmausbot team export` leaves out a skill it can't read and says so, instead of failing.",
+            "The Bot API refuses `thread_id` with a clear message; the field is `thread`.",
+            "Undo after removing a Skill Burger also works after a restart, and a Team member can only bring back what they saved.",
+            "An icon you gave the Mac app in Finder stays.",
+            "The activity panel stays where you scrolled, unread news keeps its conversation unread, and the sidebar shortcut does nothing while a dialog is open.",
+            "**Much more of the app is in Simplified Chinese and Korean.**"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.1.218",
+      "date": "2026-12-25T22:59:22Z",
+      "sections": [
+        {
+          "title": "Meetings and calls",
+          "items": [
+            "**Meetings on your personal My Cloud,** started from the Mac app once your Cloud has this version too. As the owner you confirm once in the app, without an emailed code."
+          ]
+        },
+        {
+          "title": "Faster, and no more getting stuck",
+          "items": [
+            "**Accounts with thousands of conversations load much less at the start,** so the app no longer waits for every finished run.",
+            "**Typing and streaming stay smooth in long chats,** and long room feeds open faster.",
+            "**A reply stays on screen when your connection drops and comes back.**",
+            "**A very long command or reply no longer freezes the server.**"
+          ]
+        },
+        {
+          "title": "Phones and your computer",
+          "items": [
+            "**Your computer stays awake while its bots work,** also on battery, and may sleep again a minute after the last one finishes.",
+            "**A phone's link to your computer comes back by itself** after a restart or a long quiet spell.",
+            "**Turning phones off in the company policy closes the link at once.**"
+          ]
+        },
+        {
+          "title": "Bots",
+          "items": [
+            "**When OpenAI has shut a model down, the bot says so** and names the replacement. New bots start on a model that works.",
+            "**/swarm and /setup sent while a bot works** wait for their own turn, and the messages beside them can still steer.",
+            "**Copying app access to several bots works on a Team server.**"
+          ]
+        },
+        {
+          "title": "SDK",
+          "items": [
+            "**A setup that checks itself:** the AI key, the model and the first reply, with errors that say what to do.",
+            "**One setup guide, from licence to first reply.**",
+            "**Several users can write at once:** when every place is taken, a message waits for a free one instead of failing.",
+            "**A Customers page in Settings:** add a customer, replace its keys, stop or remove it. To make changes, open a link from `openmausbot pair` once in that browser.",
+            "**What each customer costs you,** and what that comes to at your own sell prices.",
+            "**An example chat** you can start with one command and build on.",
+            "**Already running an SDK server?** Run its install command once more after this update and open the link it prints, so that you can manage customers in Settings. Your bots, keys and data stay as they are."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "**Windows: the app opens again** on PCs where it closed right at launch because of the install folder's permissions.",
+            "**Windows: Stop also ends Codex's own helpers** on a slow PC.",
+            "**Shared folders** no longer rescan for every change in git or node_modules."
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.203",
       "date": "2026-12-11T19:35:29Z",
@@ -1063,144 +1256,6 @@
           "items": [
             "The CLI login card shows above Settings and other dialogs.",
             "Portuguese (Brazil): the usage charts are translated."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.170",
-      "date": "2026-11-19T07:51:51Z",
-      "sections": [
-        {
-          "title": "Getting started",
-          "items": [
-            "**Claude, ChatGPT and OpenCode are all first choices** when you set up MausBot, on desktop and in the Cloud welcome. OpenCode installs in one click and has free models that need no account.",
-            "**The Teams popup links to Team plans,** and everyone sees it once more."
-          ]
-        },
-        {
-          "title": "OpenCode",
-          "items": [
-            "**OpenCode 2.3.2.** A message sent while an OpenCode bot is working now joins its running turn, instead of waiting for it to finish.",
-            "**Stop ends everything.** Stopping an OpenCode bot also ends the work it had moved to the background, so nothing keeps running unseen.",
-            "**OpenCode no longer reads your own Claude instructions** (`CLAUDE.md`).",
-            "**Devin bots can be steered mid-turn too,** when Devin supports it."
-          ]
-        },
-        {
-          "title": "Inbox",
-          "items": [
-            "**Pinned conversations sit on top,** with a Finished list of what you've recently read.",
-            "**Unread dots,** a mark on the conversation you have open, and a card showing your last message above the unread ones.",
-            "**Read finished work moves into a \"✓ Done\" line** at the foot of the panel.",
-            "**Clicking a finished notice opens its conversation** at the right message."
-          ]
-        },
-        {
-          "title": "AI providers and images",
-          "items": [
-            "**Google AI Studio:** add a Gemini API key under More providers.",
-            "**Higgsfield images,** through its own sign-in.",
-            "**Reasoning levels for OpenAI-compatible models,** in the usual model picker.",
-            "**Cached input is counted** for OpenAI-compatible models, so costs and usage limits are no longer overstated.",
-            "**ChatGPT plan sessions recover** once when the plan refuses saved audio."
-          ]
-        },
-        {
-          "title": "Bots and teams",
-          "items": [
-            "**Bots can hand longer briefs to teammates** (up to 12,000 characters), and can name a teammate by id or the start of its id.",
-            "**Advanced mode:** a Chat activity control in the chat header.",
-            "**Live calls keep the bot's spoken lines** in the call record, and the bot's call voice shows in its voice settings.",
-            "**Connected apps:** when an app refuses a call for one account, the bot is told which other accounts of that app are connected. App names starting with an underscore (like 1Password's) work.",
-            "**Doctor checks and safely repairs** a server's data.",
-            "**Each bot's footprint is visible,** and idle engines close sooner when the computer is under pressure.",
-            "**Always-on home,** and Podman install as a service for self-hosting.",
-            "**Cloud computers:** they wake patiently, and a computer that stops answering is set aside with its files instead of deleted.",
-            "**Scheduled runs try again:** a routine whose cloud desktop did not wake retries by itself a few minutes later, up to three times, instead of waiting for the next scheduled run."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "Read aloud keeps `API_KEY` and file names intact, and stops downloading when you press stop, for every voice provider.",
-            "Sign-in codes in Chinese emails are read.",
-            "A sent email's Sent copy keeps its Bcc; pressing Stop before sending now stops the send.",
-            "Desktop videos you send show in the chat instead of \"Unavailable\".",
-            "Older messages load faster in long chats.",
-            "Data imports handle files with their own `filename` column, and folders like `[Exports]`.",
-            "The calendar ignores the Enter an input method uses to confirm text.",
-            "Settings cards no longer run under the close button on narrow windows.",
-            "Usage bars stay grey while plenty is left.",
-            "Many smaller fixes from contributors."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.169",
-      "date": "2026-11-17T20:13:30Z",
-      "sections": [
-        {
-          "title": "More in this release",
-          "items": [
-            "**A usage ring for every connected AI** in the model menu.",
-            "**DeepSeek voice:** replies read aloud in Stella or Tide, and dictation, on your existing DeepSeek key.",
-            "**GPT-Image-2.6 image models,** with a Detail level and markup edits.",
-            "**A Chief can propose a bot's MCP servers** during team setup; you confirm them on a card.",
-            "**A bundled openmausbot-docs skill** answers questions about configuring the app.",
-            "**Rooms:** a steer folds only into the bot it is meant for.",
-            "**Faster sends and recent-work lookups** on servers with many threads.",
-            "**Sidebar:** the open conversation goes back to a plain grey fill.",
-            "Fixes: a partial MCP environment update no longer clears saved keys; MCP sign-in says why a server refused; your own unseen messages are never deferred; Kimi confirms its model before prompting; phone typing waits for the keyboard; no Local VM tools offered on a server that cannot give one; npm-backed MCP commands get a writable cache."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.167",
-      "date": "2026-11-17T17:39:06Z",
-      "sections": [
-        {
-          "title": "Teams",
-          "items": [
-            "**Team files:** one shared folder for the team and its bots.",
-            "**Team templates:** a team library, templates from private GitHub repositories, and scripts that travel with their skills.",
-            "**Bitwarden in the Vault:** logins and secrets through Bitwarden, alongside 1Password.",
-            "**What's new for everyone,** and an Announcements page with a dot when there is something unread."
-          ]
-        },
-        {
-          "title": "Bots and skills",
-          "items": [
-            "**Bots can import a skill from GitHub or skills.sh.**",
-            "**Up to 10 connected accounts per app** (was 5).",
-            "**Rooms say where a queued teammate is busy** and that it starts when that work finishes.",
-            "**A bot reads its own hand-offs from any of its own chats.**",
-            "**Pause and Resume every bot** in the Advanced-mode bot menu.",
-            "**One set of names for approval levels** in Simple and Advanced mode."
-          ]
-        },
-        {
-          "title": "Chat",
-          "items": [
-            "**Right-click menu for media,** and large chat videos and audio now stream instead of loading whole.",
-            "**A new chat is suggested** under the latest context compaction.",
-            "**The computer panel grows as wide as the window allows,** and the bot's screen or info panel is remembered across restarts.",
-            "**Usage bars are green, orange and red** by how much is left."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "Windows: opening a bot's Local VM or VPS computer no longer pops up a terminal window.",
-            "A theme's Light or dark choice picks the right mode for themes that have both.",
-            "The Color picker stays when a bot's avatar is a photo; settings row titles stay readable on narrow phones.",
-            "Built-in ChatGPT account rows can be hidden.",
-            "Clearer messages when Node.js is too old for DeepSeek Harness, when a saved VPS is not chosen for a bot, and for models an engine has but won't run.",
-            "Devin catalogs with more than 128 models are listed in full.",
-            "A tool call with unreadable arguments no longer breaks the next turn on chat-engine bots.",
-            "Thirteen small reliability fixes in charts, memory, MCP sign-in and tool lists, webhooks, research and settings backups."
           ]
         }
       ]

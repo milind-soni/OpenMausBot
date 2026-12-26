@@ -808,6 +808,28 @@ describe("POST /api/bots/:id/messages and who typed it", () => {
     expect(sendingSession(threadId, SEND)).toBe("pc-session");
   });
 
+  it("answers a stored line again at a cap, refuses a new one before anything acts on it, and refuses both once the bot has moved", async () => {
+    const capped = { status: 409, body: { error: "This bot has reached its daily cap.", code: "spend_cap" } };
+    const moved = { status: 409, body: { error: "This bot lives on another computer now.", code: "moved" } };
+    let refusal: typeof capped | null = null;
+    const typedCardAnswer = vi.fn(async () => null);
+    const { threadId, post, state } = await fixture({
+      typedCardAnswer,
+      directSendRefusal: (_botId: string, _thread: string, alreadyStored?: boolean) => (alreadyStored && refusal === capped ? null : refusal),
+    });
+    const first = await post({ threadId, sendId: SEND, text: words });
+    expect(first.status, JSON.stringify(first.body)).toBe(202);
+
+    refusal = capped;
+    expect(await post({ threadId, sendId: SEND, text: words })).toEqual(first);
+    const acted = () => [state.accepted.length, typedCardAnswer.mock.calls.length];
+    const before = acted();
+    expect(await post({ threadId, sendId: OTHER_SEND, text: words })).toEqual(capped);
+    refusal = moved;
+    expect(await post({ threadId, sendId: SEND, text: words })).toEqual(moved);
+    expect(acted()).toEqual(before);
+  });
+
   it("notes no session for a refused send, so an accepted retry from another session names its own", async () => {
     const { threadId, post, state } = await fixture();
     state.refuse = new DirectSendRefused(409, { error: "This workspace is at its spend limit.", code: "spend_cap" });

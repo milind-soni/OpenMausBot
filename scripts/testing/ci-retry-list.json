@@ -44,13 +44,6 @@
       "since": "2026-10-08"
     },
     {
-      "file": "server/boat-included.test.ts",
-      "test": "waking a sleeping computer > forgets a server error once a later resume is accepted",
-      "owner": "milind-soni",
-      "reason": "Failed 7 runs (3 main runs) since Sep 24: Ubuntu 5, Windows 2. #2444 targeted it; delete this entry once no retry is reported for a week.",
-      "since": "2026-10-08"
-    },
-    {
       "file": "server/lending-memory.test.ts",
       "test": "a bot's memory and a lent Mac (server/lending-memory.ts) > fingerprints the instruction files an engine reads in each working folder and the folders above it",
       "owner": "milind-soni",
@@ -90,13 +83,6 @@
       "test": "what a run may reach > measures the process's growth where the runtime can't measure one thread, and says so once",
       "owner": "milind-soni",
       "reason": "Failed both attempts on ubuntu-latest shard 3/8 in run 48784311039 (Dec 11: no growth note where one was expected), and reported failing on Windows; pull request runs that hit it are re-run as flaky.",
-      "since": "2026-12-12"
-    },
-    {
-      "file": "server/grok-link.test.ts",
-      "test": "the MCP link on My Cloud > never takes back a link turned off here, handed over again or kept by a restored copy",
-      "owner": "milind-soni",
-      "reason": "Failed both attempts on ubuntu-latest shard 1/8 in run 48859904675 (Dec 11); pull request runs that hit it are re-run as flaky.",
       "since": "2026-12-12"
     }
   ]

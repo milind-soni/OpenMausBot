@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { CLOSE_DRAIN_MS, createDataEngine, type DataEngineOptions } from "./engine.ts";
 import { instanceSlots, InstanceBudget, type BudgetHolder } from "./instance-budget.ts";
@@ -102,10 +102,17 @@ describe("the budget", () => {
     const busy = holder("busy", false, 1);
     budget = new InstanceBudget(1, 150);
     await budget.admit(busy);
-    const started = Date.now();
-    const refused = await Promise.all(["one", "two", "three"].map((id) => failure(budget.admit(holder(id, false, 2)))));
-    expect(refused.map((one) => one.error.code)).toEqual(["engine_unavailable", "engine_unavailable", "engine_unavailable"]);
-    expect(Date.now() - started).toBeLessThan(400);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const refused: string[] = [];
+      for (const id of ["one", "two", "three"]) void failure(budget.admit(holder(id, false, 2))).then((one) => { refused.push(one.error.code); });
+      await vi.advanceTimersByTimeAsync(149);
+      expect(refused).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(refused).toEqual(["engine_unavailable", "engine_unavailable", "engine_unavailable"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

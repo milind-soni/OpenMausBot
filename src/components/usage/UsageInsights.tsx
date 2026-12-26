@@ -3,7 +3,7 @@ import { ArrowDownRight, ArrowUpRight, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { activeLocale, documentLanguage, t } from "@/lib/i18n";
 import { modelColor, modelFamily } from "@/lib/model-color";
-import { formatTokens, usdText } from "@/lib/usage";
+import { formatTokens, moneyText, usdText } from "@/lib/usage";
 import { formatCost, formatDuration } from "@/lib/usage-trace";
 import { api, type Bot, type InstanceInfo } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
@@ -22,9 +22,9 @@ const CHART_TITLES: Record<InsightMetric, Record<UsageInsights["unit"], LocaleKe
   cost: { day: "insights.dailyCost", hour: "insights.hourlyCost" },
   tokens: { day: "insights.dailyTokens", hour: "insights.hourlyTokens" },
 };
-type Board = "models" | "bots" | "people" | "engines" | "routines" | "departments" | "time";
-/** Names a bot, person, routine or department entry the way the rest of Usage does, in the viewer's language. */
-export type GroupLabel = (groupBy: "bot" | "user" | "routine" | "department", entry: Pick<InsightEntry, "key" | "label">) => string;
+type Board = "models" | "bots" | "customers" | "people" | "engines" | "routines" | "departments" | "time";
+/** Names a bot, customer, person, routine or department entry the way the rest of Usage does, in the viewer's language. */
+export type GroupLabel = (groupBy: "bot" | "customer" | "user" | "routine" | "department", entry: Pick<InsightEntry, "key" | "label">) => string;
 
 const ink = (share: number) => `color-mix(in oklab, var(--color-ink) ${share}%, var(--color-menu))`;
 const TYPE_COLORS = { input: ink(62), cached: ink(30), output: ink(100) } as const;
@@ -44,12 +44,13 @@ function useUsageInsights(range: { from: string; to: string }, version: number):
   const key = `${range.from}|${range.to}`;
   const [state, setState] = useState<{ data: UsageInsights | null; error: string | null; key: string | null }>({ data: null, error: null, key: null });
   useEffect(() => {
-    let current = true;
+    const asked = new AbortController();
+    const { signal } = asked;
     const query = `from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&tz=${encodeURIComponent(viewerTimeZone())}`;
-    void api(`/api/usage/insights?${query}`)
-      .then((data: UsageInsights) => { if (current) setState({ data, error: null, key }); })
-      .catch((cause) => { if (current) setState((prev) => ({ data: prev.key === key ? prev.data : null, error: cause instanceof Error ? cause.message : String(cause), key })); });
-    return () => { current = false; };
+    void api(`/api/usage/insights?${query}`, { signal })
+      .then((data: UsageInsights) => { if (!signal.aborted) setState({ data, error: null, key }); })
+      .catch((cause) => { if (!signal.aborted) setState((prev) => ({ data: prev.key === key ? prev.data : null, error: cause instanceof Error ? cause.message : String(cause), key })); });
+    return () => asked.abort();
   }, [range.from, range.to, version, key]);
   return { data: state.data, error: state.error, loading: state.key !== key };
 }
@@ -543,14 +544,15 @@ function ActivityHeatmap({ data }: { data: UsageInsights }) {
   );
 }
 
-function SpendValue({ value }: { value: CostValue }) {
+function SpendValue({ value, estimated = 0 }: { value: CostValue; estimated?: number }) {
   const plan = planOf(value);
   const local = localOf(value);
   const billed = value.billedCostUsd !== undefined ? value.billedCostUsd : value.costUsd;
-  if (plan <= 0 && local <= 0) return <>{formatCost(billed)}</>;
+  if (plan <= 0 && local <= 0 && estimated <= 0) return <>{formatCost(billed)}</>;
   return (
     <span className="inline-flex flex-col items-end">
       <span>{formatCost(billed ?? 0)}</span>
+      {estimated > 0 && <span className="text-[12px] font-normal leading-4 text-ink-tertiary">{t(estimated < (billed ?? 0) ? "insights.partlyEstimated" : "insights.estimated")}</span>}
       {plan > 0 && <span className="text-[12px] font-normal leading-4 text-ink-tertiary">{t("insights.onPlanAmount", { cost: formatCost(plan) })}</span>}
       {local > 0 && <span className="text-[12px] font-normal leading-4 text-ink-tertiary">{t("insights.localAmount", { cost: formatCost(local) })}</span>}
     </span>
@@ -628,6 +630,7 @@ export function Shares({ data, metric, groupLabel }: { data: UsageInsights; metr
 const BOARD_KEYS: Record<Board, LocaleKey> = {
   models: "usage.history.byModel",
   bots: "usage.history.byBot",
+  customers: "usage.history.byCustomer",
   people: "usage.history.byUser",
   engines: "usage.history.byEngine",
   routines: "usage.history.byRoutine",
@@ -641,7 +644,7 @@ function entryColor(board: Board, entry: InsightEntry): string {
   return "var(--color-accent)";
 }
 
-const GROUP_OF: Partial<Record<Board, Parameters<GroupLabel>[0]>> = { bots: "bot", people: "user", routines: "routine", departments: "department" };
+const GROUP_OF: Partial<Record<Board, Parameters<GroupLabel>[0]>> = { bots: "bot", customers: "customer", people: "user", routines: "routine", departments: "department" };
 
 function entryLabel(board: Board, entry: InsightEntry, instances: Parameters<typeof modelName>[1], groupLabel: GroupLabel): string {
   if (board === "models") return modelName(entry.label, instances, entry.driverKind);
@@ -649,8 +652,27 @@ function entryLabel(board: Board, entry: InsightEntry, instances: Parameters<typ
   return groupBy ? groupLabel(groupBy, entry) : entry.label;
 }
 
+/** What an invoice needs beside a customer's cost: the work at the server's sell prices, and the turns each amount leaves out. */
+function CustomerNotes({ entry, currency, privateBots }: { entry: InsightEntry; currency?: string; privateBots: boolean }) {
+  const price = entry.billable !== undefined && currency ? t("insights.sellPrice", { price: moneyText(entry.billable, currency) }) : null;
+  const unpriced = entry.unpriced ? t("insights.noKnownCost", { count: String(entry.unpriced) }) : null;
+  const unbillable = entry.unbillable ? t("insights.noSellPrice", { count: String(entry.unbillable) }) : null;
+  const notes = (entry.label ? [price, unpriced, unbillable] : [t(privateBots ? "insights.noCustomerPrivateHint" : "insights.noCustomerHint"), unpriced]).filter(Boolean).join(" · ");
+  return notes ? <span className="text-[12px] leading-4 text-ink-secondary">{notes}</span> : null;
+}
+
+const byCostThenTokens = (metric: InsightMetric) => (a: InsightEntry, b: InsightEntry) =>
+  metric === "cost" ? (billedOf(b) - billedOf(a) || planOf(b) + localOf(b) - planOf(a) - localOf(a)) : (tokensOf(b) - tokensOf(a));
+
+/** The ten largest entries of a board. Customers are all listed, since each gets an invoice, with the work for none of them last. */
+function shownEntries(board: Exclude<Board, "time">, entries: readonly InsightEntry[], metric: InsightMetric): InsightEntry[] {
+  const sorted = [...entries].sort(byCostThenTokens(metric));
+  return board === "customers" ? [...sorted.filter((entry) => entry.label), ...sorted.filter((entry) => !entry.label)] : sorted.slice(0, 10);
+}
+
 export function Breakdown({ data, metric, groupLabel }: { data: UsageInsights; metric: InsightMetric; groupLabel: GroupLabel }) {
-  const [board, setBoard] = useState<Board>("models");
+  const [chosen, setBoard] = useState<Board | null>(null);
+  const board = chosen && (chosen !== "customers" || data.customers) ? chosen : data.customers ? "customers" : "models";
   const { bots, instances } = useStoreSelector(
     (s) => ({
       bots: board === "bots" ? s.bots : EMPTY_BOTS,
@@ -661,7 +683,7 @@ export function Breakdown({ data, metric, groupLabel }: { data: UsageInsights; m
   const size = (value: { costUsd: number | null; billedCostUsd?: number | null } & Pick<InsightTotals, "input" | "cachedInput" | "output">) =>
     metric === "cost" ? billedOf(value) : tokensOf(value);
   const boardLabel = (value: Board) => t(value === "time" && data.unit === "hour" ? "insights.byHour" : BOARD_KEYS[value]);
-  const options = (Object.keys(BOARD_KEYS) as Board[]).map((value) => ({ value, label: boardLabel(value) }));
+  const options = (Object.keys(BOARD_KEYS) as Board[]).filter((value) => value !== "customers" || data.customers).map((value) => ({ value, label: boardLabel(value) }));
   const header = "grid grid-cols-[1.25rem_minmax(0,1fr)_3.5rem_4.5rem] items-center gap-3 @min-[600px]/insights:grid-cols-[1.25rem_minmax(0,1fr)_3.5rem_4rem_3.5rem_4.5rem_4.5rem]";
   const wide = "hidden @min-[600px]/insights:block";
   let rows: ReactNode[];
@@ -679,11 +701,10 @@ export function Breakdown({ data, metric, groupLabel }: { data: UsageInsights; m
       </div>
     ));
   } else {
-    const entries = [...data[board]]
-      .sort((a, b) => metric === "cost" ? (billedOf(b) - billedOf(a) || planOf(b) + localOf(b) - planOf(a) - localOf(a)) : (tokensOf(b) - tokensOf(a)))
-      .slice(0, 10);
+    const all = data[board] ?? [];
+    const entries = shownEntries(board, all, metric);
     const peak = Math.max(0, ...entries.map(size));
-    const whole = data[board].reduce((sum, entry) => sum + size(entry), 0);
+    const whole = all.reduce((sum, entry) => sum + size(entry), 0);
     rows = entries.map((entry, index) => {
       const bot = board === "bots" ? bots.find((item) => `bot:${item.id}` === entry.key) : undefined;
       const color = entryColor(board, entry);
@@ -695,8 +716,9 @@ export function Breakdown({ data, metric, groupLabel }: { data: UsageInsights; m
             <span className="flex min-w-0 items-center gap-2 text-ink" title={board === "models" ? `${label} · ${modelFamily(entry.key).label}` : label}>
               {bot ? <BotAvatar bot={bot} state="idle" size={18} animated={false} />
                 : board === "models" && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />}
-              <span className="truncate">{label}</span>
+              <span className={board === "customers" ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"}>{label}</span>
             </span>
+            {board === "customers" && <CustomerNotes entry={entry} currency={data.currency} privateBots={data.bots.some((item) => item.key === "bot:private")} />}
             <span aria-hidden="true" className="h-0.5 max-w-56">
               <span className="block h-full rounded-full" style={{ width: size(entry) > 0 && peak > 0 ? `max(0.5rem, ${(size(entry) / peak) * 100}%)` : "0%", backgroundColor: color }} />
             </span>
@@ -705,7 +727,7 @@ export function Breakdown({ data, metric, groupLabel }: { data: UsageInsights; m
           <span role="cell" className={cn(wide, "text-right tabular-nums text-ink-secondary")}>{entry.errors || "—"}</span>
           <span role="cell" className={cn(wide, "text-right tabular-nums text-ink-secondary")}>{whole > 0 ? percent(size(entry) / whole) : "—"}</span>
           <span role="cell" className={cn(wide, "text-right tabular-nums text-ink-secondary")}>{metric === "cost" ? formatTokens(tokensOf(entry)) : formatCost(entry.costUsd)}</span>
-          <span role="cell" className="text-right font-medium tabular-nums text-ink">{metric === "cost" ? <SpendValue value={entry} /> : formatTokens(tokensOf(entry))}</span>
+          <span role="cell" className="text-right font-medium tabular-nums text-ink">{metric === "cost" ? <SpendValue value={entry} estimated={board === "customers" ? entry.estimatedCostUsd : undefined} /> : formatTokens(tokensOf(entry))}</span>
         </div>
       );
     });
@@ -731,6 +753,7 @@ export function Breakdown({ data, metric, groupLabel }: { data: UsageInsights; m
         </div>
         {rows.length > 0 ? rows : <p className="px-1 py-3 text-[13px] text-ink-secondary">{t("insights.empty")}</p>}
       </div>
+      {board === "customers" && <p className="px-1 text-[12px] leading-4 text-ink-secondary">{t("insights.customersNote")}</p>}
     </section>
   );
 }

@@ -822,7 +822,7 @@ describe("a pasted Claude sign-in code", () => {
     expect(failed.body.auth.output).not.toContain("OAuth error: Invalid code");
     await send("GET", "/api/instances");
 
-    flushNativeLogs();
+    await flushNativeLogs();
     const files = [...filesUnder(root), ...filesUnder(DATA_DIR)];
     expect(files.some((file) => file.endsWith("sign-in-trace.json"))).toBe(true);
     const everything = [...answers, JSON.stringify(events), JSON.stringify(said), ...files.map((file) => readFileSync(file).toString("latin1"))].join("\n");

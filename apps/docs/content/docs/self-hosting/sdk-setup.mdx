@@ -17,8 +17,8 @@ You need:
 
 Bought the SDK, or started its trial? Do the same steps. Your licence goes in at [step 5](#3-add-the-licence).
 
-<Callout title="You need MausBot 0.1.217 or newer">
-Step 3 and the automatic renewal of a licence need it. An older server answers `unknown command "platform"`: update it with `sudo /opt/openmausbot/update.sh`.
+<Callout title="You need MausBot 0.1.218 or newer">
+An older server has no **Customers** page, or answers `unknown command "platform"`. Update it with `sudo /opt/openmausbot/update.sh`. Then run the install command from step 1 once more and open the link it prints. Your bots, keys and data stay as they are.
 </Callout>
 
 ## 1. Get a server and install MausBot [#2-get-a-server-and-install-mausbot]
@@ -39,7 +39,7 @@ ssh root@maus.example.com
 curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh | sudo sh -s -- --domain maus.example.com --install-docker
 ```
 
-It checks the server first. A line marked `FIX` says what to change; then run the command again. It ends with **MausBot is running at https://maus.example.com** and a one-time link. Open the link to sign in to your server as its admin. You can do the rest of this page without it.
+It checks the server first. A line marked `FIX` says what to change; then run the command again. It ends with **MausBot is running at https://maus.example.com** and a one-time link. Open it in your own browser: it signs you in as the server’s admin, and lets you [manage customers](#manage-your-customers) there.
 
 [Install on a server](/docs/self-hosting/deploy-vps) explains what the installer checks and changes.
 
@@ -51,7 +51,7 @@ On the server, paste your key at the prompt. It isn’t shown and doesn’t end 
 read -rsp 'AI key: ' KEY; echo; printf '%s' "$KEY" | sudo /opt/openmausbot/openmausbot engine set openai --key-file /dev/stdin; unset KEY
 ```
 
-For Anthropic, replace `engine set openai` with `engine set claude --only-claude-api --install`, which also installs Claude Code. `sudo /opt/openmausbot/openmausbot help engine set` lists the other providers.
+A key your provider refuses isn’t saved, and the command says so. For Anthropic, replace `engine set openai` with `engine set claude --only-claude-api --install`, which also installs Claude Code. `sudo /opt/openmausbot/openmausbot help engine set` lists the other providers.
 
 Then look at your provider’s line:
 
@@ -59,7 +59,7 @@ Then look at your provider’s line:
 sudo /opt/openmausbot/openmausbot models
 ```
 
-It shows a name and a default model, such as `openai · available · default gpt-6.2-sol`. Step 3 needs them written as `openai/gpt-6.2-sol`; for Anthropic the name is `claudeApi`. It says "available" even for a key the provider refuses; step 4 is the real test.
+It shows a name and a default model, such as `openai · available · default gpt-6.2-sol`. Step 3 needs them written as `openai/gpt-6.2-sol`; for Anthropic the name is `claudeApi`.
 
 ## 3. Create your first customer and its bot [#6-create-your-first-customer-and-its-bot]
 
@@ -73,7 +73,7 @@ Anyone who can write to a bot may learn its instructions and memory. All bots on
 cd ~ && sudo /opt/openmausbot/openmausbot platform provision north-sales --tenant north --name Piper --instructions "Answer questions about enquiries, briefly." --model openai/gpt-6.2-sol --out north-sales.json
 ```
 
-A `warning` that the engine isn’t ready means the bot exists but can’t answer yet: go back to step 2. The model’s name isn’t checked here either.
+This makes the bot, sends it a test message and prints its answer, which can take a minute. A line with `warning` says what to fix, such as a wrong key or model. The bot and its keys are saved either way.
 
 `north-sales.json` holds the bot’s address and its keys. They are shown nowhere else. On your computer, copy the file over, then delete it on the server. If you don’t sign in as `root`, first run `sudo chown "$USER" ~/north-sales.json` on the server.
 
@@ -87,7 +87,7 @@ scp root@maus.example.com:north-sales.json . && chmod 600 north-sales.json && ss
 | `workerKey` | only a [worker](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform.md#execute-a-workflow) that carries out approved actions |
 | `monitorKey` | only your [monitoring](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operations.md#monitor-each-tenant) |
 
-None of them belongs in a browser or an app. If one leaks or gets lost, issue new ones on the server:
+None of them belongs in a browser or an app. If one leaks or gets lost, make new ones [in the app](#manage-your-customers) or on the server:
 
 ```sh
 cd ~ && sudo /opt/openmausbot/openmausbot platform rotate north-sales --tenant north --out north-sales.json
@@ -146,6 +146,9 @@ The word after it says why:
 | `model_unknown` | The model’s name is wrong, or your AI account can’t use it. Give the bot another: `sudo /opt/openmausbot/openmausbot set-model north-sales --model openai/gpt-6.2-sol` |
 | `provider_limit` | You reached a limit at the AI provider, or your credit there ran out. Check your account with them. |
 | `timeout` | The AI took too long. Send the message again. |
+| `busy` | The bot [had no free place](/docs/developers/sdk#when-many-people-write-at-once) for the message in time. Send it again. |
+| `usage_limit` | This customer has used up [the limit you set for it](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#limit-what-a-customer-uses). Its bots answer again when the day or month is over, or once you raise the limit with `admin.usage.setLimits`. |
+| `spend_cap` | A usage cap or spend limit you set is reached. Raise it in the app, under **Settings** → **Spending**. |
 | `internal`, or nothing | Something else. The server’s log has the cause. |
 
 Then run `node hello.mjs` again. To read the log:
@@ -154,7 +157,17 @@ Then run `node hello.mjs` again. To read the log:
 cd /opt/openmausbot && sudo docker compose logs omb --tail 200 | grep 'turn=.*failed: '
 ```
 
-MausBot 0.1.216 and older never send the word, so read the log there. Only your backend gets it; a customer’s session sees `failed` alone. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
+Only your backend gets the word; a customer’s session sees `failed` alone, or `failed` with `busy` or `usage_limit`. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
+
+### Put a chat box in your product
+
+[The example chat](https://github.com/milind-soni/OpenMausBot/tree/main/examples/embedded-chat) is a small Node server and one page: a signed-in user opens a record, asks about it and sees the bot’s answer. Try it on your computer, with Node 24 on macOS or Linux and about 200 MB of disk:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/examples/embedded-chat/try.mjs | node
+```
+
+It needs no AI key: the answers are scripted. Its README shows how to connect the bot you just made. Its sign-in has no passwords, so replace `your-product.mjs` before anyone else can reach the page.
 
 Next, [the SDK page](/docs/developers/sdk) shows sessions for your users, approvals and workflows.
 
@@ -243,12 +256,45 @@ cd /opt/openmausbot && sudo docker compose exec -T omb curl -s http://127.0.0.1:
 
 ## 7. After the first customer [#8-after-the-first-customer]
 
-- **More customers.** Repeat step 3 with a new tenant and a new bot id. One tenant may have several bots. Without a licence, a second tenant is refused with `this server allows one tenant without a licence, and it has one`. Your licence includes 25 tenants. At the limit a new tenant is refused, and those you have keep working.
+- **More customers.** Add them [in the app or on the server](#manage-your-customers). To give a tenant another bot, run step 3 with a new bot id. Without a licence, a second tenant is refused with `this server allows one tenant without an SDK licence, and it has one`. Your licence includes 25 tenants. At the limit a new tenant is refused, and those you have keep working.
 - **Renewals.** A day after each payment, run the check from step 5: `expiresAt` should have moved. Your server fetches a renewed licence by itself when it can reach `cloud.openmausbot.com` directly over HTTPS, so not through a web proxy. If the date hasn’t moved, download the new `license.key` from [Your server](https://cloud.openmausbot.com/cloud/account/server) and put it on the server as in step 5.
 - **Cancelling.** Choose **Manage billing** on [Your server](https://cloud.openmausbot.com/cloud/account/server). Your brand and room for new tenants stop about 3 days after the paid period or the trial ends, or later if your server can’t reach ours. A paid licence’s `expiresAt` already includes those days. Your server, your data and the tenants already on it stay. Under the partner agreement you may then serve only one of them. If you subscribe again, download the new licence and put it on the server as in step 5: it doesn’t arrive by itself.
+- **Bots and your customers’ keys.** The installer runs bots in a sandbox, where their commands can’t reach your customers’ keys. Without it, a bot that can run commands can make and replace them, so never install this server with `--no-sandbox`. The [operator guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md#keep-bots-away-from-your-customers-keys) covers servers set up another way.
 - **Updates.** `sudo /opt/openmausbot/update.sh` copies the data first and goes back if the new version isn’t healthy.
 - **Going further.** The [operator guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md) covers creating bots from your own code, connected apps and bots that work together.
 - **Help.** Write to us from [mausbot.com/enterprise](https://mausbot.com/enterprise). Never send `license.key` or a keys file.
+
+### Manage your customers
+
+Once you have a customer, the MausBot app on your server shows **Settings** → **Customers**. Use that page or the commands:
+
+| To | In the app | On the server |
+|---|---|---|
+| add a customer | with the licence: **Add customer**, then **Download keys** | step 3, with a new tenant and bot id |
+| test its bot | **Test message** | step 3 does it once |
+| replace its keys | **Replace keys** | `platform rotate`, as in step 3 |
+| stop it until it pays | **Stop access**, then **Turn on** | [one line for each bot](#stop-a-customer-who-hasnt-paid) |
+| remove it | **Remove** | [one line for each bot](#remove-a-customer) |
+
+Only admins see the page. It takes changes only in [a browser signed in with a link made on the server](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md#from-the-app): the installer’s, or one from `sudo /opt/openmausbot/openmausbot pair`. A link replaces the sign-in a browser has, so don’t press **Connect** on one made for somebody else: after a link for chat only, you can only chat.
+
+### Stop a customer who hasn’t paid
+
+**Stop access** ends the customer’s sessions, and your backend gets `403` with the code `paused`. Nothing is deleted: after **Turn on**, the same keys work again. Automations and your own team’s messages to the bots still run, and still cost you money.
+
+On the server, run this for each of the customer’s bots. With `resume` instead of `pause`, it turns the bot on again:
+
+```sh
+cd /opt/openmausbot && sudo docker compose exec -T omb curl -s http://127.0.0.1:8799/api/bots/north-sales/bot-api/platform -H 'content-type: application/json' -d '{"action":"pause","tenant":"north"}'
+```
+
+It worked if the answer has `"paused":true`. After you restore an older backup, stop the customer again.
+
+### See what each customer costs
+
+**Settings** → **Spending** → **Breakdown** shows what the AI cost you for each **Customer**. **Export CSV** has a `customer` column, and [the SDK](/docs/developers/sdk#the-rest) gives your billing the same figures. With the licence you can set **Sell prices** on that page and see the work at your own prices.
+
+If an AI reports no price, the server estimates the cost from its price list. A sell price in US dollars takes the list price’s place only if it isn’t higher, for example a rate you negotiated. (Before 0.1.219 it always did, and the cost then showed what you charge.) If a model isn’t on the list, your sell price in US dollars is the estimate: the cost shows what you charge, not what you pay. Read [what the figures leave out](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#what-each-customer-costs-you) before you send an invoice.
 
 ### Back up
 
@@ -268,8 +314,8 @@ For each of the customer’s bots, on the server:
 sudo /opt/openmausbot/openmausbot platform disable north-sales --tenant north && sudo /opt/openmausbot/openmausbot bots delete north-sales --yes
 ```
 
-The first command ends the keys and deletes the platform history. The second deletes the bot with its conversations and its own files. This can’t be undone. If the first command says the bot has no tenant installation to turn off, that part is already done: run only the second command. Don’t use the same bot id for another customer afterwards: the server refuses it with `this bot is installed for another tenant`.
+The first command ends the keys and deletes the platform history, as **Remove** in the app does for all of the customer’s bots. The second deletes the bot with its conversations and its own files, which the app keeps. This can’t be undone. If the first command says the bot has no tenant installation to turn off, that part is already done: run only the second command. Don’t use the same bot id for another customer afterwards: the server refuses it with `this bot is installed for another tenant`.
 
 It isn’t a full erase. Older backups, including the copy `update.sh` keeps, still hold the data. Files the bot made in a conversation’s own folder can stay in `/opt/openmausbot/data/task-workspaces`, and pieces of deleted messages can stay in the database files. The usage and admin logs keep the bot’s name and id.
 
-To pause a customer who hasn’t paid, do neither: stop calling the bot from your backend.
+For a customer who hasn’t paid, do neither: [stop their access](#stop-a-customer-who-hasnt-paid).

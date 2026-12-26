@@ -749,6 +749,15 @@ describe("connection security and discovery", () => {
     await expect(request("/api/health", {}, "https://maus.example.com")).rejects.toThrow("non-JSON response");
   });
 
+  it("refuses a token that no request can carry, without showing it", async () => {
+    process.env.OPENMAUSBOT_TOKEN = "omb_sess_fixture\n# for the server";
+    globalThis.fetch = vi.fn() as any;
+    const refused = await request("/api/health", {}, "https://maus.example.com").then(() => null, (error: Error) => error.message);
+    expect(refused).toContain("OPENMAUSBOT_TOKEN has a space, a line break");
+    expect(refused).not.toContain("omb_sess_fixture");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
   it("explains how to authorize packaged write refusals", async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse(
       { error: "desktop owner capability required" },

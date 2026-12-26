@@ -53,3 +53,8 @@ it("keeps Hindsight's switch and key status through a config broadcast, so its S
   const hindsight = { enabled: true, configured: true, last4: "ghij", rejected: true as const };
   expect(configStatusFromFrame({ ...baseFrame, hindsight })).toMatchObject({ hindsight });
 });
+
+it("keeps the Customers page through a config broadcast, and gives it to nobody the server leaves out", () => {
+  expect(configStatusFromFrame({ ...baseFrame, customers: true })).toMatchObject({ customers: true });
+  expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("customers");
+});

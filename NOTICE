@@ -68,6 +68,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 The secure phone credential transport uses @hpke/core and @hpke/common from
 hpke-js, Copyright 2023-2024 Ajitomi Daisuke, used under the MIT License.
 
+Small copies of stored pictures (server/pictures/) are written with jpeg-js,
+Copyright (c) 2014, Eugene Ware, whose encoder is Copyright (c) 2008, Adobe
+Systems Incorporated, both used under the BSD 3-Clause License, and whose
+decoder is Copyright 2011 notmasteryet, used under the Apache License,
+Version 2.0 (third_party/jpeg-js/LICENSE.txt).
+
 Script Skill Burgers (server/skill-burger/script/) run in psychoscript,
 Copyright (c) 2026 Anomaly, used under the MIT License
 (third_party/psychoscript/psychoscript-LICENSE.txt), which parses programs with

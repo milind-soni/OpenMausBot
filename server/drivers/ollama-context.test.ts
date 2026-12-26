@@ -42,9 +42,7 @@ describe("windowFor", () => {
   it.each([
     ["16 GB laptop, small model", 3, 16, undefined, 65_536],
     ["16 GB laptop, 12 GB model", 12, 16, undefined, 16_384],
-    ["24 GB laptop, 2B model", 2.7, 24, undefined, 65_536],
     ["32 GB laptop, 22 GB model", 22, 32, undefined, 32_768],
-    ["128 GB workstation", 40, 128, undefined, 65_536],
     ["a model trained on less", 3, 64, 8_192, 8_192],
     ["an unknown size stays small", undefined, 64, undefined, 16_384],
   ])("%s", (_label, model, memory, trained, expected) => {

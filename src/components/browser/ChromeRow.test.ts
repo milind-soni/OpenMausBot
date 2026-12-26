@@ -33,4 +33,9 @@ describe("browser window controls", () => {
     expect(html).toContain(`title="${restore}" aria-label="${restore}"`);
     expect(html).toContain(`title="${exit}" aria-label="${exit}"`);
   });
+
+  it("writes the address in 16px where it is tapped: an iPhone zooms the page into a smaller field", () => {
+    const html = renderToStaticMarkup(createElement(ChromeRow, props));
+    expect(html.match(/<input[^>]*>/)?.[0]).toContain("touch:text-[16px]");
+  });
 });

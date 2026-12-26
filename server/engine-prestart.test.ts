@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { redactLaunch, savedLaunches } from "./engine-prestart-saved.ts";
-import { createEnginePrestart, OPENED_AGAIN_AFTER_MS, OPENED_SETTLE_MS, prestartClosed, type EnginePrestartDeps, type SessionCredentials } from "./engine-prestart.ts";
+import { bearerForGrants, bearerHolder, createEnginePrestart, OPENED_AGAIN_AFTER_MS, OPENED_SETTLE_MS, prestartClosed, type EnginePrestartDeps, type SessionCredentials } from "./engine-prestart.ts";
 
 const FIRST = "11111111-aaaa-4aaa-8aaa-111111111111";
 const NEXT = "22222222-bbbb-4bbb-8bbb-222222222222";
@@ -555,4 +555,15 @@ describe("a bot's last launch, kept across a restart", () => {
     expect(redactLaunch(launch)).toBeNull();
     expect(redactLaunch({ ...launch, input: JSON.stringify({ integrations: { agents: { env: { OMB_COMMS_TOKEN: "a".repeat(48), OMB_SKILL_AUTHORING_ENABLED: "1", OMB_HOOK_TOKEN_FILE: "/tmp/x" } } } }) })).not.toBeNull();
   });
+});
+
+it("knows whose bearer of one kind a request carries, and no other's", () => {
+  const credentials: SessionCredentials = new Map();
+  const docs = bearerForGrants(credentials, FIRST, "bot signed-in", "g"), agents = bearerForGrants(credentials, FIRST, "bot agents", "g");
+  const other = bearerForGrants(credentials, NEXT, "bot-2 signed-in", "g");
+  expect(bearerHolder(credentials, `Bearer ${docs}`, "signed-in")).toEqual({ botId: "bot", threadId: FIRST });
+  expect(bearerHolder(credentials, `Bearer ${other}`, "signed-in")).toEqual({ botId: "bot-2", threadId: NEXT });
+  for (const none of [undefined, "", "Bearer ", docs, `Bearer ${docs}x`, `Bearer ${agents}`]) expect(bearerHolder(credentials, none, "signed-in"), String(none)).toBeNull();
+  credentials.delete(FIRST);
+  expect(bearerHolder(credentials, `Bearer ${docs}`, "signed-in"), "the conversation was stopped").toBeNull();
 });

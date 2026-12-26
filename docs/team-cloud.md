@@ -1084,7 +1084,8 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   theirs to view; its instructions still need Can chat on every bot in it. A message another app relays for a person
   (the guarded route's `onBehalfOf`) needs that person to be able to chat; one that names nobody needs everyone to be
   able to. The live stream sends each person their own `yourAccess` with every bot frame, withdraws a bot that stops
-  being shown (`bot.deleted`, and their stream ends to start fresh) and sends one that becomes shown whole.
+  being shown (`bot.deleted`, and their stream ends to start fresh) and sends one that becomes shown whole. The streams
+  of members a sharing change alters nothing for stay open.
 - **Asking a bot changes no more than doing it yourself** (`server/profile-edit-right.ts`). A bot's own tools that
   change a bot's setup (instructions, model, skills, webhooks and app events, its main thread, folders, a Chief's team
   setup and rooms, taking a page down) need the same level of everyone whose words the turn works on

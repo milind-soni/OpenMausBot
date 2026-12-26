@@ -18,6 +18,7 @@ import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport
 import { offeredModels } from "./config-options.ts";
 import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
 import { disableOpenCodeAutomations, parseJsonc } from "./opencode-config.ts";
+import { catalogPrices, isFreeOfGoLimit, preferredOpenCodeFallback, preferredOpenCodeModel } from "./opencode-free-models.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
 import { parseVersionTriple, versionFromProbe } from "./version-probe.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
@@ -57,8 +58,6 @@ export const OPENCODE_STEER: AcpRequestSteer = {
 };
 
 const NO_MODELS: ModelCatalog = { default: "", options: [] };
-
-const catalogPrices = new WeakMap<ModelCatalog, Pick<ParsedModels, "free" | "paid">>();
 
 const DISCOVERY_PROBE_TTL_MS = 30_000;
 /** How long a listing OpenCode 2 runs stays open for its own catalog refresh to land (2.2.5 fetched 11 MB in 4 s). */
@@ -190,22 +189,6 @@ function localModelRecord(record: Record<string, unknown>): boolean {
   } catch {
     return false;
   }
-}
-
-export function isFreeOpenCodeModel(id: string, catalog?: ModelCatalog): boolean {
-  const prices = catalog && catalogPrices.get(catalog);
-  if (prices?.free.includes(id)) return true;
-  if (prices?.paid.includes(id)) return false;
-  return /(?:^|[-_/])free$/iu.test(id);
-}
-
-/** OpenCode 2 with a key picks a paid model on its own, so a free model wins unless the catalog is all paid. */
-export function preferredOpenCodeModel(offered: readonly string[], current?: string | null, catalog?: ModelCatalog): string {
-  if (current && offered.includes(current) && isFreeOpenCodeModel(current, catalog)) return current;
-  const free = offered.filter((id) => isFreeOpenCodeModel(id, catalog));
-  return free.find((id) => id.startsWith("opencode/"))
-    ?? free[0]
-    ?? (current && offered.includes(current) ? current : offered[0] ?? "");
 }
 
 interface ParsedModels {
@@ -791,10 +774,10 @@ const support = (
     backgroundWork: openCodeBackgroundWork(),
     credentialEnv: ["OPENCODE_API_KEY", ...OPENCODE_PROVIDER_ENV],
     selectModel: { configId: "model" },
-    fallbackModel: (sessionConfig, catalogDefault) => {
+    fallbackModel: (sessionConfig, catalogDefault, wanted) => {
       const offered = offeredModels(sessionConfig, "model");
-      if (catalogDefault && offered.includes(catalogDefault)) return catalogDefault;
-      return preferredOpenCodeModel(offered, catalogFromOpenCodeSession(sessionConfig)?.current, priceCatalog) || null;
+      const current = catalogFromOpenCodeSession(sessionConfig)?.current;
+      return preferredOpenCodeFallback(offered, current, catalogDefault, wanted, priceCatalog ?? currentCache()?.lastSuccessfulCatalog);
     },
     modelVariants: true,
     ownMcpOverHttp: true,
@@ -855,6 +838,7 @@ const support = (
     },
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
+    freeOfPlanLimit: (model) => isFreeOfGoLimit(model, priceCatalog ?? currentCache()?.lastSuccessfulCatalog),
     limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog, currentCache()?.lastSuccessfulCatalog),
     describeAccountError: describeOpenCodeAccountError,
     modelConfigMtimeMs: openCodeConfigMtimeMs,
@@ -917,9 +901,14 @@ export function openCodeLimitFacts(
       : failing?.includes("/") ? failing.slice(0, failing.indexOf("/")) : "";
     if (!provider) return { limit: "engine" };
     const prefix = `${provider}/`;
-    const listed = (catalog ?? lastSuccessful)?.options.map((option) => option.id) ?? [];
-    const paid = provider === "opencode-go" ? ((catalog && catalogPrices.get(catalog)?.paid) ?? []) : [];
-    const models = [...new Set([failing ?? "", ...paid, ...listed].filter((id) => id.startsWith(prefix)))];
+    const known = catalog ?? lastSuccessful;
+    const listed = known?.options.map((option) => option.id) ?? [];
+    const paid = provider === "opencode-go" ? ((known && catalogPrices.get(known)?.paid) ?? []) : [];
+    const shared = provider === "opencode-go" ? listed.filter((id) => !isFreeOfGoLimit(id, known)) : listed;
+    const own = (ids: string[]) => [...new Set(ids.filter((id) => id.startsWith(prefix)))];
+    const charged = own([failing ?? "", ...paid, ...shared]);
+    // With only free Go models listed, the refused one is unknown: they are held rather than every provider's models.
+    const models = charged.length ? charged : own(listed);
     // No model of the named provider is known to hold: the account is held rather than a wrong model guessed.
     return models.length ? { limit: "model", limitModels: models } : { limit: "engine" };
   }

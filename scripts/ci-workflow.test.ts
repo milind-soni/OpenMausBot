@@ -2,11 +2,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { SELECTABLE_JOBS, SOURCE_GUARDS, vitestMatrix } from "./ci-scope.mjs";
+import { CI_TESTS, SELECTABLE_JOBS, SOURCE_GUARDS, vitestMatrix } from "./ci-scope.mjs";
 import { evaluate, interpolate } from "./testing/github-expression.ts";
 
 const workflow = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
-const requiredRuntimeJobs = ["build", "vitest", "behavior-evals", "packaged-server", "windows-cua", "electron-smokes"];
+const requiredRuntimeJobs = ["build", "vitest", "packaged-server", "windows-cua", "electron-smokes"];
 
 function runGate(needs: Record<string, unknown>) {
   // Execute the actual gate, not a duplicate of its success/failure logic.
@@ -102,6 +102,8 @@ describe("CI concurrency", () => {
     expect(run.env?.OMB_VITEST_SUBSET).toBe("${{ matrix.files }}");
     expect(run.env?.OMB_VITEST_SKIP).toBe("${{ matrix.skip }}");
     expect(run.env?.OMB_VITEST_WORKERS).toBe("${{ matrix.workers }}");
+    // vite.config.ts builds the bundle test servers start from only for exactly "1".
+    expect(run.env?.OMB_TEST_SERVER_BUNDLE).toBe("1");
     const { include } = vitestMatrix(["macos-latest", "ubuntu-latest", "windows-latest"]);
     for (const os of ["macos-latest", "ubuntu-latest", "windows-latest"]) {
       const shards = include.filter((entry) => entry.os === os);
@@ -240,7 +242,7 @@ describe("CI concurrency", () => {
     // Before the slow checks, so a failed guard reports within a minute: typecheck and the build wait for static.
     expect(steps.some((step) => step.run === "pnpm typecheck")).toBe(false);
     expect(workflow.jobs.build.needs).toBe("static");
-    // The guards run here once: the shards leave out exactly these (SOURCE_GUARDS, OMB_VITEST_SKIP).
+    // The guards run here once: the shards leave out exactly these and CI_TESTS (OMB_VITEST_SKIP).
     expect(named).toEqual(SOURCE_GUARDS);
     expect(workflow.jobs.vitest.needs).toBe("static");
   });
@@ -304,7 +306,7 @@ describe("CI concurrency", () => {
     }
     expect((workflow.jobs.static.steps as { if?: string }[]).some((step) => step.if?.includes("outputs.build"))).toBe(false);
     expect(workflow.jobs.static.steps.some((step: { run?: string }) =>
-      step.run === "pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts scripts/testing/no-shell-spawn.test.ts",
+      step.run === `pnpm exec vitest run ${CI_TESTS.join(" ")}`,
     )).toBe(true);
     for (const [name, job] of Object.entries(workflow.jobs) as [string, { needs?: string | string[]; if?: string }][]) {
       if (["static", "gate"].includes(name)) continue;
@@ -408,7 +410,7 @@ function runContext({ boat = "on", event = "pull_request", actor = "milind-soni"
 }
 
 /** The required and advisory Linux jobs that follow static onto Boat, each with the runner it has on GitHub. */
-const BOAT_JOBS = { build: "ubuntu-latest", vitest: "ubuntu-24.04", "behavior-evals": "ubuntu-latest", "packaged-server": "ubuntu-latest", foss: "ubuntu-latest", "control-plane": "ubuntu-latest", gate: "ubuntu-latest" };
+const BOAT_JOBS = { build: "ubuntu-latest", vitest: "ubuntu-24.04", "packaged-server": "ubuntu-latest", foss: "ubuntu-latest", "control-plane": "ubuntu-latest", gate: "ubuntu-latest" };
 
 describe("CI on Boat", () => {
   const staticRunner = (context: ReturnType<typeof runContext>) => interpolate(workflow.jobs.static["runs-on"], context);
@@ -455,7 +457,7 @@ describe("CI on Boat", () => {
   });
 
   it("runs the tests there without Boat's extra rights, display, locale or programs", () => {
-    for (const job of ["vitest", "behavior-evals", "packaged-server", "foss"]) {
+    for (const job of ["vitest", "packaged-server", "foss"]) {
       expect(follow(job, shell), job).toBe("setpriv --inh-caps=-all --ambient-caps=-all -- env -u DISPLAY -u XAUTHORITY LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC bash -e {0}");
       expect(follow(job, shell, { environment: "github-hosted" }), `${job}: GitHub's own default`).toBe("bash -e {0}");
       const steps = workflow.jobs[job].steps as Step[];

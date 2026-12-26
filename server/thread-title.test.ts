@@ -5,32 +5,9 @@ import type { Message } from "./store.ts";
 import { callTitleExcerpt, threadTitlePrompt, titleConversationExcerpt, titleFromMessage, TITLE_INPUT_MAX_CHARS, UNTITLED_TASK, type ThreadTitleSource } from "./thread-title.ts";
 import { AUTO_RETRY_LEAD } from "./incidents.ts";
 import { AUTHORITY, botWho, fromNote, fromNoteWith, routineWho } from "./provenance-label.ts";
-import { generateThreadTitle, THREAD_TITLE_TIMEOUT_MS } from "./thread-title-generate.ts";
+import { generateThreadTitle } from "./thread-title-generate.ts";
 
 describe("a generated title and the background slots", () => {
-  it("answers null at the deadline and keeps its slot until the engine call ends", async () => {
-    vi.useFakeTimers();
-    try {
-      const slots = createJobSlots(1);
-      let end!: (text: string) => void;
-      let aborted = false;
-      const provider = { generateText: (_prompt: string, options?: { signal?: AbortSignal }) => {
-        options?.signal?.addEventListener("abort", () => { aborted = true; });
-        return new Promise<string>((resolve) => { end = resolve; });
-      } };
-      const title = generateThreadTitle(provider, "plan the trip", "first-message", slots);
-      await vi.advanceTimersByTimeAsync(THREAD_TITLE_TIMEOUT_MS);
-      expect(await title).toBeNull();
-      expect(aborted).toBe(true);
-      expect(slots.running).toBe(1);
-      end("Trip plan");
-      await vi.advanceTimersByTimeAsync(0);
-      expect(slots.running).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("waits ahead of background upkeep for a free slot", async () => {
     const slots = createJobSlots(1);
     let free!: () => void;

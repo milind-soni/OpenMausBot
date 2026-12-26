@@ -173,7 +173,7 @@ must not silently fall back to standalone email or pairing credentials.
 | `sso` | sign-in through a company identity provider | planned: nothing checks it yet |
 | `admin` | Settings → Installations and the optional hosted workspace sign-in adapter | shipped |
 | `budgets` | one monthly spend limit for the whole workspace, refusing new turns at the cap, with a warning percentage and admin notices (not per bot or per section) | shipped |
-| `billing` | sell prices per model: a billable column in Usage → History and its CSV, and per-model prices that replace list prices in cost estimates | shipped |
+| `billing` | sell prices per model: a billable column in Usage → History and its CSV, and, in US dollars, a model's cost estimate when the sell price isn't above its list price or it has none | shipped |
 
 [FEATURES](./FEATURES) is the authoritative list.
 

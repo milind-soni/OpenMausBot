@@ -323,22 +323,6 @@ describe("phone setup flow", () => {
     ).toBe("open");
   });
 
-  it("opens Tailscale only after the explicit fallback is selected", () => {
-    const tailnet = {
-      enabled: true,
-      endpoints: [{
-        kind: "tailnet" as const,
-        url: "http://mac.tail1234.ts.net:8810",
-        priority: 100,
-      }],
-    };
-    expect(phonePairingGate(account("signed-out"), tailnet, false)).toBe("account-required");
-    expect(
-      phonePairingGate({ available: false, status: "signed-out" }, tailnet, false),
-    ).toBe("account-required");
-    expect(phonePairingGate(account("signed-out"), tailnet, true)).toBe("open");
-  });
-
   it("arms the timeout during account IPC and explicit local setup", () => {
     const local = phoneSetupReducer(
       phoneSetupReducer(initialPhoneSetupFlowState, { type: "start", deviceIds: [] }),

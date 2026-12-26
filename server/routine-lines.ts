@@ -54,6 +54,7 @@ export const ROUTINE_LINE = {
   "routines.server.part.capServerMonth": "the monthly usage cap for all bots",
   "routines.server.part.capBotDay": "this bot’s daily usage cap",
   "routines.server.part.capBotMonth": "this bot’s monthly usage cap",
+  "routines.server.part.capCustomer": "this customer’s usage cap is reached",
   "routines.server.missedOne": "Missed because {why}",
   "routines.server.missedMany": "Missed {count} scheduled runs because {why}",
   "routines.server.missedTooLate": "Missed because {why} until more than {hours} hours after its time",

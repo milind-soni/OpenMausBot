@@ -11,6 +11,7 @@ import { sessionCookieName } from "./request-auth.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { noise, testPng } from "./testing/test-pictures.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLI = join(SERVER_DIR, "testing", "fake-acp-cli.ts");
@@ -438,7 +439,7 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     expect((await api("GET", "/api/bots?messages=0", undefined, BOSS)).body.bots.find((b: any) => b.id === ids.pub).visibility).toBeUndefined();
   });
 
-  it.each([{ transport: "SSE", open: openStream }, { transport: "WebSocket", open: openSocket }])("streams a member only what they may see over $transport, and hands a fresh snapshot to every member stream when an audience changes", async ({ transport, open }) => {
+  it.each([{ transport: "SSE", open: openStream }, { transport: "WebSocket", open: openSocket }])("streams a member only what they may see over $transport, and hands a fresh snapshot to the member streams an audience change concerns", async ({ transport, open }) => {
     const secret = `Quarterly bonus plan ${transport}`;
     let bob = open(BOB);
     let ada = open(ADA);
@@ -459,9 +460,12 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       const arrived = await waitFor(() => bob.frames.find((f) => f.kind === "bot" && f.bot?.id === ids.hr));
       expect(arrived?.bot.name).toBe("Payroll Zebra");
       expect(arrived?.bot.visibility).toBeUndefined();
-      expect(await waitFor(() => bob.state.ended && ada.state.ended)).toBe(true);
-      await new Promise((r) => setTimeout(r, 300));
-      expect(admin.state.ended).toBe(false);
+      expect(await waitFor(() => bob.state.ended)).toBe(true);
+      expect((await api("PATCH", `/api/bots/${ids.pub}`, { color: "orange" }, BOSS)).status).toBe(200);
+      const nextEvent = (stream: typeof ada) => waitFor(() => stream.frames.some((f) => f.kind === "bot" && f.bot?.id === ids.pub && f.bot.color === "orange"));
+      expect(await nextEvent(ada), "Ada had Payroll before and has it now").toBe(true);
+      expect(await nextEvent(admin)).toBe(true);
+      expect([ada.state.ended, admin.state.ended]).toEqual([false, false]);
       admin.close();
       bob = open(BOB, bob.state.cursor);
       expect((await bob.ready())?.resumed).toBe(false);
@@ -755,5 +759,45 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     const reset = await waitFor(async () => (await api("GET", "/api/admin-activity?what=visibility", undefined, BOSS)).body.entries.find((entry: any) =>
       entry.action === "room.audience-reset" && entry.target?.id === ids.roomMixed && entry.after?.audienceFloor === "everyone"), 3_000);
     expect(reset).toMatchObject({ who: BOSS, target: { id: ids.roomMixed }, before: { audienceFloor: { people: [ADA] } }, after: { audienceFloor: "everyone" } });
+  });
+
+  it("asks for a picture's small copy exactly what it asks for the picture: access, a live session, and the picture itself", async () => {
+    const bytes = testPng(900, 700, (x, y) => [noise(x, y) + 100, noise(y, x), 60]);
+    const upload = await fetch(`${BASE}/api/attachments`, { method: "POST", headers: { "content-type": "image/png", authorization: `Bearer ${tokens[BOSS]}` }, body: new Uint8Array(bytes) });
+    const saved = (await upload.json()) as { path: string };
+    const url = `/api/attachments/${saved.path.split(/[\\/]/).at(-1)}?side=288`;
+    const bot = await makeBot("Portrait");
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { avatarUrl: url.split("?")[0] }, BOSS)).status).toBe(200);
+    const get = async (as?: string) => {
+      const res = await fetch(`${BASE}${url}`, { headers: headers(as, false) });
+      return [res.status, res.status === 200 ? res.headers.get("content-type") : null, res.status === 200 ? res.headers.get("cache-control") : null, (await res.arrayBuffer()).byteLength < bytes.length / 10];
+    };
+    const small = [200, "image/jpeg", "private, no-store", true];
+    expect([await get(ADA), await get(BOB)]).toEqual([small, small]);
+
+    const { path } = saved;
+    const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: `Look\n<attached-image path="${path}" name="look.png" />`, threadId: bot.threadId }, BOSS);
+    expect(sent.status).toBe(202);
+    const message = await waitFor(async () => (await api("GET", `/api/threads/${bot.threadId}/messages`, undefined, BOSS)).body.messages.find((one: any) => one.role === "user"));
+    const fromMessage = async (as: string) => {
+      const res = await fetch(`${BASE}/api/threads/${bot.threadId}/messages/${message.id}/file`, { method: "POST", headers: headers(as), body: JSON.stringify({ path, side: 288 }) });
+      return [res.status, res.headers.get("content-type")];
+    };
+    expect([await fromMessage(ADA), await fromMessage(BOB)]).toEqual([[200, "image/jpeg"], [200, "image/jpeg"]]);
+
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { visibility: { people: [ADA] } }, BOSS)).status).toBe(200);
+    expect(await get(ADA)).toEqual(small);
+    expect((await get(BOB))[0], "Bob lost access, with the copy still in the server's memory").toBe(404);
+    expect([(await fromMessage(ADA))[0], (await fromMessage(BOB))[0]]).toEqual([200, 404]);
+
+    // From the server's own machine a call without a session is the owner's; one a proxy passed on never is.
+    const fromAfar = async (as?: string) => {
+      const res = await fetch(`${BASE}${url}`, { headers: { ...headers(as, false), "x-forwarded-for": "203.0.113.9" } });
+      return [res.status === 200, res.headers.get("content-type") === "image/jpeg"];
+    };
+    expect(await fromAfar(ADA)).toEqual([true, true]);
+    expect(await fromAfar(), "nobody signed in").toEqual([false, false]);
+    expect((await api("POST", "/api/auth/logout", {}, ADA)).status).toBe(200);
+    expect(await fromAfar(ADA), "Ada signed out").toEqual([false, false]);
   });
 });

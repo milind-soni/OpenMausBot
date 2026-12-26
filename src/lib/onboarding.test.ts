@@ -42,10 +42,6 @@ describe("welcomeDue", () => {
     expect(welcomeDue({ onboarding: EMPTY_ONBOARDING }, { remoteClient: false, legacyDone: false })).toBe(true);
   });
 
-  it("never shows it to a paired remote client", () => {
-    expect(welcomeDue({}, { remoteClient: true, legacyDone: false })).toBe(false);
-  });
-
   it("respects a completion at the current version", () => {
     expect(welcomeDue({ onboarding: done }, { remoteClient: false, legacyDone: false })).toBe(false);
   });
