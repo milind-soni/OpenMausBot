@@ -109,6 +109,43 @@ it("never asks an offline device or a sleeping Cloud", async () => {
   expect(session.noteRefusedRequest).not.toHaveBeenCalled();
 });
 
+it("a stream that never answers during the first load is reported within 4 s of the chats, and after 20 s without them", async () => {
+  draw(false, false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(container.textContent).toBe("");
+  draw(false, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS - 1); });
+  expect(container.textContent).toBe("");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(container.textContent).toContain(t("liveConnection.reconnecting"));
+  act(() => root.unmount());
+  root = createRoot(container);
+  draw(false, false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
+  expect(container.textContent).toContain(t("liveConnection.help"));
+});
+
+it("says nothing when the page reads the stream's answer only after drawing the first chats", async () => {
+  draw(false, false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  draw(false, true);
+  expect(container.textContent).toBe("");
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(container.textContent).toBe("");
+  draw(true, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
+  expect(container.textContent).toBe("");
+});
+
+it("counts a drop after the first load from the drop itself", async () => {
+  draw(false, false);
+  draw(true, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  draw(false, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS); });
+  expect(container.textContent).toContain(t("liveConnection.reconnecting"));
+});
+
 it("cancels delayed help when an initial connection recovers", async () => {
   draw(false, false);
   await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS); });
