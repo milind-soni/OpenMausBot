@@ -1,6 +1,6 @@
 import { OPUS_CLOCK, writeOggOpus } from "../../shared/ogg-opus";
 
-const BITRATE = 32_000;
+const BITRATE = 64_000;
 const ENCODE_TIMEOUT_MS = 20_000;
 /** libopus's look-ahead of 6.5 ms. Chrome 151's own header counts it in input samples, not in the 48 kHz ones Ogg Opus asks for. */
 const PRE_SKIP = 312;
