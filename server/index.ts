@@ -4348,23 +4348,10 @@ async function waitForChatRoomMember(
   }
 }
 
-function newestPeerActivityAt(botId: string): number {
-  let newest = 0;
-  for (const task of store.tasks(botId)) {
-    const at = store.messagesTail(task.threadId, 1).messages.at(-1)?.at ?? task.createdAt;
-    if (at > newest) newest = at;
-  }
-  return newest;
-}
-
 function coordinationLiveRosterBlock(recipient: BotRecord): string {
   const instance = registry.get(recipient.modelSelection.instanceId);
   if (instance?.adapter.capabilities.agentsMcp !== true) return "";
-  const team = reachablePeers(store.bots, recipient).map(peer => ({
-    ...peer,
-    lastActivityAt: newestPeerActivityAt(peer.id),
-  }));
-  return livePeerRosterBlock(livePeerRoster(team), linkedRoster.liveLines(recipient));
+  return livePeerRosterBlock(livePeerRoster(reachablePeers(store.bots, recipient)), linkedRoster.liveLines(recipient));
 }
 
 function cancelGroupTurnOperations(

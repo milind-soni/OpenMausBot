@@ -46,7 +46,7 @@ describe("the other place's bots in a bot's team prompts", () => {
       const assembled = (prompt: { rules: string; roster: string }) =>
         buildSystemPrompt("You are MausBot.", "", [{ id: "coordination", label: "Team", text: ` ${prompt.rules}` }, teamRosterPart(prompt.roster)]).text;
       expect(assembled(chiefOfStaffPrompt("chief", local, true, undefined, [], roster.forChief(chief, true)))).toBe(assembled(before));
-      const live = livePeerRoster([{ ...writer, lastActivityAt: 5 }]);
+      const live = livePeerRoster([{ ...writer, tasks: [{ createdAt: 5 }] }]);
       expect(livePeerRosterBlock(live, roster.liveLines(writer))).toBe(livePeerRosterBlock(live));
       expect(livePeerRosterBlock(livePeerRoster([]), roster.liveLines(writer))).toBe("");
     }
@@ -68,7 +68,7 @@ describe("the other place's bots in a bot's team prompts", () => {
     // [LIVE TEAMMATES] says the place's state now, inside the same fence, inside its own.
     const live = roster.liveLines(writer);
     expect(fenced(live)).toEqual([`- Git Tasks — on My Cloud [id: ${linkedId(CLOUD, "git")}]`, `- Inbox — on My Cloud (offline: work sent there waits) [id: ${linkedId(CLOUD, "inbox")}]`]);
-    const block = livePeerRosterBlock(livePeerRoster([{ ...writer, lastActivityAt: 5 }]), live);
+    const block = livePeerRosterBlock(livePeerRoster([{ ...writer, tasks: [{ createdAt: 5 }] }]), live);
     expect(block.split("\n").slice(-7)).toEqual([expect.stringContaining("- Writer —"), FAR_OPEN, expect.stringContaining("typed on another machine"),
       expect.stringContaining("- Git Tasks"), expect.stringContaining("- Inbox"), FAR_CLOSE, "[/LIVE TEAMMATES]"]);
     expect(livePeerRosterBlock(livePeerRoster([]), live)).toContain("- Git Tasks — on My Cloud");
