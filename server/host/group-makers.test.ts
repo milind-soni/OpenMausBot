@@ -36,7 +36,7 @@ describe("who made a group", () => {
     makers.made(bob, group());
     makers.made(cara, group());
     expect(announced).toEqual([["launch", keyOf("bob@acme.test")]]);
-    expect(statSync(join(dir, "group-makers.json")).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(join(dir, "group-makers.json")).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(dir, "group-makers.json"), "utf8")).not.toContain("bob@");
     const again = open();
     expect([again.manages(bob, group()), again.manages(cara, group())]).toEqual([true, false]);

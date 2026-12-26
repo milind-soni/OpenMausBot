@@ -217,5 +217,6 @@ describe("the bots first offered awake", () => {
     const bots = [bot("new", 9), bot("a", 1, true), bot("b", 2), bot("c", 3), bot("d", 4), bot("e", 5)];
     expect(initialAwake(bots, new Set(["new"]), 5, "new")).toEqual(new Set(["new", "a", "c", "d", "e"]));
     expect(initialAwake(bots, new Set(), 5, "new")).toEqual(new Set(["new", "a", "c", "d", "e"]));
+    expect(initialAwake(bots.map((one) => (one.id === "b" ? { ...one, ranAt: 9 } : one)), new Set(), 5, "new"), "an automation ran on it since").toEqual(new Set(["new", "a", "b", "d", "e"]));
   });
 });

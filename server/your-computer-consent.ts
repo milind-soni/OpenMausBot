@@ -48,6 +48,24 @@ interface Pending {
 }
 
 const pending = new Map<string, Pending>();
+/** How many screen calls of each turn wait at the gate now. */
+const waitingCalls = new Map<string, number>();
+const turnKey = (turn: Pick<TurnOwner, "threadId" | "generation">) => `${turn.threadId}:${turn.generation}`;
+
+/** A screen call of this turn waits at the gate until the returned function is called. The turn waits on the person only
+ * while one does: a call that returns unanswered lets the bot work on something else, with the card still open. */
+export function yourComputerCallWaits(turn: Pick<TurnOwner, "threadId" | "generation">): () => void {
+  const key = turnKey(turn);
+  const open = () => [...pending].filter(([, entry]) => turnKey(entry) === key);
+  waitingCalls.set(key, (waitingCalls.get(key) ?? 0) + 1);
+  for (const [requestId, { store, botId }] of open()) if (botId) turnWaitsOnPerson(store, botId, turn.threadId, requestId);
+  return () => {
+    const left = (waitingCalls.get(key) ?? 1) - 1;
+    if (left > 0) { waitingCalls.set(key, left); return; }
+    waitingCalls.delete(key);
+    for (const [requestId, { store, botId }] of open()) if (botId) turnRequestSettled(store, botId, turn.threadId, requestId);
+  };
+}
 
 /** The cleaned call a computer-control request carries in its query, or nothing. */
 export function yourComputerCallFrom(query: URLSearchParams): YourComputerCall | undefined {
@@ -99,7 +117,7 @@ export function askToUseYourComputer(
       resolve: (allowed, why) => (allowed ? resolve() : reject(new YourComputerDeclined(why ?? YOUR_COMPUTER_DECLINED))),
     });
     if (bot) {
-      turnWaitsOnPerson(store, bot.id, owner.threadId, requestId);
+      if (waitingCalls.has(turnKey(owner))) turnWaitsOnPerson(store, bot.id, owner.threadId, requestId);
       bus.notify?.(buildNotification("approval", bot, owner.threadId, title, {
         ...(!owner.routine ? { denial: { threadId: owner.threadId, requestId, messageId: message.id } } : {}),
         avatarUrl: bot.avatarUrl, ...(room && !room.dm ? { group: { id: room.id, name: room.name } } : {}),
