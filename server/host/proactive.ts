@@ -297,7 +297,7 @@ export function createProactive(deps: ProactiveDeps) {
 
   let timer: ReturnType<typeof setInterval> | null = null;
   return {
-    checks: routineChecks, fence, brief,
+    checks: routineChecks, fence, brief, routineModel: deps.routineModel,
     /** A call in a checked run's conversation to an app whose account its checks read, naming none or another: what the
      * run is told instead. Null when the call may go. */
     accountRefusal(threadId: string, calls: readonly ConnectorCall[]): string | null {

@@ -407,6 +407,14 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     /** Whether a conversation moved off this signed-out AI waits before going back: until it is signed in again or a
      * turn on it works. */
     stillSignedOut: (instanceId: string): boolean => signedOut.has(instanceId),
+    /** What this AI last refused work for and nothing has ended since: a limit until its hold ends (`resetsAt` when that
+     * limit's reset is known), or a sign-out until it is signed in again or a turn on it works, however long ago it was
+     * told. Null when nothing is known to refuse it. */
+    stillRefusing(selection: ModelSelection): { scope: TakeoverScope; until?: number; resetsAt?: number } | null {
+      const { instanceId, model } = selection, until = deps.blockedUntil(instanceId, model);
+      if (until === null) return modelHeld(selection) ?? (signedOut.has(instanceId) ? { scope: "signed-out" } : null);
+      return { scope: deps.holdScope?.(instanceId, model) ?? "engine", until, ...(deps.resetAt?.(instanceId, model) === until ? { resetsAt: until } : {}) };
+    },
     /** Before a turn on `selection`: what holds that AI, when another AI can take the turn instead, so it starts there
      * with no refused turn first. Null when nothing holds it, or when nothing could carry on and the AI is tried as
      * usual. `recovering`: Automatic recovery has backups of its own for a limit. */

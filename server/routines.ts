@@ -29,7 +29,7 @@ import {
 import { openAsk, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
 import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { type RoutineFile, keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
-import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
+import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing, type RefusingAi } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
 import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
 import { planOccurrence, runsDueOccurrence, settleRestored, skipsLateScript, staggered, willCatchUp } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
 import { eventReceipt, EVENT_RETRY_WINDOW_MS, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts"; import { waitsToWakeAgain, wakeGiveUp, wakeRetry, wakeRetryEnded, type WakeRetryMark } from "./routine-wake-retry.ts";
@@ -238,7 +238,7 @@ export interface RoutineManagerOptions {
   /** When an engine's usage limit resets (epoch ms), or null while that is not known. */
   limitResetAt?: (engine: string) => number | null;
   /** The bot has a backup engine to continue on when its own engine's usage limit refuses a run, or it is signed out. */
-  limitBackup?: (botId: string, scope: "engine" | "model" | "credits" | "signed-out", threadId?: string) => boolean;
+  limitBackup?: (botId: string, scope: "engine" | "model" | "credits" | "signed-out", threadId?: string) => boolean; /** A Cloud home: what still refuses this routine's next run on this bot (host/routine-refusing-ai.ts). */ refusingAi?: (routine: Routine, botId: string) => ReturnType<RefusingAi>;
   /** Work this thread handed to another bot is still open, so its wait is not only on the person. */
   handedOffWorkLive?: (threadId: string) => boolean;
   launchId?: string;
@@ -392,7 +392,7 @@ export class RoutineManager {
   /** Routines an earlier version had switched off that this start turned back on, handed over once, for a line to their bots. */
   takeTurnedBackOn(): Routine[] { return this.turnedBackOn.splice(0).map(cloneRoutine); }
   /** Each routine with the next run it will really make: one whose runs are spaced out is not due for the occurrences it skips. */
-  private planned(routines: readonly Routine[], paused?: (botId: string) => unknown): Routine[] { return routines.map((routine) => codeFirst(routine) || runsOnce(routine.schedule) ? routine : earliestLanePlan(routine, this.runs, (runs) => afterRunSpacing(routine, runs, this.now(), nextOccurrence), routine.target !== "bot" ? undefined : paused)); }
+  private planned(routines: readonly Routine[], paused?: (botId: string) => unknown): Routine[] { return routines.map((routine) => codeFirst(routine) || runsOnce(routine.schedule) ? routine : earliestLanePlan(routine, this.runs, (runs, botId) => afterRunSpacing(routine, runs, this.now(), nextOccurrence, this.refusing(routine, botId)), routine.target !== "bot" ? undefined : paused)); } private refusing(routine: Routine, botId: string): RefusingAi | undefined { const { refusingAi } = this.options; return refusingAi && (() => refusingAi(routine, botId)); }
   /** A run whose computer is still being woken is due, not waiting its turn. */ wakeHold(horizonMs = WAKE_HORIZON_MS): ReturnType<typeof dueHoldOf> { return this.runs.some((run) => run.status === "queued" && this.gate.waiting(run.id)) ? { hold: true, reason: "due" } : dueHoldOf(this.planned(this.routines.filter((routine) => !waitsForResume(routine, this.options))), this.runs, this.now(), horizonMs); }
   /** A Cloud home's sleep check (server/routine-due.ts). */
   hasActiveRuns(): boolean { return activeRunsOf(this.runs, this.now()); }
@@ -1021,7 +1021,7 @@ export class RoutineManager {
             }
             const plan = planOccurrence(routine, now, this.options.home?.cloud === true, this.passedAt >= routine.nextRunAt!), scheduledFor = plan.scheduledFor, once = runsOnce(routine.schedule); let counted = false, lanes = 0; const capResets: number[] = [];
             for (const botId of routineBots(routine)) { const runs = this.runs.filter((run) => onLane(run, routine, botId)); if (this.ledger.decided(occurrenceRoutineId(routine, routine.id, botId), scheduledFor)) continue; lanes++;
-              const blocker = once ? undefined : blockingRun(runs, routine.id), spaced = once ? null : runSpacing(routine, runs);
+              const blocker = once ? undefined : blockingRun(runs, routine.id), spaced = once ? null : runSpacing(routine, runs, undefined, this.refusing(routine, botId));
               const scheduledQueued = runs.some(run => run.routineId === routine.id && run.status === "queued" && (run.triggerSource ?? (run.manual ? "manual" : "schedule")) === "schedule");
               const capped = routine.target === "bot" && this.options.pausedText?.(botId) ? null : this.options.capSkip?.(botId, routine.id);
               const skipFor = capped ?? (blocker && !(routine.overlap === "queue" && !scheduledQueued) ? { behind: blocker.run.id, why: blocker.why, waitingSince: blocker.waitingSince }

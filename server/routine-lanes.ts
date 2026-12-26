@@ -62,10 +62,10 @@ export const lanesPaused = (routine: Lanes, paused?: (botId: string) => unknown)
 
 /** `routine` as `plan` spaces it from one lane's runs, per bot it runs for (each lane by its own runs, as a tick starts them),
  * keeping the plan whose next run comes first among bots not `paused`; one lane plans from all its runs as before. */
-export function earliestLanePlan<R extends Lanes & { id: string; nextRunAt: number | null }>(routine: R, runs: readonly RoutineRun[], plan: (runs: readonly RoutineRun[]) => R, paused?: (botId: string) => unknown): R {
+export function earliestLanePlan<R extends Lanes & { id: string; nextRunAt: number | null }>(routine: R, runs: readonly RoutineRun[], plan: (runs: readonly RoutineRun[], botId: string) => R, paused?: (botId: string) => unknown): R {
   const bots = routineBots(routine), open = bots.filter((botId) => !paused?.(botId));
-  if (bots.length < 2) return plan(runs);
-  return (open.length ? open : bots).map((botId) => plan(runs.filter((run) => onLane(run, routine, botId)))).reduce((first, next) => (next.nextRunAt ?? Infinity) < (first.nextRunAt ?? Infinity) ? next : first);
+  if (bots.length < 2) return plan(runs, routine.botId);
+  return (open.length ? open : bots).map((botId) => plan(runs.filter((run) => onLane(run, routine, botId)), botId)).reduce((first, next) => (next.nextRunAt ?? Infinity) < (first.nextRunAt ?? Infinity) ? next : first);
 }
 
 /** The lane a new run on `botId` is made on: its occurrence id, when the routine runs for several bots. */

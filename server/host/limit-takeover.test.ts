@@ -832,6 +832,32 @@ it("sends a signed-out AI's turns only to the backups a turn its AI never starte
   expect(instance.heldAtStart(KAI, on("claude", "claude-opus-5-5"))).toEqual({ scope: "signed-out" });
 });
 
+describe("what still refuses an AI", () => {
+  const opus = on("claude", "claude-opus-5-5");
+
+  it("is a sign-out until a sign-in, however long ago it was, and a model's limit until its hold ends", () => {
+    const { instance, now } = takeover();
+    expect(instance.stillRefusing(opus)).toBeNull();
+    instance.noteSignedOut("claude");
+    now.at = NOW + 3 * 24 * HOUR;
+    expect(instance.stillRefusing(opus)).toEqual({ scope: "signed-out" });
+    instance.signedIn("claude");
+    expect(instance.stillRefusing(opus)).toBeNull();
+    const resetsAt = now.at + 2 * HOUR;
+    instance.holdModel(opus, "model", resetsAt);
+    expect(instance.stillRefusing(opus)).toEqual({ scope: "model", until: resetsAt, resetsAt });
+    expect(instance.stillRefusing(on("claude", "claude-sonnet-5"))).toBeNull();
+    now.at = resetsAt;
+    expect(instance.stillRefusing(opus)).toBeNull();
+  });
+
+  it("names the reset of the limit that holds it, never another window's beside a hold that is a guess", () => {
+    const held = (resetAt: number) => takeover({ blockedUntil: () => NOW + HOUR, resetAt: () => resetAt, holdScope: () => "engine" }).instance.stillRefusing(opus);
+    expect(held(NOW + HOUR)).toEqual({ scope: "engine", until: NOW + HOUR, resetsAt: NOW + HOUR });
+    expect(held(NOW + 3 * HOUR)).toEqual({ scope: "engine", until: NOW + HOUR });
+  });
+});
+
 describe("a conversation moved off Codex while its window was full", () => {
   const rolling = (credits?: unknown) => ({ fetchedAt: new Date(NOW).toISOString(), providers: [{ id: "codex", name: "Codex", driver: "codex", ok: true, error: null, ...parseCodexUsage({
     rateLimits: { secondary: { usedPercent: 100, windowDurationMins: 7 * 1440, resetsAt: Math.floor((NOW + 90 * HOUR) / 1000) }, ...(credits ? { credits } : {}) },

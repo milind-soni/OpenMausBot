@@ -267,8 +267,7 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
   const first = firstNotice(notices, run.botId, verdict.cause, now);
   const reset = verdict.resetsAt;
   // A recurring routine's next scheduled run, due within one interval after the reset, does the same work: no start at the reset.
-  const nextCovers = reset !== undefined && facts.nextScheduled !== undefined && facts.nextScheduled.at <= reset + facts.nextScheduled.interval;
-  if (reset && !nextCovers && reset > now && reset - now <= LIMIT_WAIT_MS && requeueOnce(run, "usage_limit", failure, now, reset + AFTER_RESET_MS)) {
+  if (reset && !covers(facts.nextScheduled, reset) && reset > now && reset - now <= LIMIT_WAIT_MS && requeueOnce(run, "usage_limit", failure, now, reset + AFTER_RESET_MS)) {
     return { queued: true, ...(first ? { alert: { detail: `This bot's AI reached its usage limit. This run starts again at ${when(reset + AFTER_RESET_MS)}.` } } : {}) };
   }
   run.ownerCause = verdict.cause;
@@ -299,9 +298,21 @@ export function nextScheduledRun(run: RoutineRun, routines: readonly Routine[]):
   if ((run.triggerSource ?? (run.manual ? "manual" : "schedule")) !== "schedule") return undefined;
   const routine = routines.find((candidate) => candidate.id === run.routineId);
   if (!routine?.enabled || routine.nextRunAt == null) return undefined;
-  const { schedule, nextRunAt: at } = routine;
+  return occurrenceAt(routine.schedule, routine.nextRunAt);
+}
+
+function occurrenceAt(schedule: Routine["schedule"], at: number): RoutineFailureFacts["nextScheduled"] {
   const following = schedule.type === "cron" ? nextOccurrence(schedule, at) : null;
   const interval = schedule.type === "interval" ? schedule.everyMinutes * 60_000 : schedule.type === "daily" ? DAY_MS
     : following !== null ? following - at : null;
   return interval === null ? undefined : { at, interval };
+}
+
+const covers = (next: RoutineFailureFacts["nextScheduled"], reset: number): boolean => next !== undefined && next.at <= reset + next.interval;
+
+/** Until when a scheduled run refused by a usage limit that resets at `reset` only fails: up to that reset where the
+ * schedule's next run covers it, else until LIMIT_WAIT_MS before it, from when a refused run waits for the reset. */
+export function limitFailsRunsUntil(schedule: Routine["schedule"], reset: number): number {
+  const at = nextOccurrence(schedule, reset);
+  return at !== null && covers(occurrenceAt(schedule, at), reset) ? reset : reset - LIMIT_WAIT_MS;
 }
