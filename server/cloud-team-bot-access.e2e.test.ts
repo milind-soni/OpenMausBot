@@ -520,14 +520,18 @@ describe("a team bot shared with a level per person", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("cuts someone taken out off although saving the change fails, and keeps everyone else connected", async () => {
+  const onlyCara: Array<[string, () => ReturnType<typeof as>]> = [
+    ["sharing", () => share("ada", payroll.id, { everyone: "none", people: { [CARA.email]: "chat" } })],
+    ["visibility", () => as("ada", "PATCH", `/api/bots/${payroll.id}`, { visibility: { people: [CARA.email] } })],
+  ];
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each(onlyCara)("cuts someone taken out off although saving the bot's %s fails, and keeps everyone else connected", async (_written, write) => {
     const people = (levels: Record<string, string>) => ({ everyone: "none", people: levels });
     expect((await share("ada", payroll.id, people({ [BOB.email]: "view", [CARA.email]: "chat" }))).status).toBe(200);
     const [laptop, phone, cara] = await Promise.all(["bob", "bob", "cara"].map((who) => listen(who)));
     const data = join(team.home, ".openmausbot");
     try {
       chmodSync(data, 0o555);
-      const refused = await share("ada", payroll.id, people({ [CARA.email]: "chat" }));
+      const refused = await write();
       chmodSync(data, 0o755);
       expect(refused.status, JSON.stringify(refused.body)).toBe(500);
       await until(() => laptop!.ended() && phone!.ended(), 2_000);
