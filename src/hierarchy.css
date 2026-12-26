@@ -44,7 +44,7 @@
 
 /* The Skill Burger above the message box (BurgerPill.tsx) is quiet grey words; hovering it, or the latest exchange it
    belongs to, brings it to full ink. */
-:is([data-burger-pill]:is(:hover, :focus-within), main:has([role="log"] [data-mid]:not([data-earlier]):hover) [data-burger-pill]) :is([data-burger-quiet], .burger-action:enabled) {
+[data-burger-pill]:is(:hover, :focus-within, [data-exchange-hover]) :is([data-burger-quiet], .burger-action:enabled) {
   color: var(--color-ink);
 }
 

@@ -13,6 +13,7 @@ import { ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
+import { hostTimeout } from "../testing/host-timeout.ts";
 import { antigravityTokenPath } from "./antigravity-acp.ts";
 import { antigravityAllowanceLabel, antigravityHarnessFailure, antigravityLimitFacts, antigravityQuotaFamily, antigravityTurnFailure, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { AntigravityDriver } from "./antigravity.ts";
@@ -142,7 +143,7 @@ describe("watchAntigravityPromptOutcome", () => {
     const refusal = await turn([], { stopReason: "refusal" });
     expect(refusal).toMatchObject({ acpUsageLimit: true, message: USAGE_LIMIT });
     expect(refusal!.facts.limitResetsAt).toBeUndefined();
-  });
+  }, hostTimeout(60_000));
 
   it("reads a lost thinking signature or an undecodable media part as a broken session, a 404 by when it came, and restarts the runtime after any of them", async () => {
     const { directory, conversations } = profile();

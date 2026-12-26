@@ -3,7 +3,8 @@ import { api, ApiError, retryRequest, snapshotArrays } from "./api"; import { se
 import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; import { claudeSignInWay, type ClaudeSignInWay } from "@/lib/claude-sign-in";
 import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history"; import { EMPTY_DEPARTMENT_META, type DepartmentMetaSnapshot } from "../../shared/departments";
 import { loadSnapshotBoundary, normalizeSnapshotFailure, readChatSnapshot } from "./chat-snapshot";
-import { openAfterFirstSnapshot } from "./first-snapshot";
+import { firstSnapshotSettled, openWithFirstSnapshot } from "./first-snapshot";
+import { createHydration } from "./hydration";
 import { appendPeripheralUpdate, peripheralUpdate } from "./peripheral-snapshot";
 import { followHeldTails, noteAppPagePatch } from "./held-tails";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
@@ -278,7 +279,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   waitingForTeammates?: boolean;
   id: string;
   threadId: string;
-  mainThreadId?: string;
+  mainThreadId?: string; mainThreadChosen?: boolean;
   tasks?: Task[];
   projects?: BotProject[];
   name: string;
@@ -1128,13 +1129,14 @@ function reduceApp(state: AppState, action: Action): AppState {
       if ((switchedThread || (before.awaitingThreadSnapshot && action.bot.threadId === before.threadId)) &&
           Array.isArray(action.bot.messages)) {
         // The slim deletion broadcast can beat the full snapshot; later duplicate snapshots must not overwrite newer messages. Neither leaves a blank new chat.
-        return { ...reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, accessAsked: action.bot.accessAsked, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel } }), newChat: switching.newChat };
+        return { ...reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, accessAsked: action.bot.accessAsked, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel, pinnedMessageId: action.bot.pinnedMessageId } }), newChat: switching.newChat };
       }
       const patched = updateBot(switching, action.bot.id, (b) => ({
         ...b,
         ...action.bot,
         threadId: switchedThread ? action.bot.threadId : b.threadId,
         activeLeafId: switchedThread ? null : b.activeLeafId,
+        ...(switchedThread ? { pinnedMessageId: action.bot.pinnedMessageId } : {}),
         awaitingThreadSnapshot: switchedThread || b.awaitingThreadSnapshot,
         // Complete frames omit cleared optional fields; copy them so the spread cannot keep stale values.
         browserProfile: action.bot.browserProfile,
@@ -2890,6 +2892,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     };
     const recheckRuns = (sent: readonly BotAnnouncement[]) => recheckOpenRuns((action) => rawDispatch(action.type === "botPatched" ? { ...action, bot: withTaskWrites(action.bot) } : action), store.getState, sent); const loadAll = async (): Promise<boolean> => {
+      await firstSnapshotSettled();
+      if (!alive) return false;
       const navigationAtStart = selectionRevision.current;
       const navigationSince = stateRef.current.transcriptGeneration;
       const taskIdsAtStart = new Set([...stateRef.current.bots, ...stateRef.current.groups].flatMap(owner => owner.tasks?.map(task => task.threadId) ?? []));
@@ -2928,34 +2932,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return alive && chatReady;
     };
 
-    // Hydrate only after the stream's hello; queue frames during the REST snapshot and apply them on top.
-    let hydrated = false;
-    let hydrationPromise: Promise<boolean> | null = null;
-    let rehydrateRequested = false;
-    const pendingFrames: ServerFrame[] = [];
+    const { hydrate, receive, forgetHeld } = createHydration<ServerFrame>({
+      alive: () => alive, load: loadAll, loaded: () => holdRestoredUnread(store.getState()), enqueue: store.enqueueFrame, flush: store.flushFrames,
+    });
     let handleFrame: (frame: ServerFrame) => void;
-    const hydrate = (): Promise<boolean> => {
-      if (hydrationPromise) {
-        rehydrateRequested = true;
-        return hydrationPromise;
-      }
-      hydrated = false;
-      hydrationPromise = (async () => {
-        let loaded = false;
-        do {
-          rehydrateRequested = false;
-          loaded = await loadAll();
-        } while (alive && rehydrateRequested);
-        if (!alive || !loaded) return false;
-        holdRestoredUnread(store.getState()); hydrated = true;
-        for (const frame of pendingFrames.splice(0)) store.enqueueFrame(frame);
-        store.flushFrames();
-        return true;
-      })().finally(() => {
-        hydrationPromise = null;
-      });
-      return hydrationPromise;
-    };
     let hydrationFallback: ReturnType<typeof setTimeout> | undefined;
 
     // One read per conversation at a time, covering its newest message (the task's updatedAt). An unread frame meanwhile
@@ -3108,6 +3088,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let stopLive = () => {};
     const openLive = (since: string | null) => {
       if (!alive) return;
+      stopLive();
       if (since === null) hydrationFallback = setTimeout(hydrate, 1_000);
       stopLive = openLiveEvents({
         ...(since === null ? {} : { since }),
@@ -3118,18 +3099,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           clearTimeout(hydrationFallback);
           publishMissedFrames();
           // Frames buffered before a non-resumable stream belong to an abandoned generation, and so do the turns they named.
-          pendingFrames.splice(0);
+          forgetHeld();
           forgetLiveTurns();
           return hydrate();
         },
         onFrame: placeFrames((frame) => { // a bot open in place feeds the store the same way (src/lib/place-chat.ts)
           publishLiveFrame(frame as ServerFrame);
-          const queued = withoutScreenPixels(frame as ServerFrame); // the store reads only a screen frame's botId
-          if (hydrated) store.enqueueFrame(queued, frame.kind === "live.call"); else pendingFrames.push(queued);
+          receive(withoutScreenPixels(frame as ServerFrame), frame.kind === "live.call"); // the store reads only a screen frame's botId
         }),
       });
     };
-    openAfterFirstSnapshot(() => alive, hydrate, openLive);
+    openWithFirstSnapshot(() => alive, hydrate, openLive);
     return () => {
       alive = false;
       clearTimeout(hydrationFallback);

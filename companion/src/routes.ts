@@ -215,6 +215,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/mcp\/servers$/ },
   { method: "PATCH", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
   { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/(?:test|sign-in)$/ },
+  { method: "DELETE", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in$/ },
   { method: "GET", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
   { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
   // A bot's skills: switch one, remove one, import from a GitHub or skills.sh link (they land off), or write a command.

@@ -8,7 +8,7 @@ import { applyIncludedPagesMessage, pagesHomeSignature } from "./access.ts";
 import { PageBundleError, readPageBundle, skippedNote } from "./bundle.ts";
 import * as bundle from "./bundle.ts";
 import { PagesStore, PublishedPagesStore } from "./store.ts";
-import { createPublishedPages } from "./service.ts";
+import { anotherBotsPage, createPublishedPages } from "./service.ts";
 import { createPagesInternalRoutes, createPublishedPageRoutes, type AppPages } from "../routes/published-pages.ts";
 import { PASS } from "../routes/table.ts";
 
@@ -47,7 +47,7 @@ function setup(options: { home?: boolean; quota?: number; selfHosted?: boolean; 
     ...(options.liveRoots ? { liveRoots: options.liveRoots } : {}), ...(options.paused ? { paused: options.paused } : {}),
     patch: (threadId, messageId, text, card) => { const shown = cards.find((each) => each.id === messageId && each.threadId === threadId); if (shown) Object.assign(shown, { text, card }); } });
   const post = (threadId: string) => (text: string, card: PublishedPageCard) => { const id = `m${++ids}`; cards.push({ threadId, id, text, card }); return id; };
-  const publish = (input: { path: string; title?: string; pageId?: string; botId?: string; threadId?: string; live?: boolean; visibility?: "public" | "owner"; refusal?: () => string | null;
+  const publish = (input: { path: string; title?: string; pageId?: string; botId?: string; threadId?: string; live?: boolean; visibility?: "public" | "owner"; refusal?: (page: { botId: string }) => string | null;
     call?: { assertActive?: () => void; signal?: AbortSignal } }) => pages.publisher.publish({
     botId: input.botId ?? "bot-1", threadId: input.threadId ?? "thread-1", path: input.path, title: input.title ?? "Bake sale",
     ...(input.pageId ? { pageId: input.pageId } : {}), ...(input.live !== undefined ? { live: input.live } : {}),
@@ -124,6 +124,29 @@ describe("publishing a page", () => {
     expect(f.service.minted.at(-1)).toEqual({ action: "update", pageId: page, caller: "desktop" });
     expect(f.service.pages.get(page!)!.files.get("index.html")).toBe("<p>Other</p>");
     expect(f.cards.map((card) => card.card.url)).toEqual(Array(3).fill(`https://${page}.mausbot.page/`));
+  });
+
+  it("refuses another bot's page id for update, owner-only switch and unpublish where several people ask the bots", async () => {
+    const f = setup();
+    let severalPeople = true;
+    const refusal = (page: { botId: string }) => anotherBotsPage(page, "bot-2", severalPeople);
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site", botId: "bot-1" });
+    const [page] = [...f.service.pages.keys()] as [string];
+    writeSite(join(f.work, "other"), { "index.html": "<p>Other</p>" });
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", refusal })).status).toBe(403);
+    expect(f.service.pages.get(page)!.files.get("index.html")).toBe(SITE["index.html"]);
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", visibility: "owner", refusal })).status).toBe(403);
+    expect(f.pages.files.has(page)).toBe(false);
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-2", refusal })).toMatchObject({ status: 403 });
+    expect(f.service.pages.has(page)).toBe(true);
+    // One person's own bots work on each other's pages.
+    severalPeople = false;
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", refusal })).status).toBe(200);
+    expect(f.service.pages.get(page)!.files.get("index.html")).toBe("<p>Other</p>");
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-2", refusal })).toMatchObject({ status: 200 });
+    expect(f.service.pages.has(page)).toBe(false);
   });
 
   it.each([

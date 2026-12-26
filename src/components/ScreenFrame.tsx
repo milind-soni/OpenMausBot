@@ -4,6 +4,7 @@ import { ZoomIn } from "lucide-react";
 import { LazyAttachmentPreviewDialog, type MessageAttachmentContext, type PreviewImage } from "@/components/AttachmentPreview";
 import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
+import { smallPictureSrc } from "@/lib/small-picture";
 import type { Message } from "@/state/store";
 
 import { resolvePreviewQueue, useTranscriptImageQueue } from "./image-preview-queue-context";
@@ -40,7 +41,7 @@ export function ScreenFrame({ threadId, message }: { threadId: string; message: 
         className="inline-flex min-w-0 max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] items-center gap-2 rounded-xl border border-hairline bg-card p-1.5 pr-3 text-left text-[13px] text-ink-secondary hover:bg-raised-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent"
       >
         <img
-          src={image.src}
+          src={smallPictureSrc(image.src, 48)}
           alt=""
           loading="lazy"
           width={48}

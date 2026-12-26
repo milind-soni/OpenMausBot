@@ -392,6 +392,10 @@ test("Windows terminal preserves command syntax, pipeline output and exit status
   const run = async command => payload(await sharedCommand(command, dir, new AbortController().signal));
   const quoted = await run('param([string]$value = "fixture \'quoted\'"); Write-Output $value');
   assert.equal(quoted.exitCode, 0); assert.match(quoted.output, /fixture 'quoted'/);
+  const verbatim = [String.raw`say \"hi\"`, String.raw`\\"`, "C:\\fixture\\"];
+  const echoed = await run(`Write-Output '${verbatim[0]}' '${verbatim[1]}' ${verbatim[2]}`);
+  assert.deepEqual(echoed, { exitCode: 0, output: verbatim.map(line => `${line}\r\n`).join("") });
+  assert.deepEqual(await run(`'"  two  spaces'`), { exitCode: 0, output: '"  two  spaces\r\n' });
   const declared = await run("using namespace System.Text; [StringBuilder]::new('fixture-using').ToString()");
   assert.equal(declared.exitCode, 0); assert.match(declared.output, /fixture-using/);
   const pipeline = await run("@('alpha', 'beta') | ForEach-Object { $_.ToUpper() }");
@@ -413,6 +417,16 @@ test("Windows terminal preserves command syntax, pipeline output and exit status
   assert.ok(modulePaths.includes(path.join(process.env.ProgramFiles, "WindowsPowerShell", "Modules").toLowerCase()), "installed modules must remain available");
   const failed = await run("throw 'fixture-command-failed'");
   assert.notEqual(failed.exitCode, 0); assert.match(failed.output, /fixture-command-failed/);
+});
+
+test("Windows terminal returns an error as text and keeps progress out of the output", { skip: process.platform !== "win32" }, async t => {
+  const { dir } = await fixture(t);
+  const run = async command => payload(await sharedCommand(command, dir, new AbortController().signal));
+  const failed = await run("Get-Item 'C:\\fixture-오류'");
+  assert.equal(failed.exitCode, 1);
+  assert.match(failed.output, /^Get-Item : .*C:\\fixture-오류/);
+  const saved = await run("Write-Progress -Activity 'Writing web request' -Status 'Number of bytes written: 10000'; 'fixture-saved'");
+  assert.deepEqual(saved, { exitCode: 0, output: "fixture-saved\r\n" });
 });
 
 test("Windows terminal receives Windows system folders and preserves UTF-8 output without leaking credentials", { skip: process.platform !== "win32" }, async t => {

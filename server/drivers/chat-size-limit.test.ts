@@ -21,11 +21,21 @@ const LLAMA_CPP = '{"error":{"code":400,"message":"request (98312 tokens) exceed
 const STRATA = '{"error":{"type":"invalid_request_error","message":"request exceeds the context window: prompt (131446 tokens) leaves no room to answer in the context (131072); requests are never truncated"}}';
 const STRATA_SMALL_PROMPT = STRATA.replace("131446", "131000");
 const STRATA_GENERIC_400 = '{"error":{"type":"invalid_request_error","message":"invalid model: nope"}}';
+/** vLLM, OpenRouter and DeepSeek answer a generic 400: only the sentence names the window. */
+const VLLM_WINDOW = '{"error":{"message":"This model\'s maximum context length is 32768 tokens. However, your prompt contains 40210 input tokens, which exceeds this limit even without any output tokens. Please reduce the length of the input prompt.","type":"BadRequestError","param":null,"code":400}}';
+const OPENROUTER_WINDOW = '{"error":{"message":"This endpoint’s maximum context length is 262144 tokens. However, you requested about 504212 tokens (504212 of text input). Please reduce the length of either one.","code":400}}';
+const DEEPSEEK_WINDOW = '{"error":{"message":"This model\'s maximum context length is 131072 tokens. However, you requested 140000 tokens (140000 in the messages, 0 in the completion). Please reduce the length of the messages or completion.","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}';
+/** vLLM's answer to a max_tokens above the window. */
+const VLLM_MAX_TOKENS = '{"error":{"message":"\'max_tokens\' or \'max_completion_tokens\' is too large: 99999. This model\'s maximum context length is 32768 tokens and your request has 12 input tokens (99999 > 32768 - 12).","type":"BadRequestError","param":null,"code":400}}';
+/** vLLM stops counting a prompt once it is over, so this one says how long it is at least. */
+const VLLM_AT_LEAST = '{"error":{"message":"This model\'s maximum context length is 32768 tokens. However, you requested 1000 output tokens and your prompt contains at least 31769 input tokens, for a total of at least 32769 tokens. Please reduce the length of the input prompt or the number of requested output tokens.","type":"BadRequestError","param":null,"code":400}}';
 const SIZE_REFUSALS = [
   { name: "HTTP 413", status: 413, body: NGINX_413 },
   { name: "HTTP 400 error.code", status: 400, body: CONTEXT_CODE },
   { name: "HTTP 400 error.type", status: 400, body: CONTEXT_TYPE },
-];const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBv0AAAAASUVORK5CYII=";
+  { name: "HTTP 400 error.message", status: 400, body: VLLM_AT_LEAST },
+];
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBv0AAAAASUVORK5CYII=";
 const image = (bytes: number) => ({ type: "image_url" as const, image_url: { url: `data:image/png;base64,${"A".repeat(bytes)}` } });
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -40,6 +50,10 @@ describe("refusesRequestSize", () => {
     [400, CONTEXT_TYPE],
     [400, LLAMA_CPP],
     [400, STRATA],
+    [400, VLLM_WINDOW],
+    [400, OPENROUTER_WINDOW],
+    [400, DEEPSEEK_WINDOW],
+    [400, VLLM_AT_LEAST],
   ])("reads HTTP %i %j as a size refusal", (status, body) => {
     expect(refusesRequestSize(status, body)).toBe(true);
   });
@@ -55,6 +69,8 @@ describe("refusesRequestSize", () => {
     [400, '{"error":{"type":"context_length_exceeded_extra"}}'],
     [400, '{"error":{"message":"exceed_context_size_error"}}'],
     [400, STRATA_GENERIC_400],
+    [400, VLLM_MAX_TOKENS],
+    [429, VLLM_WINDOW],
     [500, LLAMA_CPP],
     [500, STRATA],
     [400, "null"],
@@ -86,8 +102,15 @@ describe("shareThatFits", () => {
     expect(shareThatFits(STRATA_SMALL_PROMPT)).toBeUndefined();
   });
 
+  it("reads the counts vLLM, OpenRouter and DeepSeek put in the sentence", () => {
+    expect([VLLM_WINDOW, OPENROUTER_WINDOW, DEEPSEEK_WINDOW].map(refusedWindow)).toEqual([32768, 262144, 131072]);
+    expect(shareThatFits(VLLM_WINDOW)).toBeCloseTo(32768 / 40210 * 0.8, 4);
+    expect(shareThatFits(OPENROUTER_WINDOW)).toBeCloseTo(262144 / 504212 * 0.8, 4);
+    expect(shareThatFits(DEEPSEEK_WINDOW)).toBeCloseTo(131072 / 140000 * 0.8, 4);
+  });
+
   it.each([
-    CONTEXT_CODE, CONTEXT_TYPE, NGINX_413, "", STRATA_GENERIC_400, STRATA_SMALL_PROMPT,
+    CONTEXT_CODE, CONTEXT_TYPE, NGINX_413, "", STRATA_GENERIC_400, STRATA_SMALL_PROMPT, VLLM_AT_LEAST, VLLM_MAX_TOKENS,
     '{"error":{"type":"exceed_context_size_error","n_prompt_tokens":99,"n_ctx":100}}',
     '{"error":{"type":"exceed_context_size_error","n_prompt_tokens":"98312","n_ctx":"98304"}}',
     '{"error":{"type":"exceed_context_size_error","n_prompt_tokens":98312,"n_ctx":0}}',
@@ -311,6 +334,17 @@ describe("an OpenAI-compatible provider that refuses large requests", () => {
     expect(logged[0]).not.toMatch(/earlier \d|Summarize|Fixture system/);
   });
 
+  it.each([{ name: "llama.cpp", body: LLAMA_CPP }, { name: "vLLM", body: VLLM_WINDOW }])("does not resend once part of the reply streamed ($name)", async ({ body }) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answer = JSON.stringify({ choices: [{ index: 0, delta: { content: "Half an answer" } }] });
+    const event = JSON.stringify((JSON.parse(body) as { error: unknown }).error);
+    const f = await provider(above(40_000, { status: 200, body: `data: ${answer}\n\nerror: ${event}\n\ndata: [DONE]\n\n` }));
+    expect(await f.run({ transcript: transcript(20, 3_000) })).toMatchObject({ ok: false });
+    expect(f.requests).toHaveLength(1);
+    expect(f.retries()).toEqual([]);
+    expect(f.errors()).toEqual([requestTooLargeMessage("Fixture Flash")]);
+  });
+
   const tokens = (bytes: number) => Math.ceil(bytes / 4);
   /** llama.cpp b7200 on answers HTTP 400; b6500 streamed HTTP 200 with an SSE `error:` event holding the bare error, then [DONE]. */
   const llamaCpp = (window: (firstTokens: number) => number, count: (bytes: number, messages: Array<{ role: string; content: unknown }>) => number = tokens,
@@ -323,6 +357,16 @@ describe("an OpenAI-compatible provider that refuses large requests", () => {
       const error = { code: 400, message: `request (${n_prompt_tokens} tokens) exceeds the available context size (${n_ctx} tokens), try increasing it`,
         type: "exceed_context_size_error", n_prompt_tokens, n_ctx };
       return delivery === "http" ? { status: 400, body: JSON.stringify({ error }) } : { status: 200, body: `error: ${JSON.stringify(error)}\n\ndata: [DONE]\n\n` };
+    };
+  };
+  /** The same count, in vLLM's sentence. */
+  const vllm = (window: (firstTokens: number) => number) => {
+    const counts = llamaCpp(window);
+    return (bytes: number, messages: Array<{ role: string; content: unknown }>) => {
+      const refusal = counts(bytes, messages);
+      if (!refusal) return null;
+      const { n_prompt_tokens, n_ctx } = (JSON.parse(refusal.body) as { error: { n_prompt_tokens: number; n_ctx: number } }).error;
+      return { status: 400, body: VLLM_WINDOW.replace("40210", String(n_prompt_tokens)).replace("32768", String(n_ctx)) };
     };
   };
   const denseSystem = (bytes: number, messages: Array<{ role: string; content: unknown }>) =>
@@ -367,9 +411,9 @@ describe("an OpenAI-compatible provider that refuses large requests", () => {
     expect(f.errors()).toEqual([message]);
   });
 
-  it("resends a request llama.cpp counts at three times its window small enough to fit, where half would not", async () => {
+  it.each([{ name: "llama.cpp", counted: llamaCpp }, { name: "vLLM", counted: vllm }])("resends a request $name counts at three times its window small enough to fit, where half would not", async ({ counted }) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const f = await provider(llamaCpp((first) => Math.floor(first / 3)));
+    const f = await provider(counted((first) => Math.floor(first / 3)));
     const done = await f.run({ system: "Fixture system prompt.", transcript: transcript(20, 3_000) });
     expect(done).toMatchObject({ ok: true });
     expect(f.requests).toHaveLength(2);

@@ -1,5 +1,5 @@
 // The record travels whole in the json column and is validated on every read: a row from another build is refused, never half-read.
-import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, statfsSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { z } from "zod";
@@ -91,6 +91,8 @@ const assignmentSchema = z.object({
 
 export interface RuntimeStore {
   readonly path: string;
+  /** Another number after every write of an assignment, and after one was undone. */
+  revision(): number;
   get(id: string): Assignment | undefined;
   /** Direct children, createdAt order. */
   children(id: string): Assignment[];
@@ -116,6 +118,12 @@ export interface RuntimeStore {
 const terminalList = TERMINAL.map(s => `'${s}'`).join(", ");
 /** SQLite uses a partial index only for a WHERE that repeats its term, so assignments_live and all({ nonTerminal }) share this. */
 const LIVE = `status NOT IN (${terminalList})`;
+/** The same for assignments_unreported and unreportedTerminalIds; the unary + keeps SQLite off assignments_status, which
+ * it would take first though that lists every ended row. A search for the text, not json_type: an index parses what it
+ * is given on every write, and one damaged row must not stop that. JSON.stringify escapes every quote inside a string
+ * value, so a stored row holds this only as the real key. The query still parses the few rows this leaves, so a damaged
+ * one among them shows at a start as it always did. */
+const UNREPORTED = `+status IN (${terminalList}) AND instr(json, '"reportedAt":') = 0`;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS assignments (
@@ -165,6 +173,23 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS inbox_run ON inbox(owner_run_id, delivered_at);
   CREATE INDEX IF NOT EXISTS inbox_assignment ON inbox(assignment_id);
 `;
+/** What every start asks for: the ended rows whose report is still owed, and the rows old enough to prune. Without these
+ * it reads every ended row, which is also what building them takes, once. Apart from SCHEMA because a file that can take
+ * no index now (a full disk) is still opened, and read as if it had none. */
+const START_INDEXES = [
+  `CREATE INDEX IF NOT EXISTS assignments_unreported ON assignments(created_at) WHERE ${UNREPORTED}`,
+  "CREATE INDEX IF NOT EXISTS assignments_finished ON assignments(finished_at)",
+];
+/** They are built only on a disk with this much room. A build takes its size twice, in the -wal file and then in the
+ * database, and what one that runs out has taken stays taken: a checkpoint needs room too. */
+const START_INDEXES_ROOM = 64 * 1024 * 1024;
+
+function freeBytesIn(folder: string): number {
+  try {
+    const disk = statfsSync(folder);
+    return Number(disk.bavail) * Number(disk.bsize);
+  } catch { return Number.POSITIVE_INFINITY; }
+}
 
 type Row = Record<string, unknown>;
 
@@ -226,7 +251,7 @@ function readEvent(row: Row): AssignmentEvent {
   return event;
 }
 
-export function openRuntimeStore(path: string): RuntimeStore {
+export function openRuntimeStore(path: string, { freeBytes = freeBytesIn }: { freeBytes?(folder: string): number } = {}): RuntimeStore {
   const memory = path === ":memory:";
   if (!memory) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -246,6 +271,9 @@ export function openRuntimeStore(path: string): RuntimeStore {
     db.exec("PRAGMA cache_size = -16384");
   }
   db.exec(SCHEMA);
+  if (memory || freeBytes(dirname(path)) >= START_INDEXES_ROOM) for (const index of START_INDEXES) {
+    try { db.exec(index); } catch (error) { console.error("runtime.db: opened without an index:", error); }
+  }
 
   /** The lists `all` reads, prepared once for each shape of filter: a few dozen at most, and some are asked for every
    * running turn (who waits on work it handed out). */
@@ -258,8 +286,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
   const statements = {
     get: db.prepare("SELECT id, json FROM assignments WHERE id = ?"),
     children: db.prepare("SELECT id, json FROM assignments WHERE parent_id = ? ORDER BY created_at, rowid"),
-    unreportedTerminalIds: db.prepare(`SELECT id FROM assignments WHERE status IN (${terminalList})
-      AND json_type(json, '$.reportedAt') IS NULL ORDER BY created_at, rowid`),
+    unreportedTerminalIds: db.prepare(`SELECT id FROM assignments WHERE ${UNREPORTED} AND json_type(json, '$.reportedAt') IS NULL ORDER BY created_at, rowid`),
     hasOtherRootInThreadSince: db.prepare(`SELECT 1 FROM assignments
       WHERE assignee_thread_id = ? AND created_at >= ? AND root_id <> ? LIMIT 1`),
     insert: db.prepare(`INSERT INTO assignments (id, root_id, parent_id, status, requester_thread_id, requester_run_id,
@@ -271,15 +298,14 @@ export function openRuntimeStore(path: string): RuntimeStore {
     addInbox: db.prepare(`INSERT INTO inbox (id, owner_bot_id, owner_thread_id, owner_run_id, assignment_id, kind, created_at, delivered_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
     deliver: db.prepare("UPDATE inbox SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL"),
-    prunable: db.prepare(`SELECT id FROM assignments r WHERE r.parent_id IS NULL AND r.status IN (${terminalList})
-      AND r.finished_at IS NOT NULL AND r.finished_at < ?
+    prunable: db.prepare(`SELECT id FROM assignments r WHERE +r.parent_id IS NULL AND +r.status IN (${terminalList}) AND r.finished_at < ?
       AND NOT EXISTS (SELECT 1 FROM assignments c WHERE c.root_id = r.id AND c.status NOT IN (${terminalList}))`),
     pruneEvents: db.prepare("DELETE FROM assignment_events WHERE assignment_id IN (SELECT id FROM assignments WHERE root_id = ?)"),
     pruneInbox: db.prepare("DELETE FROM inbox WHERE assignment_id IN (SELECT id FROM assignments WHERE root_id = ?)"),
     pruneRows: db.prepare("DELETE FROM assignments WHERE root_id = ?"),
   };
 
-  let depth = 0;
+  let depth = 0, revision = 0;
   function transaction<T>(fn: () => T): T {
     if (depth > 0) {
       const savepoint = `runtime_${depth}`;
@@ -290,6 +316,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
         db.exec(`RELEASE ${savepoint}`);
         return result;
       } catch (error) {
+        revision += 1;
         db.exec(`ROLLBACK TO ${savepoint}`);
         db.exec(`RELEASE ${savepoint}`);
         throw error;
@@ -302,6 +329,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
       db.exec("COMMIT");
       return result;
     } catch (error) {
+      revision += 1;
       db.exec("ROLLBACK");
       throw error;
     } finally { depth = 0; }
@@ -317,6 +345,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
 
   return {
     path,
+    revision: () => revision,
     get(id) {
       const row = statements.get.get(id) as Row | undefined;
       return row ? readAssignment(row) : undefined;
@@ -360,12 +389,14 @@ export function openRuntimeStore(path: string): RuntimeStore {
     },
     insert(a, event) {
       transaction(() => {
+        revision += 1;
         statements.insert.run(a.id, ...columns(a));
         writeEvent(a.id, event);
       });
     },
     update(a, event) {
       transaction(() => {
+        revision += 1;
         const changes = statements.update.run(...columns(a), a.id).changes;
         if (changes === 0) throw new Error(`runtime.db: assignment ${a.id} does not exist`);
         if (event) writeEvent(a.id, event);
@@ -400,6 +431,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
       return transaction(() => {
         const roots = (statements.prunable.all(before) as Row[]).map(row => String(row.id));
         let removed = 0;
+        revision += 1;
         for (const rootId of roots) {
           statements.pruneEvents.run(rootId);
           statements.pruneInbox.run(rootId);

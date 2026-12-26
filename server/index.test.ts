@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { BASE, FAKE_CLAUDE_CLI, PORT, ROOT, SERVER_DIR, api, asPairedPerson, chiefRoomRequest, claudePrompts, drainSharedServer, expectStoppedTestServerCleanly, home, mintTestCapability, oneShotTextDump, oneShotTextFile, readJsonFileWhenReady, releaseTurn, staticDir, statusWithHeaders, storedTitle, useIndexServer, waitForIsolatedServer } from "./testing/index-fixture.ts";
 // The starter bot keeps its Chief role here until the team-goal lead test below moves it (see useIndexServer).
@@ -242,7 +243,7 @@ describe("harness HTTP API", () => {
         await removeTempDir(isolatedHome);
       }
     }
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("reconciles durable working goal cards with scheduler truth after a restart", async () => {
     const state = await api("GET", "/api/bots?messages=30");
@@ -385,6 +386,7 @@ describe("harness HTTP API", () => {
       env: {
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
         OMB_DATA_DIR: join(home, ".openmausbot"),
         OMB_PORT: String(contenderPort),
         OMB_STATIC_DIR: staticDir,

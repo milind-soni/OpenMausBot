@@ -1,3 +1,5 @@
+// `.ts`, because the server runs this file as it is; the build writes `.js` into the package.
+import { sendable } from "./token.ts";
 import type { Handler } from "./workflow.js";
 
 export type AdminConnection = { endpoint: string; fetch?: typeof fetch } &
@@ -36,6 +38,19 @@ export type TenantUsage = {
 };
 /** `currency` is the one `billable` is in; `null` when the server has no prices of its own. */
 export type TenantUsageReport = { from: string; to: string; currency: string | null; tenants: TenantUsage[] };
+/** What a tenant may use in a UTC day and in a UTC month, in US dollars by the server's own figures and in tokens, new input
+ * plus output. Leave out what you don't limit; a limit is above 0. */
+export type TenantLimits = { dailyUsd?: number; monthlyUsd?: number; dailyTokens?: number; monthlyTokens?: number };
+export type TenantLimitUse = {
+  tenant: string;
+  limits: TenantLimits;
+  /** What the tenant has used in this UTC day and month. */
+  used: Required<TenantLimits>;
+  /** While `true`, the tenant's messages fail with `usage_limit`. */
+  reached: boolean;
+  /** With `reached`: when its bots answer again, in milliseconds since 1970, unless you raise the limit sooner. */
+  resetsAt?: number;
+};
 export type Job = {
   threadId: string; since: number; version: string;
   state: "running" | "needs-input" | "completed" | "failed" | "stalled" | "idle";
@@ -121,14 +136,15 @@ function management(connection: AdminConnection): Request {
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
     !(url.protocol === "https:" || (local && url.protocol === "http:"))) throw new TypeError("Expected an HTTPS server origin without a path");
-  const token = connection.token;
-  if (connection.local === true ? !local || token !== undefined : !token?.trim() || /^(omp|oms|omw|ommon)_/.test(token)) {
+  const token = connection.token?.trim();
+  if (connection.local === true ? !local || token !== undefined : !token || /^(omp|oms|omw|ommon)_/.test(token)) {
     throw new TypeError("Use a workspace admin token or opt in to local loopback");
   }
+  const authorization = token && "Bearer " + sendable(token);
   const request = connection.fetch ?? globalThis.fetch;
   return async <T>(path: string, method = "GET", data?: object, signal?: AbortSignal) => {
     const headers = new Headers({ "content-type": "application/json" });
-    if (token) headers.set("authorization", "Bearer " + token);
+    if (authorization) headers.set("authorization", authorization);
     const timeout = AbortSignal.timeout(180_000);
     const response = await request(url.origin + "/api" + path, {
       headers, method, body: data === undefined ? undefined : JSON.stringify(data),
@@ -301,6 +317,12 @@ function usage(call: Request) {
         billable: group.billableUsd, unbillableTurns: group.unbillable ?? 0,
       })) };
     },
+    /** Every tenant with limits of its own, and what it has used of them. */
+    limits: async () => (await call<{ customers: TenantLimitUse[] }>("/usage/caps/customers")).customers,
+    /** Replaces a tenant's limits, or removes them with `null`. Once one is reached, messages to any of the tenant's bots end
+     * as `failed` with `usage_limit`. */
+    setLimits: async (tenant: string, limits: TenantLimits | null) =>
+      (await call<{ customer: TenantLimitUse | null }>("/usage/caps/customers", "PUT", { tenant: part(tenant), limits })).customer,
   };
 }
 

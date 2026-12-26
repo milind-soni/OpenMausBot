@@ -16,7 +16,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useActiveLocale } from "@/lib/use-active-locale";
 import { useTeamPeople } from "@/state/team-people";
 import { buildMyWorkQueue, workQueueDepartments } from "@/lib/team-work-queue";
-import { InboxActive, inboxAttentionEntries, inboxOpenThread, readNewsThreads, unreadConversations } from "./InboxActive";
+import { InboxActive, inboxAttentionEntries, inboxOpenThread, readNewsThreads, unreadConversations, withUnreadNews } from "./InboxActive";
 import { attentionUnpinAction, botFaces } from "../SidebarBotActivity";
 import { InboxReading } from "./InboxReading";
 import { InboxGroups } from "./InboxGroups";
@@ -122,7 +122,8 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const threads = useStoreSelector((state) => {
     const entries = inboxAttentionEntries(state, view);
     const active = entries.filter((entry) => !pinnedThreads.has(entry.task.threadId));
-    const finished = finishedThreads(state.bots, state.groups, state.pendingQueued, Infinity, readNewsThreads(view), pinnedThreads);
+    const { bots, groups } = withUnreadNews(state, view);
+    const finished = finishedThreads(bots, groups, state.pendingQueued, Infinity, readNewsThreads(view), pinnedThreads);
     const finishedRows = finished.filter((row) => matchesThreadFilter(row, filter)).slice(0, FINISHED_LIMIT);
     return {
       owners: threadOwners([...active, ...finished], filter.owner), finishedRows, count: active.length + finished.length, unread: unreadConversations(entries, view),
