@@ -161,6 +161,7 @@ describe("transcript tail anchors", () => {
     for (const anchor of Object.values(transcriptTailAnchor)) {
       expect(anchor(row)).toBe(false);
       expect(anchor({ ...row, role: "user" })).toBe(true);
+      expect(anchor({ ...row, publishedPage: { state: "live", title: "Report", url: "https://example.com" } })).toBe(true);
       expect(anchor({ ...row, attachments: [{ kind: "file", mime: "text/plain", name: "test.txt", path: "/test.txt" }] })).toBe(true);
     }
   });

@@ -1,6 +1,5 @@
 import { isPinnedSignIn } from "@/lib/pinned-sign-in";
 import { roomActivityVisible } from "@/lib/room-activity";
-import { isPureLeakedSystemHarnessMessage } from "../../shared/system-message-guard.ts";
 import { cn } from "@/lib/cn";
 import { failedTurnCause } from "@/lib/failed-turn";
 import { foldable, isStatusActivity } from "@/lib/activity-runs";
