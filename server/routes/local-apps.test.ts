@@ -211,6 +211,24 @@ describe("local apps", () => {
     expect((await call("GET", "/api/local-apps")).body.apps).toHaveLength(1);
   });
 
+  it("checks access on repeat saves and keeps each paired person's copy separate", async () => {
+    let allowed = true;
+    const { page, save, call, bot } = await fixture(person => person !== "ann" || allowed);
+    const messageId = page();
+    const first = await save(messageId, "ann");
+    expect(first.status).toBe(201);
+    const again = await save(messageId, "ann");
+    expect(again.status).toBe(200);
+    expect(again.body.app.id).toBe(first.body.app.id);
+    const second = await save(messageId, "bob");
+    expect(second.status).toBe(201);
+    expect(second.body.app.id).not.toBe(first.body.app.id);
+    expect((await call("POST", "/api/local-apps", { botId: bot.id, threadId: bot.threadId, messageId, owner: "ann" }, "bob")).status).toBe(400);
+    allowed = false;
+    expect((await save(messageId, "ann")).status).toBe(404);
+    expect((await call("GET", "/api/local-apps", undefined, "ann")).body.apps).toEqual([]);
+  });
+
   it("a guest can't save from a conversation they may not change", async () => {
     const { page, save } = await fixture();
     expect((await save(page(), "guest")).status).toBe(403);

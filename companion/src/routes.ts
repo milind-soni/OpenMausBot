@@ -351,9 +351,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/app(?:\/download)?$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/rpc$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/context$/ },
-  // Dashboards on the phone: the apps the person saved and the sites their bots put online, read only.
-  // The server lists only what this viewer may see; renaming, pinning, deleting and taking down stay on the computer.
+  // The server checks conversation access and resolves the stored page. No edits to existing apps or sites.
   { method: "GET", path: /^\/api\/local-apps$/ },
+  { method: "POST", path: /^\/api\/local-apps$/ },
   { method: "GET", path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },
   { method: "GET", path: /^\/api\/published-apps$/ },
   // The widgets bots pinned for the home screen, and removing one from the phone; the server lists only what this
