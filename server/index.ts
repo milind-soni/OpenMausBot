@@ -22,7 +22,7 @@ import { compactionReading, knownContextWindow } from "./context-budget.ts"; imp
 import { RoomContextTracker, roomCompactTokens, roomResetNote } from "./room-context.ts";
 import { createRoomTranscript, GROUP_CONTEXT_MESSAGES } from "./host/room-transcript.ts"; import { admitRoomThread, askedRoomThreadId, createRoomPostEligibility, roomPostThread, titlePostThread } from "./host/room-post-thread.ts"; import { createRoomPlanStore } from "./room-plan-store.ts"; import { createInternalRoomPlanRoutes } from "./routes/room-plan.ts";
 import { createRoomSessions } from "./host/room-sessions.ts"; import { createRoomSetupEngines, createRoomSpeakers, type RoomSpeaker } from "./host/room-speaker.ts"; import { createSubagentMessages } from "./host/subagent-messages.ts";
-import { LentComputers, provenRequestPerson, SharedComputers, sharedComputerOperation } from "./shared-computers.ts"; import { lentScreenResult } from "./lent-screen-guidance.ts"; import { DeviceLinks } from "./device-links.ts"; import { createLentMcp, isLentMcpPath } from "./lent-mcp.ts";
+import { LentComputers, provenRequestPerson, SharedComputers, sharedComputerOperation } from "./shared-computers.ts"; import { lentScreenResult } from "./lent-screen-guidance.ts"; import { DeviceLinks } from "./device-links.ts"; import { createLentMcp, isLentMcpPath } from "./lent-mcp.ts"; import { createSignedInMcp } from "./signed-in-mcp.ts";
 import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation, requestCheckBack, type CheckBackWake } from "./cloud-lending.ts"; import { createOwnHome, oneOwner, selfHostedPersonName } from "./own-home.ts"; import { isMultiPersonWorkspace, speakerViewer, workspaceReactor, type Requester } from "./workspace-people.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { assertRoomFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startCloudHomeConnectedApps, stopCloudHomeConnectedApps } from "./cloud-connected-apps.ts"; import { cloudOwnerSession as ownerSessionOnCloud, mcpLinkPlace } from "./mcp-link-place.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudLendingTurns } from "./host/cloud-lending-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts"; import { runsOnOwnSubscription } from "./engine-homes/own-claude.ts"; import { setTeamModels } from "./team-coordination-rules.ts"; import { createSettingsApps } from "./routes/settings-own-apps.ts";
 import { botMemoryInputs, createLendingMemory } from "./lending-memory.ts"; import { createMemoryScanWorker } from "./lending-memory-worker.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
@@ -275,7 +275,7 @@ import { botBox, startBotBoxAtBoot } from "./bot-box/boot.ts"; import { botSandb
 import { createCloudSignedHost } from "./host/cloud-signed-host.ts"; import { knownThreads, startThreadLogSweep } from "./host/thread-log-sweep.ts"; import { createDeleteLeftovers, engineSessionFolders, instanceEnvironment } from "./host/delete-leftovers.ts"; import { createConversationFolderCleanup, deleteTimeCleanup, linuxProcessPaths } from "./host/conversation-folder-cleanup.ts"; import { threadsMentioning, transcriptThreads } from "./host/transcript-mentions.ts"; import { orphanSweepMode, startOrphanSweep } from "./host/orphan-sweep.ts"; import { idleReclaimMode, idleReclaimNote, startIdleReclaim } from "./host/idle-reclaim.ts"; import { createBotNameClash } from "./host/bot-name-clash.ts"; import { hiddenThreadRefusal, hideOthersSyncFolders } from "./host/team-private.ts"; import { createTeamMemberLeft, memoryLayerRecords } from "./host/team-member-left.ts"; import { createUploadOwners, createUploadSenders, uploadsFor } from "./host/member-uploads.ts"; import { createMemberOwnBot } from "./host/member-own-bot.ts"; import { createVisibilityHost } from "./host/visibility-host.ts"; import { createBotAccessHost, refusalFor, relayedSendRefusal } from "./host/bot-access-gate.ts"; import { createBotAccessRoutes, writeAccess } from "./routes/bot-access.ts"; import { createAccessRequests } from "./host/access-requests.ts";
 import { createBotAccessBulkRoutes } from "./routes/bot-access-bulk.ts";
 import { cloudPowerNow, createCloudPower, registerCloudPower, wokeFromSleep, type CloudPower } from "./cloud-power.ts"; import { createWokeNotifier } from "./cloud-woke.ts"; import { botsWorking, tellWorkChanges, type WorkChanged } from "./bots-working.ts"; import { createSharedComputerRoutes } from "./routes/shared-computers.ts";
-import { lentCopies, noteSyncBotTurn } from "./routes/cloud-sync.ts"; import { isBrokeredMcp, mcpReconnectLine, refreshBrokeredMcpBearer, retryBrokeredMcp } from "./bot-box/broker-mcp.ts"; import { createSetupRecovery } from "./host/setup-recovered.ts";
+import { lentCopies, noteSyncBotTurn } from "./routes/cloud-sync.ts"; import { mcpReconnectLine, retryBrokeredMcp } from "./bot-box/broker-mcp.ts"; import { createSetupRecovery } from "./host/setup-recovered.ts";
 import { type CloudOwnership } from "./cloud-owner.ts"; import { memberLoginRefusal, personalMoveRefusal } from "./cloud-team.ts"; import { createGroupMakers, type GroupChange } from "./host/group-makers.ts"; import { createCloudTeamHost, type MemberProfile } from "./host/cloud-team-host.ts"; import { createTeamFilesHost } from "./host/team-files-host.ts"; import { createTeamFilesRoutes } from "./routes/team-files.ts"; import { engineHomes } from "./engine-homes/engine-homes.ts"; import { audienceMember, baseBotId, layerId, memberAudience } from "./audience.ts"; import { createPersonRooms, createRoomReads, type OwnGroupFrames } from "./host/room-reads.ts"; import { createPersonBotOrder } from "./host/person-bot-order.ts"; import { createMeRoutes } from "./routes/me.ts"; import { cleanDisplayName, createOwnerDevices, createPersonNames, seedFromPairing, selfHostedMember } from "./host/person-names.ts"; import { createTeamPhoneRoutes } from "./routes/team-phone.ts"; import { settleCloudHome } from "./cloud-home-settle.ts"; import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts"; import { createTelegramHost } from "./host/telegram-host.ts"; import { createTeamSlackHost, type TeamSlackHostDeps } from "./host/team-slack-host.ts"; import { createTeamSlackMessages } from "./team-slack.ts"; import { createTeamSlackRoutes } from "./routes/team-slack.ts";
 import { createCloudMoveRoutes } from "./cloud-move-http.ts";
 import { RESTART_EXIT_CODE } from "./restart.ts"; import { installCrashGuard, SERVER_ERROR_CAUSE } from "./crash-guard.ts"; import { markRequestArrival } from "./perf/loop-stalls.ts"; import { createThreadMaps, keepThreadEntry } from "./host/thread-maps.ts"; import { botLimitRefusal, workspaceBotLimit } from "./bot-limit.ts";
@@ -597,7 +597,7 @@ import { createInternalSignInRoutes } from "./routes/sign-in.ts";
 import { createTeamMapRoutes } from "./routes/team-map.ts";
 import { createAuthSessionRoutes } from "./routes/auth-sessions.ts";
 import { createSharedComputerControlRoutes } from "./routes/shared-computer-control.ts";
-import { attachMcpAuth, createInternalMcpBearerRoutes, isMcpBearerPath, type McpBearerOAuth } from "./routes/internal-mcp-bearer.ts"; import { createInternalToolResultRoutes } from "./routes/internal-tool-results.ts";
+import { createInternalToolResultRoutes } from "./routes/internal-tool-results.ts";
 import { createInternalMemoryRoutes } from "./routes/internal-memory.ts"; import { createInternalHindsightRoutes } from "./routes/internal-hindsight.ts";
 import { createInternalSessionHistoryRoutes } from "./routes/internal-session-history.ts";
 import { createInternalTeamSetupRoutes } from "./routes/internal-team-setup.ts"; import { createTeamRules } from "./team-rules.ts"; import { createTeamRulesRoutes } from "./routes/team-rules.ts";
@@ -660,7 +660,7 @@ import { withScopeHint } from "./connector-scope-hint.ts"; import { accountsByAp
 import { connectorFileDeps, connectorFileScope, prepareConnectorFiles, withMissingFileHint } from "./connector-files.ts";
 import { createConnectorCards } from "./host/connector-cards.ts";
 import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { startEngineSessionSweep } from "./host/engine-session-sweep.ts"; import { createLateToolResults } from "./host/late-tool-results.ts"; import { internalBodyRefusal } from "./host/internal-body-ids.ts"; import { InternalCapabilities } from "./internal-auth.ts";
-import { onThreadMade, onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { bearerForGrants, createEnginePrestart, prestartClosed } from "./engine-prestart.ts"; import { createPreparedThreads } from "./prepared-threads.ts"; import { prestartAllowed } from "./drivers/session-idle.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
+import { onThreadMade, onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { bearerForGrants, bearerHolder, createEnginePrestart, prestartClosed } from "./engine-prestart.ts"; import { createPreparedThreads } from "./prepared-threads.ts"; import { prestartAllowed } from "./drivers/session-idle.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
 
 const PORT = Number(process.env.OMB_PORT || process.env.OGB_PORT || 8799);
 const WEBHOOK_PORT = Number(process.env.OMB_WEBHOOK_PORT || PORT + 1);
@@ -1586,7 +1586,7 @@ type InternalCapability = {
   threadId: string;
   generation: string;
   depth: number;
-  kind: "agents" | "connectors" | "computer" | "browser" | "hooks" | "phone" | "data" | "email" | "device" | "icloudcalendar" | "lent" | "mcp-bearer";
+  kind: "agents" | "connectors" | "computer" | "browser" | "hooks" | "phone" | "data" | "email" | "device" | "icloudcalendar" | "lent" | "signed-in";
   skillAuthoring: boolean;
   createdBots: number;
   createdRooms?: number;
@@ -1603,11 +1603,12 @@ type InternalCapability = {
   /** attach_file may also deliver files saved outside the conversation's folders. Never on a Cloud home or a hosted workspace. */
   deliversSavedFiles?: boolean;
   turnStartedAt?: number;
-  roomPosts?: number; delegatedThisTurn?: Set<string>;
+  roomPosts?: number;
+  delegatedThisTurn?: Set<string>;
   externalRuntime?: ExternalRuntimeGrant;
   /** A Team Cloud member's own connected-apps bridge: their person key. */
   connectorsFor?: string;
-  gmailDrafts?: Set<string>; mcpBearer?: { name: string; url: string; oauth: McpBearerOAuth; brokered?: boolean };
+  gmailDrafts?: Set<string>;
 };
 const MAX_ATTACHED_FILES_PER_TURN = 10;
 const MAX_ROOM_POSTS_PER_TURN = 3;
@@ -1664,13 +1665,13 @@ const enginePrestart = createEnginePrestart({ adapter: (id) => registry.get(id)?
   folder: (botId, threadId) => { const bot = store.projectBotForTask(botId, threadId), instance = bot && registry.get(bot.modelSelection.instanceId); if (!bot || !instance || !supportsWorkspaceFiles(instance.driverKind)) return null; ensureWorkspace(botId, appLanguage()); return ensureTaskWorkspaceWithSkills(botId, threadId, skillsHost.turnImports(bot, threadId, instance)) ?? null; },
   refused: (botId, threadId) => { const bot = store.projectBotForTask(botId, threadId); try { assertWithinBudget(cfg, DATA_DIR); } catch { return true; } return !bot || Boolean(bot.approvalGrant) || providerInstancesChanging.has(bot.modelSelection.instanceId) || limitTakeover.stillSignedOut(bot.modelSelection.instanceId) || botAtThreadCapacity(botId, threadId) || Boolean(botHolds.text(botId, threadLanguage(threadId)) ?? starterCaps.pausedText(botId, threadLanguage(threadId), threadId)) || prestartClosed(bot, store.taskByThread(botId, threadId), registry.lastSnapshot(bot.modelSelection.instanceId)); }, desktop: () => DESKTOP_MANAGED, botOf: (threadId) => store.botByThread(threadId)?.id ?? null, cursor: (botId, threadId, instanceId) => { const task = store.taskByThread(botId, threadId); return task?.lastInstanceId === instanceId ? task.resumeCursors[instanceId] : undefined; } }); onThreadMade(enginePrestart.threadMade); onThreadSeen(enginePrestart.threadSeen); const preparedThreads = createPreparedThreads({ file: join(DATA_DIR, "prepared-threads.json"), blank: (threadId) => store.messagesFor(threadId).length === 0, busy: (botId, threadId) => threadBusy(botId, threadId), remove: (botId, threadIds) => { taskRoutes.deleteTasks(botId, threadIds); } });
 
-function sessionGrants({ generation: _turn, depth: _depth, roomHandoffId: _handoff, skillAuthoring: _skills, mcpBearer, ...grants }: Omit<InternalCapability, "orphanExpiresAt">): string {
+function sessionGrants({ generation: _turn, depth: _depth, roomHandoffId: _handoff, skillAuthoring: _skills, ...grants }: Omit<InternalCapability, "orphanExpiresAt">): string {
   const thread = botForThread(grants.botId, grants.threadId);
-  return JSON.stringify({ ...grants, ...(mcpBearer ? { mcpBearer: [mcpBearer.name, mcpBearer.url] } : {}), approval: thread ? approvalModeFor(thread) : null });
+  return JSON.stringify({ ...grants, approval: thread ? approvalModeFor(thread) : null });
 }
 
 function sessionBearer(capability: Omit<InternalCapability, "orphanExpiresAt">): string {
-  return bearerForGrants(sessionCredentials, capability.threadId, `${capability.botId} ${capability.kind}${capability.connectorsFor ? ` ${capability.connectorsFor}` : ""}${capability.mcpBearer ? ` ${capability.mcpBearer.name}` : ""}`, sessionGrants(capability));
+  return bearerForGrants(sessionCredentials, capability.threadId, `${capability.botId} ${capability.kind}${capability.connectorsFor ? ` ${capability.connectorsFor}` : ""}`, sessionGrants(capability));
 }
 
 function mintInternalCapability(capability: Omit<InternalCapability, "orphanExpiresAt" | "turnStartedAt">, { perTurn = false } = {}): string {
@@ -2773,6 +2774,12 @@ const skillsHost = createSkillsLibraryHost({ store, cfg, appendSkillRequestCard,
     ? localVmTargetForStatus(bot.id, threadId).workspaceDir : undefined,
   skillDeviceIds: (bot) => { let team: TeamComputerRecord[] = []; try { team = teamComputers.list(); } catch {} return deviceIdsForBot(bot, { cfg, localAvailable: !CLOUD_HOME && !HOSTED_WORKSPACE, cloudHome: Boolean(CLOUD_HOME), teamComputers: team }); } });
 const { listBotSkills, readBotSkillFile, toggleWorkspaceSkill } = skillsHost; const cloudConnections = createCloudConnectionsHost({ cloudHome: CLOUD_HOME, ownHome: ownHome.owner, config: () => cfg, environmentId: ENVIRONMENT_ID, mcpOAuth, heldKeys, mcpKeys: (name) => mcpKeys.given(name), dataDir: DATA_DIR, email: { accounts: () => emailService.store.list(), adopt: (accounts) => emailService.adopt(accounts) }, stayedNotices: { bots: () => store.bots, language: (threadId) => threadLanguage(threadId), say: (threadId, text, kind) => { store.appendMessage(threadId, kind === "line" ? { role: "bot", kind: "text", text } : { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } }); }, notify: (text, bot, threadId) => notify(buildNoticeNotification(bot, threadId, text)), lent: (runsOn) => { const at = sharedComputers.runsOn(CLOUD_HOME_LENDER, runsOn); return Boolean(at.online ?? at.known?.lent); } }, engines: async () => selectableInstances(await registry.describe()).filter((instance) => readyToRun(instance, selectionContext)).map((instance) => instance.instanceId) }); const lentMcp = createLentMcp({ cfg: () => cfg, keys: mcpKeys, computers: sharedComputers, policy: (servers) => managedPolicy.filterMcp(servers), bot: (id) => store.bot(id), principal: (turn) => (CLOUD_TEAM || !botLending() ? null : sharedComputerPrincipal(turn)), notice: (turn) => (CLOUD_HOME ? cloudLendingRefusalNotice(turn) : null), refusal: (turn) => (CLOUD_HOME ? cloudLendingRefusalForBot(turn) : null), ready: async (turn) => { await lendingMemory?.prime(turn.botId); }, mint: (turn) => mintInternalCapability({ ...turn, kind: "lent", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }), active: (turn) => activeInternalGenerationByThread.get(turn.threadId) === turn.generation, origin: `http://127.0.0.1:${PORT}`, personal: CLOUD_PERSONAL, place: CLOUD_HOME ? "My Cloud" : "this server" }); // Security: a team Cloud lends nothing, so nobody's own computer serves its bots.
+const signedInMcp = createSignedInMcp({
+  server: async (at, name) => { const bot = botForThread(at.botId, at.threadId); return bot ? mcpServersHost.current(bot, name) : undefined; },
+  signIn: (at, name, url) => teamConnections.turnMcpOAuth(at.threadId, activeInternalGenerationByThread.get(at.threadId), name, url),
+  mint: (turn) => (activeInternalGenerationByThread.get(turn.threadId) === turn.generation ? mintInternalCapability({ ...turn, kind: "signed-in", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }) : null),
+  holder: (authorization) => bearerHolder(sessionCredentials, authorization, "signed-in"), origin: `http://127.0.0.1:${PORT}`,
+}); ROUTES.push(signedInMcp.route);
 const skillBatchHost = createSkillBatchHost({ store, dataDir: DATA_DIR, editable: (botId, name) => skillsHost.editable(botId, name), read: (bot, name) => readBotSkillFile(bot, name), noteSkillChange: (botId, threadId) => skillReview.noteSkillChange(botId, threadId), answerCardNode });
 const emailHost = createEmailHost({ service: emailService, dataDir: DATA_DIR, bot: (id) => store.bot(id), inRoom: (threadId) => Boolean(store.groupByThread(threadId)), appendMessage: (threadId, message) => { store.appendMessage(threadId, message as Parameters<typeof store.appendMessage>[1]); }, appAllowed: () => managedPolicy.appAllowed("email"), onChange: (listener) => store.onChange(listener as never) });
 const iCloudCalendarHost = createICloudCalendarHost({ service: iCloudCalendarService, dataDir: DATA_DIR, bot: (id) => store.bot(id), appAllowed: () => managedPolicy.appAllowed("icloudcalendar") });
@@ -7641,8 +7648,8 @@ async function beginTurn(
       if (apps) Object.assign(integrations, apps);
       // User MCP servers' tools are never pre-allowed: every call rides the normal permission flow.
       if (custom) {
-        attachCustomMcp(integrations, { ...custom, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: dispatchClaimId }) }, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) }));
-        if (Object.keys(custom).length) { Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope)); attachMcpAuth(integrations, custom, { botId: bot.id, threadId, generation: dispatchClaimId, port: PORT }, (t, g, n, u) => teamConnections.turnMcpOAuth(t, g, n, u), (n, u, oauth, brokered) => mintInternalCapability({ botId: bot.id, threadId, generation: dispatchClaimId, depth: 0, kind: "mcp-bearer", skillAuthoring: false, createdBots: 0, openedThreads: 0, mcpBearer: { name: n, url: u, oauth, brokered } }, { perTurn: true }), isBrokeredMcp); }
+        attachCustomMcp(integrations, { ...custom, ...signedInMcp.mounts(custom, { botId: bot.id, threadId, generation: dispatchClaimId }), ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: dispatchClaimId }) }, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) }));
+        if (Object.keys(custom).length) Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope));
       }
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while its tools were prepared"); const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
       if (worksInWorkspace) {
@@ -9499,7 +9506,7 @@ async function runClaimedGroupMemberTurn(
     return true;
   }
   if (instance.adapter.capabilities.customMcp === true) {
-    const served = await mcpServersHost.prepare(bot).then(async () => { const mcp = await teamConnections.turnMcp(bot, threadId, internalGeneration); if (lentMcp.elsewhere(bot)) await lendingMemory?.prime(bot.id); return mcp; }), custom = { ...served, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: internalGeneration }) }; attachCustomMcp(integrations, custom, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) })); Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope)); attachMcpAuth(integrations, custom, { botId: bot.id, threadId, generation: internalGeneration, port: PORT }, (t, g, n, u) => teamConnections.turnMcpOAuth(t, g, n, u), (n, u, oauth, brokered) => mintInternalCapability({ botId: bot.id, threadId, generation: internalGeneration, depth: 0, kind: "mcp-bearer", skillAuthoring: false, createdBots: 0, openedThreads: 0, mcpBearer: { name: n, url: u, oauth, brokered } }, { perTurn: true }), isBrokeredMcp);
+    const served = await mcpServersHost.prepare(bot).then(async () => { const mcp = await teamConnections.turnMcp(bot, threadId, internalGeneration); if (lentMcp.elsewhere(bot)) await lendingMemory?.prime(bot.id); return mcp; }), custom = { ...served, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: internalGeneration }) }; attachCustomMcp(integrations, { ...custom, ...signedInMcp.mounts(served, { botId: bot.id, threadId, generation: internalGeneration }) }, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) })); Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope));
   }
   // An interrupt during connected-app setup must still stop the queued room operation before it starts a process.
   if (isCancelled?.()) return false;
@@ -12613,7 +12620,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         ? "data"
         : path === EMAIL_INTERNAL_MCP_PATH ? "email" : path === ICLOUD_CALENDAR_INTERNAL_MCP_PATH ? "icloudcalendar"
         : path === PHONE_INTERNAL_MCP_PATH
-        ? "device" : isLentMcpPath(path) ? "lent" : isMcpBearerPath(path) ? "mcp-bearer"
+        ? "device" : isLentMcpPath(path) ? "lent"
         : path === "/api/internal/phone/claim"
         ? "phone"
         : path.startsWith("/api/internal/connectors/")
@@ -12701,7 +12708,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const refused = internalBodyRefusal(body, internalSender.id, internalCapability.threadId); if (refused) return json(res, refused.status, { error: refused.error });
         return json(res, 200, ingestEngineHook(internalCapability, body, req.headers.authorization, turnEnded));
       }
-      if (await dispatchRoutes([createInternalMcpBearerRoutes({ capability: internalCapability, readBody: readInternalBody, requireActive: requireActiveInternalCapability, isEnabled: (name) => { const raw = cfg.mcpServers?.[name]; if (raw === undefined) return true; const parsed = parseStoredMcpServer(name, raw); return parsed.ok && parsed.server.enabled; }, onToken: refreshBrokeredMcpBearer }), createInternalToolResultRoutes({ capability: internalCapability, readBody: readInternalBody, toolResults })], { req, res, url, path, method, auth, json, readBody })) return;
+      if (await dispatchRoutes([createInternalToolResultRoutes({ capability: internalCapability, readBody: readInternalBody, toolResults })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/options-card") {
         if (!connectorThread(internalSender.id, internalCapability.threadId)) {
           return json(res, 403, { error: "source conversation does not belong to sender" });
