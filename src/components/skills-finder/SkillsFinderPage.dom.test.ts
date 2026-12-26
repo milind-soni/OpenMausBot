@@ -168,6 +168,80 @@ describe("Skills Finder window", () => {
     expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "closeSkills" });
   });
 
+  describe("with work under way", () => {
+    /** The server's answer to the work, while it waits for one. */
+    let end: ((answer: object, status?: number) => void) | undefined;
+    const begin = async () => {
+      const page = mount();
+      await vi.waitFor(() => expect(page.dialog.querySelector("[data-finder-row]")).toBeTruthy());
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => {
+        end = (answer, status = 200) => { end = undefined; resolve(Response.json(answer, { status })); };
+      })));
+      flushSync(() => page.dialog.querySelector<HTMLElement>("[data-finder-row]")!.click());
+      return page;
+    };
+    const duplicate = () => press("d", { metaKey: true });
+    const newSkill = () => {
+      press("n", { metaKey: true });
+      const name = document.querySelector<HTMLInputElement>('[aria-labelledby="finder-quick-prompt-title"] input')!;
+      flushSync(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "demo");
+        name.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      flushSync(() => name.form!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    };
+    const askForChat = async ({ backRef, dispatch }: ReturnType<typeof mount>, ask = () => backRef.current!(true)) => {
+      await vi.waitFor(() => expect(end).toBeTruthy());
+      flushSync(ask);
+      press("Escape");
+      expect(dispatch).not.toHaveBeenCalled();
+    };
+    const goes = { type: "closeSkills" }, copied = { skill: { id: "ws:demo-2", name: "demo-2" } };
+
+    it.each([["a chat link", true], ["a chat opened behind it", false]])("lets it end, then makes way for %s", async (_, link) => {
+      const page = await begin();
+      duplicate();
+      await askForChat(page, link ? undefined : () => page.now({ skillsFinder: { left: 1 } }));
+      end!(copied);
+      await vi.waitFor(() => expect(page.dispatch).toHaveBeenCalledExactlyOnceWith(goes));
+    });
+
+    it.each([["below the skills", duplicate], ["in a prompt", newSkill]])("stays when it failed, so the error %s is read", async (_, work) => {
+      const page = await begin();
+      work();
+      await askForChat(page);
+      end!({ error: "No room left" }, 500);
+      await vi.waitFor(() => expect(document.body.textContent).toContain("No room left"));
+      expect(page.dispatch).not.toHaveBeenCalled();
+    });
+
+    it("makes way although a prompt had failed earlier and is closed again", async () => {
+      const page = await begin();
+      newSkill();
+      await vi.waitFor(() => expect(end).toBeTruthy());
+      end!({ error: "No room left" }, 500);
+      await vi.waitFor(() => expect(document.body.textContent).toContain("No room left"));
+      press("Escape");
+      expect(document.body.textContent).not.toContain("No room left");
+      duplicate();
+      await askForChat(page);
+      end!(copied);
+      await vi.waitFor(() => expect(page.dispatch).toHaveBeenCalledExactlyOnceWith(goes));
+    });
+
+    it("lets the person answer what it asks first", async () => {
+      vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("https://github.com/acme/skills");
+      const page = await begin();
+      press("v", { metaKey: true });
+      await askForChat(page);
+      end!({ conflicts: [{ name: "demo", identical: false, existingScope: { allBots: true, departments: [], bots: [] } }] }, 409);
+      await vi.waitFor(() => expect(document.querySelector('[aria-labelledby="skill-collision-title"]')).toBeTruthy());
+      expect(page.dispatch).not.toHaveBeenCalled();
+      press("Escape");
+      expect(page.dispatch).toHaveBeenCalledExactlyOnceWith(goes);
+    });
+  });
+
   // A colleague's chat is open behind the window.
   const behind = store.reducer({
     ...store.initialState, hydrated: true, config: { team: { name: "Acme" } }, activeView: "direct", directPeer: "ann@acme.test", selectedId: "a",

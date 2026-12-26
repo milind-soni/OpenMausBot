@@ -2,11 +2,12 @@ import type { EffectCallback } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialState, type Action, type AppState, type Bot } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ effects: [] as EffectCallback[], link: null as string | null, showThreads: true }));
+const fixture = vi.hoisted(() => ({ effects: [] as EffectCallback[], link: null as string | null, showThreads: true, asked: { current: null as unknown } }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: () => [fixture.link, (next: string | null) => { fixture.link = next; }],
   useEffect: (effect: EffectCallback) => { fixture.effects.push(effect); },
+  useRef: () => fixture.asked,
 }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => fixture.showThreads }));
 
@@ -28,7 +29,7 @@ function render(state: AppState, dispatch: (action: Action) => void) {
   return fixture.effects.map((effect) => effect());
 }
 
-afterEach(() => { vi.unstubAllGlobals(); fixture.effects = []; fixture.link = null; fixture.showThreads = true; });
+afterEach(() => { vi.unstubAllGlobals(); fixture.effects = []; fixture.link = null; fixture.showThreads = true; fixture.asked.current = null; });
 
 describe("useExternalChatLinks", () => {
   it("opens a saved app's link on the apps page, in that app's view", async () => {
@@ -82,14 +83,22 @@ describe("useExternalChatLinks", () => {
     ]);
   });
 
-  it("asks the Skills window to close first, and opens the link once it has", () => {
+  it("asks the Skills window once to close, however often the app is drawn, and opens the link when it has", () => {
     vi.stubGlobal("window", {});
-    fixture.link = "openmausbot://bot/scout";
+    fixture.link = "openmausbot://bot/gone";
     const dispatch = vi.fn(), dismissFinder = vi.fn();
-    fixture.effects = [];
-    useExternalChatLinks({ ...loaded, skillsFinder: {} }, dispatch, dismissFinder);
-    fixture.effects.forEach((effect) => effect());
+    const covered = () => {
+      fixture.effects = [];
+      useExternalChatLinks({ ...loaded, skillsFinder: {} }, dispatch, dismissFinder);
+      fixture.effects.forEach((effect) => effect());
+    };
+    covered();
+    covered();
     expect(dismissFinder).toHaveBeenCalledOnce();
+    fixture.link = "openmausbot://bot/scout";
+    covered();
+    covered();
+    expect(dismissFinder, "once more for another link").toHaveBeenCalledTimes(2);
     expect(dispatch).not.toHaveBeenCalled();
     render(loaded, dispatch);
     expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "select", id: "scout" }, { type: "revealThread", threadId: "scout-main" }]);
@@ -175,9 +184,11 @@ describe("useDesktopNotificationOpens", () => {
     opens(loading, dispatch);
     expect(dispatch).not.toHaveBeenCalled();
     const dismissFinder = vi.fn();
-    fixture.effects = [];
-    useDesktopNotificationOpens({ ...ready, skillsFinder: {} }, dispatch, dismissFinder);
-    fixture.effects.forEach(effect => effect());
+    for (let draws = 0; draws < 2; draws++) {
+      fixture.effects = [];
+      useDesktopNotificationOpens({ ...ready, skillsFinder: {} }, dispatch, dismissFinder);
+      fixture.effects.forEach(effect => effect());
+    }
     expect(dismissFinder).toHaveBeenCalledOnce();
     expect(dispatch).not.toHaveBeenCalled();
     opens(ready, dispatch);

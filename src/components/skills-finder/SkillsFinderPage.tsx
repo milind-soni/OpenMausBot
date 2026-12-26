@@ -651,9 +651,12 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
     if (focusPendingEditor()) return;
     dispatch({ type: "closeSkills" });
   };
-  // `leaving`: a chat link or a notification leads elsewhere, so what is open in the window goes with it; unsaved text stays.
+  const leaves = useRef(false);
+  // `leaving`: a chat link or a notification leads elsewhere, so what is open in the window goes with it; unsaved text
+  // stays. Work under way ends first: what it asks is answered, and an error keeps the window open to be read.
   const back = (leaving?: boolean) => {
-    if (leaving && !busy && !pendingEditor()) return dispatch({ type: "closeSkills" });
+    if (leaving && busy) { leaves.current = true; return; }
+    if (leaving && !pendingEditor()) return dispatch({ type: "closeSkills" });
     if (collisionItem && !busy) return closeCollision();
     if (pluginReview && !busy) return closePluginReview();
     if (prompt && !busy) return setPrompt(null);
@@ -662,6 +665,11 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
   useImperativeHandle(backRef, () => back);
   // Another chat or page opened behind the window: from a notification the browser showed, or a bot just made from the app's menu.
   useEffect(() => { if (left) back(true); }, [left]);
+  useEffect(() => {
+    if (busy || collisionItem || pluginReview || !leaves.current) return;
+    leaves.current = false;
+    if (!statusError && !(prompt && promptError)) back(true);
+  }, [busy, collisionItem, pluginReview]);
   useModalDialog(dialog, () => {
     if (query && document.activeElement === searchRef.current) return setQuery("");
     close();
