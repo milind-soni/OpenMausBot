@@ -69,7 +69,7 @@ export function pageForLink(section: BotSettingsSection, link: PanelLink | null,
   const ours = link?.section === section ? link : null;
   const target = linkTarget(section, link);
   // Who can use the bot is set in Share, and a browser's sign-ins sit with the computer they are used on.
-  const page = section === "slack" ? "more" : section === "visibility" || ours?.page === "visibility" ? null
+  const page = section === "slack" ? "more" : section === "visibility" || section === "channels" || ours?.page === "visibility" ? null
     : ours?.page === "browser" ? "computer"
     : ours?.anchor && CARD_PAGE[ours.anchor] ? CARD_PAGE[ours.anchor]!
     : target.popup ? POPUP_PAGE[target.popup]

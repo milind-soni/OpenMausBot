@@ -38,6 +38,8 @@ export interface TypedStop {
   personPresent: boolean;
   /** A message an app sent on the person's behalf is never a stop. */
   fromApp: boolean;
+  /** A channel sender may stop the thread it wrote in, never every task of the bot. */
+  fromChannel?: boolean;
   /** This thread's turn is running now. */
   busy: boolean;
   /** The rest of the person's message row, as the busy branch would have recorded it. */
@@ -69,7 +71,7 @@ export function createPersonStop(deps: PersonStopDeps) {
   async function stopOnTypedCommand(input: TypedStop): Promise<{ ok: true; threadId: string; message: Message } | null> {
     const { botId, threadId, text, trigger, busy } = input;
     if (input.fromApp || (trigger.kind !== "user" && trigger.kind !== "owner") || !isStopCommand(text, store.bot(botId)?.name)) return null;
-    const everyone = addressesEveryone(text);
+    const everyone = addressesEveryone(text) && input.fromChannel !== true;
     if (!busy && !everyone && (input.row.via || deps.asking(threadId) || !deps.working(botId, threadId))) return null;
     const refusal = (id: string) => deps.stopRefusal?.(id, input.by ?? { admin: false }) ?? null;
     const refused = everyone ? null : refusal(threadId);

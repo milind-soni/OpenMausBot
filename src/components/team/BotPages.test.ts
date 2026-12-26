@@ -46,7 +46,7 @@ describe("the rows of the column", () => {
 
 describe("a link into the settings", () => {
   it.each<[string, BotPage | null]>([
-    ["overview", null], ["identity", null], ["history", null], ["usage", null], ["visibility", null],
+    ["overview", null], ["identity", null], ["history", null], ["usage", null], ["visibility", null], ["channels", null],
     ["soul", "instructions"], ["model", "model"], ["memory", "memory"], ["skills", "skills"], ["routines", "automations"],
     ["access", "computer"], ["permissions", "approvals"], ["voice", "voice"], ["slack", "more"], ["vault", "vault"], ["library", "files"],
   ])("to %s lands on %s", (section, page) => {
@@ -55,7 +55,7 @@ describe("a link into the settings", () => {
   });
 
   it("covers every section there is", () => {
-    expect(BOT_SECTIONS).toHaveLength(16);
+    expect(BOT_SECTIONS).toHaveLength(17);
   });
 
   it.each<[string, BotPage | null]>([

@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 import { EMAIL_FILE, EMAIL_KEY_FILE } from "../../email/store.ts";
 import { ICLOUD_CALENDAR_FILE, ICLOUD_CALENDAR_KEY_FILE } from "../../icloud-calendar/store.ts";
+import { CHANNELS_FILE, CHANNELS_KEY_FILE } from "../../channels/store.ts";
 import type { DoctorCheck } from "../types.ts";
 import { windowsAclCheck } from "./windows-secret-acl.ts";
 
@@ -15,6 +16,8 @@ export const SECRET_FILES = [
   "telegram-key", "telegram.json.enc",
   // The Vault's own files: its key unseals every saved login, secret and TOTP seed, and the two blobs are those secrets.
   "logins-key", "logins.json.enc", "member-secrets.json.enc",
+  // External chat bot tokens and conversation state, sealed under the channel key.
+  CHANNELS_KEY_FILE, CHANNELS_FILE,
   // The mailbox store's key unseals every saved mailbox password, and the blob is those passwords.
   EMAIL_KEY_FILE, EMAIL_FILE,
   // The iCloud Calendar store's key unseals its app-specific password, and the blob is that password.
