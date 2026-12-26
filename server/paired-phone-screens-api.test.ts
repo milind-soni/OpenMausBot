@@ -133,6 +133,22 @@ describe("phone screens on a desktop pairing", () => {
     expect((await phone("POST", `/api/bots/${bot.id}/skills/not-a-skill/all-bots`)).status).toBe(404);
   });
 
+  it("duplicates a bot with its look, model and restrictions, archives a Chief of Staff, and never makes a copy on This computer", async () => {
+    const source = (await owner("POST", "/api/bots", { name: "Ledger", title: "Books", visibility: "admins" })).body.bot;
+    expect((await owner("PATCH", `/api/bots/${source.id}`, { soul: "Keeps the books.", computer: "local", notifications: false, chiefOfStaff: true })).status).toBe(200);
+    const copied = await phone("POST", `/api/bots/${source.id}/duplicate`);
+    expect(copied.status, copied.text).toBe(201);
+    expect(copied.body.bot).toMatchObject({ name: "Ledger copy", title: "Books", soul: "Keeps the books.", visibility: "admins", notifications: false, modelSelection: source.modelSelection });
+    expect(copied.body.bot.id).not.toBe(source.id);
+    expect(copied.body.bot.computer).not.toBe("local");
+    expect(copied.body.bot.chiefOfStaff).toBeFalsy();
+    expect((await owner("POST", `/api/bots/${source.id}/duplicate`)).body.bot.computer).toBe("local");
+    expect((await phone("POST", "/api/bots/no-such-bot/duplicate")).status).toBe(404);
+    const archived = await phone("PATCH", `/api/bots/${source.id}`, { chiefOfStaff: false });
+    expect(archived.status, archived.text).toBe(200);
+    expect(archived.body.bot.chiefOfStaff).toBeFalsy();
+  });
+
   it("changes Settings › Bots: your name, rules for every bot, New bot defaults and the limits, never This computer", async () => {
     const named = await phone("PUT", "/api/config", { profile: { name: "Omar", email: "omar@example.com" } });
     expect(named.status, named.text).toBe(200);

@@ -332,8 +332,9 @@ export function createProxyHandler(options: ProxyOptions) {
     // githubSignIn: the owner's GitHub sign-in routes.
     // storage: the attachments store's size and its clear.
     // botAccess: a bot's tool budget, the connected apps' tools, copying app access to other bots with undo, and who a bot reports to.
+    // botLifecycle: duplicating a bot on the computer (POST /api/bots/:id/duplicate) and archiving a Chief of Staff.
     // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, ...writeLists } };
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, botLifecycle: 1, ...writeLists } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan", settings?: string): void {
     const target = requestTarget(req.url);

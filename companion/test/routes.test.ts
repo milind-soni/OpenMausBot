@@ -239,6 +239,7 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/skills/release-notes/all-bots"],
     ["DELETE", "/api/bots/bot_123/skills/release-notes/all-bots"],
     ["POST", "/api/bots/bot_123/skill-review"],
+    ["POST", "/api/bots/bot_123/duplicate"],
     ["POST", "/api/bots/bot_123/context"],
     ["POST", "/api/bots/bot_123/tasks/th_1/forks"],
     ["POST", "/api/bots/bot_123/tasks/th_1/title"],
@@ -1053,6 +1054,12 @@ it("opens using a skill on every bot and reviewing a conversation now, and nothi
     ["GET", "/api/bots/bot_123/skills/release-notes/all-bots"], ["PUT", "/api/bots/bot_123/skills/release-notes/all-bots"], ["POST", "/api/bots/bot_123/skills/release-notes/all-bots/x"],
     ["POST", "/api/bots/bot_123/skills/Release_Notes/all-bots"], ["GET", "/api/bots/bot_123/skill-review"], ["POST", "/api/bots/bot_123/skill-review/x"],
   ] as Array<[string, string]>) {
+    expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  }
+});
+
+it("opens duplicating a bot, and nothing beside it", () => {
+  for (const [method, path] of [["GET", "/api/bots/bot_123/duplicate"], ["PUT", "/api/bots/bot_123/duplicate"], ["POST", "/api/bots/bot_123/duplicate/x"], ["POST", "/api/bots/duplicate"]] as Array<[string, string]>) {
     expect(allowed(method, path), `${method} ${path}`).toBe(false);
   }
 });
