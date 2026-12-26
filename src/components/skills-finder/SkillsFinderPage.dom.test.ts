@@ -171,6 +171,19 @@ describe("Skills Finder window", () => {
     expect(dialog.parentElement!.className.split(" ")).toContain(`z-${settings}`);
   });
 
+  it.each([[undefined, "0px"], ["darwin", "40px"], ["win32", "40px"], ["linux", "0px"]])("filling the window it stays clear of what is along the edges of the app's window (%s)", (platform, bar) => {
+    if (platform) vi.stubGlobal("ogb", { platform });
+    const { dialog } = mount();
+    const frame = dialog.parentElement!, classes = (element: HTMLElement) => element.className.split(" ");
+    expect(frame.style.getPropertyValue("--window-bar"), "the Mac's window buttons and the places' tabs").toBe(bar);
+    flushSync(() => dialog.querySelector<HTMLButtonElement>('button[aria-label="Maximize"]')!.click());
+    expect(frame.dataset.filled).toBe("true");
+    for (const filled of ["max-md:", "data-[filled=true]:"]) expect(classes(frame)).toEqual(expect.arrayContaining([`${filled}pt-(--window-bar)`, `${filled}pl-[var(--rail-beside,0px)]`]));
+    for (const filled of ["max-md:", "data-[expanded=true]:"]) {
+      expect(classes(dialog), "a phone's status bar and home indicator").toEqual(expect.arrayContaining([`${filled}pt-[env(safe-area-inset-top)]`, `${filled}pb-[env(safe-area-inset-bottom)]`]));
+    }
+  });
+
   it("closes a nested prompt first and only dismisses on the backdrop", () => {
     const { dialog, dispatch } = mount();
     press("n", { metaKey: true });
