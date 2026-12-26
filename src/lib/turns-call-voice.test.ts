@@ -61,6 +61,15 @@ describe("TurnsCallVoice", () => {
     expect(voice.speaking || voice.writing).toBe(false);
   });
 
+  it("says only the saved words when they arrive while the splitter still works on the written ones", async () => {
+    const answers: Array<() => void> = [];
+    const { voice, said } = call((text) => new Promise((resolve) => { answers.push(() => resolve(split(text))); }));
+    voice.streamed([item("late", "The old first sentence. The second one is long enough.")]);
+    voice.message({ id: "m", itemId: "late", turnId: "t1", text: "A new first sentence. And the end of it." });
+    while (answers.length) { answers.shift()!(); await settle(); }
+    expect(said).toEqual(["A new first sentence.", "And the end of it."]);
+  });
+
   it("says the whole reply when the splitter was out of reach only while it was written", async () => {
     let down = true;
     const { voice, said, failed } = call(async (text) => { if (down) throw new Error("offline"); return split(text); });

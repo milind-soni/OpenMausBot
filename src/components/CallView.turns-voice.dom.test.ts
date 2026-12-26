@@ -18,6 +18,7 @@ let prepareGate: Promise<void> | null;
 const sounding = new Set<FakeAudio>();
 let run = 0;
 let overVoice = 0;
+let capturing = false;
 
 class FakeAudio {
   playbackRate = 1;
@@ -26,15 +27,15 @@ class FakeAudio {
   onerror: (() => void) | null = null;
   ontimeupdate: (() => void) | null = null;
   constructor(public src: string) {}
-  async play() { sounding.add(this); log.push(this.src); }
+  async play() { if (capturing) overVoice += 1; sounding.add(this); log.push(this.src); }
   pause() { if (sounding.delete(this)) log.push(`cut ${this.src}`); }
 }
 
 let transcripts: Array<(line: { text?: string; partial?: boolean }) => void> = [];
 const bridge = {
   platform: "darwin",
-  speechStart: async () => { if (sounding.size) overVoice += 1; log.push("mic"); },
-  speechStop: async () => {},
+  speechStart: async () => { if (sounding.size) overVoice += 1; capturing = true; log.push("mic"); },
+  speechStop: async () => { capturing = false; },
   speechFinish: async () => {},
   onSpeechTranscript: (cb: (line: { text?: string; partial?: boolean }) => void) => { transcripts.push(cb); return () => { transcripts = transcripts.filter((one) => one !== cb); }; },
   onSpeechEnd: () => () => {},
@@ -133,6 +134,7 @@ beforeEach(() => {
   sounding.clear();
   run += 1;
   overVoice = 0;
+  capturing = false;
   onScreen = true;
   vi.stubGlobal("Audio", FakeAudio);
   vi.spyOn(URL, "createObjectURL").mockImplementation((clip) => (clip as Blob & { said: string }).said);
@@ -159,7 +161,7 @@ beforeEach(() => {
   show();
 });
 afterEach(() => {
-  expect(overVoice, "the microphone opened over the bot's voice").toBe(0);
+  expect(overVoice, "the microphone was open over the bot's voice").toBe(0);
   flushSync(() => root.unmount());
   container.remove();
   endCall();
@@ -283,6 +285,16 @@ describe("a Take turns call reads a reply while it is written", () => {
   });
 });
 
+it("closes the microphone before it says a message that comes while it listens", async () => {
+  expect(capturing).toBe(true);
+  await row({ kind: "text", text: ONE });
+  expect(sounding.size).toBe(1);
+  expect(capturing).toBe(false);
+  await hearAll();
+  expect(clips()).toEqual(split(ONE));
+  expect(mics()).toBe(2);
+});
+
 describe("the microphone opens again", () => {
   it.each(["", "   ", "🎉"])("after a reply with nothing to say (%j)", async (text) => {
     await start();
@@ -375,6 +387,19 @@ describe("tool lines and several messages in one turn", () => {
     expect(clips()).toEqual(["running a command", ...split(TWO)]);
   });
 
+  it("open no microphone between a message with nothing to say and the line drawn with it", async () => {
+    await start();
+    await write("a", "   ");
+    const message = saved("a", "   ");
+    noteLiveReplyMessage(THREAD, message);
+    show({ busy: false, messages: [...bot.messages, message, { id: "t", role: "bot", kind: "activity", turnId: "turn-1", tool: { name: "Bash", spoken: "running a command" }, at: ++seq } as Message] });
+    await settle();
+    expect(clips()).toEqual(["running a command"]);
+    expect(mics()).toBe(1);
+    await hearAll();
+    expect(mics()).toBe(2);
+  });
+
   it("are all said when the page drew them in one go", async () => {
     await start();
     show({ messages: [...bot.messages, saved("a", ONE), { id: "t", role: "bot", kind: "activity", turnId: "turn-1", tool: { name: "Bash", spoken: "running a command" }, at: 9 } as Message, saved("b", TWO)] });
@@ -461,12 +486,13 @@ describe("interrupting", () => {
     await write("a", ONE);
     endCall("ada");
     expect(sounding.size).toBe(0);
-    expect(speechOwner({ bots: [bot], liveCall: null }, THREAD)).toBeNull();
+    const readAloud = (reply: { itemId: string }) => speechOwner({ bots: [bot], liveCall: null }, THREAD, 1, reply)?.botId;
+    expect(readAloud({ itemId: idOf("a") })).toBeUndefined();
+    forgetLiveReplies();
+    expect(readAloud({ itemId: idOf("a") })).toBeUndefined();
     await after();
     expect(mics()).toBe(1);
-    await start("turn-2");
-    await write("b", TWO, "turn-2");
-    expect(speechOwner({ bots: [bot], liveCall: null }, THREAD)?.botId).toBe("ada");
+    expect(readAloud({ itemId: idOf("b") })).toBe("ada");
   });
 
   it("by leaving the chat stops the sound, and the call ends", async () => {
@@ -589,6 +615,18 @@ describe("questions in the middle of a turn", () => {
     await hearAll();
     expect(clips().slice(split(ONE).length + prompts.length)).toEqual(split(TWO));
     expect(mics()).toBe(3);
+  });
+
+  it("are asked to the end when the person presses Stop, as the next yes still answers them", async () => {
+    await start();
+    await row(card());
+    const prompt = clips()[0];
+    sendStop(() => new Promise(() => {}), { type: "interrupt", botId: "ada", threadId: THREAD }, () => {});
+    await settle();
+    expect([...sounding].map((clip) => clip.src)).toEqual([prompt]);
+    expect(mics()).toBe(1);
+    await hearAll();
+    expect(phase()).toBe("listening");
   });
 
   it("are asked even after a message with nothing to say", async () => {

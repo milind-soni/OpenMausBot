@@ -9,7 +9,7 @@ const PIECES = [
   "This one is just short enough to be the first block all by itself, with nothing added. ",
   "Here is what I found. ", "The report is ready, and the numbers look fine this week. ", "Yes. ", "No! ", "Shall I send it? ",
   "This opening goes on and on past the first block limit, and then further still, until it finally ends somewhere over here. ",
-  "Run `git status --short` first. ", "Then `pnpm exec vitest run something. very long indeed that goes past forty` once. ",
+  "Run `git status --short` first. ", "Use a`this is a command. It has several sentences. Another one` here. ", "Then `pnpm exec vitest run something. very long indeed that goes past forty` once. ",
   "See [the full report. It is long](https://example.com/a/b?c=d) for more. ", "Also https://example.com/x.y/z is useful. ",
   "Look at this. ![a chart. Of sales](https://example.com/a.png) It went up. ", "It was [the first. One] we tried. ", "As [1] says. ",
   "This is **very important. Really** so. ", "And _that. One_ as well. ", "It costs ~~ten. Dollars~~ five now. ",

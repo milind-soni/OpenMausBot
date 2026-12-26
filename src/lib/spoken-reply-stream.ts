@@ -19,7 +19,6 @@ import type { RuntimeEvent } from "../../shared/runtime-events";
 import { currentCall } from "@/lib/call";
 import { callVoice } from "@/lib/live-call-voice";
 import { speaker, type SpeechStream } from "@/lib/tts";
-import { liveReplies } from "@/state/live-reply";
 import { speakableStreamText } from "./streamed-speech-text";
 import { heardOnCall } from "./turns-call-voice";
 import type { LiveCallState } from "../../shared/wire";
@@ -39,8 +38,8 @@ interface SpeechGateState {
 }
 
 /** The speak gates: a verbatim Live call this page holds in the thread speaks every reply there; otherwise the thread's
- * bot speaks its replies, and no call (in-app or live) holds the speaker. */
-export function speechOwner(state: SpeechGateState, threadId: string, playbackRate?: number): SpokenReplyOwner | null {
+ * bot speaks its replies, no call (in-app or live) holds the speaker, and no in-app call began to say this `reply`. */
+export function speechOwner(state: SpeechGateState, threadId: string, playbackRate?: number, reply?: { id?: string; itemId?: string }): SpokenReplyOwner | null {
   const owner = state.bots.find((b) => b.threadId === threadId || b.tasks?.some((task) => task.threadId === threadId));
   const verbatim = callVoice.speaksFor(threadId);
   if (verbatim) {
@@ -48,7 +47,7 @@ export function speechOwner(state: SpeechGateState, threadId: string, playbackRa
     return { botId: verbatim.botId, voiceId: verbatim.voiceId ?? owner?.voice, ...(rate !== undefined ? { playbackRate: rate } : {}), call: true };
   }
   const live = state.liveCall;
-  if (!owner?.speakReplies || currentCall() !== null || (live && live.status !== "ended" && live.botId === owner.id) || heardOnCall(liveReplies(threadId).at(-1))) return null;
+  if (!owner?.speakReplies || currentCall() !== null || (live && live.status !== "ended" && live.botId === owner.id) || heardOnCall(reply)) return null;
   const rate = owner.voicePlaybackRate ?? playbackRate;
   return { botId: owner.id, voiceId: owner.voice, ...(rate !== undefined ? { playbackRate: rate } : {}) };
 }

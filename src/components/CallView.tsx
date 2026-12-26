@@ -832,16 +832,18 @@ function Call({ bot }: { bot: Bot }) {
     if (voice) {
       const news = newSince(messages, spokenIds.current);
       const newest = news.findLast(isSpokenReply);
-      for (const message of news) {
-        spokenIds.current.add(message.id);
-        if (message.role === "bot" && message.kind === "text") {
-          const current = message === newest || (message.turnId !== undefined && message.turnId === newest?.turnId);
-          voice.message({ ...message, text: current ? message.text ?? "" : "" });
-        } else if (message.kind === "activity" && message.tool) {
-          if (isStoppedTurnName(message.tool.name)) voice.stopTurn(liveReplies(bot.threadId), message.turnId);
-          else if (message.tool.spoken && phaseRef.current !== "listening") voice.line(message.tool.spoken, message.turnId);
+      voice.together(() => {
+        for (const message of news) {
+          spokenIds.current.add(message.id);
+          if (message.role === "bot" && message.kind === "text") {
+            const current = message === newest || (message.turnId !== undefined && message.turnId === newest?.turnId);
+            voice.message({ ...message, text: current ? message.text ?? "" : "" });
+          } else if (message.kind === "activity" && message.tool) {
+            if (isStoppedTurnName(message.tool.name)) voice.stopTurn(liveReplies(bot.threadId), message.turnId);
+            else if (message.tool.spoken && phaseRef.current !== "listening") voice.line(message.tool.spoken, message.turnId);
+          }
         }
-      }
+      });
     }
     if (approval && askedApproval.current?.requestId !== approval.requestId && phaseRef.current !== "speaking") {
       askedApproval.current = {

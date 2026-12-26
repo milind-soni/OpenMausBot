@@ -3003,7 +3003,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             });
           }
           if (frame.message?.role === "bot" && frame.message?.kind === "text") {
-            const owner = speechOwner(stateRef.current, frame.threadId, stateRef.current.config?.tts?.playbackRate);
+            const owner = speechOwner(stateRef.current, frame.threadId, stateRef.current.config?.tts?.playbackRate, frame.message);
             spokenReplyStream.completeBotText(frame.threadId, frame.message.turnId, frame.message.text ?? "", owner, frame.message.id);
           }
           break;
@@ -3048,7 +3048,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           rawDispatch({ type: "groupDeleted", groupId: frame.groupId });
           break;
         case "runtime": {
-          spokenReplyStream.onRuntimeEvent(frame.event, speechOwner(stateRef.current, frame.event.threadId, stateRef.current.config?.tts?.playbackRate));
+          spokenReplyStream.onRuntimeEvent(frame.event, speechOwner(stateRef.current, frame.event.threadId, stateRef.current.config?.tts?.playbackRate, frame.event));
           const action = runtimeFrameAction(frame.event);
           if (action) rawDispatch(action);
           break;

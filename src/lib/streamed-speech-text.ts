@@ -15,6 +15,13 @@ const OPEN_TABLE_ROW = /(?:^|\n)[^\S\n]*\|[^\n]*$/;
 const OPEN_LINK = /!?\[[^\]]*(?:\](?:\([^)]*)?)?$/;
 /** Bold, italics, strikethrough or code that began in this paragraph and has not ended. */
 const OPEN_MARK = /(?<![\w\\*_~`])([*_]{1,3}|~~|`+)(?=\S)(?:(?!\1|\n\n)[^])*$/;
+/** Code is code right behind a letter too, up to the end of its line. */
+const CODE = /`[^`\n]+`/g;
+function beforeOpenCode(text: string): string {
+  const line = text.lastIndexOf("\n") + 1;
+  const open = text.slice(line).replace(CODE, (code) => " ".repeat(code.length)).indexOf("`");
+  return open < 0 ? text : text.slice(0, line + open);
+}
 /** At the very end a marker can still open or close, or grow into a longer one. */
 const LAST_MARK = /[*_~`]+$/;
 /** A path is cut to its file name and a link to two words once they are whole. */
@@ -23,7 +30,7 @@ const OPEN_PATH = /(?:\bhttps?:[^\s)>]*|[\w.@/-]+)$/;
 /** The same, without the end of the text whose sound its next characters can still change: markdown that is not
  * finished yet, and the harness's own messages an engine leaks into a reply. */
 export function settledStreamText(buffer: string): string {
-  return speakableStreamText(stripLeakedSystemHarnessMessages(buffer)).replace(OPEN_TABLE_ROW, "").replace(OPEN_LINK, "").replace(OPEN_PATH, "").replace(LAST_MARK, "").replace(OPEN_MARK, "");
+  return beforeOpenCode(speakableStreamText(stripLeakedSystemHarnessMessages(buffer)).replace(OPEN_TABLE_ROW, "").replace(OPEN_LINK, "").replace(OPEN_PATH, "").replace(LAST_MARK, "").replace(OPEN_MARK, ""));
 }
 
 /** The splitter joins a shorter sentence to the one before it. */

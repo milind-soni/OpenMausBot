@@ -57,14 +57,16 @@ const over = (key: string) => {
   heard.add(key);
   if (heard.size > MAX_HEARD) heard.delete(heard.values().next().value!);
 };
-export function heardOnCall(streaming: LiveReplyItem | undefined): boolean {
-  return streaming?.itemId !== undefined && heard.has(streaming.itemId);
+export function heardOnCall(reply: { id?: string; itemId?: string } | undefined): boolean {
+  const key = reply?.itemId ?? reply?.id;
+  return key !== undefined && heard.has(key);
 }
 
 export class TurnsCallVoice {
   private parts: Part[] = [];
   private playing: { part: Part; stream: SpeechStream; closing: boolean } | null = null;
   private told = "";
+  private gathering = false;
   /** Lost replies that ended early: the blocks said so far, to go on from when the message comes. */
   private readonly unfinished = new Map<string, readonly string[]>();
 
@@ -81,6 +83,13 @@ export class TurnsCallVoice {
 
   get writing(): boolean {
     return this.parts.some((part) => !part.final);
+  }
+
+  /** Several rows the page drew at once: the call hears of them when all are in their places. */
+  together(rows: () => void): void {
+    this.gathering = true;
+    try { rows(); } finally { this.gathering = false; }
+    this.tell();
   }
 
   /** The replies as they stream; `lost` when words of the stream were missed. One saved as a message is left to `message`. */
@@ -154,11 +163,12 @@ export class TurnsCallVoice {
     this.next();
   }
 
-  /** The person stopped the turn (every turn, without an id): nothing it wrote is said any more. */
+  /** The person stopped the turn (every turn, without an id): nothing it wrote is said any more. A question being asked
+   * is asked to its end: the server may refuse the Stop, and then the next yes answers that question. */
   stopTurn(items: readonly LiveReplyItem[], turnId?: string): void {
     const stopped = (one: { turnId?: string }) => turnId === undefined || one.turnId === turnId;
     for (const item of items) if (item.itemId !== undefined && stopped(item)) over(item.itemId);
-    this.remove(stopped);
+    this.remove((part) => part.kind !== "prompt" && stopped(part));
     this.next();
   }
 
@@ -203,6 +213,7 @@ export class TurnsCallVoice {
           part.failure = error instanceof Error ? error.message : String(error);
           blocks = part.closedBlocks;
         }
+        if (!final && part.final) continue;
         this.close(part, final ? blocks : settledBlocks(blocks), final);
       }
       part.splitting = false;
@@ -308,6 +319,7 @@ export class TurnsCallVoice {
   }
 
   private tell(): void {
+    if (this.gathering) return;
     const now = `${this.speaking} ${this.writing}`;
     if (now === this.told) return;
     this.told = now;
