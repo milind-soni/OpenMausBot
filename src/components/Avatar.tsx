@@ -295,7 +295,7 @@ export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotPr
     <span
       {...avatarMarks("bot", "picture")}
       data-bot-state={mascotProps.state ?? "idle"}
-      className="relative block shrink-0 overflow-hidden bg-raised"
+      className="relative block shrink-0 overflow-hidden"
       style={{ width: size, height: size, borderRadius: radius }}
     >
       <img

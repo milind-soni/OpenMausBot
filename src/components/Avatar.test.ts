@@ -149,6 +149,14 @@ describe("theme hooks on faces", () => {
     expect(picture(), "a picture with no state is idle").toContain('data-bot-state="idle"');
   });
 
+  it("puts nothing behind a bot's picture, so a transparent one sits on the page as a mascot does", () => {
+    for (const avatarCrop of ["circle", "rounded", "square"] as const) {
+      const [frame] = renderBot({ avatarUrl: "/api/attachments/a.png", avatarCrop }).split("<img");
+      expect(frame, avatarCrop).toContain("overflow-hidden");
+      expect(frame, avatarCrop).not.toMatch(/\bbg-|background/);
+    }
+  });
+
   it("marks the person's picture and their initials", () => {
     expect(renderToStaticMarkup(createElement(InitialsAvatar, { initials: "AL", avatarUrl: "/api/attachments/me.png" }))).toMatch(/<img data-avatar="picture" data-avatar-kind="person"/);
     expect(renderToStaticMarkup(createElement(InitialsAvatar, { initials: "AL" }))).toMatch(/<div data-avatar="initials" data-avatar-kind="person"/);
