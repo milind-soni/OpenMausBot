@@ -65,9 +65,15 @@ export function isBotTextRow(message: Message, botId: string): boolean {
 
 /** A transcript row that draws nothing: a reaction, MausBot's follow-up (drawn under its intro), or a tool step or work
  * summary while tool calls are hidden. A plan step stays: it is the plan card. */
+/** A skill change already answered or expired ("Skill updated · Allowed"): a receipt, shown with the rest of the tool activity. */
+export function settledSkillCard(message: Message): boolean {
+  const card = message.kind === "options" ? message.card : undefined;
+  return Boolean(card && (card.skillRequest || card.skillBatch) && (card.answered || card.expired === true));
+}
+
 export function quietRow(message: Message, showToolCalls: boolean): boolean {
   if (message.reaction || message.helperFollowup) return true;
-  if (message.kind === "digest") return !showToolCalls;
+  if (message.kind === "digest" || settledSkillCard(message)) return !showToolCalls;
   if (message.kind !== "activity" || showToolCalls) return false;
   if (isPlanStep(message) || message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || isStatusActivity(message)) return false;
   return !(message.tool && failedTurnCause(message.tool.name) !== null);
