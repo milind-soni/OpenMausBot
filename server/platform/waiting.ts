@@ -33,7 +33,7 @@ export interface WaitingMessage {
 /** Messages that found no free place at their bot, held in memory only. The oldest goes first, but starting one of a
  * user's messages puts that user's others behind everyone who waits by then. The bot's own runs wait for the same places:
  * messages go before them, except that a run which waited RUN_FIRST_AFTER_MS and a message take turns. */
-export function createWaitingLine({ placeFree, places, now, runWaited = () => 0 }: {
+export function createWaitingLine({ placeFree, places, now, runWaited = () => 0, lookAtRuns = () => {} }: {
   /** Whether the bot would start a turn now, in `thread` or else in a new conversation. */
   placeFree(bot: string, thread?: string): boolean;
   /** How many conversations the bot works on at once. */
@@ -41,6 +41,8 @@ export function createWaitingLine({ placeFree, places, now, runWaited = () => 0 
   now(): number;
   /** For how long the bot's longest waiting run that could start now has waited; 0 when there is none. */
   runWaited?(bot: string): number;
+  /** Has the scheduler look at once whether one of the runs that wait for a bot may start. */
+  lookAtRuns?(): void;
 }) {
   const waiting = new Map<string, WaitingMessage & { turn: number }>();
   /** How long each of a bot's last turns held its place. */
@@ -63,7 +65,11 @@ export function createWaitingLine({ placeFree, places, now, runWaited = () => 0 
   }
 
   function take(run: string): boolean {
-    const taken = waiting.delete(run);
+    const bot = waiting.get(run)?.bot, taken = waiting.delete(run);
+    if (bot !== undefined && !lineOf(bot).length) {
+      messageNext.delete(bot);
+      lookAtRuns();
+    }
     if (!waiting.size) {
       clearInterval(timer);
       timer = undefined;
@@ -76,7 +82,8 @@ export function createWaitingLine({ placeFree, places, now, runWaited = () => 0 
       const status = !message.allowed() ? "cancelled" : now() - message.since >= LONGEST_WAIT_MS ? "failed" : undefined;
       if (status && take(message.run)) message.end(status);
     }
-    while (placeFree(bot) && !runFirst(bot, runWaited(bot))) {
+    while (placeFree(bot)) {
+      if (runFirst(bot, runWaited(bot))) return lookAtRuns();
       const next = lineOf(bot).sort((a, b) => a.turn - b.turn).find(startable(bot));
       messageNext.delete(bot);
       if (!next?.start()) return;
@@ -125,7 +132,9 @@ export function createWaitingLine({ placeFree, places, now, runWaited = () => 0 
       for (const message of waiting.values()) if (message.session === session && take(message.run)) message.end("cancelled");
     },
     close() {
-      for (const run of waiting.keys()) take(run);
+      waiting.clear();
+      clearInterval(timer);
+      timer = undefined;
     },
   };
 }

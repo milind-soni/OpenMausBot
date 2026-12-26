@@ -28,6 +28,7 @@ const send = (subject: string) => {
     if (accepts) begin(run);
     return accepts;
   } });
+  return run;
 };
 const event = (deliveryId: string) => manager.enqueueWebhook({ webhookId: "hook", webhookName: "Orders", prompt: deliveryId, botId: "scout", runOn: "maus", deliveryId, receivedAt: Date.now() });
 /** Customers keep the bot busy for `ms`, with one more message always waiting. */
@@ -51,7 +52,7 @@ beforeEach(async () => {
     createTask: () => ({ threadId: `thread-${++threads}` }),
     startTurn: async (_bot, threadId) => { begin(threadId); },
   });
-  line = createWaitingLine({ placeFree: () => !answering, places: () => 1, now: Date.now, runWaited: (bot) => manager.runWaited(bot) });
+  line = createWaitingLine({ placeFree: () => !answering, places: () => 1, now: Date.now, runWaited: (bot) => manager.runWaited(bot), lookAtRuns: () => manager.botChanged() });
   manager.start();
   await vi.advanceTimersByTimeAsync(1);
 });
@@ -112,6 +113,39 @@ it("does not leave the bot idle for a run or a message that cannot start", async
   send("customer");
   await finish();
   expect(started.at(-1)).toBe("thread-1");
+});
+
+it("starts the run at once when the only customer before it gives up", async () => {
+  begin("someone");
+  event("order");
+  accepts = false;
+  const customer = send("customer");
+  await finish();
+  expect(started).toEqual(["someone"]);
+  line.take(customer);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(started).toEqual(["someone", "thread-1"]);
+});
+
+it("owes no turn to customers who left", async () => {
+  begin("someone");
+  for (const order of ["one", "two"]) event(order);
+  await vi.advanceTimersByTimeAsync(RUN_FIRST_AFTER_MS);
+  const customer = send("ann");
+  await finish();
+  line.take(customer);
+  send("bob");
+  await finish();
+  expect(started.slice(1)).toEqual(["thread-1", "thread-2"]);
+});
+
+it("answers a customer as soon as the scheduler finds that the waiting run may not start", async () => {
+  let waited = RUN_FIRST_AFTER_MS;
+  const alone = createWaitingLine({ placeFree: () => !answering, places: () => 1, now: Date.now, runWaited: () => waited, lookAtRuns: () => { waited = 0; } });
+  alone.add({ run: "customer", bot: "scout", subject: "customer", since: Date.now(), allowed: () => true, end() {}, start() { begin("customer"); return true; } });
+  await vi.advanceTimersByTimeAsync(1_000);
+  alone.close();
+  expect(started).toEqual(["customer"]);
 });
 
 it("lets customers go on when the scheduler has stopped with a run waiting", async () => {
