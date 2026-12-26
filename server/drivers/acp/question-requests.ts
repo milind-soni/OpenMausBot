@@ -8,6 +8,8 @@ export interface AcpQuestionRequest {
   parse(params: unknown): { questions: AskQuestion[]; answered(message: string): unknown } | null;
   /** The reply when nobody answered: the turn ended or it arrived between turns. */
   cancelled: unknown;
+  /** The person may decline instead of answering, and the agent hears it was refused. */
+  declinable?: true;
 }
 
 type QuestionFinish = (behavior: string, source?: "user" | "timeout" | "system", message?: string) => RequestOutcome;
@@ -58,6 +60,7 @@ export function openQuestionRequest(
     tool: "ask_user",
     summary: askQuestionSummary(parsed.questions),
     questions: parsed.questions,
+    ...(request.declinable ? { declinable: true } : {}),
     ...(choices ? { choices } : {}),
     approvalScope: turn.controlsHost ? "local-computer" : undefined,
   });

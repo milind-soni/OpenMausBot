@@ -54,6 +54,7 @@ import {
 } from "./antigravity-acp.ts";
 import { antigravityHarnessFailure, antigravityLimitFacts, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { splitAntigravityThinking } from "./antigravity-models.ts";
+import { antigravityElicitationRequest } from "./antigravity-elicitation.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
 import { AntigravityCliLogin, type LoginProcesses } from "./antigravity-native-login.ts";
 import { NativeSignInCache, antigravityCliRefusedSession, antigravityCliSignIn, signOutAntigravityCli } from "./antigravity-native-status.ts";
@@ -267,6 +268,12 @@ const support: AcpSupport & Required<Pick<AcpSupport, "configureSession">> = {
     return [...(turn.skillFiles ?? []).map(dirname), ...(output ? [output] : [])];
   },
   sanitizeToolPayload: true,
+  elicitationForm: true,
+  questionRequests: {
+    "elicitation/create": antigravityElicitationRequest(),
+    "session/elicitation": antigravityElicitationRequest(),
+    "_session/elicitation": antigravityElicitationRequest(),
+  },
   updateFilter: antigravityUpdateFilter,
   trackFilteredTools: true,
   steer: ANTIGRAVITY_STEER,

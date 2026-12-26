@@ -206,7 +206,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   /** Additional server-owned directories this turn may read; writes remain confined to cwd. */
   clientReadRoots?(turn: SendTurnInput, where: { instanceId: string; sessionId: string | null }): readonly string[]; /** Images (base64) a finished call of the engine's own media tool made, which its update names but does not carry as an image block. */ toolMedia?(update: { rawOutput?: unknown; content?: unknown }, where: { env: Record<string, string | undefined>; cwd: string }): string[];
   /** Sent as `clientCapabilities._meta` on initialize, where agents read vendor capabilities. */
-  clientCapabilitiesMeta?: Record<string, unknown>;
+  clientCapabilitiesMeta?: Record<string, unknown>; elicitationForm?: boolean;
   /** Made once per process: rewrites a session/update before the turn reads it, or drops it by returning null; `calls` is this session's tool-call record, shared with permissionRequest. */
   updateFilter?(calls: Map<string, Record<string, any>>): (update: Record<string, any>, sessionId?: string) => Record<string, any> | null; trackFilteredTools?: boolean; /** Rewrites a session/request_permission's params (its options and tool call) before the card is built, with the tool calls this session's filter recorded. */ permissionRequest?(params: Record<string, any>, calls: ReadonlyMap<string, Record<string, any>>): Record<string, any>;
   /** OpenMausBot's own MCP servers as this server's endpoints, no process each: always, or in each session whose agent's `initialize` says it reaches MCP servers by URL. */
@@ -1072,7 +1072,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                     clientInfo: ACP_CLIENT_INFO,
                     clientCapabilities: {
                       fs: acpClientFileCapabilities(support.clientFileSystem),
-                      terminal: false,
+                      terminal: false, ...(support.elicitationForm ? { elicitation: { form: {} } } : {}),
                       ...(support.clientCapabilitiesMeta ? { _meta: support.clientCapabilitiesMeta } : {}),
                     },
                   },
