@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../store.ts";
@@ -32,6 +34,18 @@ describe("pageMessage", () => {
     const paged = pageMessage(step(output)) as Message;
     expect(paged.tool!.output).toBe("a".repeat(TOOL_OUTPUT_PREVIEW - 1));
     expect(paged.tool).toHaveProperty("clipped", true);
+  });
+
+  it("holds no more of a long output in memory than the start it shows", () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const heapUsed = () => { collect(); return process.memoryUsage().heapUsed; };
+    // As messages.db gives it, in one piece: 100 of them are 20 MB.
+    const stored = (index: number) => JSON.parse(JSON.stringify(step(`${index} `.padEnd(200_000, "line of output ")))) as Message;
+    const before = heapUsed();
+    const shown = Array.from({ length: 100 }, (_, index) => (pageMessage(stored(index)) as Message).tool!.output!);
+    expect(heapUsed() - before).toBeLessThan(5_000_000);
+    expect(shown.map((output) => output.length)).toEqual(shown.map(() => TOOL_OUTPUT_PREVIEW));
   });
 
   it("keeps whole the rows whose output is the reply itself", () => {

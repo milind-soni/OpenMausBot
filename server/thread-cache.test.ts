@@ -196,7 +196,7 @@ describe("ThreadCache byte cap", () => {
   it("keeps the rows a list shows of a conversation until its transcript is loaded or deleted, and none of a loaded one", () => {
     const cache = new ThreadCache(() => new Set(), 80_000);
     const tail = (bytes: number) => ({ bytes }) as HeldTail;
-    const keep = (id: string, bytes = 4_000) => { cache.keepTail(id, tail(bytes)); return cache.keptTail(id) !== undefined; };
+    const keep = (id: string, bytes = 8_000) => { cache.keepTail(id, tail(bytes)); return cache.keptTail(id) !== undefined; };
     expect(keep("a")).toBe(true);
     cache.load("a", rows("a", 10));
     expect([cache.keptTail("a"), keep("a")]).toEqual([undefined, false]);
