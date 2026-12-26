@@ -11,6 +11,7 @@ import { json, readBody } from "./harness/http.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { createCloudSyncRoutes } from "./routes/cloud-sync.ts";
 import { dispatchRoutes } from "./routes/table.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const disk = vi.hoisted(() => ({ opened: (_file: string): unknown => undefined }));
 vi.mock("node:fs/promises", async (original) => {
@@ -194,6 +195,9 @@ async function cloud({ offers = {}, platform = process.platform, freeBytes = () 
 }
 const counted = (calls: string[]) => Object.fromEntries([...new Set(calls)].sort().map((call) => [call, calls.filter((other) => other === call).length]));
 const isTogether = (url: string) => url.endsWith("/fetch-together");
+/** As large as a file in a shared request may be: PER_REQUEST of these fill one, as 64 small files do. */
+const large = (text: string) => text.padEnd(TOGETHER_FILE_BYTES, ".");
+const PER_REQUEST = TOGETHER_BYTES / TOGETHER_FILE_BYTES;
 /** The real answer up to `at` bytes, then the connection fails. */
 async function cutAnswer(url: string, init: RequestInit, at: number, failed = () => {}) {
   const whole = Buffer.from(await (await fetch(url, init)).arrayBuffer());
@@ -218,7 +222,7 @@ it("brings 130 small files down in 3 requests and a large one on its own, each m
   expect(c.names()).toEqual(["site", "video.bin"]);
   expect(await c.pass()).toEqual(fine);
   expect(counted(c.calls)).toEqual({ "GET files": 1, "GET sync": 1 });
-});
+}, hostTimeout(60_000));
 
 it("fetches one new file with today's call", async () => {
   const c = await cloud();
@@ -248,8 +252,8 @@ it("falls back to today's calls when the request is refused, not understood, cut
     whole[whole.length - at]! ^= 1;
     return new Response(whole);
   };
-  const answers: Array<{ answer: Send; files: number; alone: number }> = [
-    { answer: async () => new Response("no such route", { status: 404 }), files: 70, alone: 70 },
+  const answers: Array<{ answer: Send; files: number; alone: number; text?: typeof large }> = [
+    { answer: async () => new Response("no such route", { status: 404 }), files: 3 * PER_REQUEST, alone: 3 * PER_REQUEST, text: large },
     { answer: async () => new Response("blocked by a proxy", { status: 403 }), files: 9, alone: 9 },
     { answer: async () => new Response("<html>hello</html>"), files: 9, alone: 9 },
     { answer: async () => new Response("[true]\n"), files: 9, alone: 9 },
@@ -258,13 +262,13 @@ it("falls back to today's calls when the request is refused, not understood, cut
     { answer: flipped(1), files: 9, alone: 1 },
     { answer: (url, init) => cutAnswer(url, init, "[true,true,true,true,true,true,true,true,true]\n".length + 2 * "round 7 file 0".length + 3), files: 9, alone: 7 },
   ];
-  for (const [round, { answer, files, alone }] of answers.entries()) {
+  for (const [round, { answer, files, alone, text = String }] of answers.entries()) {
     c.intercept((url, init) => (isTogether(url) ? answer(url, init) : fetch(url, init)));
-    for (let n = 0; n < files; n++) make(`${round}/${n}.md`, `round ${round} file ${n}`);
+    for (let n = 0; n < files; n++) make(`${round}/${n}.md`, text(`round ${round} file ${n}`));
     expect(await c.pass()).toEqual(fine);
     expect(c.calls.filter((call) => call === "POST fetch-together").length).toBeLessThanOrEqual(2);
     expect(c.calls.filter((call) => call === "GET file")).toHaveLength(alone);
-    for (let n = 0; n < files; n++) expect(c.read(`${round}/${n}.md`)).toBe(`round ${round} file ${n}`);
+    for (let n = 0; n < files; n++) expect(c.read(`${round}/${n}.md`)).toBe(text(`round ${round} file ${n}`));
     expect(readdirSync(join(c.here, String(round)))).toHaveLength(files);
   }
   c.intercept(fetch);
@@ -403,15 +407,15 @@ it("asks for no file this computer has no room for", async () => {
 it("asks for no more files together once this computer's disk has filled up meanwhile", async () => {
   let free = 100 * GB;
   const c = await cloud({ freeBytes: () => free });
-  for (let n = 0; n < 200; n++) make(`${n}.md`, `file ${n}`);
+  for (let n = 0; n < 3 * PER_REQUEST; n++) make(`${n}.md`, large(`file ${n}`));
   c.intercept((url, init) => { if (isTogether(url)) free = GB; return fetch(url, init); });
   await c.pass();
-  expect(c.asked.length, "only the two requests already under way").toBeLessThanOrEqual(2 * TOGETHER_FILES);
+  expect(c.asked.length, "only the two requests already under way").toBeLessThanOrEqual(2 * PER_REQUEST);
   expect(c.names()).toEqual([]);
   free = 100 * GB;
   c.intercept(fetch);
   expect(await c.pass()).toEqual(fine);
-  expect(c.names()).toHaveLength(200);
+  expect(c.names()).toHaveLength(3 * PER_REQUEST);
 });
 
 it.skipIf(process.platform === "win32")("never asks for an agent's config, or on Windows for a name Windows can't hold", async () => {

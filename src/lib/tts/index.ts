@@ -28,6 +28,8 @@ interface SpeakOptions {
   /** A stream not yet ended has played every block pushed so far. */
   onDrained?: () => void;
   onError?: (error: string) => void;
+  /** Something else took the speaker, or it was stopped. */
+  onCut?: () => void;
 }
 
 /** One spoken reply, fed block by block: blocks come from the committed
@@ -70,6 +72,7 @@ export class Speaker {
   private settleLocalSpeech: ((finished: boolean) => void) | null = null;
   /** Identity is the claim object, not the callback, so an older release cannot clear a newer claim. */
   private externalClaim: { pause: () => void } | null = null;
+  private onCut: (() => void) | undefined;
 
   subscribe(fn: (s: SpeechSnapshot) => void): () => void {
     this.watchers.add(fn);
@@ -118,6 +121,8 @@ export class Speaker {
 
   stop() {
     this.token += 1;
+    const cut = this.onCut;
+    this.onCut = undefined;
     const external = this.externalClaim;
     this.externalClaim = null;
     external?.pause();
@@ -133,6 +138,7 @@ export class Speaker {
     if (this.settlePlayback) this.settlePlayback(false);
     else this.teardownAudio();
     if (this.snapshot.status !== "idle" || this.snapshot.error) this.set(IDLE);
+    cut?.();
   }
 
   claimExternalVoice(pause: () => void): () => void {
@@ -176,6 +182,7 @@ export class Speaker {
   begin(opts: SpeakOptions = {}): SpeechStream {
     recordSpeakEnter(opts.messageId);
     this.stop();
+    this.onCut = opts.onCut;
     const mine = this.token;
     const controller = new AbortController();
     this.request = controller;

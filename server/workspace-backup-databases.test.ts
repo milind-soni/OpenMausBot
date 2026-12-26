@@ -7,13 +7,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type * as DuckDB from "@duckdb/node-api";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_RESULTS_SCHEMA } from "../shared/data-surface.ts";
-import { createDataEngine } from "./data/engine.ts";
+import { CLOSE_DRAIN_MS, createDataEngine } from "./data/engine.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
 import { applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup, MAX_WORKSPACE_BACKUP_BYTES, MAX_WORKSPACE_BACKUP_UPLOAD_BYTES, stageWorkspaceBackup } from "./workspace-backup.ts";
 import { ONE_STEP, releaseDataForBackup, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
+
+// The key of a backup made in this process is not derived again when it is read back (server/testing/memo-scrypt.ts).
+vi.mock("node:crypto", async (original) => (await import("./testing/memo-scrypt.ts")).memoScrypt(await original()));
 
 const PASSWORD = "correct horse battery staple";
 // Real encrypted backups: a few seconds here, much longer on the Windows runners.
@@ -21,6 +24,7 @@ const TIMEOUT_MS = 120_000;
 const scratch: string[] = [];
 // Windows keeps a just-closed file busy for a moment; rm retries EBUSY/EPERM.
 afterEach(() => { for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
+afterEach(() => { vi.useRealTimers(); });
 const directory = () => { const path = mkdtempSync(join(tmpdir(), "omb-backup-databases-")); scratch.push(path); return path; };
 
 async function restored(backup: string): Promise<string> {
@@ -71,7 +75,7 @@ describe("SQLite databases in a full backup", () => {
     const source = directory();
     // A big file before the databases keeps the copy going while the writers write.
     mkdirSync(join(source, "attachments"));
-    writeFileSync(join(source, "attachments", "big.bin"), Buffer.alloc(32 * 1024 * 1024, 0x5a));
+    writeFileSync(join(source, "attachments", "big.bin"), Buffer.alloc(8 * 1024 * 1024, 0x5a));
     openRuntimeStore(join(source, "runtime.db")).close();
     const live = [
       liveDatabase(join(source, "messages.db"),
@@ -210,17 +214,21 @@ describe("a bot's Data tables in a full backup", () => {
       StatementType: { SELECT: 1, EXPLAIN: 2 },
     } as unknown as NonNullable<Parameters<typeof createDataEngine>[0]>["binding"];
     const engine = createDataEngine({ botFolder: (id) => join(directory(), id), dataDir: directory(), binding });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const database = await engine.forBot("b1");
     const running = database.run("SELECT stuck", { connection: "bot", timeoutMs: 120_000 });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.advanceTimersByTimeAsync(50);
     const releasing = engine.release();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.advanceTimersByTimeAsync(50);
     const during = database.run("SELECT 1", { connection: "panel" });
+    await vi.advanceTimersByTimeAsync(CLOSE_DRAIN_MS);
     expect(await releasing).toEqual([{ botId: "b1", why: "running" }]);
     await during;
     await database.run("SELECT 2", { connection: "panel" });
     expect(created).toBe(1);
-    expect(await engine.release()).toEqual([{ botId: "b1", why: "running" }]);
+    const releasingAgain = engine.release();
+    await vi.advanceTimersByTimeAsync(CLOSE_DRAIN_MS);
+    expect(await releasingAgain).toEqual([{ botId: "b1", why: "running" }]);
     expect(closed).toBe(0);
     finish();
     await running;

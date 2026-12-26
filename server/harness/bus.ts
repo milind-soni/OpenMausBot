@@ -1,12 +1,11 @@
 // Fan-in event bus — port of upstream's ProviderService fan-in + EventNdjsonLogger tee, minus Effect.
-import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { EVENTS_DIR } from "../config.ts";
-import { flushNativeLog } from "../drivers/native.ts";
+import { flushNativeLog, flushNativeLogs, nativeLogQuiet } from "../drivers/native.ts";
 import { redactSecrets } from "../redact.ts";
 import { batchSaves } from "../save-batch.ts";
-import { capThreadLog, currentThreadLogCap, forgetThreadLogSize } from "../thread-log-rotation.ts";
+import { appendThreadLog, type ThreadLogAppend } from "../thread-log-rotation.ts";
 import { newId, type ProviderAdapter, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener } from "../contracts.ts";
 import { LiveSteps } from "./live-steps.ts";
 import { ProgressGate } from "./progress-gate.ts";
@@ -51,14 +50,6 @@ export function eventLogLimits(env: Record<string, string | undefined> = process
   };
 }
 
-export type EventLogAppend = (
-  path: string,
-  data: string,
-  options?: { mode?: number },
-) => void | Promise<void>;
-
-const defaultAppend: EventLogAppend = (path, data, options) => appendFile(path, data, options);
-
 type QueuedLog = { event: RuntimeEvent; line: string; bytes: number };
 
 type TextDelta = Extract<RuntimeEvent, { type: "content.delta" }>;
@@ -83,7 +74,7 @@ export class EventBus {
   private unsubscribes = new Map<string, () => void>();
   private pendingLogWarnings = new Map<string, RuntimeEvent>();
   private pendingText = new Map<string, { event: TextDelta; timer: ReturnType<typeof setTimeout> }>();
-  private readonly appendLog: EventLogAppend;
+  private readonly appendLog?: ThreadLogAppend;
   private readonly limits: EventLogLimits;
   private readonly dropped: EventLogDrops = { events: 0, bytes: 0 };
   private queued: QueuedLog[] = [];
@@ -107,7 +98,7 @@ export class EventBus {
   private readonly textItems = new TextItems();
 
   /** `gate` sees each adapter event first; true means it took the event and publishes what it chooses. */
-  constructor(appendLog: EventLogAppend = defaultAppend, gate?: (event: RuntimeEvent) => boolean, limits: EventLogLimits = eventLogLimits()) {
+  constructor(appendLog?: ThreadLogAppend, gate?: (event: RuntimeEvent) => boolean, limits: EventLogLimits = eventLogLimits()) {
     this.appendLog = appendLog;
     this.gate = gate;
     // A batch or worker count below one would leave drain() unable to empty the queue.
@@ -177,6 +168,7 @@ export class EventBus {
     return this.flushDisk();
   }
 
+  /** Whether the event logs, with the native logs beside them, were all written within `ms`. */
   async flushWithin(ms: number): Promise<boolean> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<false>((resolve) => {
@@ -184,7 +176,7 @@ export class EventBus {
       timer = setTimeout(() => resolve(false), ms);
     });
     try {
-      return await Promise.race([this.flush().then(() => this.pendingLogWarnings.size === 0), timeout]);
+      return await Promise.race([Promise.all([this.flush(), flushNativeLogs()]).then(() => this.pendingLogWarnings.size === 0), timeout]);
     } finally {
       clearTimeout(timer);
     }
@@ -204,7 +196,7 @@ export class EventBus {
     this.enqueue(event);
     this.deliver(event);
     if (!isTerminalEvent(event)) return;
-    flushNativeLog(event.threadId);
+    void flushNativeLog(event.threadId);
     void this.flushDisk();
   }
 
@@ -257,9 +249,9 @@ export class EventBus {
     });
   }
 
-  /** Nothing of this conversation waits for its log, and no append is under way. */
+  /** Nothing of this conversation waits for its event log or its native log, and no append is under way. */
   logQuiet(threadId: string): boolean {
-    return !this.pumping && !this.kickScheduled && !this.queued.some((item) => item.event.threadId === threadId);
+    return !this.pumping && !this.kickScheduled && !this.queued.some((item) => item.event.threadId === threadId) && nativeLogQuiet(threadId);
   }
 
   private flushDisk(): Promise<void> {
@@ -306,12 +298,9 @@ export class EventBus {
     if (warning) lines.unshift(JSON.stringify(redactSecrets(warning)));
     const file = join(EVENTS_DIR, `${threadId}.ndjson`);
     try {
-      const payload = lines.join("\n") + "\n";
-      await this.appendLog(file, payload, { mode: 0o600 });
+      await appendThreadLog(file, lines.join("\n") + "\n", this.appendLog);
       if (warning) this.pendingLogWarnings.delete(threadId);
-      capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
     } catch (error) {
-      forgetThreadLogSize(file);
       this.noteDiskFailure(events[0], error);
     } finally {
       const queuedWarning = this.queuedLogWarnings.get(threadId);

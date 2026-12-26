@@ -34,8 +34,8 @@ export const ENABLE_ADVANCED_UI = `(() => {
   window.dispatchEvent(new StorageEvent("storage", { key: "omb-advanced-mode", storageArea: localStorage }));
   return true;
 })()`;
-/** The sidebar's Tools section starts open, and a click on its header closes it. */
-export const OPEN_SIDEBAR_TOOLS = "(() => { document.querySelector('[data-tour=tools] button[aria-expanded=false]')?.click(); return true; })()";
+/** The sidebar's Tools section starts open, and a click on its header closes it. A row in its `nav` can say it is closed too: Skills opens a window. */
+export const OPEN_SIDEBAR_TOOLS = "(() => { document.querySelector('[data-tour=tools] button[aria-expanded=false]:not(nav *)')?.click(); return true; })()";
 
 export const ENTRIES = {
   threads: { entry: "/scripts/testing/threads-preview.tsx", route: "/__threads.html", title: "Isolated OpenMaus Chat" },

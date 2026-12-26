@@ -9,7 +9,6 @@ import type { ProviderInstance } from "../../contracts.ts";
 import { recordEvents } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { antigravityHarnessFailure } from "../antigravity-turn-outcome.ts";
-import { ANTIGRAVITY_SESSION_SETUP_TIMEOUT_MS } from "../antigravity.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { ANTIGRAVITY_HARNESS_FAILURE_LOG } from "./harness-failure.ts";
 
@@ -50,10 +49,6 @@ describe("a session setup the agent never answers", () => {
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 5_000)).toMatchObject({ ok: false });
     expect(recorder.events.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("session/new timed out") });
     recorder.stop();
-  });
-
-  it("is 90 seconds for Antigravity, as T3 Code's ACP startup", () => {
-    expect(ANTIGRAVITY_SESSION_SETUP_TIMEOUT_MS).toBe(90_000);
   });
 });
 

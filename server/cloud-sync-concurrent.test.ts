@@ -124,7 +124,7 @@ it("does not expire an upload with an open part writer", async () => {
   await entered.promise;
   try {
     now += 24 * 60 * 60_000 + 1;
-    sync.summary();
+    await sync.summary();
   } finally { release.resolve(); await part; }
   expect(await sync.commit(uploadId)).toEqual({ sha256: sha("good") });
   expect(readFileSync(join(folder.cloudPath, "a.txt"), "utf8")).toBe("good");
@@ -137,7 +137,7 @@ it("does not expire an upload while its commit verifies the hash", async () => {
   await held.entered;
   try {
     now += 24 * 60 * 60_000 + 1;
-    sync.summary();
+    await sync.summary();
   } finally { held.release(); }
   expect(await committed).toEqual([{ status: "fulfilled", value: { sha256: sha("good") } }]);
   expect(readFileSync(join(folder.cloudPath, "a.txt"), "utf8")).toBe("good");
@@ -305,6 +305,7 @@ it("waits for a pending commit before deleting its whole folder", async () => {
   await held.entered;
   const removed = sync.unregister(folder.id, false);
   await setImmediate();
+  expect(sync.store.pcFolders()).toEqual([folder]);
   held.release();
   expect(await committed).toEqual({ sha256: sha("first") });
   await removed;

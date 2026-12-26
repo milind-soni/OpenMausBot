@@ -34,8 +34,11 @@ if (process.argv[2] === "--version") {
     config.instances.codex = { driver: "codex", config: { cli } };
     writeFileSync(configFile, JSON.stringify(config));
     const update = { title: "Update Codex to 0.169.0", message: "Use the terminal for the newer release.", command: "codex update", serverInstall: false as const };
+    const installed = { state: "available" as const, version: "codex-cli 0.167.0", authenticated: true };
     engineStatusFile(join(dataDir, "providers", "engine-status.json")).save([
-      { instanceId: "codex", driverKind: "codex", cli, snapshot: { state: "available", version: "codex-cli 0.167.0", authenticated: true, update } },
+      { instanceId: "codex", driverKind: "codex", cli, snapshot: { ...installed, update } },
+      // The ChatGPT plan engine runs this CLI too: without a status of its own, the list waits out its held probe.
+      { instanceId: "chatgpt", driverKind: "codex", cli, snapshot: installed },
     ]);
     flushEngineStatusFiles();
 

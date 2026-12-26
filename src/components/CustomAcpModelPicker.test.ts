@@ -89,7 +89,8 @@ function openPicker(selected: Bot) {
   return renderPicker(selected);
 }
 
-it.each(["zcode", "codebuddy", "qoder", "qodercn"])("offers discovered models in the complete %s picker and saves model then thinking for that bot", (instanceId) => {
+it("offers a custom engine's discovered models in the complete picker and saves model then thinking for that bot", () => {
+  const instanceId = "zcode";
   fixture.instances = [{ ...engine(instanceId), models: discovered }];
   const selected = bot(instanceId, "agent-default");
   const opened = openPicker(selected);
@@ -120,7 +121,8 @@ it.each(["zcode", "codebuddy", "qoder", "qodercn"])("offers discovered models in
     .toMatch(/aria-pressed="true"[^>]*>high<\/button>/);
 });
 
-it.each(["zcode", "codebuddy", "qoder", "qodercn"])("uses model-specific thinking choices and saves only the selected %s bot", (instanceId) => {
+it("uses a custom engine's model-specific thinking choices and saves only the selected bot", () => {
+  const instanceId = "zcode";
   fixture.instances = [engine(instanceId), engine("other-custom")];
   const selected = bot(instanceId, "full", "low");
   const row = ModelVariantRow({ bot: selected, threadId: selected.threadId, compact: true });

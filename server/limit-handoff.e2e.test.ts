@@ -2,18 +2,17 @@
 // resets and what it can do, and with Continue by itself on it is woken in its own conversation once that limit resets.
 // The limit clock hook shortens the minute after a reset to a second, and the resume clock moves the server past the
 // reset, so the wake is watched without waiting.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 
 const LIMIT_LINE = "stopped on a teammate's AI usage limit";
 const BRIEF = "CHECK_THE_FIXTURE_REPORT_7L";
 
-const jsonLines = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 /** A Chief on Claude hands work to a specialist on a second Claude sign-in ("helper") whose limit is reached. */
 async function withLimitedHandoff(setup: { continueAfterLimit: boolean; chief: unknown[]; sameSubscriptionBackup?: boolean }, check: (fixture: {

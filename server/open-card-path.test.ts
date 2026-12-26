@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { overtakenQuestions, restingOnPerson } from "../shared/person-wait.ts";
@@ -7,9 +8,10 @@ import { DATA_DIR } from "./config.ts";
 import { createPersonWaits, restingRoutineAsk } from "./host/person-waits.ts";
 import { createPlaceInbox } from "./host/place-inbox.ts";
 import * as mdb from "./message-db.ts";
-import { cardRowsSince, openCardPath } from "./open-card-path.ts";
+import { cardRowsSince, openCardPath, SIGN_IN_ROWS_SQL, signInCardsSince } from "./open-card-path.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { Store, type Message } from "./store.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { THREAD_IDLE_MS, ThreadCache } from "./thread-cache.ts";
 import { needsYouNow, type TodayViewer } from "./today.ts";
 
@@ -191,6 +193,21 @@ function randomChat(seed: number, now: number): { rows: Message[]; leaf: string 
   return { rows, leaf: rows.length && roll() < 0.3 ? rows[below(rows.length)]!.id : rows.at(-1)?.id ?? null };
 }
 
+it("lists every sign-in card, however old, of the conversations with a card asked lately, and no other conversation", () => {
+  const store = open(), since = Date.now() - 60 * 60_000;
+  const signIn = { url: "https://example.com", site: "example.com", place: "browser" } as const;
+  const old = (index: number) => ({ at: since - 1_000 + index, ...(index < 2 ? { kind: "signin", signIn } : {}) }) as Partial<Message>;
+  const quiet = chat(store, 6, 0, (index) => ({ ...old(index), ...(index === 5 ? { kind: "text", card: undefined } : {}) }));
+  const lately = chat(store, 6, 0, (index) => index < 4 ? old(index) : {});
+  expect([...signInCardsSince(since)].map(([threadId, cards]) => [threadId, cards.map((card) => card.id)])).toEqual([[lately.threadId, [lately.rows[0]!.id, lately.rows[1]!.id]]]);
+  expect(signInCardsSince(since - 60_000).get(quiet.threadId)?.map((card) => card.id)).toEqual([quiet.rows[0]!.id, quiet.rows[1]!.id]);
+  // Most starts: no card was asked lately, and the old ones are not even read.
+  mdb.closeMessageDb();
+  const asked = vi.spyOn(DatabaseSync.prototype, "prepare");
+  expect(signInCardsSince(Date.now() + 60_000).size).toBe(0);
+  expect(asked.mock.calls.map(([sql]) => sql)).not.toContain(SIGN_IN_ROWS_SQL);
+});
+
 it("answers as the whole conversation does, whatever its branches, room, age and legacy rows", () => {
   const now = Date.now(), since = now - 7 * 86_400_000;
   const writer = open(), threads: string[] = [];
@@ -224,4 +241,4 @@ it("answers as the whole conversation does, whatever its branches, room, age and
   }
   expect(judged).toBeGreaterThan(300);
   expect(bounded).toBeGreaterThan(100);
-});
+}, hostTimeout(60_000));

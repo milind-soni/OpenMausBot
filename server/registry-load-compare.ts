@@ -24,15 +24,19 @@ export interface LoadCompareOutcome {
   wrongFiles: RowFile[];
 }
 
-type DbRow = { thread_id: string; seq: number; record: string };
+type DbRow = { row: number; thread_id: string; seq: number; record: string };
+
+/** Rows read or parsed between two yields: a bot with thousands of threads is compared in as many short steps. */
+const ROWS_PER_STEP = 200;
 
 /** Computes the exact thread_id order SQLite's `threads_list` index returns for one owner from its raw JSON tasks. */
-function expectedActiveListOrder(owner: OwnerText): string[] {
+function* expectedActiveListOrder(owner: OwnerText): Sliced<string[]> {
   const tasks = owner.tasks ?? [];
   const ids = owner.ids ?? [];
   const active: { id: string; orderAt: unknown; seq: number }[] = [];
   const seen = new Set<string>();
   for (let seq = 0; seq < tasks.length; seq++) {
+    if (seq > 0 && seq % ROWS_PER_STEP === 0) yield;
     const raw = tasks[seq]!;
     const id = ids[seq];
     if (typeof id !== "string" || seen.has(id)) continue;
@@ -113,11 +117,21 @@ export function* loadCompareSliced(
 
   // Step 2: for every file whose stored identity matches the loaded JSON, verify every row, seq order, count, AND
   // `threads_list` query order in slices.
-  const selectOwnerRows = db.prepare("SELECT thread_id, seq, record FROM threads WHERE owner_kind = ? AND owner_id = ? ORDER BY seq");
+  const selectOwnerRows = db.prepare("SELECT rowid AS row, thread_id, seq, record FROM threads WHERE owner_kind = ? AND owner_id = ? AND (seq, rowid) > (?, ?) ORDER BY seq, rowid LIMIT ?");
   const selectOwnerIds = db.prepare("SELECT DISTINCT owner_id FROM threads WHERE owner_kind = ?");
   const selectThreadsList = db.prepare(
-    "SELECT thread_id FROM threads WHERE owner_kind = ? AND owner_id = ? AND deleted_at IS NULL AND archived_at IS NULL AND routine_run_id IS NULL ORDER BY order_at DESC, seq",
+    "SELECT thread_id FROM threads WHERE owner_kind = ? AND owner_id = ? AND deleted_at IS NULL AND archived_at IS NULL AND routine_run_id IS NULL ORDER BY order_at DESC, seq LIMIT ? OFFSET ?",
   );
+  // Nothing writes these rows between two pages: flushes wait until this job has ended.
+  function* ownerPages(kind: string, ownerId: string): Generator<DbRow[], void, void> {
+    let last: [number, number] = [Number.MIN_SAFE_INTEGER, Number.MIN_SAFE_INTEGER];
+    for (;;) {
+      const page = selectOwnerRows.all(kind, ownerId, ...last, ROWS_PER_STEP) as DbRow[];
+      if (page.length) yield page;
+      if (page.length < ROWS_PER_STEP) return;
+      last = [page.at(-1)!.seq, page.at(-1)!.row];
+    }
+  }
 
   // Check if any threadId appears in multiple owners in the JSON (matches RowVerifier's duplicate tolerance).
   const globalIdCounts = new Map<string, number>();
@@ -138,7 +152,6 @@ export function* loadCompareSliced(
     let fileWrong = false;
 
     for (const owner of owners) {
-      const dbRows = selectOwnerRows.all(kind, owner.id) as DbRow[];
       const expectedTasks: { id: string; text: string }[] = [];
       const seenJson = new Set<string>();
       const tasks = owner.tasks ?? [];
@@ -156,25 +169,28 @@ export function* loadCompareSliced(
       const seenDb = new Set<string>();
       let lastIndex = -1;
       let ordered = true;
-      for (const row of dbRows) {
-        const idx = expectedIndex.get(row.thread_id);
-        if (idx === undefined) {
-          counts.extra++;
-          fileWrong = true;
-          continue;
+      for (const page of ownerPages(kind, owner.id)) {
+        for (const row of page) {
+          const idx = expectedIndex.get(row.thread_id);
+          if (idx === undefined) {
+            counts.extra++;
+            fileWrong = true;
+            continue;
+          }
+          seenDb.add(row.thread_id);
+          counts.compared++;
+          if (row.record !== expectedTasks[idx]!.text) {
+            counts.mismatches++;
+            fileWrong = true;
+          }
+          if (idx < lastIndex && ordered) {
+            counts.order++;
+            ordered = false;
+            fileWrong = true;
+          }
+          lastIndex = idx;
         }
-        seenDb.add(row.thread_id);
-        counts.compared++;
-        if (row.record !== expectedTasks[idx]!.text) {
-          counts.mismatches++;
-          fileWrong = true;
-        }
-        if (idx < lastIndex && ordered) {
-          counts.order++;
-          ordered = false;
-          fileWrong = true;
-        }
-        lastIndex = idx;
+        yield;
       }
 
       for (const task of expectedTasks) {
@@ -188,8 +204,14 @@ export function* loadCompareSliced(
       // Only compare when there are no cross-owner duplicate threadIds on this owner.
       const hasDup = expectedTasks.some((t) => (globalIdCounts.get(t.id) ?? 0) > 1);
       if (!hasDup) {
-        const expectedList = expectedActiveListOrder(owner);
-        const actualList = (selectThreadsList.all(kind, owner.id) as { thread_id: string }[]).map((r) => r.thread_id);
+        const expectedList = yield* expectedActiveListOrder(owner);
+        const actualList: string[] = [];
+        for (let page = ROWS_PER_STEP; page === ROWS_PER_STEP;) {
+          const rows = selectThreadsList.all(kind, owner.id, ROWS_PER_STEP, actualList.length) as { thread_id: string }[];
+          for (const row of rows) actualList.push(row.thread_id);
+          page = rows.length;
+          yield;
+        }
         if (expectedList.length !== actualList.length || expectedList.some((id, idx) => actualList[idx] !== id)) {
           counts.listOrder++;
           fileWrong = true;
@@ -203,8 +225,7 @@ export function* loadCompareSliced(
     const dbOwners = selectOwnerIds.all(kind) as { owner_id: string }[];
     for (const { owner_id } of dbOwners) {
       if (!jsonOwnerIds.has(owner_id)) {
-        const extras = selectOwnerRows.all(kind, owner_id) as DbRow[];
-        counts.extra += extras.length;
+        for (const page of ownerPages(kind, owner_id)) { counts.extra += page.length; yield; }
         fileWrong = true;
         yield;
       }

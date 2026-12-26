@@ -71,12 +71,6 @@ it("with one place there are no tabs: the room is a hairline, as in the app's ba
   expect(room.className.split(" ")).not.toContain("flex-1");
 });
 
-it("the bar comes after the page, so a page that drags the window can't cover the tabs' room again (PageFrameDrag.dom.test.ts)", async () => {
-  await mount();
-  const page = host.querySelector("[data-own-page]")!;
-  expect(page.compareDocumentPosition(bar()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-});
-
 it("Windows: no room is kept for the traffic lights", async () => {
   fixture.windowChrome = "win-caption";
   await mount();

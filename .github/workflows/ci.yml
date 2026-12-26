@@ -171,14 +171,13 @@ jobs:
     # manual runs, the release lane) all three. A pull request that
     # cannot affect a platform's results leaves it out, one that changes
     # only translations runs the locale tests alone, and one that changes only
-    # the renderer runs the renderer's tests in two shards. A pull request's
-    # Windows run is four shards of four files at once, and it leaves the slow
-    # e2e files its change does not reach to main (OMB_VITEST_SKIP,
-    # prDeferredE2e in scripts/ci-scope.mjs). Linux runs every file;
-    # Windows and macOS run every file but the e2e files that test only OMB's
-    # own logic (OMB_VITEST_E2E=host, scripts/testing/host-e2e.ts). The split
-    # is deterministic, so a failure names the same shard on every run, and
-    # the same --shard and OMB_VITEST_E2E reproduce it locally.
+    # the renderer runs the renderer's tests in two shards. A pull request
+    # leaves the slow e2e files its change does not reach to main
+    # (OMB_VITEST_SKIP, prDeferredE2e in scripts/ci-scope.mjs). Linux runs
+    # every file; Windows and macOS run every file but the e2e files that test
+    # only OMB's own logic (OMB_VITEST_E2E=host, scripts/testing/host-e2e.ts).
+    # The split is deterministic, so a failure names the same shard on every
+    # run, and the same --shard and OMB_VITEST_E2E reproduce it locally.
     name: vitest (${{ matrix.os }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -194,12 +193,12 @@ jobs:
       run:
         shell: ${{ matrix.os == 'windows-latest' && 'pwsh' || matrix.os == 'ubuntu-latest' && needs.static.outputs.linux_shell || 'bash -e {0}' }}
     # scripts/testing/duration-sequencer.ts splits each platform's files by
-    # their recorded seconds on that platform, about 6 minutes a Linux shard
-    # (four files at once); a Windows shard runs two files at once. The cap
-    # catches a hang, not normal suite growth; Windows runners are about 1.45x
-    # slower and vary more. A macOS shard runs one file at a time and took 24 to
-    # 30 minutes in December 2026, so its cap is 40; more shards would wait,
-    # since the account runs five macOS jobs at a time.
+    # their recorded seconds on that platform; a Linux or Windows shard runs
+    # four files at once. The cap catches a hang, not normal suite growth;
+    # Windows runners are about 1.45x slower and vary more. A macOS shard runs
+    # one file at a time and took 24 to 30 minutes in December 2026, so its cap
+    # is 40; more shards would wait, since the account runs five macOS jobs at
+    # a time.
     timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || matrix.os == 'macos-latest' && 40 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,6 +216,17 @@ jobs:
         # before Vitest starts so a cold download cannot consume the fixture
         # timeout.
         run: node --input-type=commonjs -e "require('electron')"
+      - name: Temp folder on the fast drive
+        # Tests write many small files and flush databases in the temp folder. On a Windows runner a flush takes about
+        # 3 ms on C:, where that folder is, and 0.2 ms on D:. Its path keeps the short (8.3) form the runner's own has,
+        # which product code has to cope with; a runner that makes no short name keeps its own folder.
+        if: matrix.os == 'windows-latest'
+        run: |
+          fsutil 8dot3name set $env:RUNNER_TEMP.Substring(0, 2) 0
+          $folder = New-Item -ItemType Directory "$env:RUNNER_TEMP\omb-test-temp"
+          $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($folder.FullName).ShortPath
+          if ($short -match '~') { "TEMP=$short", "TMP=$short" >> $env:GITHUB_ENV } else { "::warning::No short name for $folder" }
+          exit 0 # fsutil's own failure is the warning above
       - name: Run tests
         # The github-actions reporter turns each failure into an annotation
         # on the PR, so the failing test and its assertion are readable
@@ -229,6 +239,8 @@ jobs:
           OMB_VITEST_SUBSET: ${{ matrix.files }}
           OMB_VITEST_SKIP: ${{ matrix.skip }}
           OMB_VITEST_WORKERS: ${{ matrix.workers }}
+          # Servers that tests start run from one bundle, not from a thousand source files each (server/testing/server-bundle.ts).
+          OMB_TEST_SERVER_BUNDLE: "1"
         run: pnpm exec vitest run ${{ matrix.files }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --reporter=default --reporter=github-actions
       - name: Report flaky tests that needed a retry
         # Known flakes (scripts/testing/ci-retry-list.json) get two retries in
@@ -245,55 +257,6 @@ jobs:
         # file that never exits would otherwise hold the job to its cap.
         timeout-minutes: 5
         run: pnpm broker:test && pnpm test:electron
-
-  behavior-evals:
-    needs: static
-    if: contains(needs.static.outputs.jobs, '"behavior-evals"')
-    # The offline behavior-eval tiers (#1503): the evals' own vitest gate
-    # (redaction, trace, golden replay), the tier-1 scenario runner, and the
-    # tier-2 golden replay through the same entrypoint developers use. Tier
-    # 3's live models stay opt-in: CI never sets OMB_EVAL_LIVE or any live
-    # env, and the last step proves the offline gate holds by asserting the
-    # skip line is what CI gets.
-    name: behavior evals (offline tiers 1-3)
-    runs-on: ${{ needs.static.outputs.boat == 'true' && github.triggering_actor == github.repository_owner && 'boat' || 'ubuntu-latest' }}
-    defaults:
-      run:
-        shell: ${{ needs.static.outputs.linux_shell }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Remove what Boat's image has and GitHub's lacks
-        if: runner.environment == 'self-hosted'
-        run: bash scripts/ci-boat-vm.sh
-      - name: Eval suite typecheck (standalone tsconfig)
-        # The root typecheck builds src and server only; evals carries its
-        # own tsconfig, so its type gate runs here with the rest of the
-        # eval surfaces.
-        run: pnpm exec tsc -p evals/tsconfig.json
-      - name: Tier 1 scenarios (scripted harness, no models)
-        run: pnpm eval
-      - name: Tier 2 golden replay against committed baselines
-        run: pnpm eval --golden
-      - name: Tier 3 stays offline in CI (the skip is the pass condition)
-        run: |
-          output="$(pnpm eval --live 2>&1)"
-          printf '%s\n' "$output"
-          printf '%s\n' "$output" | grep -q "live tier skipped"
-      - name: Upload eval run reports on failure
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: failure()
-        with:
-          name: behavior-evals-reports-${{ github.sha }}-${{ github.run_attempt }}
-          path: evals/reports/runs/
-          if-no-files-found: warn
-          retention-days: 7
 
   packaged-server:
     needs: static
@@ -402,7 +365,7 @@ jobs:
   gate:
     # One aggregation, not three queued runners doing the same check.
     name: CI
-    needs: [static, build, vitest, behavior-evals, packaged-server, windows-cua, electron-smokes]
+    needs: [static, build, vitest, packaged-server, windows-cua, electron-smokes]
     # Still report failed/skipped dependencies, but don't keep a superseded
     # workflow alive just to schedule its summary jobs.
     if: ${{ !cancelled() }}

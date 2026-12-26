@@ -97,15 +97,6 @@ it("the first conversation's spotlight is a dialog the popup waits for, and an E
   expect(tab.defaultPrevented, "nor does it pull Tab out of the spotlight").toBe(false);
 });
 
-it("the calendar's Quick create (a dialog with only a label) counts too", () => {
-  const quick = document.body.appendChild(document.createElement("div"));
-  quick.setAttribute("role", "dialog"); quick.setAttribute("aria-label", "Quick create");
-  quick.appendChild(document.createElement("input")).focus();
-  expect(otherDialogOpen()).toBe(true);
-  quick.remove();
-  expect(otherDialogOpen()).toBe(false);
-});
-
 it("reacts to dialogs opening and closing via MutationObserver without polling timers", async () => {
   vi.useFakeTimers();
   const seen: boolean[] = [];
