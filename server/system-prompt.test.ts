@@ -759,6 +759,11 @@ describe("a heavy bot", () => {
   });
 });
 
+it("tells a bot whether it is one person's or the team's", () => {
+  expect(botPersona({ name: "Kiwi", title: "Tracker" })).toBe("You are Kiwi, a personal bot in OpenMausBot. Role: Tracker.");
+  expect(botPersona({ name: "Kiwi", title: "Tracker" }, true)).toBe("You are Kiwi, a bot this team shares in OpenMausBot. Role: Tracker.");
+});
+
 describe("the MausBot app map", () => {
   it("rides only the default bot's persona, in the stable half", () => {
     const withMap = botPersona({ name: "Maus", defaultBot: {} });

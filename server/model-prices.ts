@@ -1,4 +1,4 @@
-import type { ModelPrice, PriceList, PricedTurn } from "./prices.ts";
+import type { ModelPrice, PricedTurn, SellPrices } from "./prices.ts";
 import { antigravityRateModel } from "./drivers/antigravity-models.ts";
 import { codexTierOf } from "./drivers/codex-tier.ts";
 import { deepseekRateModel } from "./drivers/deepseek-rate-model.ts";
@@ -32,7 +32,9 @@ export function listPriceFor(model: string, at: Date = new Date()): ModelPrice |
 
 export type CostSource = "reported" | "estimated";
 
-export function estimatePriceFor(turn: Pick<PricedTurn, "driverKind" | "model">, operatorPrices: PriceList | null, at: Date = new Date()): ModelPrice | null {
+/** In US dollars, as every cost, cap and limit is: a sell price in another currency never stands in for a list price. */
+export function estimatePriceFor(turn: Pick<PricedTurn, "driverKind" | "model">, sell: SellPrices | null, at: Date = new Date()): ModelPrice | null {
+  const operatorPrices = sell?.currency === "USD" ? sell.prices : null;
   // A Codex Fast row (`gpt-5.5+priority`) costs what its base model costs; the usage row keeps the full id.
   const model = turn.driverKind === "codex" ? codexTierOf(turn.model)?.model ?? turn.model
     : turn.driverKind === "antigravityAgent" ? antigravityRateModel(turn.model)
@@ -44,13 +46,13 @@ export function estimatePriceFor(turn: Pick<PricedTurn, "driverKind" | "model">,
 
 export function ledgerCost(
   turn: PricedTurn & { costUsd: number | null | undefined },
-  operatorPrices: PriceList | null,
+  sell: SellPrices | null,
   at: Date = new Date(),
 ): { costUsd: number | null; costSource?: CostSource } {
   if (typeof turn.costUsd === "number" && Number.isFinite(turn.costUsd) && turn.costUsd >= 0) {
     return { costUsd: turn.costUsd, costSource: "reported" };
   }
-  const unit = estimatePriceFor(turn, operatorPrices, at);
+  const unit = estimatePriceFor(turn, sell, at);
   if (!unit) return { costUsd: null };
   return { costUsd: billableFor(turn, { [turn.model]: unit }), costSource: "estimated" };
 }

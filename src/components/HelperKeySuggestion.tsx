@@ -30,7 +30,7 @@ export function HelperKeySuggestion({ threadId, message }: { threadId?: string; 
   };
 
   return (
-    <div data-setup-suggestion="helperKey" className="max-w-[600px] text-[15px] leading-relaxed text-ink">
+    <div data-setup-suggestion="helperKey" className="max-w-[600px] team-look:max-w-[560px] text-[15px] leading-relaxed text-ink">
       <p data-testid="helper-suggestion-from" dir="auto" className="mb-1 flex items-center gap-1 text-[12px] font-medium text-ink-secondary">
         <Lightbulb size={13} aria-hidden="true" />
         {t("chat.helperSuggestion.from")}

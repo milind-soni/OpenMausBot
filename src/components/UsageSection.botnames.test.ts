@@ -10,9 +10,16 @@ vi.mock("@/state/store", async (original) => {
   }];
   return { ...actual, useStore: () => ({ state: { ...actual.initialState, bots }, dispatch: vi.fn() }), api: vi.fn(() => new Promise(() => {})) };
 });
-const { GroupBars, RunRow } = await import("./UsageSection");
+const { GroupBars, RunRow, usageGroupLabel } = await import("./UsageSection");
 
 const group = (key: string, label: string) => ({ key, label, turns: 1, input: 1_000, output: 0, cachedInput: 0, costUsd: null });
+
+describe("usage by customer", () => {
+  it("names a customer by its ID, and says plainly when work is no customer's", () => {
+    expect(usageGroupLabel("customer", group("customer:north", "north"))).toBe("north");
+    expect(usageGroupLabel("customer", group("customer:", ""))).toBe("Not linked to a customer");
+  });
+});
 
 describe("usage by bot", () => {
   it("shows a renamed bot under its current name, not the name its first usage row was booked under", () => {

@@ -173,7 +173,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     for (const entry of order) {
       const needs = [...entry.needIds, ...entry.needKeys.map((key) => made.get(key)!.threadId)];
       try {
-        const item = deps.board.create({ groupId: room.id, title: entry.title, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}),
+        const item = deps.board.create({ groupId: room.id, title: entry.title, text: entry.brief, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}),
           ...(entry.forPerson ? { forPerson: entry.forPerson } : {}), ...(entry.forDepartment ? { forDepartment: entry.forDepartment } : {}), createdBy: creator },
           (title) => deps.openThread(room.id, title, entry.brief, botId));
         made.set(entry.key, item);

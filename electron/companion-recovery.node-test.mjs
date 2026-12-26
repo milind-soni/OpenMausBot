@@ -336,6 +336,13 @@ const STARTS = {
 /** Main's own: the relay's configuration follows the Anywhere switch, and reaches a running companion only. */
 const relayMessage = () => ({ type: "e2e", relay: companion.companionRouteOn("relay") });
 
+test("Start leaves a way in off that was switched off while the companion came up, and turns the others on", async () => {
+  const { app } = await launch({ wifi: true });
+  await app.stopDesktopCompanion({ remember: false });
+  await whileStarting(() => app.startDesktopCompanion({ waitForHosted: false }), () => companion.rememberCompanionRoute("wifi", false));
+  assert.deepEqual([companion.companionRouteOn("wifi"), companion.companionRouteOn("relay"), children.at(-1).routes], [false, true, "none"]);
+});
+
 for (const [name, prepare] of Object.entries(STARTS)) {
   test(`${name}: ways in switched off while it comes up are off in the new companion`, async (t) => {
     companion.setCompanionE2EHooks({ initialMessage: relayMessage });
