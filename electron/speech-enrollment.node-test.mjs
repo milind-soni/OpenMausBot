@@ -193,3 +193,41 @@ test("the paired Mac checks the desktop identity before asking for the matching 
   challenge.server = host;
   assert.equal((await run()).server, host);
 });
+
+test("Mac sign-in accepts the spaced email code and submits exactly eight digits", async () => {
+  const { Window } = await import("happy-dom");
+  const { runInNewContext } = await import("node:vm");
+  const window = new Window();
+  const { document } = window;
+  class BrowserWindow extends EventEmitter {
+    webContents = {
+      setWindowOpenHandler() {},
+      on() {},
+      async loadURL(url) { document.write(decodeURIComponent(url.slice(url.indexOf(",") + 1))); },
+      executeJavaScript(script) { return runInNewContext(script, { document }); },
+    };
+    isDestroyed() { return false; }
+    destroy() { window.close(); }
+    show() {
+      const field = document.querySelector("input");
+      const approve = document.querySelector("#approve");
+      const enter = value => {
+        field.value = field.maxLength < 0 ? value : value.slice(0, field.maxLength);
+        field.dispatchEvent(new window.Event("input"));
+      };
+      for (const invalid of ["   ", "1234567", "1234x678", "123456789"]) {
+        enter(invalid);
+        assert.equal(approve.disabled, true);
+      }
+      enter("12345678");
+      assert.equal(approve.disabled, false);
+      enter("1234 5678");
+      assert.equal(approve.disabled, false);
+      approve.click();
+    }
+  }
+  const answer = await promptMacApproval({ BrowserWindow, parent: { isDestroyed: () => false }, t: key => key }, {
+    server: "https://voice.example", step: "code", signal: new AbortController().signal,
+  });
+  assert.equal(answer, "12345678");
+});

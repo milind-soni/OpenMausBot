@@ -27,8 +27,13 @@ function collect(words) {
       field.inputMode = "email";
       field.maxLength = 254;
       field.required = true;
+    } else if (words.emailCode) {
+      field.removeAttribute("maxlength");
     }
-    field.oninput = () => { approve.disabled = words.emailInput ? !field.validity.valid : !/^\d{8}$/.test(field.value); };
+    field.oninput = () => {
+      if (words.emailCode && /\s/.test(field.value)) field.value = field.value.replace(/\s/g, "");
+      approve.disabled = words.emailInput ? !field.validity.valid : !/^\d{8}$/.test(field.value);
+    };
     cancel.onclick = () => resolve(null);
     approve.onclick = () => resolve(field.value);
     document.onkeydown = event => { if (event.key === "Escape") resolve(null); };
@@ -39,7 +44,7 @@ function collect(words) {
 export async function promptMacApproval({ BrowserWindow, parent, t }, { server, match, signal, step, email }) {
   if (signal.aborted || !parent || parent.isDestroyed()) return null;
   const words = step ? {
-    title: t("native.trustMac.title"), where: server, emailInput: step === "email",
+    title: t("native.trustMac.title"), where: server, emailInput: step === "email", emailCode: step === "code",
     instructions: step === "email" ? t("cloudBuy.signIn.email") : t("cloudBuy.signIn.codeLabel", { email }),
     approve: step === "email" ? t("cloudBuy.signIn.send") : t("native.common.ok"), cancel: t("native.common.cancel"),
   } : {
