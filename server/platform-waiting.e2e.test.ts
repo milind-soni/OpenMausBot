@@ -50,7 +50,7 @@ async function bot(name: string) {
   /** Fills every place, and has one more message wait. */
   const fill = async () => {
     for (let at = 1; at <= PLACES; at++) expect((await send(`Busy${at}`)).status).toBe("running");
-    await expect.poll(() => ai.waiting(), patient).toBe(PLACES);
+    await expect.poll(() => ai.users(), patient).toHaveLength(PLACES);
     const waiting = await send("Last");
     expect(waiting.status).toBe("starting");
     return waiting;
@@ -119,6 +119,10 @@ it("starts an app event's run after a restart that came while it and a customer 
   expect(await mill.client.get(waiting.id)).toMatchObject({ status: "failed", failure: "busy" });
   expect(await eventRun()).toMatchObject({ deferredAt });
   await expect.poll(async () => { ai.answer(); return (await eventRun()).status; }, patient).toBe("completed");
+  // The three answers the restart cut off are asked for again, some of them only after the event's run.
+  const again = () => mill.asked().slice(PLACES).filter(user => user.startsWith("Busy")).sort();
+  await expect.poll(() => { ai.answer(); return again(); }, patient).toEqual(["Busy1", "Busy2", "Busy3"]);
+  await expect.poll(() => { ai.answer(); return ai.users(); }, patient).toEqual([]);
   expect(mill.asked().filter(user => user === "Event")).toHaveLength(1);
   expect(mill.asked()).not.toContain("Last");
 }, hostTimeout(90_000));
