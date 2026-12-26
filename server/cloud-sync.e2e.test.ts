@@ -109,8 +109,11 @@ afterAll(async () => {
 });
 
 // The desktop's fetch, but over the test's loopback edge: the owner's pairing token stands in for the window's cookie.
-const desktopFetch = (url: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
-  fetch(url.replace(PC_ORIGIN, base), { ...init, headers: { ...init.headers, ...ownerEdge() } });
+let fetchedTogether = 0;
+const desktopFetch = (url: string, init: RequestInit & { headers?: Record<string, string> } = {}) => {
+  if (url.endsWith("/fetch-together")) fetchedTogether++;
+  return fetch(url.replace(PC_ORIGIN, base), { ...init, headers: { ...init.headers, ...ownerEdge() } });
+};
 
 function desktop(pcHome: string) {
   return createCloudFilesService({
@@ -176,6 +179,7 @@ it("a bot's turn wakes the desktop, and its new work comes down to Documents/Mau
     const output = join(home, ".openmausbot", "task-workspaces", bot.id, bot.threadId);
     mkdirSync(output, { recursive: true });
     writeFileSync(join(output, "report.md"), "# Q3");
+    writeFileSync(join(output, "figures.csv"), "a,b");
     const later = new Date(Date.now() + 120_000);
     utimesSync(join(output, "report.md"), later, later);
     // A turn ending on My Cloud is what tells the desktop's long poll.
@@ -188,6 +192,8 @@ it("a bot's turn wakes the desktop, and its new work comes down to Documents/Mau
     const owl = join(pcHome, "Documents", "MausBot", "Report Owl");
     const [conversation] = readdirSync(owl);
     expect(readFileSync(join(owl, conversation!, "report.md"), "utf8")).toBe("# Q3");
+    expect(readFileSync(join(owl, conversation!, "figures.csv"), "utf8")).toBe("a,b");
+    expect(fetchedTogether).toBe(1);
   } finally {
     service.close();
     rmSync(pcHome, { recursive: true, force: true });

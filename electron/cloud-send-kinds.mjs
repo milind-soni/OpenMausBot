@@ -3,6 +3,7 @@
 // bots' memory and the person's learned facts and teams (server/cloud-send-memory.ts), each conversation's own settings,
 // and the bots' files (server/cloud-send-files.ts) once My Cloud has room for them.
 import { AUTOMATION_KINDS, MOVE_BOT_PARTS, holdRow } from "./cloud-send-parts.mjs";
+import { together } from "./cloud-send-together.mjs";
 import { moveFit, growToFit } from "./cloud-space.mjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -224,13 +225,15 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     return changed;
   }
 
-  /** The attachments My Cloud lacks of those this computer's chats name, in bytes. */
-  async function missingAttachmentBytes(session) {
+  /** The attachments My Cloud lacks of those this computer's chats name, in bytes; each one's size is kept in
+   * `ctx.attachmentSizes`. */
+  async function missingAttachmentBytes(ctx) {
     const listed = list((await localJson(scoped("/api/cloud-send/chats?attachments=1"), { timeoutMs: LOCAL_LISTING_MS }))?.attachments).filter((item) => record(item) && typeof item.name === "string" && Number.isSafeInteger(item.size));
+    ctx.attachmentSizes = new Map(listed.map((item) => [item.name, item.size]));
     let bytes = 0;
     for (let i = 0; i < listed.length; i += ATTACHMENT_NAMES) {
       const asked = listed.slice(i, i + ATTACHMENT_NAMES);
-      const answer = await session.call("POST", "/api/cloud-send/chats/attachments", { names: asked.map((item) => item.name) });
+      const answer = await ctx.session.call("POST", "/api/cloud-send/chats/attachments", { names: asked.map((item) => item.name) });
       const missing = new Set(answer.ok ? list(answer.body?.missing) : []);
       for (const item of asked) if (missing.has(item.name)) bytes += item.size;
     }
@@ -296,14 +299,14 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     const kept = entry(ctx.origin);
     const plan = planFiles(here, there, kept.files, label);
     ctx.result.files = { sent: 0, kept: 0 };
-    const bytes = plan.reduce((sum, file) => sum + file.size, 0) + await missingAttachmentBytes(ctx.session);
+    const bytes = plan.reduce((sum, file) => sum + file.size, 0) + await missingAttachmentBytes(ctx);
     if (measured && bytes) {
       const short = await makeRoom(ctx.session, bytes, measured);
       if (short) return void failed(ctx, "files", "files", "Files", short);
     }
     progress(plan.length ? { done: 0, total: plan.length } : null);
     let done = 0;
-    for (const file of plan) {
+    const sendOne = async (file) => {
       try {
         const stored = await sendFile(ctx, file, label);
         kept.files[stored.to] = file.sha256;
@@ -312,7 +315,14 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
         persist();
       } catch (error) { failed(ctx, `file:${file.path}`, "files", file.path.split("/").pop(), error?.message); }
       progress({ done: ++done, total: plan.length });
-    }
+    };
+    // A name beside My Cloud's file can also be another file's own: only the other one can still take a new name.
+    const paths = new Set(plan.map((file) => file.path));
+    const namesFirst = (file) => file.kept || paths.has(keptBoth(file.path, label));
+    for (const file of plan.filter(namesFirst).sort((a, b) => a.path.length - b.path.length)) await sendOne(file);
+    // My Cloud gathers a file's parts by its bytes' hash, not its path: two files of the same bytes at once would mix.
+    const sameBytes = [...Map.groupBy(plan.filter((file) => !namesFirst(file)), (file) => file.sha256).values()];
+    await together(sameBytes, ([file]) => file.size, async (files) => { for (const file of files) await sendOne(file); });
   }
 
   /** A copy's own, once its bots are on My Cloud: a note for each thing that is different there and was left as it is

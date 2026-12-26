@@ -191,17 +191,21 @@ describe("spend cap and prices through real turns", () => {
     expect(raised.budget).toMatchObject({ monthlyUsd: 1, exceeded: false });
   }, 150_000);
 
-  it.each([["INR", "INR"], ["rupees", "XXX"]])("keeps costs and the limit in US dollars when config.json has sell prices in %j", async (written, currency) => {
+  it.each([
+    { written: "INR", currency: "INR", withoutListPrice: null },
+    { written: "rupees", currency: "XXX", withoutListPrice: null },
+    { written: "USD", currency: "USD", withoutListPrice: 702 },
+  ])("books list prices when config.json has sell prices in $written", async ({ written, currency, withoutListPrice }) => {
     await session.close();
     const tokens = { inputTokens: 1_000_000, outputTokens: 100_000 };
-    const rupees = { inputPerMillion: 540, outputPerMillion: 1_620 };
+    const sell = { inputPerMillion: 540, outputPerMillion: 1_620 };
     session = await launchVerificationServer(process.env, undefined, undefined, undefined, { dir: layerDir, licenseKey: "fixture-key" },
       undefined, [], undefined, undefined, (config) => {
         config.instances.tokensOnly = { driver: "customAcp", displayName: "Reports tokens, no price", config: { cli: FAKE_ACP, fullAuto: true },
           environment: { FAKE_ACP_MODELS: "grok-4.7,house-model", FAKE_ACP_TEXT_REPLY: "Done.", FAKE_ACP_TEXT_USAGE: JSON.stringify(tokens) } };
-        Object.assign(config, { budgets: { monthlyUsd: 100 }, billing: { currency: written, prices: { "grok-4.7": rupees, default: rupees } } });
+        Object.assign(config, { budgets: { monthlyUsd: 100 }, billing: { currency: written, prices: { "grok-4.7": sell, default: sell } } });
       });
-    const { bot } = await control(["new-bot", "--name", "Priced in rupees"]);
+    const { bot } = await control(["new-bot", "--name", "Sold at a price"]);
     for (const [model, text] of [["grok-4.7", "first"], ["grok-4.7", "second"], ["house-model", "third"]]) {
       const picked = await api(`/api/bots/${bot.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ modelSelection: { instanceId: "tokensOnly", model } }) });
       expect(picked.status, await picked.text()).toBe(200);
@@ -216,16 +220,17 @@ describe("spend cap and prices through real turns", () => {
     expect(rows.map(({ model, costUsd, costSource }) => ({ model, costUsd, costSource }))).toEqual([
       { model: "grok-4.7", costUsd: expect.closeTo(listCost, 9), costSource: "estimated" },
       { model: "grok-4.7", costUsd: expect.closeTo(listCost, 9), costSource: "estimated" },
-      { model: "house-model", costUsd: null, costSource: undefined },
+      { model: "house-model", costUsd: withoutListPrice, costSource: withoutListPrice === null ? undefined : "estimated" },
     ]);
     const usage = await (await api("/api/usage?groupBy=model")).json() as any;
     const group = (model: string) => usage.groups.find((entry: any) => entry.label === model);
     expect(usage.billing).toEqual({ currency });
     expect(group("grok-4.7").billableUsd).toBeCloseTo(group("grok-4.7").turns * 702, 6);
-    expect(group("house-model")).toMatchObject({ unpriced: group("house-model").turns });
+    expect(group("house-model")).toMatchObject({ unpriced: withoutListPrice === null ? group("house-model").turns : 0 });
     expect(group("house-model").billableUsd).toBeCloseTo(group("house-model").turns * 702, 6);
-    expect(usage.budget).toMatchObject({ monthlyUsd: 100, exceeded: false, spentUsd: expect.closeTo(group("grok-4.7").turns * listCost, 6), unpriced: usage.total.unpriced });
-    expect(usage.budget.unpriced).toBeGreaterThanOrEqual(group("house-model").turns);
+    const spent = group("grok-4.7").turns * listCost + group("house-model").turns * (withoutListPrice ?? 0);
+    expect(usage.budget).toMatchObject({ monthlyUsd: 100, exceeded: spent > 100, spentUsd: expect.closeTo(spent, 6), unpriced: usage.total.unpriced });
+    if (withoutListPrice === null) expect(usage.budget.unpriced).toBeGreaterThanOrEqual(group("house-model").turns);
     const csv = (await (await api("/api/usage.csv")).text()).trim().split("\n").slice(1);
     expect(new Set(csv.map((line) => line.split(",").at(-1)))).toEqual(new Set([currency]));
   }, 150_000);

@@ -101,6 +101,20 @@ describe("the reads a finished turn makes", () => {
     } finally { db.close(); }
   });
 
+  it("tells for thousands of past runs whether their work goes on with one read of the open rows, until something is written", () => {
+    const c = seeded();
+    const ask = () => watching(() => Array.from({ length: 2_000 }, (_, run) => c.workPending(`run-${run}`)).filter(Boolean));
+    const { result, reads } = ask();
+    expect(result).toEqual([]);
+    // The open rows, and what each of the three running turns handed out.
+    expect(reads.length).toBeLessThanOrEqual(4);
+    expect(["thread-a", "thread-b", "thread-c"].filter((threadId) => c.workPending(threadId))).toEqual(["thread-a"]);
+    expect(ask().reads).toEqual([]);
+    c.beginTurn({ id: "c-6", address: { botId: "c", threadId: "thread-c" }, brief: "asked", level: "ask" });
+    c.enqueue({ botId: "c", threadId: "thread-c" }, "c-6", undefined, { botId: "b", threadId: "thread-b" }, "Check it");
+    expect(["thread-a", "thread-b", "thread-c"].filter((threadId) => c.workPending(threadId))).toEqual(["thread-a", "thread-c"]);
+  });
+
   it("an engine event reads its own conversation's open work, not other bots' or its own ended turns", () => {
     const c = seeded();
     const { reads } = watching(() => c.progress("thread-a"));

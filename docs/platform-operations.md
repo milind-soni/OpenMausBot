@@ -66,7 +66,7 @@ A bot keeps 20,000 runs. Each new one clears a few finished ones: those that las
 - **To keep everything**, let your backend follow `watch()` and save each run when it ends, with the reply or receipts that `get(id)` gives. A [backup](#back-up) at least every 24 hours holds each finished run too.
 - **Settings → Customers** counts the runs that are still stored. For a bot with more than 20,000 in seven days it shows too few.
 - The day is measured with the server's clock. If the clock jumps ahead by a day or more, new messages at a bot with 20,000 runs can clear some of the last real day, so keep it synchronised.
-- Servers up to 0.1.218 clear only what is older than 30 days, and refuse every new run at 20,000. So does a server that goes back to one of them.
+- Servers up to 0.1.219 clear only what is older than 30 days, and refuse every new run at 20,000. So does a server that goes back to one of them.
 
 ## Back up
 

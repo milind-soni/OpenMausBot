@@ -2,6 +2,7 @@
 // routes are an owner's or an admin's only, a member fetches by id only what they can read, and a delete is told only to
 // those who could read the conversation.
 import { randomBytes } from "node:crypto";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -19,9 +20,29 @@ let adaPrivate = "";
 let ownerPrivate = "";
 
 const get = (who: keyof typeof tokens, path: string) => team.as(tokens[who], "GET", path);
-const scoutOf = async (who: keyof typeof tokens, extra = "") => ((await get(who, `/api/bots?messages=0${extra}`)).body.bots as any[]).find((bot) => bot.id === scout.id);
+const botOf = async (who: keyof typeof tokens, botId: string, extra = "") => ((await get(who, `/api/bots?messages=0${extra}`)).body.bots as any[]).find((bot) => bot.id === botId);
+const scoutOf = (who: keyof typeof tokens, extra = "") => botOf(who, scout.id, extra);
 const idsOf = (tasks: any[]) => tasks.map((task) => task.threadId as string);
 const listen = (who: keyof typeof tokens, query = "") => openSse(`${team.base}/api/events${query}`, { ...fx.edge, authorization: `Bearer ${tokens[who]}` });
+
+/** An automation of Ada's, and one run of it: the conversation it ran in, once it is over. */
+const automation = async (name: string, more: Record<string, unknown>, botId: string = scout.id): Promise<string> => {
+  const made = await team.as(tokens.ada, "POST", "/api/routines", { name, prompt: "Look at the list", botId, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 }, ...more });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  return made.body.routine.id;
+};
+const run = async (routineId: string, botId: string = scout.id): Promise<string> => {
+  const ran = await team.as(tokens.ada, "POST", `/api/routines/${routineId}/run`);
+  expect(ran.status, JSON.stringify(ran.body)).toBe(201);
+  let threadId = "";
+  await vi.waitFor(async () => {
+    const now = ((await get("ada", "/api/routines")).body.runs as any[]).find((candidate) => candidate.id === ran.body.run.id);
+    expect(["completed", "failed"]).toContain(now?.status);
+    threadId = now.threadId;
+    expect((await botOf("ada", botId)).tasks.find((task: any) => task.threadId === threadId)?.busy).toBe(false);
+  }, { timeout: hostTimeout(60_000), interval: 100 });
+  return threadId;
+};
 
 beforeAll(async () => {
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-pages", name: "Acme", env: { OMB_BOT_BOX: "0" } } });
@@ -129,26 +150,8 @@ it("the lists, the unread total and a fetch by id say what that person's snapsho
 }, hostTimeout(60_000));
 
 it("finished automation runs: each person's list leaves out only theirs, and only who could see one can fetch it", async () => {
-  const LATER = { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 };
   const streams: Record<string, SseRecorder> = {};
   for (const who of PEOPLE) streams[who] = await listen(who, "?frames=thread&runs=active");
-  const automation = async (name: string, more: Record<string, unknown>): Promise<string> => {
-    const made = await team.as(tokens.ada, "POST", "/api/routines", { name, prompt: "Look at the list", botId: scout.id, schedule: LATER, ...more });
-    expect(made.status, JSON.stringify(made.body)).toBe(201);
-    return made.body.routine.id;
-  };
-  const run = async (routineId: string): Promise<string> => {
-    const ran = await team.as(tokens.ada, "POST", `/api/routines/${routineId}/run`);
-    expect(ran.status, JSON.stringify(ran.body)).toBe(201);
-    let threadId = "";
-    await vi.waitFor(async () => {
-      const now = ((await get("ada", "/api/routines")).body.runs as any[]).find((candidate) => candidate.id === ran.body.run.id);
-      expect(["completed", "failed"]).toContain(now?.status);
-      threadId = now.threadId;
-      expect((await scoutOf("ada")).tasks.find((task: any) => task.threadId === threadId)?.busy).toBe(false);
-    }, { timeout: hostTimeout(60_000), interval: 100 });
-    return threadId;
-  };
   try {
     await Promise.all(Object.values(streams).map((stream) => stream.until((frame) => frame.kind === "hello")));
     const [shared, mine] = [await run(await automation("Standup look", { resultsThreadId: null, sameConversation: false })), await run(await automation("Quiet look", { resultsThreadId: "just-me", sameConversation: false }))];
@@ -208,6 +211,93 @@ it("finished automation runs: each person's list leaves out only theirs, and onl
     expect((await get("cleo", `/api/bots/${scout.id}/threads/${mine}`)).status).toBe(404);
   } finally {
     for (const stream of Object.values(streams)) stream.close();
+  }
+}, hostTimeout(180_000));
+
+it("the app's first list asks for both, no finished runs and each bot on the person's own chat: everyone gets theirs, and is told only of runs they can read", async () => {
+  // The server suite cannot type-import the desktop app (separate tsconfig), so its question and its reducer load at run time.
+  const ROOT = new URL("..", import.meta.url), app = (path: string) => import(pathToFileURL(fileURLToPath(new URL(path, ROOT))).href);
+  const { reducer, initialState } = await app("src/state/store.tsx");
+  const question = (await app("src/state/first-snapshot.ts")).chatSnapshotPath([]) as string;
+  for (const part of ["runs=active", "own=1"]) expect(question).toContain(part);
+
+  const ledger = (await team.as(tokens.owner, "POST", "/api/bots", { name: "Ledger", visibility: "everyone", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot.id as string;
+  const own: Partial<Record<(typeof PEOPLE)[number], string>> = {};
+  for (const who of ["owner", "ada", "ben"] as const) own[who] = (await team.as(tokens[who], "POST", `/api/bots/${ledger}/tasks`, { title: `Only ${who}` })).body.task.threadId;
+  const shared = await run(await automation("Ledger standup", { resultsThreadId: null, sameConversation: false }, ledger), ledger);
+  const mine = await run(await automation("Ledger salaries", { resultsThreadId: "just-me", sameConversation: false }, ledger), ledger);
+  // The server has the finished run open. Only Cleo is shown it: everyone else has a chat of their own to open on.
+  expect((await team.as(tokens.owner, "POST", `/api/bots/${ledger}/tasks/${shared}`)).status).toBe(200);
+  const reads = { owner: [shared], ada: [shared, mine], cleo: [shared], ben: [shared] };
+  const people = { owner: OWNER, ada: ADA, cleo: CLEO, ben: BEN };
+  const ask = async (who: (typeof PEOPLE)[number]) => {
+    const { body } = await get(who, question);
+    return { body, bot: (body.bots as any[]).find((bot) => bot.id === ledger) };
+  };
+  const nothingOfOthers = (who: (typeof PEOPLE)[number], sent: unknown) => {
+    const text = JSON.stringify(sent);
+    for (const other of PEOPLE) if (other !== who && own[other]) expect(text.includes(own[other]!), `${who} is sent nothing of ${other}'s chat`).toBe(false);
+    if (who !== "ada") for (const word of [mine, "salaries"]) expect(text.includes(word), `${who} is sent nothing of Ada's private run`).toBe(false);
+  };
+  const streams: Record<string, SseRecorder> = {};
+  for (const who of PEOPLE) streams[who] = await listen(who, "?frames=thread&runs=active");
+  try {
+    await Promise.all(Object.values(streams).map((stream) => stream.until((frame) => frame.kind === "hello")));
+    const pages: Record<string, any> = {};
+    for (const who of PEOPLE) {
+      const whole = await botOf(who, ledger), { body, bot } = await ask(who);
+      const runs = idsOf(whole.tasks.filter((task: any) => task.routineRunId));
+      expect(runs.sort(), who).toEqual([...reads[who]].sort());
+      expect(whole.threadId, `${who}: without the question, the server's own`).toBe(shared);
+      expect(bot.threadId, who).toBe(own[who] ?? shared);
+      expect(idsOf(bot.tasks), who).toEqual(idsOf(whole.tasks).filter((id) => !runs.includes(id) || id === bot.threadId));
+      expect(bot.threadCounts?.runs, `${who} is told only of runs they can read, and of none where none is left out`).toBe(who === "cleo" ? undefined : runs.length);
+      expect(bot.messages.map((message: any) => message.id), who).toEqual((await get(who, `/api/threads/${bot.threadId}/messages?limit=20`)).body.messages.map((message: any) => message.id));
+      expect((body.bots as any[]).find((one) => one.id === body.home)?.defaultBot?.person, `${who} starts on their own MausBot`).toBe(people[who].email);
+      nothingOfOthers(who, body);
+      for (const id of [shared, mine]) {
+        const one = await get(who, `/api/bots/${ledger}/threads/${id}`);
+        if (runs.includes(id)) expect(one.body.thread, who).toEqual(whole.tasks.find((task: any) => task.threadId === id));
+        else expect(one, who).toMatchObject({ status: 404, body: { error: "no such thread" } });
+      }
+      expect((await ask(who)).bot, `${who}: the same after a reload`).toEqual(bot);
+      pages[who] = reducer(initialState, { type: "hydrate", bots: body.bots, groups: body.groups, sections: body.sections, computerControl: body.computerControl, home: body.home });
+      expect(pages[who].selectedId, who).toBe(body.home);
+    }
+
+    // Whole frames name the server's own conversation, at first still the run: each page stays where it is.
+    const from = Object.fromEntries(PEOPLE.map((who) => [who, streams[who]!.frames.length]));
+    expect((await team.as(tokens.owner, "PATCH", `/api/bots/${ledger}`, { description: "Keeps the books" })).status).toBe(200);
+    const scratch = await team.as(tokens.owner, "POST", `/api/bots/${ledger}/tasks`, { title: "Scratch", select: false });
+    expect((await team.as(tokens.owner, "DELETE", `/api/bots/${ledger}/tasks/${scratch.body.task.threadId}`)).status).toBe(200);
+    for (const who of PEOPLE) {
+      const ofLedger = (frame: any) => frame.kind === "bot" && frame.bot?.id === ledger && !frame.tasksPartial && Array.isArray(frame.bot.tasks);
+      await streams[who]!.until((frame) => ofLedger(frame) && frame.bot.description === "Keeps the books" && frame.bot.threadId !== shared);
+      const told = streams[who]!.frames.slice(from[who]).filter(ofLedger).map((frame) => frame.bot);
+      expect(told.map((bot) => bot.threadId === shared).filter((is, i, all) => is !== all[i - 1]), `${who}: a deletion moves the server off a run`).toEqual([true, false]);
+      for (const bot of told) {
+        const runs = idsOf(bot.tasks).filter((id) => reads.ada.includes(id));
+        expect(runs, who).toEqual(bot.threadId === shared ? [shared] : []);
+        expect(bot.threadCounts?.runs, who).toBe(runs.length === reads[who].length ? undefined : reads[who].length);
+        pages[who] = reducer(pages[who], { type: "botPatched", bot });
+        const page = pages[who].bots.find((candidate: any) => candidate.id === ledger);
+        expect([page.threadId, page.threadCounts?.runs], who).toEqual([own[who] ?? shared, bot.threadCounts?.runs]);
+      }
+      nothingOfOthers(who, streams[who]!.frames);
+    }
+
+    // The team's earlier layout: every bot on the server's own conversation, the finished runs left out all the same.
+    expect((await team.as(tokens.owner, "PATCH", "/api/config", { features: { teamLayout: false } })).status).toBe(200);
+    for (const who of PEOPLE) {
+      const { body, bot } = await ask(who);
+      expect(body.home, who).toBeUndefined();
+      expect([bot.threadId, bot.threadCounts?.runs], who).toEqual([(await botOf(who, ledger)).threadId, reads[who].length]);
+      expect(idsOf(bot.tasks).filter((id) => id === shared || id === mine), who).toEqual([]);
+      nothingOfOthers(who, body);
+    }
+  } finally {
+    for (const stream of Object.values(streams)) stream.close();
+    await team.as(tokens.owner, "PATCH", "/api/config", { features: { teamLayout: true } });
   }
 }, hostTimeout(180_000));
 

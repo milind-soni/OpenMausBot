@@ -547,13 +547,15 @@ export class VaultStore {
   }
 
   /** A secret arriving from this person's other computer, under the id it has there: an MCP server's `vault:<id>` moves
-   * with it. Sent again, it replaces the one it came from; never another person's own. */
-  receiveSecret(input: Omit<NewSecret, "person"> & { id: string; person?: string }): VaultSecret | null {
+   * with it. Sent again, it replaces the one it came from; never another person's own, and on a Team Cloud never a
+   * team-owned one (no person) either. `teamCloud` defaults to true, so a caller that does not say keeps teams safe. */
+  receiveSecret(input: Omit<NewSecret, "person"> & { id: string; person?: string; teamCloud?: boolean }): VaultSecret | null {
     const data = this.read();
     const secrets = data.secrets ?? [];
     const at = this.now();
     const current = secrets.find((secret) => secret.id === input.id);
-    if (current && (!current.person || current.person !== input.person)) return null;
+    const teamOwned = input.teamCloud !== false && !current?.person;
+    if (current && (teamOwned || current.person !== input.person)) return null;
     checkNewSecretValue(input.value);
     const received: StoredSecret = {
       id: input.id, name: input.name, value: input.value, source: input.source, bots: input.bots, ...(input.refOnly ? { refOnly: true } : {}),

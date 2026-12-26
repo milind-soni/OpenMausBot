@@ -1,7 +1,9 @@
 // Which conversations the Inbox's finished list shows.
 import { describe, expect, it } from "vitest";
 import type { Bot, Group, GroupTask, Task } from "@/state/store";
+import type { InboxView } from "../../../shared/inbox";
 import { finishedThreads } from "./FinishedThreads";
+import { withUnreadNews } from "./InboxActive";
 
 const task = (threadId: string, patch: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt: 0, updatedAt: 1, ...patch });
 const bot = (id: string, tasks: Task[]): Bot => ({ id, name: id, tasks } as unknown as Bot);
@@ -24,6 +26,12 @@ describe("finishedThreads", () => {
   it("keeps the ten newest by when the conversation last moved", () => {
     const bots = [bot("eli", Array.from({ length: 12 }, (_, i) => i + 1).map((n) => task(`t${n}`, { updatedAt: n })))];
     expect(finishedThreads(bots).map((row) => row.task.threadId)).toEqual(["t12", "t11", "t10", "t9", "t8", "t7", "t6", "t5", "t4", "t3"]);
+  });
+
+  it("leaves out a conversation whose news line is still unread, even when the chat's own flag is not", () => {
+    const view = { botId: null, threadId: null, anchor: null, rows: [{ id: "l1", tab: "info", unread: true, origin: { threadId: "notice-unread" } }] } as unknown as InboxView;
+    const { bots } = withUnreadNews({ bots: [bot("eli", [task("notice-unread", { updatedAt: 9 }), task("plain", { updatedAt: 8 })])], groups: [] }, view);
+    expect(finishedThreads(bots).map((row) => row.task.threadId)).toEqual(["plain"]);
   });
 
   it("leaves out a thread that never got going", () => {

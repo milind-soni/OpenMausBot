@@ -125,7 +125,7 @@ const next = await chat.send(
 Read the answer the same way as before, with `chat.watch()` and `chat.get(next.id)`. [The example chat](/docs/self-hosting/sdk-setup#put-a-chat-box-in-your-product) does all of this, with a page to type in. When your server restarts, for example to update, `chat.watch()` ends with `401`: open a new session, and call `watch` with the last `cursor` you saw.
 
 - **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15. Open it when the visitor opens the chat, not with every web page.
-- **`parentId`** continues a conversation from its last message, also when that one `failed` or was `cancelled`. After `busy`, use the message before it, because the bot never got this one. If the answer is `404`, that message is [no longer stored](#errors-and-limits): send yours without `parentId`.
+- **`parentId`** continues a conversation from its last message, also when that one `failed` or was `cancelled`. After `busy`, use the message before it, because the bot never got this one. Without `parentId` your message starts a new conversation. Do that where there is none to continue, after `not_latest`, and after `404`: that message is [no longer stored](#errors-and-limits).
 - **`idempotencyKey`** is your own ID for the request. Send the same one again with the same request after a lost connection, and the bot isn’t asked twice. That holds for 24 hours.
 - **Browsers can’t call MausBot directly.** Pass the requests through your backend.
 
