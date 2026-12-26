@@ -147,6 +147,25 @@ describe("someone leaving while a save fails", () => {
     expect(kept.sort()).toEqual(["{ first", "{ second"]);
   });
 
+  it("shares nothing more when no further copy of an unreadable file can be kept", () => {
+    const file = join(dir, CONVERSATION_SHARES_FILE);
+    for (let n = 0; n < 5; n++) writeFileSync(`${file}.unreadable-${n}`, "{ older");
+    writeFileSync(`${file}.unreadable`, "{ first");
+    writeFileSync(file, "{ last");
+    expect(() => started().shares.share("notes", rui, ana)).toThrow("no copy of it could be kept");
+    expect(readFileSync(file, "utf8")).toBe("{ last");
+  });
+
+  it("keeps a repaired copy that is too big to take back, and ends nothing until then", () => {
+    const file = join(dir, CONVERSATION_SHARES_FILE), at = 1;
+    writeFileSync(`${file}.unreadable`, JSON.stringify(Object.fromEntries(Array.from({ length: 50_000 }, (_, n) => [`old-${n}`, { owner: ben, with: "team", at }]))));
+    writeFileSync(file, JSON.stringify({ notes: { owner: rui, with: ana, at } }));
+    const { shares, leave } = started();
+    expect(shares.readers("notes")).toEqual([rui, ana]);
+    expect(leave).toThrow("can't be read");
+    expect(Object.keys(JSON.parse(readFileSync(`${file}.unreadable`, "utf8")) as object)).toHaveLength(50_000);
+  });
+
   it("ends nothing until every file it kept can be read, and then takes them all back", () => {
     const file = join(dir, CONVERSATION_SHARES_FILE), good: Buffer[] = [];
     for (const threadId of ["plan", "budget"]) {

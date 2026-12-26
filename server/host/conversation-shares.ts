@@ -64,7 +64,9 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
   if (deps.team && !unread) for (const path of keptAside().reverse()) {
     const aside = read(path);
     if (aside) try {
-      save({ ...aside, ...shares });
+      const both = { ...aside, ...shares };
+      if (Object.keys(both).length > MAX_SHARES) throw new Error(`together with what was shared since, that is more than ${MAX_SHARES}`);
+      save(both);
       rmSync(path);
     } catch (error) {
       console.warn(`conversation shares: ${path} was not taken back: ${error instanceof Error ? error.message : String(error)}`);
