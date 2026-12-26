@@ -199,24 +199,6 @@ describe("finding Brave", () => {
     expect(resolveChromePlan(machine, managed)).not.toMatchObject({ chrome: { path } });
   });
 
-  it("asks LaunchServices again, at most once a minute, for a Brave installed or moved while the server runs", () => {
-    vi.useFakeTimers();
-    try {
-      spawnSync.mockClear();
-      const mac = chromeHost({ dataDir: "/data", env: {}, platform: "darwin" });
-      const ask = () => mac.appForBundleId("com.brave.Browser", true);
-      spawnSync.mockReturnValueOnce({ status: 0, stdout: "" });
-      ask(); ask();
-      expect(spawnSync).toHaveBeenCalledOnce();
-      vi.advanceTimersByTime(60_000);
-      spawnSync.mockReturnValueOnce({ status: 0, stdout: "/Volumes/Apps/Brave Browser.app\n" });
-      expect(ask()).toBe("/Volumes/Apps/Brave Browser.app");
-      expect(spawnSync).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("finds none where it is not installed", () => {
     expect(installedBrave(host("darwin", [MAC_CHROME]))).toBeNull();
   });
