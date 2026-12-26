@@ -88,7 +88,10 @@ describe("conversation shares", () => {
     shares.share("handed", rui, marta);
     shares.share("received", ana, rui);
     shares.share("team", rui, "team");
-    expect(shares.personLeft(rui)).toEqual([{ threadId: "handed", to: marta }, { threadId: "received", to: ana }]);
+    const ending = shares.endingWith(rui);
+    expect(ending).toEqual([{ threadId: "handed", to: marta }, { threadId: "received", to: ana }]);
+    expect(shares.readers("handed"), "listing them ends none").toEqual([rui, marta]);
+    shares.forget(ending.map(({ threadId }) => threadId));
     expect(shares.audienceOf("handed")).toBeNull();
     expect(shares.audienceOf("team")).toBe("team");
   });
