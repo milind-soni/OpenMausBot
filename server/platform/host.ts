@@ -9,7 +9,7 @@ import { parseJson, type JsonValue } from "../schema.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "../webhook-ingress.ts";
 import { advance, dueStatus, identifier, initialStatus, PlatformError, proposalSchema, refuse, scopeFields, signal } from "./actions.ts";
 import { startFailure, type FailureCode } from "./failure.ts";
-import { openJournal, type Entry, type Journal } from "./journal.ts";
+import { openJournal, RUNS_KEPT, RUNS_OPEN, type Entry, type Journal } from "./journal.ts";
 import { createPace } from "./pace.ts";
 import { journalPresent, refuseNewTenant, tenantsHeld } from "./tenants.ts";
 import { createWaitingLine } from "./waiting.ts";
@@ -464,7 +464,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         if ((summary.counts.approved || summary.counts.executing) && (workerIdleMs === null || workerIdleMs > 120_000)) alerts.push("worker_offline");
         if (summary.oldestApprovedMs > 300_000) alerts.push("approval_backlog");
         if (summary.oldestExecutingMs > 300_000) alerts.push("reconciliation_due");
-        if (summary.pending >= 200 || summary.total >= 16000) alerts.push("capacity");
+        if (summary.pending >= 0.8 * RUNS_OPEN || summary.lastDay >= 0.8 * RUNS_KEPT) alerts.push("capacity");
         if (summary.failedLastHour) alerts.push("recent_failures");
         send({ status: alerts.length ? "degraded" : "ok", alerts, ...summary, workerIdleMs, backupAgeMs });
       } else if (path === "/senders") {
@@ -565,9 +565,10 @@ export function createPlatformHost(deps: PlatformDeps) {
           send(refresh(old.entry));
           return true;
         }
-        if (!db.capacity(installation, at)) {
+        if (db.secondsToRoom(installation, at) !== undefined) {
           for (const entry of db.active(installation)) refresh(entry);
-          if (!db.capacity(installation, at)) refuse(429, "capacity");
+          const retryAfter = db.secondsToRoom(installation, at);
+          if (retryAfter !== undefined) refuse(429, "capacity", { retryAfter });
         }
         const common = { id: randomUUID(), subject: input.subject, resource: input.resource, createdAt: at, updatedAt: at };
         if ("message" in input) {
