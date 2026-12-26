@@ -305,6 +305,7 @@ it("waits for a pending commit before deleting its whole folder", async () => {
   await held.entered;
   const removed = sync.unregister(folder.id, false);
   await setImmediate();
+  expect(sync.store.pcFolders()).toEqual([folder]);
   held.release();
   expect(await committed).toEqual({ sha256: sha("first") });
   await removed;
