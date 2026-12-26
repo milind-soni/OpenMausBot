@@ -354,7 +354,7 @@ export function createProxyHandler(options: ProxyOptions) {
     if (webPeer) {
       allowLongUpload(req);
       const registration = isSpeechRegistration(method, path) ||
-        (method === "POST" && (path === "/api/auth/email/start" || path === "/api/auth/email/verify"));
+        (method === "POST" && !req.headers.authorization && (path === "/api/auth/email/start" || path === "/api/auth/email/verify"));
       if (!speech && !registration) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
       const paired = () => e2e && options.speechPaired?.(webPeer, e2e.route);
       if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });

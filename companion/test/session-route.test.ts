@@ -302,3 +302,16 @@ it.each(["start", "verify"])("keeps email %s on a live, identified paired deskto
   expect((await send(await origin.connect(DEVICE), null, "POST", url, headers, "{}")).status).not.toBe(200);
   expect(received).toHaveLength(1);
 });
+
+it.each(["start", "verify"])("forwards relay email %s with a stored web session without desktop credentials", async step => {
+  const { received, origin } = await rig();
+  const url = "/api/auth/email/" + step;
+  const authorization = "Bearer omb_sess_stored";
+  const res = await send(await origin.connect(DEVICE), null, "POST", url, {
+    authorization, "content-type": "application/json", ...FORGED, "x-openmausbot-speech-host": "fake",
+  }, "{}");
+  expect(res.status).toBe(200);
+  expect(received[0]).toMatchObject({ url, headers: { authorization }, body: "{}" });
+  expect(received[0]?.headers["x-openmausbot-speech-host"]).toBeUndefined();
+  expect(received[0]?.headers["x-openmausbot-companion-auth"]).toBeUndefined();
+});
