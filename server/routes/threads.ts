@@ -51,7 +51,7 @@ export type MessagePage = { messages: Array<Message | Record<string, unknown>>; 
 export interface ThreadRouteDeps {
   store: Pick<Store,
     | "activeLeaf" | "activePath" | "bot" | "botByThread" | "bots" | "groupByThread" | "groupTaskByThread" | "groups" | "messagesFor"
-    | "onChange" | "sections" | "taskByThread" | "tasks">;
+    | "onChange" | "sections" | "tails" | "taskByThread" | "tasks">;
   coordinator: Pick<Coordinator, "job" | "node" | "stopHandoff">;
   stopRefusal?(auth: RequestAuth, threadId: string): string | null;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
@@ -119,7 +119,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
   } = deps;
   const mediaLinks = new MessageMediaLinks(), readAhead = createReadAhead();
   const snapshotPage = (threadId: string, limit: number | undefined, tail: number | undefined, cursor: string | undefined) =>
-    tail !== undefined && limit !== undefined && tail < limit ? heldTail((size) => messagePage(threadId, size), tail, limit, cursor) : messagePage(threadId, limit);
+    tail !== undefined && limit !== undefined && tail < limit ? heldTail((size) => messagePage(threadId, size), tail, limit, cursor, { tails: store.tails, threadId }) : messagePage(threadId, limit);
   // tasks stays explicit: clients expect [] where wireBot() would omit the key.
   const shownBot = (bot: BotRecord, visible: VisibleSet, limit: number | undefined, tail?: number, onOwnChat = false) => {
     // Narrowed first: on a Team Cloud the selected conversation may be someone else's, and its words never go out.

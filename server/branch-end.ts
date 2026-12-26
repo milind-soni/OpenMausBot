@@ -58,6 +58,8 @@ export class BranchEnd {
   private next: string | null | undefined;
   private mayRead = Number.POSITIVE_INFINITY;
   private newestSaid: RoomSaid | null = null;
+  /** What was asked of the whole conversation: it holds as long as this end is kept, and each page asks everybody's again. */
+  private readonly answers = new Map<string, unknown>();
   private readonly rows: BranchRows;
 
   constructor(rows: BranchRows) {
@@ -89,15 +91,20 @@ export class BranchEnd {
   }
 
   find(id: string): { at: number; written: number } | undefined {
-    return this.rows.find(id);
+    return this.once(`message ${id}`, () => this.rows.find(id));
   }
 
   since(at: number): number {
-    return this.rows.since(at);
+    return this.once(`since ${at}`, () => this.rows.since(at));
   }
 
   writtenAfter(written: number): number {
-    return this.rows.writtenAfter(written);
+    return this.once(`after ${written}`, () => this.rows.writtenAfter(written));
+  }
+
+  private once<T>(question: string, ask: () => T): T {
+    if (!this.answers.has(question)) this.answers.set(question, ask());
+    return this.answers.get(question) as T;
   }
 
   /** Runs a judgement of this branch that may read `lines` more of it. False when it needs more: what it read is kept, so
@@ -117,7 +124,7 @@ export class BranchEnd {
 
   /** About what it holds, counted as thread-cache.ts counts a transcript. */
   get bytes(): number {
-    return 200 + this.lines.length * 150 + (this.newestSaid ? 200 + this.newestSaid.text.length : 0);
+    return 200 + (this.lines.length + this.answers.size) * 150 + (this.newestSaid ? 200 + this.newestSaid.text.length : 0);
   }
 
   private readOne(): boolean {

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BranchEnd } from "./branch-end.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
+import type { HeldTail } from "./host/snapshot-tail.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { Store } from "./store.ts";
 import { approxBytes, ThreadCache, threadCacheMaxBytes, THREAD_IDLE_MS } from "./thread-cache.ts";
@@ -190,6 +191,24 @@ describe("ThreadCache byte cap", () => {
     vi.setSystemTime(1_000_000 + 60_000);
     cache.get("none");
     expect(ids.filter(isKept)).toEqual(["b", "e", "f", "g", "h"]);
+  });
+
+  it("keeps the rows a list shows of a conversation until its transcript is loaded or deleted, and none of a loaded one", () => {
+    const cache = new ThreadCache(() => new Set(), 80_000);
+    const tail = (bytes: number) => ({ bytes }) as HeldTail;
+    const keep = (id: string, bytes = 4_000) => { cache.keepTail(id, tail(bytes)); return cache.keptTail(id) !== undefined; };
+    expect(keep("a")).toBe(true);
+    cache.load("a", rows("a", 10));
+    expect([cache.keptTail("a"), keep("a")]).toEqual([undefined, false]);
+    cache.delete("a");
+    expect(keep("a")).toBe(true);
+    cache.delete("a");
+    expect(cache.keptTail("a")).toBeUndefined();
+
+    expect([keep("a"), keep("b"), keep("c"), keep("b")], "within their share, and those in use stay").toEqual([true, true, false, true]);
+    vi.setSystemTime(1_000_000 + THREAD_IDLE_MS);
+    cache.keptTail("a");
+    expect([keep("c"), cache.keptTail("a") !== undefined, cache.keptTail("b") !== undefined]).toEqual([true, true, false]);
   });
 
   it("counts what a transcript gains and loses, and what a delete gives back", () => {

@@ -1,5 +1,6 @@
 import { boxMemory, isSmallBox } from "./box-memory.ts";
 import type { BranchEnd } from "./branch-end.ts";
+import type { HeldTail } from "./host/snapshot-tail.ts";
 import type { ThreadRows } from "./message-db.ts";
 import type { OpenCardPath } from "./open-card-path.ts";
 import type { Message } from "./store.ts";
@@ -37,17 +38,70 @@ export function approxBytes(value: unknown, depth = 0): number {
 
 /** Of the transcripts' budget, what the branches kept for open cards may hold, and what the ends kept for unread marks may. */
 const KEPT_PATHS_SHARE = 1 / 16;
+/** And what the newest rows kept for lists may. */
+const KEPT_TAILS_SHARE = 1 / 8;
 
 interface Entry { state: ThreadState; usedAt: number; bytes: number }
+
+/** What is kept of conversations that are not loaded, within a share of the transcripts' budget: the least recently used
+ * first. Those in use keep their room: were they dropped for each other, every look at all of them would read them all
+ * again. */
+class Kept<T extends { readonly bytes: number }> {
+  private readonly entries = new Map<string, { value: T; usedAt: number }>();
+  private readonly maxBytes: number;
+  private bytes = 0;
+
+  constructor(maxBytes: number) {
+    this.maxBytes = maxBytes;
+  }
+
+  get(threadId: string): T | undefined {
+    const kept = this.entries.get(threadId);
+    if (!kept) return undefined;
+    this.entries.delete(threadId);
+    this.entries.set(threadId, { value: kept.value, usedAt: Date.now() });
+    return kept.value;
+  }
+
+  /** The most this conversation's may hold to be kept. */
+  roomFor(threadId: string): number {
+    const idleBefore = Date.now() - THREAD_IDLE_MS;
+    let room = this.maxBytes - this.bytes;
+    const own = this.entries.get(threadId);
+    if (own && own.usedAt > idleBefore) room += own.value.bytes;
+    for (const { value, usedAt } of this.entries.values()) {
+      if (usedAt > idleBefore) break;
+      room += value.bytes;
+    }
+    return room;
+  }
+
+  /** False when there is no room. */
+  keep(threadId: string, value: T): boolean {
+    if (value.bytes > this.roomFor(threadId)) return false;
+    this.drop(threadId);
+    for (const oldest of this.entries.keys()) {
+      if (this.bytes + value.bytes <= this.maxBytes) break;
+      this.drop(oldest);
+    }
+    this.entries.set(threadId, { value, usedAt: Date.now() });
+    this.bytes += value.bytes;
+    return true;
+  }
+
+  drop(threadId: string): void {
+    this.bytes -= this.entries.get(threadId)?.value.bytes ?? 0;
+    this.entries.delete(threadId);
+  }
+}
 
 export class ThreadCache {
   private entries = new Map<string, Entry>();
   private sweptAt = Date.now();
   private nextBudgetRetryAt = 0;
   private bytes = 0;
-  /** Branches read for open cards of conversations that are not loaded: the least recently used first. */
-  private paths = new Map<string, { path: OpenCardPath; usedAt: number }>();
-  private pathBytes = 0;
+  private readonly paths: Kept<OpenCardPath>;
+  private readonly tails: Kept<HeldTail>;
   /** The ends of branches (branch-end.ts) of conversations that are not loaded: the least recently used first. */
   private ends = new Map<string, BranchEnd>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -57,6 +111,8 @@ export class ThreadCache {
   constructor(busyThreadIds: () => ReadonlySet<string>, maxBytes = THREAD_CACHE_MAX_BYTES) {
     this.busyThreadIds = busyThreadIds;
     this.maxBytes = maxBytes;
+    this.paths = new Kept(maxBytes * KEPT_PATHS_SHARE);
+    this.tails = new Kept(maxBytes * KEPT_TAILS_SHARE);
   }
 
   get(threadId: string): ThreadState | undefined {
@@ -117,45 +173,30 @@ export class ThreadCache {
     if (change > 0) this.shrink(threadId);
   }
 
+  /** A branch read for open cards (open-card-path.ts) of a conversation that is not loaded. */
   keptPath(threadId: string): OpenCardPath | undefined {
-    const kept = this.paths.get(threadId);
-    if (!kept) return undefined;
-    this.paths.delete(threadId);
-    this.paths.set(threadId, { path: kept.path, usedAt: Date.now() });
-    return kept.path;
+    return this.paths.get(threadId);
   }
 
-  /** The most a branch of this conversation may hold to be kept. Branches in use keep their room: were they dropped for
-   * each other, every look at all of them would read them all again. */
+  /** The most a branch of this conversation may hold to be kept. */
   roomForPath(threadId: string): number {
-    const idleBefore = Date.now() - THREAD_IDLE_MS;
-    let room = this.maxBytes * KEPT_PATHS_SHARE - this.pathBytes;
-    const own = this.paths.get(threadId);
-    if (own && own.usedAt > idleBefore) room += own.path.bytes;
-    for (const { path, usedAt } of this.paths.values()) {
-      if (usedAt > idleBefore) break;
-      room += path.bytes;
-    }
-    return room;
+    return this.paths.roomFor(threadId);
   }
 
   /** Stays until the transcript is loaded, which every change to it does first, or deleted, or until it is idle and its
    * room is needed. False when there is no room. */
   keepPath(threadId: string, path: OpenCardPath): boolean {
-    if (path.bytes > this.roomForPath(threadId)) return false;
-    this.dropPath(threadId);
-    for (const oldest of this.paths.keys()) {
-      if (this.pathBytes + path.bytes <= this.maxBytes * KEPT_PATHS_SHARE) break;
-      this.dropPath(oldest);
-    }
-    this.paths.set(threadId, { path, usedAt: Date.now() });
-    this.pathBytes += path.bytes;
-    return true;
+    return this.paths.keep(threadId, path);
   }
 
-  private dropPath(threadId: string): void {
-    this.pathBytes -= this.paths.get(threadId)?.path.bytes ?? 0;
-    this.paths.delete(threadId);
+  /** The newest rows lists show (host/snapshot-tail.ts) of a conversation that is not loaded. */
+  keptTail(threadId: string): HeldTail | undefined {
+    return this.tails.get(threadId);
+  }
+
+  /** Stays as a kept path does. Not for a loaded conversation, which is read from memory and changes there. */
+  keepTail(threadId: string, tail: HeldTail): void {
+    if (!this.entries.has(threadId)) this.tails.keep(threadId, tail);
   }
 
   /** The end kept for this conversation, or the one `begin` makes. It stays as a kept path does, and grows as it is read. */
@@ -179,7 +220,8 @@ export class ThreadCache {
   }
 
   delete(threadId: string): void {
-    this.dropPath(threadId);
+    this.paths.drop(threadId);
+    this.tails.drop(threadId);
     this.ends.delete(threadId);
     const entry = this.entries.get(threadId);
     if (!entry) return;

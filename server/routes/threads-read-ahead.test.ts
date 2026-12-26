@@ -1,16 +1,19 @@
 import { rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
 import { messagePages, pageSize } from "../host/message-pages.ts";
+import { createPersonRooms, createRoomReads } from "../host/room-reads.ts";
 import { closeMessageDb } from "../message-db.ts";
-import { Store, type BotRecord, type GroupRecord } from "../store.ts";
+import { personKey } from "../person-key.ts";
+import { Store, type BotRecord, type GroupRecord, type Message } from "../store.ts";
 import { WorkspaceBackupMaintenance } from "../workspace-backup-maintenance.ts";
 import { createThreadRoutes, type ThreadRouteDeps } from "./threads.ts";
 
-type Page = { cursor?: number; code?: string; bots?: { name: string; messages: { text: string }[] }[] };
+type Shown = { name: string; messages: { text: string }[] };
+type Page = { cursor?: number; code?: string; bots?: Shown[]; groups?: Shown[] };
 type Send = (res: unknown, status: number, body: Page) => void;
 
 const newStore = () => new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
@@ -28,12 +31,13 @@ const routesOf = (store: Store, deps: object) => createThreadRoutes({
   botComputerControlSnapshot: () => ({ held: false, helpReason: null }), maintenance: new WorkspaceBackupMaintenance(), ...deps,
 } as unknown as ThreadRouteDeps);
 
-const asks = (person: string, json: Send, { res = {} }: { res?: object } = {}) => ({
-  req: { headers: { authorization: `Bearer omb_sess_${person}` } }, res, url: new URL("http://localhost/api/bots?messages=20"), path: "/api/bots", method: "GET",
+const asks = (person: string, json: Send, { res = {}, query = "messages=20" }: { res?: object; query?: string } = {}) => ({
+  req: { headers: { authorization: `Bearer omb_sess_${person}` } }, res, url: new URL(`http://localhost/api/bots?${query}`), path: "/api/bots", method: "GET",
   auth: { kind: "session", scopes: ["client"], session: sessionOf(person) }, json, readBody: async () => ({}),
 }) as unknown as Parameters<ReturnType<typeof createThreadRoutes>>[0];
 
 beforeEach(() => { closeMessageDb(); rmSync(DATA_DIR, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 /** The first page of a person who sees every bot but Other. `meanwhile` runs while it is read ahead. */
 function firstPage(meanwhile?: (world: ReturnType<typeof firstPage>["world"]) => void) {
@@ -127,6 +131,58 @@ it("reads no more of messages.db once a backup runs", async () => {
   void gate.run(() => new Promise(() => {}), quiet);
   await expect(page).rejects.toMatchObject({ status: 503 });
   expect([await stoppedEarly, made()]).toEqual([true, []]);
+});
+
+/** Two bots and a room with 300 messages each, none of them loaded, on a Team Cloud. */
+function team() {
+  const saved = newStore();
+  const talked = (threadId: string, line: (index: number) => Partial<Message>) => {
+    const lines = Array.from({ length: 300 }, (_, index) => ({ id: `${threadId}-${index}`, at: 1_000 + index, parentId: index ? `${threadId}-${index - 1}` : null, role: "bot", kind: "text", text: `Line ${index}`, ...line(index) }) as Message);
+    saved.importTranscript(threadId, lines, lines.at(-1)!.id);
+  };
+  for (const name of ["Scout", "Atlas"]) {
+    const bot = saved.createBot({ name }, { seedMessages: false });
+    talked(bot.threadId, (index) => index % 50 ? {} : { role: "user", text: `Ask ${index}` });
+    saved.patchTask(bot.id, bot.threadId, { unread: true });
+  }
+  const launch = saved.createGroup("Launch", saved.bots.map((bot) => bot.id));
+  talked(launch.threadId, () => ({}));
+  const store = newStore(), reads = createRoomReads(DATA_DIR);
+  const rooms = createPersonRooms({ reads, store: () => store, shared: () => true, wireBot: () => null, broadcast: () => {}, newestMessageId: (threadId) => store.newestMessageId(threadId), publicGroupState: (room) => wireRoom(room) as never });
+  const handle = routesOf(store, { groupFor: rooms.groupForAuth, marksOf: rooms.marksOf });
+  const parse = vi.spyOn(JSON, "parse");
+  return {
+    store, launch, readTo: (person: string, key: string, messageId: string) => reads.read(key, personKey(sessionOf(person)), messageId),
+    /** The first and the last line the person's page shows of each, and how many messages were read from messages.db for it. */
+    async open(person: string) {
+      let page: Page = {};
+      parse.mockClear();
+      await handle(asks(person, (_res, _status, body) => { page = body; }, { query: "messages=200&tail=20&rooms=tail" }));
+      const read = parse.mock.calls.filter(([text]) => typeof text === "string" && text.includes('"parentId"')).length;
+      return { read, lines: Object.fromEntries([...page.bots!, ...page.groups!].map(({ name, messages }) => [name, [messages[0]!.text, messages.at(-1)!.text]])) };
+    },
+  };
+}
+
+it("reads no message again for the page itself, for the person's next page or for somebody else's", async () => {
+  const { open } = team(), lines = { Scout: ["Ask 250", "Line 299"], Atlas: ["Ask 250", "Line 299"], Launch: ["Line 280", "Line 299"] };
+  // The newest 200 of each conversation, and the room's last line for what was said there.
+  expect(await open("ada")).toEqual({ lines, read: 3 * 200 + 1 });
+  expect(await open("ada")).toEqual({ lines, read: 0 });
+  expect(await open("bob")).toEqual({ lines, read: 0 });
+});
+
+it("shows what changed since, and each person where they left off", async () => {
+  const { open, store, launch, readTo } = team(), [atlas, scout] = store.bots as [BotRecord, BotRecord];
+  await open("ada");
+  store.appendMessage(atlas.threadId, { role: "bot", kind: "text", text: "Just in" });
+  store.patchMessage(scout.threadId, `${scout.threadId}-299`, { text: "Edited" });
+  readTo("bob", launch.id, `${launch.threadId}-150`);
+  expect((await open("ada")).lines).toEqual({ Atlas: ["Ask 250", "Just in"], Scout: ["Ask 250", "Edited"], Launch: ["Line 280", "Line 299"] });
+  expect((await open("bob")).lines.Launch).toEqual(["Line 150", "Line 299"]);
+  expect(await open("ada")).toMatchObject({ lines: { Launch: ["Line 280", "Line 299"] }, read: 0 });
+  store.deleteBot(atlas.id);
+  expect(Object.keys((await open("ada")).lines)).toEqual(["Scout", "Launch"]);
 });
 
 it("answers without a pause anywhere but on a Team Cloud", async () => {

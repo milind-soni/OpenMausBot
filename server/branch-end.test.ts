@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { BranchEnd } from "./branch-end.ts";
 import { DATA_DIR } from "./config.ts";
 import { createPersonRooms, createRoomReads, threadReadKey } from "./host/room-reads.ts";
 import { closeMessageDb } from "./message-db.ts";
@@ -71,6 +72,15 @@ it("reads back only to the first reply the person has not seen, and not again un
   expect(unread(), "the reply before it").toBe(true);
   store.patchMessage(threadId, asked.id, { parentId: "m498" });
   expect(unread(), "the reply is off the branch").toBe(false);
+});
+
+it("asks what it needs to know of the whole conversation once, however many read it", () => {
+  const rows = { leaf: null, row: () => undefined, find: vi.fn((id: string) => id === "m1" ? { at: 5, written: 5 } : undefined), since: vi.fn((at: number) => at + 1), writtenAfter: vi.fn((written: number) => written + 2) };
+  const end = new BranchEnd(rows), empty = end.bytes;
+  const ask = () => [end.find("m1"), end.find("m2"), end.since(5), end.writtenAfter(5), end.since(6)];
+  expect([ask(), ask()]).toEqual(Array(2).fill([{ at: 5, written: 5 }, undefined, 6, 7, 7]));
+  expect([rows.find.mock.calls, rows.since.mock.calls, rows.writtenAfter.mock.calls]).toEqual([[["m1"], ["m2"]], [[5], [6]], [[5]]]);
+  expect(end.bytes).toBeGreaterThan(empty);
 });
 
 it("reads one message of a conversation marked unread with nothing written since", () => {
