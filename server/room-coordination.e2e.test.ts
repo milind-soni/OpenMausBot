@@ -184,7 +184,7 @@ it("continues an accessible thread opened by another bot without copying its ear
   const messages = await f.messages(f.source.activeTaskId);
   expect(messages.some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
   expect(JSON.stringify(messages)).not.toContain("Earlier private work");
-}, 60_000);
+}), 60_000);
 
 it("opens a new personal work thread from a room", () => withRooms(async f => {
   await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id] });
