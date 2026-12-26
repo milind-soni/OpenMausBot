@@ -1,3 +1,5 @@
+// `.ts`, because the server runs this file as it is; the build writes `.js` into the package.
+import { sendable } from "./token.ts";
 import type { Handler } from "./workflow.js";
 
 export type AdminConnection = { endpoint: string; fetch?: typeof fetch } &
@@ -121,14 +123,15 @@ function management(connection: AdminConnection): Request {
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
     !(url.protocol === "https:" || (local && url.protocol === "http:"))) throw new TypeError("Expected an HTTPS server origin without a path");
-  const token = connection.token;
-  if (connection.local === true ? !local || token !== undefined : !token?.trim() || /^(omp|oms|omw|ommon)_/.test(token)) {
+  const token = connection.token?.trim();
+  if (connection.local === true ? !local || token !== undefined : !token || /^(omp|oms|omw|ommon)_/.test(token)) {
     throw new TypeError("Use a workspace admin token or opt in to local loopback");
   }
+  const authorization = token && "Bearer " + sendable(token);
   const request = connection.fetch ?? globalThis.fetch;
   return async <T>(path: string, method = "GET", data?: object, signal?: AbortSignal) => {
     const headers = new Headers({ "content-type": "application/json" });
-    if (token) headers.set("authorization", "Bearer " + token);
+    if (authorization) headers.set("authorization", authorization);
     const timeout = AbortSignal.timeout(180_000);
     const response = await request(url.origin + "/api" + path, {
       headers, method, body: data === undefined ? undefined : JSON.stringify(data),

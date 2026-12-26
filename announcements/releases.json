@@ -1,8 +1,83 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-12-25T23:11:17Z",
+  "updatedAt": "2026-12-26T02:43:04Z",
   "releases": [
+    {
+      "version": "0.1.219",
+      "date": "2026-12-26T02:38:29Z",
+      "sections": [
+        {
+          "title": "Teams: one simple screen",
+          "items": [
+            "**Every team's page is one screen now:** one list with your MausBot, every bot, person and group chat, newest first, the chat in the middle, and Share in the corner.",
+            "**The corner of every chat says who can read it.** Share adds people who can view, use or edit it, or the whole team.",
+            "**Your MausBot's chat is your inbox.** Questions, approvals, requests and work given to you stand there as cards.",
+            "**One Team page for owners and admins:** people and what each spent this month, the limit, every bot, rules for members, Pause all bots, and a history in plain sentences.",
+            "**At the limit, bots stop and the chat says why.** Raise it, and waiting work starts again within seconds.",
+            "**Want the old layout back?** An admin can switch it for the whole team in Settings → Features → Simple team layout. Working alone looks as it did.",
+            "**A one-time automation that comes due while its bot is paused** now waits for the resume instead of being lost."
+          ]
+        },
+        {
+          "title": "Costs",
+          "items": [
+            "**Short replies on your own OpenAI key cost much less** for bots whose reply style is Conversational: they run on GPT-6 Luna when your key has it. So do suggestion cards and a swarm's helpers.",
+            "**If your sell prices in US dollars are above the vendors' list prices,** costs are now estimated from the list prices. Your monthly limit and usage caps then trip later. Check them once."
+          ]
+        },
+        {
+          "title": "Faster over a network",
+          "items": [
+            "**Files your bots make on My Cloud arrive together** instead of one by one, once your Cloud has this version too.",
+            "**Moving bots with many files** to My Cloud or a server of your own takes less time.",
+            "**A picture you choose for a bot is stored small,** so pages with many bots open faster.",
+            "**A teammate's reply from another server** arrives within seconds.",
+            "**A bot with a desktop on your own VPS** starts answering sooner.",
+            "**An automation that comes due** no longer holds up the app while much work is handed around."
+          ]
+        },
+        {
+          "title": "SDK",
+          "items": [
+            "**An answer goes on through a server restart,** also on your customer's page.",
+            "**An answer that breaks off is reported as failed,** and the same conversation can go on.",
+            "**Many open chat pages no longer slow the bot down.**",
+            "**Settings → Customers** keeps itself up to date, and the second link of `openmausbot pair` opens it."
+          ]
+        },
+        {
+          "title": "Bots and models",
+          "items": [
+            "**Pictures:** Nano Banana 2.1 and 3 are in the list, an edited picture keeps its shape, and OpenAI, Grok and Gemini offer more shapes and sizes.",
+            "**A chat too long for a vLLM, OpenRouter or DeepSeek model** is shortened and sent again.",
+            "**OpenCode Go's free models keep working** after your plan's limit is reached.",
+            "**Mistral Vibe starts with Mistral Large 4,** and models Mistral has withdrawn are gone from the list.",
+            "**A Chief of Staff can turn a shared skill on or off for a teammate.** Your next change wins.",
+            "**Choose another main thread for a bot,** and automations without a thread of their own report there."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "A Connect card you dismissed stays dismissed.",
+            "You can send a changed secret to My Cloud again.",
+            "When GitHub no longer accepts your sign-in, you can sign in again from the same button.",
+            "A short rate limit from Groq is retried instead of being shown as out of credit.",
+            "A bot's reply no longer shows internal notes about what the bot did.",
+            "The live desktop on your own VPS also opens where SSH forwards only to 127.0.0.1 (new computers, Docker 28 or newer), and says at once when it can't.",
+            "Commands on a Windows PC you lend to your bots answer in plain text, and large downloads work.",
+            "A large backup finishes: `openmausbot serve` waits for it up to 30 minutes.",
+            "`openmausbot team export` leaves out a skill it can't read and says so, instead of failing.",
+            "The Bot API refuses `thread_id` with a clear message; the field is `thread`.",
+            "Undo after removing a Skill Burger also works after a restart, and a Team member can only bring back what they saved.",
+            "An icon you gave the Mac app in Finder stays.",
+            "The activity panel stays where you scrolled, unread news keeps its conversation unread, and the sidebar shortcut does nothing while a dialog is open.",
+            "**Much more of the app is in Simplified Chinese and Korean.**"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.218",
       "date": "2026-12-25T22:59:22Z",
@@ -1190,26 +1265,6 @@
             "Settings cards no longer run under the close button on narrow windows.",
             "Usage bars stay grey while plenty is left.",
             "Many smaller fixes from contributors."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.169",
-      "date": "2026-11-17T20:13:30Z",
-      "sections": [
-        {
-          "title": "More in this release",
-          "items": [
-            "**A usage ring for every connected AI** in the model menu.",
-            "**DeepSeek voice:** replies read aloud in Stella or Tide, and dictation, on your existing DeepSeek key.",
-            "**GPT-Image-2.6 image models,** with a Detail level and markup edits.",
-            "**A Chief can propose a bot's MCP servers** during team setup; you confirm them on a card.",
-            "**A bundled openmausbot-docs skill** answers questions about configuring the app.",
-            "**Rooms:** a steer folds only into the bot it is meant for.",
-            "**Faster sends and recent-work lookups** on servers with many threads.",
-            "**Sidebar:** the open conversation goes back to a plain grey fill.",
-            "Fixes: a partial MCP environment update no longer clears saved keys; MCP sign-in says why a server refused; your own unseen messages are never deferred; Kimi confirms its model before prompting; phone typing waits for the keyboard; no Local VM tools offered on a server that cannot give one; npm-backed MCP commands get a writable cache."
           ]
         }
       ]

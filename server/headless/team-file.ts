@@ -60,6 +60,8 @@ const botFields = {
 
 const teamFileSchema = z.object({
   version: z.literal(1, { error: "version: 1 is required" }),
+  /** What an export had to leave out, for whoever reads the file; apply does nothing with it. */
+  notExported: z.array(z.string()).optional(),
   engines: enginesSchema.optional(),
   defaults: z.object(botFields).strict().optional(),
   teams: z.array(z.object({

@@ -271,9 +271,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   id: string;
   /** The task selected in the UI; running turns keep their own thread id. */
   threadId: string;
-  /** Where a routine without a thread of its own reports. Absent only for a
-   * bot without threads. */
+  /** Where a routine without a thread of its own reports. Absent only for a bot without threads. */
   mainThreadId?: string;
+  mainThreadChosen?: boolean; // Someone set it as main: such a routine reports there, no longer where it last did.
   /** newest first */
   tasks?: WireTask[];
   /** `tasks` is not the whole list: how many conversations each list holds for this viewer. `runs` are an automation's run conversations; the

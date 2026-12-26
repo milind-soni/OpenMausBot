@@ -18,6 +18,7 @@ import {
   describeOpenCodeAccountError,
   discoverOpenCodeModels,
   openCodeFreeFallback,
+  isFreeOfGoLimit,
   openCodeLimitFacts,
   openCodeOwnedDirectories,
   openCodePromptUnreachedModel,
@@ -605,6 +606,47 @@ describe("OpenCode catalog", () => {
     // A Go refusal seen with no model selected still holds just the Go models the catalog lists.
     expect(openCodeLimitFacts("Internal error: GoUsageLimitError: the Go allowance is used up", undefined, catalog))
       .toEqual({ limit: "model", limitModels: ["opencode-go/glm-5.3", "opencode-go/minimax-m3"] });
+  });
+
+  it("leaves the Go plan's free models out of a Go limit", () => {
+    const catalog = parseOpenCodeModelsOutput([
+      "opencode-go/beam-contributor", JSON.stringify({ cost: { input: 0, output: 0 } }),
+      "opencode-go/iceman-contributor-free", JSON.stringify({ cost: { input: 0, output: 0 } }),
+      "opencode-go/muse-spark-1.3-contributor", JSON.stringify({ cost: { input: 0.1, output: 0.2 } }),
+      "opencode-go/glm-5.3", JSON.stringify({ cost: { input: 1, output: 2 } }),
+    ].join("\n"))!;
+    const said = "OpenCode Go weekly usage limit reached";
+    const paid = ["opencode-go/glm-5.3", "opencode-go/muse-spark-1.3-contributor"];
+    expect(openCodeLimitFacts(said, "opencode-go/glm-5.3", catalog).limitModels?.toSorted()).toEqual(paid);
+    // The list a restart or OpenCode 2 gives has no prices.
+    const unpriced = { default: "", options: catalog.options };
+    expect(openCodeLimitFacts(said, "opencode-go/glm-5.3", undefined, unpriced).limitModels?.toSorted()).toEqual(paid);
+    expect(openCodeLimitFacts(said, "opencode-go/beam-contributor", catalog).limitModels, "the model that was refused is held, free or not")
+      .toContain("opencode-go/beam-contributor");
+  });
+
+  it("never widens a Go limit to the account when every listed Go model is free", () => {
+    const catalog = parseOpenCodeModelsOutput([
+      "opencode/big-pickle", JSON.stringify({ cost: { input: 0, output: 0 } }),
+      "opencode-go/beam-contributor", JSON.stringify({ cost: { input: 0, output: 0 } }),
+    ].join("\n"))!;
+    for (const model of ["opencode/big-pickle", undefined]) {
+      expect(openCodeLimitFacts("OpenCode Go weekly usage limit reached", model, catalog))
+        .toEqual({ limit: "model", limitModels: ["opencode-go/beam-contributor"] });
+    }
+  });
+
+  it("holds a Go model that was free once its listing prices it", () => {
+    const priced = parseOpenCodeModelsOutput([
+      "opencode-go/beam-contributor", JSON.stringify({ cost: { input: 1, output: 2 } }),
+      "opencode-go/glm-5.3", JSON.stringify({ cost: { input: 1, output: 2 } }),
+    ].join("\n"))!;
+    expect(isFreeOfGoLimit("opencode-go/beam-contributor", priced)).toBe(false);
+    expect(isFreeOfGoLimit("opencode-go/beam-contributor")).toBe(true);
+    expect(isFreeOfGoLimit("opencode-go/glm-5.3")).toBe(false);
+    expect(openCodeLimitFacts("GoUsageLimitError", "opencode-go/glm-5.3", priced).limitModels).toContain("opencode-go/beam-contributor");
+    expect(openCodeLimitFacts("GoUsageLimitError", "opencode-go/glm-5.3", undefined, priced).limitModels, "while the list is read again")
+      .toContain("opencode-go/beam-contributor");
   });
 
   // A usage limit on one provider's key holds that provider's models: Zen, OpenRouter and the other providers the

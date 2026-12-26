@@ -82,12 +82,13 @@ const DEFAULT_KEY_ENV = "OPENAI_COMPAT_API_KEY";
  * model or routing. */
 const OWN_KEY_ENVS = new Set(["OMB_OPENAI_API_KEY", "OMB_OPENROUTER_API_KEY"]);
 
+/** OpenAI's small models since GPT-5.6. They reason at medium unless told not to, and Chat Completions takes their tool
+ * calls only at `none`: https://developers.openai.com/api/docs/models/gpt-6-luna */
+const openAIQuick = (id: string) => /^gpt-[\d.]+-luna\b/i.test(id) ? { quick: { variant: "none" } } : {};
+
 const OPENAI_MODELS: ModelCatalog = {
   default: "gpt-6.2-sol",
-  options: [
-    { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
-    { id: "gpt-6.1-terra", label: "gpt-6.1-terra" },
-  ],
+  options: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map((id) => ({ id, label: id, ...openAIQuick(id) })),
 };
 
 /** Gemini takes a clip inline in the request; a larger one keeps going as sampled frames. */
@@ -331,8 +332,10 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const takesEffort = (id: string, row: OpenRouterModelRow) => config.catalog === "openai" ? OPENAI_REASONING.test(id)
       : openRouter && Array.isArray(row.supported_parameters) && row.supported_parameters.includes("reasoning");
     const apiEffort = (model: string, variant: string | undefined) => {
+      const option = catalog.options.find((option) => option.id === model);
+      if (variant && variant === option?.quick?.variant) return { reasoning_effort: variant };
       const selected = reasoningFor(model);
-      const listed = catalog.options.find((option) => option.id === model)?.variants;
+      const listed = option?.variants;
       // An OpenAI or OpenRouter level the model no longer lists is left out, as before, so a saved level never fails the turn.
       if (variant && (config.catalog === "openai" || openRouter) && !(selected?.choices ?? listed ?? []).some((choice) => choice.id === variant)) return {};
       const explicit = reasoningBody(selected, variant);
@@ -412,6 +415,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             ...(contextWindow ? { contextWindow } : {}),
             ...(takesEffort(id, row) ? { variants: EFFORT_CHOICES } : {}),
             ...(config.catalog === "openai" || glm ? {} : { custom: true }),
+            ...(config.catalog === "openai" ? openAIQuick(id) : {}),
           });
         }
         if (!options.length) return;

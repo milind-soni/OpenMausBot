@@ -8,6 +8,9 @@ const PREAMBLE_REGEX = /^(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:M
 const SYSTEM_TAG_BLOCK_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*?<\/SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
 const UNCLOSED_SYSTEM_TAG_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*$/gi;
 const ORPHANED_TAG_REGEX = /<\/?SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
+/** A turn digest as the harness writes it (server/digest.ts), or as a model reworded it. "What I did this run: …" is the
+ * bot's own prose. */
+const DIGEST_LINE = /^\[What (?:.+? did in an earlier turn|this run did|(?!(?:I|[Ww]e) did )[^:\n]+? did (?:in this turn|this run|in this run|in earlier turns)): /;
 function stripDigests(text: string): string {
   if (!text.includes("[What ")) return text;
   let fence = "";
@@ -19,7 +22,7 @@ function stripDigests(text: string): string {
     }
     if (mark) fence = mark;
     if (!line.startsWith("[What ") || !line.trimEnd().endsWith("]")) return true;
-    return line.indexOf(" did in an earlier turn: ") <= 6;
+    return !DIGEST_LINE.test(line);
   }).join("");
 }
 

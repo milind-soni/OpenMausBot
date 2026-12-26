@@ -121,7 +121,7 @@ export const OWNERS: readonly SettingsOwner[] = ["place", "account", "app"];
 export const pageById = (id: SettingsPageId): SettingsPage => SETTINGS_PAGES.find((page) => page.id === id)!;
 
 const OWN_PAGES: readonly SettingsPageId[] = ["app", "account", "appearance", "devices", "ai", "vault", "voice", "plan", "privacy"];
-const TEAM_PAGES: readonly SettingsPageId[] = ["ai", "vault", "transfer", "storage", "installations", "features"];
+const TEAM_PAGES: readonly SettingsPageId[] = ["ai", "vault", "transfer", "storage", "customers", "installations", "features"];
 
 /** The team layout's list: what is the person's own, then what its admins look after for everyone. */
 export function teamLayoutPages(ctx: SettingsContext): { own: SettingsPage[]; team: SettingsPage[] } {

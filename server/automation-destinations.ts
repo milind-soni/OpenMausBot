@@ -69,7 +69,9 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
       if (personal && !forceNew && !routine.resultsThreadId && bot && !bot.hidden) {
         const id = routine.lastReportedThreadId ?? lastPostedThread(deps.runs(), routine.id, bot.id);
         const task = id ? store.taskByThread(bot.id, id) : undefined;
-        if (available(task)) return { threadId: task.threadId, previous: true };
+        // A main thread someone set takes the reports, for as long as the bot's main thread is still that one.
+        const pinned = bot.mainThreadChoice && main === bot.mainThreadChoice ? main : undefined;
+        if (available(task) && !(pinned && pinned !== task.threadId)) return { threadId: task.threadId, previous: true };
       }
       if (mainAllowed) return { threadId: main, main: true };
       const threadId = cloud ? chatOfItsOwn(routine.botId, routine.name, opener!) : undefined;
