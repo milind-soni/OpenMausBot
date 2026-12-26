@@ -15744,5 +15744,10 @@
   "teamAutomations.time": "Time",
   "teamAutomations.past": "Pick a time that is still to come.",
   "teamAutomations.stopRun": "Stop waiting",
-  "teamAutomations.waits": "Waiting for {bot} to resume"
+  "teamAutomations.waits": "Waiting for {bot} to resume",
+  "team.removeEmpty.menu": "Remove empty departments",
+  "team.removeEmpty.removedOne": "Removed 1 empty department.",
+  "team.removeEmpty.removedMany": "Removed {count} empty departments.",
+  "team.removeEmpty.removedNone": "No empty departments were removed.",
+  "team.removeEmpty.skipped": "Kept {count} in use."
 }

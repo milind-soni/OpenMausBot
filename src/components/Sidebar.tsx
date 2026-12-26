@@ -80,7 +80,7 @@ import { useCloudOwner } from "./CloudOwner"; import { OtherPlaceLine } from "./
 import { SidebarFold } from "./SidebarFold";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { NeedsYouButton, OwnerPickerHost } from "./TeamOwner"; import { SidebarPeople } from "./SidebarPeople"; import { SidebarInboxButton, SidebarInboxRow } from "./SidebarInboxRow"; import { TeamSideSwitch, useTeamSideLists } from "./TeamSideSwitch"; import { SidebarActiveThreads } from "./SidebarActiveThreads"; import { setAttentionPinned, useAttentionPinned } from "./inbox/attention-pinned"; import { useInboxSupport } from "@/state/inbox";
-import { TeamContextMenu, TeamMenuItems } from "./SidebarTeamMenu";
+import { TeamContextMenu, TeamMenuItems } from "./SidebarTeamMenu"; import { RemoveEmptyDepartmentsItem } from "./RemoveEmptyDepartmentsItem";
 import { MENU_ITEM, MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 export { TeamMenuItems };
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
@@ -1161,7 +1161,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
             <Users size={16} className="text-ink-secondary" />{t("sidebar.newChannel.title")}
           </button>
           {!remoteClient && <TeamMenuActions itemClass={plusItem} onClose={closePlus} onNavigate={phone ? onClose : undefined} />}
-          {!remoteClient && (advanced || !state.config?.team) && <>{teamSettingsAllowed !== false && <button onClick={() => { setPlusOpen(false); setNewTeam(true); }} role="menuitem" className={plusItem}><FolderPlus size={16} className="text-ink-secondary" />{t("sidebar.addDepartment")}</button>}
+          {!remoteClient && (advanced || !state.config?.team) && <>{teamSettingsAllowed !== false && <button onClick={() => { setPlusOpen(false); setNewTeam(true); }} role="menuitem" className={plusItem}><FolderPlus size={16} className="text-ink-secondary" />{t("sidebar.addDepartment")}</button>}{advanced && teamSettingsAllowed !== false && !oneList?.mirror && <RemoveEmptyDepartmentsItem itemClass={plusItem} onClose={closePlus} onFeedback={setTeamFeedback} extraBotsBySection={oneList?.placedCounts(allSidebarBots, placedAll)} />}
           {((state.sections?.length ?? 0) >= 1 || state.departmentMeta.coordination.enabled) && <button onClick={() => { setPlusOpen(false); setInterDeptOpen(true); }} role="menuitem" className={plusItem}><Network size={16} className="shrink-0 text-ink-secondary" /><span className="min-w-0 truncate">{t("team.coordination.menu")}</span></button>}
           {teamSettingsAllowed !== false && <button
             onClick={() => { setPlusOpen(false); setTeamLibraryOpen(true); }}
