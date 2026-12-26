@@ -13,6 +13,7 @@ import { MAX_WEB_PANELS } from "@/lib/web-panels";
 import { usePanelPage, type PanelPage } from "@/lib/page-open";
 import type { AppPayload } from "../../../shared/app";
 import type { PublishedPageCard } from "../../../shared/published-page";
+import { CANVAS_LIMITS, CANVAS_STATE_METHOD, canvasMessage } from "../../../shared/app-frame/canvas";
 import { botHtmlDocument } from "../../../shared/app-frame/document";
 import { marksMessage, POINT_LIMITS, POINT_SELECTION_METHOD, POINTED_METHOD } from "../../../shared/app-frame/point";
 import { createAppPool, type AppPool } from "./app-pool";
@@ -130,6 +131,34 @@ describe("a bot's page in the chat", () => {
     await click("Back to the latest", card());
     expect(card().querySelector("[data-page-version]")?.textContent).toBe("v2");
     expect(inlineFrame().srcdoc).toContain("<p>newest</p>");
+  });
+
+  it("shows zoom for an open page with artboards, on that page's word alone", async () => {
+    await render(row(payload()));
+    const canvas = () => document.querySelector<HTMLElement>("[data-page-canvas]");
+    const state = (artboards: number, zoom: number) => ({ jsonrpc: "2.0", method: CANVAS_STATE_METHOD, params: { artboards, zoom } });
+    await fromFrame(state(3, 62), inlineFrame().contentWindow);
+    expect(canvas()).toBeNull();
+    await click("Full screen", card());
+    const posted = vi.spyOn(wideFrame().contentWindow!, "postMessage").mockImplementation(() => {});
+    await act(async () => { wideFrame().dispatchEvent(new Event("load")); });
+    expect(posted).toHaveBeenCalledWith(canvasMessage(), "*");
+    await fromFrame(state(0, 100), wideFrame().contentWindow);
+    expect(canvas()).toBeNull();
+    await fromFrame(state(3, 62), window);
+    expect(canvas()).toBeNull();
+    await fromFrame(state(3, 62), wideFrame().contentWindow);
+    expect(canvas()?.textContent).toBe("62%");
+    for (const [label, to] of [["Zoom in", "in"], ["Zoom out", "out"], ["Zoom 62%: back to fit", "fit"]] as const) {
+      await click(label, canvas()!);
+      expect(posted).toHaveBeenLastCalledWith(canvasMessage(to), "*");
+    }
+    await fromFrame(state(3, CANVAS_LIMITS.minZoom), wideFrame().contentWindow);
+    expect(button("Zoom out", canvas()!).disabled).toBe(true);
+    await fromFrame(state(3, CANVAS_LIMITS.maxZoom), wideFrame().contentWindow);
+    expect(button("Zoom in", canvas()!).disabled).toBe(true);
+    await fromFrame(state(0, 100), wideFrame().contentWindow);
+    expect(canvas()).toBeNull();
   });
 
   it("points inline: only the page's own frame, only while Point is on, and the pick becomes a chip for the version on screen", async () => {

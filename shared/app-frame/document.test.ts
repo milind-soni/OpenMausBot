@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { APP_CANVAS_SOURCE } from "./canvas.ts";
 import { BOT_HTML_CSP, mcpAppCsp } from "./csp.ts";
 import { botHtmlDocument, buildSrcdoc, CSP_META_PREFIX, mcpAppDocument, publishedBotHtml, stripDocumentPreamble } from "./document.ts";
 import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE, APP_THEME_STYLE, PUBLISHED_PAGE_NO_BOT } from "./helper.ts";
@@ -39,7 +40,7 @@ describe("buildSrcdoc", () => {
 
   it("puts the theme style and the helper after the meta, before the content, only for bot HTML", () => {
     const bot = buildSrcdoc({ html: "<p>x</p>", csp: CSP, botHelper: true });
-    expect(bot).toBe(`${head}<style>${APP_THEME_STYLE}</style><script>${APP_HELPER_SOURCE}</script><script>${APP_POINT_SOURCE}</script><p>x</p>`);
+    expect(bot).toBe(`${head}<style>${APP_THEME_STYLE}</style><script>${APP_HELPER_SOURCE}</script><script>${APP_POINT_SOURCE}</script><script>${APP_CANVAS_SOURCE}</script><p>x</p>`);
     expect(buildSrcdoc({ html: "<p>x</p>", csp: CSP })).not.toContain("mausbot");
   });
 
@@ -61,6 +62,7 @@ describe("buildSrcdoc", () => {
     expect(APP_HELPER_SOURCE).not.toMatch(/<\/script/i);
     expect(APP_ROOM_HELPER_SOURCE).not.toMatch(/<\/script/i);
     expect(APP_POINT_SOURCE).not.toMatch(/<\/script|<!--/i);
+    expect(APP_CANVAS_SOURCE).not.toMatch(/<\/script|<!--/i);
     expect(APP_THEME_STYLE).not.toMatch(/<\/style/i);
   });
 

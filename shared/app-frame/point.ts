@@ -356,9 +356,13 @@ export const APP_POINT_SOURCE = `(function () {
   };
   var redrawing = false;
   var redraw = function () {
-    if (!marks.length || redrawing) return;
+    if ((!marks.length && !current) || redrawing) return;
     redrawing = true;
-    requestAnimationFrame(function () { redrawing = false; drawMarks(); });
+    requestAnimationFrame(function () {
+      redrawing = false;
+      if (marks.length) drawMarks();
+      if (on && current && current.isConnected) place(current);
+    });
   };
   window.addEventListener("scroll", redraw, true);
   window.addEventListener("resize", redraw);

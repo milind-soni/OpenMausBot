@@ -3,7 +3,7 @@ import { cloudEntry } from "@/lib/cloud-entry";
 import { useStoreDispatch } from "@/state/store-select";
 import { createContext, useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Download, Globe, Loader2, Lock, Maximize2, Pin, PinOff, Share2, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Download, Globe, Loader2, Lock, Maximize2, Minus, Pin, PinOff, Plus, Share2, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -17,11 +17,13 @@ import { latestWebPanels, setWebPanels, useWebPanels } from "@/lib/web-panel-pre
 import { findPinnedPage, MAX_WEB_PANELS, togglePinnedPage, type PinnedChatPage } from "@/lib/web-panels";
 import type { AppDocument, AppPayload } from "../../../shared/app";
 import { marksMessage, POINT_LIMITS, pointMessage, readPointEvent, type PointMark, type PointSelectionState } from "../../../shared/app-frame/point";
+import { CANVAS_LIMITS, type CanvasZoom } from "../../../shared/app-frame/canvas";
 import type { PublishedPageCard, PublishedPageVisibility } from "../../../shared/published-page";
 import { canonicalDownloadFilename } from "../AttachmentPreview";
 import { appDownloadPath, publishAppPage, unpublishPage } from "./app-api";
 import { AppFrame, type AppFrameHandle } from "./AppFrame";
 import type { AppSelection } from "./app-frame-host";
+import { usePageCanvas } from "./page-canvas";
 import { ASK_CHIP, ASK_CHIP_IDLE, ASK_CHIP_PICKED, ASK_PRIMARY_BUTTON } from "../AskCard";
 import { serverFetch } from "@/lib/relay-server";
 import { SaveAsAppButton, type useSaveAsApp } from "./SaveAsApp";
@@ -364,6 +366,19 @@ function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
 }
 
+function CanvasZoomControls({ zoom, onZoom }: { zoom: number; onZoom(to: CanvasZoom): void }) {
+  const fit = t("media.zoomReset", { zoom });
+  return (
+    <div data-page-canvas className="flex shrink-0 items-center gap-0.5 text-[13px] text-ink-secondary">
+      <button type="button" className={TOOL} disabled={zoom <= CANVAS_LIMITS.minZoom} onClick={() => onZoom("out")}
+        aria-label={t("canvas.zoomOut")} title={t("canvas.zoomOut")}><Minus size={16} aria-hidden="true" /></button>
+      <button type="button" className={cn(TOOL, "w-12 tabular-nums")} onClick={() => onZoom("fit")} aria-label={fit} title={fit}>{zoom}%</button>
+      <button type="button" className={TOOL} disabled={zoom >= CANVAS_LIMITS.maxZoom} onClick={() => onZoom("in")}
+        aria-label={t("canvas.zoomIn")} title={t("canvas.zoomIn")}><Plus size={16} aria-hidden="true" /></button>
+    </div>
+  );
+}
+
 export function PageFullScreen(props: PageToolsProps & {
   title: string;
   doc: AppDocument;
@@ -378,6 +393,7 @@ export function PageFullScreen(props: PageToolsProps & {
   onDraft?(text: string): void;
 }) {
   const { point, close, pane } = props;
+  const canvas = usePageCanvas(props.handle, props.doc);
   const closer = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -398,7 +414,10 @@ export function PageFullScreen(props: PageToolsProps & {
       className={cn(pane ? "absolute inset-x-0 top-0 z-[1] bottom-[var(--page-pane-bottom,0px)] pt-[var(--glass-top,0px)]" : "fixed inset-0 z-50",
         "flex flex-col bg-panel")}>
       <div ref={closer} className="flex flex-col gap-2 border-b border-hairline/40 px-4 pb-3 pt-3">
-        <div className="truncate text-[15px] font-semibold text-ink" title={props.title}><bdi dir="auto">{props.title}</bdi></div>
+        <div className="flex min-h-7 items-center gap-2">
+          <div className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink" title={props.title}><bdi dir="auto">{props.title}</bdi></div>
+          {canvas.state && <CanvasZoomControls zoom={canvas.state.zoom} onZoom={canvas.zoom} />}
+        </div>
         <PageToolbar {...props} />
         <PageNotes version={props.version} point={point} share={props.share} save={props.save} room={props.room} />
       </div>
