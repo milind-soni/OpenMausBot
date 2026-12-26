@@ -22,11 +22,11 @@ const sales = createPlatformClient({
 })
 ```
 
-Use the server's HTTPS origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server. `install`, `provision`, `rotate`, `recover` and `disable` work only on the server's own machine or on the origin named by `OMB_PLATFORM_ADMIN_ORIGIN` ([below](#on-the-server-itself)); the other calls answer wherever the main server is reachable, guarded only by the admin token ([details](platform.md#onboard-a-tenant)). From the next SDK release, a refusal elsewhere throws an `AdminError` whose `code` is `admin_origin_required`, and an `AdminError` carries the server's reason in `code` when it sent one.
+Use the server's HTTPS origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server. `install`, `provision`, `rotate`, `recover` and `disable` work only on the server's own machine or on the origin named by `OMB_PLATFORM_ADMIN_ORIGIN` ([below](#on-the-server-itself)); the other calls answer wherever the main server is reachable, guarded only by the admin token ([details](platform.md#onboard-a-tenant)). From SDK 0.2.0-rc.4, a refusal elsewhere throws an `AdminError` whose `code` is `admin_origin_required`, and an `AdminError` carries the server's reason in `code` when it sent one.
 
 Provisioning creates an admin-visible bot with computers and connectors off, enables confined Bot API access and binds a tenant. Save `bot.id`, `installation.id` and the endpoint in your directory. Store the one-time backend, worker and monitor keys separately. Send only the display fields to the UI. Issue a [short record session](platform.md#add-chat-to-a-record) when a user opens the bot.
 
-Creation and installation are separate writes. From the next SDK release, when the server refuses the installation, `provision` switches the new bot's Bot API off and removes the bot, and `install` switches off only a Bot API it switched on, so the same call can be made again. A bot that could not be taken back is named in the error's `leftBehind`; it is never deleted while its Bot API is on. If interrupted, reconcile the stable ID using `admin.bots.list()` and private Bot API settings. Call `install(id, tenant)` only for a verified unbound bot. Rotate lost credentials explicitly. `update(id, patch)` edits the profile. `disable` deletes platform history and `remove` deletes a bot after API access is off. Removing the teammate who provisioned an installation does not delete it: it is put on hold until `recover`.
+Creation and installation are separate writes. From SDK 0.2.0-rc.4, when the server refuses the installation, `provision` switches the new bot's Bot API off and removes the bot, and `install` switches off only a Bot API it switched on, so the same call can be made again. A bot that could not be taken back is named in the error's `leftBehind`; it is never deleted while its Bot API is on. If interrupted, reconcile the stable ID using `admin.bots.list()` and private Bot API settings. Call `install(id, tenant)` only for a verified unbound bot. Rotate lost credentials explicitly. `update(id, patch)` edits the profile. `disable` deletes platform history and `remove` deletes a bot after API access is off. Removing the teammate who provisioned an installation does not delete it: it is put on hold until `recover`.
 
 ## On the server itself
 
@@ -46,9 +46,9 @@ With the setting on, three limits remain. Do not add a site to the Caddyfile tha
 
 ## From the app
 
-From the next release, an admin of the server can do this in the app too: **Settings → Customers** lists each customer (a tenant) with its bots, state, last activity and the chats answered and failed over seven days. It adds a customer and downloads its keys once, in the format of `--out`; sends a test message; replaces keys; stops a customer's access (every bot it has) and turns it on again; and removes a customer. It appears for admins only, and only where the licence includes tenants or a tenant is installed.
+From 0.1.218, an admin of the server can do this in the app too: **Settings → Customers** lists each customer (a tenant) with its bots, state, last activity and the chats answered and failed over seven days. It adds a customer and downloads its keys once, in the format of `--out`; sends a test message; replaces keys; stops a customer's access (every bot it has) and turns it on again; and removes a customer. It appears for admins only, and only where the licence includes tenants or a tenant is installed.
 
-Reading needs an admin. Changes work only in a browser signed in with a link made on the server itself, once per browser: run `openmausbot pair` there (`sudo /opt/openmausbot/openmausbot pair` on a server made by the installer) and open its link in that browser. The installer's first sign-in link is one. Any other sign-in, an admin token, a member and another site are refused, because an admin token can make sign-in codes from anywhere and new keys are shown on this page. Such a browser can make keys until you sign it out in Settings → Devices, so treat it like SSH access.
+Reading needs an admin. Changes work only in a browser signed in with a link made on the server itself, once per browser: run `openmausbot pair` there (`sudo /opt/openmausbot/openmausbot pair` on a server made by the installer) and open its link in that browser. The installer's sign-in link is one. Sign-ins from before the update to 0.1.218 don't count: that browser needs a new link. Any other sign-in, an admin token, a member and another site are refused, because an admin token can make sign-in codes from anywhere and new keys are shown on this page. Such a browser can make keys until you sign it out in Settings → Devices, so treat it like SSH access.
 
 Open the page over https, or through an SSH tunnel with the server's own port at both ends; over plain http nothing can be changed. Where `OMB_PLATFORM_ADMIN_ORIGIN` is set, changes work only at that address, and `openmausbot pair` prints a second link to it, marked **SDK customers**. On a server with tenants, its bots cannot open, read or use this server's own pages in the Chrome you lent them. If one of their tabs there still ends up on such a page, no change is taken from anyone until it has left; take that tab back or close it, then try again in a minute.
 
@@ -135,7 +135,7 @@ try { await runTeam(browser) } finally { await browser.close() }
 
 ## Read what each customer used
 
-From the next release of the server and the SDK, one call returns every tenant's use between two UTC days, both included and at most a year apart. It needs an admin token. A tenant's own keys and sessions are refused.
+From server version 0.1.218 and SDK 0.2.0-rc.4, one call returns every tenant's use between two UTC days, both included and at most a year apart. It needs an admin token. A tenant's own keys and sessions are refused.
 
 ```ts
 const { tenants } = await admin.usage.tenants({ from: "2027-01-01", to: "2027-01-31" })
@@ -148,7 +148,7 @@ for (const { tenant, turns, costUsd, unpricedTurns } of tenants) {
 
 | Field | Meaning |
 | --- | --- |
-| `tenant` | The tenant, or `null` for work linked to none: your own bots, and all work from before that release. |
+| `tenant` | The tenant, or `null` for work linked to none: your own bots, and all work from before 0.1.218. |
 | `costUsd` | What the AI cost. `null` when no turn has a known cost. |
 | `estimatedUsd` | The part of `costUsd` the server [estimated](self-hosting.md#spend-limits-and-sell-prices-enterprise), because the AI reported no price. |
 | `notBilledUsd` | The part of `costUsd` that ran on a subscription or a local model, so nobody bills you for it. |
