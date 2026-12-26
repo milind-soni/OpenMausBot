@@ -8,7 +8,7 @@ import { typedOpenCodeModelId } from "../../../shared/opencode-model-id.ts";
 import { registerPathDir, unregisterPathDir } from "../../env-path.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents } from "../../testing/events.ts";
-import { disableOpenCodeAutomations } from "./opencode-config.ts";
+import { disableOpenCodeAutomations, disableOpenCodeSubagents } from "./opencode-config.ts";
 import { cliBinaryStamp, createOpenCodeDriver, discoverOpenCodeModels, isOpenCodeV2OrNewer, resetOpenCodeModelCache } from "./opencode-go.ts";
 import type { ModelCatalog, ProviderInstance } from "../../contracts.ts";
 
@@ -56,6 +56,47 @@ describe("disableOpenCodeAutomations", () => {
   });
 });
 
+describe("disableOpenCodeSubagents", () => {
+  it("adds a subagent deny policy without dropping existing policies and stays idempotent", () => {
+    const empty: Record<string, string | undefined> = {};
+    disableOpenCodeSubagents(empty);
+    expect(JSON.parse(empty.OPENCODE_CONFIG_CONTENT!)).toEqual({
+      policies: [{ action: "tool.use", resource: "subagent:*", effect: "deny" }],
+    });
+
+    const existing: Record<string, string | undefined> = {
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        theme: "dark",
+        policies: [{ action: "tool.use", resource: "shell:git push *", effect: "deny" }],
+      }),
+    };
+    disableOpenCodeSubagents(existing);
+    disableOpenCodeSubagents(existing);
+    expect(JSON.parse(existing.OPENCODE_CONFIG_CONTENT!)).toEqual({
+      theme: "dark",
+      policies: [
+        { action: "tool.use", resource: "shell:git push *", effect: "deny" },
+        { action: "tool.use", resource: "subagent:*", effect: "deny" },
+      ],
+    });
+  });
+
+  it("leaves unreadable or non-object config alone and composes with disableOpenCodeAutomations", () => {
+    for (const raw of ["{not-json", "[]", "null", "{,}"]) {
+      const env: Record<string, string | undefined> = { OPENCODE_CONFIG_CONTENT: raw };
+      disableOpenCodeSubagents(env);
+      expect(env.OPENCODE_CONFIG_CONTENT, raw).toBe(raw);
+    }
+    const env: Record<string, string | undefined> = {};
+    disableOpenCodeAutomations(env);
+    disableOpenCodeSubagents(env);
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!)).toEqual({
+      automations: false,
+      policies: [{ action: "tool.use", resource: "subagent:*", effect: "deny" }],
+    });
+  });
+});
+
 describe("isOpenCodeV2OrNewer", () => {
   it("matches OpenCode 2+ versions and rejects 1.x or unreadable text", () => {
     for (const version of ["2.0.14", "2.6.0-beta.1", "opencode v2.6.4", "3.0.0"]) {
@@ -83,6 +124,7 @@ describe("OpenCode automations", () => {
     cli?: string;
     models?: string[];
     env?: Record<string, string>;
+    fullAuto?: boolean;
   }) {
     const models = options.models ?? ["opencode/big-pickle"];
     const driver = createOpenCodeDriver(async () => catalog(...models));
@@ -90,7 +132,7 @@ describe("OpenCode automations", () => {
       instanceId: options.id,
       displayName: "OpenCode",
       enabled: true,
-      config: { cli: options.cli ?? FAKE_CLI, fullAuto: false, workspace: options.scratch },
+      config: { cli: options.cli ?? FAKE_CLI, fullAuto: options.fullAuto ?? false, workspace: options.scratch },
       environment: {
         HOME: options.scratch,
         USERPROFILE: options.scratch,
@@ -137,6 +179,7 @@ describe("OpenCode automations", () => {
       expect(JSON.parse(dumped.env.OPENCODE_CONFIG_CONTENT!)).toEqual({
         theme: "dark",
         automations: false,
+        policies: [{ action: "tool.use", resource: "subagent:*", effect: "deny" }],
         provider: { venice: { models: { "custom-model": {} } } },
       });
 
@@ -144,6 +187,30 @@ describe("OpenCode automations", () => {
       expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
       const prompts = readFileSync(`${dump}.prompts.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { pid: number });
       expect(prompts.map((entry) => entry.pid)).toEqual([dumped.pid, dumped.pid]);
+    } finally {
+      recorder.stop();
+    }
+  });
+
+  it("keeps the subagent deny policy under Full access where OPENCODE_PERMISSION allows everything", async () => {
+    const scratch = makeScratch();
+    const dump = join(scratch, "full-dump.json");
+    const instance = await start({
+      id: "opencode-subagent-full",
+      scratch,
+      fullAuto: true,
+      env: { FAKE_ACP_VERSION: "opencode v2.3.0", FAKE_ACP_DUMP: dump },
+    });
+    const recorder = recordEvents(instance.adapter);
+    try {
+      const turn = await instance.adapter.sendTurn({ threadId: "t-full", botId: "bot-1", text: "hi", model: "opencode/big-pickle" });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turn.turnId)).toMatchObject({ ok: true });
+      const dumped = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
+      expect(JSON.parse(dumped.env.OPENCODE_PERMISSION!)["*"]).toBe("allow");
+      expect(JSON.parse(dumped.env.OPENCODE_CONFIG_CONTENT!)).toEqual({
+        automations: false,
+        policies: [{ action: "tool.use", resource: "subagent:*", effect: "deny" }],
+      });
     } finally {
       recorder.stop();
     }
@@ -179,7 +246,7 @@ describe("OpenCode automations", () => {
     const reply = await instance.generateMemoryText?.("summarize");
     expect(reply).toBeTruthy();
     const dumped = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
-    expect(JSON.parse(dumped.env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false });
+    expect(JSON.parse(dumped.env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false, policies: [{ action: "tool.use", resource: "subagent:*", effect: "deny" }] });
   });
 
   it("turns off built-in automations during v2 model discovery only", async () => {
@@ -202,7 +269,7 @@ describe("OpenCode automations", () => {
     const foundV2 = await discoverOpenCodeModels(v2Env, FAKE_CLI);
     expect(foundV2.options.map((option) => option.id)).toContain("opencode/big-pickle");
     expect(v2Env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
-    expect(JSON.parse((JSON.parse(readFileSync(v2Dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false });
+    expect(JSON.parse((JSON.parse(readFileSync(v2Dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false, policies: [{ action: "tool.use", resource: "subagent:*", effect: "deny" }] });
 
     const v1Dump = join(scratch, "probe-v1.json");
     const v1Env: Record<string, string | undefined> = {
@@ -247,7 +314,7 @@ describe("OpenCode automations", () => {
       writeCopy("opencode v2.6.4", "// upgraded\n");
       const second = await instance.adapter.sendTurn({ threadId: "t-up", botId: "bot-1", text: "second", model: "opencode/big-pickle" });
       expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
-      expect(JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false });
+      expect(JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false, policies: [{ action: "tool.use", resource: "subagent:*", effect: "deny" }] });
     } finally {
       recorder.stop();
     }
@@ -333,7 +400,7 @@ describe("OpenCode automations", () => {
         writeTarget(spawnScript, "opencode v2.6.4", "// upgraded\n");
         const second = await instance.adapter.sendTurn({ threadId: "t-win-up", botId: "bot-1", text: "second", model: "opencode/big-pickle" });
         expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
-        expect(JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false });
+        expect(JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false, policies: [{ action: "tool.use", resource: "subagent:*", effect: "deny" }] });
       } finally {
         recorder.stop();
       }
