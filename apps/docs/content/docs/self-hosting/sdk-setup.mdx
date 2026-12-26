@@ -293,7 +293,7 @@ It worked if the answer has `"paused":true`. After you restore an older backup, 
 
 **Settings** → **Spending** → **Breakdown** shows what the AI cost you for each **Customer**. **Export CSV** has a `customer` column, and [the SDK](/docs/developers/sdk#the-rest) gives your billing the same figures. With the licence you can set **Sell prices** on that page and see the work at your own prices.
 
-If an AI reports no price, the server estimates the cost from its price list. Only a sell price in US dollars takes the list price’s place: the cost then shows what you charge, not what you pay. Read [what the figures leave out](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#what-each-customer-costs-you) before you send an invoice.
+If an AI reports no price, the server estimates the cost from its price list. A sell price in US dollars takes the list price’s place only if it isn’t higher, for example a rate you negotiated. (Before 0.1.219 it always did, and the cost then showed what you charge.) If a model isn’t on the list, your sell price in US dollars is the estimate: the cost shows what you charge, not what you pay. Read [what the figures leave out](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#what-each-customer-costs-you) before you send an invoice.
 
 ### Back up
 
