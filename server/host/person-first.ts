@@ -18,9 +18,15 @@ export interface PersonWait {
   /** Still the same run and still allowed to interrupt it. */
   current?(): boolean;
   /** Steered into the turn, so stopping the turn would drop it: this queues it again, ahead of the queue, with `note`
-   * (what was stopped, for the model; on the newest one only) after the person's words. Absent when it already waits in
-   * the queue. */
+   * (what was stopped, for the model; on every read one and the newest unread one) after the person's words.
+   * Absent when it already waits in the queue. */
   requeue?(note?: string): void;
+  /** Already waiting in the queue: adds `note` after the person's words, for the turn that runs them. */
+  note?(note: string): void;
+  /** It runs in a turn of its own (a command), so that turn is told even when a steered message is queued again too. */
+  alone?: boolean;
+  /** A tool call returned since it was steered, so the engine may have read it. */
+  read?: boolean;
 }
 
 export interface PersonFirstDeps {
@@ -42,8 +48,6 @@ interface RunningTool {
 interface Watch {
   tools: Map<string, RunningTool>;
   waits: PersonWait[];
-  /** A tool call returned since the newest waiting message, so the engine's next step has read it. */
-  read: boolean;
   cancel: (() => void) | null;
   acted: boolean;
 }
@@ -64,6 +68,11 @@ export function stoppedNote(label: string, ms: number): string {
   return `[OpenMausBot: your step ${JSON.stringify(label)} had run for ${ranFor(ms)} with this message unread, so it was stopped for you to answer first. Answer this now. If that step still matters, do not wait inside a command again: check it once, then use check_back or wait_until.]`;
 }
 
+/** The same for a message the engine may have read between two calls: the stopped turn can no longer answer it. */
+export function readNote(label: string, ms: number): string {
+  return `[OpenMausBot: your step ${JSON.stringify(label)} had run for ${ranFor(ms)} with this message unanswered, so it was stopped for you to answer first. You may have read this message already: do not repeat anything you already did for it. Answer this now. If that step still matters, do not wait inside a command again: check it once, then use check_back or wait_until.]`;
+}
+
 function toolLabel(event: Extract<RuntimeEvent, { type: "item.started" }>): string {
   const title = (event.title ?? "tool").trim() || "tool";
   const summary = event.summary?.replace(/\s+/g, " ").trim();
@@ -82,7 +91,7 @@ export function createPersonFirst(deps: PersonFirstDeps) {
 
   const watchOf = (threadId: string): Watch => {
     let watch = watches.get(threadId);
-    if (!watch) watches.set(threadId, (watch = { tools: new Map(), waits: [], read: false, cancel: null, acted: false }));
+    if (!watch) watches.set(threadId, (watch = { tools: new Map(), waits: [], cancel: null, acted: false }));
     return watch;
   };
 
@@ -111,10 +120,12 @@ export function createPersonFirst(deps: PersonFirstDeps) {
       }
       const waits = watch.waits.splice(0).filter(current);
       if (!waits.length) { watch.acted = false; return; }
-      const noted = waits.findLast((wait) => wait.requeue);
+      const noted = waits.findLast((wait) => wait.requeue && !wait.read);
+      const told = waits.find((wait) => wait.note && (wait.alone || !waits.some((other) => other.requeue)));
       for (const wait of waits) {
         if (watches.get(threadId) !== watch || !current(wait)) continue;
-        wait.requeue?.(wait === noted ? stoppedNote(tool.label, ran) : undefined);
+        if (wait === told) wait.note?.(stoppedNote(tool.label, ran));
+        wait.requeue?.(wait.read ? readNote(tool.label, ran) : wait === noted ? stoppedNote(tool.label, ran) : undefined);
       }
       if (watches.get(threadId) === watch && waits.some(current)) return deps.stop(threadId, stoppedLine(ran, conversationLanguage(threadId)));
     }).catch(() => {});
@@ -143,9 +154,9 @@ export function createPersonFirst(deps: PersonFirstDeps) {
 
   const answered = (threadId: string) => {
     const watch = watches.get(threadId);
-    if (!watch || !watch.read || watch.waits.length === 0) return;
-    watch.waits = [];
-    disarm(watch);
+    if (!watch?.waits.some((wait) => wait.read)) return;
+    watch.waits = watch.waits.filter((wait) => !wait.read);
+    check(threadId);
   };
 
   return {
@@ -154,8 +165,16 @@ export function createPersonFirst(deps: PersonFirstDeps) {
       if (!current(wait)) return;
       const watch = watchOf(threadId);
       watch.waits.push(wait);
-      watch.read = false;
       check(threadId);
+    },
+
+    /** Before a stop after which the queue runs: every steered message the engine has not read is queued again. */
+    requeueUnread(threadId: string): void {
+      const watch = watches.get(threadId);
+      if (!watch) return;
+      const unread = watch.waits.filter((wait) => wait.requeue && !wait.read && current(wait));
+      watch.waits = watch.waits.filter((wait) => !unread.includes(wait));
+      for (const wait of unread) wait.requeue?.();
     },
 
     onEvent(event: RuntimeEvent): void {
@@ -178,10 +197,9 @@ export function createPersonFirst(deps: PersonFirstDeps) {
           const watch = watches.get(threadId);
           if (event.itemType !== "tool" || !watch) return;
           if (event.itemId) watch.tools.delete(event.itemId);
-          watch.read = true;
-          // The engine's next step reads a steered message with this result, so queueing it again would run it twice:
-          // a long call after this one may still be stopped for the person, but nothing is put back in the queue.
-          watch.waits = watch.waits.map(({ current }) => ({ current }));
+          // The engine's next step reads a steered message with this result. Stopping a long call after this one still
+          // ends the turn that would answer it, so it is queued again, with a note not to repeat what was done for it.
+          watch.waits = watch.waits.map((wait) => ({ ...wait, read: true }));
           check(threadId);
           return;
         }

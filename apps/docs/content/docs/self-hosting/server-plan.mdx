@@ -1,144 +1,138 @@
 ---
-title: Buy the Server plan and get your licence
-description: The Business self-hosted plan. What it costs, what it includes, how your server is installed and connected, how its licence arrives, and what happens when the plan ends.
-icon: KeyRound
+title: Server plan
+description: Team features and support on your own server.
 ---
 
-The Server plan (Business self-hosted) is MausBot on a server you run, connected to MausBot so we can update it, back it up and watch its health. Your bots, chats, files, AI keys and people stay on your server. [What a connected server shares](/docs/self-hosting/connected-servers) lists everything MausBot can do on it and everything it sends.
+The Server plan adds company features to a server you run yourself. MausBot can also update that server, back it up and watch its health. Your bots, chats, files and AI keys stay on your machine.
 
 ## Who needs it
 
-- **Just you (personal use):** self-host for free. You need no licence and no plan.
-- **A team or company that wants the business features:** the Server plan's licence turns them on. Running any of them in production needs the licence:
-  - **Settings → Installations** and hosted sign-in (`admin`).
-  - Company sign-in (SSO), when it ships. It is planned, not available yet.
-  - A monthly spend limit for the workspace (`budgets`).
-  - Your own sell prices per model (`billing`).
-  - Your brand: product name, logo, colour and support link (`whitelabel`).
-  - Seats for your people.
+You don’t need it to run MausBot for yourself. A team can use a free server too: invite people, choose who sees each bot, and work together.
 
-  The plan also connects your server to MausBot for updates, backups and health.
+You need the plan to use these for real work:
 
-A team can run everything else without a licence. The open-source core is Apache 2.0; the business features live in `enterprise/` under the OpenMausBot Enterprise License, which allows free use in development and testing. [LICENSING.md](https://github.com/milind-soni/OpenMausBot/blob/main/LICENSING.md) has the details.
+| Feature | What it does |
+|---|---|
+| Spend limit | Sets a limit for the whole server each month. Bots stop when it is reached. |
+| Your own prices | Sets what you charge for each AI model, and adds a billable column to your spending. |
+| Your brand | Shows your name, logo, color and support link in place of MausBot’s. |
+| Seats | One for each person who can sign in. |
+| **Installations** | Runs a separate MausBot for each client on one server. This one needs [its own kind of install](https://github.com/milind-soni/OpenMausBot/blob/main/docs/self-hosting.md#many-client-workspaces-on-one-server). |
+
+Building MausBot into your own product? The [MausBot SDK](/docs/self-hosting/sdk-setup) has a licence of its own, and you don’t need this plan as well.
+
+Signing in with a company account (SSO) is planned, but not available yet.
 
 ## What it costs
 
-- **$299 a month**, billed monthly. There is no yearly price and no free trial.
-- **20 people included.** Each person more is **$12 a month**. You choose how many people when you buy: 20 at least, 1,000 at most.
-- Bring your own AI: model usage is billed by your AI provider.
+- $299 a month for up to 20 people, paid monthly. There is no free trial.
+- $12 a month for each extra person, up to 1,000 people.
+- You pay your AI provider directly for the AI your bots use.
 
-## What it includes
+## Turn it on
 
-- **A licence** your server checks itself, with no call to MausBot. It turns on:
-  - `admin`: **Settings → Installations**, and the optional hosted sign-in adapter.
-  - `billing`: your own sell prices per model, with a billable column in Usage and its CSV.
-  - `budgets`: a monthly spend limit for the workspace; turns stop at the cap.
-  - `whitelabel`: your product name, tagline, accent colour, logo and support link.
-  - Seats for the number of people you bought.
-- **Updates, backups and health from MausBot**, through the connector: the seven jobs on [What a connected server shares](/docs/self-hosting/connected-servers#what-mausbot-can-do-seven-jobs). Backups are kept on the same server.
+<Steps>
+<Step>
+Buy the plan on the [pricing page](https://mausbot.com/pricing), where it is called **Business self-hosted**. Choose how many people it is for.
+</Step>
+<Step>
+Open the link in the email you get. It goes to the page for [your server](https://cloud.openmausbot.com/cloud/account/server) in your MausBot account.
+</Step>
+<Step>
+Get the install command there and run it on your server. It works once, for one hour. A new server gets MausBot and is connected. A server that has MausBot from [the installer](/docs/self-hosting/deploy-vps) is only connected, and no data moves.
+</Step>
+<Step>
+Check that it is the right machine. Run this on the server, and compare the `boxId` with the one on the page:
 
-### Seats are soft
+```sh
+sudo docker exec mausbot-connector mausbot-connector status
+```
+</Step>
+<Step>
+Accept the server on the page.
+</Step>
+</Steps>
 
-The seat count is the number of people who can sign in: the addresses on your sign-in list, plus anyone else who has signed in. An `@example.com` entry counts each person from that domain once they have signed in.
+The licence arrives by itself within a minute. To see it, open **Settings** and choose your server at the top. **Licence** shows the plan, the seats in use and the renewal date.
 
-When the count would go past your seats, a new invite is refused and admins see a banner. Nobody already in is signed out. Removing someone, changing a role and saving the list as it is always work. Add seats from your MausBot account.
+The server must run MausBot 0.1.193 or newer. If yours is older, [update it](/docs/self-hosting/deploy-vps#update) first.
 
-## The server you need
+## When you run out of seats
 
-The installer checks each of these before it changes anything, and stops on the ones marked as needed.
+New invites wait until you add seats in your MausBot account. Nobody is signed out, and you can still remove people and change roles.
 
-| | Needed | We recommend |
-|---|---|---|
-| Operating system | Ubuntu 22.04 or 24.04, on x86-64 (Intel or AMD) | |
-| Docker | 24 or newer, with its Compose plugin. The installer can install it with `--install-docker` | |
-| Processor | 2 cores | 4 cores |
-| Memory | 4 GB | 8 GB |
-| Free disk | 20 GB | 80 GB |
-| Network | Ports 80 and 443 open and free; outbound HTTPS to the image registries, Let's Encrypt and GitHub, and to `cloud.openmausbot.com` when you connect the server. The installer also asks `cloudflare.com` for the server's public address, but carries on without it | |
-| A domain | A name, such as `maus.example.com`, whose A record points at the server | |
-| The bots' sandbox | User namespaces switched on, AppArmor and its tools installed, and Docker confining containers with AppArmor and seccomp. The installer says how to fix each one; `--no-sandbox` installs without the sandbox, for a server you alone sign in to | |
-| MausBot | 0.1.193 or newer, to take a licence from MausBot. The installer installs the newest release | |
+## When the plan ends
 
-To only check a server, without changing anything:
+Your server keeps running, with all its bots, data and sign-ins.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh | sudo sh -s -- --check --domain maus.example.com
+- The licence works until its last day, and then for up to 14 more days.
+- After that, the features in the table above and the seat limit switch off. Everything else keeps working.
+- Turn renewal back on before the plan ends and nothing changes. If you buy it again later, connect the server again with a new command.
+
+If MausBot itself is down, your server carries on. It checks the licence without asking us. Updates, backups and health checks from us wait, and so do sign-in codes by email, unless you use [your own mail server](/docs/self-hosting/networking#let-people-sign-in-by-email).
+
+## What MausBot can do on your server
+
+A small program called the connector runs next to MausBot. It calls out to us and opens no port. We can ask it for seven jobs, and it refuses everything else:
+
+| Job | What happens |
+|---|---|
+| `start`, `stop`, `restart` | MausBot starts or stops, with your settings. |
+| `update` | Your server’s own `update.sh` runs. It never goes to an older version. |
+| `backup` | Your data is copied to another place on the same server. The three newest copies are kept. |
+| `status`, `host-health` | We see the versions, the list of backups, and the machine’s size and load. |
+
+We can’t open a shell, read a file, sign in or see a chat. A backup on the same server is lost with that server, so keep [a copy of your own](/docs/self-hosting/data-and-backups) somewhere else.
+
+You stay in charge of the connector. Run these on your server:
+
+| To do this | Run |
+|---|---|
+| Refuse every job for now | `sudo docker exec mausbot-connector mausbot-connector pause` |
+| Allow jobs again | `sudo docker exec mausbot-connector mausbot-connector resume` |
+| See what was done | `sudo docker exec mausbot-connector mausbot-connector audit --tail 50` |
+| Cut the connection | `sudo docker stop mausbot-connector` |
+
+<Accordions>
+<Accordion title="Allow only some jobs, or hold updates">
+
+Create `/etc/mausbot/policy.json` on the server. Only the jobs you list may run. `hold` stops updates from us, and you can still update by hand.
+
+```json
+{ "jobs": ["status", "host-health", "update", "backup"], "updates": "hold" }
 ```
 
-## Buy it
+</Accordion>
+<Accordion title="Everything the connector sends">
 
-Buy from the Team tab of [the pricing page](https://www.openmausbot.com/pricing#teams), or open the checkout directly with the number of people:
+- Once, when it connects: the one-time code, its own public key, and facts about the machine. Those are the operating system, kernel, processor, memory, free disk, Docker version, and whether AppArmor and user namespaces are on.
+- Every 30 seconds: the same facts, plus total disk, free memory, load, uptime, clock difference, and each health check as pass or fail. Also the versions, whether MausBot runs, whether the bots’ sandbox is on, whether you paused us, how many people can sign in, the server’s random ID, and the state of the licence.
+- After each job: its result. A failure is a fixed code, and the full reason stays in the log on your server.
 
-```text
-https://cloud.openmausbot.com/pro/buy?plan=server&seats=20
-```
+It never sends a chat, a file, an email address, a person’s name, an AI key or a line of a log.
 
-When you are signed in to your MausBot account, the plan is bought for that account. Otherwise it is bought for the email address you type at the checkout. The email after payment links to **Your server** in your MausBot account (`https://cloud.openmausbot.com/cloud/account/server`).
+</Accordion>
+<Accordion title="For a security review">
 
-## Install and connect your server
+- Everything we may run, ask and learn is in one file: [`connector/src/customer-run.ts`](https://github.com/milind-soni/OpenMausBot/blob/main/connector/src/customer-run.ts). Your server enforces it.
+- Each job is signed for your server alone and refused 15 minutes after it was signed. Until you accept the server, only `status` and `host-health` run.
+- We can also ask four questions: is it healthy, which version, how many seats, is an update running. The connector answers them itself, so they never reach MausBot on your server.
+- We can send your server its licence. The connector saves it in the data folder and writes nothing else there. A pause or a policy file doesn’t stop this.
+- The connector runs with no Linux capabilities and a read-only file system. It has Docker’s socket, which is as powerful as root. What it does with that is fixed in its code.
+- Every job, answer and refusal is a line in `/var/log/mausbot/audit.jsonl`. Each line carries a hash of the one before, so a missing or changed line shows. `mausbot-connector audit --verify` checks them.
+- Only you can replace the connector or restore a backup, with `mausbot-connector job self-update` and `job restore`. Connector images are pinned by digest, but not signed yet.
+- The connector works only with a server from the installer.
 
-1. On **Your server**, choose **Get the install command**. The command works once, for one hour, and is shown only then.
-2. Run it on your server as root.
-   - **A new server:** type the domain that points at the server, and copy the install command. It installs MausBot under `/opt/openmausbot` with HTTPS on your domain, then connects it to MausBot. It has this shape:
+</Accordion>
+<Accordion title="Add the licence by hand">
 
-     ```bash
-     curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh | sudo sh -s -- --domain maus.example.com <code>
-     ```
+If your server can’t reach MausBot, download the licence from your MausBot account, copy it to the server as `~/license.key`, and run:
 
-   - **MausBot already installed there** with the [server installer](/docs/self-hosting/deploy-vps#quick-start-one-command-on-your-own-domain): copy the connect command. It connects the server as it is; nothing is reinstalled and no data moves.
-3. The server then shows on **Your server** as waiting for you. Before you accept it, run this on the server and check that its `boxId` is the one the page shows. If it isn't, refuse it.
-
-   ```bash
-   sudo docker exec mausbot-connector mausbot-connector status
-   ```
-
-4. Choose **Accept this server**. Until you do, MausBot can only read its status and health.
-
-When you run it in a terminal, the installer ends with a one-time link that signs you in as the server's first admin; otherwise it prints the command that makes one. [Deploy on a VPS](/docs/self-hosting/deploy-vps) covers what it writes and how the first admin signs in.
-
-## How the licence arrives
-
-Once you have accepted the server, MausBot issues its licence and sends it inside the signed configuration the connector already receives. The connector saves it as `license.key` in the server's data folder, and the server takes it within a minute, without a restart. A new licence comes the same way each time the plan renews and each time its seats change.
-
-Your server checks every licence's signature itself and keeps the one issued last. It needs MausBot 0.1.193 or newer: older releases do not know the key MausBot signs Server plan licences with, and refuse them. Update with `sudo /opt/openmausbot/update.sh` first. Admins see the plan, the seats in use, the renewal date and where the licence came from on the **Licence** card in Settings, on the server's own page.
-
-### By hand, as a fallback
-
-If the server cannot reach MausBot, choose **Download licence** on **Your server**. It saves a file named `license.key`. Copy it to the server and run, from the folder you copied it to:
-
-```bash
+```sh
 cd /opt/openmausbot && sudo docker compose exec -T omb sh -c 'umask 077; cat > "$OMB_DATA_DIR/license.key"' < ~/license.key
 ```
 
-Use the path where you put the file in place of `~/license.key`. The server takes it within a minute. This reads the licence from the file, so it stays out of your shell's history.
+It takes effect within a minute.
 
-You can also give a licence while installing; it is kept in the install's `.env` as `OMB_LICENSE_KEY`:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh | sudo OMB_LICENSE_KEY="$(cat license.key)" sh -s -- --domain maus.example.com
-```
-
-## Updates
-
-- **By hand, at any time:** `sudo /opt/openmausbot/update.sh`. It downloads the new version, copies your data aside and checks the copy, starts the new version and waits until it answers and can still start bots. When it does not, the old version and the copy are put back. `--check` says what would change, `--version X.Y.Z` picks a release (an older one only with `--allow-older`), and `--rollback` puts back the version and data from before the last update.
-- **From the app:** on a server the installer set up, an admin can update from Settings with **Update server**. It runs the same `update.sh`.
-- **From MausBot:** MausBot can update a connected server, never to an older version, through the same `update.sh`, so the backup and rollback are the same.
-- **When updates happen** is yours to decide on the server. To hold MausBot's updates, put this in `/etc/mausbot/policy.json`; your own `update.sh` still works:
-
-  ```json
-  { "updates": "hold" }
-  ```
-
-  Choosing an update window from **Your server** is not available yet. Until it is, use the hold above, or `sudo docker exec mausbot-connector mausbot-connector pause` to refuse every job from MausBot.
-
-## When you cancel, or the plan ends
-
-- **Nothing is done to your server.** It keeps running, with your data, your bots and your sign-in. The connector never removes a licence.
-- **Renewal off:** **Your server** says when the plan ends. The licence you have works until its expiry date; no new one is issued.
-- **After expiry: 14 days of grace.** Licensed features keep working, and Settings shows how many days are left.
-- **After the grace:** licensed features (Installations, your prices, budgets, your branding) and the seat limit turn off. Bots, data and sign-in keep working, and the server runs as a standalone MausBot.
-- **Turn renewal back on** before the plan ends and the server gets its next licence as before. A new subscription is a new server on **Your server**: connect it with a new install command.
-
-## If MausBot is down
-
-Your server does not depend on us to run. The licence is checked on the server, with no call to MausBot, so an outage of ours stops only updates, backups and health reporting from MausBot. Pairing codes you make on the server keep working, and so do sessions already open. Emailed sign-in codes go through MausBot's account service, so they stop while it is down, unless you set your own mail server (`OMB_SIGNIN_SMTP_URL`).
+</Accordion>
+</Accordions>

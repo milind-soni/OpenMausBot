@@ -25,6 +25,16 @@ describe("rich table rendering", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain('scope="col"');
   });
+  it("names a chat table after its first column header, not the bare word Table", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: "| Sender | Amount |\n| --- | ---: |\n| Alice | 12 |" }));
+    expect(html).toContain('aria-label="Sender"');
+    expect(html).not.toContain('aria-label="Table"');
+  });
+  it("keeps the last Unicode character intact in a long table name", () => {
+    const name = "x".repeat(79) + "🚲";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: "| " + name + "more | B |\n| --- | --- |\n| a | b |" }));
+    expect(html).toContain('aria-label="' + name + '"');
+  });
   it("gives a short table its actions without the search box and row count a long one needs", () => {
     const table = (length: number) => renderToStaticMarkup(createElement(RichTable, { columns: [{ text: "ID" }], rows: Array.from({ length }, (_, i) => [{ text: String(i) }]) }));
     const short = table(8);

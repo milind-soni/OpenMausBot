@@ -11,10 +11,15 @@ import { CodexConnection, codexConfigDigest, codexContractDiff, codexIdentityInp
 import { armedIdleCount, sessionIdlePolicy } from "./session-idle.ts";
 
 const children: ChildProcessWithoutNullStreams[] = [];
+/** Ends with the test. As spawnCli does, a write racing its end is no failure. */
+const track = (child: ChildProcessWithoutNullStreams) => {
+  child.stdin.on("error", () => {});
+  children.push(child);
+};
 /** Stays up, and echoes each line it is sent. */
 const idleChild = () => {
   const child = spawn(process.execPath, ["-e", "process.stdin.pipe(process.stdout); setInterval(() => {}, 1000);"], { stdio: ["pipe", "pipe", "pipe"] });
-  children.push(child);
+  track(child);
   return child;
 };
 const session = (overrides: Partial<KeptCodex<null>> = {}): KeptCodex<null> => ({
@@ -95,7 +100,7 @@ describe("a Codex app-server's replies", () => {
           for (let i = 0; i < reply.length; i += 65536) process.stdout.write(reply.slice(i, i + 65536)); }
         else process.stdout.write("\\n" + JSON.stringify({ jsonrpc: "2.0", id: message.id, result: 1 }) + "\\n" + JSON.stringify({ jsonrpc: "2.0", id: message.id + 1, result: 2 }) + "\\n"); } });
       setInterval(() => {}, 1000);`], { stdio: ["pipe", "pipe", "pipe"] });
-    children.push(child);
+    track(child);
     const connection = new CodexConnection(child);
     const big = await connection.ask("big", { size: 32 * 1024 * 1024 }) as { text: string };
     expect(big.text.length).toBe(32 * 1024 * 1024);
@@ -104,7 +109,7 @@ describe("a Codex app-server's replies", () => {
 
   it("keeps the replies after one whose handler threw, and reads them with the next chunk", () => {
     const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], { stdio: ["pipe", "pipe", "pipe"] });
-    children.push(child);
+    track(child);
     const connection = new CodexConnection(child) as unknown as { asked: Map<number, (result: unknown) => void>; read(chunk: string): void };
     const got: unknown[] = [];
     connection.asked.set(1, () => { throw new Error("handler failed"); });
@@ -203,7 +208,7 @@ describe("a kept app-server lent for work of its own", () => {
   const answeringChild = () => {
     const child = spawn(process.execPath, ["-e", `let held = null; process.stdin.on("data", (chunk) => { for (const line of String(chunk).split("\\n").filter(Boolean)) { const message = JSON.parse(line);
       if (message.method === "config/read") held = message.id; else if (message.release && held !== null) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: held, result: { config: { reread: true } } }) + "\\n"); } }); setInterval(() => {}, 1000);`], { stdio: ["pipe", "pipe", "pipe"] });
-    children.push(child);
+    track(child);
     return child;
   };
 

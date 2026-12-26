@@ -80,7 +80,8 @@ const store = vi.hoisted(() => ({
 vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
 vi.mock("@/state/store", () => ({ useStore: () => store }));
 // Scrolling a hit into view needs the real DOM; this suite checks the window around it.
-vi.mock("@/lib/focus-message", () => ({ useFocusMessage: () => {} }));
+const jump = vi.hoisted(() => ({ stayed: () => {} }));
+vi.mock("@/lib/focus-message", () => ({ useFocusMessage: (_thread: string, _ready: boolean, _root: unknown, onStayed: () => void) => { jump.stayed = onStayed; } }));
 
 import { useTranscriptViewport } from "./use-transcript-viewport";
 import { TRANSCRIPT_WINDOW_MAX, TRANSCRIPT_WINDOW_STEP } from "@/lib/transcript-window";
@@ -568,6 +569,22 @@ describe("transcript viewport", () => {
     expect(view.current.showJumpToLatest || view.current.following).toBe(false);
   });
 
+  it("goes on following after a jump that had nowhere to scroll, but not after one to an older row", () => {
+    store.state.focusMessage = { threadId: "thread", messageId: "m2", nonce: 1, consumed: false };
+    const short = mount({ messages: rows(3) });
+    expect(short.current.atLatest).toBe(false);
+    short.act(() => jump.stayed());
+    expect(short.current.atLatest).toBe(true);
+    expect(short.current.following).toBe(true);
+    unmount();
+
+    store.state.focusMessage = { threadId: "thread", messageId: "m10", nonce: 2, consumed: false };
+    const long = mount({ messages: rows(300) });
+    long.act(() => jump.stayed());
+    expect(long.current.atLatest).toBe(false);
+    expect(long.current.following).toBe(false);
+  });
+
   it("jumps back to the latest rows and resumes following", () => {
     const view = mount({ messages: rows(300) });
     view.act(() => view.current.showEarlier());
@@ -740,6 +757,20 @@ describe("a long conversation read from its end to its start and back", () => {
     scrollTo(view, scroller.bottom);
     expect(view.current.following).toBe(true);
     expect(view.current.windowedMessages).toHaveLength(120);
+  });
+
+  it("does not undo Show later when the top sentinel is still nearby", () => {
+    heightOf = () => 4;
+    store.state.focusMessage = { threadId: "thread", messageId: "m300", nonce: 1, consumed: false };
+    const view = mount({ messages: rows(600) });
+    for (let drawn = view.current.windowedMessages.length; drawn < TRANSCRIPT_WINDOW_MAX; drawn += TRANSCRIPT_WINDOW_STEP) {
+      view.act(() => view.current.showEarlier());
+    }
+    scroller.scrollTop = scroller.bottom;
+    const before = view.current.laterCount;
+    view.act(() => view.current.showLater());
+    view.act(() => intersections.at(-1)!([{ isIntersecting: true }]));
+    expect(view.current.laterCount).toBe(before - TRANSCRIPT_WINDOW_STEP);
   });
 
   it("keeps stepping up when the top sentinel reports between a step's commit and the observer's next subscription", () => {

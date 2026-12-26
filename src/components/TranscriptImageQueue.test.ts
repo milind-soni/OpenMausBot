@@ -11,6 +11,18 @@ const mediaMock = vi.hoisted(() => ({
   wide: false,
 }));
 
+const parsed = vi.hoisted(() => [] as string[]);
+vi.mock("mdast-util-from-markdown", async (original) => {
+  const actual = await original<typeof import("mdast-util-from-markdown")>();
+  return {
+    ...actual,
+    fromMarkdown: ((text: string, ...rest: unknown[]) => {
+      parsed.push(text);
+      return (actual.fromMarkdown as (...args: unknown[]) => unknown)(text, ...rest);
+    }) as typeof actual.fromMarkdown,
+  };
+});
+
 vi.mock("./media-pane/open-media", () => ({
   useMediaBesideChat: () => () => mediaMock.wide,
   useBesideFits: () => mediaMock.wide,
@@ -252,6 +264,21 @@ describe("collectTranscriptImages", () => {
     );
     expect(approved.some((entry) => entry.image.src === normalizedExtUrl)).toBe(true);
     expect(approved).toHaveLength(unapproved.length + 1);
+  });
+
+  it("parses only the replies that hold a Markdown image", () => {
+    const prose = (idx: number) => `## Update ${idx}\n\nCost is $${idx}, see [the report](https://example.com/${idx}).\n\n\`\`\`ts\nconst first = !list[${idx}];\n\`\`\``;
+    const messages: Message[] = Array.from({ length: 200 }, (_, idx) =>
+      textMsg({ id: `b${idx}`, role: "bot", text: prose(idx) }));
+    messages[40] = textMsg({ id: "b40", role: "bot", text: `${prose(40)}\n\n![inline](/Users/me/inline.png)` });
+    messages[90] = textMsg({ id: "b90", role: "bot", text: `${prose(90)}\n\n![reference][pic]\n\n[pic]: /Users/me/reference.png` });
+    messages[150] = textMsg({ id: "b150", role: "bot", text: prose(150), attachments: [{ kind: "image", path: "/store/bot.png", mime: "image/png" }] });
+
+    parsed.length = 0;
+    const entries = collectTranscriptImages("t1", messages);
+
+    expect(entries.map((entry) => [entry.messageId, entry.kind])).toEqual([["b40", "md"], ["b90", "md"], ["b150", "attach"]]);
+    expect(new Set(parsed.map((text) => /^## Update (\d+)/.exec(text)?.[1]))).toEqual(new Set(["40", "90"]));
   });
 
   it("disambiguates identical image URLs across different messages and resolves split-block offset collisions", () => {

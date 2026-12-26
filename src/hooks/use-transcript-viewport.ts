@@ -345,7 +345,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     if (drawFromRef.current) setFirstFrame(null);
     setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, ...keepSelection(range) });
   }, [threadId, messages, followEvent, focusMessage, transcriptKey]);
-  useFocusMessage(threadId, messages.length > 0, scrollRef);
+  useFocusMessage(threadId, messages.length > 0, scrollRef, noteEnd);
 
   // Before paint, so a conversation opens at its end with no frame elsewhere. `follow` is omitted on purpose: re-arming
   // only arms future content and never scrolls.
@@ -423,10 +423,12 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     return true;
   };
   const showEarlier = () => {
+    movingDown.current = false;
     setBottomFollow(false);
     stepWindow(windowEarlier);
   };
   const showLater = () => {
+    movingDown.current = true;
     setBottomFollow(false);
     stepWindow(windowLater);
   };

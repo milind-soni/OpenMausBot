@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { AdminError, browserAction, createAdminClient, TenantLimitError, type StepContext } from "../../packages/mausbot-sdk/src/index.ts";
+import { AdminError, browserAction, createAdminClient, createPlatformClient, TenantLimitError, type StepContext } from "../../packages/mausbot-sdk/src/index.ts";
 
 const endpoint = "https://operator.example";
 const token = "operator-test";
@@ -87,6 +87,80 @@ it("fails closed on shared computers", async () => {
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
+/** A server that keeps its bots in memory and answers the platform route as `platform` says. */
+function provisioning(platform: (body: any) => Response, bot: Partial<{ canTakeCalls: boolean; enabled: boolean; stuckOn: boolean; keyless: boolean }> = {}) {
+  const bots = new Map<string, { enabled: boolean }>();
+  const calls: string[] = [];
+  const fetch = async (url: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname, method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push(method + " " + path + (body && "enabled" in body ? " " + body.enabled : ""));
+    if (method === "POST" && path === "/api/bots") {
+      bots.set(body.id, { enabled: bot.enabled ?? false });
+      return Response.json({ bot: { id: body.id, name: body.settings.name } }, { status: 201 });
+    }
+    const id = path.split("/")[3]!;
+    if (method === "DELETE") { bots.delete(id); return Response.json({ ok: true }); }
+    if (path.endsWith("/platform")) return platform(body);
+    if (method === "GET") return Response.json({ enabled: bots.get(id)!.enabled, canTakeCalls: bot.canTakeCalls ?? true, included: true, actsAsOwner: false });
+    if (!body.enabled && bot.stuckOn) return Response.json({ error: "tenant_bound" }, { status: 409 });
+    bots.get(id)!.enabled = body.enabled;
+    return Response.json(body.enabled && !bot.keyless ? { key: "omb_bot-api-key" } : {});
+  };
+  return { bots, calls, admin: createAdminClient({ endpoint, token, fetch }) };
+}
+const input = { id: "north-sales", tenant: "north", name: "Piper" };
+
+it("carries the server's reason, and reads the edge's bare 404 on the installation route as the admin origin's refusal", async () => {
+  for (const [response, code] of [[new Response("", { status: 404 }), "admin_origin_required"],
+    [Response.json({ error: "admin_origin_required" }, { status: 403 }), "admin_origin_required"],
+    [Response.json({ error: "tenant_mismatch" }, { status: 409 }), "tenant_mismatch"]] as const) {
+    const { admin } = provisioning(() => response.clone());
+    const error = await admin.bots.rotate("north-sales", "north").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AdminError);
+    expect(error).toMatchObject({ status: response.status, code });
+    if (code === "admin_origin_required") expect((error as Error).message).toContain("OMB_PLATFORM_ADMIN_ORIGIN");
+  }
+  const said = createAdminClient({ endpoint, token, fetch: async () => Response.json({ error: "no such bot" }, { status: 404 }) });
+  await expect(said.bots.list()).rejects.toMatchObject({ status: 404, code: undefined, message: "MausBot management request failed (404): no such bot" });
+  const elsewhere = createAdminClient({ endpoint, token, fetch: async () => new Response("", { status: 404 }) });
+  await expect(elsewhere.bots.list()).rejects.toMatchObject({ status: 404, code: undefined, message: "MausBot management request failed (404)" });
+});
+
+it("leaves nothing behind when the installation is refused, so the same provision can run again", async () => {
+  let refused = true;
+  const keys = { id: "inst", tenant: "north", endpoint: "https://maus.example.test/hooks/platform/v1/north-sales", key: "k", workerKey: "w", monitorKey: "m" };
+  const server = provisioning(() => refused ? new Response("", { status: 404 }) : Response.json(keys));
+  await expect(server.admin.bots.provision(input)).rejects.toMatchObject({ code: "admin_origin_required" });
+  expect(server.calls).toEqual(["POST /api/bots", "GET /api/bots/north-sales/bot-api", "POST /api/bots/north-sales/bot-api true",
+    "POST /api/bots/north-sales/bot-api/platform", "POST /api/bots/north-sales/bot-api false", "DELETE /api/bots/north-sales"]);
+  expect(server.bots.size).toBe(0);
+  refused = false;
+  expect((await server.admin.bots.provision(input)).installation).toEqual(keys);
+});
+
+it("refuses a bot whose AI can't take platform calls in plain words, before turning anything on, and removes it", async () => {
+  const server = provisioning(() => Response.json({}), { canTakeCalls: false });
+  await expect(server.admin.bots.provision(input)).rejects.toThrow("This bot's AI can't take platform calls");
+  expect(server.calls).toEqual(["POST /api/bots", "GET /api/bots/north-sales/bot-api", "DELETE /api/bots/north-sales"]);
+});
+
+it("keeps a Bot API that was already on when installing an existing bot is refused", async () => {
+  const server = provisioning(() => Response.json({ error: "unavailable", message: "This bot's AI can't take Bot API calls." }, { status: 403 }), { enabled: true });
+  server.bots.set("north-sales", { enabled: true });
+  await expect(server.admin.bots.install("north-sales", "north")).rejects.toMatchObject({ code: "unavailable",
+    message: "MausBot management request failed (403, unavailable): This bot's AI can't take Bot API calls." });
+  expect(server.calls).toEqual(["GET /api/bots/north-sales/bot-api", "POST /api/bots/north-sales/bot-api/platform"]);
+});
+
+it("says a server without the platform has none, on the platform endpoint only", async () => {
+  const unknown = async () => Response.json({ error: "Unknown webhook endpoint" }, { status: 404 });
+  const old = createPlatformClient({ endpoint: "https://maus.example.test/hooks/platform/v1/north-sales", token: "omp_k", fetch: unknown });
+  await expect(old.list()).rejects.toMatchObject({ status: 404, code: "platform_missing", message: expect.stringContaining("has no platform") });
+  const typo = createPlatformClient({ endpoint: "https://maus.example.test/hooks/platfrom/v1/north-sales", token: "omp_k", fetch: unknown });
+  await expect(typo.list()).rejects.toMatchObject({ status: 404, code: "invalid_response" });
+});
+
 it("turns a refused tenant into a TenantLimitError that says what to do, and removes the bot provision made for it", async () => {
   const calls: [string, string][] = [];
   const admin = createAdminClient({ endpoint, token, fetch: async (url, init) => {
@@ -95,13 +169,14 @@ it("turns a refused tenant into a TenantLimitError that says what to do, and rem
     if (path === "/api/bots" && method === "POST") return Response.json({ bot: { id: "south0001", name: "South" } });
     if (path.endsWith("/bot-api/platform")) return Response.json({ error: "tenant_limit", limit: 25, used: 25 }, { status: 409 });
     if (path.endsWith("/bot-api") && method === "GET") return Response.json({ enabled: false, actsAsOwner: false, canTakeCalls: true, included: true });
+    if (path.endsWith("/bot-api") && JSON.parse(String(init?.body)).enabled === true) return Response.json({ key: "omb_bot-api-key" });
     return Response.json({});
   } });
   const refused = await admin.bots.provision({ id: "south0001", name: "South", tenant: "south" }).catch((error: unknown) => error);
   expect(refused).toBeInstanceOf(TenantLimitError);
   expect(refused).toBeInstanceOf(AdminError);
   expect(refused).toMatchObject({ name: "TenantLimitError", status: 409, code: "tenant_limit", limit: 25, used: 25,
-    message: "This server's licence allows 25 tenants, and 25 already have installations. Remove a tenant's installations or use a licence that allows more tenants." });
+    message: "This server's licence allows 25 tenants, and 25 already have installations. Remove a tenant's installations, or ask us for a licence that allows more: https://mausbot.com/enterprise" });
   expect(calls.slice(-2)).toEqual([["/api/bots/south0001/bot-api", "POST"], ["/api/bots/south0001", "DELETE"]]);
   expect((refused as TenantLimitError).leftBehind).toBeUndefined();
   // Switching the API off fails (someone installed the new bot meanwhile): the bot is not deleted, and the error says so.
@@ -113,6 +188,7 @@ it("turns a refused tenant into a TenantLimitError that says what to do, and rem
     if (path.endsWith("/bot-api/platform")) return Response.json({ error: "tenant_limit", limit: 25, used: 25 }, { status: 409 });
     if (path.endsWith("/bot-api") && method === "GET") return Response.json({ enabled: false, actsAsOwner: false, canTakeCalls: true, included: true });
     if (path.endsWith("/bot-api") && JSON.parse(String(init?.body)).enabled === false) return Response.json({ error: "tenant_bound" }, { status: 409 });
+    if (path.endsWith("/bot-api")) return Response.json({ key: "omb_bot-api-key" });
     return Response.json({});
   } });
   const left = await raced.bots.provision({ id: "south0002", name: "South", tenant: "south" }).catch((error: unknown) => error);
@@ -121,4 +197,36 @@ it("turns a refused tenant into a TenantLimitError that says what to do, and rem
   expect(deletes).toEqual([]);
   const other = createAdminClient({ endpoint, token, fetch: async () => Response.json({ error: "tenant_limit" }, { status: 409 }) });
   await expect(other.bots.rotate("bot00001", "south")).rejects.toSatisfy((error: unknown) => error instanceof AdminError && !(error instanceof TenantLimitError));
+});
+
+it("names a bot left behind on any refusal, never deleting one whose Bot API stayed on, and leaves on a Bot API it did not switch on", async () => {
+  const stuck = provisioning(() => Response.json({ error: "tenant_mismatch" }, { status: 409 }), { stuckOn: true });
+  const left = await stuck.admin.bots.provision(input).catch((error: unknown) => error);
+  expect(left).toBeInstanceOf(AdminError);
+  expect(left).not.toBeInstanceOf(TenantLimitError);
+  expect(left).toMatchObject({ code: "tenant_mismatch", leftBehind: { botId: "north-sales", error: { status: 409, code: "tenant_bound" } } });
+  expect(stuck.calls.some((call) => call.startsWith("DELETE"))).toBe(false);
+
+  const quiet = provisioning(() => Response.json({ error: "tenant_mismatch" }, { status: 409 }), { keyless: true });
+  await expect(quiet.admin.bots.provision(input)).rejects.toMatchObject({ code: "tenant_mismatch", leftBehind: { botId: "north-sales" } });
+  expect(quiet.calls.filter((call) => call.endsWith("bot-api false"))).toEqual([]);
+});
+
+it("reports what every tenant used between two days, with work for no tenant apart and nothing else of the answer", async () => {
+  const group = { key: "customer:north", label: "north", turns: 3, input: 900, cachedInput: 100, output: 50, costUsd: 0.5, estimatedUsd: 0.25,
+    notBilledUsd: 0.125, unpriced: 1, billableUsd: 1.5, unbillable: 2, barTokens: 850 };
+  const other = { key: "customer:", label: "", turns: 1, input: 10, cachedInput: 0, output: 5, costUsd: null, estimatedUsd: null, unpriced: 1, billableUsd: null };
+  let billing: { currency: string } | null = { currency: "EUR" };
+  const admin = createAdminClient({ endpoint, token, fetch: async (url, init) => {
+    expect(String(url)).toBe(endpoint + "/api/usage?from=2026-12-01&to=2026-12-31&groupBy=customer");
+    expect(init?.method).toBe("GET");
+    return Response.json({ from: "2026-12-01T00:00:00.000Z", to: "2026-12-31T23:59:59.999Z", groups: [group, other], total: group, billing, budget: { spentUsd: 9 }, caps: [] });
+  } });
+  const december = { from: "2026-12-01", to: "2026-12-31" };
+  expect(await admin.usage.tenants(december)).toEqual({ from: "2026-12-01T00:00:00.000Z", to: "2026-12-31T23:59:59.999Z", currency: "EUR", tenants: [
+    { tenant: "north", turns: 3, inputTokens: 900, cachedInputTokens: 100, outputTokens: 50, costUsd: 0.5, estimatedUsd: 0.25, notBilledUsd: 0.125, unpricedTurns: 1, billable: 1.5, unbillableTurns: 2 },
+    { tenant: null, turns: 1, inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: null, estimatedUsd: 0, notBilledUsd: 0, unpricedTurns: 1, billable: null, unbillableTurns: 0 },
+  ] });
+  billing = null;
+  expect(await admin.usage.tenants(december)).toMatchObject({ currency: null });
 });

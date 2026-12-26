@@ -19,7 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { link, lstat, unlink } from "node:fs/promises";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -451,8 +451,10 @@ describe("aggregate attachment storage", () => {
   });
 
   it.each([1, 2])("counts a committed upload after %i partial-cleanup failures and an idempotent retry", async (failures) => {
+    vi.stubEnv("OMB_ATTACHMENTS_MAX_BYTES", "1024");
+    onTestFinished(() => { vi.unstubAllEnvs(); });
     const existing = saveImage(Buffer.from("x"), "image/png");
-    truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 3);
+    truncateSync(existing.path, 1024 - 3);
     __resetAttachmentAccountingForTests();
     const cleanupError = Object.assign(new Error("partial file is locked"), { code: "EPERM" });
     for (let attempt = 0; attempt < failures; attempt++) {

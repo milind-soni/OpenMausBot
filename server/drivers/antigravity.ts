@@ -1,10 +1,22 @@
 // Google Antigravity through its official ACP server: managed runtime, isolated Google profile,
 // model/mode configuration and OAuth.
+//
+// Read-only clientFileSystem (`writeTextFile: false`) adapted from pingdotgg/t3code@6764796ffcc,
+// MIT License, Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE),
+// apps/server/src/provider/acp/AntigravityAcpSupport.ts:184-188.
 import type { ChildProcess } from "node:child_process";
-import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname, join } from "node:path";
+import { botBox } from "../bot-box/box.ts";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
+import { createAntigravityUpdateStepsFilter } from "./antigravity-plan-updates.ts";
 import { antigravityAgentsSkillsFingerprint, antigravitySpawnSkillsHome } from "./antigravity-agents-home.ts";
+import {
+  extractLogFileArg,
+  onChildProcessEnded,
+  prepareAntigravityMcpLogArgs,
+  removeConfinedAntigravityLogFile,
+  waitForAntigravityProfileMcpServers,
+} from "./antigravity-mcp-ready.ts";
 import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
@@ -21,7 +33,6 @@ import { ANTIGRAVITY_HARNESS_FAILURE_LOG } from "./acp/harness-failure.ts";
 import { acpVendorMessage } from "./acp/rpc-error.ts";
 import { classifyError } from "./retry.ts";
 import {
-  antigravityCliSessionMode,
   antigravityCliTakesHttpMcp,
   antigravityCliToolBudget,
   antigravityLaunchArgs,
@@ -57,7 +68,13 @@ import {
   AntigravitySetupError,
   type AntigravityRuntime,
 } from "./antigravity-runtime.ts";
-import { acpFileEditWithin } from "./permission-command.ts";
+import {
+  antigravityAllowsAlone,
+  antigravityModeControl,
+  antigravityPermissionMode,
+  antigravityReportedModeIsAuto,
+  antigravitySessionMode,
+} from "./antigravity-approval.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./antigravity-processes.ts";
 import { VERIFICATION_TEMP_KEY, scheduleAntigravityTempSweep } from "./antigravity-temp.ts";
@@ -83,11 +100,7 @@ export function normalizeAntigravityTurn(turn: SendTurnInput, offeredModels: rea
   return split ? { ...turn, ...split } : turn;
 }
 
-/** Antigravity's session modes: `yolo` for Full, `auto_edit` for auto-accept edits, `default` otherwise (it has no reviewer for Auto). */
-export function antigravityPermissionMode(fullAuto: boolean, approvalMode?: ApprovalMode): "yolo" | "auto_edit" | "default" {
-  if (fullAuto || approvalMode === "full") return "yolo";
-  return approvalMode === "edits" ? "auto_edit" : "default";
-}
+export { antigravityPermissionMode } from "./antigravity-approval.ts";
 
 /** A message sent during a turn is a second `session/prompt`, which the CLI (1.5.0 on) takes into the running turn; the
  * running prompt then ends and the steer's own prompt ends the run. */
@@ -100,13 +113,14 @@ export function cleanAntigravityTextStart(delta: string): string {
 }
 
 /** The escaping can open any text run, so cleanAntigravityTextStart applies to the first text chunk
- * after anything that is not one. */
-export function antigravityUpdateFilter(): (update: Record<string, any>) => Record<string, any> | null {
+ * after anything that is not one — including suppressed `update_steps` updates rewritten into plans. */
+export function antigravityUpdateFilter(): (update: Record<string, any>, sessionId?: string) => Record<string, any> | null {
   let runStart = true;
-  return (update) => {
+  const planUpdate = createAntigravityUpdateStepsFilter();
+  return (update, sessionId) => {
     if (update.sessionUpdate !== "agent_message_chunk" || update.content?.type === "image") {
       runStart = true;
-      return update;
+      return planUpdate(update, sessionId);
     }
     const text = update.content?.text;
     if (typeof text !== "string" || !text || !runStart) return update;
@@ -138,10 +152,17 @@ export function antigravitySignInError(error: unknown): boolean {
 
 const managedAsset = resolveAntigravityReleaseAsset();
 const runtimeProcesses = new AntigravityProcesses();
+const profileMcpWaited = new WeakSet<ChildProcess>();
 /** Every model id an account here has been offered, beside the bundled catalog's. */
 const offeredModels = new Set<string>();
 /** The runtime each instance's turns were last started on, known before it answers initialize. */
 const launched = new Map<string, { version: string | null; nativeCli: boolean }>();
+const nativeAutoActive = new Set<string>();
+const nativeAutoKey = (instanceId: string, threadId: string) => `${instanceId}\0${threadId}`;
+const clearNativeAutoActive = (instanceId: string) => {
+  const prefix = `${instanceId}\0`;
+  for (const key of nativeAutoActive) if (key.startsWith(prefix)) nativeAutoActive.delete(key);
+};
 
 const nativeSignIn = new NativeSignInCache();
 const loginProcesses = new Map<string, LoginProcesses>();
@@ -158,6 +179,11 @@ const nativeSignOutDone = async (instanceId: string) => {
 function trackNative(instanceId: string, child: ChildProcess): void {
   runtimeProcesses.track(instanceId, child);
   if (nativeSigningOut.has(instanceId)) void killCliTree(child).catch(() => false);
+  const logFile = extractLogFileArg(child.spawnargs);
+  if (logFile) {
+    const directory = antigravityProfileDirectory(instanceId);
+    onChildProcessEnded(child, () => { void removeConfinedAntigravityLogFile(directory, logFile); });
+  }
 }
 const tracked = (instanceId: string) => (child: ChildProcess) => trackNative(instanceId, child);
 
@@ -187,7 +213,7 @@ function nativeDiscoveryError(instanceId: string, error: unknown): unknown {
   return error instanceof Error && /timed out/iu.test(error.message) ? new AcpDiscoveryTimeoutError(error.message) : error;
 }
 
-const support: AcpSupport = {
+const support: AcpSupport & Required<Pick<AcpSupport, "configureSession">> = {
   driverKind: "antigravityAgent",
   // Named for what people look for: Google moved personal Gemini subscriptions (free, AI Pro, AI Ultra) from Gemini CLI to Antigravity on 2026-06-18.
   displayName: "Google Gemini (Antigravity)",
@@ -230,7 +256,8 @@ const support: AcpSupport = {
     // failed on an undecodable media part is not resumed.
     failure: (line) => antigravityHarnessFailure(support.displayName, line),
   },
-  clientFileSystem: true,
+  // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
+  clientFileSystem: { readTextFile: true, writeTextFile: false },
   // Only the native CLI takes them; agy_acp_server keeps its stdio proxies.
   ownMcpOverHttp: "advertised",
   takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
@@ -241,6 +268,7 @@ const support: AcpSupport = {
   },
   sanitizeToolPayload: true,
   updateFilter: antigravityUpdateFilter,
+  trackFilteredTools: true,
   steer: ANTIGRAVITY_STEER,
   // Antigravity holds a turn open while a schedule timer or a background command of its own still runs; that open
   // connection is not always a model request.
@@ -249,16 +277,23 @@ const support: AcpSupport = {
 
   resolveCommand: async (env, config, instanceId, turn) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
-    if (runtime.harnessPath === null) await nativeSignOutDone(instanceId);
-    launched.set(instanceId, { version: runtime.version, nativeCli: runtime.harnessPath === null });
+    const nativeCli = runtime.harnessPath === null;
+    if (nativeCli) await nativeSignOutDone(instanceId);
+    launched.set(instanceId, { version: runtime.version, nativeCli });
     const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env, ...(turn?.botId ? { botId: turn.botId } : {}) });
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
     const box = antigravityProfileBox(profile.directory);
     // The bot's own home and the folder its `~/.gemini/config` links to are inside the profile the box hides.
     if (profile.agentsHome) box.rw.push(profile.agentsHome, join(profile.directory, "config"));
+    // Security: under botBox (--unshare-net), the child's loopback is unreachable from the host and
+    // polling 127.0.0.1 on the host could hit an unrelated local service.
+    const ephemeralArgs = nativeCli && !botBox.enabled()
+      ? (signal?: AbortSignal) => prepareAntigravityMcpLogArgs(profile.directory, { signal })
+      : undefined;
     return {
       command: runtime.executablePath,
       args: antigravityLaunchArgs(runtime, profile.directory),
+      ...(ephemeralArgs ? { ephemeralArgs } : {}),
       env: profile.environment,
       ...box,
     };
@@ -303,17 +338,21 @@ const support: AcpSupport = {
     },
   },
   processStarted: (child, instanceId) => launched.get(instanceId)?.nativeCli === true ? trackNative(instanceId, child) : runtimeProcesses.track(instanceId, child),
-  sessionSetupParams: (initialized, system) => {
+  sessionSetupParams: (initialized, system, mcpServers) => {
     refuseAntigravityTooOld(initialized);
-    return antigravitySessionSetup(initialized, system);
+    return antigravitySessionSetup(initialized, system, mcpServers);
   },
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
-  // In `default` the native CLI asks before every edit; Auto-accept edits answers those, as `auto_edit` did.
-  // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
-  allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
-    && (turn.approvalModeNow?.() ?? turn.approvalMode) === "edits" && acpFileEditWithin(toolCall, turn.cwd),
+  // In `default` the native CLI asks before every edit; Auto-accept edits answers in-workspace edits,
+  // and native Auto answers safe mounted built-in MCP calls while leaving host, device, connector and outbound calls interactive.
+  allowsAlone: (instanceId, turn, toolCall, sessionConfig) => launched.get(instanceId)?.nativeCli === true
+    && antigravityAllowsAlone(turn, toolCall, {
+      nativeAutoActive: turn.threadId !== undefined
+        && nativeAutoActive.has(nativeAutoKey(instanceId, turn.threadId))
+        && antigravityReportedModeIsAuto(sessionConfig),
+    }),
   promptOutcome: (instanceId, sessionId, model) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId, undefined, model),
   requireAuthenticationBeforeSpawn: true,
   // Before a native turn only a refusal the CLI gave recently stops it: otherwise the turn's own session/new is the
@@ -348,31 +387,77 @@ const support: AcpSupport = {
     }
   },
 
-  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, applied }) => {
+  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, sessionModes, expectMode, applied }) => {
+    const autoKey = nativeAutoKey(instanceId, turn.threadId);
+    nativeAutoActive.delete(autoKey);
     const nativeCli = launched.get(instanceId)?.nativeCli === true;
-    if (!Array.isArray(configOptions) || !configOptions.some(option => option?.id === "mode")) {
+    const modeControl = antigravityModeControl(configOptions, sessionModes);
+    if (!modeControl) {
       // The native CLI answers by the turn's level only in `default`; with no mode to confirm, nothing says it is there.
       if (nativeCli) throw new Error("Antigravity did not report its permission mode.");
       return;
     }
     const level = antigravityPermissionMode(config.fullAuto, turn.approvalMode);
-    const wanted = nativeCli ? antigravityCliSessionMode(level) : level;
+    const wanted = antigravitySessionMode(level, { nativeCli, autoAvailable: modeControl.autoAvailable });
+    if (modeControl.kind === "sessionModes") {
+      expectMode?.(wanted);
+      if (!applied?.holds("sessionMode", wanted, sessionModes?.currentModeId)) {
+        await request("session/set_mode", { sessionId, modeId: wanted });
+        applied?.accepted("sessionMode", wanted);
+      }
+      if (nativeCli && wanted === "auto") nativeAutoActive.add(autoKey);
+      return;
+    }
     // A mode this live session confirmed, and still reports, is not sent again.
-    if (applied?.holds("mode", wanted, reportedConfigValue(configOptions, "mode"))) return;
+    if (applied?.holds(modeControl.configId, wanted, reportedConfigValue(configOptions, modeControl.configId))) {
+      if (nativeCli && wanted === "auto") nativeAutoActive.add(autoKey);
+      return;
+    }
     const result = await request("session/set_config_option", {
       sessionId,
-      configId: "mode",
+      configId: modeControl.configId,
       value: wanted,
     });
-    const mode = Array.isArray(result?.configOptions)
-      ? result.configOptions.find((option: any) => option?.id === "mode")?.currentValue
-      : undefined;
+    const mode = reportedConfigValue(result?.configOptions, modeControl.configId);
     if (mode !== wanted) throw (applied?.clear(), new Error(`Antigravity did not apply ${wanted} permission mode.`));
-    applied?.accepted("mode", wanted);
+    applied?.accepted(modeControl.configId, wanted);
+    if (nativeCli && wanted === "auto") nativeAutoActive.add(autoKey);
   },
 };
 
-const AcpAntigravityDriver = createAcpDriver(support);
+const AcpAntigravityDriver = createAcpDriver({
+  ...support,
+  async configureSession(context) {
+    await support.configureSession(context);
+    const { instanceId, child, signal } = context;
+    const nativeCli = launched.get(instanceId)?.nativeCli === true;
+    if (nativeCli && !botBox.enabled() && child && !profileMcpWaited.has(child)) {
+      if (signal?.aborted) return;
+      const logFile = extractLogFileArg(child.spawnargs);
+      if (!logFile) {
+        profileMcpWaited.add(child);
+        return;
+      }
+      const profileDir = antigravityProfileDirectory(instanceId);
+      const abort = new AbortController();
+      const onStop = () => abort.abort();
+      signal?.addEventListener("abort", onStop, { once: true });
+      const detach = onChildProcessEnded(child, onStop);
+      try {
+        if (signal?.aborted) return;
+        await waitForAntigravityProfileMcpServers({
+          profileDirectory: profileDir,
+          logFile,
+          signal: abort.signal,
+        });
+        if (!abort.signal.aborted && !signal?.aborted) profileMcpWaited.add(child);
+      } finally {
+        detach();
+        signal?.removeEventListener("abort", onStop);
+      }
+    }
+  },
+});
 
 export const AntigravityDriver: ProviderDriver<AcpConfig> = {
   ...AcpAntigravityDriver,
@@ -380,6 +465,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
   async create(input: DriverCreateInput<AcpConfig>): Promise<ProviderInstance> {
     // A rebuilt instance may run another CLI, or the same one after a sign-in made outside MausBot.
     nativeSignIn.forget(input.instanceId);
+    clearNativeAutoActive(input.instanceId);
     const base = await AcpAntigravityDriver.create(input);
     scheduleAntigravityTempSweep(input.instanceId);
     scheduleAntigravityTempSweep(VERIFICATION_TEMP_KEY);
@@ -530,6 +616,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
           .catch((error) => console.warn(`antigravity: could not finish the sign-out: ${error instanceof Error ? error.message : String(error)}`));
       }),
       dispose: async () => {
+        clearNativeAutoActive(input.instanceId);
         auth.cancel();
         await login.cancel();
         await base.dispose();

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { HOSTED_CONTRACT_HEADER, HOSTED_CONTRACT_METADATA } from "./hosted-contract.ts";
@@ -93,7 +94,7 @@ async function restart(env: NodeJS.ProcessEnv = {}) {
 }
 
 beforeAll(async () => {
-  PORT = await freePortBlock([0, 1], 35_000, 5_000);
+  PORT = await freePortBlock([0, 1]);
   home = mkdtempSync(join(tmpdir(), "omb-hosted-server-"));
   stateFile = join(home, "portal-fixture.json"); state();
   const data = join(home, ".openmausbot");
@@ -135,13 +136,13 @@ beforeAll(async () => {
     OMB_LOOPBACK_TRUST: "owner",
   }, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout?.on("data", (chunk) => log += chunk); child.stderr?.on("data", (chunk) => log += chunk);
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + hostTimeout(20_000);
   while (Date.now() < deadline) {
     try { if ((await call("/api/health", { local: true })).status === 200) return; } catch {}
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`Owned hosted fixture failed to start:\n${log}`);
-}, 30_000);
+}, hostTimeout(30_000));
 afterAll(async () => {
   await waitForExit(child, { signal: "SIGTERM" });
   const evidenceDir = join(tmpdir(), "openmausbot-verification-evidence");

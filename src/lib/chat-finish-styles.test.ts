@@ -67,3 +67,8 @@ describe("press feedback", () => {
     expect(flat).toContain(":root[data-reduced-motion=\"true\"] [data-sidebar-bot-row] { transition: none; }");
   });
 });
+
+it("ends transitions at once with Reduce motion on, so a menu that opens is there to take the focus", () => {
+  const rule = flat.slice(flat.indexOf("*, *::before, *::after { animation: none !important;"));
+  expect(rule.slice(0, rule.indexOf("}"))).toContain("transition-duration: 0s !important; transition-delay: 0ms !important;");
+});

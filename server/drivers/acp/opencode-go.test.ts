@@ -177,6 +177,27 @@ describe("OpenCode catalog", () => {
     ]);
   });
 
+  it("skips edit discovery when opencode.json is absent", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-no-opencode-config-"));
+    let calls = 0;
+    const driver = createOpenCodeDriver(async () => {
+      calls++;
+      return catalog("opencode/big-pickle");
+    }, { everyMs: Infinity, liveLists: [] });
+    const instance = await driver.create({
+      instanceId: "opencode-missing-config", displayName: "OpenCode",
+      environment: { XDG_CONFIG_HOME: home }, enabled: true, config: driver.defaultConfig(),
+    });
+    try {
+      const before = calls;
+      await Promise.all([instance.prepareModelList!(), instance.prepareModelList!()]);
+      expect(calls).toBe(before);
+    } finally {
+      await instance.dispose();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("refreshes the same instance catalog on each explicit refresh", async () => {
     let calls = 0;
     const driver = createOpenCodeDriver(async () => {
@@ -825,6 +846,33 @@ describe("OpenCode catalog discovery from the ACP session", () => {
     expect(preferredOpenCodeModel([], null)).toBe("");
   });
 
+  it("keeps price metadata on the list that stands in when both probes fail", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-standin-prices-"));
+    const modelsFile = join(scratch, "models");
+    const costs = JSON.stringify({
+      "opencode/big-pickle": { input: 0, output: 0 },
+      "anthropic/claude-sonnet-5": { input: 3, output: 15 },
+    });
+    try {
+      const env = {
+        ...process.env, HOME: scratch, FAKE_ACP_MODELS_FILE: modelsFile, FAKE_ACP_MODEL_COSTS: costs,
+      };
+      writeFileSync(modelsFile, "anthropic/claude-sonnet-5,opencode/big-pickle");
+      const priced = await discoverOpenCodeModels(env, FAKE_CLI);
+      expect(priced.default).toBe("opencode/big-pickle");
+      writeFileSync(modelsFile, "");
+      const stoodIn = await discoverOpenCodeModels(env, FAKE_CLI);
+      expect(stoodIn).not.toBe(priced);
+      expect(preferredOpenCodeModel(
+        ["anthropic/claude-sonnet-5", "opencode/big-pickle"],
+        "anthropic/claude-sonnet-5",
+        stoodIn,
+      )).toBe("opencode/big-pickle");
+    } finally {
+      await removeTempDir(scratch);
+    }
+  });
+
   it("builds the catalog from ACP and adds OpenCode 1's metadata", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-discover-"));
     try {
@@ -874,6 +922,10 @@ describe("OpenCode catalog discovery from the ACP session", () => {
       const goEnv = {
         ...process.env, HOME: scratch, XDG_DATA_HOME: scratch, FAKE_ACP_MODELS_FILE: join(scratch, "models"),
         OPENCODE_AUTH_CONTENT: JSON.stringify({ "opencode-go": { access: "tok", type: "oauth" } }),
+        FAKE_ACP_MODEL_COSTS: JSON.stringify({
+          "opencode/big-pickle": { input: 0, output: 0 },
+          "anthropic/claude-sonnet-5": { input: 3, output: 15 },
+        }),
       };
       writeFileSync(goEnv.FAKE_ACP_MODELS_FILE, "opencode/big-pickle,opencode-go/minimax-m3");
       const full = await discoverOpenCodeModels(goEnv, FAKE_CLI);
@@ -883,6 +935,11 @@ describe("OpenCode catalog discovery from the ACP session", () => {
       writeFileSync(goEnv.FAKE_ACP_MODELS_FILE, "opencode/big-pickle");
       const partial = await discoverOpenCodeModels({ ...goEnv }, FAKE_CLI);
       expect(partial.options.map((option) => option.id)).toEqual(["opencode/big-pickle", "opencode-go/minimax-m3"]);
+      expect(preferredOpenCodeModel(
+        ["anthropic/claude-sonnet-5", "opencode/big-pickle"],
+        "anthropic/claude-sonnet-5",
+        partial,
+      )).toBe("opencode/big-pickle");
       // Saved for the next start as unconfirmed, so that start reads the catalog again.
       const cacheId = `opencode-go-hold-${process.pid}`;
       try {

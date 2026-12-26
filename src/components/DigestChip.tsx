@@ -111,7 +111,7 @@ export const DigestChip = memoInLocale(function DigestChip({ message, canPutBack
   );
 });
 
-const COMPACTION_CHIP = "max-w-[600px] rounded-xl border border-hairline/40 bg-panel px-3 py-2 text-[12px] text-ink-secondary";
+const COMPACTION_CHIP = "max-w-[600px] team-look:max-w-[560px] rounded-xl border border-hairline/40 bg-panel px-3 py-2 text-[12px] text-ink-secondary";
 
 export function CompactionChip({ message, onNewChat }: { message: Message; onNewChat?: () => void }) {
   if (message.compaction?.fresh) {

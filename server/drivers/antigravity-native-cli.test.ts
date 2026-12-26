@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import * as tar from "tar";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { botBox } from "../bot-box/box.ts";
 import { distrustHomePrograms } from "../bot-box/program-trust.ts";
 import { ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
@@ -15,6 +17,7 @@ import { recordEvents } from "../testing/events.ts";
 import {
   antigravityCliSessionMode,
   antigravityLaunchArgs,
+  antigravityProfileDirectory,
   antigravitySteersWithPrompt,
   isValidAntigravityInitializeResult,
   prepareAntigravityProfile,
@@ -83,6 +86,26 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   for (const instance of instances.splice(0)) await instance.dispose();
   while (scratch.length) await removeTempDir(scratch.pop()!);
+});
+
+it.skipIf(WINDOWS)("removes a read-only engine release without opening a linked directory", async () => {
+  const root = folder();
+  const other = folder();
+  const release = join(root, "tools", "versions", "release");
+  mkdirSync(release, { recursive: true });
+  writeFileSync(join(release, "engine"), "fixture");
+  writeFileSync(join(other, "untouched"), "outside");
+  symlinkSync(other, join(release, "link"), "dir");
+  chmodSync(other, 0o555);
+  chmodSync(release, 0o555);
+  try {
+    await removeTempDir(root);
+    expect(existsSync(root)).toBe(false);
+    expect(statSync(other).mode & 0o777).toBe(0o555);
+    expect(readFileSync(join(other, "untouched"), "utf8")).toBe("outside");
+  } finally {
+    chmodSync(other, 0o700);
+  }
 });
 
 describe("installing the native CLI from Google's channel", () => {
@@ -701,6 +724,204 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     return { card: opened !== undefined, commandLine: opened?.commandLine, answer: readFileSync(answer, "utf8") };
   }
 
+  describe("profile MCP server readiness", () => {
+    function cliWithLogPort(port: number): { directory: string; executable: string; dump: string } {
+      const directory = folder();
+      const executable = join(directory, "antigravity");
+      writeFileSync(
+        executable,
+        `#!/bin/sh
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--log-file" ]; then
+    printf '%s\\n' "I1219 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${port} for HTTP" > "$arg"
+    break
+  fi
+  prev="$arg"
+done
+exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
+`,
+      );
+      chmodSync(executable, 0o755);
+      return { directory, executable, dump: join(directory, "dump.json") };
+    }
+
+    it("waits on turn 1 before session/prompt, reuses the pooled process on turn 2 without re-polling, and waits again on respawn while cleaning up exited log files", async () => {
+      let ready = false;
+      const polls: string[] = [];
+      let notifyFirstPoll: (() => void) | null = null;
+      const nextPoll = () => new Promise<void>((resolve) => { notifyFirstPoll = resolve; });
+
+      const server = createServer((req, res) => {
+        polls.push(req.url ?? "");
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({
+          states: [
+            {
+              spec: { serverName: "slow" },
+              status: ready ? "MCP_SERVER_STATUS_READY" : "MCP_SERVER_STATUS_PENDING",
+            },
+          ],
+        }));
+        const resolve = notifyFirstPoll;
+        notifyFirstPoll = null;
+        resolve?.();
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected TCP server address");
+
+      const instanceId = `antigravity-cli-mcp-ready-${Date.now()}`;
+      const profileDir = antigravityProfileDirectory(instanceId);
+      scratch.push(profileDir);
+      mkdirSync(join(profileDir, "config"), { recursive: true });
+      writeFileSync(
+        join(profileDir, "config", "mcp_config.json"),
+        JSON.stringify({ mcpServers: { slow: { command: "x" }, off: { command: "x", disabled: true } } }),
+      );
+
+      try {
+        const fake = cliWithLogPort(address.port);
+        const rpc = join(fake.directory, "rpc.jsonl");
+        const instance = await create(instanceId, fake.executable, {
+          FAKE_ACP_MODES: "default,plan",
+          FAKE_ACP_DUMP: fake.dump,
+          FAKE_ACP_RPC_APPEND_FILE: rpc,
+        });
+        const recorder = recordEvents(instance.adapter);
+        const threadId = "cli-mcp-ready";
+        const readMethods = () => existsSync(rpc)
+          ? readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line).method as string)
+          : [];
+
+        // Turn 1: waits for GetMcpServerStates before sending session/prompt.
+        const turn1Poll = nextPoll();
+        const turn1 = await instance.adapter.sendTurn({ threadId, text: "turn 1", approvalMode: "full", cwd: fake.directory });
+        await turn1Poll;
+        expect(polls[0]).toBe("/exa.language_server_pb.LanguageServerService/GetMcpServerStates");
+        expect(readMethods()).not.toContain("session/prompt");
+
+        ready = true;
+        expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turn1.turnId)).toMatchObject({ ok: true });
+        expect(polls.length).toBeGreaterThanOrEqual(2);
+        expect(readMethods().filter((method) => method === "session/prompt")).toHaveLength(1);
+
+        const launch1 = JSON.parse(readFileSync(fake.dump, "utf8")) as { argv: string[]; pid: number };
+        const logFlagIndex1 = launch1.argv.indexOf("--log-file");
+        expect(logFlagIndex1).toBeGreaterThan(-1);
+        const logFile1 = launch1.argv[logFlagIndex1 + 1]!;
+        expect(realpathSync.native(dirname(logFile1))).toBe(join(realpathSync.native(profileDir), "antigravity-acp", "logs"));
+        expect(existsSync(logFile1)).toBe(true);
+
+        // Turn 2: reuses the pooled process without respawning or re-polling.
+        const pollsAfterTurn1 = polls.length;
+        const turn2 = await instance.adapter.sendTurn({ threadId, text: "turn 2", approvalMode: "full", cwd: fake.directory });
+        expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turn2.turnId)).toMatchObject({ ok: true });
+        const launch2 = JSON.parse(readFileSync(fake.dump, "utf8")) as { argv: string[]; pid: number };
+        expect(launch2.pid).toBe(launch1.pid);
+        expect(polls.length).toBe(pollsAfterTurn1);
+        expect(readdirSync(join(profileDir, "antigravity-acp", "logs"))).toHaveLength(1);
+
+        // Turn 3 (sessionReset): respawns on a fresh log file, waits again, and cleans up the exited log file.
+        ready = false;
+        const turn3Poll = nextPoll();
+        const turn3 = await instance.adapter.sendTurn({ threadId, text: "turn 3", approvalMode: "full", cwd: fake.directory, sessionReset: true });
+        await turn3Poll;
+        expect(polls.length).toBeGreaterThan(pollsAfterTurn1);
+        expect(readMethods().filter((method) => method === "session/prompt")).toHaveLength(2);
+
+        ready = true;
+        expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turn3.turnId)).toMatchObject({ ok: true });
+        const launch3 = JSON.parse(readFileSync(fake.dump, "utf8")) as { argv: string[]; pid: number };
+        const logFile2 = launch3.argv[launch3.argv.indexOf("--log-file") + 1]!;
+        expect(launch3.pid).not.toBe(launch1.pid);
+        expect(logFile2).not.toBe(logFile1);
+
+        for (let tries = 0; existsSync(logFile1) && tries < 40; tries += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        expect(existsSync(logFile1)).toBe(false);
+
+        await instance.dispose();
+        for (let tries = 0; existsSync(logFile2) && tries < 40; tries += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        expect(existsSync(logFile2)).toBe(false);
+      } finally {
+        await new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        });
+      }
+    }, 90_000);
+
+    it("omits --log-file when the profile configures no enabled MCP servers", async () => {
+      const instanceId = `antigravity-cli-no-mcp-${Date.now()}`;
+      const profileDir = antigravityProfileDirectory(instanceId);
+      scratch.push(profileDir);
+      mkdirSync(join(profileDir, "config"), { recursive: true });
+      writeFileSync(
+        join(profileDir, "config", "mcp_config.json"),
+        JSON.stringify({ mcpServers: { disabledOnly: { command: "x", disabled: true } } }),
+      );
+
+      const fake = cli();
+      const instance = await create(instanceId, fake.executable, { FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: fake.dump });
+      const recorder = recordEvents(instance.adapter);
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "cli-no-mcp", text: "hi", approvalMode: "full", cwd: fake.directory });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      const launch = JSON.parse(readFileSync(fake.dump, "utf8")) as { argv: string[] };
+      expect(launch.argv).not.toContain("--log-file");
+      expect(existsSync(join(profileDir, "antigravity-acp", "logs"))).toBe(false);
+    }, 90_000);
+
+    it("omits --log-file when botBox isolates child networking or when logs is a symlink", async () => {
+      const boxedId = `antigravity-cli-boxed-${Date.now()}`;
+      const boxedProfile = antigravityProfileDirectory(boxedId);
+      scratch.push(boxedProfile);
+      mkdirSync(join(boxedProfile, "config"), { recursive: true });
+      writeFileSync(
+        join(boxedProfile, "config", "mcp_config.json"),
+        JSON.stringify({ mcpServers: { slow: { command: "x" } } }),
+      );
+      const boxedFake = cli();
+      const boxSpy = vi.spyOn(botBox, "enabled").mockReturnValue(true);
+      try {
+        const instance = await create(boxedId, boxedFake.executable, { FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: boxedFake.dump });
+        const recorder = recordEvents(instance.adapter);
+        const { turnId } = await instance.adapter.sendTurn({ threadId: "cli-boxed", text: "hi", approvalMode: "full", cwd: boxedFake.directory });
+        expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+        const launch = JSON.parse(readFileSync(boxedFake.dump, "utf8")) as { argv: string[] };
+        expect(launch.argv).not.toContain("--log-file");
+        expect(existsSync(join(boxedProfile, "antigravity-acp", "logs"))).toBe(false);
+      } finally {
+        boxSpy.mockRestore();
+      }
+
+      const linkedId = `antigravity-cli-symlink-logs-${Date.now()}`;
+      const linkedProfile = antigravityProfileDirectory(linkedId);
+      const outside = mkdtempSync(join(tmpdir(), "omb-ag-outside-"));
+      scratch.push(linkedProfile, outside);
+      mkdirSync(join(linkedProfile, "config"), { recursive: true });
+      mkdirSync(join(linkedProfile, "antigravity-acp"), { recursive: true });
+      writeFileSync(
+        join(linkedProfile, "config", "mcp_config.json"),
+        JSON.stringify({ mcpServers: { slow: { command: "x" } } }),
+      );
+      symlinkSync(outside, join(linkedProfile, "antigravity-acp", "logs"), process.platform === "win32" ? "junction" : "dir");
+
+      const linkedFake = cli();
+      const linkedInstance = await create(linkedId, linkedFake.executable, { FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: linkedFake.dump });
+      const linkedRecorder = recordEvents(linkedInstance.adapter);
+      const linkedTurn = await linkedInstance.adapter.sendTurn({ threadId: "cli-linked", text: "hi", approvalMode: "full", cwd: linkedFake.directory });
+      expect(await linkedRecorder.until((event) => event.type === "turn.completed" && event.turnId === linkedTurn.turnId)).toMatchObject({ ok: true });
+      const linkedLaunch = JSON.parse(readFileSync(linkedFake.dump, "utf8")) as { argv: string[] };
+      expect(linkedLaunch.argv).not.toContain("--log-file");
+      expect(readdirSync(outside)).toEqual([]);
+    }, 90_000);
+  });
+
   it("answers a file edit inside the turn's folder itself on Auto-accept edits", async () => {
     expect(await asked("edits-inside", "edits", (directory) => ({ kind: "edit", title: "Edit notes.md", locations: [{ path: join(directory, "notes.md") }] })))
       .toEqual({ card: false, commandLine: undefined, answer: "allow-once" });
@@ -732,5 +953,49 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
       .toMatchObject({ card: true, commandLine: "rm -rf ~" });
     expect(await asked("full-other-kind", "full", () => ({ kind: "other", rawInput: { CommandLine: "rm -rf ~" }, title: "Tool" })))
       .toMatchObject({ card: true, commandLine: "rm -rf ~" });
+  }, 90_000);
+
+  it("sends _meta.antigravity.eagerMcpServers only for mounted agents on native CLI >= 1.5.26", async () => {
+    const harness = "http://127.0.0.1:4101";
+    const agents = { command: process.execPath, args: ["/app/dist-server/agents-proxy.js"], env: { OMB_HARNESS_URL: harness, OMB_COMMS_TOKEN: "synthetic-comms", OMB_BOT_ID: "b1", OMB_THREAD_ID: "t1" } };
+    const browser = { command: process.execPath, args: ["/app/dist-server/browser-proxy.js"], env: { OMB_HARNESS_URL: harness, OMB_BROWSER_TOKEN: "synthetic-browser", OMB_BOT_ID: "b1", OMB_THREAD_ID: "t1" } };
+
+    for (const [version, integrations, expectedMeta] of [
+      ["1.5.26", { agents, browser }, { antigravity: { systemPrompt: { append: RULES }, eagerMcpServers: ["agents"] } }],
+      ["1.6.1", { browser }, { antigravity: { systemPrompt: { append: RULES } } }],
+      ["1.5.25", { agents, browser }, { antigravity: { systemPrompt: { append: RULES } } }],
+    ] as const) {
+      const fake = cli();
+      const rpc = join(fake.directory, "rpc.jsonl");
+      const instance = await create(`antigravity-cli-eager-${version}-${Object.keys(integrations).join("-")}`, fake.executable, {
+        FAKE_ACP_MODES: "default,plan",
+        FAKE_ACP_AGENT_VERSION: version,
+        FAKE_ACP_CAPABILITIES_META: JSON.stringify({ antigravity: { systemPrompt: { append: true } } }),
+        FAKE_ACP_RPC_APPEND_FILE: rpc,
+      });
+      const recorder = recordEvents(instance.adapter);
+      const first = await instance.adapter.sendTurn({
+        threadId: `eager-${version}`, text: "hello", cwd: fake.directory, system: RULES, systemStable: RULES, systemVolatile: "", integrations,
+      });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).toMatchObject({ ok: true });
+      const sessionId = (recorder.events.find((event) => event.type === "session.started") as { sessionId: string }).sessionId;
+
+      const revised = `${RULES} Also terse.`;
+      const second = await instance.adapter.sendTurn({
+        threadId: `eager-${version}`, text: "again", cwd: fake.directory, resumeCursor: sessionId, system: revised, systemStable: revised, systemVolatile: "", integrations,
+      });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
+
+      const calls = readFileSync(rpc, "utf8").trim().split("\n")
+        .map((line) => JSON.parse(line) as { method: string; cwd: string; meta?: unknown })
+        .filter((call) => call.cwd === realpathSync(fake.directory) && (call.method === "session/new" || call.method === "session/resume"));
+      expect(calls).toEqual([
+        expect.objectContaining({ method: "session/new", meta: expectedMeta }),
+        expect.objectContaining({
+          method: "session/resume",
+          meta: { antigravity: { ...expectedMeta.antigravity, systemPrompt: { append: revised } } },
+        }),
+      ]);
+    }
   }, 90_000);
 });

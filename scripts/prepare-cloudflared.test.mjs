@@ -129,7 +129,8 @@ function executableFixture(target) {
 describe("pinned cloudflared packaging", () => {
   it("stages both macOS architectures and only shipped desktop targets elsewhere", () => {
     expect(targetsForHost("darwin")).toEqual(["darwin-arm64", "darwin-x64"]);
-    expect(targetsForHost("linux")).toEqual(["linux-x64"]);
+    expect(targetsForHost("linux", {})).toEqual(["linux-x64"]);
+    expect(targetsForHost("linux", { OMB_PACKAGE_LINUX_ARCH: "arm64" })).toEqual(["linux-arm64"]);
     expect(targetsForHost("win32")).toEqual(["win32-x64"]);
     expect(() => targetsForHost("freebsd")).toThrow(/unsupported/);
   });
@@ -166,7 +167,7 @@ describe("pinned cloudflared packaging", () => {
 
   it("stages the current target for development without narrowing package preparation", () => {
     expect(packageJson.scripts["dev:desktop"]).toBe(
-      "node scripts/prepare-cloudflared.mjs --current && electron .",
+      "pnpm build:companion && node scripts/prepare-cloudflared.mjs --current && electron .",
     );
     expect(packageJson.scripts["build:cloudflared"]).toBe(
       "node scripts/prepare-cloudflared.mjs",

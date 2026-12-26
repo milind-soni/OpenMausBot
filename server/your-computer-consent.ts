@@ -7,7 +7,7 @@ import { optionCardsForTools } from "./message-db.ts";
 import { buildNotification, type Notification } from "./notify.ts";
 import type { BotRecord, Store } from "./store.ts";
 import type { TurnOwner } from "./turn-resources.ts";
-import { turnWaitedOnPerson } from "./waiting-on-person.ts";
+import { turnRequestSettled, turnWaitsOnPerson } from "./waiting-on-person.ts";
 import {
   cleanAppName,
   cleanSiteName,
@@ -48,6 +48,24 @@ interface Pending {
 }
 
 const pending = new Map<string, Pending>();
+/** How many screen calls of each turn wait at the gate now. */
+const waitingCalls = new Map<string, number>();
+const turnKey = (turn: Pick<TurnOwner, "threadId" | "generation">) => `${turn.threadId}:${turn.generation}`;
+
+/** A screen call of this turn waits at the gate until the returned function is called. The turn waits on the person only
+ * while one does: a call that returns unanswered lets the bot work on something else, with the card still open. */
+export function yourComputerCallWaits(turn: Pick<TurnOwner, "threadId" | "generation">): () => void {
+  const key = turnKey(turn);
+  const open = () => [...pending].filter(([, entry]) => turnKey(entry) === key);
+  waitingCalls.set(key, (waitingCalls.get(key) ?? 0) + 1);
+  for (const [requestId, { store, botId }] of open()) if (botId) turnWaitsOnPerson(store, botId, turn.threadId, requestId);
+  return () => {
+    const left = (waitingCalls.get(key) ?? 1) - 1;
+    if (left > 0) { waitingCalls.set(key, left); return; }
+    waitingCalls.delete(key);
+    for (const [requestId, { store, botId }] of open()) if (botId) turnRequestSettled(store, botId, turn.threadId, requestId);
+  };
+}
 
 /** The cleaned call a computer-control request carries in its query, or nothing. */
 export function yourComputerCallFrom(query: URLSearchParams): YourComputerCall | undefined {
@@ -57,13 +75,12 @@ export function yourComputerCallFrom(query: URLSearchParams): YourComputerCall |
   return app || site ? { ...(app ? { app } : {}), ...(site ? { site } : {}) } : undefined;
 }
 
-function settle(entry: Pending, answer: "allow" | "deny", source: "user" | "system"): void {
+function settle(requestId: string, entry: Pending, answer: "allow" | "deny", source: "user" | "system"): void {
   const card = entry.store.messagesFor(entry.threadId).find((message) => message.id === entry.messageId)?.card;
   if (card && !card.answered) {
     entry.store.patchMessage(entry.threadId, entry.messageId, { card: { ...card, answered: answer, dismissed: source !== "user" } });
   }
-  const task = entry.botId ? entry.store.projectBotForTask(entry.botId, entry.threadId) : null;
-  if (turnWaitedOnPerson(task)) entry.store.setTaskActivity(task.id, entry.threadId, "working");
+  if (entry.botId) turnRequestSettled(entry.store, entry.botId, entry.threadId, requestId);
 }
 
 /** Resolves when the person allows; rejects with YourComputerDeclined when they deny or the request ends first. */
@@ -100,8 +117,7 @@ export function askToUseYourComputer(
       resolve: (allowed, why) => (allowed ? resolve() : reject(new YourComputerDeclined(why ?? YOUR_COMPUTER_DECLINED))),
     });
     if (bot) {
-      const task = store.projectBotForTask(bot.id, owner.threadId);
-      if (task?.busy) store.setTaskActivity(bot.id, owner.threadId, "waiting-on-you");
+      if (waitingCalls.has(turnKey(owner))) turnWaitsOnPerson(store, bot.id, owner.threadId, requestId);
       bus.notify?.(buildNotification("approval", bot, owner.threadId, title, {
         ...(!owner.routine ? { denial: { threadId: owner.threadId, requestId, messageId: message.id } } : {}),
         avatarUrl: bot.avatarUrl, ...(room && !room.dm ? { group: { id: room.id, name: room.name } } : {}),
@@ -121,7 +137,7 @@ export function resolveYourComputerAsk(requestId: string, behavior: string | und
   if (!entry) return false;
   pending.delete(requestId);
   const allowed = behavior === "allow";
-  settle(entry, allowed ? "allow" : "deny", "user");
+  settle(requestId, entry, allowed ? "allow" : "deny", "user");
   entry.resolve(allowed);
   return true;
 }
@@ -131,7 +147,7 @@ export function cancelYourComputerAsks(threadId: string, generation?: string): v
   for (const [requestId, entry] of pending) {
     if (entry.threadId !== threadId || (generation !== undefined && entry.generation !== generation)) continue;
     pending.delete(requestId);
-    settle(entry, "deny", "system");
+    settle(requestId, entry, "deny", "system");
     entry.resolve(false, YOUR_COMPUTER_ENDED);
   }
 }

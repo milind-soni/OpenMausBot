@@ -16,7 +16,7 @@ const EXPECTED: Record<string, EngineCapabilities> = {
   piAgent: bare,
   ompAgent: bare,
   mistralVibeAgent: bare,
-  antigravityAgent: { resume: true, nativeReviewer: false, full: true, edits: true, subagents: false },
+  antigravityAgent: { resume: true, nativeReviewer: true, full: true, edits: true, subagents: false },
   grokAgent: { resume: true, nativeReviewer: true, full: true, edits: true, subagents: false },
   grokBuild: { ...bare, nativeReviewer: true },
   geminiAgent: { resume: true, nativeReviewer: false, full: true, edits: true, subagents: false },

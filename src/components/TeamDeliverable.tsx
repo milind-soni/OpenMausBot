@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { Download, Folder, Paperclip, X } from "lucide-react";
 import type { BoardFileRef } from "../../shared/board";
 import type { TeamFilesListing } from "../../shared/team-files";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
 
-export function TeamDownload({ file }: { file: BoardFileRef }) {
+export function TeamDownload({ file, className }: { file: BoardFileRef; className?: string }) {
   const version = [file.size, file.modifiedAt].join("-");
-  return <a download={file.path.split("/").at(-1)} className="inline-flex min-h-10 max-w-full items-center gap-2 rounded-lg bg-raised px-3 text-[14px] hover:underline max-md:min-h-11"
+  return <a download={file.path.split("/").at(-1)} className={cn("inline-flex min-h-10 max-w-full items-center gap-2 rounded-lg bg-raised px-3 text-[14px] hover:underline max-md:min-h-11", className)}
     href={"/api/team-files/file?download=1&version=" + version + "&path=" + encodeURIComponent(file.path)}>
     <Download size={16} className="shrink-0" /><span className="min-w-0 truncate">{file.path}</span>
   </a>;

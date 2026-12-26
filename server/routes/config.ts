@@ -143,7 +143,7 @@ const PHONE_PROFILE_FIELDS: ReadonlySet<string> = new Set(["avatarUrl", "aboutMe
 /** The switches of the desktop's Privacy and Features settings: on or off, each one the owner's own choice. */
 const PHONE_SWITCHES: Readonly<Record<string, ReadonlySet<string>>> = {
   privacy: new Set(["offTheGrid", "usageData", "dailyCheckin"]),
-  features: new Set(["skillBurger", "threadTabs", "suggestedReplies", "skillsLibrary", "promotions"]),
+  features: new Set(["skillBurger", "threadTabs", "teamLayout", "suggestedReplies", "skillsLibrary", "promotions"]),
 };
 
 /** True when `body` sets only named privacy and feature switches, each to true or false. */

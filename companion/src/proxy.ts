@@ -2,10 +2,10 @@
 // (a DNS-rebinding defence), so a device's request is replayed to 127.0.0.1
 // as this process, never with the device's Host or Origin.
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import type { Duplex, Readable } from "node:stream";
-import { StringDecoder } from "node:string_decoder";
-import { createGzip, type Gzip } from "node:zlib";
+import type { Duplex } from "node:stream";
 
+import { answerDeadline } from "./answer-deadline.ts";
+import { dropStalledDevice, endInPieces, PRIVATE_RESPONSE_HEADERS, privateHeaders, STALLED_DEVICE_MS, streamScrubbedJson, toDevice } from "./device-reply.ts";
 import { bearerToken, type PairingRefusal } from "./devices.ts";
 import type { E2EDescriptor } from "./e2e/descriptor.ts";
 import { e2eContextOf } from "./e2e/origin.ts";
@@ -20,9 +20,10 @@ import {
   isBrowserControlAccess,
   isCloudDesktopAccess,
   isMessageFileDownload,
+  isNativeConsentRoute,
 } from "./routes.ts";
-import { createJsonScrubber } from "./json-scrub.ts";
-import { acceptsGzip, gzipCandidate, sendTunnelJson, varyOnEncoding } from "./tunnel-gzip.ts";
+import { sendTunnelJson } from "./tunnel-gzip.ts";
+import { allowLongUpload } from "./upload-pace.ts";
 import { forwardWebSession, forwardWebSessionUpgrade, webSessionPeer, type WebSessionTarget } from "./session-route.ts";
 import { CompanionViewerRelay, requestTarget } from "./viewer-relay.ts";
 import { createSseScrubber, isJson, scrub } from "./wire.ts";
@@ -31,6 +32,7 @@ export interface ProxyOptions {
   harnessPort: number;
   /** null: bootstrap is not ready yet; undefined: a plain Node harness. */
   mutationToken?: () => string | null;
+  speechPaired?: (id: string, route: E2EContext["route"]) => boolean;
   authenticate: (
     token: string | undefined,
   ) => { id?: string; cloudDesktopAccess: boolean; browserControlAccess: boolean; e2eAt?: number } | null;
@@ -55,6 +57,8 @@ export interface ProxyOptions {
   headersTimeoutMs?: number;
   /** Tests only: a lower whole-body ceiling, so a reply past it need not be tens of MiB. */
   wholeJsonBodyBytes?: number;
+  /** Tests only: a shorter wait than STALLED_DEVICE_MS. */
+  stalledDeviceMs?: number;
   /** The `e2e` descriptor for one device (null: the phone pairing now); null when end-to-end is off. */
   e2eDescriptor?: (deviceId: string | null) => E2EDescriptor | null;
   /** A phone paired through an encrypted session keyed by the pairing token: the session is now that device's. */
@@ -155,21 +159,6 @@ const readJson = (req: IncomingMessage, limit = 64 * 1024): Promise<Record<strin
 const isPlainValue = (value: unknown): value is string | number | null | undefined =>
   value == null || typeof value === "string" || typeof value === "number";
 
-const PRIVATE_RESPONSE_HEADERS = {
-  "cache-control": "private, no-store",
-  "cdn-cache-control": "no-store",
-  "cloudflare-cdn-cache-control": "no-store",
-  pragma: "no-cache",
-  vary: "Authorization",
-} as const;
-
-/** Responses can cross a public CDN on the managed HTTPS endpoint, so none may
- * become a shared cache entry. Overrides the harness's own headers. */
-const privateHeaders = (headers: IncomingMessage["headers"] = {}): IncomingMessage["headers"] => ({
-  ...headers,
-  ...PRIVATE_RESPONSE_HEADERS,
-});
-
 const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
   if (res.headersSent) {
     res.destroy();
@@ -181,92 +170,6 @@ const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, { ...headers, "content-length": Buffer.byteLength(text) });
   res.end(text);
 };
-
-/** Writes to a device and holds `source` back until that write has reached the socket. Paced by the write's own
- * callback, not the response's 'drain': on Node 24 on Linux a chunked response that wrote a large piece can finish
- * flushing with `writableNeedDrain` still set and never emit 'drain', which left the reply stalled for good. */
-function toDevice(res: ServerResponse, data: string | Buffer, source: Readable): void {
-  let held = false;
-  held = !res.write(data, () => {
-    if (held) source.resume();
-  });
-  if (held) source.pause();
-}
-
-/** A JSON reply past the whole-body ceiling, scrubbed as it streams. Bytes that were never JSON go on verbatim, as a
- * small body's do; a body that stops being JSON after its start is out can only be cut off. */
-function streamScrubbedJson(harness: IncomingMessage, res: ServerResponse, held: Buffer[]): void {
-  const status = harness.statusCode ?? 200;
-  const scrubber = createJsonScrubber();
-  const decoder = new StringDecoder("utf8");
-  const head = Buffer.concat(held);
-  let first: string;
-  try {
-    first = scrubber.write(decoder.write(head));
-  } catch {
-    res.writeHead(status, privateHeaders(harness.headers));
-    toDevice(res, head, harness);
-    harness.on("data", (chunk: Buffer) => toDevice(res, chunk, harness));
-    harness.on("end", () => res.end());
-    return;
-  }
-  const headers = { ...harness.headers };
-  delete headers["content-length"];
-  delete headers["content-encoding"];
-  delete headers["transfer-encoding"];
-  const reply = privateHeaders(headers);
-  let zip: Gzip | null = null;
-  // A phone tunnel gzips a whole JSON reply; this one is gzipped as it goes.
-  if (gzipCandidate(res, status, reply, first)) {
-    const vary = varyOnEncoding(reply.vary ?? res.getHeader("vary"));
-    if (acceptsGzip(res.req.headers["accept-encoding"])) {
-      res.writeHead(status, { ...reply, vary, "content-encoding": "gzip" });
-      zip = createGzip();
-      const gzipped = zip;
-      gzipped.on("data", (chunk: Buffer) => toDevice(res, chunk, gzipped));
-      gzipped.on("end", () => res.end());
-      gzipped.on("error", () => res.destroy());
-      // zlib's own 'drain' is an ordinary stream's, and it holds the harness back while it compresses.
-      gzipped.on("drain", () => harness.resume());
-    } else {
-      res.writeHead(status, { ...reply, vary });
-    }
-  } else {
-    res.writeHead(status, reply);
-  }
-  const send = (text: string): void => {
-    if (!zip) toDevice(res, text, harness);
-    else if (!zip.write(text)) harness.pause();
-  };
-  const finish = (text: string): void => {
-    if (zip) zip.end(text);
-    else res.end(text);
-  };
-  const cut = (): void => {
-    harness.destroy();
-    zip?.destroy();
-    res.destroy();
-  };
-  send(first);
-  harness.on("data", (chunk: Buffer) => {
-    let text: string;
-    try {
-      text = scrubber.write(decoder.write(chunk));
-    } catch {
-      return cut();
-    }
-    if (text) send(text);
-  });
-  harness.on("end", () => {
-    let rest: string;
-    try {
-      rest = scrubber.write(decoder.end()) + scrubber.end();
-    } catch {
-      return cut();
-    }
-    finish(rest);
-  });
-}
 
 /** Validated and capped at the network boundary so no producer can publish an
  * extra field, a path-bearing URL or an unbounded list. */
@@ -445,8 +348,27 @@ export function createProxyHandler(options: ProxyOptions) {
     const token = bearerToken(req.headers.authorization);
     const device = options.authenticate(token);
     const e2e = e2eContextOf(req.socket);
+    if (!e2e && listener === "lan") dropStalledDevice(res, options.stalledDeviceMs ?? STALLED_DEVICE_MS);
     const webPeer = webSessionPeer(e2e, req);
-    if (webPeer) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
+    const speech = isNativeConsentRoute(method, path);
+    if (webPeer) {
+      allowLongUpload(req);
+      if (!speech) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
+      const paired = () => e2e && options.speechPaired?.(webPeer, e2e.route);
+      if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });
+      const forward = (body?: string) => {
+        if (res.destroyed) return;
+        const proof = options.mutationToken?.();
+        if (!proof) return sendJson(res, 403, { error: "paired desktop required" });
+        forwardWebSession({ ...webSessionTarget(req), speechProof: proof, speechBody: body }, webPeer, req, res);
+      };
+      if (method === "GET") return forward();
+      void readJson(req, 128 * 1024).then(body => {
+        if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });
+        forward(JSON.stringify(body));
+      }, () => sendJson(res, 400, { error: "invalid speech" }));
+      return;
+    }
     if (!e2e && listener === "lan" && device?.e2eAt && path !== "/api/health") return sendJson(res, 426, UPDATE_APP);
     const e2eDenial = e2e ? e2eRefusal(e2e, method, path, device?.id) : null;
     if (e2eDenial) return sendJson(res, 401, { error: e2eDenial });
@@ -472,6 +394,7 @@ export function createProxyHandler(options: ProxyOptions) {
       authenticated: Boolean(device),
     });
     if (denial) return sendJson(res, denial.status, { error: denial.error });
+    if (device) allowLongUpload(req);
 
     // A provider key never crosses the LAN in the clear: on the plain listener it must arrive inside an encrypted session.
     if (!e2e && listener === "lan" && KEY_CARRYING.test(`${method} ${path}`)) {
@@ -568,14 +491,17 @@ export function createProxyHandler(options: ProxyOptions) {
     }
 
     const mutationToken = device ? options.mutationToken?.() : undefined;
+    if (speech && (!mutationToken || !e2e || e2e.peer.kind !== "device" || e2e.peer.id !== device?.id)) {
+      return sendJson(res, 403, { error: "encrypted desktop pairing required" });
+    }
     if (device && options.mutationToken && !mutationToken) {
       return sendJson(res, 503, { error: "The desktop connection is starting. Please try again shortly." });
     }
-    const memo = method === "POST" && path === "/api/tts/voice-memo";
+    const recheckPairing = method === "POST" && (speech || path === "/api/tts/voice-memo");
     const headers = forwardHeaders(req, device?.id, mutationToken ?? undefined);
     if (settings !== undefined) headers["content-length"] = String(Buffer.byteLength(settings));
     // Without a fixed length the server cannot finish reading until pairing is rechecked.
-    if (memo) delete headers["content-length"];
+    if (recheckPairing) delete headers["content-length"];
     const upstream = httpRequest(
       {
         hostname: "127.0.0.1",
@@ -585,7 +511,7 @@ export function createProxyHandler(options: ProxyOptions) {
         headers,
       },
       (harness) => {
-        clearTimeout(headersDeadline);
+        deadline.clear();
         // A grant revoked while the native browser opens must not expose frames.
         const refusal = browserRefusal();
         if (refusal) {
@@ -725,9 +651,8 @@ export function createProxyHandler(options: ProxyOptions) {
             }
             if (!rewritten) return;
             // Backpressure, or a slow phone buffers unbounded in this process.
-            if (!res.write(rewritten)) harness.pause();
+            toDevice(res, rewritten, harness);
           });
-          res.on("drain", () => harness.resume());
           harness.on("end", () => {
             release();
             res.end();
@@ -759,6 +684,8 @@ export function createProxyHandler(options: ProxyOptions) {
           // `pipe` does not carry a source failure to the destination; without
           // this a half-sent body leaves the phone waiting forever.
           harness.on("error", () => res.destroy());
+          // A paused player reads nothing for as long as it is paused, and a pipe keeps only a small piece here.
+          res.setTimeout(0);
           harness.pipe(res);
           return;
         }
@@ -785,6 +712,7 @@ export function createProxyHandler(options: ProxyOptions) {
           const refusal = browserRefusal();
           if (refusal) return sendJson(res, refusal.status, { error: refusal.error });
           const body = Buffer.concat(chunks).toString("utf8");
+          chunks.length = 0; // else kept beside its rewritten copy until the device has read it
 
           // A body that does not parse was never JSON (or an empty 204):
           // forward it verbatim.
@@ -827,7 +755,7 @@ export function createProxyHandler(options: ProxyOptions) {
           const reply = privateHeaders(headers);
           if (sendTunnelJson(res, status, reply, text)) return;
           res.writeHead(status, { ...reply, "content-length": Buffer.byteLength(text) });
-          res.end(text);
+          endInPieces(res, text);
         }
       },
     );
@@ -839,17 +767,10 @@ export function createProxyHandler(options: ProxyOptions) {
     });
     req.on("error", () => upstream.destroy());
 
-    // `http.request` has no deadline of its own for the headers phase.
-    let timedOut = false;
-    const headersTimeoutMs = proxyHeadersTimeoutMs(req.url ?? "", options.headersTimeoutMs);
-    const headersDeadline = setTimeout(() => {
-      timedOut = true;
-      upstream.destroy(new Error("the harness sent no response headers"));
-    }, headersTimeoutMs);
-    headersDeadline.unref?.();
+    const deadline = answerDeadline(upstream, proxyHeadersTimeoutMs(req.url ?? "", options.headersTimeoutMs), req);
 
     upstream.on("error", () => {
-      clearTimeout(headersDeadline);
+      deadline.clear();
       // Headers already sent: writeHead would throw ERR_HTTP_HEADERS_SENT out
       // of an event handler and take the sidecar down, so drop the socket.
       if (res.headersSent || res.writableEnded) {
@@ -858,23 +779,22 @@ export function createProxyHandler(options: ProxyOptions) {
       }
       sendJson(
         res,
-        timedOut ? 504 : 502,
-        timedOut
+        deadline.timedOut() ? 504 : 502,
+        deadline.timedOut()
           ? { error: "OpenMausBot did not respond" }
           : { error: "OpenMausBot is not running on this computer" },
       );
     });
     if (settings !== undefined) {
       upstream.end(settings);
-    } else if (memo) {
+    } else if (recheckPairing) {
       req.once("end", () => {
         if (!device || options.authenticate(token)?.id !== device.id) {
           upstream.destroy();
           if (!res.headersSent) sendJson(res, 401, { error: "pairing_ended" });
           return;
         }
-        if (timedOut || upstream.destroyed) return;
-        headersDeadline.refresh();
+        if (upstream.destroyed) return;
         upstream.end();
       });
       req.pipe(upstream, { end: false });

@@ -6,6 +6,7 @@ import { writeFileAtomicIfChanged } from "../../atomic.ts";
 import { DATA_DIR } from "../../config.ts";
 import { SERVER_ROOT } from "../../proxy-paths.ts";
 import { parseVersionTriple, versionAtLeast } from "./version-probe.ts";
+import { heldSystemText } from "./session-system.ts";
 
 // OpenCode 2.3.2 is the verified release whose configured V2 plugin can append a SystemPart in the
 // session.context hook; its ACP session/new and session/prompt carry no client system prompt.
@@ -96,4 +97,24 @@ export function openCodeSystemPromptDirFromEnv(env: Record<string, string | unde
     }
   } catch {}
   return null;
+}
+
+export function openCodeSystemSessionHooks() {
+  const routes = new Map<string, boolean>();
+  return {
+    sessionSystemPrompt: (initialized: unknown, instanceId: string) => {
+      const active = openCodeTakesSystemPrompt(initialized);
+      routes.set(instanceId, active);
+      return active;
+    },
+    configureSession: async ({ sessionId, instanceId, turn }: {
+      sessionId: string;
+      instanceId: string;
+      turn: Parameters<typeof heldSystemText>[0] & { botId?: string };
+    }) => {
+      if (routes.get(instanceId) === false) return;
+      const text = heldSystemText(turn);
+      if (text) writeOpenCodeSessionSystem(sessionId, text, turn.botId);
+    },
+  };
 }

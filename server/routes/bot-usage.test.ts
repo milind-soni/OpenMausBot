@@ -30,7 +30,7 @@ async function query(args: string, deps: Partial<Parameters<typeof createBotUsag
   const path = "/api/internal/engine-limits";
   const json = vi.fn();
   const route = createBotUsageRoute({ dataDir, env: {}, now: () => now, guestDriven: () => false, caps: () => undefined,
-    readableFrom, crossThreadReads: () => true, knownThread: (_botId, threadId) => audiences.has(threadId),
+    readableFrom, crossThreadReads: () => true, knownThread: (_botId, threadId) => audiences.has(threadId), openedAt: () => undefined,
     canReadCapTotals: () => false, onPlan: () => false, ...deps });
   const url = new URL(`http://localhost${path}${args}`);
   url.searchParams.set("scope", "bot");
@@ -103,6 +103,14 @@ it("keeps the current conversation's latest context across the UTC month boundar
   const expected = { totals: { turns: 0 }, context: { contextTokens: 53, contextWindow: 120 } };
   expect((await query("", deps)).result).toMatchObject(expected);
   expect((await query("?period=month&thread=this", deps)).result).toMatchObject(expected);
+});
+
+it("looks for the latest context only as far back as the conversation goes", async () => {
+  await appendUsage(dataDir, row({ at: "2026-09-30T12:00:00Z", contextTokens: 18, contextWindow: 120 }));
+  const context = async (openedAt: number | undefined) => (await query("", { openedAt: () => openedAt })).result.context;
+  expect(await context(Date.parse("2026-09-29T12:00:00Z"))).toEqual({ contextTokens: 18, contextWindow: 120 });
+  expect(await context(undefined)).toEqual({ contextTokens: 18, contextWindow: 120 });
+  expect(await context(Date.parse("2026-10-02T12:00:00Z"))).toBeNull();
 });
 
 it("refuses guest turns and unbounded filters", async () => {
