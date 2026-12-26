@@ -113,7 +113,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean }; settling?: () => boolean } = {}) {
+async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; capped?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean }; settling?: () => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -136,7 +136,7 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
       script(fake, botId, prompt, opts);
     },
     threadBusy: (botId, threadId) => fake.bots.get(botId)?.tasks.find((task) => task.threadId === threadId)?.busy === true,
-    canStart: () => !options.full, places: () => 3,
+    canStart: () => !options.full, capped: () => options.capped === true, places: () => 3,
     canConfine: () => !options.noConfine,
     settling: options.settling,
     platformHome: dir,
@@ -1101,6 +1101,36 @@ it("says whose limit stopped a platform message, the customer's own or the serve
   customer = undefined;
   expect(await send("two")).toMatchObject({ status: "failed", failure: "spend_cap" });
   expect(h.fake.bots.get("b1")!.tasks).toEqual([]);
+  h.host.close();
+});
+
+it("ends what waits for a place at once when a cap is reached, and goes on from it later as from one refused at a free place", async () => {
+  const options = { full: false, capped: false };
+  const h = await harness((fake, botId, prompt, opts) => {
+    if (!options.capped) return replies("hello")(fake, botId, prompt, opts);
+    fake.idle(opts.threadId);
+    throw Object.assign(new Error("north used it up"), { status: 409, code: "spend_cap", customer: true });
+  }, options);
+  const apiKey = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+  const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+  const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+  const send = (message: string, parentId?: string) => client.send({ subject: "ann", resource: "order", message, parentId }, { idempotencyKey: message });
+  const ended = async (id: string) => {
+    await expect.poll(async () => (await client.get(id)).status, { timeout: 5_000 }).toMatch(/completed|failed/);
+    return client.get(id);
+  };
+  const first = await send("one");
+  await ended(first.id);
+  options.full = true;
+  const waiting = [await send("two", first.id), await send("three")];
+  expect(waiting.map((run) => run.status)).toEqual(["starting", "starting"]);
+  options.capped = true;
+  for (const run of waiting) expect(await ended(run.id)).toMatchObject({ status: "failed", failure: "usage_limit" });
+  expect(await send("four")).toMatchObject({ status: "failed", failure: "usage_limit" });
+  expect(await h.call("b1", apiKey, { message: "five" })).toMatchObject({ status: 429, body: { error: expect.stringContaining("reached a usage cap") } });
+  expect(h.fake.bots.get("b1")!.tasks).toHaveLength(1);
+  options.full = options.capped = false;
+  expect(await ended((await send("six", waiting[0]!.id)).id)).toMatchObject({ status: "completed", reply: "hello" });
   h.host.close();
 });
 

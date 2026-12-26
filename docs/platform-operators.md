@@ -178,7 +178,7 @@ for (const { tenant, limits, used, reached, resetsAt } of await admin.usage.limi
 | `reached`, `resetsAt` | Whether its bots have stopped, and when they answer again: the start of the next UTC day or month, in milliseconds since 1970. |
 
 - `setLimits` replaces all limits of the tenant and answers with what they are now. Each is above 0; leave out what you don't limit. `null` in place of the limits removes them.
-- Once one is reached, every run of the tenant's bots ends at once as `failed` with `usage_limit`, and a session may read that too. Trying again helps only after `resetsAt`, or once you raise the limit.
+- Once one is reached, every new or waiting run of the tenant's bots ends at once as `failed` with `usage_limit`, and a session may read that too. Trying again helps only after `resetsAt`, or once you raise the limit.
 - [What counts and what goes on](platform-admin.md#limit-what-a-customer-uses).
 - A tenant without a bot on this server gets 404 `unknown_tenant`, and limits that are missing, 0 or not a number get 400 `invalid_limits`. An older server answers both calls with a 404 that has no code.
 

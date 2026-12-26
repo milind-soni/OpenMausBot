@@ -63,13 +63,16 @@ it.skipIf(!layer)("stops one customer at its limit, on all its bots and with its
     await api("PUT", "/api/usage/caps", { stops: "everything", server: { monthlyTokens: 1_000_000 } });
 
     await desk.answered("Ann");
-    const [last, late, other] = [await desk.send("Bob"), await desk.send("Cid"), await store.send("Dan")];
-    expect([last.status, late.status, other.status]).toEqual(["running", "starting", "running"]);
+    const [last, late, other, behind] = [await desk.send("Bob"), await desk.send("Cid"), await store.send("Dan"), await store.send("Dee")];
+    expect([last.status, late.status, other.status, behind.status]).toEqual(["running", "starting", "running", "starting"]);
     await expect.poll(() => ai.asked, patient).toEqual(["Ann", "Bob", "Dan"]);
-    // Bob's answer reaches the limit: Cid, who waited behind it, is told so, and Dan's, already being written, is finished.
+    // Bob's answer reaches the limit: Cid, who waited behind it, is told so. So are Dee and Eli, whose bot still has no free
+    // place: Dan's answer, already being written, is finished.
     ai.answer("Bob");
     expect(await desk.ended(last)).toMatchObject({ status: "completed" });
     expect(await desk.ended(late)).toMatchObject(refused);
+    expect(await store.ended(behind)).toMatchObject(refused);
+    expect(await store.send("Eli")).toMatchObject(refused);
     ai.answer("Dan");
     expect(await store.ended(other)).toMatchObject({ status: "completed" });
 
@@ -92,7 +95,7 @@ it.skipIf(!layer)("stops one customer at its limit, on all its bots and with its
     await expect.poll(() => ai.asked, patient).toContain("Hal");
     ai.answer("Hal");
     expect(await (await call).json()).toMatchObject({ reply: "Hello" });
-    for (const stopped of ["Cid", "Eve", "Fay"]) expect(ai.asked).not.toContain(stopped);
+    for (const stopped of ["Cid", "Dee", "Eli", "Eve", "Fay"]) expect(ai.asked).not.toContain(stopped);
 
     const now = new Date();
     expect(await admin.usage.limits()).toEqual([{ tenant: "north", limits: { monthlyTokens: 200 }, used: { ...NONE, dailyTokens: expect.any(Number), monthlyTokens: 440 }, reached: true, resetsAt: Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) }]);

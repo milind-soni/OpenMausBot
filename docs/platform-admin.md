@@ -62,14 +62,14 @@ What counts towards the limit:
 - **Included** is every turn that the figures above include. So your own messages to the customer's bots in the app count, and so does the work its bots hand to other bots. What the customer used that day or month before you set the limit counts too.
 - **Not included** is everything the figures above leave out or don't link to a customer, such as images, videos, voice and your server.
 - **Dollars** are what the AI costs you, not your sell prices. A turn with no known cost adds nothing to them, so with such a model set a limit in tokens as well.
-- **Tokens** are new input plus output.
+- **Tokens** are new input plus output. A turn whose AI didn't say how much it used, for example because it was stopped, adds nothing to tokens or dollars.
 - **Days and months** are UTC.
 
 When the limit is reached:
 
 - **The customer's chats stop with a clear answer.** A message to any of its bots ends at once as `failed` with `usage_limit`. So do messages that were waiting for a free place. Your page can read that and [tell the user](../examples/embedded-chat/README.md).
-- **Its other work stops too:** its bots' automations, webhooks and Bot API calls, and new work they hand to your other bots.
-- **What has begun is finished.** That goes for answers being written and work already handed on, so a customer can end up above its limit.
+- **Its other work stops too:** its bots' automations and webhooks, and new work they hand to your other bots.
+- **What has begun is finished.** That goes for answers being written and work already handed on, so a customer can end up above its limit. How far depends on how many answers [its bots write at once](platform-operations.md#when-a-bot-is-busy), 3 to 16 for each bot unless you set another number, and on how long those answers are.
 - **Everyone else goes on:** other customers, your own bots, and you and your team when you message the customer's bots in the app. Approved actions are carried out too, because your worker does them without the AI.
 - **You are told once,** in the app's notifications, with the customer's tenant ID and the amount. In a [team's plain layout](team-cloud.md#the-team-layout), MausBot tells each Owner and Admin in their chat with it instead, without the amount.
 
