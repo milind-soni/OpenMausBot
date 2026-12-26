@@ -144,7 +144,7 @@ export function oggOpusSeconds(bytes: Uint8Array): number | undefined {
       if (segment === 255) continue;
       const packet = packetStart.subarray(0, packetSize);
       if (packets === 0) {
-        const plain = packet.length === 19 && startsWith(packet, "OpusHead") && packet[8]! < 16 && [1, 2].includes(packet[9]!) && packet[18] === 0;
+        const plain = packetSize === packetStart.length && startsWith(packet, "OpusHead") && packet[8]! < 16 && [1, 2].includes(packet[9]!) && packet[18] === 0;
         if (!plain) return undefined;
       } else if (packets === 1) {
         if (!startsWith(packet, "OpusTags")) return undefined;

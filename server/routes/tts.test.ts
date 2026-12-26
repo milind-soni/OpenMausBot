@@ -241,14 +241,16 @@ describe("a compressed recording", () => {
   const elevenCfg = { tts: { key: "el-own" } } as AppConfig;
   const deepseekCfg = { deepseek: { key: "ds-key" }, tts: { provider: "deepseek" } } as AppConfig;
   const heard: Array<{ url: string; name: string; type: string; bytes: Buffer }> = [];
-  const service = (...statuses: number[]) => {
+  const service = (...statuses: number[]) => answering(statuses, []);
+  const answering = (statuses: number[], texts: string[]) => {
     heard.length = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
       const form = init.body as FormData;
       const file = (form.get("audio") ?? form.get("file")) as File;
       heard.push({ url, name: file.name, type: file.type, bytes: Buffer.from(await file.arrayBuffer()) });
       const status = statuses[heard.length - 1] ?? 200;
-      return new Response(JSON.stringify(status === 200 ? { text: "words" } : { message: `no ${status}` }), { status });
+      const text = texts[heard.length - 1] ?? "words";
+      return new Response(JSON.stringify(status === 200 ? { text } : { message: `no ${status}` }), { status });
     }));
   };
   const send = async (bytes: Buffer, cfg: AppConfig, type = "audio/ogg") => {
@@ -284,6 +286,20 @@ describe("a compressed recording", () => {
       expect((await send(oggSilence(2), cfg))[0]![0]).toBe(502);
       expect(heard).toHaveLength(2);
     }
+  });
+
+  it("is sent once more as WAV when the service takes the file but hears nothing in it", async () => {
+    for (const cfg of [fishCfg, elevenCfg]) {
+      answering([], [" "]);
+      expect(await send(oggSilence(2), cfg)).toEqual([[200, { text: "words" }]]);
+      expect(heard.map(({ name, type }) => [name, type])).toEqual([["speech.ogg", "audio/ogg"], ["speech.wav", "audio/wav"]]);
+      answering([], ["", ""]);
+      expect(await send(oggSilence(2), cfg)).toEqual([[200, { text: "" }]]);
+      expect(heard).toHaveLength(2);
+    }
+    answering([], [""]);
+    expect(await send(wav(1), fishCfg, "audio/wav")).toEqual([[200, { text: "" }]]);
+    expect(heard).toHaveLength(1);
   });
 
   it.each([401, 402, 403, 413, 429, 500, 503])("is not sent again after a %s", async (status) => {

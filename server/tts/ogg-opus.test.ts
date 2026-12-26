@@ -117,6 +117,7 @@ describe("measuring a recording", () => {
     const surround = readPages(head)[0]!;
     const body = Buffer.from(surround.body);
     body[18] = 1;
+    const longHead = Buffer.concat([surround.body, Buffer.from([0])]);
     const refused = {
       nothing: Buffer.alloc(0),
       "no sound": Buffer.concat([head, tags]),
@@ -128,6 +129,7 @@ describe("measuring a recording", () => {
       "an empty packet": Buffer.concat([head, tags, sound([SILENCE, new Uint8Array()])]),
       "a packet with no end": Buffer.concat([head, tags, writePage({ lacing: [255], body: Buffer.alloc(255, 0xf8) })]),
       "more than one Opus stream per packet": Buffer.concat([writePage({ ...surround, body }), tags, sound([SILENCE])]),
+      "a header longer than a plain one": Buffer.concat([writePage({ ...surround, lacing: [longHead.length], body: longHead }), tags, sound([SILENCE])]),
       WAV: Buffer.from("RIFF0000WAVEfmt "),
     };
     for (const [what, bytes] of Object.entries(refused)) expect(oggOpusSeconds(bytes), what).toBeUndefined();

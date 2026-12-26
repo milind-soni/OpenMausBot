@@ -45,7 +45,8 @@ export function hearing(cfg: AppConfig) {
     async transcribe(recording: Recording, signal: AbortSignal): Promise<string> {
       if (recording.mime === "audio/ogg" && !deepseekKey) {
         try {
-          return await send(recording.bytes, recording.mime);
+          const text = await send(recording.bytes, recording.mime);
+          if (text) return text;
         } catch (error) {
           if (!(error instanceof AudioRefused)) throw error;
         }
