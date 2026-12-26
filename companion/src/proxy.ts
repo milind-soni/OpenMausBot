@@ -78,11 +78,11 @@ const UPDATE_APP = { error: "update_app" } as const;
 
 const PAIRING_SESSION_PATHS = new Set(["POST /api/pair", "GET /api/health"]);
 
-/** Requests whose body carries a provider key or an engine server's token. */
-const KEY_CARRYING = /^(?:POST \/api\/bots\/[\w-]+\/bot-api(?:\/new-key)?|POST \/api\/github\/sign-in\/token|POST \/api\/webhooks(?:\/[\w-]+\/rotate)?|PUT \/api\/config|POST \/api\/keys\/test|POST \/api\/instances\/(?:openai-compat|claude-endpoint|codex-endpoint)|PATCH \/api\/instances\/[\w.-]+\/(?:claude|codex)-endpoint)$/;
+/** Requests whose body or answer carries a provider key, an engine server's token, a webhook's credential, or another server's bot key. */
+const KEY_CARRYING = /^(?:POST \/api\/bots\/[\w-]+\/bot-api(?:\/new-key)?|POST \/api\/github\/sign-in\/token|POST \/api\/webhooks(?:\/[\w-]+\/rotate)?|POST \/api\/trigger-recipes|POST \/api\/remote-teammates|PUT \/api\/config|POST \/api\/keys\/test|POST \/api\/instances\/(?:openai-compat|claude-endpoint|codex-endpoint)|PATCH \/api\/instances\/[\w.-]+\/(?:claude|codex)-endpoint)$/;
 
-/** Requests whose body can carry a Vault secret's value or a login's password. */
-const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|POST \/api\/vault\/masked\/words|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+)$/;
+/** Requests whose body can carry a Vault secret's value, a login's password or an app connection's secret. */
+const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|POST \/api\/vault\/masked\/words|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+|POST \/api\/email\/accounts|POST \/api\/icloud-calendar|POST \/api\/telegram|PUT \/api\/mcp\/google|POST \/api\/mcp\/servers|PUT \/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31})$/;
 
 const RELEASE_VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?$/;
 

@@ -125,7 +125,7 @@ describe("a provider key on the plain LAN listener", () => {
       return { status: 200, body: { mistral: { configured: true } } };
     }, "lan");
     for (const [method, path] of [["POST", "/api/github/sign-in/token"], ["POST", "/api/webhooks"],
-      ["POST", "/api/webhooks/demo/rotate"], ["POST", "/api/bots/demo/bot-api"], ["POST", "/api/bots/demo/bot-api/new-key"], ["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"],
+      ["POST", "/api/webhooks/demo/rotate"], ["POST", "/api/trigger-recipes"], ["POST", "/api/remote-teammates"], ["POST", "/api/bots/demo/bot-api"], ["POST", "/api/bots/demo/bot-api/new-key"], ["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"],
       ["POST", "/api/instances/openai-compat"], ["POST", "/api/instances/claude-endpoint"], ["POST", "/api/instances/codex-endpoint"],
       ["PATCH", "/api/instances/claude-0b6c/claude-endpoint"], ["PATCH", "/api/instances/codex-endpoint-0b6c/codex-endpoint"]]) {
       const reply = await send(method, path, key);
@@ -163,7 +163,7 @@ describe("a provider key on the plain LAN listener", () => {
   });
 });
 
-describe("a Vault secret or password on the plain LAN listener", () => {
+describe("a Vault secret, password or connection's secret on the plain LAN listener", () => {
   const secret = JSON.stringify({ name: "GitHub token", value: "v1" });
   const writes: Array<[string, string]> = [
     ["POST", "/api/vault/secrets"],
@@ -171,6 +171,12 @@ describe("a Vault secret or password on the plain LAN listener", () => {
     ["POST", "/api/logins"],
     ["PATCH", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
     ["POST", "/api/vault/masked/words"],
+    ["POST", "/api/email/accounts"],
+    ["POST", "/api/icloud-calendar"],
+    ["POST", "/api/telegram"],
+    ["PUT", "/api/mcp/google"],
+    ["POST", "/api/mcp/servers"],
+    ["PUT", "/api/mcp/servers/warehouse"],
   ];
 
   it("is refused outside an encrypted session and never reaches the harness", async () => {
