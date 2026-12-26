@@ -64,10 +64,19 @@ describe("iCloud Calendar tools", () => {
   });
 
   it("sorts by the real start time, a local time in its own zone included, before cutting at the limit", async () => {
-    const { server, service } = await connected(resource("utc", ":20261215T120000Z") + resource("berlin", ";TZID=Europe/Berlin:20261215T123000"));
+    const { server, service } = await connected(
+      resource("late", ":20261215T120000Z") + resource("berlin", ";TZID=Europe/Berlin:20261215T123000") +
+      resource("utc", ":20261215T113000Z") + resource("tied", ";TZID=Asia/Kolkata:20261215T170000"),
+    );
     try {
-      const result = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/", time_min: "2026-12-14", limit: 1 });
-      expect(parsed(result)).toMatchObject({ events: [{ uid: "berlin", start: { dateTime: "2026-12-15T12:30:00", timeZone: "Europe/Berlin" } }], more: 1 });
+      const result = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/", time_min: "2026-12-14", limit: 2 });
+      expect(parsed(result)).toMatchObject({
+        events: [
+          { uid: "berlin", start: { dateTime: "2026-12-15T12:30:00", timeZone: "Europe/Berlin" } },
+          { uid: "utc", start: { dateTime: "2026-12-15T11:30:00Z" } },
+        ],
+        more: 2,
+      });
     } finally {
       await close(server);
     }
