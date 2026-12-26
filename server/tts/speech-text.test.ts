@@ -25,6 +25,48 @@ describe("speakable", () => {
     );
   });
 
+  it.each([
+    ["Read [Mercury](https://example.com/Mercury_(planet)) next.", "Read Mercury next."],
+    ["See ![*map*](img_(new).png) and [notes](v2(pre(view))/a).", "See. (image: map) and notes."],
+    ["Read [one](a\\)b) and [two](a\\(b).", "Read one and two."],
+    ["Read (see [report](<files/v1(>) for the figures) and continue.", "Read (see report for the figures) and continue."],
+    ['Read (see [report](url "Use (") for the figures) and continue.', "Read (see report for the figures) and continue."],
+    ['Read [one](a "Type (") and [two](b).', "Read one and two."],
+    ["See ![map]( <files/valley)> 'caption )') next.", "See. (image: map) next."],
+    ['Try [report](url "Say \\"(\\"") here.', "Try report here."],
+    ["Open [file](<a\\>(b>) now.", "Open file now."],
+    ['Still writing [notes](url "title)', 'Still writing [notes](url "title)'],
+    ["Read [song]( 'tis.mp3) and [guide](doc) next.", "Read song and guide next."],
+    ['Read [song]( "title.mp3) and [guide](doc) next.', "Read song and guide next."],
+    ["Still writing [notes](a(b)", "Still writing [notes](a(b)"],
+  ])("handles parentheses in link and image destinations in %j", (input, expected) => {
+    expect(speakable(input)).toBe(expected);
+    expect(toUtterances(input).join(" ")).toBe(expected);
+  });
+
+  it.each([
+    ["Read [draft](a(b)\n\nKeep this warning.) Continue.", "Read [draft](a(b). Keep this warning.) Continue."],
+    ["![draft](a(b)\n\nKeep this warning.) Continue.", "![draft](a(b). Keep this warning.) Continue."],
+    ['Read [draft](\n\n"warning") next.', 'Read [draft](. "warning") next.'],
+    ['See [a](b "t) hi "x" and more) rest.', 'See [a](b "t) hi "x" and more) rest.'],
+    ["![a](b 'title' extras) and [guide](doc).", "![a](b 'title' extras) and guide."],
+    ["Read [draft](a(b) then [guide](doc).", "Read [draft](a(b) then guide."],
+    ['See [a](https://x.example "notes) and [b](https://y.example).', 'See [a]( a link "notes) and b.'],
+    ["Read [draft](<open then [guide](doc).", "Read [draft](<open then guide."],
+    ["![draft](<open then ![map](pic).", "![draft](<open then. (image: map)."],
+    ['See [a](b "early\n\nwarning") then [guide](doc).', 'See [a](b "early. warning") then guide.'],
+    ['Read [guide](<folder/file (1)> "caption )" ) next.', "Read guide next."],
+    ["Read [guide](doc (caption)) and [file](doc 'note )' ).", "Read guide and file."],
+    ["Read [draft]([guide](doc).", "Read [draft](guide."],
+    ['Read [draft](a[guide](doc(section) "Title") next.', "Read [draft](aguide next."],
+    ["Read [draft](a\\ warning) then [guide](doc).", "Read [draft](a\\ warning) then guide."],
+    ["Read [draft](a\\\twarning) then [guide](doc).", "Read [draft](a\\ warning) then guide."],
+    ["Read [draft](a\\\\) then [guide](doc).", "Read draft then guide."],
+  ])("keeps the prose and later links in %j", (input, expected) => {
+    expect(speakable(input)).toBe(expected);
+    expect(toUtterances(input).join(" ")).toBe(expected);
+  });
+
   it("turns a bare URL into a noun", () => {
     expect(speakable("Deployed to https://openmausbot.example.com/status now")).toBe(
       "Deployed to a link now",

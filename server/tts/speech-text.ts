@@ -86,6 +86,89 @@ function shortenPaths(text: string, limit = Infinity): string {
   return out.slice(0, limit);
 }
 
+function skipLinkSpace(text: string, start: number): number {
+  const space = /[ \t]*(?:(?:\r\n?|\n)[ \t]*)?/y;
+  space.lastIndex = start;
+  space.test(text);
+  return space.lastIndex;
+}
+
+function literalEnd(text: string, start: number): number | undefined {
+  const open = text.charAt(start);
+  const close = open === "<" ? ">" : open === "(" ? ")" : open;
+  for (let at = start + 1; at < text.length; at++) {
+    const char = text.charAt(at);
+    if (char === close) return at + 1;
+    if (char === open) return;
+    if (char === "\\" && !/[\r\n]/.test(text.charAt(at + 1))) at++;
+    if (char === "\n" || char === "\r") {
+      if (open === "<") return;
+      const next = skipLinkSpace(text, at);
+      if (/[\r\n]/.test(text.charAt(next))) return;
+      at = next - 1;
+    }
+  }
+}
+
+function addressEnd(text: string, start: number, nestedEnds: Map<number, number | undefined>): number | undefined {
+  if (text[start] === "<") return literalEnd(text, start);
+  if (nestedEnds.has(start)) return nestedEnds.get(start);
+  const openings: number[] = [];
+  for (let at = start; at < text.length; at++) {
+    const char = text.charAt(at);
+    if (/[ \t\r\n]/.test(char)) {
+      if (at === start) return;
+      if (!openings.length) return at;
+      nestedEnds.set(openings.at(-1)!, at);
+      return;
+    }
+    if (char === "\\" && /[\\()]/.test(text.charAt(at + 1))) {
+      at++;
+    } else if (char === "(") {
+      openings.push(at + 1);
+      nestedEnds.set(at + 1, undefined);
+    } else if (char === ")") {
+      if (!openings.length) return at;
+      nestedEnds.set(openings.pop()!, at);
+    }
+  }
+}
+
+function linkEnd(text: string, start: number, nestedEnds: Map<number, number | undefined>): number | undefined {
+  const address = addressEnd(text, skipLinkSpace(text, start), nestedEnds);
+  if (address === undefined) return;
+  let at = skipLinkSpace(text, address);
+  if (at > address && /["'(]/.test(text.charAt(at))) {
+    const title = literalEnd(text, at);
+    if (title === undefined) return;
+    at = skipLinkSpace(text, title);
+  }
+  if (text[at] === ")") return at + 1;
+}
+
+function speakLinks(text: string, kind: "image" | "link"): string {
+  const labels = kind === "image" ? /!\[([^\]]*)(\]\()?/g : /\[([^\]]+)(\]\()?/g;
+  const nestedEnds = new Map<number, number | undefined>();
+  let result = "";
+  let cursor = 0;
+  for (let match; (match = labels.exec(text));) {
+    if (!match[2]) continue;
+    const end = linkEnd(text, labels.lastIndex, nestedEnds);
+    if (end === undefined) continue;
+    result += text.slice(cursor, match.index);
+    const label = match[1]!;
+    if (kind === "image") {
+      const description = stripEmphasis(label);
+      result += description ? `. (image: ${description}) ` : ". (an image) ";
+    } else {
+      result += label;
+    }
+    cursor = end;
+    labels.lastIndex = end;
+  }
+  return result + text.slice(cursor);
+}
+
 const ENDS_SENTENCE = /[.!?:;]\s*$/;
 
 export function speakable(input: string): string {
@@ -98,12 +181,8 @@ export function speakable(input: string): string {
   text = stripEmphasis(text);
 
   // Images before links: the syntax differs by one character.
-  text = text.replace(/!\[([^\]]*)(?:\]\([^)]*(\)?))?/g, (whole, alt: string, closed?: string) => {
-    if (!closed) return whole;
-    const description = stripEmphasis(alt);
-    return description ? `. (image: ${description}) ` : ". (an image) ";
-  });
-  text = text.replace(/\[([^\]]+)(?:\]\([^)]*(\)?))?/g, (whole, label: string, closed?: string) => (closed ? label : whole));
+  text = speakLinks(text, "image");
+  text = speakLinks(text, "link");
   text = text.replace(/<https?:\/\/[^>\s]+(>?)/g, (whole, closed: string) => (closed ? " a link " : whole));
   text = text.replace(/\bhttps?:\/\/\S+/g, " a link ");
 
