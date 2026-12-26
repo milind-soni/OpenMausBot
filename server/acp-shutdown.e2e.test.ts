@@ -28,7 +28,7 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
     closeSync(log);
     await expect.poll(async () => {
       try { return (await fetch(`${url}/api/health`)).ok; } catch { return false; }
-    }, { timeout: 30_000 }).toBe(true);
+    }, { timeout: hostTimeout(30_000) }).toBe(true);
   };
   const stop = async () => {
     if (server.connected) {
@@ -56,7 +56,7 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
         return readFileSync(join(dataDir, "events", `${bot.activeTaskId}.ndjson`), "utf8")
           .includes('"delta":"half an answer, then silence"');
       } catch { return false; }
-    }, { timeout: 15_000 }).toBe(true);
+    }, { timeout: hostTimeout(15_000) }).toBe(true);
 
     await stop();
     expect(server.exitCode).toBe(0);

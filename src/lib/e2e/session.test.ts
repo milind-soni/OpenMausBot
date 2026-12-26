@@ -292,16 +292,17 @@ describe("dialRelay: the browser phone through a relay node", () => {
     full.refuseReason = JSON.stringify({ retryInMs: 400 });
     const { node, options } = await admittingNode();
     // Jitter fixed at 10%: the wait is exactly 440 ms.
-    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5), timers = vi.spyOn(globalThis, "setTimeout");
     try {
       const session = await dialRelay({ ...options, urls: [full.url, node.url] });
       // Measured between the two nodes, so only the wait lies between the refusal and the next attempt.
-      const waited = node.connectedAt[0] - full.connectedAt[0];
-      expect(waited).toBeGreaterThanOrEqual(440);
-      expect(waited).toBeLessThan(440 + 500);
+      expect(node.connectedAt[0] - full.connectedAt[0]).toBeGreaterThanOrEqual(440);
+      // No longer than asked. Its timer says so on a slow machine too.
+      expect(timers.mock.calls.filter(([, ms = 0]) => Math.round(ms) === 440)).toHaveLength(1);
       session.shutdown();
     } finally {
       random.mockRestore();
+      timers.mockRestore();
     }
   });
 

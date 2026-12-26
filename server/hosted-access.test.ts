@@ -94,7 +94,7 @@ async function restart(env: NodeJS.ProcessEnv = {}) {
   child.stdout?.on("data", (chunk) => log += chunk); child.stderr?.on("data", (chunk) => log += chunk);
   await expect.poll(async () => {
     try { return (await call("/api/health", { local: true })).status; } catch { return 0; }
-  }, { timeout: 20_000 }).toBe(200);
+  }, { timeout: hostTimeout(20_000) }).toBe(200);
 }
 
 beforeAll(async () => {
@@ -237,7 +237,7 @@ describe("hosted bridge in the full server", () => {
     await Promise.all([ended, socketEnded]);
     expect(Date.now() - revokedAt + SKIPPED_MS).toBeLessThan(15_000);
     expect((await call("/api/auth/session", { cookie })).status).toBe(401);
-  }, 17_000);
+  }, hostTimeout(17_000));
   it("grants only new local Full tasks under the explicit hosted policy and preserves defaults and existing tasks", async () => {
     state();
     await restart({ OMB_ADMIN_MEMBERSHIP: "portal" });
@@ -274,7 +274,7 @@ describe("hosted bridge in the full server", () => {
       existingTasks = created.body.bot.tasks;
       policyEvidence.push({ newTask: created.body.task, botDefaults: { approvalMode: created.body.bot.approvalMode, autoApprove: created.body.bot.autoApprove, alwaysAllow: created.body.bot.alwaysAllow } });
     }
-  }, 30_000);
+  }, hostTimeout(30_000));
   it("fails closed if a configured deployment loses its enterprise hook, with local owner access retained", async () => {
     await restart({ OMB_ENTERPRISE_DIR: join(home, "absent-layer"), OMB_ADMIN_MEMBERSHIP: "portal", OMB_SHARED_WORKSPACE_FULL_ACCESS: "1" });
     await policyHealth(false);
@@ -286,7 +286,7 @@ describe("hosted bridge in the full server", () => {
     expect((await call("/api/auth/session", { token: pairedToken })).status).toBe(503);
     expect((await call("/api/auth/email/verify", { method: "POST" })).status).toBe(403);
     expect((await call("/api/auth/session", { local: true })).body.kind).toBe("loopback");
-  }, 25_000);
+  }, hostTimeout(25_000));
   it("uses explicit portal membership without local allow-list synchronization and still revokes quiet streams", async () => {
     await waitForExit(child, { signal: "SIGTERM" });
     state();
@@ -295,7 +295,7 @@ describe("hosted bridge in the full server", () => {
     child.stderr?.on("data", (chunk) => log += chunk);
     await expect.poll(async () => {
       try { return (await call("/api/health", { local: true })).status; } catch { return 0; }
-    }, { timeout: 20_000 }).toBe(200);
+    }, { timeout: hostTimeout(20_000) }).toBe(200);
     const readiness = await call("/api/health/hosted");
     expect(readiness.status).toBe(200);
     expect(readiness.body).toEqual({ ok: true, service: "openmausbot", membershipAuthority: "portal", workspace: "acme", ...HOSTED_CONTRACT_METADATA });
@@ -319,7 +319,7 @@ describe("hosted bridge in the full server", () => {
     const revokedAt = Date.now(); state(null); await ended;
     expect(Date.now() - revokedAt + SKIPPED_MS).toBeLessThan(15_000);
     expect((await call("/api/auth/session", { cookie: memberCookie })).status).toBe(401);
-  }, 30_000);
+  }, hostTimeout(30_000));
   it.each([
     ["standalone", { OMB_ADMIN_URL: undefined, OMB_ADMIN_WORKSPACE: undefined, OMB_ADMIN_MEMBERSHIP: undefined }],
     ["incomplete hosted configuration", { OMB_ADMIN_URL: undefined, OMB_ADMIN_MEMBERSHIP: "portal" }],
@@ -334,7 +334,7 @@ describe("hosted bridge in the full server", () => {
     expect(readiness.contractVersion).toBeUndefined();
     expect(readiness.body).toEqual({ error: "Hosted workspace readiness is unavailable." });
     expect((await call("/api/health")).status).toBe(200);
-  }, 25_000);
+  }, hostTimeout(25_000));
   it.each([
     ["invalid license", { invalid: true }, {}],
     ["missing admin entitlement", { features: [] }, {}],
@@ -346,7 +346,7 @@ describe("hosted bridge in the full server", () => {
     expect((await call("/api/health")).status).toBe(200);
     await policyHealth(false);
     await refuseFullTask();
-  }, 25_000);
+  }, hostTimeout(25_000));
   it("withdraws hosted readiness the moment the running server's license grace period ends", async () => {
     // Expired 14 days ago less a minute: inside the 14-day grace, which ends when the server's clock moves on by that minute.
     rmSync(minuteLater, { force: true });
@@ -359,14 +359,14 @@ describe("hosted bridge in the full server", () => {
     expect((await call("/api/health")).status).toBe(200);
     await policyHealth(false);
     await refuseFullTask();
-  }, 30_000);
+  }, hostTimeout(30_000));
   it("never activates the shared Full policy in a desktop-managed process", async () => {
     state();
     await policyBot();
     await restart({ OMB_ADMIN_MEMBERSHIP: "portal", OMB_SHARED_WORKSPACE_FULL_ACCESS: "1", OMB_DESKTOP_PARENT: "1" });
     await policyHealth(false);
     await refuseFullTask();
-  }, 25_000);
+  }, hostTimeout(25_000));
   it("offers the Slack management link for real agents to hosted admins and members, without sharing credentials", async () => {
     state();
     await restart({ OMB_ADMIN_MEMBERSHIP: "portal" });
@@ -396,7 +396,7 @@ describe("hosted bridge in the full server", () => {
     await restart({ OMB_ADMIN_MEMBERSHIP: "local" });
     expect((await call(path, { local: true })).body).toEqual({ available: false });
     policyEvidence.push({ slackManagement: management.body, memberStatus: asMember.status, localMembershipAvailable: false });
-  }, 30_000);
+  }, hostTimeout(30_000));
   it("treats a session-less local caller as a service by default: the Slack worker's calls work, admin changes need a session", async () => {
     state();
     await restart({ OMB_ADMIN_MEMBERSHIP: "portal", OMB_SHARED_WORKSPACE_FULL_ACCESS: "1", OMB_LOOPBACK_TRUST: undefined });
@@ -456,5 +456,5 @@ describe("hosted bridge in the full server", () => {
     expect(config.budgets.monthlyUsd).toBeUndefined();
     expect(config.membership).toEqual({ authority: "portal", pairingCodes: false, peopleUrl: "https://admin.example.test/people?workspace=acme" });
     policyEvidence.push({ loopbackTrust: "service", refused: refused.map(([method, path]) => `${method} ${path}`), membership: config.membership });
-  }, 30_000);
+  }, hostTimeout(30_000));
 });

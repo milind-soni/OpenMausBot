@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { BrowserService } from "../service.ts";
@@ -286,11 +286,12 @@ describe("a viewer's screencast", () => {
     await sleep(ACK_PACE_MS.hi + 20);
     const acks = () => chrome().sent.filter((sent) => sent.method === "Page.screencastFrameAck").length;
     expect(acks()).toBe(0);
-    const acked = Date.now();
+    const timers = vi.spyOn(globalThis, "setTimeout");
     frame.ack();
-    await sleep(10);
-    expect(acks()).toBe(1);
-    expect(Date.now() - acked).toBeLessThan(ACK_PACE_MS.hi);
+    const waits = timers.mock.calls.map(([, ms]) => ms);
+    timers.mockRestore();
+    expect(waits, "its pace is over, so nothing is left to wait").toEqual([0]);
+    await until(acks, (count) => count === 1);
     expect(page().screencasts.size).toBe(1);
   });
 
