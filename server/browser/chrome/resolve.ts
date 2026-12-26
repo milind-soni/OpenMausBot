@@ -235,7 +235,6 @@ function launchServicesApp(bundleId: string): string | null {
   return result.status === 0 && result.stdout.trim().endsWith(".app") ? result.stdout.trim() : null;
 }
 
-
 /** The registry and LaunchServices take a process each, so each answer is kept; files are checked every time. */
 export function chromeHost(options: { dataDir: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; arch?: string; enginePath?: () => string }): ChromeHost {
   const env = options.env ?? process.env;
