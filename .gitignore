@@ -44,6 +44,7 @@ connector/rust/target/
 deploy/.env
 # update.sh's journal, log and the settings it keeps for a rollback
 deploy/.update/
+deploy/job-hunt/.env
 deploy/podman/.env
 deploy/podman/.env.*
 !deploy/podman/.env.example

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadBundledSkills, selectBundledSkills } from "./skill-library.ts";
@@ -15,6 +16,13 @@ describe("job-applications skill guide", () => {
     for (const text of ["the nightly backup job failed", "apply this patch", "good job", "write a job description for our new hire", "build a greenhouse in the garden"]) {
       expect(ids(text), text).not.toContain("job-applications");
     }
+  });
+
+  it("mounts for every request the guide suggests", () => {
+    const doc = readFileSync(join(process.cwd(), "docs/job-hunting.md"), "utf8");
+    const requests = [...doc.matchAll(/^> (.+)$/gm), ...doc.matchAll(/automation: \*([^*]+)\*/g)].map((match) => match[1]!);
+    expect(requests).toHaveLength(3);
+    for (const text of requests) expect(ids(text), text).toContain("job-applications");
   });
 
   it("asks before each submission, tells the truth, and leaves a CAPTCHA to the person", () => {
