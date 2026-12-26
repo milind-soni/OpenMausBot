@@ -98,7 +98,10 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     try {
       saved = snapshot(threadId, person, recipient, items);
     } catch (error) {
-      if (error instanceof RoomReadsUnavailable) return;
+      if (error instanceof RoomReadsUnavailable) {
+        console.warn("Skipping archive read update: room reads unavailable");
+        return;
+      }
       throw error;
     }
     if (!saved) return;
