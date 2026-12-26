@@ -1,6 +1,6 @@
 import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
-import { DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, verifiedBrowserNavigation, type PageState } from "./browser-tool-shape.ts";
+import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, verifiedBrowserNavigation, type PageState } from "./browser-tool-shape.ts";
 import { BrowserLanes } from "./browser-lane.ts";
 import { PageSizes, type PageSize } from "./browser-page-size.ts";
 import { SECRET_ON_PAGE, SecretHolds, type SecretHold } from "./browser-secret-hold.ts";
@@ -125,15 +125,6 @@ function resultChars(result: unknown): number {
 export function isSettledBrowserFailure(error: unknown): boolean {
   return (error as { settled?: unknown } | null)?.settled === true;
 }
-
-/** agent-browser 0.36 reports a Windows daemon socket timeout inside a completed MCP reply. */
-function daemonSocketTimeout(result: unknown): boolean {
-  const reply = result as { isError?: boolean; structuredContent?: { response?: { success?: boolean; error?: unknown } } } | null;
-  const response = reply?.structuredContent?.response;
-  return reply?.isError === true && response?.success === false && typeof response.error === "string" &&
-    /^Failed to (?:read|send|connect): .*\(os error 10060\)$/u.test(response.error);
-}
-
 type Pending = { resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 
 /** Neither the child's stderr nor its environment is ever returned to the agent. */
@@ -996,14 +987,6 @@ function recoveredResult(call: string, url: string): { content: Array<{ type: "t
 function toolNameOf(params: unknown): string | undefined {
   const name = (params as { name?: unknown } | null)?.name;
   return typeof name === "string" ? name : undefined;
-}
-
-function pageAddress(result: unknown): string {
-  const page = result as { isError?: unknown; content?: unknown } | null;
-  if (page?.isError === true) return "";
-  const content = page?.content;
-  const part = Array.isArray(content) ? content.find((item) => typeof (item as { text?: unknown } | null)?.text === "string") : undefined;
-  return part ? (part as { text: string }).text.trim() : "";
 }
 
 function withOmbTools(result: unknown): unknown {
