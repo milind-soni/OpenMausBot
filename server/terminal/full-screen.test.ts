@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { person } from "../testing/headless-workspace.ts";
 import { FullScreen, type FullScreenEvents } from "./full-screen.ts";
@@ -28,7 +28,7 @@ function sit(columns = 40, rows = 8, events: Partial<FullScreenEvents> = {}) {
   const inputs: Input[] = [];
   const full = new FullScreen(terminal, keys, { input: (input) => inputs.push(input), redraw: () => undefined, gone: () => undefined, ...events });
   opened.push(full);
-  return { screen, keys, inputs, full };
+  return { screen, terminal, keys, inputs, full };
 }
 
 const seeded = (seed: number) => () => {
@@ -85,6 +85,17 @@ describe("holding the whole terminal", () => {
     expect(["data", "end", "error"].map((event) => keys.listenerCount(event))).toEqual([0, 0, 0]);
     full.draw({ rows: [[span("late")]] });
     expect(screen.text()).toBe("$ openmausbot chat");
+  });
+
+  it("names the window in words alone, and only when the name is another", () => {
+    const { screen, terminal, full } = sit();
+    full.open();
+    full.title("Scout \u001b\u001b[0m]52;c;SEFDS0VE\u0007\u001b\u001b[0m\\ · MausBot");
+    expect(screen.title).toBe("Scout ]52;c;SEFDS0VE\\ · MausBot");
+    const write = vi.spyOn(terminal, "write");
+    full.title("Mochi · MausBot");
+    full.title("Mochi · MausBot");
+    expect([screen.title, write.mock.calls.length]).toEqual(["Mochi · MausBot", 1]);
   });
 
   it("hands over keys, not the terminal's answers", async () => {

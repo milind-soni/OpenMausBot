@@ -54,6 +54,7 @@ export class FullScreen {
   private readonly reader = new KeyReader();
   private readonly colours: { ink?: number; ground?: number } = {};
   private isOpen = false;
+  private titled: string | undefined;
   private timer: NodeJS.Timeout | undefined;
   private answered: () => void = () => undefined;
   /** The terminal has said what it is asked at the start, or will not. */
@@ -85,6 +86,7 @@ export class FullScreen {
     this.keyboard.setRawMode?.(true);
     this.keyboard.resume();
     this.painter.forget();
+    this.titled = undefined;
     this.terminal.write(ENTER);
   }
 
@@ -136,7 +138,10 @@ export class FullScreen {
   }
 
   title(words: string): void {
-    if (this.isOpen) this.terminal.write(`\u001b]2;${oneLineOf(words)}\u001b\\`);
+    const titled = oneLineOf(words);
+    if (!this.isOpen || titled === this.titled) return;
+    this.titled = titled;
+    this.terminal.write(`\u001b]2;${titled}\u001b\\`);
   }
 
   private readonly onData = (bytes: string): void => {
