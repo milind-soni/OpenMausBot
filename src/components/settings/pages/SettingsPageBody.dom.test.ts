@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // A Settings page that loads on demand stays the same page once it is on screen: a fold opened or a key typed on it
 // survives the window drawing again (a save, a config change), and the window hears when the page arrives.
-import { Component, createElement, useState, type ReactNode } from "react";
+import { Component, createElement, startTransition, useState, type ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,11 @@ vi.mock("./FeaturesPage", () => ({
 }));
 
 vi.mock("./StoragePage", () => { throw new Error("chunk gone"); });
+
+vi.mock("./AppPages", () => {
+  const page = (name: string) => () => createElement("div", { "data-probe-app": name });
+  return { AppPage: page("app"), GeneralPage: page("general"), AppearancePage: page("appearance"), PrivacyPage: page("privacy") };
+});
 
 class Boundary extends Component<{ children: ReactNode }, { error: string | null }> {
   state = { error: null as string | null };
@@ -36,6 +41,18 @@ afterEach(() => {
 const shell = (n: number) => ({ ctx: {}, place: { name: `Home ${n}` }, page: "features", anchor: null, go: () => {} }) as unknown as SettingsShell;
 
 describe("a Settings page that loads on demand", () => {
+  it("opens without a recovered error when its code came with another page's", async () => {
+    const { SettingsPageBody } = await import("./SettingsPageBody");
+    const recovered = vi.fn(), container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container, { onRecoverableError: recovered });
+    for (const page of ["general", "appearance", "privacy"] as const) {
+      await act(async () => startTransition(() => root!.render(createElement(SettingsShellContext.Provider, { value: shell(1) }, createElement(SettingsPageBody, { page, key: page })))));
+      await vi.waitFor(() => expect(container.querySelector(`[data-probe-app="${page}"]`)).not.toBeNull(), { timeout: 10_000 });
+    }
+    expect(recovered).not.toHaveBeenCalled();
+  });
+
   it("keeps what the person did on it when the window draws again after it arrived", async () => {
     const { SettingsPageBody } = await import("./SettingsPageBody");
     const shown = vi.fn();

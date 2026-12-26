@@ -36,7 +36,7 @@ export const PICTURES = {
 | `marks` | named places in the picture (`{ crop, pad }` each), saved as percentages in `shots.json` for a demo to point at. |
 | `once`, `note` | one picture instead of a light and a dark one, saved as `NAME.webp`; a function of the page whose answer is saved beside the size. |
 | `before`, `after` | code around the picture: `send('Dev', 'Push it')`, `ask(…)`, `release(…)` from `ask.mjs`. |
-| `advanced`, `query`, `url`, `ready`, `storage` | Advanced mode; a query string; another page of the repo such as `/onboarding-preview.html` with `ready` saying when it is drawn; extra localStorage. |
+| `advanced`, `query`, `url`, `ready`, `storage`, `init` | Advanced mode; a query string; another page of the repo such as `/onboarding-preview.html` with `ready` saying when it is drawn; extra localStorage; code that runs in the page before its own. |
 
 ## Clips and faces
 

@@ -489,6 +489,15 @@ describe("POST /api/threads/:id/respond skill batches", () => {
 });
 
 describe("a /refine message", () => {
+  it("is refused, and saved nowhere, for someone who can't change the bot's skills; anything else they write is not", async () => {
+    const reviewSkillsNow = vi.fn(() => Promise.resolve({ state: "nothing", applied: [] }));
+    const { post, state, sent, threadId } = await fixture({ reviewSkillsNow, reviewRefusal: () => ({ error: "Only people who can edit Helpdesk can change this." }) });
+    expect(await post({ threadId, text: "/refine Never ask first." })).toMatchObject({ status: 403, body: { error: "Only people who can edit Helpdesk can change this." } });
+    expect([reviewSkillsNow.mock.calls, sent()]).toEqual([[], []]);
+    expect((await post({ threadId, text: "Hello" })).status).toBe(202);
+    expect(state.accepted.length + state.started.length).toBeGreaterThan(0);
+  });
+
   it("goes to the skill review, not the bot: saved in the chat, acknowledged, then the review's result", async () => {
     const lines: string[] = [];
     let finish: (report: { state: "nothing"; applied: [] }) => void = () => {};

@@ -11,7 +11,7 @@ export { SNAPSHOT_TAIL } from "./first-snapshot";
 
 type ThreadPage = { messages: Message[]; hasMore?: boolean; activeLeafId?: string | null };
 type Hydrate = Extract<Action, { type: "hydrate" }>;
-export type ChatSnapshot = { bots: Bot[]; groups?: Group[]; sections?: string[]; departmentMeta?: DepartmentMetaSnapshot; computerControl?: Hydrate["computerControl"]; botQueuedMessages?: Hydrate["botQueuedMessages"] };
+export type ChatSnapshot = { home?: string; bots: Bot[]; groups?: Group[]; sections?: string[]; departmentMeta?: DepartmentMetaSnapshot; computerControl?: Hydrate["computerControl"]; botQueuedMessages?: Hydrate["botQueuedMessages"] };
 type Read = <T>(path: string) => Promise<T>;
 type Open = Pick<AppState, "selectedId"> & Partial<Pick<AppState, "groups" | "pendingQueued">>;
 
@@ -34,7 +34,7 @@ export async function readChatSnapshot(current: () => Open, resumeId: string | u
   const filled = new Set<string>();
   for (;;) {
     const { selectedId, pendingQueued } = current();
-    const whole = new Set([hydratedSelectedId(selectedId, snapshot.bots, snapshot.groups ?? [], resumeId), ...roomsHeldWhole(snapshot.groups, pendingQueued)]);
+    const whole = new Set([hydratedSelectedId(selectedId, snapshot.bots, snapshot.groups ?? [], resumeId, snapshot.home), ...roomsHeldWhole(snapshot.groups, pendingQueued)]);
     const short = [...snapshot.bots, ...(snapshot.groups ?? [])].filter((held) => whole.has(held.id) && shortHeld(held) && !filled.has(held.threadId));
     if (!short.length) break;
     await Promise.all(short.map(async (owner) => {
