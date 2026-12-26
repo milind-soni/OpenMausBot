@@ -184,7 +184,8 @@ afterEach(() => {
   power.close();
   rmSync(dir, { recursive: true, force: true });
   // The automatic path never deletes a computer: only the sweep of a set-aside one whose seven days are up may.
-  if (!sweepDeletes) expect(requests.filter((request) => request.method === "DELETE")).toEqual([]);
+  // (A DELETE of `/set-aside` only tells the relay a computer was given its name back: it deletes nothing.)
+  if (!sweepDeletes) expect(requests.filter((request) => request.method === "DELETE" && !request.path.endsWith("/set-aside"))).toEqual([]);
 });
 
 let bots = 0;
@@ -331,17 +332,17 @@ describe("a woken cloud computer that never answers", () => {
     at += 2 * 60 * 60_000;
     await ready(other.bot);
     await recovery.sweep();
-    expect(requests.filter((request) => request.method === "DELETE")).toEqual([]);
+    expect(requests.filter((request) => request.method === "DELETE" && !request.path.endsWith("/set-aside"))).toEqual([]);
 
     // Someone took the second one back by renaming it: it is never deleted.
     other.box.name = "kept-by-the-person";
     at += 8 * 24 * 60 * 60_000;
     sweepDeletes = true;
     await recovery.sweep();
-    expect(requests.filter((request) => request.method === "DELETE").map((request) => request.path)).toEqual([`/boxes/${box.id}`]);
+    expect(requests.filter((request) => request.method === "DELETE" && !request.path.endsWith("/set-aside")).map((request) => request.path)).toEqual([`/boxes/${box.id}`]);
     expect(boxes.some((candidate) => candidate.id === other.box.id)).toBe(true);
     await recovery.sweep();
-    expect(requests.filter((request) => request.method === "DELETE")).toHaveLength(1);
+    expect(requests.filter((request) => request.method === "DELETE" && !request.path.endsWith("/set-aside"))).toHaveLength(1);
   });
 
   it("is kept, with its name, when the plan has no room for a new computer beside it, and the person hears that once", async () => {

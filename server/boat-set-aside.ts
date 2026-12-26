@@ -4,8 +4,10 @@
 // (deleteExpiredSetAside). If the new computer cannot be made (the plan has no room for one more, say), the old one gets
 // its name back and stays the bot's: nothing is lost either way.
 //
-// The Admin counts a stopped computer against the plan's computers at once until it is deleted, so on a plan that
-// includes one computer the new one is refused (`at_once`) and the old one is put back.
+// The Cloud's relay counted a stopped computer against the plan's computers at once until it was deleted, so on a plan at
+// its limit the new one was refused (`at_once`) and the old one put back. Once renamed, the old one is now also set aside at
+// the relay (relayAside), which frees its place until it is deleted, woken or taken back; given its name back, it is taken
+// back there too.
 //
 // The person can take a set-aside computer back (takeBackBoat): it gets the bot's name again, and the bot's computer until
 // then is stopped, renamed and set aside in its place, also at the relay (`POST /boxes/{id}/set-aside`, relayAside), which
@@ -25,12 +27,13 @@ export async function setAsideBoatName(owner: string, at: number, options: { tim
   return `${await boat.boatNameFor(owner)}-set-aside-${iso.slice(0, 10)}${options.time ? `-${iso.slice(11, 19).replaceAll(":", "")}` : ""}`;
 }
 
-/** `set-aside`: the old computer is stopped and renamed, and the bot has `newBoxId`. `stop-refused`: nothing was changed.
+/** `set-aside`: the old computer is stopped and renamed, and the bot has `newBoxId`; `relay`: what the relay said to setting
+ * it aside there. `stop-refused`: nothing was changed.
  * `rename-failed`: the old computer was stopped but keeps its name, so it is still the bot's and wakes on its next use.
  * `no-room`: the plan has no room for a new computer; `create-failed`: the new one could not be made. In both, the old one
  * got its name back (`restored`), or, when even that failed, it is still set aside and the bot has no computer. */
 export type SetAsideOutcome =
-  | { kind: "set-aside"; newBoxId: string; name: string }
+  | { kind: "set-aside"; newBoxId: string; name: string; relay: RelayAside }
   | { kind: "stop-refused" | "rename-failed" }
   | { kind: "no-room" | "create-failed"; restored: boolean; reason: string };
 
@@ -114,22 +117,27 @@ async function renameRetried(cfg: AppConfig, boxId: string, name: string): Promi
   return false;
 }
 
-/** Stop, rename, then make the new computer. Never sends a DELETE for `target`. */
+/** Stop, rename, set aside at the relay, then make the new computer. Never sends a DELETE for `target`. */
 export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxId: string; name: string }, setAsideName: string, deps: SetAsideDeps): Promise<SetAsideOutcome> {
   const provision = deps.provision ?? (async (config: AppConfig, bot: string) => ({ boxId: String((await boat.provisionBoat(config, bot, "")).boxId) }));
+  const aside = deps.aside ?? ((config: AppConfig, boxId: string, on: boolean) => relayAside(config, boxId, on, deps.log));
   if (!(await stopAndWait(cfg, target.boxId))) return { kind: "stop-refused" };
   // The create receipt goes first: were it kept, the next create would find this computer again and name it back. A
   // computer that keeps its name needs no receipt to be found.
   forgetSetAsideBoatCreate(target.boxId);
   if (!(await rename(cfg, target.boxId, setAsideName))) return { kind: "rename-failed" };
   boat.forgetBoatId(target.boxId);
+  // Before the create: on a plan at its limit, its freed place is the new computer's.
+  const relay = await aside(cfg, target.boxId, true);
   try {
     const made = await provision(cfg, owner);
-    return { kind: "set-aside", newBoxId: made.boxId, name: setAsideName };
+    return { kind: "set-aside", newBoxId: made.boxId, name: setAsideName, relay };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     // Tried a few times: a set-aside computer whose name cannot be given back leaves the bot with none.
     const restored = await renameRetried(cfg, target.boxId, target.name);
+    // A refusal may have been a lost answer: taken back there too.
+    if (restored && (relay === "done" || relay === "refused")) await aside(cfg, target.boxId, false);
     if (!restored) deps.log(`cloud computer ${owner}: ${target.boxId} was set aside as ${setAsideName}, but no new computer could be made and its name could not be given back: ${reason}`);
     return { kind: cloudFailureOf(error).limit?.reason === "at_once" ? "no-room" : "create-failed", restored, reason };
   }
@@ -143,6 +151,26 @@ export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxI
 export type TakeBackOutcome = { kind: "taken-back" | "stop-refused" | "rename-failed" | "relay-refused" | "stuck"; stopped?: true;
   /** The set-aside computer was taken back at the relay and could not be set aside there again: it counts there meanwhile. */
   counted?: true };
+
+/** A take-back of a computer the provider reports broken (`error`): refused before anything is changed. */
+export const TAKE_BACK_BROKEN = "The provider reports this cloud desktop broken, so it can't be used again.";
+
+/** Why a take-back did not happen, and what it left: said to the person in Settings. Every sentence is true in its branch. */
+export const TAKE_BACK_WORDS = {
+  stopRefused: "The bot's cloud desktop would not stop",
+  notSwapped: "The cloud desktops could not be swapped",
+  nothingChanged: ", so nothing was changed.",
+  stopped: "The bot's cloud desktop was stopped and stays its own, with its files; it wakes again on its next use.",
+  counted: "The set-aside cloud desktop counts toward the plan's computers at once until MausBot sets it aside again, within the hour.",
+  stuck: "The cloud desktops could not be swapped: both are now set aside with their files, each kept until the date shown beside it, and this bot gets a new cloud desktop on its next use. Use again makes either one its desktop.",
+  again: "Try again in a minute.",
+};
+export const takeBackRefused = (outcome: TakeBackOutcome): string => {
+  if (outcome.kind === "stuck") return TAKE_BACK_WORDS.stuck;
+  const lead = outcome.kind === "stop-refused" ? TAKE_BACK_WORDS.stopRefused : TAKE_BACK_WORDS.notSwapped;
+  return [!outcome.stopped && !outcome.counted ? `${lead}${TAKE_BACK_WORDS.nothingChanged}` : `${lead}.`,
+    ...(outcome.stopped ? [TAKE_BACK_WORDS.stopped] : []), ...(outcome.counted ? [TAKE_BACK_WORDS.counted] : []), TAKE_BACK_WORDS.again].join(" ");
+};
 
 /** The bot's computer now: `dead` when the provider reports it broken (it is not stopped, only renamed). */
 export type TakeBackCurrent = { boxId: string; name: string; state?: string; dead?: boolean };

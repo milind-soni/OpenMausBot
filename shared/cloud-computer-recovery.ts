@@ -127,8 +127,9 @@ export const RUN_COMPUTER_LINES = {
 } as const;
 
 /** A run whose computer's wake was turned away by one of the plan's own limits (its hours, its computers at once, use it
- * cannot check): that limit, worded as the bot hears it (cloudLimitSentence), after the line's start. Not tried again by
- * itself. Wording pending the owner's approval. */
+ * cannot check): that limit, worded as the bot hears it (cloudLimitSentence), after the line's start. The plan's hours are
+ * not tried again; its computers all in use, or its use not checkable, are (RUN_WAKE_PASSING_LIMITS). Wording pending the
+ * owner's approval. */
 export const runWakeLimitedLine = (limit: string): string => `The cloud computer did not wake, so this run did not start. ${limit}`;
 /** The two plan limits that lift in minutes (the plan's computers all in use, its use not checkable for now), as the run
  * says them (cloudLimitSentence has no numbers for either): such a run is tried again, as one that did not wake is. */
