@@ -147,3 +147,28 @@ describe("ThreadChip", () => {
     expect(renderToStaticMarkup(createElement(ThreadChip, { message: receipt() }))).not.toContain("data-check-changes");
   });
 });
+
+vi.mock("@/state/inbox", async (original) => ({ ...await original<typeof import("@/state/inbox")>(), useInboxView: vi.fn() }));
+import { useInboxView } from "@/state/inbox";
+import type { InboxRow } from "../../shared/inbox";
+
+it("shows only the current person's matching live delegated question", () => {
+  const original = receipt();
+  const message = { ...original, threadRef: { ...original.threadRef!, questionRequestId: "ask" } };
+  const row: InboxRow = {
+    id: "original", at: 1, tab: "needs-you", kind: "ask", unread: true, from: { name: "Scout" },
+    origin: message.threadRef, text: "Which format?",
+    card: { requestId: "ask", requestType: "question", title: "Question", subtitle: "Which format?", options: ["CSV", "Excel"] },
+  };
+  const show = (rows: InboxRow[], threadId: string | null = null) => {
+    vi.mocked(useInboxView).mockReturnValue({ rows, threadId, botId: null, anchor: null });
+    return renderToStaticMarkup(createElement(ThreadChip, { message }));
+  };
+  expect(show([row])).toContain("Which format?");
+  expect(show([row], "home")).toContain("Which format?");
+  const other = { ...row, origin: { ...row.origin!, threadId: "elsewhere" } };
+  expect(show([row, other], "home")).toContain("data-thread-chip");
+  for (const rows of [[], [other], [{ ...row, tab: "done" as const }], [{ ...row, card: { ...row.card!, expired: true } }]]) {
+    expect(show(rows)).toContain("data-thread-chip");
+  }
+});
