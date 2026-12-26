@@ -65,6 +65,7 @@ const ENTRIES: unknown[] = [
   { provider: "openrouter", openrouterModel: "a/b", openrouterApi: "decisions" }, { jobs: { roomRouting: true, meetingRouting: false } }, { jobs: { roomRouting: "on" } },
   { jobs: { evil: true } }, { workersAiAccountId: "0123456789abcdef0123456789abcdef" }, { provider: "custom", customBaseUrl: HTTPS }, { customKey: "k" },
   { workersAiToken: "k" }, { openrouterKey: "k" }, { providerKeys: { VENICE_API_KEY: "k" } }, { providerKeys: { A_KEY: "a", B_KEY: "b" } }, { providerKeys: { OMB_X_KEY: 5 } },
+  { profile: { computer: "local" } }, { profile: { computer: "vm" }, skills: [] }, { profile: { computer: "vm" }, key: "k" },
 ];
 /** One of each kind of write, allowed and not, to combine across sections. */
 const SEEDS: Array<[string, unknown]> = [
