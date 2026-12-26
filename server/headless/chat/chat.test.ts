@@ -178,6 +178,10 @@ describe("going from one conversation to another", () => {
     expect(chat.chat.place).toEqual(at("mochi", "k1"));
     await chat.press(CTRL("k"), "nib", KEYS.escape);
     expect(chat.chat.place).toEqual(at("mochi", "k1"));
+
+    const alone = await sit({ bots: [NIB], rooms: [], threads: { n1: [] }, at: at("nib", "n1") });
+    expect(await alone.press(CTRL("k"))).toContain("No other conversations yet");
+    expect(await alone.press("xyz")).toContain("Nothing by that name");
   });
 
   it("steps through the list at the side, and comes back to a bot where it was left", async () => {

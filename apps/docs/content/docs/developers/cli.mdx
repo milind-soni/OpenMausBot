@@ -28,14 +28,16 @@ You need Node.js 24 or newer. `npx openmausbot …` works without installing.
 |---|---|
 | In the desktop app on this computer | Open the app, then `openmausbot login` |
 | In MausBot Cloud or on your own server | `openmausbot login https://maus.example.com`, and allow it on the page that opens |
-| Nowhere yet, or you want no app | Start MausBot from the terminal, as below |
+| Nowhere yet, or you want no app | `openmausbot`. It asks which AI you use and [opens MausBot in your browser](/docs/self-hosting#start-it-by-hand). |
+
+In a script, start it without questions and wait until it is ready:
 
 ```sh
 openmausbot serve --no-pair &
 openmausbot doctor --wait 2m --port 8799
 ```
 
-This starts MausBot on this computer and waits until it is ready. It uses the Claude Code or Codex you are signed in to here. For an API key instead, run `openmausbot engine set claude --key-env ANTHROPIC_API_KEY --install`. Commands on the same computer need no `login`.
+It uses the Claude Code or Codex you are signed in to here. For an API key instead, run `openmausbot engine set claude --key-env ANTHROPIC_API_KEY --install`. Commands on the same computer need no `login`.
 
 ## Chat with your bots
 
@@ -373,7 +375,8 @@ CI then needs two variables, `OPENMAUSBOT_URL` and `OPENMAUSBOT_TOKEN`. This tok
 
 | Command | What it does |
 |---|---|
-| `openmausbot` | Sets MausBot up once, then opens it |
+| `openmausbot` | [Sets MausBot up once](/docs/self-hosting#start-it-by-hand), then opens it. It takes the options of `serve`. |
+| `setup` | Asks the setup questions again: your AI, its model and your phone. Stop MausBot first. |
 | `serve` | Starts it without questions. `--port 8799`, `--data-dir DIR`, `--label NAME`, `--no-pair`, `--no-open`, `--local`, and [a way in](/docs/self-hosting/networking): `--lan`, `--tailscale`, `--tunnel`, `--domain HOST`, `--public-url URL`, `--relay`. |
 | `pair`, `devices`, `access` | [Let a device or a person in](/docs/self-hosting/networking) |
 | `service install`, `service uninstall` | [Keeps it running after a restart](/docs/self-hosting/deploy-vps#other-ways-to-install) |

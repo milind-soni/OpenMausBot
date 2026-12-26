@@ -18,16 +18,32 @@ Use the same command next time. The first launch guides you through setup; later
 
 ## First launch
 
-The setup wizard uses Clack. Use ↑/↓ and Enter to select an option. Plain terminals show numbered choices instead.
+Use ↑/↓ and Enter to choose. Plain terminals show numbered choices instead.
 
 1. Choose ChatGPT/Codex, Claude Code, or an API service. Existing supported connections are also listed.
 2. Sign in with the provider, or paste an API key into the hidden prompt. Setup asks before installing a missing Codex or Claude CLI. Codex also offers device-code sign-in for a remote terminal. API choices include OpenAI, OpenRouter, Groq, and other OpenAI-compatible endpoints.
 3. Choose a model and save. An API connection asks permission to send a short test message, which the provider may charge for. Native CLI setup confirms sign-in; it does not test the chosen model with a message. Model access is checked when you send one.
 4. Optionally connect a phone, or choose **Skip for now**. Your AI setup is already saved before this step.
 
-The workspace then starts and opens its local address in a browser on this computer. On SSH or a computer without a graphical desktop, open the printed address using an appropriate connection instead. Automatic browser opening only uses the local address; `--no-open` disables it.
+The workspace then starts, opens its local address in a browser on this computer, and says how to get in:
 
-Keep the terminal open while using your bots. This runs a foreground server, not an installed background service. Ctrl-C stops the server without deleting saved work; closing the browser alone does not stop it. Bots keep working only while the computer and server are running.
+```text
+ ▐••▌ MausBot is running  0.1.217
+
+      Open   http://127.0.0.1:8799/pair#code=FQ2S-9YP8-E72W
+      Code   FQ2S-9YP8-E72W   if your browser asks; works once, until 16:53
+      Log    ~/.openmausbot/logs/server-1798197217840-77247.log
+
+      openmausbot chat    talk to your bots in a terminal
+      openmausbot pair    a code for another browser
+      openmausbot setup   change your AI or add a phone; stop MausBot first
+
+      Keep this window open. Ctrl+C stops MausBot; your work stays saved.
+```
+
+The code signs one browser in with full access. Every start makes a new one, and `openmausbot pair` makes another. On SSH or a computer without a graphical desktop, open the printed address using an appropriate connection instead. Automatic browser opening only uses the local address, without the code; `--no-open` disables it.
+
+Keep the terminal open while using your bots. This runs a foreground server, not an installed background service. Ctrl-C or closing the terminal window stops the server without deleting saved work; closing the browser alone does not stop it. Bots keep working only while the computer and server are running.
 
 Codex and Claude Code support agent tools. API-key connections currently support chat only. A ChatGPT or Claude subscription does not include separately billed API usage. Changing the saved default affects **new bots only**; existing bots and conversations keep their settings.
 
@@ -43,12 +59,13 @@ Choose one connection method:
 
 After the connection is ready:
 
-- **iPhone/iPad:** scan the QR with Camera to open Safari. If you already have the OpenMausBot iOS app, use its pairing scanner or paste the full link there.
-- **Android:** the QR is an app link, so scan it inside the OpenMausBot app. To use a browser instead, open the web address printed above it and type the code.
+- **iPhone/iPad:** scan the QR with Camera to open Safari, or inside the OpenMausBot iOS app if you have it.
+- **Android:** the QR is an app link, so scan it inside the OpenMausBot app.
+- **Without scanning:** open the web address printed below the QR on the phone and type the code.
 
 Choose **Connect** on the phone. Scanning alone is not a successful pairing. The code is private, single-use, and works for 10 minutes. Guided phone pairing grants client access for chat and approvals, not settings or pairing administration.
 
-If the workspace starts but its HTTPS check fails, the local workspace remains usable and no phone code is created. Fix the connection and run `openmausbot pair` in another terminal to try again. A missing account, connector, or Tailscale prerequisite can prevent startup; follow the printed error, or use `openmausbot --local`. To add phone access after skipping it, stop the server, run `openmausbot setup`, then start it again.
+If the workspace starts but its HTTPS check fails, the local workspace remains usable and no phone code is created. Fix the connection and run the printed `openmausbot pair --phone` command in another terminal to try again. A missing account, connector, or Tailscale prerequisite can prevent startup; follow the printed error, or use `openmausbot --local`. To add phone access after skipping it, stop the server, run `openmausbot setup`, then start it again.
 
 ## Commands
 
@@ -61,7 +78,7 @@ The examples below assume a global install; prefix them with `npx` otherwise.
 | `openmausbot --no-open` | Start without opening a browser. |
 | `openmausbot --local` | Ignore saved remote access for this launch; keep the saved choice for next time. |
 | `openmausbot --no-pair` | Suppress phone setup prompts and pairing invitations. This does **not** turn off saved remote access; use `--local` for that. |
-| `openmausbot pair` | Create another phone invitation while the configured workspace and HTTPS connection are running. |
+| `openmausbot pair` | Make a code for another browser while the workspace is running, or with `--phone` one for a phone while its HTTPS connection answers. |
 | `openmausbot devices` | List paired devices; `openmausbot devices revoke ID` signs one out. |
 | `openmausbot serve` | Start without onboarding prompts or automatic browser opening; specify remote-access flags explicitly for a service. |
 | `openmausbot account login` | Sign in to an OpenMausBot account for `--tunnel`; this does not sign in to an AI provider or start the tunnel. |
@@ -77,7 +94,7 @@ openmausbot setup --data-dir /path/to/omb-data --port 8799
 openmausbot --data-dir /path/to/omb-data --port 8799
 ```
 
-Setup needs an interactive terminal. Later starts can run without one once setup is complete. Stop a running server before changing its setup or access mode: `--local` does not turn off a remote connection belonging to a server that is already running. You do not need to delete configuration, bots, or conversations to reconfigure it.
+Setup needs an interactive terminal. Later starts can run without one once setup is complete. Stop a running server before changing its setup or access mode; `openmausbot setup` changes nothing while it runs. `--local` does not turn off a remote connection belonging to a server that is already running. You do not need to delete configuration, bots, or conversations to reconfigure it.
 
 ## Credentials and cancellation
 

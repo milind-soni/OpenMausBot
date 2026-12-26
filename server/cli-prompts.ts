@@ -1,10 +1,22 @@
-import { confirm as clackConfirm, isCancel, password, select, text } from "@clack/prompts";
+import { confirm as clackConfirm, isCancel, password, S_BAR, S_BAR_END, S_BAR_START, S_WARN, select, text } from "@clack/prompts";
 import { createInterface } from "node:readline";
 import { PassThrough, type Readable, type Writable } from "node:stream";
-import { stripVTControlCharacters } from "node:util";
+import { stripVTControlCharacters, styleText } from "node:util";
+
+import { span, type Depth, type Line, type Style } from "./terminal/style.ts";
+import { drawLines, LiveLines, TURN_MS, turning, type Terminal } from "./terminal/terminal.ts";
+import { wordRows } from "./terminal/text.ts";
+import { BASE_THEME as THEME } from "./terminal/theme.ts";
 
 export interface SetupIo {
-  log(line: string): void;
+  /** Everything up to `close` stands along one line down the screen. */
+  open(title: string): void;
+  close(words: string): void;
+  log(line: string, kind?: "problem"): void;
+  /** Shows the words while the task runs. */
+  working<T>(words: string, task: () => Promise<T>): Promise<T>;
+  /** Leaves the terminal to another program while the task runs. */
+  outside<T>(task: () => Promise<T>): Promise<T>;
   ask(question: string): Promise<string>;
   secret(question: string): Promise<string>;
   choose(question: string, options: readonly string[], defaultIndex?: number): Promise<number>;
@@ -23,7 +35,7 @@ type TerminalInput = Readable & {
   isRaw?: boolean;
   setRawMode?: (mode: boolean) => unknown;
 };
-type TerminalOutput = Writable & { isTTY?: boolean; columns?: number; rows?: number };
+type TerminalOutput = Writable & { isTTY?: boolean; columns?: number; rows?: number; getColorDepth?(): number };
 type PromptContext = { input: TerminalInput; output: TerminalOutput; signal: AbortSignal };
 
 function displayText(value: string, multiline = false): string {
@@ -42,6 +54,18 @@ function displayText(value: string, multiline = false): string {
   });
   // Log lines must not end in trailing spaces; question prompts keep spacing like "Key: ".
   return multiline ? withoutControls.replace(/[ \t]+(?=\n|$)/g, "") : withoutControls;
+}
+
+/** Up to the corner of a prompt that was cut off, emptied: Clack ends its frame, and then itself, with a new row. */
+const CORNER = "\u001b[2A\u001b[2K";
+
+/** The end of a question that only a prompt without a box needs. */
+const bare = (question: string): string => displayText(question).replace(/(?: \(hidden\))?:\s*$/, "");
+
+/** What a choice is called, with the words after its dash set back. */
+function choiceLabel(label: string): string {
+  const [name, ...note] = displayText(label).split(" \u2014 ");
+  return note.length ? `${name}${styleText("dim", ` \u2014 ${note.join(" \u2014 ")}`)}` : name!;
 }
 
 /** Readline has no output stream for secrets, so even pasted input is never echoed. */
@@ -69,9 +93,66 @@ function plainText(question: string, hidden: boolean, context: PromptContext): P
 }
 
 export function defaultSetupIo(input: TerminalInput = process.stdin, output: TerminalOutput = process.stdout): SetupIo {
-  const log = (line: string) => { output.write(`${displayText(line, true)}\n`); };
   const rich = () => output.isTTY === true && process.env.TERM !== "dumb" && process.env.NO_COLOR === undefined
     && (output.columns ?? 80) >= 30 && (output.rows ?? 24) >= 8;
+  const screen: Terminal = {
+    get depth() { return (output.getColorDepth?.() ?? 4) as Depth; },
+    columns: () => output.columns ?? 80, rows: () => output.rows ?? 24, write: (bytes) => { output.write(bytes); },
+  };
+  let framed = false;
+  /** A question was last: a row of air keeps its answer apart from what is said next. */
+  let answered = false;
+  /** The last row of a cancelled Clack prompt: its corner when it was cut off, else a row of air. */
+  let left: "corner" | "air" | undefined;
+  const beside = (sign: string, words = "", style?: Style): Line => [span(sign, style ?? THEME.rule), ...(words ? [span(`  ${words}`)] : [])];
+  const draw = (lines: readonly Line[]) => { output.write(`${drawLines(screen, lines)}\n`); };
+  const drawn = () => framed && rich();
+  const along = (words: string, first: Line[], sign: string, style?: Style): Line[] =>
+    [...first, ...displayText(words, true).split("\n").flatMap((row) => wordRows(row, screen.columns() - 4)).map((row, at) => (at === 0 ? beside(sign, row, style) : beside(S_BAR, row)))];
+
+  const open: SetupIo["open"] = (title) => {
+    framed = true;
+    if (rich()) draw([[], [span(S_BAR_START, THEME.rule), span(`  ${displayText(title)}`, THEME.strong)]]);
+    else output.write(`\n${displayText(title)}\n\n`);
+  };
+  const log: SetupIo["log"] = (line, kind) => {
+    if (!drawn()) output.write(`${displayText(line, true)}\n`);
+    else draw(along(line, answered || kind ? [beside(S_BAR)] : [], kind ? S_WARN : S_BAR, kind && THEME.warn));
+    answered = false;
+  };
+  const close: SetupIo["close"] = (words) => {
+    if (drawn() && left === "corner") output.write(CORNER);
+    if (drawn()) draw([...(left === "air" ? [] : [beside(S_BAR)]), ...along(words, [], S_BAR_END).map((row, at) => (at === 0 ? row : [span(" "), ...row.slice(1)]))]);
+    else output.write(`\n${displayText(words, true)}\n`);
+    framed = false;
+    left = undefined;
+  };
+  const working: SetupIo["working"] = async (words, task) => {
+    const live = drawn() ? new LiveLines(screen) : undefined;
+    if (!live) log(words);
+    const turn = () => live?.draw([...(answered ? [beside(S_BAR)] : []), [span(turning(), THEME.accent), span(`  ${displayText(words)}`, THEME.muted)]]);
+    let stop = () => {};
+    const stopped = new Promise<never>((_resolve, reject) => { stop = () => reject(new SetupCancelled()); });
+    process.once("SIGINT", stop);
+    const timer = setInterval(turn, TURN_MS);
+    turn();
+    try {
+      return await Promise.race([task(), stopped]);
+    } finally {
+      process.removeListener("SIGINT", stop);
+      clearInterval(timer);
+      live?.clear();
+    }
+  };
+  const outside: SetupIo["outside"] = async (task) => {
+    output.write("\n");
+    try {
+      return await task();
+    } finally {
+      output.write("\n");
+      answered = false;
+    }
+  };
 
   const run = <T>(prompt: (context: PromptContext) => Promise<T | symbol>): Promise<T> => {
     if (!input.isTTY || !input.setRawMode) throw new Error("Setup needs an interactive terminal.");
@@ -118,6 +199,8 @@ export function defaultSetupIo(input: TerminalInput = process.stdin, output: Ter
         input.resume();
         const value = await pending;
         settled = true;
+        answered = true;
+        left = failure ? "corner" : isCancel(value) ? "air" : undefined;
         if (failure) throw failure;
         if (isCancel(value)) throw new SetupCancelled();
         return value as T;
@@ -140,10 +223,10 @@ export function defaultSetupIo(input: TerminalInput = process.stdin, output: Ter
   };
 
   const ask: SetupIo["ask"] = (question) => run((context) => rich()
-    ? text({ ...context, message: displayText(question) })
+    ? text({ ...context, message: bare(question) })
     : plainText(displayText(question), false, context));
   const secret: SetupIo["secret"] = (question) => run((context) => rich()
-    ? password({ ...context, message: displayText(question), mask: "*" })
+    ? password({ ...context, message: bare(question), mask: "*" })
     : plainText(displayText(question), true, context));
 
   const choose: SetupIo["choose"] = async (question, options, defaultIndex = 0) => {
@@ -154,7 +237,7 @@ export function defaultSetupIo(input: TerminalInput = process.stdin, output: Ter
     if (rich()) return run((context) => select({
       ...context,
       message: displayText(question),
-      options: options.map((label, value) => ({ value, label: displayText(label) })),
+      options: options.map((label, value) => ({ value, label: choiceLabel(label) })),
       initialValue: defaultIndex,
       maxItems: 7,
     }));
@@ -189,5 +272,5 @@ export function defaultSetupIo(input: TerminalInput = process.stdin, output: Ter
       log("Enter yes or no.");
     }
   };
-  return { log, ask, secret, choose, confirm };
+  return { open, close, log, working, outside, ask, secret, choose, confirm };
 }

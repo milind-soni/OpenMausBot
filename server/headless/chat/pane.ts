@@ -2,7 +2,7 @@ import { redactSecretsInText } from "../../../shared/redact.ts";
 import { markdown } from "../../terminal/markdown.ts";
 import type { Line } from "../../terminal/style.ts";
 import type { LiveTurn } from "../live.ts";
-import { blocksOf, measure, said, type Block, type TranscriptLook } from "../transcript.ts";
+import { blocksOf, measure, said, speaks, type Block, type TranscriptLook } from "../transcript.ts";
 import { Approval } from "./approval.ts";
 import { openCards, type Card } from "./card.ts";
 import type { Conversation } from "./conversation.ts";
@@ -147,7 +147,7 @@ export class Pane {
     const last = of.findLast((message) => message.kind !== "digest" && message.kind !== "subagent");
     return [...this.laid.blocks,
       ...live.flatMap((reply, at): Block[] => {
-        const before = at > 0 ? live[at - 1]!.botId : last?.role === "bot" && last.kind === "text" ? last.from?.botId : null;
+        const before = at > 0 ? live[at - 1]!.botId : speaks(last) ? last!.from?.botId : null;
         const text = redactSecretsInText(reply.text);
         return text.trim() ? [{ id: `live:${reply.itemId ?? at}`, lines: said(look.bot(reply.botId), markdown(text, measure(look), look.theme), look, before === null || before !== reply.botId) }] : [];
       }),

@@ -1,11 +1,11 @@
 import { redactSecretsInText } from "../../shared/redact.ts";
+import { FACE_MS } from "../terminal/faces.ts";
 import { span, type Line } from "../terminal/style.ts";
 import { drawLines, LiveLines } from "../terminal/terminal.ts";
 import { BASE_THEME as THEME } from "../terminal/theme.ts";
 import { EXIT, usageError } from "./args.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 import { botComputer } from "./fleet.ts";
-import { FACE_MS } from "./job-watch.ts";
 import { stepWords } from "./live.ts";
 import { redactDeep } from "./output.ts";
 import { roster } from "./roster.ts";

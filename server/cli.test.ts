@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyStartupPreferences, parseArgs, runAccess, runLogin, runOnboardingCommand, serverEntry, type CliOptions, verifyPhoneEndpoint } from "./cli.ts";
 import { serveReadyTimeoutMs, uiDirectory } from "./headless/args.ts";
-import { browserSignInLines, formatSessions, pairingBlock, qrToString, untilText } from "./cli-pairing.ts";
+import { formatSessions, pairingBlock, qrToString, untilText } from "./cli-pairing.ts";
 import { reachableAddresses } from "./lan-address.ts";
 import { readAdminActivityRange } from "./admin-activity.ts";
 import { SetupCancelled } from "./cli-prompts.ts";
@@ -144,14 +144,6 @@ describe("openmausbot command line", () => {
       expect(untilText(now + 10 * 60_000, now)).not.toMatch(/tomorrow|minutes/);
       expect(untilText(now + 24 * 3_600_000, now)).toMatch(/^tomorrow /);
     });
-
-    it("signs a browser on this computer in during the guided start", () => {
-      const local = "http://127.0.0.1:8799/pair#code=ABCD-EFGH-JKLM";
-      const guided = browserSignInLines(local, "ABCD-EFGH-JKLM", Date.now() + 60_000);
-      expect(guided).toContain(local);
-      expect(guided).toContain("ABCD-EFGH-JKLM");
-      expect(guided).toContain("openmausbot pair");
-    });
   });
 
   it("lists sessions as a table with relative last-seen times", () => {
@@ -281,7 +273,11 @@ describe("terminal onboarding commands", () => {
   const phoneSetup = vi.fn<NonNullable<NonNullable<Parameters<typeof runOnboardingCommand>[3]>["phoneSetup"]>>();
   const running = vi.fn().mockResolvedValue(false);
   const open = vi.fn().mockResolvedValue(true);
-  const flow = { phoneSetup, running, open };
+  const prompts = {
+    open: vi.fn(), close: vi.fn(), log: vi.fn(), ask: vi.fn(), secret: vi.fn(), choose: vi.fn(), confirm: vi.fn(),
+    working: async <T>(_words: string, task: () => Promise<T>) => task(), outside: async <T>(task: () => Promise<T>) => task(),
+  };
+  const flow = { phoneSetup, running, open, prompts };
   beforeEach(() => {
     phoneSetup.mockImplementation(async (options) => ({ options }));
     running.mockResolvedValue(false);
@@ -299,10 +295,11 @@ describe("terminal onboarding commands", () => {
       return true;
     });
     expect(await runOnboardingCommand(options, output, serve, flow)).toBe(0);
-    expect(setup.runSetup).toHaveBeenCalledWith({ dataDir: options.dataDir, port: options.port });
+    expect(setup.runSetup).toHaveBeenCalledWith({ dataDir: options.dataDir, port: options.port }, prompts);
     expect(setup.isSetupComplete).not.toHaveBeenCalled();
     expect(serve).not.toHaveBeenCalled();
-    expect(output.log).toHaveBeenCalledWith(expect.stringContaining("Start with: openmausbot"));
+    expect(prompts.close).toHaveBeenCalledExactlyOnceWith(`All set. Start with: openmausbot --port 18451 --data-dir ${options.dataDir}`);
+    expect(output.log).not.toHaveBeenCalled();
     expect(phoneSetup).toHaveBeenCalledOnce();
     expect(setup.saveCliStartup).toHaveBeenCalledWith(options.dataDir, { access: "local" });
   });
@@ -323,10 +320,13 @@ describe("terminal onboarding commands", () => {
     terminal(false);
     preserveEnv();
     setup.isSetupComplete.mockResolvedValue(true);
+    setup.readCliStartup.mockReturnValue({ access: "local" });
     const serve = vi.fn().mockResolvedValue(7);
-    expect(await runOnboardingCommand(command("start"), io(), serve, flow)).toBe(7);
+    const output = io();
+    expect(await runOnboardingCommand(command("start"), output, serve, flow)).toBe(7);
     expect(setup.runSetup).not.toHaveBeenCalled();
     expect(serve).toHaveBeenCalledOnce();
+    expect(output.log.mock.calls).toEqual([["\nWelcome back. Using your saved AI connection."]]);
   });
 
   it.each(["setup", "start"] as const)("refuses an unconfigured %s without a terminal", async (name) => {
@@ -369,17 +369,16 @@ describe("terminal onboarding commands", () => {
     expect(serve).toHaveBeenLastCalledWith(expect.objectContaining({ tunnel: true, phone: "android" }));
   });
 
-  it("keeps the provider setup but does not start if phone setup is cancelled", async () => {
+  it.each(["start", "setup"] as const)("keeps the provider setup but does not start if phone setup is cancelled (%s)", async (name) => {
     terminal(true);
     preserveEnv();
     setup.runSetup.mockResolvedValue(true);
     phoneSetup.mockRejectedValue(new SetupCancelled());
     const serve = vi.fn();
-    const output = io();
-    expect(await runOnboardingCommand(command("start"), output, serve, flow)).toBe(130);
+    expect(await runOnboardingCommand(command(name), io(), serve, flow)).toBe(130);
     expect(serve).not.toHaveBeenCalled();
     expect(setup.saveCliStartup).not.toHaveBeenCalled();
-    expect(output.log).toHaveBeenCalledWith(expect.stringContaining("already saved is kept"));
+    expect(prompts.close).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(name === "setup" ? /^Setup stopped\. Your AI is saved; openmausbot setup --port 18451 / : /^Setup stopped\. Your AI is saved; openmausbot --port 18451 /));
   });
 
   it("reopens an already-running workspace without setup, pairing, or a second server", async () => {
@@ -392,6 +391,18 @@ describe("terminal onboarding commands", () => {
     expect(setup.runSetup).not.toHaveBeenCalled();
     expect(phoneSetup).not.toHaveBeenCalled();
     expect(serve).not.toHaveBeenCalled();
+  });
+
+  it("asks for a running workspace to be stopped before setup, and changes nothing", async () => {
+    terminal(true);
+    preserveEnv();
+    running.mockResolvedValue(true);
+    const output = io();
+    const options = command("setup");
+    expect(await runOnboardingCommand(options, output, vi.fn(), flow)).toBe(1);
+    expect(output.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`openmausbot setup --port 18451 --data-dir ${options.dataDir}`));
+    expect(setup.runSetup).not.toHaveBeenCalled();
+    expect(phoneSetup).not.toHaveBeenCalled();
   });
 
   it("honors --no-pair and --no-open without saving an access choice", async () => {

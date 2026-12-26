@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { lineText, lineWidth } from "../terminal/style.ts";
 import { BASE_THEME, themeOn } from "../terminal/theme.ts";
+import { helperIntroMessage } from "../default-bot.ts";
 import { blocksOf, itemsOf, spaced, typed, type TranscriptLook } from "./transcript.ts";
 
 type Rec = Record<string, any>;
@@ -55,6 +56,38 @@ describe("a conversation in the terminal", () => {
             ▌ · Asia
 
             Earlier context summarized"
+    `);
+  });
+
+  it("lets MausBot say hello in its own words, with what to ask it until the person has written", () => {
+    const hello = message(helperIntroMessage({ name: "MausBot", chiefOfStaff: true }));
+    const found = message({ text: "I looked around and nothing's waiting on you yet." });
+    expect(drawn([hello, found], { elsewhere: [] })).toMatchInlineSnapshot(`
+      " ▐••▌ Hey! I'm MausBot. I'm new here.
+            I'm here to be your Chief of Staff. I can manage your
+            other bots. Task me with anything. I'll make sure it
+            gets to the right bot. I'm taking a look around to
+            see if there's anything I can pick up for you. I'll
+            follow up in a moment.
+
+            · What are my bots up to?
+            · Set up a bot for my inbox
+            · Make me a morning routine
+            · How do I connect my email?
+
+            I looked around and nothing's waiting on you yet."
+    `);
+    expect(drawn([hello, found, message({ role: "user", text: "Make me a morning routine" })], { elsewhere: [] })).toMatchInlineSnapshot(`
+      " ▐••▌ Hey! I'm MausBot. I'm new here.
+            I'm here to be your Chief of Staff. I can manage your
+            other bots. Task me with anything. I'll make sure it
+            gets to the right bot. I'm taking a look around to
+            see if there's anything I can pick up for you. I'll
+            follow up in a moment.
+
+            I looked around and nothing's waiting on you yet.
+
+       › Make me a morning routine"
     `);
   });
 

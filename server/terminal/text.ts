@@ -41,6 +41,19 @@ export function plainLines(text: string): string[] {
 
 export const oneLineOf = (text: string): string => plainLines(text).join(" ").replace(/\s+/g, " ").trim();
 
+/** Broken between words only, so an address or a command that has a row to itself can still be copied whole. */
+export function wordRows(words: string, columns: number): string[] {
+  const rows: string[] = [];
+  let row = "";
+  for (const word of words.split(" ")) {
+    if (row && textWidth(`${row} ${word}`) > columns) {
+      rows.push(row);
+      row = word;
+    } else row = row ? `${row} ${word}` : word;
+  }
+  return [...rows, row];
+}
+
 const widths = new Map<string, number>();
 
 export function glyphWidth(glyph: string): number {

@@ -26,6 +26,11 @@ export function terminalOn(stream: Stream, env: NodeJS.ProcessEnv = process.env)
   };
 }
 
+const TURNING = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+export const TURN_MS = 90;
+/** The sign in front of words that wait for something; it turns every `TURN_MS`. */
+export const turning = (now = Date.now()): string => TURNING[Math.floor(now / TURN_MS) % TURNING.length]!;
+
 export const drawLines = (terminal: Terminal, lines: readonly Line[]): string => lines.map((line) => encode(line, terminal.depth)).join("\n");
 
 const HIDE = "\u001b[?25l";

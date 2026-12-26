@@ -438,7 +438,8 @@ Desktop-only for now (needs the Mac/Linux app):
 
 `npx openmausbot start` (or plain `npx openmausbot`) is the guided start. It
 asks for AI access, an account or API key, and the default model, then opens
-the workspace in this machine's browser. `setup` only configures, and `serve`
+the workspace in this machine's browser, and runs until Ctrl-C or until its
+window closes or its SSH connection ends. `setup` only configures, and `serve`
 starts without questions from the saved configuration and the flags you give
 it (for services and scripts). The [setup guide](cli-onboarding.md) explains
 the choices. The npm package does not include engine CLIs (`claude`,
