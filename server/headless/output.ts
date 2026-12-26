@@ -1,11 +1,12 @@
 // With --json, stdout carries exactly one JSON document, errors included ({ ok: false, error, hint, exitCode }); progress
 // goes to stderr, dropped by --quiet. Every printed string passes through the transcript's secret redaction. A person's
-// terminal gets the same answers drawn; a pipe, a file and CI get the plain lines, which scripts read.
+// terminal gets the same answers drawn; a pipe, a file, CI and a bot's shell get the plain lines, which scripts read.
 import { redactSecretsInText } from "../../shared/redact.ts";
 import { span, type Line } from "../terminal/style.ts";
-import { drawLines, LiveLines, terminalOn, type Terminal } from "../terminal/terminal.ts";
+import { drawLines, LiveLines, type Terminal } from "../terminal/terminal.ts";
 import { BASE_THEME } from "../terminal/theme.ts";
 import type { HeadlessError } from "./args.ts";
+import { personsTerminal } from "./bot-shell.ts";
 import { decorated, errorLines, type View } from "./view.ts";
 
 export interface HeadlessIo {
@@ -18,7 +19,7 @@ export interface HeadlessIo {
 
 export function processIo(): HeadlessIo {
   return {
-    screen: { out: terminalOn(process.stdout), err: terminalOn(process.stderr) },
+    screen: { out: personsTerminal(process.stdout), err: personsTerminal(process.stderr) },
     out: (text) => { process.stdout.write(`${text}\n`); },
     err: (text) => { process.stderr.write(`${text}\n`); },
     readStdin: async () => {

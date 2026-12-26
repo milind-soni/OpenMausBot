@@ -1,10 +1,11 @@
 import { cliCommand, cliPrefix } from "../cli-invocation.ts";
 import { usage, USAGE } from "../cli-usage.ts";
 import { hang, lineWidth, span, type Line } from "../terminal/style.ts";
-import { drawLines, terminalOn } from "../terminal/terminal.ts";
+import { drawLines } from "../terminal/terminal.ts";
 import { textWidth } from "../terminal/text.ts";
 import { BASE_THEME as THEME } from "../terminal/theme.ts";
 import { COMMAND_NAMES, EXIT, usageError } from "./args.ts";
+import { personsTerminal } from "./bot-shell.ts";
 import { closest, didYouMean } from "./closest.ts";
 import { ABOUT, SERVER_COMMANDS, TOP_LEVEL } from "./command-names.ts";
 import { columnsFor, decorated, errorLines, prose, READABLE, view } from "./view.ts";
@@ -118,7 +119,7 @@ export function refuse(error: string, argv: readonly string[]): number {
   const unknownOption = /^unknown argument "--([^"]+)"$/.exec(error)?.[1];
   const meant = error.startsWith("unknown command") ? closest(typed, TOP_LEVEL).map((name) => cliCommand(name))
     : unknownOption ? closest(unknownOption, flagsOf(typed)).map((name) => `--${name}`) : [];
-  const terminal = terminalOn(process.stderr);
+  const terminal = personsTerminal(process.stderr);
   const guess = meant.length ? `Did you mean ${meant.join(" or ")}?` : "";
   console.error(terminal
     ? drawLines(terminal, errorLines({ message: error, hint: `${guess ? `${guess} ` : ""}${cliCommand("help")} lists the commands`, exitCode: EXIT.usage }, terminal.columns()))
@@ -128,7 +129,7 @@ export function refuse(error: string, argv: readonly string[]): number {
 
 /** `openmausbot --help`: the whole text for a pipe; one screen, or the one command asked about, for a person. */
 export function showUsage(argv: readonly string[]): number {
-  const terminal = terminalOn(process.stdout);
+  const terminal = personsTerminal(process.stdout);
   if (!terminal) {
     console.log(usage(cliPrefix()));
     return EXIT.done;

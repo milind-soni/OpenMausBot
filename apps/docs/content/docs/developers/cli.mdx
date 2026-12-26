@@ -211,7 +211,7 @@ Answer in the app. No command can approve for you.
 
 ## Read the result in a script
 
-`--json` prints one JSON document. Progress goes to stderr, one JSON object per line, and `--quiet` turns it off. Without `--json`, a pipe, a file and CI get plain lines with no colours or drawings.
+`--json` prints one JSON document. Progress goes to stderr, one JSON object per line, and `--quiet` turns it off. Without `--json`, a pipe, a file, CI and a bot's own shell get plain lines with no colours or drawings.
 
 ```sh
 openmausbot run Vera "Check this line: the workshop costs £40." --json --quiet | jq -r .reply.text

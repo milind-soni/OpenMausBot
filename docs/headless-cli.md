@@ -132,9 +132,9 @@ Colours follow your terminal's own; `NO_COLOR=1` turns them off, and
 ## Output and exit codes
 
 An output that is a pipe or a file gets the plain form below, and so does
-everything in CI (`CI` is set) and with `TERM=dumb`. That form stays as it is
-when the drawing above changes. With only stdout piped you still see the
-progress drawn.
+everything in CI (`CI` is set), with `TERM=dumb` and in a bot's own shell. That
+form stays as it is when the drawing above changes. With only stdout piped you
+still see the progress drawn.
 
 Without `--json` you get plain lines. With `--json` you get exactly one JSON
 document on stdout, a failure included (`{ "ok": false, "error", "hint",
