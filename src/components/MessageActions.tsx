@@ -297,7 +297,7 @@ export function MessageActions({
           {copyFeedback ? <CopyFeedbackIcon state={copyFeedback.state} {...ACTION_ICON} /> : drawn && <Ellipsis {...ACTION_ICON} aria-hidden="true" />}
         </button>
       )}
-      <span role="status" className="sr-only">{copyLabel}</span>
+      {copyLabel && <span role="status" className="sr-only">{copyLabel}</span>}
       {menuOpen && (
         <div
           ref={menuRef}

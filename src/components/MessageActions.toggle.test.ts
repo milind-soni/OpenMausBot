@@ -131,7 +131,7 @@ describe("message actions row", () => {
     expect(tray().querySelector("[role=status]")?.textContent).toBe("Copied");
     await act(async () => { vi.advanceTimersByTime(COPY_FEEDBACK_MS); });
     expect(more().querySelector("svg.check-in")).toBeNull();
-    expect(tray().querySelector("[role=status]")?.textContent).toBe("");
+    expect(tray().querySelector("[role=status]")).toBeNull();
   });
 
   it("shows a menu copy failure even without hover and then restores More", async () => {
@@ -146,7 +146,7 @@ describe("message actions row", () => {
     await act(async () => { vi.advanceTimersByTime(COPY_FEEDBACK_MS); });
     expect(more().querySelector("svg.text-danger")).toBeNull();
     expect(more().title).toBe("Message actions");
-    expect(tray().querySelector("[role=status]")?.textContent).toBe("");
+    expect(tray().querySelector("[role=status]")).toBeNull();
   });
 
   it("closes the menu on Escape", async () => {

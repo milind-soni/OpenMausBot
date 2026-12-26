@@ -144,7 +144,7 @@ describe.each(["bot", "group"] as const)("a %s conversation", (kind) => {
     await vi.waitFor(() => {
       for (const message of messages) {
         const row = rowFor(message);
-        expect(row.querySelector("[role=status]")?.textContent).toBe("");
+        expect(row.querySelector("[role=status]")).toBeNull();
         expect(row.querySelector("[aria-haspopup=menu]")?.getAttribute("title")).toBe(t("chat.messageActions"));
       }
     }, { timeout: 2500 });
