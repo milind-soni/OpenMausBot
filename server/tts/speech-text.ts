@@ -86,6 +86,35 @@ function shortenPaths(text: string, limit = Infinity): string {
   return out.slice(0, limit);
 }
 
+function speakLinks(text: string, kind: "image" | "link"): string {
+  const labels = kind === "image" ? /!\[([^\]]*)(\]\()?/g : /\[([^\]]+)(\]\()?/g;
+  let result = "";
+  let cursor = 0;
+  for (let match; (match = labels.exec(text));) {
+    if (!match[2]) continue;
+    let depth = 1;
+    let end = labels.lastIndex;
+    while (depth && end < text.length) {
+      const char = text[end++];
+      if (char === "\\") end++;
+      else if (char === "(") depth++;
+      else if (char === ")") depth--;
+    }
+    if (depth) break;
+    result += text.slice(cursor, match.index);
+    const label = match[1]!;
+    if (kind === "image") {
+      const description = stripEmphasis(label);
+      result += description ? `. (image: ${description}) ` : ". (an image) ";
+    } else {
+      result += label;
+    }
+    cursor = end;
+    labels.lastIndex = end;
+  }
+  return result + text.slice(cursor);
+}
+
 const ENDS_SENTENCE = /[.!?:;]\s*$/;
 
 export function speakable(input: string): string {
@@ -98,12 +127,8 @@ export function speakable(input: string): string {
   text = stripEmphasis(text);
 
   // Images before links: the syntax differs by one character.
-  text = text.replace(/!\[([^\]]*)(?:\]\([^)]*(\)?))?/g, (whole, alt: string, closed?: string) => {
-    if (!closed) return whole;
-    const description = stripEmphasis(alt);
-    return description ? `. (image: ${description}) ` : ". (an image) ";
-  });
-  text = text.replace(/\[([^\]]+)(?:\]\([^)]*(\)?))?/g, (whole, label: string, closed?: string) => (closed ? label : whole));
+  text = speakLinks(text, "image");
+  text = speakLinks(text, "link");
   text = text.replace(/<https?:\/\/[^>\s]+(>?)/g, (whole, closed: string) => (closed ? " a link " : whole));
   text = text.replace(/\bhttps?:\/\/\S+/g, " a link ");
 

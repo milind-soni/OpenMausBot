@@ -25,6 +25,16 @@ describe("speakable", () => {
     );
   });
 
+  it.each([
+    ["Read [Mercury](https://example.com/Mercury_(planet)) next.", "Read Mercury next."],
+    ["See ![*map*](img_(new).png) and [notes](v2(pre(view))/a).", "See. (image: map) and notes."],
+    ["Read [one](a\\)b) and [two](a\\(b).", "Read one and two."],
+    ["Still writing [notes](a(b)", "Still writing [notes](a(b)"],
+  ])("speaks the label of a complete link in %j", (input, expected) => {
+    expect(speakable(input)).toBe(expected);
+    expect(toUtterances(input).join(" ")).toBe(expected);
+  });
+
   it("turns a bare URL into a noun", () => {
     expect(speakable("Deployed to https://openmausbot.example.com/status now")).toBe(
       "Deployed to a link now",
