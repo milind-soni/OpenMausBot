@@ -45,6 +45,11 @@ posixOnly("mid-turn steering e2e", () => {
   const askedAt = (botId: string, threadId: string) => (readRegistry(join(home, ".openmausbot")).bots as any[])
     .find((bot) => bot.id === botId).tasks.find((task: any) => task.threadId === threadId).askedAt;
   const PAIRED = { name: "Safari on Mac", id: expect.stringMatching(/^p_[\w-]{22}$/) };
+  /** A thread's native log; asked for its events, the server first writes the lines it still holds. */
+  const nativeLog = async (threadId: string): Promise<any[]> => {
+    expect((await api("GET", `/api/threads/${threadId}/events?limit=1`)).status).toBe(200);
+    return readFileSync(join(home, ".openmausbot", "native", `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  };
   /** A codex turn's command started, so the turn is live with no card waiting. */
   const codexCommandRunning = (threadId: string) => {
     try {
@@ -564,13 +569,7 @@ posixOnly("mid-turn steering e2e", () => {
         "the attached follow-up to settle",
       );
 
-      const nativeRows = readFileSync(
-        join(home, ".openmausbot", "native", `${waiting}.ndjson`),
-        "utf8",
-      )
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
+      const nativeRows = await nativeLog(waiting);
       // A new session's first message also carries the volatile half of the bot's instructions: read it as the prompt.
       const followUp = splitLaunchNote(nativeRows
         .filter((row) => row.dir === "out" && row.source === "claude.sdk.message")
@@ -623,8 +622,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(replies).toHaveLength(1);
     expect(withoutTurnClock(replies[0].text)).toBe(`reply to: first + steered: [image] and look at this\n\n<attached-file path="${imagePath}" name="shot.png" />`);
 
-    const nativeRows = readFileSync(join(home, ".openmausbot", "native", `${created.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = await nativeLog(created.threadId);
     const steerRow = nativeRows.filter((row) =>
       row.dir === "out" && row.source === "claude.sdk.message" && Array.isArray(row.msg?.message?.content),
     ).at(-1)?.msg;
@@ -677,13 +675,7 @@ posixOnly("mid-turn steering e2e", () => {
       (await getGroup())?.messages.filter((m: any) => m.role === "bot" && m.kind === "text" && m.text?.startsWith("reply to:")),
     ).toHaveLength(2);
 
-    const nativeRows = readFileSync(
-      join(home, ".openmausbot", "native", `${room.threadId}.ndjson`),
-      "utf8",
-    )
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const nativeRows = await nativeLog(room.threadId);
     const followUp = nativeRows
       .filter((row) => row.dir === "out" && row.source === "claude.sdk.message")
       .at(-1)?.msg;
@@ -779,7 +771,7 @@ posixOnly("mid-turn steering e2e", () => {
     }
     expect(second.status).toBe(202);
     expect(second.body.steered).toBe(true);
-    const steerRow = nativeRows().find((row) => row.dir === "out" && row.msg?.method === "session/prompt" && row.msg.params.prompt[0].text.startsWith("/steer "));
+    const steerRow = (await nativeLog(created.threadId)).find((row) => row.dir === "out" && row.msg?.method === "session/prompt" && row.msg.params.prompt[0].text.startsWith("/steer "));
     expect(steerRow?.msg.params.prompt[0].text).toContain("and also this");
 
     await waitFor(async () => (await getBot(created.id)).busy === false, "the steered Hermes turn to settle");
@@ -811,8 +803,7 @@ posixOnly("mid-turn steering e2e", () => {
     const steered = (await getBot(created.id)).messages.find((m: any) => m.text === "and also this");
     expect(steered.steered).toBe(true);
 
-    const nativeRows = readFileSync(join(home, ".openmausbot", "native", `${created.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = await nativeLog(created.threadId);
     const steerRow = nativeRows.find((row) => row.dir === "out" && row.msg?.method === "turn/steer")?.msg;
     expect(steerRow?.params).toMatchObject({
       threadId: "codex-thread-1",
@@ -919,8 +910,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(folded?.steered).toBe(true);
     expect(folded?.sender).toEqual(PAIRED);
 
-    const nativeRows = readFileSync(join(home, ".openmausbot", "native", `${room.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = await nativeLog(room.threadId);
     const steerRow = nativeRows.find((row) => row.dir === "out" && row.msg?.method === "turn/steer")?.msg;
     expect(steerRow?.params).toMatchObject({ input: [{ type: "text", text: "steer these room words" }] });
 
@@ -1003,8 +993,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(steered.body.steered).toBe(true);
     expect(steered.body.queueIds).toEqual([replying.body.queueId, plain.body.queueId]);
 
-    const nativeRows = readFileSync(join(home, ".openmausbot", "native", `${room.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = await nativeLog(room.threadId);
     const foldRow = nativeRows.find((row) => row.dir === "out" && row.msg?.method === "turn/steer")?.msg;
     const foldedText = foldRow?.params.input.map((block: any) => block.text).join("\n") ?? "";
     expect(foldedText).toContain("steer this reply line");
@@ -1060,8 +1049,7 @@ posixOnly("mid-turn steering e2e", () => {
     await api("POST", `/api/groups/${room.id}/interrupt`, {});
     await waitFor(async () => (await getGroup())?.working === false, "the drained attachment turn to settle");
 
-    const nativeRows = readFileSync(join(home, ".openmausbot", "native", `${room.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = await nativeLog(room.threadId);
     expect(nativeRows.filter((row) => row.dir === "out" && row.msg?.method === "turn/steer")).toHaveLength(0);
   }, 40_000);
 
@@ -1109,8 +1097,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(replies).toHaveLength(1);
     expect(replies[0].text).toContain("+ steered: [image] what about this one");
 
-    const nativeRows = readFileSync(join(home, ".openmausbot", "native", `${room.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = await nativeLog(room.threadId);
     const steerRow = nativeRows.filter((row) =>
       row.dir === "out" && row.source === "claude.sdk.message" && Array.isArray(row.msg?.message?.content),
     ).at(-1)?.msg;
@@ -1155,8 +1142,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(still.body.steered).toBeUndefined();
     expect((await getBot(created.id)).busy).toBe(true);
     expect((await getBot(created.id)).messages.some((m: any) => m.text === imageText)).toBe(false);
-    const nativeRows = readFileSync(join(home, ".openmausbot", "native", `${created.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = await nativeLog(created.threadId);
     expect(nativeRows.filter((row) => row.dir === "out" && row.msg?.method === "turn/steer")).toHaveLength(0);
 
     expect((await api("DELETE", `/api/bots/${created.id}/queue/${queued.body.queueId}`, { threadId: created.threadId })).status).toBe(200);

@@ -18,9 +18,10 @@ import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport
 import { offeredModels } from "./config-options.ts";
 import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
 import { disableOpenCodeAutomations, parseJsonc } from "./opencode-config.ts";
+import { catalogPrices, isFreeOfGoLimit, preferredOpenCodeFallback, preferredOpenCodeModel } from "./opencode-free-models.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
 import { parseVersionTriple, versionFromProbe } from "./version-probe.ts";
-import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel, UNMARKED_FREE_GO_MODEL } from "../../../shared/opencode-model-id.ts";
+import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
 import {
   declareLiveOpenCodeModels,
   keepOpenCodeModelsFresh,
@@ -57,8 +58,6 @@ export const OPENCODE_STEER: AcpRequestSteer = {
 };
 
 const NO_MODELS: ModelCatalog = { default: "", options: [] };
-
-const catalogPrices = new WeakMap<ModelCatalog, Pick<ParsedModels, "free" | "paid">>();
 
 const DISCOVERY_PROBE_TTL_MS = 30_000;
 /** How long a listing OpenCode 2 runs stays open for its own catalog refresh to land (2.2.5 fetched 11 MB in 4 s). */
@@ -190,26 +189,6 @@ function localModelRecord(record: Record<string, unknown>): boolean {
   } catch {
     return false;
   }
-}
-
-export function isFreeOpenCodeModel(id: string, catalog?: ModelCatalog): boolean {
-  const prices = catalog && catalogPrices.get(catalog);
-  if (prices?.free.includes(id)) return true;
-  if (prices?.paid.includes(id)) return false;
-  return /(?:^|[-_/])free$/iu.test(id);
-}
-
-/** Whether Go's allowance leaves this model out: "If you reach the usage limit, you can continue using the free models" (opencode.ai/docs/go). */
-export const isFreeOfGoLimit = (id: string, catalog?: ModelCatalog): boolean => isFreeOpenCodeModel(id, catalog)
-  || (id === UNMARKED_FREE_GO_MODEL && !(catalog && catalogPrices.get(catalog)?.paid.includes(id)));
-
-/** OpenCode 2 with a key picks a paid model on its own, so a free model wins unless the catalog is all paid. */
-export function preferredOpenCodeModel(offered: readonly string[], current?: string | null, catalog?: ModelCatalog): string {
-  if (current && offered.includes(current) && isFreeOpenCodeModel(current, catalog)) return current;
-  const free = offered.filter((id) => isFreeOpenCodeModel(id, catalog));
-  return free.find((id) => id.startsWith("opencode/"))
-    ?? free[0]
-    ?? (current && offered.includes(current) ? current : offered[0] ?? "");
 }
 
 interface ParsedModels {
@@ -795,10 +774,10 @@ const support = (
     backgroundWork: openCodeBackgroundWork(),
     credentialEnv: ["OPENCODE_API_KEY", ...OPENCODE_PROVIDER_ENV],
     selectModel: { configId: "model" },
-    fallbackModel: (sessionConfig, catalogDefault) => {
+    fallbackModel: (sessionConfig, catalogDefault, wanted) => {
       const offered = offeredModels(sessionConfig, "model");
-      if (catalogDefault && offered.includes(catalogDefault)) return catalogDefault;
-      return preferredOpenCodeModel(offered, catalogFromOpenCodeSession(sessionConfig)?.current, priceCatalog) || null;
+      const current = catalogFromOpenCodeSession(sessionConfig)?.current;
+      return preferredOpenCodeFallback(offered, current, catalogDefault, wanted, priceCatalog ?? currentCache()?.lastSuccessfulCatalog);
     },
     modelVariants: true,
     ownMcpOverHttp: true,

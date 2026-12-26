@@ -4,6 +4,7 @@ import { join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { type RuntimeEvent } from "../contracts.ts";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { chatgptAccountHome } from "./codex-account-home.ts";
 import { recordEvents } from "../testing/events.ts";
@@ -697,6 +698,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       if (index) expect(JSON.stringify(updates[0].params)).toContain(JSON.stringify(`No OpenMausBot bot-specific instructions remain.${modeSuffix}\n\nPrivate native rules.`).slice(1, -1));
       expect(calls.filter((call: { method: string }) => call.method === "turn/start").at(-1).params.input).toEqual([{ type: "text", text: `message-${index}` }]);
     }
+    await flushNativeLog(threadId);
     const nativeLog = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8");
     expect(nativeLog).toContain("[effective config omitted]");
     expect(nativeLog).toContain("[developer instructions omitted]");

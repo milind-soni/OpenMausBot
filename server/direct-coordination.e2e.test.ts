@@ -1372,10 +1372,10 @@ it("keeps a teammate working through a provider settings save that does not touc
 }), 45_000);
 
 it("tells the Chief a teammate's turn stopped because its engine's settings changed", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "lead-ready");
-  f.plan[f.lead.id] = { gateFile: gate, reply: "Never reached" };
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: join(f.session.info.dataDir, "never"), reply: "Never reached" };
   await f.start();
-  await expect.poll(() => f.nodes().find((node: any) => node.botId === f.lead.id)?.status, { timeout: 15_000 }).toBe("running");
+  await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
   await f.api("/api/config", { anthropic: { key: "fixture-anthropic-key" } }, "PATCH");
   expect((await f.wait()).status).toBe("settled");
   const child = f.nodes().find((node: any) => node.botId === f.lead.id);

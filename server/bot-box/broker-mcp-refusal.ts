@@ -9,13 +9,17 @@ export const MAX_REFUSABLE_CALL_BYTES = 1_048_576;
 
 /** What the bot hears when `server` wants a sign-in nobody gave it. `app`: the connected app it stands for, when this turn can
  * use that app instead. */
-function signInWantedText(server: string, app?: McpServerApp): string {
+export function signInWantedText(server: string, app?: McpServerApp): string {
   const refused = `The MCP server "${server}" needs a sign-in before its tools work, and nobody has signed in (HTTP 401), so nothing ran. Don't retry.`;
   const signIn = `mcp_server with action sign_in and name ${server}, then end your turn; if you can't, tell the person to sign in to ${server} in Apps, MCP servers.`;
   if (app?.connected) return `${refused} ${app.label} is already connected as a connected app here, so use the connected app's ${app.label} tools instead of this MCP server. Don't show a connect card for it. If you don't have those tools, call ${signIn}`;
   if (!app) return `${refused} Call ${signIn}`;
   return `${refused} ${app.label} can be connected in one step with its connect card. Call COMPOSIO_MANAGE_CONNECTIONS with toolkits ${JSON.stringify([app.slug])} to show the card in this chat, then end your turn. Once it is connected, use the connected app's ${app.label} tools instead of this MCP server. If the card can't be shown, call ${signIn}`;
 }
+
+/** What the bot hears when `server` refuses the credentials it was sent. */
+export const signInRefusedText = (server: string): string =>
+  `The MCP server "${server}" refused the sign-in or key it was sent (HTTP 401), so nothing ran. Don't retry. If it signs in, call mcp_server with action sign_in and name ${server}, then end your turn; otherwise tell the person to update its key in Apps, MCP servers.`;
 
 /** The JSON-RPC answer for a refused `tools/call`, or null when `body` is anything else and the 401 should pass through.
  * `sentCredentials`: the broker added a key or sign-in to the refused request. */
@@ -24,8 +28,6 @@ export function refusedCallAnswer(server: string, sentCredentials: boolean, body
   try { frame = JSON.parse(body); } catch { return null; }
   const { id, method } = (frame && typeof frame === "object" && !Array.isArray(frame) ? frame : {}) as { id?: unknown; method?: unknown };
   if (method !== "tools/call" || (typeof id !== "string" && typeof id !== "number")) return null;
-  const text = sentCredentials
-    ? `The MCP server "${server}" refused the sign-in or key it was sent (HTTP 401), so nothing ran. Don't retry. If it signs in, call mcp_server with action sign_in and name ${server}, then end your turn; otherwise tell the person to update its key in Apps, MCP servers.`
-    : signInWantedText(server, app);
+  const text = sentCredentials ? signInRefusedText(server) : signInWantedText(server, app);
   return JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError: true } });
 }
