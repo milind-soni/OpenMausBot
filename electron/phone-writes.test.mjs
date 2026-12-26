@@ -19,6 +19,7 @@ describe("the lists a paired phone is sent", () => {
       newBotDefaults: { profile: { approvalMode: "ask", computer: "vm" } },
       "rooms.turnTimeoutMinutes": 30, "mcp.callTimeoutMinutes": 10, "threads.maxConcurrentPerBot": 3,
       "cacheKeepWarm.enabled": true, "cacheKeepWarm.windowMinutes": 120, teammateSkills: "ask",
+      "features.skillAuthoring": true, "features.skillReview": false, "features.skillReviewSteps": 12, "features.shareLearnedSkills": "ask", "features.roomMemoryCapture": true,
     };
     const { configPaths } = phoneWriteLists(true);
     expect([...configPaths].sort()).toEqual(Object.keys(sample).sort());
@@ -54,7 +55,7 @@ describe("the lists a paired phone is sent", () => {
 
   it("name every bot field the paired-device guard takes", () => {
     const { botFields } = phoneWriteLists(true);
-    const sample = { computer: "vm", cloudBackend: "vps", chiefOfStaff: true };
+    const sample = { computer: "vm", cloudBackend: "vps", chiefOfStaff: true, memoryUpkeep: false, memoryLearnAboutMe: true };
     for (const field of botFields) expect(phoneBotPatchViolation({ [field]: sample[field] ?? "x" }), field).toBeNull();
     expect(botFields).toEqual(expect.arrayContaining(["unread", "approvalMode", "mainThreadChoice"]));
     expect(phoneBotPatchViolation({ soul: "x" })).toBe("soul");
@@ -70,5 +71,14 @@ describe("the lists a paired phone is sent", () => {
     expect(phoneBotPatchViolation({ chiefOfStaff: "yes" })).toBe("chiefOfStaff");
     expect(phoneBotPatchViolation({ toolsOff: ["pages"], outbound: { policy: "allow" } })).toBeNull();
     expect(phoneBotPatchViolation({ computer: "local" })).toBe("computer");
+  });
+
+  it("name a bot's memory upkeep and the learned-skill switches, each only with the values the desktop sets", () => {
+    expect(phoneBotPatchViolation({ memoryUpkeep: false, memoryLearnAboutMe: false })).toBeNull();
+    expect(phoneBotPatchViolation({ memoryUpkeep: "off" })).toBe("memoryUpkeep");
+    expect(isPhoneSettingsPatch({ features: { shareLearnedSkills: "auto", skillAuthoring: false } })).toBe(true);
+    expect(isPhoneSettingsPatch({ features: { shareLearnedSkills: "always" } })).toBe(false);
+    expect(isPhoneSettingsPatch({ features: { roomMemoryCapture: 1 } })).toBe(false);
+    expect(isPhoneSettingsPatch({ features: { autoRecall: false } })).toBe(false);
   });
 });

@@ -236,6 +236,9 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/access/bulk-apply"],
     ["POST", "/api/bots/access/bulk-undo"],
     ["PUT", "/api/bots/bot_123/reports-to"],
+    ["POST", "/api/bots/bot_123/skills/release-notes/all-bots"],
+    ["DELETE", "/api/bots/bot_123/skills/release-notes/all-bots"],
+    ["POST", "/api/bots/bot_123/skill-review"],
     ["POST", "/api/bots/bot_123/context"],
     ["POST", "/api/bots/bot_123/tasks/th_1/forks"],
     ["POST", "/api/bots/bot_123/tasks/th_1/title"],
@@ -1040,6 +1043,15 @@ it("opens a bot's tool budget, app tools, bulk access copy and owner, and nothin
     ["PUT", "/api/bots/bot_123/tool-budget"], ["GET", "/api/bots/bot_123/tool-budget/x"], ["POST", "/api/connectors/tools"], ["GET", "/api/connectors/tools/github"],
     ["POST", "/api/bots/access/bulk-redo"], ["GET", "/api/bots/access/bulk-apply"], ["POST", "/api/bots/access/bulk-apply/x"],
     ["GET", "/api/bots/bot_123/reports-to"], ["PUT", "/api/team/reports-to"], ["PUT", "/api/bots/bot_123/reports-to/x"],
+  ] as Array<[string, string]>) {
+    expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  }
+});
+
+it("opens using a skill on every bot and reviewing a conversation now, and nothing beside them", () => {
+  for (const [method, path] of [
+    ["GET", "/api/bots/bot_123/skills/release-notes/all-bots"], ["PUT", "/api/bots/bot_123/skills/release-notes/all-bots"], ["POST", "/api/bots/bot_123/skills/release-notes/all-bots/x"],
+    ["POST", "/api/bots/bot_123/skills/Release_Notes/all-bots"], ["GET", "/api/bots/bot_123/skill-review"], ["POST", "/api/bots/bot_123/skill-review/x"],
   ] as Array<[string, string]>) {
     expect(allowed(method, path), `${method} ${path}`).toBe(false);
   }

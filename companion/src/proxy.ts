@@ -325,7 +325,7 @@ export function createProxyHandler(options: ProxyOptions) {
     // threads: the forks, title and side-question routes.
     // notices: a paired phone may read the notification history and the announcements.
     // agentCards: the burst, check-back, saved-steps, draft and put-back-files routes are open to a paired phone.
-    // botDepth: a bot's settings history and undo, the prompt preview, the Bot API, library skills and Skill Burgers.
+    // botDepth: 1 a bot's settings history and undo, the prompt preview, the Bot API, library skills and Skill Burgers; 2 also using a skill on every bot and /refine.
     // integrations: a hosted bot's Slack link, Composio users, the VPS computers list, and the image and video models.
     // templates: the community and organization template libraries and adding a template as new bots (never a folder, backup or publish).
     // ownerSettings: a room's responder, turns and folder, a bot's signed-in sites, About me and the privacy and optional-feature switches.
@@ -333,7 +333,7 @@ export function createProxyHandler(options: ProxyOptions) {
     // storage: the attachments store's size and its clear.
     // botAccess: a bot's tool budget, the connected apps' tools, copying app access to other bots with undo, and who a bot reports to.
     // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, ...writeLists } };
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, ...writeLists } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan", settings?: string): void {
     const target = requestTarget(req.url);
