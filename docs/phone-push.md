@@ -342,8 +342,7 @@ in order (all done; kept as the record and for a new environment):
 
 ## Rings
 
-A bot can ring its owner's phone to start a Live call (issue #3234; the design is
-`ring-your-phone.md` in the phone-parity notes). The phone shows an ordinary
+A bot can ring its owner's phone to start a Live call. The phone shows an ordinary
 incoming call with the bot's name; Answer opens the same Live call the person could
 start themselves, in the chat the bot rang from.
 

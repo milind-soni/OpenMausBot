@@ -263,8 +263,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // MCP servers: list, test, switch and sign in to them, and add one reached by URL. The harness answers a paired
   // device with each server's name, switch, sign-in state and address origin, never a command, arguments, headers
   // or an address's path, and refuses it a server that runs a program on the host and any Vault key.
-  // Removal, sign-out and edits by URL are open too (phone-parity F8): the harness refuses a paired device an edit that
-  // would carry a saved header, client secret or Vault pointer to a new address. Import stays on the host.
+  // An edit by URL is refused by the harness when it would carry a saved header, client secret or Vault pointer to a new
+  // address, or drop what the phone was not shown. Import stays on the host.
   { method: "GET", path: /^\/api\/mcp\/servers$/ },
   { method: "POST", path: /^\/api\/mcp\/servers$/ },
   { method: "PATCH", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
@@ -275,9 +275,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PUT", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
   { method: "DELETE", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
   { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-out$/ },
-  // Built-in app connections with a password (phone-parity F8; review in password-connections-security.md). Each takes
-  // the person's own new secret and sends it only to the host they typed (a mailbox) or to a fixed one (iCloud CalDAV,
-  // api.telegram.org, Google); no answer carries a secret back. Changing a saved mailbox's outgoing server, which can
+  // Built-in app connections with a password. Each takes the person's own new secret and sends it only to the host they
+  // typed (a mailbox) or to a fixed one (iCloud CalDAV, api.telegram.org, Google); no answer carries a secret back. Changing a saved mailbox's outgoing server, which can
   // reuse its saved password at a new host, and checking a Postiz key against an address the phone names stay on the host.
   { method: "GET", path: /^\/api\/email$/ },
   { method: "POST", path: /^\/api\/email\/accounts$/ },

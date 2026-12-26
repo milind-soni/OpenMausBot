@@ -655,7 +655,7 @@ describe("Add a device, in the page", () => {
     expect(requests).not.toContain("POST /api/auth/pairing");
   });
 
-  it("offers Pair using Tailscale beside a Wi-Fi code while Tailscale is on, and its code dials the tailnet name (#9217)", async () => {
+  it("offers Pair using Tailscale beside a Wi-Fi code while Tailscale is on, and its code dials the tailnet name", async () => {
     companion = {
       ...companion, lan: "192.168.1.5", hosts: ["192.168.1.5"],
       routes: { ...companion.routes!, tailscale: { on: true, since: NOW, name: "ada.tail1.ts.net", computers: false } },

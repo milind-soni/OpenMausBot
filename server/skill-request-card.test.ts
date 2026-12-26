@@ -125,7 +125,7 @@ describe("skillRequestData", () => {
   });
   const previous = { preview: SKILL("old"), source: "conversation" };
 
-  it("leaves the SKILL.md out of the automatic review's own receipt, keeping what Undo and Share use (#5524)", () => {
+  it("leaves the SKILL.md out of the automatic review's own receipt, keeping what Undo and Share use", () => {
     const receipt = skillRequestData({ botId: "b", threadId: "t", staged: staged(learnSource(REVIEW_SOURCE)), applied: true, previous });
     expect(receipt.preview).toBeUndefined();
     expect(receipt.references).toBeUndefined();

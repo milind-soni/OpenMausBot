@@ -73,7 +73,7 @@ export function skillRequestData(args: {
   shared?: SkillRequestCardData["shared"];
   applied?: boolean;
 }): SkillRequestCardData {
-  // Nobody approves the automatic review's own receipt, so it carries no SKILL.md: a phone shows it as one line (#5524).
+  // Nobody approves the automatic review's own receipt, so it carries no SKILL.md: a phone shows it as one line.
   const shown = !(args.applied && args.staged.source === learnSource(REVIEW_SOURCE));
   return {
     version: 1,
