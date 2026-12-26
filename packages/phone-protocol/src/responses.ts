@@ -34,12 +34,13 @@ export interface CompanionEndpointsSnapshot {
    * `botAccess`: it opens a bot's tool budget, the connected apps' tools, copying one bot's app access to others with undo (`/api/bots/access/bulk-apply`, `bulk-undo`) and `PUT /api/bots/:id/reports-to`.
    * `botLifecycle`: it duplicates a bot for a paired phone (`POST /api/bots/:id/duplicate`) and takes `chiefOfStaff` from it.
    * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one.
+   * `planUsage`: each subscription's 5-hour and weekly window (`GET /api/plan-usage`) is open to a paired phone.
    * `configPaths`, `keyKinds`, `botFields`: exactly what this computer takes from a paired phone. `configPaths`: the settings of
    * `PUT /api/config`, as `section.field` (`privacy.usageData`). `keyKinds`: the API keys the same route saves, by the config path
    * that holds each (`openai.key`); a key is never read back. `botFields`: the fields of `PATCH /api/bots/:id`. Absent from older
    * versions: a phone then offers only what the markers above open. */
   capabilities?: {
-    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1; botLifecycle?: 1;
+    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1; botLifecycle?: 1; planUsage?: 1;
     configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];
   };
 }
