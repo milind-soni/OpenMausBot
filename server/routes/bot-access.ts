@@ -27,7 +27,8 @@ export interface BotAccessRouteDeps {
   wireBot(bot: BotRecord): WireBot;
   publicGroupState(group: GroupRecord): unknown;
   broadcast(payload: Record<string, unknown>): void;
-  audienceChanged(): void;
+  /** Read right before a bot's sharing is written; what it returns ends the streams of whoever that changed. */
+  sharingChange(botId: string): () => void;
   /** Settings → Activity: the request is client-scoped, so the admin audit never sees it. */
   record?(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
   /** Why the team's rules let this person open no bot to everyone, or null. */
@@ -53,16 +54,16 @@ export function settledAccess(bot: BotRecord, next: BotAccess, member: (email: s
 }
 
 /** Stores a bot's sharing with its visibility in the same write, and tells everyone whose view of it changed. */
-export function writeAccess(deps: Pick<BotAccessRouteDeps, "store" | "publicGroupState" | "broadcast" | "audienceChanged">, bot: BotRecord, access: BotAccess): BotRecord | null {
+export function writeAccess(deps: Pick<BotAccessRouteDeps, "store" | "publicGroupState" | "broadcast" | "sharingChange">, bot: BotRecord, access: BotAccess): BotRecord | null {
   const visibility = visibilityFromAccess(access, botOwner(bot));
-  const audienceMoved = !sameAudience(bot.visibility, visibility);
+  const audienceMoved = sameAudience(bot.visibility, visibility) ? null : deps.sharingChange(bot.id);
   const updated = deps.store.patchBot(bot.id, { access, visibility });
   if (updated && audienceMoved) {
     for (const group of deps.store.groups.filter((candidate) => candidate.memberIds.includes(updated.id))) {
       deps.broadcast({ kind: "group", group: deps.publicGroupState(group) });
     }
     deps.broadcast({ kind: "sections", sections: deps.store.sections });
-    deps.audienceChanged();
+    audienceMoved();
   }
   return updated;
 }

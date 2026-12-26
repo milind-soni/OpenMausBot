@@ -439,7 +439,7 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     expect((await api("GET", "/api/bots?messages=0", undefined, BOSS)).body.bots.find((b: any) => b.id === ids.pub).visibility).toBeUndefined();
   });
 
-  it.each([{ transport: "SSE", open: openStream }, { transport: "WebSocket", open: openSocket }])("streams a member only what they may see over $transport, and hands a fresh snapshot to every member stream when an audience changes", async ({ transport, open }) => {
+  it.each([{ transport: "SSE", open: openStream }, { transport: "WebSocket", open: openSocket }])("streams a member only what they may see over $transport, and hands a fresh snapshot to the member streams an audience change concerns", async ({ transport, open }) => {
     const secret = `Quarterly bonus plan ${transport}`;
     let bob = open(BOB);
     let ada = open(ADA);
@@ -460,9 +460,12 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       const arrived = await waitFor(() => bob.frames.find((f) => f.kind === "bot" && f.bot?.id === ids.hr));
       expect(arrived?.bot.name).toBe("Payroll Zebra");
       expect(arrived?.bot.visibility).toBeUndefined();
-      expect(await waitFor(() => bob.state.ended && ada.state.ended)).toBe(true);
-      await new Promise((r) => setTimeout(r, 300));
-      expect(admin.state.ended).toBe(false);
+      expect(await waitFor(() => bob.state.ended)).toBe(true);
+      expect((await api("PATCH", `/api/bots/${ids.pub}`, { color: "orange" }, BOSS)).status).toBe(200);
+      const nextEvent = (stream: typeof ada) => waitFor(() => stream.frames.some((f) => f.kind === "bot" && f.bot?.id === ids.pub && f.bot.color === "orange"));
+      expect(await nextEvent(ada), "Ada had Payroll before and has it now").toBe(true);
+      expect(await nextEvent(admin)).toBe(true);
+      expect([ada.state.ended, admin.state.ended]).toEqual([false, false]);
       admin.close();
       bob = open(BOB, bob.state.cursor);
       expect((await bob.ready())?.resumed).toBe(false);

@@ -16,7 +16,7 @@ function setup(access: BotAccess, refused: RuleRefusal | null = REFUSED) {
   const routes = createBotAccessRoutes({
     team: { id: "team-acme", name: "Acme" }, people: { has: () => true },
     store: { bot: (id: string) => (id === bot.id ? bot : null), patchBot: (_id: string, patch: Partial<BotRecord>) => Object.assign(bot, patch), groups: [], sections: [] } as never,
-    levelOf: () => "edit", wireBot: (one) => one as unknown as WireBot, publicGroupState: () => null, broadcast: () => {}, audienceChanged: () => {}, openRefusal: () => refused,
+    levelOf: () => "edit", wireBot: (one) => one as unknown as WireBot, publicGroupState: () => null, broadcast: () => {}, sharingChange: () => () => {}, openRefusal: () => refused,
   });
   const send = (method: string) => (body: unknown) => callRoute(routes, { method, path: "/api/bots/notes/access", auth: RUI, body });
   return { bot, put: send("PUT") as (next: BotAccess) => ReturnType<typeof callRoute>, patch: send("PATCH") };
