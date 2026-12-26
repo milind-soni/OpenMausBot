@@ -12,6 +12,10 @@ export interface RouteRequest {
   authenticated: boolean;
 }
 
+export function isSpeechRegistration(method: string, path: string): boolean {
+  return method === "POST" && /^\/api\/speech\/devices\/(?:begin|finish|status|challenge|confirm)$/.test(path);
+}
+
 export function isNativeConsentRoute(method: string, path: string): boolean {
   return (method === "POST" && /^\/api\/bots\/[\w-]+\/(?:speech|point-destination)$/.test(path)) ||
     ((method === "GET" || method === "POST") && /^\/api\/groups\/[\w-]+\/speech$/.test(path));

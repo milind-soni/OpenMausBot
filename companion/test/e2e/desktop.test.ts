@@ -48,3 +48,10 @@ it("closes a pending dial on shutdown without sending a request", async () => {
   expect(shutdown).toHaveBeenCalledOnce();
   expect(openStream).not.toHaveBeenCalled();
 });
+
+it("identifies the pinned desktop key independently of its address", () => {
+  const identity = desktopSession(access).speechHost;
+  expect(identity).toMatch(/^desktop:[a-f0-9]{32}$/);
+  expect(desktopSession({ ...access, endpoint: "http://alias.ts.net" }).speechHost).toBe(identity);
+  expect(desktopSession({ ...access, e2e: descriptorFor(generateKeyPair().publicKey) }).speechHost).not.toBe(identity);
+});

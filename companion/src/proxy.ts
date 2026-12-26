@@ -20,7 +20,7 @@ import {
   isBrowserControlAccess,
   isCloudDesktopAccess,
   isMessageFileDownload,
-  isNativeConsentRoute,
+  isNativeConsentRoute, isSpeechRegistration,
 } from "./routes.ts";
 import { phoneConfigGoesToHarness, phoneWriteLists } from "../../shared/phone-writes.ts";
 import { sendTunnelJson } from "./tunnel-gzip.ts";
@@ -354,14 +354,18 @@ export function createProxyHandler(options: ProxyOptions) {
     const speech = isNativeConsentRoute(method, path);
     if (webPeer) {
       allowLongUpload(req);
-      if (!speech) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
+      const registration = isSpeechRegistration(method, path) ||
+        (method === "POST" && !req.headers.authorization && (path === "/api/auth/email/start" || path === "/api/auth/email/verify"));
+      if (!speech && !registration) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
       const paired = () => e2e && options.speechPaired?.(webPeer, e2e.route);
       if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });
       const forward = (body?: string) => {
         if (res.destroyed) return;
         const proof = options.mutationToken?.();
         if (!proof) return sendJson(res, 403, { error: "paired desktop required" });
-        forwardWebSession({ ...webSessionTarget(req), speechProof: proof, speechBody: body }, webPeer, req, res);
+        const speechHost = registration && e2e?.route === "tailscale" ? e2e.speechHost : undefined;
+        if (registration && !speechHost) return sendJson(res, 403, { error: "desktop identity required" });
+        forwardWebSession({ ...webSessionTarget(req), speechHost, speechProof: proof, speechBody: body }, webPeer, req, res);
       };
       if (method === "GET") return forward();
       void readJson(req, 128 * 1024).then(body => {

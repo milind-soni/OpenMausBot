@@ -22,7 +22,18 @@ function collect(words) {
     const cancel = document.querySelector("#cancel");
     approve.textContent = words.approve;
     cancel.textContent = words.cancel;
-    field.oninput = () => { approve.disabled = !/^\d{8}$/.test(field.value); };
+    if (words.emailInput) {
+      field.type = "email";
+      field.inputMode = "email";
+      field.maxLength = 254;
+      field.required = true;
+    } else if (words.emailCode) {
+      field.removeAttribute("maxlength");
+    }
+    field.oninput = () => {
+      if (words.emailCode && /\s/.test(field.value)) field.value = field.value.replace(/\s/g, "");
+      approve.disabled = words.emailInput ? !field.validity.valid : !/^\d{8}$/.test(field.value);
+    };
     cancel.onclick = () => resolve(null);
     approve.onclick = () => resolve(field.value);
     document.onkeydown = event => { if (event.key === "Escape") resolve(null); };
@@ -30,9 +41,13 @@ function collect(words) {
   });
 }
 
-export async function promptMacApproval({ BrowserWindow, parent, t }, { server, match, signal }) {
+export async function promptMacApproval({ BrowserWindow, parent, t }, { server, match, signal, step, email }) {
   if (signal.aborted || !parent || parent.isDestroyed()) return null;
-  const words = {
+  const words = step ? {
+    title: t("native.trustMac.title"), where: server, emailInput: step === "email", emailCode: step === "code",
+    instructions: step === "email" ? t("cloudBuy.signIn.email") : t("cloudBuy.signIn.codeLabel", { email }),
+    approve: step === "email" ? t("cloudBuy.signIn.send") : t("native.common.ok"), cancel: t("native.common.cancel"),
+  } : {
     title: t("native.trustMac.title"), where: server + "\n" + match,
     instructions: t("native.trustMac.instructions"), approve: t("native.trustMac.approve"), cancel: t("native.common.cancel"),
   };

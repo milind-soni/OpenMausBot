@@ -1,4 +1,6 @@
 // The device credential stays in Electron's encrypted document; this loopback relay injects the bearer and strips browser-only headers.
+import { Readable } from "node:stream";
+import { approveSpeech } from "./speech-approval.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
@@ -128,6 +130,15 @@ async function errorMessage(response) {
     if (typeof body?.error === "string" && body.error.trim()) return body.error.trim();
   } catch {}
   return `The remote computer answered HTTP ${response.status}`;
+}
+
+export async function startPairedDesktop(app, access, { enroll, prompt, onReconnect }) {
+  return startDesktopCompanionRelay({
+    access,
+    session: await pairedDesktopSession(app, access, onReconnect),
+    voice: process.platform === "darwin" ? { enroll, prompt } : undefined,
+    staticDir: app.isPackaged ? path.join(process.resourcesPath, "ui") : path.join(app.getAppPath(), "dist"),
+  });
 }
 
 export async function pairedDesktopSession(app, access, onReconnect) {
@@ -295,9 +306,9 @@ function companionRequest(target, options, session, onResponse) {
 
 const nativeConsentPath = /^\/api\/(?:bots\/[\w-]+\/(?:speech|point-destination)|groups\/[\w-]+\/speech)$/;
 
-function pairedSpeech(origin, access, session) {
-  async function send(target, init, mime) {
-    const signal = AbortSignal.any([init.signal, ...(session.signal ? [session.signal] : []), AbortSignal.timeout(30_000)]);
+function pairedSpeech(origin, access, session, voice) {
+  async function send(target, init, mime, token = access.token, signingIn = false) {
+    const signal = AbortSignal.any([init.signal, ...(session.signal ? [session.signal] : []), ...(target.pathname === "/api/speech/devices/challenge" ? [] : [AbortSignal.timeout(30_000)])]);
     signal.throwIfAborted();
     let onAbort;
     const response = await new Promise((resolve, reject) => {
@@ -306,11 +317,14 @@ function pairedSpeech(origin, access, session) {
       signal.addEventListener("abort", onAbort, { once: true });
       const request = companionRequest(target, {
         signal, method: init.method ?? "GET",
-        headers: { authorization: `Bearer ${access.token}`, "content-type": mime },
+        headers: { ...(!signingIn && { authorization: "Bearer " + token }), "content-type": mime },
       }, session, resolve);
       request.once("error", reject);
       request.end(init.body);
     }).finally(() => signal.removeEventListener("abort", onAbort));
+    if (target.pathname === "/api/speech/devices/challenge" && response.statusCode === 200) {
+      return new Response(Readable.toWeb(response), { headers: { "content-type": response.headers["content-type"] ?? "" } });
+    }
     const chunks = [];
     let size = 0;
     for await (const chunk of response) {
@@ -318,11 +332,65 @@ function pairedSpeech(origin, access, session) {
       if (size > 1024 * 1024) throw new Error("Companion response too large");
       chunks.push(chunk);
     }
+    if (signingIn && target.pathname === "/api/auth/email/verify" && response.statusCode === 200) {
+      const cookies = response.headers["set-cookie"];
+      const match = cookies?.length === 1 && /^omb_session_\d+_[A-Za-z0-9]+=(omb_sess_[A-Za-z0-9_-]{43});/.exec(cookies[0]);
+      if (!match) throw new Error("Missing voice session");
+      return match[1];
+    }
     return new Response(Buffer.concat(chunks), { status: response.statusCode });
   }
+  const host = session.speechHost;
+  const enabled = voice && session.signal && /^desktop:[0-9a-f]{32}$/.test(host);
+  let signed;
+  let signingIn;
+  async function signIn(signal) {
+    const prompt = async (step, email) => {
+      signal.throwIfAborted();
+      const value = await voice.prompt({ server: host, signal, step, email });
+      signal.throwIfAborted();
+      if (!value) throw new Error("Sign-in cancelled");
+      return value.trim();
+    };
+    const post = (step, data) => send(new URL("/api/auth/email/" + step, origin),
+      { method: "POST", signal, body: JSON.stringify(data) }, "application/json", null, true);
+    const email = await prompt("email");
+    const started = await post("start", { email });
+    if (!started.ok) throw new Error("Email sign-in unavailable");
+    const token = await post("verify", { email, code: await prompt("code", email) });
+    signal.throwIfAborted();
+    if (typeof token !== "string") throw new Error("Email sign-in failed");
+    signed = token;
+    session.signal.addEventListener("abort", () => { if (signed === token) signed = undefined; }, { once: true });
+  }
+  async function accountFetch(target, init) {
+    if (!signed) {
+      signingIn ??= signIn(AbortSignal.any([init.signal, session.signal])).finally(() => { signingIn = undefined; });
+      await signingIn;
+    }
+    const token = signed;
+    if (!token) throw new Error("Sign in again");
+    const response = await send(target, init, "application/json", token);
+    if (response.status === 401 && signed === token) signed = undefined;
+    return response;
+  }
+  const deviceRequest = (url, init) => {
+    const target = new URL(url);
+    if (!signed || target.origin !== origin || target.search || target.hash ||
+        !/^\/api\/(auth\/session|speech\/devices\/(begin|finish|status|challenge|confirm))$/.test(target.pathname)) {
+      throw new Error("Invalid approval request");
+    }
+    return accountFetch(target, init);
+  };
   return {
     origin,
-    server: new URL(access.endpoint).host,
+    server: enabled ? host : new URL(access.endpoint).host,
+    ...(enabled && {
+      async approveSpeech(call, line) {
+        const mac = await voice.enroll(origin, call, deviceRequest, host);
+        return approveSpeech(mac, call, deviceRequest, line, host);
+      },
+    }),
     // The loopback port can serve another pairing after a reconnect.
     pointScope: createHash("sha256").update(JSON.stringify([access.endpoint, access.deviceId])).digest("hex"),
     get signal() { return session.signal; },
@@ -331,6 +399,7 @@ function pairedSpeech(origin, access, session) {
       if (target.origin !== origin || !nativeConsentPath.test(target.pathname) || target.search || target.hash) {
         throw new Error("Invalid speech destination");
       }
+      if (enabled && target.pathname.endsWith("/speech")) return accountFetch(target, init);
       return send(target, init, "application/json");
     },
     async pointEnabled(signal) {
@@ -499,6 +568,7 @@ export async function startDesktopCompanionRelay({
   access,
   staticDir,
   session,
+  voice,
   ports = [8798, 18_798, 28_798],
 }) {
   const normalized = desktopCompanionAccess({ [DESKTOP_COMPANION_FIELD]: access });
@@ -534,7 +604,7 @@ export async function startDesktopCompanionRelay({
       server,
       port,
       access: normalized,
-      speech: session ? pairedSpeech(`http://127.0.0.1:${server.address().port}`, normalized, session) : null,
+      speech: session ? pairedSpeech(`http://127.0.0.1:${server.address().port}`, normalized, session, voice) : null,
       close() {
         for (const socket of activeSockets) socket.destroy();
         activeSockets.clear();
