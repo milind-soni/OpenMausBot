@@ -13,6 +13,7 @@
 #
 #   docker build -t openmausbot .
 #   docker build --build-arg ENGINES="@anthropic-ai/claude-code @openai/codex" -t openmausbot .
+#   docker build --build-arg BOT_BROWSER=brave -t openmausbot .   # bots browse with Brave
 #   docker build --target cloud-home -t omb-cloud-home .
 #   docker buildx build --platform linux/arm64 -t openmausbot .   # Raspberry Pi 4/5, ARM servers
 #
@@ -262,6 +263,18 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends bubblewrap socat \
   && rm -rf /var/lib/apt/lists/* \
   && bwrap --version && socat -V | head -1 && perl -e 'exit 0'
+# BOT_BROWSER=brave installs Brave from its own signed apt repository (amd64 and arm64) and starts bots on it; Settings can
+# still switch back to the image's Chrome.
+ARG BOT_BROWSER=""
+RUN case "$BOT_BROWSER" in \
+       "") ;; \
+       brave) curl -fsSLo /usr/share/keyrings/brave-browser-archive-keyring.gpg https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg \
+         && echo "deb [signed-by=/usr/share/keyrings/brave-browser-archive-keyring.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" > /etc/apt/sources.list.d/brave-browser-release.list \
+         && apt-get update && apt-get install -y --no-install-recommends brave-browser && rm -rf /var/lib/apt/lists/* \
+         && test -x /opt/brave.com/brave/brave ;; \
+       *) echo "BOT_BROWSER takes brave or nothing, not $BOT_BROWSER" >&2; exit 1 ;; \
+     esac
+ENV OMB_BOT_BROWSER=$BOT_BROWSER
 # Optional engine CLIs baked into the image (space-separated npm packages).
 ARG ENGINES=""
 RUN if [ -n "$ENGINES" ]; then HOME=/tmp/omb-build-home npm install -g --no-audit --no-fund $ENGINES && rm -rf /tmp/omb-build-home /tmp/node-compile-cache; fi
