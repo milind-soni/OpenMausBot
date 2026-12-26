@@ -1,1 +1,1 @@
-{ "engine": "0.36.0-omb.1", "suites": ["slow", "suspended", "signins"] }
+{ "engine": "0.45.0", "suites": ["cold", "deaths", "killed"] }
