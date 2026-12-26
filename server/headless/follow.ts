@@ -21,6 +21,27 @@ export async function* sseFrames(body: AsyncIterable<Uint8Array>): AsyncGenerato
   }
 }
 
+/** The server is heard from every 15 seconds, if only with a ping. A line this quiet is gone, though nobody closed it: the
+ * computer slept, or its network changed. */
+const QUIET_MS = 40_000;
+const LOOK_MS = 5_000;
+
+async function* untilQuiet(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+  const reader = body.getReader();
+  const leave = () => void reader.cancel().catch(() => undefined);
+  let heard = Date.now();
+  const watch = setInterval(() => { if (Date.now() - heard > QUIET_MS) leave(); }, LOOK_MS);
+  try {
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      heard = Date.now();
+      yield next.value;
+    }
+  } finally {
+    clearInterval(watch);
+    leave();
+  }
+}
+
 const refused = (status: unknown): boolean => typeof status === "number" && status >= 400 && status < 500;
 
 export interface Following {
@@ -47,7 +68,7 @@ export async function* follow(client: HeadlessClient, { query, since, signal, on
       }
       if (!response.ok || !response.body) throw new Error(`the event stream answered ${response.status}`);
       attempt = 0;
-      for await (const { id, data } of sseFrames(response.body as unknown as AsyncIterable<Uint8Array>)) {
+      for await (const { id, data } of sseFrames(untilQuiet(response.body))) {
         if (id) cursor = id;
         let frame: Frame;
         try { frame = JSON.parse(data); } catch { continue; }
