@@ -39,6 +39,7 @@ import type { queuedSteerSnapshot } from "../steer-queue.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
 import { answerAsleep, backgroundWhileAsleep } from "../cloud-power.ts";
 import { heldTail } from "../host/snapshot-tail.ts";
+import { createReadAhead } from "../read-ahead.ts";
 import { createJobRoutes } from "./jobs.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
@@ -78,6 +79,8 @@ export interface ThreadRouteDeps {
   viewerFor(auth: RequestAuth): Viewer;
   /** A room's unread mark as this person has read it (a Team Cloud); the room as it is anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
+  /** A Team Cloud: judges this person's marks on everything they see, a conversation at a time (host/room-reads.ts). */
+  marksOf?(auth: RequestAuth, sees: VisibleSet): Iterable<unknown>;
   /** The bots in this person's own order (a Team Cloud's User); the team's order anywhere else. */
   botOrderFor?(auth: RequestAuth, bots: readonly BotRecord[]): readonly BotRecord[];
   visibleTo(viewer: Viewer): VisibleSet;
@@ -111,7 +114,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     pageSize, messagePage, messagePageBefore, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
     botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, subjectVisible,
   } = deps;
-  const mediaLinks = new MessageMediaLinks();
+  const mediaLinks = new MessageMediaLinks(), readAhead = createReadAhead();
   const snapshotPage = (threadId: string, limit: number | undefined, tail: number | undefined, cursor: string | undefined) =>
     tail !== undefined && limit !== undefined && tail < limit ? heldTail((size) => messagePage(threadId, size), tail, limit, cursor) : messagePage(threadId, limit);
   // tasks stays explicit: clients expect [] where wireBot() would omit the key.
@@ -130,7 +133,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     let m: RegExpMatchArray | null = null;
     const member = auth.kind === "session" && auth.session.membershipAuthority === "team" ? auth.session.email : undefined;
     if (member && method === "GET" && path === "/api/bots") deps.memberDefaultBot?.(member);
-    const visible = visibleTo(viewerFor(auth));
+    let visible = visibleTo(viewerFor(auth));
     const workspaceAccess = deps.workspaceAccess();
     const desktopMutationToken = deps.desktopMutationToken();
     const companionMutationToken = deps.companionMutationToken();
@@ -154,15 +157,31 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const open = new Set(url.searchParams.get("open")?.split(",") ?? []);
       const roomTail = url.searchParams.get("rooms") === "tail" ? tail : undefined;
       const pageThreads = asksForThreadPages(url), activeRuns = asksForActiveRuns(url);
-      const onOwnChat = url.searchParams.get("own") === "1" && visible.filtersThreads && deps.opensOwnChats?.() === true;
+      const onOwnChat = () => url.searchParams.get("own") === "1" && visible.filtersThreads && deps.opensOwnChats?.() === true;
+      const botShown = (bot: BotRecord) => shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail, onOwnChat());
+      const roomShown = (room: GroupRecord) => {
+        const group = publicGroupState(room), shown = deps.groupFor?.(auth, group) ?? group;
+        return { ...shown, ...snapshotPage(room.threadId, limit, open.has(room.id) ? undefined : roomTail, shown.lastReadMessageId) };
+      };
+      if (deps.marksOf) {
+        const marks = deps.marksOf(auth, visible), bots = store.bots.filter((bot) => visible.bot(bot.id)), rooms = store.groups.filter((room) => visible.group(room.id));
+        await readAhead(function* () {
+          yield* marks;
+          for (const bot of bots) yield botShown(bot);
+          for (const room of rooms) yield roomShown(room);
+        }());
+        // Access may have been changed or revoked meanwhile: the page is made for who they are now.
+        if (auth.kind === "session" && !sessions.isLive(auth.session.id)) return json(res, 401, userError("serverError.auth.sessionExpired"));
+        visible = visibleTo(viewerFor(auth));
+      }
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
-      const home = onOwnChat && member ? shownBots.find((bot) => defaultBotPerson(bot) === member.trim().toLowerCase())?.id : undefined;
+      const home = onOwnChat() && member ? shownBots.find((bot) => defaultBotPerson(bot) === member.trim().toLowerCase())?.id : undefined;
       const queued = publicBotQueuedMessages();
       const cursor = deps.streamCursor?.();
       return json(res, 200, {
         ...(cursor === undefined ? {} : { cursor }), ...(home ? { home } : {}),
         bots: shownBots.map((bot) => {
-          const shown = shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail, onOwnChat);
+          const shown = botShown(bot);
           if (!(pageThreads || activeRuns) || !shown.tasks) return shown;
           const options = { keep: [shown.threadId, shown.mainThreadId], guards: deps.threadGuards?.(bot.id) };
           return { ...shown, ...(pageThreads ? pageBotTasks(shown.tasks, options) : withoutFinishedRuns(shown.tasks, options)) };
@@ -171,9 +190,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         sections: visible.sections(store.sections),
         departmentMeta: visible.everything || !visible.member ? readDepartmentMeta() : readDepartmentMeta(visible.sections(store.sections)),
         groups: store.groups.filter((g) => visible.group(g.id)).map((g) => {
-          const group = publicGroupState(g);
-          const shown = deps.groupFor?.(auth, group) ?? group;
-          const room = { ...shown, ...snapshotPage(g.threadId, limit, open.has(g.id) ? undefined : roomTail, shown.lastReadMessageId) };
+          const room = roomShown(g);
           return visible.everything || !visible.member ? room : memberGroup(room);
         }),
         computerControl: Object.fromEntries(
