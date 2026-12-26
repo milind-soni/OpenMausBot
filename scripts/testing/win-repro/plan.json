@@ -1,1 +1,1 @@
-{ "engine": "0.45.0", "suites": ["cold", "deaths", "killed"] }
+{ "vendorRun": "51940600862", "runs": [{ "engine": "candidate", "suites": ["enginetests", "cold", "deaths", "killed"] }] }

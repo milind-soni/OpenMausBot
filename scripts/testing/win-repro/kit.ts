@@ -6,13 +6,14 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, win32 } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { agentBrowserIntegration, closeBrowserSession, prepareBrowserSessionState, setBrowserViewport } from "../../../server/browser-engine.ts";
 import { BrowserRuntime, browserRuntimeEnv, type BrowserSpawnSpec } from "../../../server/browser-runtime.ts";
 import { ChromeLauncher, type ChromeLauncherOptions } from "../../../server/browser/chrome/launcher.ts";
 import { chromeHost, installedGoogleChrome } from "../../../server/browser/chrome/resolve.ts";
+import { type ChromeEngine, RuntimeRouter } from "../../../server/browser/engines.ts";
 import { openGate } from "../../../server/browser/egress/gate.ts";
 import { refusalFor } from "../../../server/browser/egress/policy.ts";
 
@@ -32,26 +33,27 @@ const ENGINES: Record<string, { url: string; sha256: string }> = {
   "0.45.1": { url: "https://github.com/vercel-labs/agent-browser/releases/download/v0.45.1/agent-browser-win32-x64.exe", sha256: "a90d64f8b010b0fcba570b4835ccbf8e5b6ca3b0ac9bc325ecb03fa96b19fa29" },
 };
 
-/** The engine under test: a pinned download, or a candidate this repository's vendor workflow built. */
+/** An engine by name: "candidate" is the build of this repository's vendor workflow, the others are pinned downloads. */
 export async function engine(name: string): Promise<string> {
-  const directory = join(out, "engine");
+  const directory = join(out, "engine", name);
   mkdirSync(directory, { recursive: true });
-  const file = process.env.WIN_REPRO_ENGINE_FILE;
-  if (file) {
-    const digest = createHash("sha256").update(readFileSync(file)).digest("hex");
-    note("setup", "engine", { name, file: basename(file), sha256: digest, version: await text(file, ["--version"]) });
-    return file;
-  }
-  const pin = ENGINES[name];
-  if (!pin) throw new Error(`no engine ${name}`);
-  const response = await fetch(pin.url, { redirect: "follow" });
-  if (!response.ok) throw new Error(`engine download: HTTP ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const digest = createHash("sha256").update(bytes).digest("hex");
-  if (digest !== pin.sha256) throw new Error(`engine checksum ${digest}`);
   const path = join(directory, "agent-browser.exe");
+  let bytes: Buffer;
+  if (name === "candidate") {
+    const file = process.env.WIN_REPRO_ENGINE_FILE;
+    if (!file) throw new Error("no candidate here");
+    bytes = readFileSync(file);
+  } else {
+    const pin = ENGINES[name];
+    if (!pin) throw new Error(`no engine ${name}`);
+    const response = await fetch(pin.url, { redirect: "follow" });
+    if (!response.ok) throw new Error(`engine download: HTTP ${response.status}`);
+    bytes = Buffer.from(await response.arrayBuffer());
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    if (digest !== pin.sha256) throw new Error(`engine checksum ${digest}`);
+  }
   writeFileSync(path, bytes);
-  note("setup", "engine", { name, sha256: digest, version: await text(path, ["--version"]) });
+  note("setup", "engine", { name, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, version: await text(path, ["--version"]) });
   return path;
 }
 
@@ -61,14 +63,36 @@ export function text(command: string, args: string[], env?: NodeJS.ProcessEnv, t
   });
 }
 
-const HELPER = `using System; using System.Runtime.InteropServices;
+const HELPER = `using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Threading;
 static class Helper {
+  delegate bool EnumProc(IntPtr window, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc visit, IntPtr data);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int size);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+  static string NameOf(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return "gone"; } }
+  static int Windows(int ms) {
+    var seen = new HashSet<string>(); var until = DateTime.UtcNow.AddMilliseconds(ms);
+    while (DateTime.UtcNow < until) {
+      EnumWindows(delegate (IntPtr window, IntPtr data) {
+        if (!IsWindowVisible(window)) return true;
+        uint pid; GetWindowThreadProcessId(window, out pid);
+        var kind = new StringBuilder(256); GetClassName(window, kind, 256);
+        if (seen.Add(window + " " + pid)) { var title = new StringBuilder(256); GetWindowText(window, title, 256);
+          Console.WriteLine("window pid=" + pid + " " + NameOf(pid) + " class=" + kind + " title=" + title); Console.Out.Flush(); }
+        return true; }, IntPtr.Zero);
+      Thread.Sleep(10);
+    }
+    return 0;
+  }
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
   [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
   [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr handle, out uint code);
   [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr handle);
   [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr handle);
   static int Main(string[] a) {
+    if (a[0] == "windows") return Windows(int.Parse(a[1]));
     if (a[0] == "watch") {
       IntPtr h = OpenProcess(0x00100000 | 0x1000, false, uint.Parse(a[1]));
       if (h == IntPtr.Zero) { Console.WriteLine("gone"); return 1; }
@@ -94,6 +118,12 @@ export async function buildHelper(): Promise<void> {
   const csc = join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
   const said = await text(csc, ["/nologo", `/out:${helper}`, source]);
   note("setup", "helper", { built: existsSync(helper), said: said.slice(0, 300) });
+}
+/** Writes down every window that becomes visible until the returned function is called. */
+export function watchWindows(name: string): () => void {
+  const watcher = spawn(helper, ["windows", "900000"], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  watcher.stdout.on("data", (chunk: Buffer) => { for (const line of String(chunk).trim().split(/\r?\n/)) note(name, "visible window", { line }); });
+  return () => { watcher.kill(); };
 }
 export const suspend = (pids: number[]) => text(helper, ["suspend", ...pids.map(String)]);
 export const resume = (pids: number[]) => text(helper, ["resume", ...pids.map(String)]);
@@ -194,11 +224,12 @@ export class Bot {
   readonly session: string;
   readonly sockets: string;
   readonly temp: string;
-  readonly spec: BrowserSpawnSpec;
+  spec: BrowserSpawnSpec;
   runtime: BrowserRuntime;
   readonly name: string;
   readonly persistent: boolean;
-  private readonly on: Shared;
+  private readonly encryptionKey = randomBytes(32).toString("hex");
+  private on: Shared;
   daemon = 0;
   tree: Proc[] = [];
   known: number[] = [];
@@ -210,13 +241,27 @@ export class Bot {
     this.session = `omb-${name}-${randomBytes(3).toString("hex")}`;
     this.sockets = mkdtempSync(join(tmpdir(), "omb-s-"));
     this.temp = mkdtempSync(join(tmpdir(), "omb-t-"));
+    this.spec = this.specFor(on);
+    this.runtime = this.newRuntime();
+  }
+
+  private specFor(on: Shared): BrowserSpawnSpec {
     const env = { PATH: process.env.PATH ?? "", HOME: process.env.USERPROFILE, USERPROFILE: process.env.USERPROFILE };
     const integration = agentBrowserIntegration({
-      binaryPath: on.engine, session: this.session, encryptionKey: randomBytes(32).toString("hex"), persistent: this.persistent,
+      binaryPath: on.engine, session: this.session, encryptionKey: this.encryptionKey, persistent: this.persistent,
       dataDir: join(this.temp, "data"), launcher: on.launcher.env(), egressPort: on.gatePort, env,
     });
-    this.spec = { ...integration, env: { ...integration.env, USERPROFILE: process.env.USERPROFILE, TEMP: this.temp, TMP: this.temp, AGENT_BROWSER_SOCKET_DIR: this.sockets } };
+    return { ...integration, env: { ...integration.env, USERPROFILE: process.env.USERPROFILE, TEMP: this.temp, TMP: this.temp, AGENT_BROWSER_SOCKET_DIR: this.sockets } };
+  }
+
+  /** The app started again: a new server with this engine finds what the one before left behind. */
+  async serverStartsAgain(on: Shared): Promise<void> {
+    await this.runtime.closeAll();
+    this.on = on;
+    this.spec = this.specFor(on);
     this.runtime = this.newRuntime();
+    note(this.name, "the server starts again", { engine: basename(dirname(on.engine)) });
+    await this.prepare();
   }
 
   newRuntime(): BrowserRuntime {
@@ -236,7 +281,8 @@ export class Bot {
     const begun = Date.now();
     let answer: Answer;
     try {
-      const result = await this.runtime.agentRpc(this.session, this.spec, "tools/call", { name: tool === "restart_browser" ? tool : `agent_browser_${tool}`, arguments: args }) as { isError?: boolean; content?: Array<{ text?: string }> };
+      const router = new RuntimeRouter(this.runtime, {} as ChromeEngine);
+      const result = await router.agentRpc(this.session, this.spec, "tools/call", { name: tool === "restart_browser" ? tool : `agent_browser_${tool}`, arguments: args }) as { isError?: boolean; content?: Array<{ text?: string }> };
       answer = { ms: Date.now() - begun, ok: result?.isError !== true, text: (result?.content ?? []).map((part) => part.text ?? "").join(" | ") };
     } catch (error) {
       answer = { ms: Date.now() - begun, ok: false, text: `threw: ${error instanceof Error ? error.message : String(error)}` };

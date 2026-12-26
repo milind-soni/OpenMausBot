@@ -1,19 +1,32 @@
-// Temporary (experiment branch only). Usage: node run.ts <engine> <suite,suite>
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// Temporary (experiment branch only). plan.json says which engines run which suites.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { Bot, buildHelper, engine, note, out, ports, processes, resume, scenario, shared, site, suspend, text } from "./kit.ts";
+import { closeBrowserSession } from "../../../server/browser-engine.ts";
+import { browserRuntimeEnv } from "../../../server/browser-runtime.ts";
+import { Bot, buildHelper, engine, note, out, ports, processes, resume, scenario, shared, site, suspend, text, watchWindows, type Shared } from "./kit.ts";
 
-const plan = JSON.parse(readFileSync(new URL("./plan.json", import.meta.url), "utf8")) as { engine: string; suites: string[] };
-const name = process.argv[2] ?? plan.engine;
-const suites = (process.argv[3]?.split(",") ?? plan.suites);
-note("setup", "plan", { engine: name, suites, node: process.version });
+const plan = JSON.parse(readFileSync(new URL("./plan.json", import.meta.url), "utf8")) as { runs: Array<{ engine: string; suites: string[] }> };
+note("setup", "plan", { ...plan, node: process.version });
 
-const enginePath = await engine(name);
 await buildHelper();
-const on = await shared(enginePath);
 const pages = await site();
+let enginePath = "";
+let on: Shared;
+
+/** Whether the sign-in of /signin still works: its cookie and its localStorage entry. */
+const signedIn = async (bot: Bot, label: string) => {
+  await bot.call("open", { url: `${pages.url}/who` }, label);
+  const cookie = await bot.call("get_text", { selector: "#who" });
+  const storage = await bot.call("get_text", { selector: "#result" });
+  note(bot.name, "sign-in", { cookie: cookie.text.includes("login=kept"), storage: storage.text.includes("storage:kept") });
+};
+const kill = async (bot: Bot) => {
+  note(bot.name, "daemon killed", { said: (await text("taskkill", ["/PID", String(bot.daemon), "/F"])).slice(0, 160) });
+  await sleep(1_000);
+  await bot.survey("after the kill");
+};
 
 const SUITES: Record<string, () => Promise<void>> = {
   /** How long a first open takes, three times in a row, each a fresh browser. */
@@ -253,16 +266,172 @@ const SUITES: Record<string, () => Promise<void>> = {
       scenario("latekill", 240_000, () => killed("latekill", 42_000)),
     ]);
   },
+
+  /** The turn the daemon dies in, on a browser with saved sign-ins: what the bot is told and how it gets its browser back. */
+  async sameturn() {
+    const run = (kind: string, waitMs: number, restart: boolean) => scenario(kind, 330_000, async () => {
+      const bot = new Bot(kind, on, { persistent: true });
+      await bot.prepare();
+      await bot.call("open", { url: `${pages.url}/signin` });
+      await bot.record("running");
+      await sleep(waitMs);
+      await kill(bot);
+      await bot.call("get_url", {}, "first call after the kill");
+      await bot.call("snapshot", { compact: true }, "second call after the kill");
+      if (restart) await bot.call("restart_browser");
+      await signedIn(bot, "open in the same turn");
+      await bot.survey("afterwards");
+      await bot.end();
+    });
+    await Promise.all([run("sameturn-late", 42_000, true), run("sameturn-early", 2_000, true), run("sameturn-norestart", 42_000, false)]);
+  },
+
+  /** restart_browser while something of the bot's own still runs. */
+  async restarts() {
+    const start = async (kind: string) => {
+      const bot = new Bot(kind, on, { persistent: true });
+      await bot.prepare();
+      await bot.call("open", { url: `${pages.url}/signin` });
+      await bot.record("running");
+      return bot;
+    };
+    await Promise.all([
+      scenario("restart-during-wait", 240_000, async () => {
+        const bot = await start("restart-during-wait");
+        const long = bot.call("wait_for_selector", { selector: "#never", waitTimeoutMs: 40_000 }, "a wait of 40 s");
+        await sleep(3_000);
+        await bot.call("restart_browser", {}, "restart_browser while the wait runs");
+        await long;
+        await signedIn(bot, "open afterwards");
+        await bot.end();
+      }),
+      scenario("restart-after-script", 240_000, async () => {
+        const bot = await start("restart-after-script");
+        // The page never answers this step within the script's time; the script answers without it.
+        await bot.call("script", { script: `await page.eval("new Promise((done) => setTimeout(done, 28000))"); return "done";`, timeoutMs: 4_000 }, "a script whose step outlasts it");
+        await bot.call("restart_browser", {}, "restart_browser right after the script");
+        await bot.call("restart_browser", {}, "restart_browser again");
+        await sleep(30_000);
+        await signedIn(bot, "open 30 s later");
+        await bot.end();
+      }),
+      scenario("restart-daemon-stalled", 330_000, async () => {
+        const bot = await start("restart-daemon-stalled");
+        await suspend([bot.daemon]);
+        await bot.call("get_url", {}, "call to a daemon that no longer answers");
+        await bot.call("restart_browser");
+        await signedIn(bot, "open after the restart");
+        await bot.survey("afterwards");
+        await bot.end();
+      }),
+    ]);
+  },
+
+  /** The app is updated: the new engine meets what the old one left behind. */
+  async update() {
+    const old: Shared = { ...on, engine: await engine("0.36.0-omb.1") };
+    const start = async (kind: string, persistent = true) => {
+      const bot = new Bot(kind, old, { persistent });
+      await bot.prepare();
+      await bot.call("open", { url: `${pages.url}/signin` });
+      await bot.record("running on the old engine");
+      await sleep(42_000);
+      return bot;
+    };
+    await Promise.all([
+      scenario("update-orphan", 300_000, async () => {
+        const bot = await start("update-orphan");
+        await kill(bot);
+        await bot.serverStartsAgain(on);
+        await signedIn(bot, "first open on the new engine");
+        await bot.survey("afterwards");
+        await bot.end();
+        await bot.survey("closed");
+      }),
+      scenario("update-running", 300_000, async () => {
+        const bot = await start("update-running");
+        await bot.serverStartsAgain(on);
+        await signedIn(bot, "first open on the new engine");
+        await bot.survey("afterwards");
+        await bot.end();
+        await bot.survey("closed");
+      }),
+      scenario("update-orphan-temporary", 300_000, async () => {
+        const bot = await start("update-orphan-temporary", false);
+        await kill(bot);
+        await bot.serverStartsAgain(on);
+        note(bot.name, "the new server's sweep", { closed: await closeBrowserSession(on.engine, browserRuntimeEnv({ ...bot.spec.env, AGENT_BROWSER_SESSION: bot.session })) });
+        await bot.survey("after the sweep");
+        await bot.call("open", { url: `${pages.url}/` }, "first open on the new engine");
+        await bot.survey("afterwards");
+        await bot.end();
+      }),
+    ]);
+  },
+
+  /** Back to the version before: the old engine opens what the new one saved. */
+  async goingback() {
+    const old: Shared = { ...on, engine: await engine("0.36.0-omb.1") };
+    const run = (kind: string, before: (bot: Bot) => Promise<void>) => scenario(kind, 300_000, async () => {
+      const bot = new Bot(kind, on, { persistent: true });
+      await bot.prepare();
+      await bot.call("open", { url: `${pages.url}/signin` });
+      await bot.record("running on the new engine");
+      await sleep(42_000);
+      await before(bot);
+      await bot.serverStartsAgain(old);
+      await signedIn(bot, "first open on the old engine");
+      await bot.survey("afterwards");
+      await bot.end();
+    });
+    await Promise.all([
+      run("back-closed", async (bot) => { note(bot.name, "closed", { closed: await closeBrowserSession(on.engine, browserRuntimeEnv({ ...bot.spec.env, AGENT_BROWSER_SESSION: bot.session })) }); }),
+      run("back-running", async () => undefined),
+      run("back-killed", kill),
+    ]);
+  },
+
+  /** Eight bots at once. */
+  async eight() {
+    await scenario("eight", 280_000, async () => {
+      const bots = Array.from({ length: 8 }, (_, index) => new Bot(`eight${index + 1}`, on));
+      await Promise.all(bots.map((bot) => bot.prepare()));
+      const opened = await Promise.all(bots.map((bot) => bot.call("open", { url: `${pages.url}/?${bot.name}` })));
+      const again = await Promise.all(bots.map((bot) => bot.call("get_url")));
+      note("eight", "opened", { ok: opened.filter((answer) => answer.ok).length, answered: again.filter((answer, index) => answer.text.includes(bots[index]!.name)).length, ms: opened.map((answer) => answer.ms) });
+      await Promise.all(bots.map((bot) => bot.end()));
+    });
+  },
+
+  /** The engine's own tests, the ones written for this. */
+  async enginetests() {
+    const tests = join(dirname(process.env.WIN_REPRO_ENGINE_FILE ?? ""), "agent-browser-tests.exe");
+    if (!existsSync(tests)) { note("enginetests", "none here"); return; }
+    for (const name of [
+      "native::cdp::windows_process::tests::", "native::daemon::tests::daemon_outlives_its_parents_stderr_pipe",
+      "connection::tests::daemon_requires_published_port", "connection::tests::test_is_transient_error_read_timeout_windows",
+      "native::cdp::chrome::tests::test_chrome_child_has_no_console",
+    ]) {
+      const said = await text(tests, [...(name.endsWith("::") ? [] : ["--exact"]), name], undefined, 240_000);
+      note("enginetests", name, { result: /test result: [^\n]*/.exec(said)?.[0] ?? said.slice(-600), failures: said.includes("FAILED") ? said.slice(0, 1_500) : undefined });
+    }
+  },
 };
 
-for (const suite of suites) {
-  const run = SUITES[suite];
-  if (!run) { note("setup", "unknown suite", { suite }); continue; }
-  note(suite, "suite begins", { free: await ports([]) });
-  await run().catch((error: unknown) => note(suite, "suite failed", { error: String(error) }));
+for (const run of plan.runs) {
+  enginePath = await engine(run.engine);
+  on = await shared(enginePath);
+  const stopWatching = watchWindows(run.engine);
+  for (const suite of run.suites) {
+    const work = SUITES[suite];
+    if (!work) { note("setup", "unknown suite", { suite }); continue; }
+    note(suite, "suite begins", { engine: run.engine, free: await ports([]) });
+    await work().catch((error: unknown) => note(suite, "suite failed", { error: String(error) }));
+  }
+  stopWatching();
+  await on.close();
+  note("setup", "left over", { engine: run.engine, processes: (await processes()).filter((entry) => !/--type=/.test(entry.line)).map((entry) => `${entry.pid}<${entry.ppid} ${entry.name}`) });
 }
 pages.close();
-await on.close();
-note("setup", "left over", { processes: (await processes()).filter((entry) => !/--type=/.test(entry.line)).map((entry) => `${entry.pid}<${entry.ppid} ${entry.name}`) });
 writeFileSync(join(out, "finished"), "yes\n");
 process.exit(0);

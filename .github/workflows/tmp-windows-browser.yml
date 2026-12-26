@@ -6,6 +6,7 @@ on:
     branches: [tmp/windows-browser-repro]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: tmp-windows-browser
   cancel-in-progress: true
@@ -24,13 +25,21 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: File dates against Date.now()
+      - name: Fetch the candidate engine
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          foreach ($i in 1..3) { node scripts/testing/win-repro/file-clock.mjs }
+          $plan = Get-Content scripts/testing/win-repro/plan.json -Raw | ConvertFrom-Json
+          if ($plan.vendorRun) {
+            gh run download $plan.vendorRun -R $env:GITHUB_REPOSITORY -n windows-browser-vendor -D "$env:RUNNER_TEMP/vendor"
+            Get-ChildItem "$env:RUNNER_TEMP/vendor"
+            Get-Content "$env:RUNNER_TEMP/vendor/provenance.json"
+          }
       - name: Record
         shell: pwsh
         run: |
+          $env:WIN_REPRO_ENGINE_FILE = "$env:RUNNER_TEMP/vendor/agent-browser-win32-x64.exe"
           $env:WIN_REPRO_OUT = "$env:RUNNER_TEMP/win-repro"
           $env:OMB_DATA_DIR = "$env:RUNNER_TEMP/omb-data"
           node scripts/testing/win-repro/run.ts
