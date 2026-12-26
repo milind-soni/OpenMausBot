@@ -8,6 +8,7 @@ import {
   chatSnapshotPath, dropFirstSnapshot, FIRST_SNAPSHOT_MAX_MS, firstChatSnapshotPath, openWithFirstSnapshot, startFirstSnapshot,
 } from "./first-snapshot";
 import { HELD_FRAMES_MAX } from "./hydration";
+import { loadThread, mayBeLeftOut } from "./left-out-runs";
 import type { AppState, BotAnnouncement } from "./store";
 
 const bot = (id: string): BotAnnouncement => ({
@@ -312,7 +313,7 @@ describe("a store opened with a started snapshot", () => {
     const shown = (store: Awaited<ReturnType<typeof mount>>) => store.seen().bots[0]?.messages.map((message) => message.id);
     let body: ReadableStreamDefaultController<Uint8Array>;
     const send = (part: string) => body.enqueue(new TextEncoder().encode(part));
-    const finish = () => { send(`,"bots":${JSON.stringify([bot("a")])},"groups":[]}`); body.close(); };
+    const finish = (list = bot("a")) => { send(`,"bots":${JSON.stringify([list])},"groups":[]}`); body.close(); };
 
     const opened = async (later: unknown) => {
       let first = true;
@@ -429,6 +430,52 @@ describe("a store opened with a started snapshot", () => {
         expect(theme.applied).toEqual(["midnight"]);
         expect(snapshotReads()).toBe(2);
       } finally { store.unmount(); }
+    });
+
+    describe("with finished automation runs left out of its list", () => {
+      const COUNTS = { open: 1, settled: 0, archived: 0, runs: 2, settledMore: 0 };
+      const shorter = { ...bot("a"), threadCounts: COUNTS } as BotAnnouncement;
+      const { messages: _none, ...announced } = shorter;
+      const listed = (store: Awaited<ReturnType<typeof mount>>) => store.seen().bots[0]?.tasks?.map((task) => [task.threadId, task.busy ?? false]);
+
+      it("shows a run that worked and finished meanwhile as finished", async () => {
+        const { store, stream } = await opened(null);
+        try {
+          stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
+          stream.send({ kind: "bot", tasksPartial: true, bot: { ...announced, tasks: [{ threadId: "run-1", title: "Run", createdAt: 2, routineRunId: "r-1", busy: true, activity: "working" }] } }, "run:8");
+          stream.send({ kind: "bot", bot: announced }, "run:9");
+          finish(shorter);
+          await vi.waitFor(() => expect(listed(store)).toEqual([["a-t", false], ["run-1", false]]));
+          expect(snapshotReads()).toBe(1);
+        } finally { store.unmount(); }
+      });
+
+      it.each([
+        { events: "applied", gone: "gone-1", asks: 0 },
+        { events: "dropped for a newer snapshot", gone: "gone-2", asks: 1 },
+      ])("does not bring back a run deleted meanwhile when the events are $events", async ({ gone, asks }) => {
+        const { store, stream } = await opened({ cursor: "new:3", bots: [shorter], groups: [] });
+        const path = `/api/bots/a/threads/${gone}`, answered = globalThis.fetch;
+        vi.stubGlobal("fetch", (asked: string, init?: RequestInit) => {
+          if (asked !== path) return answered(asked, init);
+          requests.push(asked);
+          return Promise.resolve(new Response(JSON.stringify({ error: "gone" }), { status: 404 }));
+        });
+        try {
+          stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
+          stream.send({ kind: "thread.deleted", botId: "a", threadIds: [gone] }, "run:8");
+          if (asks) stream.send({ kind: "hello", resumed: false, cursor: "new:3" });
+          finish(shorter);
+          await vi.waitFor(() => expect(store.seen().bots).toHaveLength(1));
+          await settle();
+          expect(mayBeLeftOut(store.seen().bots[0]!, gone)).toBe(asks > 0);
+          const learned = vi.fn();
+          await loadThread(learned, "a", gone);
+          expect(learned).not.toHaveBeenCalled();
+          expect(mayBeLeftOut(store.seen().bots[0]!, gone)).toBe(false);
+          expect(requests.filter((asked) => asked === path)).toHaveLength(asks);
+        } finally { store.unmount(); }
+      });
     });
 
     it("reads a newer one when more events wait than it holds", async () => {

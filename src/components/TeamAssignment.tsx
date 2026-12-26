@@ -12,11 +12,14 @@ export const control = "min-h-10 w-full min-w-0 rounded-lg border border-hairlin
 export const option = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[14px] font-medium hover:bg-raised disabled:opacity-40 max-md:min-h-11";
 export const primary = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-[14px] font-medium text-accent-ink hover:brightness-110 disabled:opacity-40 max-md:min-h-11";
 const field = "flex min-w-0 flex-col gap-1.5 text-[13px] font-medium text-ink-secondary";
-const localDate = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-type Person = { email: string; name: string };
+export const localDate = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+export type Person = { email: string; name: string };
+/** A day picked in a form as the moment it ends here; the time it already had while the day is the same. */
+export const endOfDay = (day: string, previous?: number) =>
+  previous && localDate(previous) === day ? previous : day ? new Date(day + "T23:59:59.999").getTime() : undefined;
 export type FormMode = "assign" | "decision" | "catch" | "reassign";
 
-function useCandidates(groupId: string) {
+export function useCandidates(groupId: string) {
   const [data, setData] = useState<{ id: string; people?: Person[] }>();
   useEffect(() => {
     if (!groupId) return;
@@ -94,10 +97,8 @@ export function TeamAssignment({ mode, initialText, initialGroup, groups, items,
     || (!recap && people.some(one => owner === "p:" + one.email))) && (!recap || text.trim()) && text.length <= (decision ? 2000 : 20000);
   const submit = () => {
     if (!valid || busy) return;
-    const previous = current?.handoff?.dueAt;
-    const dueAt = previous && localDate(previous) === due ? previous : due ? new Date(due + "T23:59:59.999").getTime() : undefined;
     const target = { ...(owner.startsWith("b:") ? { forBotId: owner.slice(2) } : { forEmail: owner.slice(2) }),
-      dueAt };
+      dueAt: endOfDay(due, current?.handoff?.dueAt) };
     if (moving) return send({ action: "assign", expectedAt: current?.updatedAt, ...target });
     send({ groupId: id, title: displayTitle, text: text.trim(),
       ...(decision ? { decision: true } : { ...target, review, ...(wait ? { needs: [wait] } : {}) }) });

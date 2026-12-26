@@ -1,5 +1,6 @@
 // A bot's question to the person, whatever asked it: a pick from its choices, its own words, or both. The same card
 // answers in the chat, in the inbox's copy of it and in the inbox panel.
+import { useTeamShell } from "@/lib/team-shell";
 import { useStoreDispatch } from "@/state/store-select";
 import { useMemo, useState } from "react";
 import { Check } from "lucide-react";
@@ -22,7 +23,9 @@ import {
   AskSettledLine,
   ASK_QUIET_BUTTON,
   ASK_SMALL_PILL,
-  askPrimary,
+  useAnswerFailed,
+  useAskerPaused,
+  useAskPrimary,
   returnFocusToComposer,
   settledAnswer,
   type Asker,
@@ -97,13 +100,13 @@ export function QuestionCard({
   typedPast?: boolean;
 }) {
   const dispatch = useStoreDispatch();
-  const origin = useInboxOrigin(message);
+  const origin = useInboxOrigin(message), primary = useAskPrimary(asker?.color), paused = useAskerPaused(threadId, asker), team = useTeamShell();
   const card = message.card;
   const questions = useMemo(() => (card ? cardQuestions(card) : []), [card]);
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});
   const [active, setActive] = useState(0);
   const [sent, setSent] = useState<{ answer: string; label?: string } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null), answerFailed = useAnswerFailed();
 
   if (!card?.requestId || !questions.length) return null;
   if (decidedByBot(card)) return <DecidedQuestion threadId={threadId} asker={asker} card={card} questions={questions} />;
@@ -132,10 +135,10 @@ export function QuestionCard({
     if (questions.some((question, index) => !question.optional && !answers[index]!.length)) return;
     const message = card.questionRequest ? formatQuestionAnswers(questions, answers) : cardAnswerFor(card, answers[0]![0]!);
     if (!message) return;
-    setFailed(false);
+    setFailed(null);
     setSent({ answer: message, ...(label ? { label } : {}) });
     returnFocusToComposer();
-    dispatch({ type: "decideRequest", threadId, requestId: card.requestId, behavior: "answer", message, onError: () => setFailed(true) });
+    dispatch({ type: "decideRequest", threadId, requestId: card.requestId, behavior: "answer", message, onError: (reason) => setFailed(answerFailed(reason)) });
   }
 
   const choose = (label: string) => {
@@ -160,22 +163,28 @@ export function QuestionCard({
     if (questions.every((question, index) => question.optional || answersOf(next[index] ?? EMPTY).length > 0)) send(next);
   };
 
-  const header = asker
+  // In a team's own layout the chat already says whose question it is: only an inbox's copy has to.
+  const header = asker && (message.inbox || !team)
     ? <AskHeader asker={asker} line={t("ask.header.asks", { name: asker.name })} origin={origin} />
     : undefined;
+  if (paused) return (
+    <AskCard ariaLabel={t("question.aria.card")} header={header} title={title ?? t("question.card.title")} subtitle={subtitle ?? (message.from && asker ? t("teamChat.paused", { bot: asker.name }) : undefined)}>
+      {!title && <ExpandableText text={current.question} className="text-[15px] leading-[22px] text-ink" />}
+    </AskCard>
+  );
   const needsSubmit = !oneTap || multi || questions.length > 1;
 
   return (
     <AskCard
       ariaLabel={t("question.aria.card")}
       header={header}
-      onDismiss={card.questionRequest?.declinable && !sending ? () => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: () => setFailed(true) }) : undefined}
+      onDismiss={card.questionRequest?.declinable && !sending ? () => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: (reason) => setFailed(answerFailed(reason)) }) : undefined}
       dismissLabel={card.questionRequest?.declinable ? t("question.decline") : undefined}
-      title={title ?? (asker ? t("question.card.named", { name: asker.name }) : t("question.card.title"))}
+      title={title ?? (asker && header ? t("question.card.named", { name: asker.name }) : t("question.card.title"))}
       subtitle={subtitle}
       meta={!single ? t("question.progress", { answered: answered.filter(Boolean).length, count: questions.length }) : undefined}
       footer={needsSubmit && current.options.length > 0 ? (
-        <button type="button" onClick={() => send(drafts)} disabled={!complete || sending} {...askPrimary(asker?.color)}>
+        <button type="button" onClick={() => send(drafts)} disabled={!complete || sending} {...primary}>
           {multi && single ? t("question.done") : questions.length > 1 ? t("question.submitAll") : t("question.submit")}
         </button>
       ) : undefined}
@@ -229,7 +238,7 @@ export function QuestionCard({
           />
         </div>
       )}
-      {failed && <AskError>{t("ask.error")}</AskError>}
+      {failed && <AskError>{failed}</AskError>}
     </AskCard>
   );
 }
@@ -242,15 +251,16 @@ function DecidedQuestion({ threadId, asker, card, questions }: { threadId: strin
   const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
-  const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
+  const [sending, setSending] = useState(false), [failed, setFailed] = useState<string | null>(null), answerFailed = useAnswerFailed();
   const name = card.answeredBy?.kind === "bot" ? card.answeredBy.name : "";
   const picked = card.answeredText;
   const question = questions[0]!.question;
   const send = (text: string) => {
     if (!card.requestId) return;
-    setState("sending");
+    setSending(true);
+    setFailed(null);
     returnFocusToComposer();
-    dispatch({ type: "decideRequest", threadId, requestId: card.requestId, behavior: "answer", message: text, onError: () => setState("failed") });
+    dispatch({ type: "decideRequest", threadId, requestId: card.requestId, behavior: "answer", message: text, onError: (reason) => { setSending(false); setFailed(answerFailed(reason)); } });
   };
   return (
     <div className="w-full max-w-[560px]">
@@ -268,8 +278,8 @@ function DecidedQuestion({ threadId, asker, card, questions }: { threadId: strin
         <div className="mt-2">
           <p dir="auto" className="mb-2 text-[13px] leading-[18px] text-ink-secondary">{question}</p>
           <AskReply label={question} placeholder={t("question.answerPlaceholder")} color={asker?.color} value={draft} onChange={setDraft}
-            onSend={send} sending={state === "sending"} maxLength={MAX_CUSTOM_ANSWER} />
-          {state === "failed" && <AskError>{t("ask.error")}</AskError>}
+            onSend={send} sending={sending} maxLength={MAX_CUSTOM_ANSWER} />
+          {failed && <AskError>{failed}</AskError>}
         </div>
       )}
     </div>

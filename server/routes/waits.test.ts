@@ -46,13 +46,13 @@ describe("the waits route", () => {
     expect(payload.text).toContain("you will then do what you wrote in follow_up");
     expect(payload.text).toContain("plain checks, no AI, until 1970-01-01T00:00:00.000Z");
   });
-  it("hands the manager the turn's own word on who set the wait, never anything from the body", async () => {
+  it("hands the manager the turn's own word on who set the wait and which tenant it works for, never anything from the body", async () => {
     waits.create.mockClear();
     const setBy = () => "owner" as const;
-    await call("POST", "/api/internal/waits", { ...FILE_WAIT, follow_up: "Deploy it.", setBy: "owner", set_by: "owner" });
-    expect(waits.create.mock.lastCall![0]).not.toHaveProperty("setBy");
-    await call("POST", "/api/internal/waits", { ...FILE_WAIT, follow_up: "Deploy it.", setBy: "person" }, { setBy });
-    expect(waits.create.mock.lastCall![0].setBy).toBe(setBy);
+    await call("POST", "/api/internal/waits", { ...FILE_WAIT, follow_up: "Deploy it.", setBy: "owner", set_by: "owner", tenant: "south" });
+    for (const kept of ["setBy", "tenant"]) expect(waits.create.mock.lastCall![0]).not.toHaveProperty(kept);
+    await call("POST", "/api/internal/waits", { ...FILE_WAIT, follow_up: "Deploy it.", setBy: "person", tenant: "south" }, { setBy, tenant: "north" });
+    expect(waits.create.mock.lastCall![0]).toMatchObject({ setBy, tenant: "north" });
   });
   it("says on a Cloud home that a sleeping My Cloud wakes to check every 30 minutes, and that the follow-up reports in its own results chat", async () => {
     const here = (await call("POST", "/api/internal/waits", { ...FILE_WAIT, follow_up: "Deploy it." })).payload.text!;

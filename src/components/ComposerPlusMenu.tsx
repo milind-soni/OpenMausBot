@@ -8,6 +8,7 @@ import {
   shownApprovalMode,
   simpleApprovalName,
 } from "@/lib/approval-mode-options";
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { CALL_MODES, effectiveCallMode, useCallMode } from "@/lib/call-mode";
 import { callCapabilityHelp } from "@/lib/call-capability";
@@ -270,6 +271,7 @@ function ComposerMenu({ items, renderTrigger }: { items: SidebarMenuItem[]; rend
     setOpen(false);
     if (refocus) returnMenuFocus(triggerRef.current, press.last.current, menuRef.current);
   };
+  useBackLayer(open ? 1 : 0, () => close(true));
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {

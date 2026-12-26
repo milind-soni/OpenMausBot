@@ -118,7 +118,7 @@ async function openAs(who: Who, size: readonly [string, string]) {
     team = fx.team!;
     for (const [who, role] of [["olive", "owner"], ["rui", "member"], ["marta", "member"], ["ana", "member"]] as const) tokens[who] = (await team.pair({ email: emails[who], role })).token!;
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await as("olive", "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await as("olive", "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     for (const who of ["rui", "marta", "ana"] as const) {
       expect((await as(who, "PUT", "/api/me/welcome", { welcomed: true })).status).toBe(200);
       expect((await as(who, "PUT", "/api/me", { name: who[0]!.toUpperCase() + who.slice(1) })).status).toBe(200);

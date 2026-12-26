@@ -57,6 +57,8 @@ export interface BoardItem {
   threadId: string;
   groupId: string;
   title: string;
+  /** What was written beyond the title when it was made, cut at `detailsMax`; its thread opens with all of it. */
+  details?: string;
   state: BoardItemState;
   /** Thread ids of items in the same room that must be `done` before this one is ready. */
   needs: string[];
@@ -87,6 +89,7 @@ export const BOARD_LIMITS = {
   titleMax: 120,
   /** The first line of a new item's thread. */
   textMax: 20_000,
+  detailsMax: 2_000,
   needsMax: 10,
   labelsMax: 12,
   labelKeyMax: 32,

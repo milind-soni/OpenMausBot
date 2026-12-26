@@ -9,12 +9,16 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 
+import { platformKeysText } from "../../shared/platform-keys.ts";
 import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import type { HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
+import { modelIds, readyInstead, unlistedModel } from "./model-names.ts";
+import { hostCommand } from "./output.ts";
+import { tryBot, tryLines, type TryResult } from "./platform-try.ts";
 
 type Rec = Record<string, any>;
-type Issued = { id: string; tenant: string; endpoint: string; key: string; workerKey: string; monitorKey: string };
+type Issued = { id: string; tenant: string; endpoint: string; key: string; workerKey: string; monitorKey: string; paused?: true };
 type Keys = { stdout: true; path: "-" } | { stdout: false; path: string; partial: string; fd: number; force: boolean };
 
 const BOT_ID = /^[\w-]{8,128}$/;
@@ -67,6 +71,12 @@ function openKeys(ctx: VerbContext): Keys {
   return { stdout: false, path: out, partial, fd, force };
 }
 
+/** Every byte, or a throw: a disk that fills up can take a part without an error. */
+function writeAll(fd: number, text: string): void {
+  const bytes = Buffer.from(text);
+  for (let at = 0; at < bytes.length;) at += writeSync(fd, bytes, at);
+}
+
 /** Nothing was issued: the empty file goes. */
 function dropKeys(keys: Keys): void {
   if (keys.stdout) return;
@@ -77,14 +87,16 @@ function dropKeys(keys: Keys): void {
 /** The issued keys, written where `openKeys` settled. If that fails now, after the server issued them, they go to a new
  * private file in the temporary folder and the error names it; if even that fails, it says how to issue new ones. */
 function writeKeys(keys: Keys, botId: string, issued: Issued): void {
-  const text = JSON.stringify({ botId, id: issued.id, tenant: issued.tenant, endpoint: issued.endpoint,
-    key: issued.key, workerKey: issued.workerKey, monitorKey: issued.monitorKey }, null, 2) + "\n";
+  const text = platformKeysText({ botId, ...issued });
+  const again = `issue new ones with: openmausbot platform rotate ${botId} --tenant ${issued.tenant} --out FILE`;
   if (keys.stdout) {
-    writeSync(1, text);
+    try { writeAll(1, text); } catch (error) {
+      throw new HeadlessError(`the new keys for ${botId} could not be written to standard output (${code(error)}), so they are lost`, EXIT.failed, again);
+    }
     return;
   }
   try {
-    writeSync(keys.fd, text);
+    writeAll(keys.fd, text);
     closeSync(keys.fd);
     if (keys.force) renameSync(keys.partial, keys.path);
     else { linkSync(keys.partial, keys.path); unlinkSync(keys.partial); }
@@ -93,29 +105,52 @@ function writeKeys(keys: Keys, botId: string, issued: Issued): void {
     const rescue = join(tmpdir(), `openmausbot-keys-${botId}-${randomBytes(6).toString("hex")}.json`);
     try {
       const fd = openSync(rescue, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-      try { writeSync(fd, text); } finally { closeSync(fd); }
+      try { writeAll(fd, text); } finally { closeSync(fd); }
     } catch {
-      throw new HeadlessError(`the new keys for ${botId} could not be saved to ${keys.path} (${code(error)}), so they are lost`, EXIT.failed,
-        `issue new ones with: openmausbot platform rotate ${botId} --tenant ${issued.tenant} --out FILE`);
+      throw new HeadlessError(`the new keys for ${botId} could not be saved to ${keys.path} (${code(error)}), so they are lost`, EXIT.failed, again);
     }
     throw new HeadlessError(`the new keys for ${botId} could not be saved to ${keys.path} (${code(error)}); they are in ${rescue} instead, which only you can read`,
       EXIT.failed, "move them to your secret manager, then delete that file");
   }
 }
 
+/** What to do when a bot's AI can't take platform calls: up to three models of AIs that can and are ready, as --model takes
+ * them, or how to add one. A server too old to say which can gets the general words. */
+async function useAnother(client: HeadlessClient, botId: string, made: boolean): Promise<string> {
+  const instances: Rec[] = await client.json<Rec>("/api/instances").then((listed) => listed.instances ?? [], () => []);
+  if (!instances.some((item) => typeof item.capabilities?.guestTurns === "boolean")) {
+    return made ? "pass --model INSTANCE/MODEL with an engine that can: Claude, Codex or an API-key AI (openmausbot models lists them)"
+      : `give it an engine that can (Claude, Codex or an API-key AI): openmausbot set-model ${botId} --model INSTANCE/MODEL`;
+  }
+  const ready = instances.filter((item) => item.enabled !== false && item.capabilities?.guestTurns === true
+    && item.snapshot?.state === "available" && item.snapshot.unverified !== true && item.snapshot.authenticated !== false)
+    .flatMap((item) => { const model = item.models?.default || modelIds(item)[0]; return model ? [`${item.instanceId}/${model}`] : []; }).slice(0, 3);
+  if (!ready.length) {
+    return "no AI on this server can take them yet. Add an API key with openmausbot engine set openai (openmausbot help engine set shows how), "
+      + "or sign in to Claude or Codex here, then run this command again";
+  }
+  return made ? `run it again with an AI that can and is ready here: ${ready.map((model) => `--model ${model}`).join(" or ")}`
+    : `give it an AI that can and is ready here: openmausbot set-model ${botId} --model ${ready.join(" or ")}`;
+}
+
 /** The bot's engine and what the server says about it: a bot whose engine is missing or signed out fails every call. */
-async function engineOf(client: HeadlessClient, botId: string): Promise<{ instanceId?: string; ready: boolean; why?: string; absent?: true }> {
+async function engineOf(client: HeadlessClient, botId: string): Promise<{ instanceId?: string; ready: boolean; why?: string; absent?: true; unlisted?: string; instead?: string }> {
   try {
     const bots: Rec[] = (await client.json<Rec>("/api/bots?messages=0")).bots ?? [];
-    const instanceId: string | undefined = bots.find((bot) => bot.id === botId)?.modelSelection?.instanceId;
+    const selection: Rec | undefined = bots.find((bot) => bot.id === botId)?.modelSelection;
+    const instanceId: string | undefined = selection?.instanceId;
     const listed = await client.json<Rec>("/api/instances");
     const instances: Rec[] = Array.isArray(listed) ? listed : listed.instances ?? [];
     const instance = instances.find((item) => item.instanceId === instanceId);
     const snapshot = instance?.snapshot;
     if (!instanceId) return { ready: true };
     if (!snapshot) return { instanceId, ready: false, why: "it is not set up on this server", ...(instance ? {} : { absent: true as const }) };
-    if (snapshot.state === "available" && snapshot.authenticated !== false) return { instanceId, ready: true };
-    return { instanceId, ready: false, why: typeof snapshot.reason === "string" ? snapshot.reason : snapshot.state === "available" ? "not signed in" : String(snapshot.state) };
+    const unlisted = typeof selection?.model === "string" ? unlistedModel(instance, selection.model) : null;
+    if (snapshot.state === "available" && snapshot.authenticated !== false) return { instanceId, ready: true, ...(unlisted ? { unlisted } : {}) };
+    const other = readyInstead(instances, instanceId);
+    const models = other && instances.find((item) => item.instanceId === other);
+    const instead = models && `${other}/${modelIds(models).includes(selection?.model) ? selection?.model : models.models?.default}`;
+    return { instanceId, ready: false, ...(unlisted ? { unlisted } : {}), ...(instead ? { instead } : {}), why: typeof snapshot.reason === "string" ? snapshot.reason : snapshot.state === "available" ? "not signed in" : String(snapshot.state) };
   } catch {
     return { ready: true };
   }
@@ -126,18 +161,18 @@ const switchApi = (client: HeadlessClient, botId: string, enabled: boolean) =>
 
 /** The Bot API on, then the tenant installation. A refused installation switches off only a Bot API this call switched on
  * (the switch that issues a key); `stuck` hears what stopped that. */
-async function install(client: HeadlessClient, botId: string, tenant: string, made: boolean, stuck: (error: unknown) => void): Promise<Issued> {
+async function install(client: HeadlessClient, botId: string, tenant: string, made: "default" | "chosen" | false, stuck: (error: unknown) => void): Promise<Issued> {
   const status = await client.json<Rec>(`/api/bots/${encodeURIComponent(botId)}/bot-api`);
   if (!status.included) throw new HeadlessError("this server's plan does not include the Bot API, which the platform needs", EXIT.notAllowed);
   if (status.actsAsOwner) throw new HeadlessError(`${botId}'s Bot API key acts as its owner: turn Acts as me off first`, EXIT.notAllowed);
   if (!status.canTakeCalls) {
     const engine = await engineOf(client, botId);
-    const which = engine.instanceId ? `its engine, ${engine.instanceId},` : "its engine";
+    const which = made === "default" ? `no --model was given, and this server's default AI, ${engine.instanceId},`
+      : engine.instanceId ? `its engine, ${engine.instanceId},` : "its engine";
     // The server says this by the kind of engine, so for one it has, a missing install or sign-in is never the reason.
-    const why = engine.absent ? `${which} is not ready here (${engine.why})` : `${which} can't take platform calls`;
-    throw new HeadlessError(`${botId} cannot be installed: ${why}`, EXIT.notAllowed, made
-      ? "pass --model INSTANCE/MODEL with an engine that can: Claude, Codex or an API-key AI (openmausbot models lists them)"
-      : `give it an engine that can (Claude, Codex or an API-key AI): openmausbot set-model ${botId} --model INSTANCE/MODEL`);
+    const why = made === "default" && !engine.instanceId ? "no --model was given, and this server has no AI ready"
+      : engine.absent ? `${which} is not ready here (${engine.why})` : `${which} can't take platform calls`;
+    throw new HeadlessError(`${botId} cannot be installed: ${why}`, EXIT.notAllowed, await useAnother(client, botId, made !== false));
   }
   if (status.enabled === true) return configure(client, botId, tenant, "enable");
   const switched = await switchApi(client, botId, true);
@@ -205,7 +240,7 @@ function modelSelection(ctx: VerbContext): { instanceId: string; model: string }
   const model = flag(ctx.flags, "model")?.trim();
   if (!model) return undefined;
   const slash = model.indexOf("/");
-  if (slash <= 0 || slash === model.length - 1) throw usageError("--model must be INSTANCE/MODEL, such as openai/gpt-5", "openmausbot models lists them");
+  if (slash <= 0 || slash === model.length - 1) throw usageError("--model must be INSTANCE/MODEL, such as openai/gpt-6.2-sol", "openmausbot models lists them");
   return { instanceId: model.slice(0, slash), model: model.slice(slash + 1) };
 }
 
@@ -230,7 +265,7 @@ async function provision(ctx: VerbContext, client: HeadlessClient, botId: string
   let stuck: unknown;
   let left = false;
   try {
-    return { issued: await install(client, botId, tenant, true, (error) => { stuck = error ?? new Error("unknown"); }), name };
+    return { issued: await install(client, botId, tenant, selection ? "chosen" : "default", (error) => { stuck = error ?? new Error("unknown"); }), name };
   } catch (error) {
     if (stuck === undefined) await client.json(`/api/bots/${encodeURIComponent(botId)}`, { method: "DELETE" }).catch((cleanup: unknown) => { stuck = cleanup; });
     left = stuck !== undefined;
@@ -255,6 +290,17 @@ async function disable(client: HeadlessClient, botId: string, tenant: string): P
     human.push(`warning: ${botId}'s Bot API is still on: switch it off in its settings before deleting the bot.`);
   }
   return { result: { ok: true, botId, tenant, action: "disable" }, exitCode: EXIT.done, human };
+}
+
+/** The test message, after the keys are written. It never fails the command. With --out - it is sent only when the caller
+ * says it keeps the keys as they arrive: the installer's command of 0.1.217 and older drops them when it is stopped, and
+ * update.sh does not replace that command. */
+async function sendTest(ctx: VerbContext, client: HeadlessClient, issued: Issued, keys: Keys): Promise<TryResult> {
+  if (keys.stdout && ctx.env.OMB_KEYS_KEPT !== "1") return { status: "skipped" };
+  if (ctx.flags.quiet !== true && ctx.flags.json !== true) {
+    ctx.io.err(`Sending the bot one test message. This can take a minute; ${keys.stdout ? "if you stop it, the keys are still saved" : `the keys are already saved in ${keys.path}`}.`);
+  }
+  return (ctx.tryBot ?? tryBot)(issued, client.baseUrl, { env: ctx.env }).catch((): TryResult => ({ status: "unreachable" }));
 }
 
 export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
@@ -284,7 +330,10 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
     throw error;
   }
   writeKeys(keys, botId, issued);
-  const engine = action === "provision" || action === "install" ? await engineOf(client, botId) : { ready: true };
+  const engine: Awaited<ReturnType<typeof engineOf>> = action === "provision" || action === "install" ? await engineOf(client, botId) : { ready: true };
+  const tried = action === "provision" && ctx.flags["no-test"] !== true && !issued.paused ? await sendTest(ctx, client, issued, keys) : undefined;
+  // Only a model the caller named: the server's own default is its business.
+  const unlisted = action === "provision" && flag(ctx.flags, "model") && tried?.status !== "completed" ? engine.unlisted : undefined;
   const done = action === "provision" ? `Created ${created} (${botId}) and installed it for tenant ${tenant}.`
     : action === "install" ? `Installed ${botId} for tenant ${tenant}.`
       : action === "rotate" ? `New keys for ${botId}, tenant ${tenant}: the old ones no longer work.`
@@ -292,8 +341,14 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
   // With --out - it does not say where the keys went: only the caller, such as the installer's command, knows.
   const human = [done, `Installation ${issued.id} at ${issued.endpoint}`,
     ...(keys.stdout ? [] : [`The keys are in ${keys.path}, which only you can read. They are not shown again.`]),
-    ...(engine.ready ? [] : [`warning: ${botId} runs on ${engine.instanceId}, which is not ready here (${engine.why}). Its platform calls fail until it is: openmausbot engine list`])];
-  const result = { ok: true, botId, tenant, action, installation: issued.id, endpoint: issued.endpoint, keys: keys.path === "-" ? "stdout" : keys.path };
+    ...(unlisted ? [`warning: ${unlisted}`] : []),
+    ...(issued.paused ? [`warning: ${botId} is paused, so these keys don't work yet. Turn tenant ${tenant} on in Settings → Customers.`] : []),
+    // A reply shows the engine works, whatever its last check said.
+    ...(engine.ready || tried?.status === "completed" ? [] : [`warning: ${botId} runs on ${engine.instanceId}, which is not ready here (${engine.why}). Its platform calls fail until it is: openmausbot engine list${engine.instead ? `. This server's Claude key works for another engine, so use that: openmausbot set-model ${botId} --model ${engine.instead}` : ""}`]),
+    ...(tried ? tryLines(tried, { botId, endpoint: issued.endpoint, ...(engine.instanceId ? { instanceId: engine.instanceId } : {}), ...(engine.instead ? { instead: engine.instead } : {}) }) : [])]
+    .map((line) => line.startsWith("warning: ") ? hostCommand(line, ctx.env) : line);
+  const result = { ok: true, botId, tenant, action, installation: issued.id, endpoint: issued.endpoint, keys: keys.path === "-" ? "stdout" : keys.path,
+    ...(unlisted ? { warnings: [unlisted] } : {}), ...(tried ? { test: tried } : {}) };
   if (keys.path !== "-") return { result, exitCode: EXIT.done, human };
   // Standard output holds the keys: the result goes to standard error, as JSON with --json, and --quiet drops the words.
   if (ctx.flags.json === true) ctx.io.err(JSON.stringify(result, null, 2));

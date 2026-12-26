@@ -76,7 +76,7 @@ export function sharedThreadOf(state: PresenceView): string | null {
   }
   if (group) return group.threadId;
   const bot = state.bots.find((one) => one.id === state.selectedId);
-  if (!bot || bot.defaultBot?.person || state.newChat?.botId === bot.id) return null;
+  if (!bot || bot.defaultBot?.person || bot.yourAccess === "view" || state.newChat?.botId === bot.id) return null;
   const threadId = bot.switchingTo ?? bot.threadId;
   return bot.tasks?.find((task) => task.threadId === threadId)?.private === true ? null : threadId;
 }

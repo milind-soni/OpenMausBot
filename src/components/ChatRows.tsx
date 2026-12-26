@@ -32,6 +32,8 @@ export interface ChatRows {
   conversational: boolean; simple?: boolean; canReact: boolean; team?: boolean;
   openedAt: number;
   phone: boolean;
+  /** Drawn in the team layout. */
+  shell?: boolean;
 }
 
 export const ChatRowsContext = createContext<ChatRows | null>(null);
