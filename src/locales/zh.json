@@ -1554,6 +1554,7 @@
   "customers.backup": "客户历史记录的最近一次备份：{when}。",
   "customers.noBackup": "客户的历史记录还没有备份。",
   "customers.locked.run": "你可以查看，但不能更改。要更改客户，请在服务器上运行此命令，并在此浏览器中打开它的链接：",
+  "customers.locked.runApp": "你可以查看，但不能更改。要更改客户，请在服务器上运行此命令，然后将它的链接粘贴到 ＋ →「{action}」：",
   "customers.locked.copy": "复制命令",
   "customers.locked.origin": "你可以查看，但不能更改。请在这里更改：",
   "customers.locked.originRun": "要在那里登录，请在服务器上运行此命令，并打开标有“SDK customers”的链接：",

@@ -1611,6 +1611,7 @@
   "customers.state.off": "Parado",
   "customers.state.hold": "Em espera",
   "customers.locked.run": "Você pode ver, mas não alterar. Para alterar clientes, execute isto no servidor e abra o link neste navegador:",
+  "customers.locked.runApp": "Você pode ver, mas não alterar. Para alterar clientes, execute isto no servidor e cole o link em ＋ → {action}:",
   "customers.locked.copy": "Copiar comando",
   "customers.locked.confirm": "Você pode ver, mas não alterar. Este navegador precisa de um link de acesso criado no próprio servidor.",
   "customers.locked.ownPage": "Você pode ver, mas não alterar. Abra esta página no endereço do próprio servidor.",

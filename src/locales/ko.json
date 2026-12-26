@@ -10351,6 +10351,7 @@
   "customers.backup": "고객 기록의 마지막 백업: {when}.",
   "customers.noBackup": "고객 기록의 백업이 아직 없어요.",
   "customers.locked.run": "볼 수는 있지만 변경할 수는 없어요. 고객을 변경하려면 서버에서 이 명령을 실행하고 그 링크를 이 브라우저에서 여세요:",
+  "customers.locked.runApp": "볼 수는 있지만 변경할 수는 없어요. 고객을 변경하려면 서버에서 이 명령을 실행하고 그 링크를 ＋ → ‘{action}’에 붙여 넣으세요:",
   "customers.locked.copy": "명령 복사",
   "customers.locked.origin": "볼 수는 있지만 변경할 수는 없어요. 변경은 여기에서 하세요:",
   "customers.locked.originRun": "그곳에 로그인하려면 서버에서 이 명령을 실행하고 “SDK customers”라고 표시된 링크를 여세요:",
