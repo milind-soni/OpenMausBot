@@ -356,11 +356,11 @@ it("a conversation somebody may no longer read leaves their app, and nothing of 
   const apps = {} as Record<Person, App>;
   const others: App[] = [];
   let steps = 0, raise = "";
-  /** A bot everyone sees is changed last: once an app shows that, all that was sent before has arrived. */
+  /** A bot everyone sees is changed last: once somebody was sent that, all that was sent before has arrived. */
   const settled = async (of: Record<Person, App> = apps) => {
-    const mark = `Notice ${++steps}`;
+    const mark = `Notice ${++steps}.`;
     await done("owner", "PATCH", `/api/bots/${notices}`, { description: mark });
-    for (const who of PEOPLE) await vi.waitFor(async () => { await of[who].takeIn(); expect(of[who].bot(notices)?.description, who).toBe(mark); }, { timeout: hostTimeout(20_000), interval: 50 });
+    for (const who of PEOPLE) await vi.waitFor(async () => { await of[who].takeIn(); expect(of[who].sent().includes(mark), who).toBe(true); }, { timeout: hostTimeout(20_000), interval: 50 });
   };
   const checked = async (step: string, readers: readonly Person[], without: readonly Person[] = [], of: Record<Person, App> = apps) => {
     await settled(of);
@@ -423,6 +423,13 @@ it("a conversation somebody may no longer read leaves their app, and nothing of 
     }
     await checked("apps that come back", [], [], back);
     await settled(start);
+
+    // With no app open the server keeps the change only in the form nobody here is sent, so each app has to load a new list.
+    const own = (await botOf("ada", desk)).tasks.find((task: { title: string }) => task.title.startsWith("Ada alone")).threadId;
+    for (const one of [...Object.values(apps), ...others]) one.page.stream.close();
+    await new Promise((resolve) => setTimeout(resolve, 1_000)); // the server sees them close a moment later
+    await done("ada", "PATCH", `/api/bots/${desk}/tasks/${own}`, { title: "Ada alone, with every app closed" });
+    await checked("it changes with every app closed", []);
 
     for (const who of PEOPLE) {
       const sent = [apps[who], back[who], start[who]].map((one) => one.sent()).join("\n");
