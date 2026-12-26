@@ -63,7 +63,7 @@ export function createCloudFilesService({
   settingsFile, stateFile, documentsDir, localDataDir, homeDir = os.homedir(), platform = process.platform, hostname = os.hostname(),
   cloudOrigin, fetch: fetchImpl, trashItem, markDownloaded, openDashboard = async () => {},
   t, createClient = createSyncClient, watch = watchSettledFolder, freeBytes, now = Date.now, onChange = () => {}, power = createCloudPowerGate(),
-  lending = null, planDisk = () => null,
+  lending = null, planDisk = () => null, step = () => () => {},
 }) {
   let settings = readSettings(settingsFile);
   const state = openSyncState(stateFile);
@@ -180,7 +180,8 @@ export function createCloudFilesService({
     const entry = { only, promise: null };
     entry.promise = chain.then(() => {
       if (pending === entry) pending = null;
-      return runPass(entry.only);
+      const over = step("files-pass");
+      return runPass(entry.only).finally(over);
     });
     pending = entry;
     chain = entry.promise.catch(() => {});
