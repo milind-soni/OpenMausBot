@@ -47,6 +47,7 @@ const { BotEditorStore, initialState, reducer } = await import("@/state/store");
 const { endCall, startCall } = await import("@/lib/call");
 const { speaker } = await import("@/lib/tts");
 const { speechOwner } = await import("@/lib/spoken-reply-stream");
+const { heardOnCall } = await import("@/lib/turns-call-voice");
 const { forgetStops, sendStop } = await import("@/lib/stop-turn");
 const { forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage, resetLiveReplies, useLiveTranscriptLayout } = await import("@/state/live-reply");
 
@@ -511,6 +512,17 @@ describe("interrupting", () => {
     await after();
     expect(mics()).toBe(1);
     expect(readAloud({ itemId: idOf("b") })).toBe("ada");
+  });
+
+  it("by hanging up leaves a reply that waited its turn to read-aloud", async () => {
+    await start();
+    await write("a", ONE);
+    await save("a", ONE);
+    await write("b", TWO);
+    expect(clips()).toHaveLength(1);
+    endCall("ada");
+    expect(heardOnCall({ itemId: idOf("a") })).toBe(true);
+    expect(heardOnCall({ itemId: idOf("b") })).toBe(false);
   });
 
   it("by leaving the chat stops the sound, and the call ends", async () => {

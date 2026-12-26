@@ -75,7 +75,7 @@ export class TurnsCallVoice {
   private told = "";
   private gathering = false;
   /** Lost replies that ended early: the blocks said so far, to go on from when the message comes. */
-  private readonly unfinished = new Map<string, readonly string[]>();
+  private readonly unfinished = new Map<string, { turnId?: string; blocks: readonly string[] }>();
 
   constructor(
     private readonly sink: TurnsVoiceSink,
@@ -130,7 +130,7 @@ export class TurnsCallVoice {
     const part = this.parts.find((one) => one.key === key) ?? this.add("reply", { key, turnId: message.turnId }, this.firstWriting());
     if (part.final && !begun) return;
     this.unfinished.delete(key);
-    if (begun) part.closedBlocks = [...begun];
+    if (begun) part.closedBlocks = [...begun.blocks];
     part.final = true;
     part.split = false;
     part.text = stripLeakedSystemHarnessMessages(message.text);
@@ -153,7 +153,7 @@ export class TurnsCallVoice {
   /** Silence now: what was being said or waiting is dropped, and the rest of a reply already begun is not said. After the
    * turn nothing is waited for either. */
   silence(turnIsOver = false): void {
-    this.remove((part) => turnIsOver || part.final || part.closedBlocks.length > 0);
+    this.interrupt((part) => turnIsOver || part.final || part.closedBlocks.length > 0);
     this.next();
   }
 
@@ -172,7 +172,7 @@ export class TurnsCallVoice {
     if (part.final || !this.parts.includes(part)) return;
     if (!part.closedBlocks.length) return this.drop(part);
     part.final = part.split = true;
-    this.unfinished.set(part.key!, part.closedBlocks);
+    this.unfinished.set(part.key!, { turnId: part.turnId, blocks: part.closedBlocks });
     if (this.playing?.part === part) this.finish();
   }
 
@@ -181,7 +181,7 @@ export class TurnsCallVoice {
   stopTurn(items: readonly LiveReplyItem[], turnId?: string): void {
     const stopped = (one: { turnId?: string }) => turnId === undefined || one.turnId === turnId;
     for (const item of items) if (item.itemId !== undefined && stopped(item)) over(item.itemId);
-    this.remove((part) => part.kind !== "prompt" && stopped(part));
+    this.interrupt((part) => part.kind !== "prompt" && stopped(part));
     this.next();
   }
 
@@ -253,8 +253,10 @@ export class TurnsCallVoice {
   /** The answer to something newer takes over from what stands before it, as the person has moved on. */
   private replaceOlderTurns(reply: Part): void {
     if (reply.turnId === undefined) return;
+    const older = (one: { turnId?: string }) => one.turnId !== undefined && one.turnId !== reply.turnId;
     const before = this.parts.slice(0, this.parts.indexOf(reply));
-    this.remove((part) => before.includes(part) && part.turnId !== undefined && part.turnId !== reply.turnId);
+    this.remove((part) => before.includes(part) && older(part));
+    for (const [key, one] of this.unfinished) if (older(one)) this.unfinished.delete(key);
   }
 
   private push(part: Part, block: string): void {
@@ -314,14 +316,19 @@ export class TurnsCallVoice {
     this.next();
   }
 
-  /** Something else took the speaker, such as a voice note. It is still taking it now, so nothing may start yet. */
+  /** The person hung up, or something else took the speaker, such as a voice note. It is still taking it now, so nothing may start yet. */
   private standBack(): void {
-    this.remove((part) => part.final || part.closedBlocks.length > 0);
+    if (!this.onCall()) return this.end();
+    this.interrupt((part) => part.final || part.closedBlocks.length > 0);
     queueMicrotask(() => this.next());
   }
 
-  private remove(which: (part: Part) => boolean): void {
+  private interrupt(which: (part: Part) => boolean): void {
     this.unfinished.clear();
+    this.remove(which);
+  }
+
+  private remove(which: (part: Part) => boolean): void {
     for (const part of this.parts.filter(which)) this.drop(part);
   }
 

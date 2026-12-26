@@ -138,6 +138,23 @@ describe("TurnsCallVoice", () => {
       expect(said).toEqual(split(whole));
     });
 
+    it.each([
+      ["is still said to its end after another reply of its turn", "undrawn-same", "t1", true],
+      ["is left once a newer turn answers", "undrawn-newer", "t2", false],
+    ])("%s", async (_, id, turnId, goesOn) => {
+      const text = "Here is what I found. The report is ready for you. And then there is something";
+      const { voice, said } = await waiting(id, text);
+      await vi.advanceTimersByTimeAsync(SAVED_REPLY_WAIT_MS);
+      const other = "Another reply came meanwhile.", whole = `${text} comes the end of it.`;
+      voice.message({ id: "n", itemId: `${id}-other`, turnId, text: other });
+      await vi.advanceTimersByTimeAsync(10);
+      const begun = said.slice(0, said.indexOf(other));
+      expect(begun.length).toBeGreaterThan(0);
+      voice.message({ id: "m", itemId: id, turnId: "t1", text: whole });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(said).toEqual([...begun, other, ...(goesOn ? split(whole).slice(begun.length) : [])]);
+    });
+
     it("is not waited for once the person presses Space after the turn", async () => {
       const { voice, said } = await waiting("undrawn-space", "Short one. Next");
       voice.silence();
