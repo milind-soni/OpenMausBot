@@ -249,7 +249,7 @@ export function createUsageCapGate(deps: {
       return Object.entries(saved).map(([tenant, limits]) => {
         const reached = blockingCap(customerCapStates(saved, tenant, () => totals, at)), used = totals.customers.get(tenant);
         return {
-          tenant, limits, used: Object.fromEntries(CAP_FIELDS.map(({ field, period, unit }) => [field, used?.[period][unit] ?? 0])) as Required<CapLimits>,
+          tenant, limits, used: Object.fromEntries(CAP_FIELDS.map(({ field, period, unit }) => [field, used[period][unit]])) as Required<CapLimits>,
           reached: reached !== null, ...(reached ? { resetsAt: reached.resetsAt } : {}),
         };
       });

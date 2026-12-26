@@ -26,17 +26,20 @@ export const CAP_FIELDS = [
 export const CAP_STOPS_ENV = "OMB_USAGE_CAP_STOPS";
 
 export interface Used { usd: number; tokens: number }
+type Use = Record<CapPeriod, Used>;
+/** The sums as they are now. A bot's or a customer's are added up when they are asked for: every start asks about one of
+ * them, and a server can have thousands. */
 export interface UsageTotals {
   month: string;
   day: string;
-  server: Record<CapPeriod, Used>;
-  bots: Map<string, Record<CapPeriod, Used>>;
+  server: Use;
+  bots: { get(botId: string): Use };
   /** By SDK tenant: the turns the ledger names it on, so also what its bots handed to others. */
-  customers: Map<string, Record<CapPeriod, Used>>;
+  customers: { get(tenant: string): Use };
 }
 
 type Entry = { at: string; botId: string; tenant?: string; usd: number; tokens: number };
-type Sums = Pick<UsageTotals, "server" | "bots" | "customers">;
+type Sums = { server: Use; bots: Map<string, Use>; customers: Map<string, Use> };
 /** One month file as far as it was read: running sums for its month and for `day`, and how many bytes they cover. The
  * ledger only grows by whole lines, so a later look reads just what was appended, and only when the file changed. */
 type Read = {
@@ -71,25 +74,25 @@ export function periodEnd(period: CapPeriod, now: Date): number {
     : Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
 }
 
-const zero = (): Record<CapPeriod, Used> => ({ day: { usd: 0, tokens: 0 }, month: { usd: 0, tokens: 0 } });
+const zero = (): Use => ({ day: { usd: 0, tokens: 0 }, month: { usd: 0, tokens: 0 } });
 const none = (): Sums => ({ server: zero(), bots: new Map(), customers: new Map() });
-const copyOf = ({ day, month }: Record<CapPeriod, Used>): Record<CapPeriod, Used> => ({ day: { ...day }, month: { ...month } });
-const copiesOf = (sums: Sums["bots"]): Sums["bots"] => new Map([...sums].map(([id, used]) => [id, copyOf(used)]));
 
-function sumOf(sums: Sums["bots"], id: string): Record<CapPeriod, Used> {
+function sumOf(sums: Map<string, Use>, id: string): Use {
   const used = sums.get(id) ?? zero();
   sums.set(id, used);
   return used;
 }
 
+function count(used: Use, entry: Entry, day: string): void {
+  for (const period of entry.at.startsWith(day) ? [used.month, used.day] : [used.month]) {
+    period.usd += entry.usd;
+    period.tokens += entry.tokens;
+  }
+}
+
 function addTo(sums: Sums, entry: Entry, month: string, day: string): void {
   if (!entry.at.startsWith(month)) return;
-  for (const used of [sums.server, sumOf(sums.bots, entry.botId), ...(entry.tenant ? [sumOf(sums.customers, entry.tenant)] : [])]) {
-    for (const period of entry.at.startsWith(day) ? [used.month, used.day] : [used.month]) {
-      period.usd += entry.usd;
-      period.tokens += entry.tokens;
-    }
-  }
+  for (const used of [sums.server, sumOf(sums.bots, entry.botId), ...(entry.tenant ? [sumOf(sums.customers, entry.tenant)] : [])]) count(used, entry, day);
 }
 
 /** Counts the whole lines of `bytes`; returns how many bytes they span (a line still being written is left for later). */
@@ -161,9 +164,17 @@ export function usageTotals(dataDir: string, now = new Date()): UsageTotals {
   if (!read || read.day !== day) read = readMonth(dataDir, now);
   else if (now.getTime() - read.at >= CACHE_MS) read = refresh(dataDir, read, now);
   cache.set(dataDir, read);
-  const totals: UsageTotals = { month, day, server: copyOf(read.sums.server), bots: copiesOf(read.sums.bots), customers: copiesOf(read.sums.customers) };
-  for (const [key, entry] of unwritten.get(dataDir) ?? []) if (!read.keys.has(key)) addTo(totals, entry, month, day);
-  return totals;
+  const { sums, keys } = read;
+  const withUnwritten = (used: Use | undefined, mine: (entry: Entry) => boolean): Use => {
+    const sum = used ? { day: { ...used.day }, month: { ...used.month } } : zero();
+    for (const [key, entry] of unwritten.get(dataDir) ?? []) if (!keys.has(key) && entry.at.startsWith(month) && mine(entry)) count(sum, entry, day);
+    return sum;
+  };
+  return {
+    month, day, server: withUnwritten(sums.server, () => true),
+    bots: { get: (botId) => withUnwritten(sums.bots.get(botId), (entry) => entry.botId === botId) },
+    customers: { get: (tenant) => withUnwritten(sums.customers.get(tenant), (entry) => entry.tenant === tenant) },
+  };
 }
 
 /** Counts a booked row from memory until its append lands, so the next cap check already sees it. */
@@ -241,12 +252,12 @@ export function effectiveCaps(saved: UsageCapsConfig | undefined, env: NodeJS.Pr
   return { stops: fromEnv.stops ?? saved?.stops ?? "unattended", server: { ...saved?.server, ...fromEnv.server }, bots: saved?.bots ?? {} };
 }
 
-function statesOf(whose: Pick<CapState, "scope" | "botId" | "customer">, limits: CapLimits | undefined, used: Record<CapPeriod, Used> | undefined, now: Date): CapState[] {
+function statesOf(whose: Pick<CapState, "scope" | "botId" | "customer">, limits: CapLimits | undefined, used: Use, now: Date): CapState[] {
   const states: CapState[] = [];
   for (const { field, period, unit } of CAP_FIELDS) {
     const limit = limits?.[field];
     if (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) continue;
-    const spent = used?.[period][unit] ?? 0;
+    const spent = used[period][unit];
     states.push({
       id: [whose.scope, whose.botId ?? whose.customer, period, unit].filter((part) => part !== undefined).join(":"), ...whose, period, unit, limit, used: spent,
       ...measure(limit, spent), periodKey: period === "day" ? dayKey(now) : monthKeyOf(now), resetsAt: periodEnd(period, now),

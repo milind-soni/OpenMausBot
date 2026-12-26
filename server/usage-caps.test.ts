@@ -141,20 +141,22 @@ describe("an SDK customer's own caps", () => {
     await flushUsageLedger(dataDir);
     const north = () => usageTotals(dataDir, now).customers.get("north");
     expect(north()).toEqual({ day: { usd: 2, tokens: 1_500 }, month: { usd: 3, tokens: 3_000 } });
-    expect([...usageTotals(dataDir, now).customers.keys()]).toEqual(["north", "south"]);
+    expect(["south", "west"].map((tenant) => usageTotals(dataDir, now).customers.get(tenant).month.usd)).toEqual([4, 0]);
 
     const caps = { north: { monthlyUsd: 3.5 }, south: { monthlyUsd: 5 } };
     expect(reached(caps, "north")).toEqual([]);
     const booked = { ...row("2026-09-15T11:59:00.000Z", "helper", 0.5), tenant: "north" };
     noteUsage(dataDir, booked, appendUsage(dataDir, booked));
     for (const look of ["first", "second"]) {
-      expect([north()!.month, usageTotals(dataDir, now).bots.get("helper")!.month], `${look} look before the row is in the file`).toEqual([{ usd: 3.5, tokens: 4_500 }, { usd: 0.5, tokens: 1_500 }]);
+      const { server, bots, customers } = usageTotals(dataDir, now);
+      expect([server, bots.get("helper"), customers.get("north")].map(({ month }) => month), `${look} look before the row is in the file`)
+        .toEqual([{ usd: 15.5, tokens: 7_500 }, { usd: 0.5, tokens: 1_500 }, { usd: 3.5, tokens: 4_500 }]);
     }
     expect(reached(caps, "north")).toEqual(["customer:north:month:usd"]);
     await flushUsageLedger(dataDir);
     resetUsageTotalsForTests();
     expect([reached(caps, "north"), reached(caps, "south"), reached(caps, "west"), reached(caps), reached(undefined, "north")]).toEqual([["customer:north:month:usd"], [], [], [], []]);
-    expect(north()!.month).toEqual({ usd: 3.5, tokens: 4_500 });
+    expect(north().month).toEqual({ usd: 3.5, tokens: 4_500 });
   });
 
   it("read no customer's caps from a name every object has", () => {
