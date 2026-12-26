@@ -69,7 +69,8 @@ export function createEmailSignIn(options: {
   };
   return {
     enabled: () => signInEnabled(allow()),
-    async start(rawEmail) {
+    async start(rawEmail, target) {
+      if (target && /^desktop:[0-9a-f]{32}$/.test(target)) return { ok: false, status: 404, ...userError("serverError.email.notSetUp") };
       const email = normalizeAccountEmail(rawEmail);
       if (!email) return { ok: false, status: 400, ...userError("serverError.email.invalid") };
       if (!allowedScopes(email, allow())) return NOT_WELCOME;

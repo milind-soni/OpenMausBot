@@ -25,6 +25,22 @@ describe("the sign-in allow-list", () => {
 });
 
 describe("the exchange with the control plane", () => {
+  it("does not request an account code for paired voice without a local mail server", async () => {
+    const stub = await startControlPlaneStub();
+    try {
+      const signIn = createEmailSignIn({
+        allow: { admins: ["her@example.test"], members: [] },
+        env: { OMB_CONTROL_PLANE_URL: stub.url },
+      });
+      const email = "her@example.test";
+      expect(await signIn.start(email, "desktop:0123456789abcdef0123456789abcdef")).toMatchObject({ ok: false, status: 404 });
+      expect(stub.calls).toEqual([]);
+      expect(await signIn.start(email, "desktop:5199")).toEqual({ ok: true });
+    } finally {
+      await stub.close();
+    }
+  });
+
   it("sends a code only to welcome addresses, turns the right code into scopes, and explains the wrong one", async () => {
     const stub = await startControlPlaneStub();
     try {
