@@ -298,7 +298,8 @@ function shownText(item: LiveReplyItem): string {
   return text;
 }
 
-function subscribe(threadId: string | null | undefined, listener: () => void): () => void {
+/** Calls `listener` whenever what the thread streams changes. */
+export function onLiveReplies(threadId: string | null | undefined, listener: () => void): () => void {
   if (!threadId) return () => {};
   let set = listeners.get(threadId);
   if (!set) listeners.set(threadId, (set = new Set()));
@@ -315,14 +316,14 @@ const noSubscription = () => () => {};
  * other row as it is, subscribing to nothing. */
 export function useLiveRow(threadId: string, row: Message): Message {
   const live = isLiveReply(row);
-  const subscribeLive = useCallback((listener: () => void) => subscribe(threadId, listener), [threadId]);
+  const subscribeLive = useCallback((listener: () => void) => onLiveReplies(threadId, listener), [threadId]);
   const item = useSyncExternalStore(live ? subscribeLive : noSubscription, () => live ? pacedItem(threadId, row.id) : undefined, () => undefined);
   return (item && liveRowOf(item, () => row.from)) || row;
 }
 
 export function useHasLiveReply(threadId: string | null | undefined): boolean {
   return useSyncExternalStore(
-    (listener) => subscribe(threadId, listener),
+    (listener) => onLiveReplies(threadId, listener),
     () => hasLiveReply(threadId),
     () => false,
   );
@@ -454,7 +455,7 @@ function standInFor(shape: LiveRowShape, speaker?: LiveSpeaker): Message | null 
  * each word: each live row is a stand-in without its words, which change only when a live row starts, settles or ends;
  * the row's bubble draws the words with `useLiveRow`. In a room, `speaker` names each live row's member. */
 export function useLiveTranscriptLayout(threadId: string, windowed: Message[], transcript: readonly Message[], speaker?: LiveSpeaker): Message[] {
-  const subscribeThread = useCallback((listener: () => void) => subscribe(threadId, listener), [threadId]);
+  const subscribeThread = useCallback((listener: () => void) => onLiveReplies(threadId, listener), [threadId]);
   const shown = useSyncExternalStore(subscribeThread, () => liveRowShapes(threadId), () => NO_SHAPES);
   const live = useMemo(
     () => shown.length ? windowWith(drawnAfter(shown, transcript, (shape) => standInFor(shape, speaker)), windowed, transcript) : { rows: windowed, settled: [] },

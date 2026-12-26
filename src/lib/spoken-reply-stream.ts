@@ -15,11 +15,13 @@
 // holds the rest of the buffer back until the block closes or the
 // authoritative frame lands. Held secret values are known only to the server,
 // so `/api/tts/prepare` masks those itself.
-import { redactSecretsInText } from "../../shared/redact";
 import type { RuntimeEvent } from "../../shared/runtime-events";
 import { currentCall } from "@/lib/call";
 import { callVoice } from "@/lib/live-call-voice";
 import { speaker, type SpeechStream } from "@/lib/tts";
+import { liveReplies } from "@/state/live-reply";
+import { speakableStreamText } from "./streamed-speech-text";
+import { heardOnCall } from "./turns-call-voice";
 import type { LiveCallState } from "../../shared/wire";
 
 /** The bot whose reply may speak, when the store's speak gates pass. */
@@ -46,7 +48,7 @@ export function speechOwner(state: SpeechGateState, threadId: string, playbackRa
     return { botId: verbatim.botId, voiceId: verbatim.voiceId ?? owner?.voice, ...(rate !== undefined ? { playbackRate: rate } : {}), call: true };
   }
   const live = state.liveCall;
-  if (!owner?.speakReplies || currentCall() !== null || (live && live.status !== "ended" && live.botId === owner.id)) return null;
+  if (!owner?.speakReplies || currentCall() !== null || (live && live.status !== "ended" && live.botId === owner.id) || heardOnCall(liveReplies(threadId).at(-1))) return null;
   const rate = owner.voicePlaybackRate ?? playbackRate;
   return { botId: owner.id, voiceId: owner.voice, ...(rate !== undefined ? { playbackRate: rate } : {}) };
 }
@@ -54,15 +56,6 @@ export function speechOwner(state: SpeechGateState, threadId: string, playbackRa
 /** The Speaker surface this stream drives. */
 export interface ReplySpeechSink {
   begin(opts: { botId?: string; voiceId?: string; messageId?: string; playbackRate?: number }): SpeechStream;
-}
-
-function speakableStreamText(buffer: string): string {
-  const redacted = redactSecretsInText(buffer);
-  for (const match of redacted.matchAll(/-----BEGIN [A-Z ]*PRIVATE KEY-----/g)) {
-    const body = redacted.slice(match.index + match[0].length);
-    if (!/-----END [A-Z ]*PRIVATE KEY-----/.test(body)) return redacted.slice(0, match.index);
-  }
-  return redacted;
 }
 
 interface TurnSpeech {

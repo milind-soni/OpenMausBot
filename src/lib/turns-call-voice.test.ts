@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import type { SpeechStream } from "@/lib/tts";
+import type { LiveReplyItem } from "@/state/live-reply";
+import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../../server/tts/speech-text.ts";
+import { turnsPhase, TurnsCallVoice, type TurnsVoiceSink } from "./turns-call-voice";
+
+const split = (text: string) => toUtterances(text, { firstBlockMaxChars: VOICE_FIRST_BLOCK_MAX_CHARS });
+const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const item = (itemId: string, text: string, more: Partial<LiveReplyItem> = {}): LiveReplyItem => ({ key: itemId, itemId, turnId: "t1", text, at: 1, done: false, ...more });
+
+/** A speaker whose blocks are over as soon as they are pushed. */
+function call(prepare: (text: string) => Promise<string[]> = async (text) => split(text)) {
+  const said: string[] = [], failed: string[] = [], asked: string[] = [];
+  const sink: TurnsVoiceSink = {
+    begin: (opts) => {
+      const stream: SpeechStream = {
+        push: (block) => { said.push(block); }, end: async () => {}, prepare, identify: () => {}, cancel: () => {},
+        fail: (error) => { failed.push(error); opts.onError?.(error); },
+      };
+      return stream;
+    },
+    prepareText: (text) => { asked.push(text); return prepare(text); },
+  };
+  let onCall = true;
+  const voice = new TurnsCallVoice(sink, () => ({ botId: "ada" }), () => onCall, () => {});
+  return { voice, said, failed, asked, leave: () => { onCall = false; } };
+}
+
+describe("turnsPhase", () => {
+  const quiet = { speaking: false, writing: false, busy: false, toAsk: false, asked: false };
+
+  it.each([
+    ["the bot speaks", { speaking: true }, "speaking"],
+    ["the bot speaks and has asked", { speaking: true, asked: true }, "speaking"],
+    ["the bot works", { busy: true }, "working"],
+    ["a reply is still being written", { writing: true }, "working"],
+    ["a question is not read out yet", { toAsk: true, asked: true }, "working"],
+    ["a question waits for its answer while the bot works", { asked: true, busy: true, writing: true }, "listening"],
+    ["nothing is left to say", {}, "listening"],
+  ] as const)("when %s", (_, now, phase) => {
+    for (const before of ["listening", "working", "speaking"] as const) expect(turnsPhase(before, { ...quiet, ...now })).toBe(phase);
+  });
+
+  it("waits for the turn that the person's words start", () => {
+    expect(turnsPhase("sending", quiet)).toBe("sending");
+    expect(turnsPhase("sending", { ...quiet, busy: true })).toBe("working");
+  });
+});
+
+describe("TurnsCallVoice", () => {
+  it("never says a first block that the next few words would have cut elsewhere", async () => {
+    const { voice, said } = call();
+    const reply = "This one is just short enough to be the first block all by itself, with nothing added. So we go on from here.";
+    for (let length = 1; length <= reply.length; length += 1) {
+      voice.streamed([item("short-tail", reply.slice(0, length))]);
+      await settle();
+    }
+    voice.message({ id: "m", itemId: "short-tail", turnId: "t1", text: reply });
+    await settle();
+    expect(said).toEqual(split(reply));
+    expect(voice.speaking || voice.writing).toBe(false);
+  });
+
+  it("says the whole reply when the splitter was out of reach only while it was written", async () => {
+    let down = true;
+    const { voice, said, failed } = call(async (text) => { if (down) throw new Error("offline"); return split(text); });
+    voice.streamed([item("down", "It is all done now. And here is what comes next.")]);
+    await settle();
+    expect(voice.writing).toBe(true);
+    down = false;
+    voice.message({ id: "m", itemId: "down", turnId: "t1", text: "It is all done now. And here is what comes next." });
+    await settle();
+    expect(said).toEqual(["It is all done now.", "And here is what comes next."]);
+    expect(failed).toEqual([]);
+  });
+
+  it("reports a splitter that stays out of reach, then says what comes after", async () => {
+    let down = true;
+    const { voice, said, failed } = call(async (text) => { if (down) throw new Error("offline"); return split(text); });
+    voice.message({ id: "lost", turnId: "t1", text: "It is all done now." });
+    await settle();
+    expect(failed).toEqual(["offline"]);
+    expect(voice.speaking || voice.writing).toBe(false);
+    down = false;
+    voice.message({ id: "next", turnId: "t1", text: "This one is said." });
+    await settle();
+    expect(said).toEqual(["This one is said."]);
+  });
+
+  it("stops waiting for a reply that was cut short and never saved", async () => {
+    const { voice } = call();
+    const cut = item("never-saved", "It is all d");
+    voice.streamed([cut]);
+    voice.turnOver([cut]);
+    expect(voice.writing).toBe(true);
+    voice.turnOver([]);
+    expect(voice.writing).toBe(false);
+  });
+
+  it("says a message from a server that names no items, once", async () => {
+    const { voice, said } = call();
+    voice.streamed([{ ...item("", "It is all done now. And here is more."), itemId: undefined }]);
+    voice.message({ id: "old-server", text: "It is all done now." });
+    voice.message({ id: "old-server", text: "It is all done now." });
+    await settle();
+    voice.message({ id: "old-server", text: "It is all done now." });
+    await settle();
+    expect(said).toEqual(["It is all done now."]);
+  });
+
+  it("says and asks for nothing once the call is over", async () => {
+    const { voice, said, asked, leave } = call();
+    leave();
+    voice.streamed([item("late", "It is all done now. And here is more.")]);
+    voice.message({ id: "late", text: "It is all done now." });
+    voice.line("running a command");
+    voice.prompt("Is that a yes?");
+    await settle();
+    expect(said).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+});
