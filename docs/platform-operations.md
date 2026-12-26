@@ -35,6 +35,7 @@ A customer's message that finds every place taken waits, as `starting`, and star
 - A bot lets as many messages wait as it can start within those two minutes, judged by its last 20 answers: at least four for each place, 50 at most. One more is refused at once with 429 `busy`. For someone who has none waiting yet, only the number of people ahead counts, so a few who write a lot don't keep others out.
 - Each customer's user (`subject`) can have 5 messages waiting. Give every person their own `subject`: people who share one also share these 5, and the ten new messages a minute.
 - Messages go in the order they came. When one of a user's messages starts, their others go behind everyone waiting at that moment.
+- The bot's automations wait for the same places. On servers after 0.1.219, customers' messages go before them. Once a run of an automation has waited five minutes, it gets the next free place. From then on, such runs and customers' messages take turns.
 - A backup, or a change of the bot's AI account, approvals or computer, holds the line up. It moves on by itself.
 - Pausing the tenant, replacing its keys, revoking the session a message came from, or `cancel` ends the wait as `cancelled`. So does anything your team writes in the same conversation meanwhile. A session that only runs out doesn't.
 - The text of a waiting message is held in memory only. It isn't in the journal, a backup or the app until it starts. Restarting the server ends every wait as `failed` with `busy`.
