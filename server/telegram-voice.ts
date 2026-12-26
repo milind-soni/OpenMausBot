@@ -1,7 +1,8 @@
+import { plainOggOpus } from "../shared/ogg-opus.ts";
 import type { AppConfig } from "./config.ts";
 import { hearing } from "./tts/hearing.ts";
 import { speak, voiceReady } from "./tts/index.ts";
-import { oggOpusFits, oggOpusWav } from "./tts/ogg-opus.ts";
+import { oggOpusWav } from "./tts/ogg-opus.ts";
 
 export const MAX_VOICE_SECONDS = 120;
 export const MAX_VOICE_BYTES = 4 * 1024 * 1024;
@@ -19,10 +20,11 @@ export function telegramVoice(config: () => AppConfig) {
     async hear(input: Buffer, signal: AbortSignal) {
       const provider = hearing(config());
       if ("error" in provider) throw new Error("Hearing unavailable");
-      const wav = await voiceWav(input, signal);
+      const plain = input.length > MAX_VOICE_BYTES ? undefined : plainOggOpus(input, MAX_VOICE_SECONDS);
+      const wav = await voiceWav(plain ? Buffer.from(plain) : input, signal);
       signal.throwIfAborted();
-      const text = (await provider.transcribe(oggOpusFits(input, MAX_VOICE_SECONDS)
-        ? { mime: "audio/ogg", bytes: input, unpack: async () => wav }
+      const text = (await provider.transcribe(plain
+        ? { mime: "audio/ogg", bytes: plain, unpack: async () => wav }
         : { mime: "audio/wav", bytes: wav }, signal)).trim();
       if (!text || text.length > 16000) throw new Error("Invalid transcript");
       return text;

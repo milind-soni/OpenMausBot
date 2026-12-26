@@ -1,16 +1,18 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { plainOggOpus } from "../../shared/ogg-opus.ts";
 
 const dir = process.env.OMB_DATA_DIR;
 if (!dir || (dir !== process.env.HOME && dir !== join(process.env.HOME, ".openmausbot")) || process.env.OMB_TEST_TELEGRAM !== "1") throw new Error("Isolated Telegram fixture required");
 const voiceNote = readFileSync(new URL("./telegram-tone.ogg", import.meta.url));
+const plainNote = Buffer.from(plainOggOpus(voiceNote, 120));
 const original = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = String(input);
   if (url === "https://api.fish.audio/v1/asr") {
     const audio = init.body.get("audio");
-    if (audio.type !== "audio/ogg" || !voiceNote.equals(Buffer.from(await audio.arrayBuffer()))) throw new Error("Expected the voice note as it came");
+    if (audio.type !== "audio/ogg" || !plainNote.equals(Buffer.from(await audio.arrayBuffer()))) throw new Error("Expected the voice note's sound in a plain file");
     return Response.json({ text: "synthetic spoken question" });
   }
   if (url === "https://api.fish.audio/v1/tts") return new Response(Buffer.from("synthetic MP3"), { headers: { "content-type": "audio/mpeg" } });

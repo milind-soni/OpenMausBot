@@ -36,6 +36,16 @@ export function opusPacketSamples(packet: Uint8Array): number {
   return samples <= MAX_PACKET_SAMPLES ? samples : 0;
 }
 
+function joined(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
 const ascii = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0));
 const startsWith = (bytes: Uint8Array, text: string) => ascii(text).every((byte, at) => bytes[at] === byte);
 
@@ -101,13 +111,7 @@ export function writeOggOpus(packets: Uint8Array[], { preSkip, samples, inputRat
   }
   if (!samples || position < end) return null;
   close(LAST_PAGE);
-  const out = new Uint8Array(pages.reduce((size, each) => size + each.length, 0));
-  let at = 0;
-  for (const each of pages) {
-    out.set(each, at);
-    at += each.length;
-  }
-  return out;
+  return joined(pages);
 }
 
 /**
@@ -160,4 +164,50 @@ export function oggOpusSeconds(bytes: Uint8Array): number | undefined {
     at = next;
   }
   return packetSize || !samples ? undefined : samples / OPUS_CLOCK;
+}
+
+/** The most sound one page can hold, so the most a file's last page can trim away. */
+const PAGE_MAX_SECONDS = (MAX_SEGMENTS * MAX_PACKET_SAMPLES) / OPUS_CLOCK;
+const STEREO_PACKET = 4;
+
+/**
+ * The same sound in a file of our own, without the tags or anything else its maker wrote beside the sound. Undefined
+ * when that would not play exactly the same: stereo, a volume change in the header, or page times that do not add up.
+ */
+export function plainOggOpus(bytes: Uint8Array, maxSeconds: number): Uint8Array<ArrayBuffer> | undefined {
+  const seconds = oggOpusSeconds(bytes);
+  if (seconds === undefined || seconds > maxSeconds + PAGE_MAX_SECONDS) return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const packets: Uint8Array[] = [];
+  let packet: Uint8Array[] = [];
+  let samples = 0;
+  let end = 0;
+  for (let at = 0; at < bytes.length;) {
+    const lacing = bytes.subarray(at + HEADER_BYTES, at + HEADER_BYTES + bytes[at + 26]!);
+    let from = at + HEADER_BYTES + lacing.length;
+    const before = samples;
+    for (const segment of lacing) {
+      packet.push(bytes.subarray(from, from + segment));
+      from += segment;
+      if (segment === 255) continue;
+      const whole = joined(packet);
+      packet = [];
+      if (packets.push(whole) > 2) {
+        if (whole[0]! & STEREO_PACKET) return undefined;
+        samples += opusPacketSamples(whole);
+      }
+    }
+    if (samples > before) {
+      end = Number(view.getBigUint64(at + 6, true));
+      const trimmed = Boolean(bytes[at + 5]! & LAST_PAGE) && end > before && end < samples;
+      if (end !== samples && !trimmed) return undefined;
+    }
+    at = from;
+  }
+  const head = new DataView(packets[0]!.buffer);
+  const preSkip = head.getUint16(10, true);
+  const mono = head.getUint8(9) === 1;
+  const gain = head.getInt16(16, true);
+  if (!mono || gain !== 0 || end <= preSkip) return undefined;
+  return writeOggOpus(packets.slice(2), { preSkip, samples: end - preSkip, inputRate: OPUS_CLOCK }) ?? undefined;
 }

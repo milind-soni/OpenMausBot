@@ -9,7 +9,7 @@ import { telegramReply } from "./host/telegram-reply.ts";
 import type { Message } from "./store.ts";
 import { telegramMessage } from "./telegram-messages.ts";
 import { telegramVoice, voiceWav, MAX_VOICE_BYTES } from "./telegram-voice.ts";
-import { oggSilence } from "./testing/ogg-pages.ts";
+import { oggSilence, readPages, writePage } from "./testing/ogg-pages.ts";
 import { telegramStore, type TelegramAccount } from "./telegram-store.ts";
 
 const token = "123456789:abcdefghijklmnopqrstuvwxyz123456789";
@@ -244,13 +244,15 @@ it("rejects malformed and oversized voice notes before decoding", async () => {
   await expect(voiceWav(Buffer.alloc(MAX_VOICE_BYTES + 1), signal)).rejects.toThrow("Invalid");
 });
 
-it("sends a voice note as it came, unpacked only where it must be, and none over two minutes", async () => {
+it("sends only the sound of a voice note, unpacked only where it must be, and none over two minutes", async () => {
   const signal = new AbortController().signal;
   const heard: string[] = [];
+  const sent: File[] = [];
   let refuse = false;
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
     const form = init.body as FormData;
-    heard.push(((form.get("audio") ?? form.get("file")) as File).name);
+    sent.push((form.get("audio") ?? form.get("file")) as File);
+    heard.push(sent.at(-1)!.name);
     return refuse && heard.length === 1 ? Response.json({ message: "invalid_audio" }, { status: 400 }) : Response.json({ text: "hello" });
   }));
   cleanup.push(() => vi.unstubAllGlobals());
@@ -263,6 +265,19 @@ it("sends a voice note as it came, unpacked only where it must be, and none over
   expect(await fish.hear(oggSilence(2), signal)).toBe("hello");
   expect(heard.splice(0)).toEqual(["speech.ogg", "speech.wav"]);
   refuse = false;
+  const [head, tags, ...sound] = readPages(oggSilence(2));
+  const words = Buffer.concat([Buffer.from(tags!.body), Buffer.from("12 Example Street")]);
+  const tagged = Buffer.concat([head!, { ...tags!, lacing: [words.length], body: words }, ...sound].map((page) => writePage(page)));
+  expect(await fish.hear(tagged, signal)).toBe("hello");
+  expect(heard.splice(0)).toEqual(["speech.ogg"]);
+  expect(tagged.includes("Example Street")).toBe(true);
+  expect(Buffer.from(await sent.at(-1)!.arrayBuffer()).includes("Example Street")).toBe(false);
+  for (const change of [(body: Buffer) => { body[9] = 2; }, (body: Buffer) => { body.writeInt16LE(256, 16); }]) {
+    const body = Buffer.from(head!.body);
+    change(body);
+    expect(await fish.hear(Buffer.concat([{ ...head!, body }, tags!, ...sound].map((page) => writePage(page))), signal)).toBe("hello");
+    expect(heard.splice(0)).toEqual(["speech.wav"]);
+  }
   const oddNote = oggSilence(2);
   oddNote[22]! ^= 1;
   expect(await fish.hear(oddNote, signal)).toBe("hello");

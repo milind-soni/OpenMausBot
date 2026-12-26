@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { oggOpusSeconds, opusPacketSamples, writeOggOpus } from "../../shared/ogg-opus.ts";
+import { oggOpusSeconds, opusPacketSamples, plainOggOpus, writeOggOpus } from "../../shared/ogg-opus.ts";
 import { LONG_PACKET, oggSilence, pagePackets, readPages, SILENCE, writePage } from "../testing/ogg-pages.ts";
 import { oggOpusFits, oggOpusWav, UnreadableRecording } from "./ogg-opus.ts";
 
@@ -133,6 +133,72 @@ describe("measuring a recording", () => {
       WAV: Buffer.from("RIFF0000WAVEfmt "),
     };
     for (const [what, bytes] of Object.entries(refused)) expect(oggOpusSeconds(bytes), what).toBeUndefined();
+  });
+});
+
+describe("a plain copy of someone else's recording", () => {
+  const TELEGRAM = readFileSync(new URL("../testing/telegram-tone.ogg", import.meta.url));
+  const secret = "made by Someone at 12 Example Street";
+  /** The Chrome recording as another program might write it: its own tags, stream number and paging. */
+  const foreign = ({ head, tags = secret, trim = 0, lastFlag = 4, shift = 0, packets = soundPages(CHROME).flatMap(pagePackets) }: {
+    head?: (body: Buffer) => void; tags?: string; trim?: number; lastFlag?: number; shift?: number; packets?: Uint8Array[];
+  } = {}) => {
+    const opusHead = Buffer.from(readPages(CHROME)[0]!.body);
+    head?.(opusHead);
+    const opusTags = Buffer.concat([Buffer.from("OpusTags"), Buffer.from([tags.length, 0, 0, 0]), Buffer.from(tags), Buffer.alloc(4)]);
+    const pages = [
+      writePage({ serial: 77, flags: 2, lacing: [opusHead.length], body: opusHead }),
+      writePage({ serial: 77, sequence: 1, lacing: [opusTags.length], body: opusTags }),
+    ];
+    let position = shift;
+    for (let i = 0; i < packets.length; i += 7) {
+      const some = packets.slice(i, i + 7);
+      const last = i + 7 >= packets.length;
+      position += some.reduce((sum, packet) => sum + opusPacketSamples(packet), 0);
+      pages.push(writePage({
+        serial: 77, sequence: pages.length, flags: last ? lastFlag : 0, position: position - (last ? trim : 0),
+        lacing: some.flatMap((packet) => [...Array<number>(Math.floor(packet.length / 255)).fill(255), packet.length % 255]), body: Buffer.concat(some),
+      }));
+    }
+    return Buffer.concat(pages);
+  };
+
+  it("holds none of the words written beside the sound, and plays the same samples", async () => {
+    for (const note of [foreign(), foreign({ trim: 700 }), foreign({ trim: 2_500 }), TELEGRAM]) {
+      const plain = Buffer.from(plainOggOpus(note, 2)!);
+      expect(plain.includes("Someone")).toBe(false);
+      expect(readPages(plain)[1]!.body).toEqual(readPages(CHROME)[1]!.body);
+      expect(pcm(await oggOpusWav(plain, 2, live()))).toEqual(pcm(await oggOpusWav(note, 2, live())));
+    }
+    expect(foreign().includes("Someone")).toBe(true);
+  });
+
+  it("keeps the start the recording's own header asks to skip", async () => {
+    const note = foreign({ head: (head) => { head.writeUInt16LE(3_840, 10); } });
+    const plain = Buffer.from(plainOggOpus(note, 2)!);
+    expect(Buffer.from(readPages(plain)[0]!.body).readUInt16LE(10)).toBe(3_840);
+    expect(pcm(await oggOpusWav(plain, 2, live()))).toEqual(pcm(await oggOpusWav(note, 2, live())));
+  });
+
+  it("measures a recording without what its last page trims away", () => {
+    const note = foreign({ packets: Array<Uint8Array>(7).fill(LONG_PACKET), trim: 6 * 5_760 + 100 });
+    expect(oggOpusSeconds(note)).toBeCloseTo(0.84, 5);
+    expect(oggOpusSeconds(plainOggOpus(note, 0.12)!)).toBeCloseTo(0.12, 5);
+  });
+
+  it("is not made when it would play differently, or is far too long", () => {
+    const refused = {
+      "a volume change": foreign({ head: (head) => { head.writeInt16LE(256, 16); } }),
+      "a stereo header": foreign({ head: (head) => { head[9] = 2; } }),
+      "a stereo packet": foreign({ packets: [SILENCE, Uint8Array.of(0xfc, 0xff, 0xfe)] }),
+      "a start later than nothing": foreign({ shift: 960 }),
+      "an end past its packets": foreign({ trim: -960 }),
+      "a cut end without a last-page mark": foreign({ trim: 700, lastFlag: 0 }),
+      "nothing left after trimming": foreign({ packets: [SILENCE], trim: 700 }),
+      "sound for longer than any trimming": oggSilence(40),
+      "not Ogg Opus": Buffer.from("RIFF0000WAVEfmt "),
+    };
+    for (const [what, bytes] of Object.entries(refused)) expect(plainOggOpus(bytes, 2), what).toBeUndefined();
   });
 });
 
