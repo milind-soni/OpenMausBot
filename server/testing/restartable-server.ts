@@ -28,7 +28,8 @@ export interface RestartableServer {
   close(): Promise<void>;
 }
 
-export async function launchRestartableServer(options: { scripted?: boolean; dataDirRoot?: string; env?: NodeJS.ProcessEnv; configure?: (config: Record<string, any>) => void } = {}): Promise<RestartableServer> {
+/** `enterprise`: a stand-in enterprise layer and the key it accepts, such as tenant-licence.ts makes. */
+export async function launchRestartableServer(options: { scripted?: boolean; dataDirRoot?: string; env?: NodeJS.ProcessEnv; configure?: (config: Record<string, any>) => void; enterprise?: { dir: string; licenseKey: string } } = {}): Promise<RestartableServer> {
   const port = await freePortBlock([0, 1]);
   // Native browser daemons use UNIX sockets, and a macOS temp home can exceed their path limit.
   const dataDir = mkdtempSync(join(options.dataDirRoot ?? tmpdir(), "omb-restartable-"));
@@ -50,6 +51,7 @@ export async function launchRestartableServer(options: { scripted?: boolean; dat
 
   const start = async () => {
     const env = verificationServerEnvironment(options.env ?? process.env, dataDir, port);
+    if (options.enterprise) Object.assign(env, { OMB_ENTERPRISE_DIR: options.enterprise.dir, OMB_LICENSE_KEY: options.enterprise.licenseKey });
     const log = openSync(logPath, "a", 0o600);
     child = spawn(process.execPath, verificationServerArgs(env), { cwd: ROOT, env, stdio: ["ignore", log, log] });
     closeSync(log);

@@ -11273,6 +11273,7 @@
   "routines.server.part.capServerMonth": "เพดานการใช้งานรายเดือนของบอททั้งหมด",
   "routines.server.part.capBotDay": "เพดานการใช้งานรายวันของบอทนี้",
   "routines.server.part.capBotMonth": "เพดานการใช้งานรายเดือนของบอทนี้",
+  "routines.server.part.capCustomer": "ลูกค้ารายนี้ใช้งานถึงเพดานแล้ว",
   "approval.applied.waitFollowUp": "จากนั้น {name} จะ: {followUp}",
   "chat.notice.waitDone.urlContains": "{label}: เสร็จแล้ว {url} แสดง “{text}”",
   "chat.notice.waitDone.urlMissing": "{label}: เสร็จแล้ว {url} ไม่แสดง “{text}” แล้ว",

@@ -38,6 +38,19 @@ export type TenantUsage = {
 };
 /** `currency` is the one `billable` is in; `null` when the server has no prices of its own. */
 export type TenantUsageReport = { from: string; to: string; currency: string | null; tenants: TenantUsage[] };
+/** What a tenant may use in a UTC day and in a UTC month, in US dollars by the server's own figures and in tokens, new input
+ * plus output. Leave out what you don't limit; a limit is above 0. */
+export type TenantLimits = { dailyUsd?: number; monthlyUsd?: number; dailyTokens?: number; monthlyTokens?: number };
+export type TenantLimitUse = {
+  tenant: string;
+  limits: TenantLimits;
+  /** What the tenant has used in this UTC day and month. */
+  used: Required<TenantLimits>;
+  /** While `true`, the tenant's messages fail with `usage_limit`. */
+  reached: boolean;
+  /** With `reached`: when its bots answer again, in milliseconds since 1970, unless you raise the limit sooner. */
+  resetsAt?: number;
+};
 export type Job = {
   threadId: string; since: number; version: string;
   state: "running" | "needs-input" | "completed" | "failed" | "stalled" | "idle";
@@ -304,6 +317,12 @@ function usage(call: Request) {
         billable: group.billableUsd, unbillableTurns: group.unbillable ?? 0,
       })) };
     },
+    /** Every tenant with limits of its own, and what it has used of them. */
+    limits: async () => (await call<{ customers: TenantLimitUse[] }>("/usage/caps/customers")).customers,
+    /** Replaces a tenant's limits, or removes them with `null`. Once one is reached, messages to any of the tenant's bots end
+     * as `failed` with `usage_limit`. */
+    setLimits: async (tenant: string, limits: TenantLimits | null) =>
+      (await call<{ customer: TenantLimitUse | null }>("/usage/caps/customers", "PUT", { tenant: part(tenant), limits })).customer,
   };
 }
 

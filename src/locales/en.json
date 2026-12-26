@@ -12288,6 +12288,7 @@
   "routines.server.part.capServerMonth": "the monthly usage cap for all bots",
   "routines.server.part.capBotDay": "this bot’s daily usage cap",
   "routines.server.part.capBotMonth": "this bot’s monthly usage cap",
+  "routines.server.part.capCustomer": "this customer’s usage cap is reached",
   "approval.applied.waitFollowUp": "Then {name} will: {followUp}",
   "chat.notice.waitDone.urlContains": "{label}: done. {url} now says “{text}”.",
   "chat.notice.waitDone.urlMissing": "{label}: done. {url} no longer says “{text}”.",

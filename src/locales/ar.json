@@ -11886,6 +11886,7 @@
   "routines.server.part.capServerMonth": "الحد الشهري للاستخدام لجميع البوتات",
   "routines.server.part.capBotDay": "الحد اليومي للاستخدام لهذا البوت",
   "routines.server.part.capBotMonth": "الحد الشهري للاستخدام لهذا البوت",
+  "routines.server.part.capCustomer": "هذا العميل بلغ حد استخدامه",
   "approval.applied.waitFollowUp": "بعد ذلك سيقوم {name} بما يلي: {followUp}",
   "chat.notice.waitDone.urlContains": "{label}: تم. يعرض {url} الآن «{text}».",
   "chat.notice.waitDone.urlMissing": "{label}: تم. لم يعد {url} يعرض «{text}».",

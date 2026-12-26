@@ -9514,6 +9514,7 @@
   "routines.server.part.capServerMonth": "모든 봇의 월간 사용 한도",
   "routines.server.part.capBotDay": "이 봇의 일일 사용 한도",
   "routines.server.part.capBotMonth": "이 봇의 월간 사용 한도",
+  "routines.server.part.capCustomer": "이 고객의 사용 한도에 도달했어요",
   "approval.applied.waitFollowUp": "그다음 {name}이(가) 할 일: {followUp}",
   "chat.notice.waitDone.urlContains": "{label}: 완료. {url}에 이제 “{text}”라고 나와요.",
   "chat.notice.waitDone.urlMissing": "{label}: 완료. {url}에 더 이상 “{text}”라고 나오지 않아요.",

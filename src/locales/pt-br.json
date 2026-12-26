@@ -11896,6 +11896,7 @@
   "routines.server.part.capServerMonth": "o limite mensal de uso de todos os bots",
   "routines.server.part.capBotDay": "o limite diário de uso deste bot",
   "routines.server.part.capBotMonth": "o limite mensal de uso deste bot",
+  "routines.server.part.capCustomer": "o limite de uso deste cliente foi atingido",
   "approval.applied.waitFollowUp": "Depois da espera, {name} fará o seguinte: {followUp}",
   "chat.notice.waitDone.urlContains": "Espera concluída: {label}. {url} agora contém “{text}”.",
   "chat.notice.waitDone.urlMissing": "Espera concluída: {label}. {url} não contém mais “{text}”.",

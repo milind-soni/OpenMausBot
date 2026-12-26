@@ -20,7 +20,7 @@ if (health.status === "degraded") console.warn(health.alerts)
 | `approval_backlog` | A step has awaited execution for over five minutes. Check the handler allowlist and permissions. |
 | `reconciliation_due` | Execution has exceeded five minutes. Query the destination by step key before deciding any outcome. |
 | `capacity` | At least 200 open runs, or 16,000 in the last 24 hours. Limits are 250 and [20,000](#what-a-bot-keeps). Review stuck work. |
-| `recent_failures` | At least one failed run in the past hour. Inspect the affected tenant's events. |
+| `recent_failures` | At least one failed run in the past hour. Inspect the affected tenant's events. A tenant that writes on after it reached its limit causes this too. |
 | `backup_due` | No recorded verified snapshot or the latest is older than 24 hours. Check the scheduled job and off-host copy. |
 
 Health reflects recorded state. Worker activity means a queue poll, not proof a tool succeeded. Monitor the worker’s `report` callback, destination receipts and off-site replication separately. The endpoint returns aggregate values without prompts, arguments, receipts or record IDs. Rate-limit unauthenticated traffic at the gateway and redact authorization headers.
@@ -43,7 +43,7 @@ A customer's message that finds every place taken waits, as `starting`, and star
 
 `recent_failures` counts messages that waited too long as well. If that happens often, raise the number.
 
-Each user (`subject`) can send a bot ten new messages a minute, and a bot takes 120 from all its users. More are refused with 429 `rate_limited`. A busy bot can therefore run up costs quickly: give it a [usage cap](usage-caps.md). Once one is reached, its messages end as `failed` with `spend_cap`.
+Each user (`subject`) can send a bot ten new messages a minute, and a bot takes 120 from all its users. More are refused with 429 `rate_limited`. A busy bot can therefore run up costs quickly. On servers after 0.1.219, [give its tenant a limit](platform-admin.md#limit-what-a-customer-uses): once it is reached, the messages to all the tenant's bots end as `failed` with `usage_limit`. A [usage cap](usage-caps.md) for one bot works on every server, and its messages then end as `failed` with `spend_cap`.
 
 ## How many chat pages can be open
 
