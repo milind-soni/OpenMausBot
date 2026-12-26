@@ -424,6 +424,55 @@ describe("a team bot shared with a level per person", () => {
     }
   });
 
+  it("ends only the streams of the people a sharing change concerns, all of each person's, and every member's when it opens to everyone", async () => {
+    const people = (levels: Record<string, string>) => ({ everyone: "none", people: levels });
+    expect((await share("ada", helpdesk.id, { everyone: "view", people: {} })).status).toBe(200);
+    expect((await share("ada", payroll.id, people({ [BOB.email]: "view", [CARA.email]: "chat", [DAN.email]: "chat" }))).status).toBe(200);
+    const started = await as("cara", "POST", `/api/bots/${payroll.id}/tasks`, { title: "Cara and Dan" });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const conversation = started.body.task.threadId as string;
+    const between = await as("cara", "POST", `/api/bots/${payroll.id}/tasks/${conversation}/share`, { with: { email: DAN.email } });
+    expect(between.status, JSON.stringify(between.body)).toBe(200);
+    const reads = async (who: string, threadId: string) => (await as(who, "GET", `/api/threads/${threadId}/messages`)).status;
+
+    const windows = [["ada", "ada"], ["bob", "bob"], ["bob's phone", "bob"], ["cara", "cara"], ["dan", "dan"], ["eve", "eve"]] as const;
+    const open = new Map<string, Awaited<ReturnType<typeof listen>>>();
+    const openAll = async () => { for (const [name, who] of windows) if (open.get(name)?.ended() !== false) open.set(name, await listen(who)); };
+    let turn = 0;
+    /** The windows a change to Payroll's sharing ended; every other one was sent the event that came next. */
+    const ended = async (access: Parameters<typeof share>[2]) => {
+      await openAll();
+      expect((await share("ada", payroll.id, access)).status).toBe(200);
+      const title = `Desk ${turn += 1}`;
+      expect((await as("ada", "PATCH", `/api/bots/${helpdesk.id}`, { title })).status).toBe(200);
+      const next = (stream: Awaited<ReturnType<typeof listen>>) => stream.frames().some((frame) => frame.kind === "bot" && frame.bot?.id === helpdesk.id && frame.bot.title === title);
+      await until(() => [...open.values()].every((stream) => stream.ended() || next(stream)), 10_000);
+      return windows.map(([name]) => name).filter((name) => open.get(name)!.ended());
+    };
+    try {
+      expect(await reads("bob", roomThread)).toBe(200);
+      expect(await ended(people({ [CARA.email]: "chat", [DAN.email]: "chat" })), "Bob loses it and its room").toEqual(["bob", "bob's phone"]);
+      expect(await botOf("bob", payroll.id)).toBeUndefined();
+      expect(await reads("bob", roomThread)).toBe(404);
+
+      expect(await ended(people({ [BOB.email]: "view", [CARA.email]: "chat", [DAN.email]: "chat" })), "Bob gains it").toEqual(["bob", "bob's phone"]);
+      expect(await botOf("bob", payroll.id)).toMatchObject({ yourAccess: "view" });
+
+      expect(await ended(people({ [CARA.email]: "view", [DAN.email]: "chat" })), "Cara keeps it at another level").toEqual(["bob", "bob's phone", "cara"]);
+      expect(await botOf("cara", payroll.id)).toMatchObject({ yourAccess: "view" });
+
+      expect(await reads("dan", conversation)).toBe(200);
+      expect(await ended(people({ [CARA.email]: "view" })), "Dan loses the conversation Cara shared with them").toEqual(["dan"]);
+      expect(await reads("dan", conversation)).toBe(404);
+      expect(await reads("cara", conversation)).toBe(200);
+
+      expect(await ended({ everyone: "view", people: {} }), "it opens to everyone").toEqual(["bob", "bob's phone", "cara", "dan", "eve"]);
+      expect(await botOf("eve", payroll.id)).toMatchObject({ yourAccess: "view" });
+    } finally {
+      for (const stream of open.values()) await stream.close();
+    }
+  });
+
   it("lets everyone in the team view a bot set to Everyone · Can view, and admins edit it whatever its sharing", async () => {
     expect((await share("ada", helpdesk.id, { everyone: "view", people: { [CARA.email]: "chat" } })).status).toBe(200);
     expect((await botOf("eve", helpdesk.id))).toMatchObject({ yourAccess: "view" });

@@ -348,6 +348,11 @@ export class VisibleSet {
     return seen && this.audienceShows(threadId);
   }
 
+  /** All that `thread` weighs besides which bots and rooms the viewer sees; the same for every viewer. */
+  threadBasis(threadId: string): readonly unknown[] {
+    return [this.ownerOf(threadId) ?? null, this.audiences?.of(threadId) ?? null, this.audiences?.readers?.(threadId) ?? null];
+  }
+
   /** A conversation that is someone else's, there or deleted: what a request or a row naming it is refused for. */
   hides(threadId: string): boolean {
     if (this.everything) return false;
