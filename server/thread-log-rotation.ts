@@ -48,7 +48,8 @@ export async function appendThreadLog(file: string, payload: string, append: Thr
     await capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
   } catch (error) {
     knownSizes.delete(file);
-    throw error;
+    // Windows refuses to open a file at the moment it is deleted. What a deleted log was to get is not missed.
+    if (!write.removed) throw error;
   } finally {
     writing.delete(file);
     if (write.removed) await rm(file, { force: true }).catch(() => {});

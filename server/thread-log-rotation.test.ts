@@ -123,6 +123,16 @@ describe("thread log rotation", () => {
     }
   });
 
+  it("a write that fails because its log was deleted meanwhile is no failure, and any other one is", async () => {
+    const file = join(EVENTS_DIR, `${THREAD}.ndjson`);
+    const refused = Object.assign(new Error("EPERM: operation not permitted, open"), { code: "EPERM" });
+    await expect(appendThreadLog(file, log(0), async () => {
+      removeThreadLog(file);
+      throw refused;
+    })).resolves.toBeUndefined();
+    await expect(appendThreadLog(file, log(0), async () => { throw refused; })).rejects.toBe(refused);
+  });
+
   it("the native tee caps its log after appending", async () => {
     bindThreadLogCapProvider(() => 400);
     for (let i = 0; i < 12; i++) {
