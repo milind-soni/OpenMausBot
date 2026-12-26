@@ -7,7 +7,7 @@ import { configureDepartmentAccess } from "../department-access.ts";
 import { personKey } from "../person-key.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
 import type { BotRecord, GroupRecord } from "../store.ts";
-import { createSharingChange, type MemberStream } from "./sharing-change.ts";
+import { createSharingChange, endMemberStreams, type MemberStream } from "./sharing-change.ts";
 import { createVisibilityHost } from "./visibility-host.ts";
 
 const mail = (name: string) => `${name}@acme.test`;
@@ -181,6 +181,48 @@ describe("which members' streams a bot's sharing change ends", () => {
     twice();
     expect(t.audienceChanged.mock.calls.map(([keep]) => keep?.size)).toEqual([undefined, 1, undefined]);
   });
+});
+
+describe("a write that throws before the streams are settled", () => {
+  it("ends the streams of whoever a change that took effect in memory reached, and nobody else's", async () => {
+    const t = team();
+    const ada = t.member("ada"), bob = t.member("bob"), dan = t.member("dan");
+    expect(() => { t.sharingChange("pay"); t.share({ ada: "chat" }); throw new Error("disk full"); }).toThrow("disk full");
+    expect(t.audienceChanged).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(t.audienceChanged.mock.calls.map(([keep]) => [...keep ?? []])).toEqual([[ada, dan]]);
+    expect(t.streams.has(bob)).toBe(true);
+  });
+
+  it("ends no stream when the bot's visibility is as it was", async () => {
+    const t = team();
+    t.member("ada");
+    t.sharingChange("pay");
+    Object.assign(t.bots[0]!, { section: "Sales" });
+    await Promise.resolve();
+    expect(t.audienceChanged).not.toHaveBeenCalled();
+  });
+
+  it("does not bring the server down when ending the streams fails too", async () => {
+    const t = team();
+    t.member("bob");
+    t.audienceChanged.mockImplementationOnce(() => { throw new Error("disk full"); });
+    t.sharingChange("pay");
+    t.share({ ada: "chat" });
+    await Promise.resolve();
+    expect(t.audienceChanged).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledOnce();
+  });
+});
+
+it("ends every member's stream but the ones to keep, and no admin's", () => {
+  const stream = (viewer: Viewer) => ({ viewer, close: vi.fn() });
+  const ada = stream({ kind: "member", email: mail("ada") }), bob = stream({ kind: "member", email: mail("bob") }), ann = stream({ kind: "all", email: mail("ann") });
+  const closed = () => [ada, bob, ann].map(({ close }) => close.mock.calls.length);
+  endMemberStreams([ada, bob, ann], new Set([ada]));
+  expect(closed()).toEqual([0, 1, 0]);
+  endMemberStreams([ada, bob, ann]);
+  expect(closed()).toEqual([1, 2, 0]);
 });
 
 describe("what a kept stream rests on", () => {

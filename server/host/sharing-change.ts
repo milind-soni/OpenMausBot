@@ -2,8 +2,9 @@
 // what its person may see and do is proven the same just after the write as just before it. That rests on the changed
 // bot and its rooms, asked for each person, and on what is the same for everybody: every other bot's sharing, every
 // other room, and whose each conversation of the bot and its rooms is. A difference in the latter, a reading that
-// failed, or one used outside the write's own synchronous call ends every member's stream. The readings only pick which
-// streams end: what anyone may read is never taken from them.
+// failed, or one used outside the write's own synchronous call ends every member's stream. A write that fails after it
+// took effect in memory ends the streams it changed something for too. The readings only pick which streams end: what
+// anyone may read is never taken from them.
 import { memberBot, readingEachListOnce, type StreamSeen, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 
@@ -25,6 +26,10 @@ interface Reading<Stream> {
   everybody: string;
   /** Each person's open windows and answers; null when a window was shown something else. */
   people: Map<string, { streams: Stream[]; answers: string | null }>;
+}
+
+export function endMemberStreams<Stream extends { viewer: Viewer; close(): void }>(streams: Iterable<Stream>, keep?: ReadonlySet<Stream>): void {
+  for (const stream of streams) if (stream.viewer.kind === "member" && !keep?.has(stream)) stream.close();
 }
 
 const personOf = (viewer: Viewer) => viewer.email?.trim().toLowerCase() ?? "";
@@ -84,14 +89,24 @@ export function createSharingChange<Stream extends MemberStream>(deps: SharingCh
     }
   };
 
-  /** Called right before the write; what it returns is called right after, in the same synchronous call. */
+  /** Called right before the write; what it returns is called right after, in the same synchronous call. When it never
+   * is, because the write failed, a change of the bot's visibility that took effect in memory still ends streams. */
   return function sharingChange(botId: string): () => void {
     let before = attempt(() => readingEachListOnce(() => read(botId)));
-    queueMicrotask(() => { before = null; });
-    return () => {
+    const visibilityOf = () => JSON.stringify(deps.store().bots.find((bot) => bot.id === botId)?.visibility ?? "everyone");
+    const visibility = visibilityOf();
+    let settled = false;
+    const toKeep = () => {
       const was = before;
       before = null;
-      deps.audienceChanged((was && attempt(() => unchanged(was, readingEachListOnce(() => read(botId))))) ?? undefined);
+      settled = true;
+      return (was && attempt(() => unchanged(was, readingEachListOnce(() => read(botId))))) ?? undefined;
     };
+    queueMicrotask(() => {
+      if (settled) return;
+      if (visibilityOf() !== visibility) attempt(() => deps.audienceChanged(toKeep()));
+      before = null;
+    });
+    return () => deps.audienceChanged(toKeep());
   };
 }
