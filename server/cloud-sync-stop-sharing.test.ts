@@ -38,6 +38,8 @@ const write = (root: string, path: string, text = path) => { const file = join(r
 function fill(count: number): string[] {
   const paths = Array.from({ length: count }, (_, i) => `d${i % 5}/${i}.txt`).sort();
   for (const path of paths) write(folder.cloudPath, path);
+  // Windows can date a file some milliseconds ahead of Date.now(), and one dated after the stop stays where it is.
+  if (process.platform === "win32") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   return paths;
 }
 const rows = (sql: string) => sync.store.db.prepare(sql).all() as Array<Record<string, string>>;
