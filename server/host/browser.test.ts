@@ -678,6 +678,24 @@ describe("the bots' browser host with Brave", () => {
     expect((await fx.host.browserIntegration("scout", undefined, turn))?.spec.args).toEqual(["bot:scout@brave"]);
   });
 
+  it("keeps a session on the profile it has open when Brave is given up meanwhile", async () => {
+    const backend = new FakeBackend();
+    const open = vi.spyOn(LocalBackend.prototype, "open").mockImplementation((request) => backend.open(request));
+    try {
+      const fx = setup("chrome");
+      choose(fx, "brave");
+      const args = async () => (await fx.host.browserIntegration("scout", undefined, turn))?.spec.args;
+      const browser = (await fx.host.browserIntegration("scout", undefined, turn))!;
+      await fx.host.browserRuntime.agentRpc(browser.session, browser.spec, "tools/call", { name: "agent_browser_open", arguments: { url: "https://brave.example/" } });
+      spies.push(vi.spyOn(ChromeLauncher.prototype, "startsBrave").mockReturnValue(false));
+      expect(await args()).toEqual(["bot:scout@brave"]);
+      await fx.host.closeBrowser(browser.session, browser.spec);
+      expect(await args()).toEqual(["bot:scout"]);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it("leaves a session in the browser it has open when Brave is installed meanwhile, until the next switch", async () => {
     const backend = new FakeBackend();
     const open = vi.spyOn(LocalBackend.prototype, "open").mockImplementation((request) => backend.open(request));

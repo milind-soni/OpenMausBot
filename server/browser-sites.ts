@@ -33,6 +33,10 @@ export interface BrowserSitesTarget {
   session: string;
   env: Record<string, string | undefined>;
   encryptionKey: string;
+  /** Resolves once the browser that opens this profile can start. */
+  ready?(): Promise<void>;
+  /** False once another browser was chosen: the session then names that one's. */
+  current?(): boolean;
 }
 
 export interface Cdp {
@@ -459,7 +463,10 @@ export function listSignedInSites(target: BrowserSitesTarget, deps: BrowserSites
 /** The running browser first, then the saved state, so the next launch restores neither. */
 export function signOutOfSites(target: BrowserSitesTarget, site: string | null, deps: BrowserSitesDeps = {}): Promise<SignedInSites> {
   return serially(target.session, async () => {
+    const refuseAfterSwitch = () => { if (target.current?.() === false) throw new Error("The browser was changed during the sign-out. Try again."); };
+    refuseAfterSwitch();
     const result = await visit(target, deps, site, true);
+    refuseAfterSwitch();
     // The browser not chosen now can hold the same sign-in, and only running it could take one site out.
     const other = otherBrowserProfileDirectory(target.env.AGENT_BROWSER_PROFILE ?? "");
     if (other) rmSync(other, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
@@ -481,6 +488,7 @@ async function visit(target: BrowserSitesTarget, deps: BrowserSitesDeps, site: s
   let live = await runningState(target, deps);
   const starting = !live && signOut && keptProfile(target);
   if (starting) {
+    await target.ready?.();
     if (!await (deps.start ?? defaultStart)(target)) throw new Error("The browser could not start to sign out. Try again.");
     live = await runningState(target, deps);
   }

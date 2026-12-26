@@ -608,7 +608,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     const suffix = noted(audience);
     const session = sessionFor(botId, profile, suffix);
     const target = profile && profile !== "guest" ? browserProfilePartitionTarget(cfg, profile) : null;
-    return { session, spec: chromeEngine.spec(session, chromeEngine.browserKey(profileKey(botId + suffix, session, { guest: profile === "guest", partitionId: target ? target.partitionId + suffix : null }))) };
+    return { session, spec: chromeEngine.spec(session, chromeEngine.browserKey(session, profileKey(botId + suffix, session, { guest: profile === "guest", partitionId: target ? target.partitionId + suffix : null }))) };
   }
   /** The profile a bot's panel shows as desktop panes, or null when its browser is not one. */
   paneLink?.resolveWith((botId, threadId) => {
@@ -631,6 +631,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       if (!bot || bot.browser === false || bot.browserProfile === "guest" || !onChrome(bot.browserProfile)) return null;
       const { session, spec } = chromeSpec(botId, bot.browserProfile, browserAudience(threadId ?? undefined));
       const target = chromeTarget(session, spec);
+      if (target) usedBrowserSessions.set(session, spec);
       return target ? chromeEngine.cookieSink(target) : null;
     },
     log: (line) => console.warn(line),
@@ -659,9 +660,9 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       const spec = extensionSpec(browserProfileId!);
       return { profile: partitionId, session, spec, integration: turn ? turnIntegration(botId, session, turn) : spec };
     }
-    if (onChrome(profile)) {
-      await retirement.settled(currentBrowserSession(botId, profile, audience), false);
-      const { session, spec } = chromeSpec(botId, profile, audience);
+    const session = currentBrowserSession(botId, profile, audience);
+    if (!await retirement.settled(session, () => !onChrome(profile))) {
+      const { spec } = chromeSpec(botId, profile, audience);
       usedBrowserSessions.set(session, spec);
       return { profile: partitionId, session, spec, integration: turn ? turnIntegration(botId, session, turn) : spec };
     }
@@ -670,8 +671,6 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       noteBrowserEngineUnavailable(status);
       return null;
     }
-    const session = currentBrowserSession(botId, profile, audience);
-    await retirement.settled(session, true);
     await prepareProfileChrome(browserProfileId, session);
     const lent = lentChromeSession(browserProfileId);
     const cdpUrl = lent ? await lentChromeDoor(session) : undefined;
@@ -693,14 +692,10 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   /** A bot's browser as it runs or would run now, without preparing it; null while its engine is not installed. */
   async function currentBrowserSpec(botId: string, profile: string | undefined, audience: Audience = "team"): Promise<{ session: string; spec: Spec } | null> {
     if (usesMausBot(profile)) return { session: currentBrowserSession(botId, profile, audience), spec: extensionSpec(browserProfileIdOf(profile)!) };
-    if (onChrome(profile)) {
-      await retirement.settled(currentBrowserSession(botId, profile, audience), false);
-      return chromeSpec(botId, profile, audience);
-    }
+    const session = currentBrowserSession(botId, profile, audience);
+    if (!await retirement.settled(session, () => !onChrome(profile))) return chromeSpec(botId, profile, audience);
     const engine = browserEngineStatus();
     if (engine.kind !== "ready") return null;
-    const session = currentBrowserSession(botId, profile, audience);
-    await retirement.settled(session, true);
     const used = usedBrowserSessions.get(session);
     if (used) return { session, spec: used };
     const profileId = browserProfileIdOf(profile);
@@ -959,8 +954,9 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     }
     const refusal = signedInSitesRefusal(profile);
     if (refusal) return { status: 409, ...refusal };
-    await retirement.settled(session, true);
-    return { binaryPath: engine.binaryPath, session, env: browserSessionSpec(engine.binaryPath, session, profile, await browserEgress.open(session)).env, encryptionKey: browserEngineEncryptionKey() };
+    await retirement.settled(session, () => true);
+    const chosen = chromeLauncher.choice(), spec = browserSessionSpec(engine.binaryPath, session, profile, await browserEgress.open(session));
+    return { binaryPath: engine.binaryPath, session, env: spec.env, encryptionKey: browserEngineEncryptionKey(), ready: () => chromeLauncher.ready(spec), current: () => chromeLauncher.choice() === chosen && !onChrome(profile) };
   }
   /** What Settings shows of the engine that runs bots' browsers here; My Chrome stays on agent-browser. */
   function engineSummary<T extends { kind: "engine" | "unavailable"; myChrome: boolean }>(agentBrowser: T): (T | (ReturnType<ChromeEngine["summary"]> & { myChrome: boolean })) & { engine: BrowserEngineKind; mausbot?: { connected: boolean }; pane?: true; cookieImport?: true; noChrome?: true; serverSites?: boolean; proxyConfigured?: boolean; proxySaved?: boolean; idleTimeoutMinutes?: number; brave?: { chosen: boolean; installed: boolean } } {

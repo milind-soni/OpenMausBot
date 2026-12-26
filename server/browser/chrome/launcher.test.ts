@@ -702,6 +702,30 @@ describe("switching between Chrome and Brave", () => {
     await expect(chrome.ready(spec("/profiles/a"))).rejects.toThrow("Try again in a moment");
   });
 
+  it("refuses a call for Chrome's profile that waited while a switch to Brave is still being prepared", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    installBrave();
+    let chromeRead!: (value: ChromeIdentity) => void;
+    const chrome = launcher(machine, { calibrate: (path) => new Promise((resolve) => { if (path !== brave) chromeRead = resolve; }) });
+    const waiting = chrome.ready({ command: "agent-browser", env: { ...chrome.env(), AGENT_BROWSER_PROFILE: "/profiles/a" } });
+    await vi.waitFor(() => expect(chromeRead).toBeDefined());
+    chrome.useBrowser("brave");
+    chromeRead(identity("155"));
+    await expect(waiting).rejects.toThrow("Try again in a moment");
+  });
+
+  it("tries again a Brave replaced while the one before it was failing", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    installBrave();
+    const chrome = launcher(machine, { calibrate: async () => {
+      writeFileSync(brave, "#!/bin/sh\n# a newer one\n", { mode: 0o755 });
+      throw new Error("no Brave today");
+    } });
+    chrome.useBrowser("brave");
+    await expect(chrome.binary()).rejects.toThrow("no Brave today");
+    expect(chrome.braveMoved()).toBe(true);
+  });
+
   it("leaves the browser to an operator who named one", () => {
     const { machine, installBrave } = withBrave();
     installBrave();

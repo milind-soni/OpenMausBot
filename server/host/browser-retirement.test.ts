@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { browserRetirement } from "./browser-retirement.ts";
 
+const yes = () => true, no = () => false;
 const spec = { command: "/fixture/agent-browser", env: {} };
 
 describe("browsers closing after a switch", () => {
   beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => {}); });
   afterEach(() => { vi.restoreAllMocks(); });
-  const setup = (close: () => Promise<boolean>) => {
+  const setup = (close: (session: string, used: typeof spec) => Promise<boolean>) => {
     const state = { moved: false, open: false, switched: 0 };
     const deps = { close: vi.fn(close), braveMoved: () => state.moved, anyOpen: () => state.open, switchBrowser: () => { state.switched++; state.moved = false; } };
     return { state, deps, retirement: browserRetirement(deps) };
@@ -17,24 +18,63 @@ describe("browsers closing after a switch", () => {
     let closes = false;
     const { deps, retirement } = setup(async () => closes);
     retirement.retire("bot-a", spec);
-    await expect(retirement.settled("bot-a", true)).rejects.toThrow("still closing");
+    await expect(retirement.settled("bot-a", yes)).rejects.toThrow("still closing");
     expect(deps.close).toHaveBeenCalledTimes(2);
-    await retirement.settled("bot-a", false);
-    await retirement.settled("bot-b", true);
+    await retirement.settled("bot-a", no);
+    await retirement.settled("bot-b", yes);
     closes = true;
-    await retirement.settled("bot-a", true);
-    await retirement.settled("bot-a", true);
+    await retirement.settled("bot-a", yes);
+    await retirement.settled("bot-a", yes);
     expect(deps.close).toHaveBeenCalledTimes(3);
   });
 
   it("follows a Brave installed or removed since only once no browser is open", async () => {
     const { state, retirement } = setup(async () => true);
     Object.assign(state, { moved: true, open: true });
-    await retirement.settled("bot-a", true);
+    await retirement.settled("bot-a", yes);
     expect(state.switched).toBe(0);
     state.open = false;
-    await retirement.settled("bot-a", true);
-    await retirement.settled("bot-a", true);
+    await retirement.settled("bot-a", yes);
+    await retirement.settled("bot-a", yes);
     expect(state.switched).toBe(1);
+  });
+
+  it("still waits for an old browser that did not close after a later one of the session did", async () => {
+    const stuck = { ...spec, command: "/fixture/stuck" };
+    const { retirement } = setup(async (_session, used) => used !== stuck);
+    retirement.retire("bot-a", stuck);
+    await retirement.settled("bot-a", no);
+    retirement.retire("bot-a", spec);
+    await retirement.settled("bot-a", no);
+    await expect(retirement.settled("bot-a", yes)).rejects.toThrow("still closing");
+  });
+
+  it("tries another session's failed close again before it follows Brave", async () => {
+    let closes = false;
+    const { state, retirement } = setup(async () => closes);
+    retirement.retire("bot-a", spec);
+    await retirement.settled("bot-a", no);
+    state.moved = true;
+    await retirement.settled("bot-b", yes);
+    expect(state.switched).toBe(0);
+    closes = true;
+    await retirement.settled("bot-b", yes);
+    expect(state.switched).toBe(1);
+  });
+
+  it("goes by the engine chosen while it waited, and waits for what that switch closes", async () => {
+    const closing: Array<(closed: boolean) => void> = [];
+    const { retirement } = setup(() => new Promise((resolve) => { closing.push(resolve); }));
+    let shares = false, done = false;
+    retirement.retire("bot-a", spec);
+    const settled = retirement.settled("bot-a", () => shares).then((answer) => { done = true; return answer; });
+    shares = true;
+    retirement.retire("bot-a", spec);
+    closing[0]!(true);
+    await vi.waitFor(() => expect(closing).toHaveLength(2));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(done).toBe(false);
+    closing[1]!(true);
+    expect(await settled).toBe(true);
   });
 });

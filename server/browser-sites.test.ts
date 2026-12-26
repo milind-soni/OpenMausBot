@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 
 import { browserRestoreKey } from "./browser-engine.ts";
@@ -278,6 +278,27 @@ describe("signing a running browser out", () => {
       await signOutOfSites(given, "wikipedia.org", { engine: async () => null });
       expect(existsSync(other)).toBe(false);
     }
+  });
+
+  it("deletes nothing and says to try again when the browser is switched during a sign-out", async () => {
+    const { home, current, target } = profile();
+    writeFileSync(current, SAVED_BY_ENGINE);
+    const chosen = join(home, "a".repeat(32)), other = `${chosen}-brave`;
+    mkdirSync(other, { recursive: true });
+    let switched = false;
+    const given = { ...target, env: { ...target.env, AGENT_BROWSER_PROFILE: chosen }, current: () => !switched };
+    await expect(signOutOfSites(given, "wikipedia.org", { engine: async () => { switched = true; return null; } })).rejects.toThrow("Try again");
+    expect(existsSync(other)).toBe(true);
+  });
+
+  it("starts no browser to sign out until the one chosen is ready", async () => {
+    const { home, target } = profile();
+    const chosen = join(home, "b".repeat(32));
+    mkdirSync(join(chosen, "Default"), { recursive: true });
+    const start = vi.fn(async () => true);
+    const given = { ...target, env: { ...target.env, AGENT_BROWSER_PROFILE: chosen }, ready: async () => { throw new Error("Getting the browser ready."); } };
+    await expect(signOutOfSites(given, null, { engine: async () => null, start })).rejects.toThrow("Getting the browser ready");
+    expect(start).not.toHaveBeenCalled();
   });
 
   it("only ever connects to the engine's own Chrome on this machine", async () => {

@@ -154,8 +154,11 @@ export class ChromeEngine {
   }
 
   /** Brave keeps a profile of its own, as Chrome's cannot be opened by an older Chromium afterwards. Also while panes are
-   * wanted: a browser starts outside them when the app cannot show one. */
-  browserKey(key: string): string {
+   * wanted: a browser starts outside them when the app cannot show one. A session keeps the profile it has open, as a
+   * pane stays open when the browser outside it fails to start. */
+  browserKey(session: string, key: string): string {
+    const open = this.#targets.get(session);
+    if ((open === key || open === key + BRAVE_PROFILE) && this.service.profiles().some((profile) => profile.key === open && !profile.stopping && (profile.run || profile.starting))) return open;
     return this.launcher.startsBrave() ? key + BRAVE_PROFILE : key;
   }
 
