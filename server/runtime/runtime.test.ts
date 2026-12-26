@@ -1032,6 +1032,26 @@ describe("Runtime: what the host relies on for the new modes and openers", () =>
     invariants(w);
   });
 
+  it("a notice whose teammate is still working is not stalled after its requester finished", async () => {
+    const w = world(() => "hold", { stallMs: 30_000 });
+    const root = w.runtime.begin(beginReq());
+    const notice = ok(w.runtime.enqueue(toBot("ops", root.id, "FYI", { mode: "notify" })));
+    w.runtime.end(root.id, { ok: true, text: "sent" });
+    w.runtime.tick();
+    const child = ok(w.runtime.enqueue(toBot("builder", notice.id, "Check the build", {
+      requester: { kind: "bot_turn", botId: "ops", threadId: "ops-work" },
+    })));
+    await w.runner.release(notice.id, { kind: "completed", text: "checking" });
+    w.runtime.tick();
+    for (let i = 0; i < 3; i++) {
+      w.clock.advance(20_000);
+      w.runtime.progress(child.id);
+      w.runtime.tick();
+    }
+    expect(w.store.get(notice.id)?.status).toBe("waiting");
+    expect(w.store.get(child.id)?.status).toBe("running");
+  });
+
   it("an external poll root whose only children are notices completes at end()", async () => {
     const w = world(() => "hold");
     const ext = { kind: "external_runtime" as const, runId: "run-3" };
