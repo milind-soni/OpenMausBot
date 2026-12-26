@@ -100,10 +100,10 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); setRelayLink(null);
 
 describe("live events URL", () => {
   it("builds cold and resumable stream URLs", () => {
-    expect(liveEventsUrl()).toBe("/api/events?window=1&frames=thread&replay=merged");
-    expect(liveEventsUrl({ since: "ab12cd34:9" })).toBe("/api/events?since=ab12cd34%3A9&window=1&frames=thread&replay=merged");
-    expect(liveEventsUrl({ since: "ab12cd34:9", screens: false })).toBe("/api/events?since=ab12cd34%3A9&screens=off&window=1&frames=thread&replay=merged");
-    expect(liveEventsUrl({ screens: true })).toBe("/api/events?window=1&frames=thread&replay=merged");
+    expect(liveEventsUrl()).toBe("/api/events?window=1&frames=thread&runs=active&replay=merged");
+    expect(liveEventsUrl({ since: "ab12cd34:9" })).toBe("/api/events?since=ab12cd34%3A9&window=1&frames=thread&runs=active&replay=merged");
+    expect(liveEventsUrl({ since: "ab12cd34:9", screens: false })).toBe("/api/events?since=ab12cd34%3A9&screens=off&window=1&frames=thread&runs=active&replay=merged");
+    expect(liveEventsUrl({ screens: true })).toBe("/api/events?window=1&frames=thread&runs=active&replay=merged");
   });
 });
 
@@ -161,7 +161,7 @@ describe("live events supervisor", () => {
       test.sources[0].error();
       retryLiveEvents();
       expect(test.sources).toHaveLength(2);
-      expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&replay=merged");
+      expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&runs=active&replay=merged");
       test.sources[1].open();
       test.sources[1].message({ kind: "ping" });
       vi.advanceTimersByTime(500);
@@ -532,7 +532,7 @@ describe("live events supervisor", () => {
     test.setNow(1_900);
     vi.advanceTimersByTime(500);
     expect(test.sources).toHaveLength(2);
-    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&replay=merged");
+    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&runs=active&replay=merged");
     expect(test.sources[0].close).toHaveBeenCalledOnce();
     stop();
   });
@@ -574,19 +574,19 @@ describe("live events supervisor", () => {
     test.sources[0].message({ kind: "message" }, "oldrun00:10");
     test.sources[0].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[1].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&replay=merged");
+    expect(test.sources[1].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&runs=active&replay=merged");
 
     test.sources[1].message({ kind: "hello", resumed: true, cursor: "oldrun00:13" });
     test.sources[1].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[2].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&replay=merged");
+    expect(test.sources[2].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&runs=active&replay=merged");
 
     test.sources[2].message({ kind: "hello", resumed: false, cursor: "newrun00:7" });
     test.sources[2].message({ kind: "message", value: "behind failed snapshot" }, "newrun00:8");
     snapshotResolutions.shift()?.(false);
     await Promise.resolve();
     vi.advanceTimersByTime(100);
-    expect(test.sources[3].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&replay=merged");
+    expect(test.sources[3].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&runs=active&replay=merged");
 
     test.sources[3].message({ kind: "hello", resumed: false, cursor: "newrun00:8" });
     test.sources[3].message({ kind: "message", value: "after snapshot" }, "newrun00:9");
@@ -594,7 +594,7 @@ describe("live events supervisor", () => {
     await Promise.resolve();
     test.sources[3].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[4].url).toBe("/api/events?since=newrun00%3A9&screens=off&window=1&frames=thread&replay=merged");
+    expect(test.sources[4].url).toBe("/api/events?since=newrun00%3A9&screens=off&window=1&frames=thread&runs=active&replay=merged");
     expect(frames).toEqual([
       { kind: "message" },
       { kind: "message", value: "behind failed snapshot" },
@@ -808,7 +808,7 @@ describe("a Cloud home that goes to sleep", () => {
     expect(test.sources).toHaveLength(1);
     markCloudAwake();
     expect(test.sources).toHaveLength(2);
-    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&replay=merged");
+    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&runs=active&replay=merged");
     stop();
   });
 
@@ -850,7 +850,7 @@ describe("a Cloud home that goes to sleep", () => {
     loading.sources[0].message(sleeping, "run00000:5");
     expect(cloudAsleep()).toBe(true);
     markCloudAwake();
-    expect(loading.sources[1].url).toBe("/api/events?screens=off&window=1&frames=thread&replay=merged");
+    expect(loading.sources[1].url).toBe("/api/events?screens=off&window=1&frames=thread&runs=active&replay=merged");
     stopLoading();
   });
 
@@ -868,7 +868,7 @@ describe("live screens", () => {
   it("leave screens out until a view that draws them listens, then reopen from the cursor both ways", async () => {
     const test = harness();
     const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, test.platform);
-    expect(test.sources[0].url).toBe("/api/events?screens=off&window=1&frames=thread&replay=merged");
+    expect(test.sources[0].url).toBe("/api/events?screens=off&window=1&frames=thread&runs=active&replay=merged");
     test.sources[0].open();
     test.sources[0].message({ kind: "hello", resumed: true, cursor: "run00000:3" });
     test.sources[0].message({ kind: "message" }, "run00000:4");
@@ -879,7 +879,7 @@ describe("live screens", () => {
     const viewer = listenLiveFrames({ screens: true, onFrame: () => {} });
     const second = listenLiveFrames({ screens: true, onFrame: () => {} });
     await Promise.resolve();
-    expect(test.sources.map((source) => source.url)).toEqual(["/api/events?screens=off&window=1&frames=thread&replay=merged", "/api/events?since=run00000%3A4&window=1&frames=thread&replay=merged"]);
+    expect(test.sources.map((source) => source.url)).toEqual(["/api/events?screens=off&window=1&frames=thread&runs=active&replay=merged", "/api/events?since=run00000%3A4&window=1&frames=thread&runs=active&replay=merged"]);
     expect(test.sources[0].close).toHaveBeenCalledOnce();
 
     viewer();
@@ -887,7 +887,7 @@ describe("live screens", () => {
     expect(test.sources).toHaveLength(2);
     second();
     await Promise.resolve();
-    expect(test.sources[2].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&replay=merged");
+    expect(test.sources[2].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&runs=active&replay=merged");
     quiet();
     stop();
   });
@@ -1175,6 +1175,15 @@ describe("browser transport selection", () => {
     stop();
   });
 
+  it("keeps SSE for a page on this computer", () => {
+    const h = browser();
+    Object.assign(window, { location: new URL("http://127.0.0.1:8799/") });
+    const stop = h.open();
+    expect(h.sockets).toHaveLength(0);
+    expect(h.streams).toHaveLength(1);
+    stop();
+  });
+
   it("keeps the relay link ahead of direct browser transports", () => {
     const h = browser();
     const fetch = vi.fn(async () => new Response("", { headers: { "content-type": "text/event-stream" } }));
@@ -1183,6 +1192,36 @@ describe("browser transport selection", () => {
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/events?"), expect.any(Object));
     expect(h.sockets).toHaveLength(0);
     expect(h.streams).toHaveLength(0);
+    stop();
+  });
+});
+
+describe("a computer without a network", () => {
+  const own = { platform: "darwin", remoteClient: { active: false } };
+  it.each([
+    ["the desktop app's own page", "http://127.0.0.1:8799/", 1, own], ["a page of a development server", "http://localhost:5199/", 1, own], ["a browser on this computer", "http://[::1]:8799/", 1, undefined],
+    ["a server elsewhere", "https://office.example/", 0, own], ["a Mac paired with another computer", "http://127.0.0.1:8798/", 0, { platform: "darwin", remoteClient: { active: true } }],
+    ["a server added over SSH", "http://127.0.0.1:47001/", 0, { platform: "darwin" }],
+  ])("%s (%s) opens %i streams", (_, href, count, ogb) => {
+    const opened: string[] = [];
+    class Native { onopen = null; onerror = null; onmessage = null; close() {} constructor(url: string) { opened.push(url); } }
+    vi.stubGlobal("EventSource", Native);
+    vi.stubGlobal("navigator", { onLine: false });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { location: new URL(href), ogb }));
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, { isVisible: () => true });
+    vi.advanceTimersByTime(60_000);
+    expect(opened.length > 0 ? 1 : 0).toBe(count);
+    stop();
+  });
+
+  it("a page that reaches its home through the relay waits for the network, whatever its own address", () => {
+    const fetch = vi.fn(async () => new Response("", { headers: { "content-type": "text/event-stream" } }));
+    setRelayLink({ fetch, close: vi.fn() });
+    vi.stubGlobal("navigator", { onLine: false });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { location: new URL("http://localhost:5199/") }));
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, { isVisible: () => true });
+    vi.advanceTimersByTime(60_000);
+    expect(fetch).not.toHaveBeenCalled();
     stop();
   });
 });

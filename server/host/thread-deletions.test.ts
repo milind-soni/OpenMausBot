@@ -58,7 +58,7 @@ describe("thread deletions", () => {
 
 describe("the paged-threads host", () => {
   const host = () => createThreadPagesHost({
-    store: { bot: () => null }, broadcast: () => {}, wireBot: () => { throw new Error("unused"); }, visibleFor: () => { throw new Error("unused"); },
+    store: { bot: () => null, taskByThread: () => undefined }, broadcast: () => {}, wireBot: () => { throw new Error("unused"); }, visibleFor: () => { throw new Error("unused"); },
     unlisted: () => false, claimed: (threadId) => threadId === "claimed", awaitingAnswer: () => ["parked"], armedThreads: (botId) => (botId === "b1" ? ["armed"] : []),
   });
 

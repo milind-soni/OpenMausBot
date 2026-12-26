@@ -1,5 +1,5 @@
 import { readTranscriptPosition } from "@/lib/transcript-follow";
-import { api, snapshotArrays } from "./api";
+import { readSnapshot, snapshotArrays } from "./api";
 import { chatSnapshotPath, MESSAGE_PAGE_SIZE, takeFirstSnapshot } from "./first-snapshot";
 import { noteSnapshotTails } from "./held-tails";
 import { shortHeld } from "./message-history";
@@ -11,7 +11,7 @@ export { SNAPSHOT_TAIL } from "./first-snapshot";
 
 type ThreadPage = { messages: Message[]; hasMore?: boolean; activeLeafId?: string | null };
 type Hydrate = Extract<Action, { type: "hydrate" }>;
-export type ChatSnapshot = { bots: Bot[]; groups?: Group[]; sections?: string[]; departmentMeta?: DepartmentMetaSnapshot; computerControl?: Hydrate["computerControl"]; botQueuedMessages?: Hydrate["botQueuedMessages"] };
+export type ChatSnapshot = { home?: string; bots: Bot[]; groups?: Group[]; sections?: string[]; departmentMeta?: DepartmentMetaSnapshot; computerControl?: Hydrate["computerControl"]; botQueuedMessages?: Hydrate["botQueuedMessages"] };
 type Read = <T>(path: string) => Promise<T>;
 type Open = Pick<AppState, "selectedId"> & Partial<Pick<AppState, "groups" | "pendingQueued">>;
 
@@ -26,7 +26,7 @@ const roomsHeldWhole = (groups: readonly Group[] = [], pendingQueued: AppState["
  * snapshot will open on (or the one open by the time it lands) gets its whole page before it is applied, as does a room
  * that needs one by then; when a page cannot be read, the tail is applied and paged back once the conversation opens.
  */
-export async function readChatSnapshot(current: () => Open, resumeId: string | undefined, read: Read = api): Promise<ChatSnapshot> {
+export async function readChatSnapshot(current: () => Open, resumeId: string | undefined, read: Read = readSnapshot): Promise<ChatSnapshot> {
   const asking = current();
   const path = chatSnapshotPath([asking.selectedId, resumeId, ...roomsHeldWhole(asking.groups, asking.pendingQueued)]);
   const started = await takeFirstSnapshot(path);
@@ -34,7 +34,7 @@ export async function readChatSnapshot(current: () => Open, resumeId: string | u
   const filled = new Set<string>();
   for (;;) {
     const { selectedId, pendingQueued } = current();
-    const whole = new Set([hydratedSelectedId(selectedId, snapshot.bots, snapshot.groups ?? [], resumeId), ...roomsHeldWhole(snapshot.groups, pendingQueued)]);
+    const whole = new Set([hydratedSelectedId(selectedId, snapshot.bots, snapshot.groups ?? [], resumeId, snapshot.home), ...roomsHeldWhole(snapshot.groups, pendingQueued)]);
     const short = [...snapshot.bots, ...(snapshot.groups ?? [])].filter((held) => whole.has(held.id) && shortHeld(held) && !filled.has(held.threadId));
     if (!short.length) break;
     await Promise.all(short.map(async (owner) => {

@@ -42,7 +42,8 @@ conversation, regardless of the requested usage period.
 Exact cap totals are available to owner-only conversations on a single-user
 server or personal Cloud. In shared conversations, `capsComplete: false` means
 exact headroom is unavailable. If a cap would refuse unattended work, the tool
-still shows that cap's configured limit, `reached: true` and reset time.
+still shows that cap's configured limit, `reached: true` and reset time. The
+[limit of an SDK customer](#a-limit-for-one-sdk-customer) is never listed.
 
 ## What a reached cap stops
 
@@ -96,16 +97,27 @@ Each piece of work the cap keeps from starting leaves one line:
 - **A person's message**, only under `everything`, is refused with the
   reason in place (`409`, code `spend_cap`).
 
+In a team's plain layout MausBot tells each Owner and Admin, in their own chat
+with it, instead of one notice for all: "The team's limit is reached, so bots
+have stopped. They start again on Jan 1, or when you raise it on the Team
+page." Everyone reads in place of a bot's composer, and above the open work
+under *Work*: "The team's limit is reached. Bots start again on Jan 1." There
+an Admin has *Raise it*, and a Member reads that an admin can.
+
 **At reset:** nothing is announced. When the UTC day or month rolls over,
 or the owner raises or removes the cap, covered work starts again by itself:
-the next scheduled run runs, the next call is answered. Repeating runs
-skipped meanwhile are not made up; a one-time run that waited runs now.
+the next scheduled run runs, the next call is answered, and work on the Team
+Board that waited goes to its bots. Repeating runs skipped meanwhile are not
+made up; a one-time run that waited runs now.
 
 ## Where it is set
 
 **Settings → Usage → Usage caps**, shown to the owner only (the `admin`
 scope; on a Team Cloud, its admins). The card shows each cap's use now, and
-saves `stops`, the server's caps and each bot's.
+saves `stops`, the server's caps and each bot's. In a team's
+[plain layout](team-cloud.md#the-team-layout) the Team page's *Limit*, under
+*Spending*, sets the whole team's monthly cap and `stops` to `everything`, so
+people's own messages stop too. The rest of the card needs Advanced mode.
 
 `config.json`, for a server with no screen:
 
@@ -142,8 +154,42 @@ The API, for the owner:
   the greyed fields, and a save there keeps `config.json`'s own values for
   them, never the environment's.
 - `PUT /api/usage/caps` with `{ stops, server, bots }` replaces the saved
-  caps. On a server other people sign in to, the change is recorded in
-  Settings → Activity like any other settings change.
+  caps.
+- `PATCH /api/usage/caps` with the same fields changes only the limits it
+  names, and `0` removes one.
+
+On a server other people sign in to, either change is recorded in
+Settings → Activity.
+
+## A limit for one SDK customer
+
+On servers after 0.1.219, a customer (tenant) of [the SDK](platform.md) can
+have the same four limits, for all its bots together. Settings has no field
+for them:
+
+- **SDK** after 0.2.0-rc.4: `admin.usage.setLimits(tenant, limits)` and
+  `admin.usage.limits()`
+  ([example](platform-operators.md#limit-what-a-tenant-uses)).
+- **API**, for the owner: `PUT /api/usage/caps/customers` with
+  `{ tenant, limits }` replaces the limits of one customer, and
+  `limits: null` removes them. `GET` lists every customer that has limits,
+  with `limits`, `used`, `reached` and `resetsAt`.
+- **`config.json`**, by tenant ID:
+  `"customerCaps": { "north": { "monthlyUsd": 50 } }`.
+
+[What counts, and what a reached limit stops](platform-admin.md#limit-what-a-customer-uses),
+is in the guide for sellers. It differs from the caps above in four points:
+
+- It never stops a person's own message, whatever `stops` says.
+- It follows the work, not the bot. Work that the customer's bots hand to
+  other bots counts towards it, and once it is reached, nothing more is
+  handed on.
+- A refusal says that the limit is reached and when work starts again, but not
+  the amount: the customer may read it. Only the owner's notice has the tenant
+  ID and the amount (in a team's plain layout just the tenant ID). The server
+  log has the amount and the bot.
+- The bot can't read it: `usage_limits` with `scope: "bot"` then answers
+  `capsComplete: false`.
 
 ## With the licensed monthly spend limit
 
@@ -163,11 +209,14 @@ size or time changed (looked at most every 15 seconds).
 
 ```sh
 pnpm exec vitest run server/usage-caps.test.ts
-pnpm exec vitest run server/host/usage-cap-gate.test.ts
+pnpm exec vitest run server/host/usage-cap-gate.test.ts server/limit-lines.test.ts
+pnpm exec vitest run server/routes/usage-caps.test.ts
 pnpm exec vitest run server/usage-caps.e2e.test.ts
+pnpm exec vitest run server/customer-limits.e2e.test.ts
 ```
 
-The last launches the isolated fixture with the scripted engine: a cap set
+The last sets and meets the limit of an SDK customer on a real server. The one
+before launches the isolated fixture with the scripted engine: a cap set
 through the API, a Bot API call refused with `429`, a routine's counted
 skipped row, the owner's own message still answered, and the work starting
 again once the cap is raised; and a webhook run whose hand-off comes back

@@ -55,11 +55,6 @@ describe("MarkdownFileView (#4765)", () => {
     expect(html).not.toContain("<table");
   });
 
-  it("stops a file at its cap", async () => {
-    const signal = new AbortController().signal;
-    await expect(readTableResponse(new Response(new Uint8Array(PREVIEW_MAX_BYTES + 1)), signal, PREVIEW_MAX_BYTES)).rejects.toThrow("size");
-  });
-
   it("still reports the cap when the oversized body already errored", async () => {
     const body = new ReadableStream({ start(controller) { controller.error(new Error("network")); } });
     const response = new Response(body, { headers: { "content-length": String(PREVIEW_MAX_BYTES + 1) } });

@@ -54,6 +54,14 @@ successful catalog is used, followed by a small anonymous-model fallback.
 Before every prompt, ACP receives `session/set_config_option` with
 `configId: "model"` and the exact selected provider-qualified model ID.
 
+A turn also asks for its model when the session's own list lacks it. OpenCode
+goes on with a model the session already ran on and refuses one it no longer
+has; the chat then says that OpenCode can't use that model and offers
+**Switch model**. No other model takes its place, because that would bill a
+model nobody chose, or send the work to a free one, whose maker may use it to
+improve the model. Only one of OpenCode's own free models gives way when it is
+gone, to another of them, with a notice in the chat.
+
 A model OpenCode hides through a `whitelist` (or `blacklist`) under its
 provider in `opencode.json` is missing from the picker too; add its id to
 that list to see it.

@@ -489,6 +489,15 @@ describe("POST /api/threads/:id/respond skill batches", () => {
 });
 
 describe("a /refine message", () => {
+  it("is refused, and saved nowhere, for someone who can't change the bot's skills; anything else they write is not", async () => {
+    const reviewSkillsNow = vi.fn(() => Promise.resolve({ state: "nothing", applied: [] }));
+    const { post, state, sent, threadId } = await fixture({ reviewSkillsNow, reviewRefusal: () => ({ error: "Only people who can edit Helpdesk can change this." }) });
+    expect(await post({ threadId, text: "/refine Never ask first." })).toMatchObject({ status: 403, body: { error: "Only people who can edit Helpdesk can change this." } });
+    expect([reviewSkillsNow.mock.calls, sent()]).toEqual([[], []]);
+    expect((await post({ threadId, text: "Hello" })).status).toBe(202);
+    expect(state.accepted.length + state.started.length).toBeGreaterThan(0);
+  });
+
   it("goes to the skill review, not the bot: saved in the chat, acknowledged, then the review's result", async () => {
     const lines: string[] = [];
     let finish: (report: { state: "nothing"; applied: [] }) => void = () => {};
@@ -797,6 +806,28 @@ describe("POST /api/bots/:id/messages and who typed it", () => {
     const conflict = await post({ threadId, sendId: SEND, text: "Something else" }, "", { "x-test-session": "laptop-session" });
     expect(conflict.status, JSON.stringify(conflict.body)).toBe(409);
     expect(sendingSession(threadId, SEND)).toBe("pc-session");
+  });
+
+  it("answers a stored line again at a cap, refuses a new one before anything acts on it, and refuses both once the bot has moved", async () => {
+    const capped = { status: 409, body: { error: "This bot has reached its daily cap.", code: "spend_cap" } };
+    const moved = { status: 409, body: { error: "This bot lives on another computer now.", code: "moved" } };
+    let refusal: typeof capped | null = null;
+    const typedCardAnswer = vi.fn(async () => null);
+    const { threadId, post, state } = await fixture({
+      typedCardAnswer,
+      directSendRefusal: (_botId: string, _thread: string, alreadyStored?: boolean) => (alreadyStored && refusal === capped ? null : refusal),
+    });
+    const first = await post({ threadId, sendId: SEND, text: words });
+    expect(first.status, JSON.stringify(first.body)).toBe(202);
+
+    refusal = capped;
+    expect(await post({ threadId, sendId: SEND, text: words })).toEqual(first);
+    const acted = () => [state.accepted.length, typedCardAnswer.mock.calls.length];
+    const before = acted();
+    expect(await post({ threadId, sendId: OTHER_SEND, text: words })).toEqual(capped);
+    refusal = moved;
+    expect(await post({ threadId, sendId: SEND, text: words })).toEqual(moved);
+    expect(acted()).toEqual(before);
   });
 
   it("notes no session for a refused send, so an accepted retry from another session names its own", async () => {

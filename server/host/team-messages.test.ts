@@ -33,6 +33,13 @@ describe("message_person", () => {
     expect(f.unread).toContain(inbox.threadId);
   });
 
+  it("marks the news that a piece of work is someone's, which their list of work says too", () => {
+    const f = fixture();
+    f.team.notifyWork("room-thread", key(BEN.email), "Send the pricing");
+    f.team.pass("scout", "scout-main", "Ben", "The numbers are in.");
+    expect(f.lines(f.inboxOf(BEN).threadId).map((row) => [row.text, row.inbox?.work])).toEqual([["Send the pricing", true], ["The numbers are in.", undefined]]);
+  });
+
   it("puts every message for one person in the one inbox, whichever bot or chat it came from, and links what they can open", () => {
     const f = fixture();
     f.said("scout-main", "Let Ben know the numbers are in", CLEO);

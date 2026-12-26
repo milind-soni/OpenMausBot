@@ -10,8 +10,8 @@ import { CHECK_BOOT_HOLD_MS } from "../routine-check-pacing.ts";
 import { setScriptsRefused, TEAM_CLOUD_SCRIPTS } from "../routine-script-place.ts";
 import type { ScriptTools } from "../routine-script.ts";
 import type { RoutineScriptJson } from "../../shared/routines.ts";
-import { RoutineManager, type RoutineInput, type RoutineRun } from "../routines.ts";
-import { createRoutineScripts, sentPrompt, withRoutineScripts } from "./routine-scripts.ts";
+import { RoutineManager, type RoutineChecks, type RoutineInput, type RoutineRun } from "../routines.ts";
+import { createRoutineScripts, scriptResult, sentPrompt, withRoutineScripts } from "./routine-scripts.ts";
 import { WorkspaceBackupMaintenance } from "../workspace-backup-maintenance.ts";
 import { workspaceBusyReasons, type WorkspaceBusyProbe } from "../workspace-busy.ts";
 import { WORKSPACE_BUSY_CODE } from "../../shared/workspace-backup.ts";
@@ -23,7 +23,7 @@ afterEach(() => { setScriptsRefused(null); for (const dir of dirs.splice(0)) rmS
 /** A CI status the fake app answers with, one per call. */
 type Ci = { id: number; conclusion: "success" | "failure" | null; run_attempt?: number; url: string };
 
-function harness(options: { timeoutMs?: number } = {}) {
+function harness(options: { timeoutMs?: number; check?: RoutineChecks["check"] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-au-"));
   dirs.push(dir);
   let now = new Date(2026, 11, 6, 9, 0, 0).getTime();
@@ -48,7 +48,7 @@ function harness(options: { timeoutMs?: number } = {}) {
     fetch: async () => ({ status: 200, headers: {}, body: "{}" }),
     close: () => { closed++; },
   });
-  const scripted = withRoutineScripts(undefined, createRoutineScripts({ tools, now: () => now, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) }));
+  const scripted = withRoutineScripts(undefined, options.check ? { check: options.check } : createRoutineScripts({ tools, now: () => now, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) }));
   // Each script runs in a thread of its own: the harness waits for the checks it started, not for a number of turns.
   const inFlight = new Set<Promise<unknown>>();
   const checks: typeof scripted = { ...scripted, check: (routine, context) => {
@@ -274,7 +274,11 @@ describe("a routine's script on the scheduler", () => {
   });
 
   it("bounds the event backlog and processes accepted quiet events in order", async () => {
-    const h = harness();
+    // Answers a turn later with what the program returns: this is about the queue, and thirty-two threads take seconds to start.
+    const h = harness({ check: async (scripted, { event, hold }) => {
+      await new Promise((resolve) => setImmediate(resolve));
+      return scriptResult(scripted, { ok: true, state: [...(scripted.scriptRun?.state as string[] | undefined ?? []), event!.id] }, hold, h.now());
+    } });
     const routine = h.create("return { state: [...(state ?? []), event.id] };", { schedule: { type: "event" } });
     for (let i = 0; i < 32; i++) h.manager.enqueueEvent(routine.id, { id: `event-${i}`, type: "sample", data: null });
     expect(() => h.manager.enqueueEvent(routine.id, { id: "full", type: "sample" })).toThrow("queue is full");

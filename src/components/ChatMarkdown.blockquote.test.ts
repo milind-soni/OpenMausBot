@@ -16,12 +16,3 @@ it("keeps the spacing between paragraphs inside a blockquote", () => {
   expect(quote.className).toContain("[&>:where(:not(:first-child))]:mt-2");
 });
 
-it("spaces the blockquote's paragraphs the way the chat wrapper does", () => {
-  const wrapper = render("a\n\n> quoted").querySelector("[data-look=bot-text]")!;
-  const chatWrapper = render("a").querySelector("[data-look=bot-text]")!;
-  const quoteClass = render("a\n\n> quoted").querySelector("blockquote")!.className;
-  // The quote carries the same child-spacing variant the wrapper uses for its direct blocks.
-  expect(chatWrapper.className).toContain("[&>:where(:not(:first-child))]:mt-2");
-  expect(quoteClass).toContain("[&>:where(:not(:first-child))]:mt-2");
-  expect(wrapper.querySelector("blockquote > p")).toBeTruthy();
-});

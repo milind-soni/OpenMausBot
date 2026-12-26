@@ -12,6 +12,7 @@ import { classifyRoutineFailure } from "../../routine-recovery.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents } from "../../testing/events.ts";
 import { GrokAgentDriver, grokPermissionRequest } from "./grok.ts";
+import { flushNativeLog } from "../native.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
 
@@ -42,8 +43,11 @@ const start = async (id: string, extra: Record<string, string> = {}) => {
     const { turnId } = await instance.adapter.sendTurn({ text: "go", ...turn } as SendTurnInput);
     return recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 30_000);
   };
-  const sent = (threadId: string, method: string) => readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n")
-    .map((line) => JSON.parse(line)).filter((entry) => entry.dir === "out" && entry.msg?.method === method).map((entry) => entry.msg.params);
+  const sent = async (threadId: string, method: string) => {
+    await flushNativeLog(threadId);
+    return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n")
+      .map((line) => JSON.parse(line)).filter((entry) => entry.dir === "out" && entry.msg?.method === method).map((entry) => entry.msg.params);
+  };
   return { instance, recorder, calls, processes, ask, sent, files };
 };
 
@@ -89,7 +93,7 @@ describe("Grok changes model and effort inside the running session", () => {
       expect(await ask({ threadId, model: "grok-4.5", effort: "high" })).toMatchObject({ ok: true });
       expect(await ask({ threadId, model: "grok-4.6", effort: "high", resumeCursor: "fake-acp-session" })).toMatchObject({ ok: true });
       expect(processes()).toBe(1);
-      expect(sent(threadId, "session/set_model").map((params) => params.modelId)).toEqual(["grok-4.5", "grok-4.6"]);
+      expect((await sent(threadId, "session/set_model")).map((params) => params.modelId)).toEqual(["grok-4.5", "grok-4.6"]);
       expect(calls().filter((call) => call.method === "session/prompt").map((call) => call.sessionId)).toEqual(["fake-acp-session", "fake-acp-session"]);
     } finally {
       recorder.stop();
@@ -105,8 +109,8 @@ describe("Grok changes model and effort inside the running session", () => {
       expect(await ask({ threadId, model: "grok-4.5", effort: "low", resumeCursor: "fake-acp-session" })).toMatchObject({ ok: true });
       expect(await ask({ threadId, model: "grok-4.5", effort: "low", resumeCursor: "fake-acp-session" })).toMatchObject({ ok: true });
       expect(processes()).toBe(1);
-      expect(sent(threadId, "session/set_config_option")).toEqual([{ sessionId: "fake-acp-session", configId: "reasoning_effort", value: "low" }]);
-      expect(sent(threadId, "session/set_model")).toHaveLength(1);
+      expect(await sent(threadId, "session/set_config_option")).toEqual([{ sessionId: "fake-acp-session", configId: "reasoning_effort", value: "low" }]);
+      expect(await sent(threadId, "session/set_model")).toHaveLength(1);
     } finally {
       recorder.stop();
       await instance.dispose();
@@ -122,7 +126,7 @@ describe("Grok changes model and effort inside the running session", () => {
       expect(await ask({ threadId, model: "grok-4.5", effort: "high", resumeCursor: "saved-session" })).toMatchObject({ ok: true });
       expect(await ask({ threadId, model: "grok-4.5", effort: "low", resumeCursor: "saved-session" })).toMatchObject({ ok: true });
       expect(processes()).toBe(1);
-      expect(sent(threadId, "session/set_config_option")).toEqual([{ sessionId: "saved-session", configId: "reasoning_effort", value: "low" }]);
+      expect(await sent(threadId, "session/set_config_option")).toEqual([{ sessionId: "saved-session", configId: "reasoning_effort", value: "low" }]);
     } finally {
       recorder.stop();
       await instance.dispose();

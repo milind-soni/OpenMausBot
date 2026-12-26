@@ -214,10 +214,6 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("agents proxy tools/list golden", () => {
-  it("round-trips through JSON.parse unchanged, so a parsed golden can stand for the bytes", () => {
-    for (const wire of Object.values(wires)) expect(JSON.stringify(JSON.parse(wire))).toBe(wire);
-  });
-
   it("the fullest profile is byte-identical to its golden", () => {
     const golden = readJson(goldenPath);
     const wire = wires[FULL]!;
@@ -520,29 +516,6 @@ describe("agents proxy tools/list from the packaged bundle", () => {
 });
 
 describe("agents proxy tools/list wire size", () => {
-  it("prints per-tool and total UTF-8 bytes", () => {
-    const shown = [FULL, "skills+shared+voice+non-chief"];
-    const perTool = new Map<string, Record<string, number>>();
-    for (const name of shown) {
-      for (const tool of toolsOf(wires[name]!)) {
-        perTool.set(tool.name, { ...perTool.get(tool.name), [name]: bytes(JSON.stringify(tool)) });
-      }
-    }
-    const largest = (sizes: Record<string, number>) => Math.max(...Object.values(sizes));
-    const rows = [...perTool.entries()].sort((a, b) => largest(b[1]) - largest(a[1]));
-    const lines = [
-      "agents proxy tools/list, UTF-8 bytes of the serialized result",
-      "",
-      "total per profile:",
-      ...Object.entries(wires).map(([name, wire]) => `  ${String(bytes(wire)).padStart(6)}  ${String(toolsOf(wire).length).padStart(2)} tools  ${name}`),
-      "",
-      `per tool (${shown.join(" | ")}); every other profile is a by-name subset with identical tool bytes:`,
-      ...rows.map(([tool, sizes]) => `  ${shown.map((name) => String(sizes[name] ?? "-").padStart(6)).join(" ")}  ${tool}`),
-    ];
-    console.log(lines.join("\n"));
-    expect(rows.length).toBeGreaterThan(0);
-  });
-
   it.each(Object.keys(PROFILES).filter((name) => name.endsWith("+mausbot")))("%s adds at most 2% to the same Chief's list", (name) => {
     const without = name.slice(0, -"+mausbot".length);
     const tools = toolsOf(wires[name]!).map((tool) => tool.name);

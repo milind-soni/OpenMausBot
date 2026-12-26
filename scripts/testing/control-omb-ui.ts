@@ -34,10 +34,10 @@ export const ENABLE_ADVANCED_UI = `(() => {
   window.dispatchEvent(new StorageEvent("storage", { key: "omb-advanced-mode", storageArea: localStorage }));
   return true;
 })()`;
-/** The sidebar's Tools section starts open, and a click on its header closes it. */
-export const OPEN_SIDEBAR_TOOLS = "(() => { document.querySelector('[data-tour=tools] button[aria-expanded=false]')?.click(); return true; })()";
+/** The sidebar's Tools section starts open, and a click on its header closes it. A row in its `nav` can say it is closed too: Skills opens a window. */
+export const OPEN_SIDEBAR_TOOLS = "(() => { document.querySelector('[data-tour=tools] button[aria-expanded=false]:not(nav *)')?.click(); return true; })()";
 
-const ENTRIES = {
+export const ENTRIES = {
   threads: { entry: "/scripts/testing/threads-preview.tsx", route: "/__threads.html", title: "Isolated OpenMaus Chat" },
   dictation: { entry: "/scripts/testing/dictation-preview.tsx", route: "/__dictation.html", title: "Isolated dictation verification" },
   settings: { entry: "/src/testing/bot-settings.tsx", route: "/__bot-settings.html", title: "Isolated Bot Settings" },

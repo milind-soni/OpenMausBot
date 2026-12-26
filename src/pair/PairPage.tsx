@@ -16,8 +16,10 @@ import {
   type SessionState,
 } from "../lib/session";
 import { pairedDestination } from "../lib/phone-pairing";
+import { CUSTOMERS_LINK } from "../lib/connect-link";
 import { t } from "../lib/i18n";
 import { formatPairingCode, PAIRING_INPUT_PROBLEM_KEY, readPairingInput } from "../../shared/pairing-code";
+import type { CustomersView } from "../../shared/customers";
 import { isPrivateHost } from "../../shared/private-host";
 import { serverFetch } from "../lib/relay-server";
 
@@ -114,6 +116,13 @@ export function ownComputer(environment: EnvironmentDescriptor | null): environm
   return Boolean(environment && !environment.capabilities.cloudHome && !environment.capabilities.cloudTeam);
 }
 
+const soon = <T,>(answer: Promise<T>): Promise<T | null> =>
+  Promise.race([answer, new Promise<null>((resolve) => setTimeout(() => resolve(null), DESCRIBED_WAIT_MS))]);
+
+const mayChangeCustomers = (): Promise<boolean> => serverFetch("/api/customers")
+  .then((r) => (r.ok ? r.json() as Promise<CustomersView> : null))
+  .then((view) => view?.shown === true && view.locked === null, () => false);
+
 export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }: { initialCode: string | null; initialEmail?: string | null; reason?: string; reasonKey?: string }) {
   const [code, setCode] = useState(initialCode ?? "");
   const [label, setLabel] = useState(defaultDeviceLabel());
@@ -130,10 +139,12 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
   const [joined, setJoined] = useState<{ to: string; name: string } | null>(null);
   const described = useRef<Promise<EnvironmentDescriptor | null> | null>(null);
   // Signed in to a computer of the person's own: a moment to say what changed, then the place itself (Open now goes at
-  // once). A Cloud, a team's or a server that doesn't say what it is opens at once, as before.
+  // once). A Cloud, a team's or a server that doesn't say what it is opens at once, as before. A browser that was signed in
+  // already did it to change customers, so it lands there.
   const finish = async () => {
-    const next = pairedDestination(location.search);
-    const known = await Promise.race([described.current ?? Promise.resolve(null), new Promise<null>((resolve) => setTimeout(() => resolve(null), DESCRIBED_WAIT_MS))]);
+    const asked = pairedDestination(location.search);
+    const [known, customers] = await Promise.all([soon(described.current ?? Promise.resolve(null)), asked === "/" && pairsAgain && soon(mayChangeCustomers())]);
+    const next = customers ? CUSTOMERS_LINK : asked;
     if (!ownComputer(known)) { location.replace(next); return; }
     setJoined({ to: next, name: known.label });
     setTimeout(() => location.replace(next), JOINED_MS);
@@ -167,6 +178,10 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
   }, []);
 
   const connected = isConnected(session);
+  // A link made on the person's own server signs this browser in once more: changing customers needs such a sign-in
+  // (server/platform/app-admin.ts). A Cloud's link only opens the Cloud, which a signed-in browser does without its code,
+  // so nothing is offered before the page knows where it is.
+  const pairsAgain = session?.kind === "session" && Boolean(initialCode) && ownComputer(environment);
   const emailOffered = environment?.capabilities.emailSignIn === true;
   const cloudHome = environment?.capabilities.cloudHome === true;
   const hint = noCodeHint(environment);
@@ -235,14 +250,15 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
           <p className="text-[13px] text-ink-secondary">{t("pair.team.openHint")}</p>
         </div> : null}
         </>}
-        {opening || joined !== null ? null : connected ? (
+        {connected && !opening && joined === null ? (
           <p className="mt-4 text-[14px]">
             {t("pair.alreadyConnected")}{" "}
             <a href="/" className="text-accent underline">
               {t("pair.openApp")}
             </a>
           </p>
-        ) : mode === "email" ? (
+        ) : null}
+        {opening || joined !== null || (connected && !pairsAgain) ? null : mode === "email" ? (
           <form onSubmit={submitEmail}>
             <label className={fieldLabel} htmlFor="signin-email">
               {t("cloudBuy.signIn.email")}

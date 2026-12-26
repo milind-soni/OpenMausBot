@@ -33,6 +33,8 @@ const ada = (messages: Message[]): Bot => ({
 let root: Root;
 let container: HTMLElement;
 let speak: ReturnType<typeof vi.spyOn>;
+/** What a bot's call has said, block by block. */
+let spoken: string[] = [];
 function Page({ bot }: { bot: Bot }) {
   const [state, dispatch] = useReducer(reducer, { ...initialState, bots: [bot] });
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
@@ -46,6 +48,11 @@ beforeEach(() => {
   speechStart.mockClear();
   speechStop.mockClear();
   speak = vi.spyOn(speaker, "speak").mockResolvedValue(undefined);
+  spoken = [];
+  vi.spyOn(speaker, "prepareText").mockImplementation(async (text) => [text]);
+  vi.spyOn(speaker, "begin").mockImplementation(() => ({
+    push: (block) => { spoken.push(block); }, end: async () => {}, prepare: async (text) => [text], identify: () => {}, cancel: () => {}, fail: () => {},
+  }));
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -55,7 +62,7 @@ afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
   endCall();
-  speak.mockRestore();
+  vi.restoreAllMocks();
 });
 
 describe("a Take turns call as a bar over the composer", () => {
@@ -85,13 +92,12 @@ describe("a Take turns call as a bar over the composer", () => {
     expect(bar()?.textContent).toContain("Listening");
   });
 
-  it("reads a new reply aloud, never older history loaded above the chat", () => {
+  it("reads a new reply aloud, never older history loaded above the chat", async () => {
     show(ada([said("m1", "Earlier"), said("m2", "Hello", "user")]));
     show(ada([said("old0", "From last week"), said("m1", "Earlier"), said("m2", "Hello", "user")]));
-    expect(speak).not.toHaveBeenCalled();
+    expect(speaker.prepareText).not.toHaveBeenCalled();
     show(ada([said("old0", "From last week"), said("m1", "Earlier"), said("m2", "Hello", "user"), said("m3", "Here's today.")]));
-    expect(speak).toHaveBeenCalledTimes(1);
-    expect(speak.mock.calls[0]![0]).toBe("Here's today.");
+    await vi.waitFor(() => expect(spoken).toEqual(["Here's today."]));
   });
 
   it("hangs up on Escape, but not when Escape closes a menu", () => {
@@ -148,6 +154,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
     expect(speechStop).toHaveBeenCalled();
     expect(container.textContent).toContain("Answer on screen");
     expect(speak).not.toHaveBeenCalled();
+    expect(speaker.prepareText).not.toHaveBeenCalled();
     flushSync(() => late!({ text: "yes", partial: false }));
     render([]);
     expect(speechStart).toHaveBeenCalledOnce();
@@ -160,6 +167,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
     render([card()]);
     expect(speechStart).not.toHaveBeenCalled();
     expect(speak).not.toHaveBeenCalled();
+    expect(speaker.prepareText).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Answer on screen");
   });
 
@@ -323,7 +331,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
 
   it("keeps local spoken approvals", async () => {
     render([card("Bash")]);
-    await vi.waitFor(() => expect(speak).toHaveBeenCalled());
+    await vi.waitFor(() => expect(target === "bot" ? spoken : speak.mock.calls).toHaveLength(1));
     await vi.waitFor(() => expect(bar()?.dataset.turnsCallBar).toBe("listening"));
     flushSync(() => transcripts.forEach((cb) => cb({ text: "yes", partial: false })));
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decideRequest", behavior: "allow" }));

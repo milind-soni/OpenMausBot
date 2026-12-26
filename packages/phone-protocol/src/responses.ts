@@ -17,7 +17,7 @@ export interface CompanionEndpointsSnapshot {
   version?: string;
   e2e?: CompanionE2EDescriptor;
   /** A desktop's companion only. `botSettings`: its harness takes a bot's access and settings fields from a paired phone
-   * (`PAIRED_DEVICE_BOT_PATCH_FIELDS`), at this level; absent from older versions, which refuse them.
+   * (`PHONE_BOT_FIELDS`), at this level; absent from older versions, which refuse them.
    * `threads`: it opens forks, Rename with AI and /btw side questions to a paired phone.
    * `notices`: it lets a paired phone read the notification history and the announcements.
    * `agentCards`: it opens the agent cards' burst, check-back, saved-steps, draft and put-back-files routes to a paired phone.
@@ -30,8 +30,15 @@ export interface CompanionEndpointsSnapshot {
    * `automations`: a level. 1: it opens scheduled calls (`/api/calendar-calls`, without attachments) to a paired phone.
    * 2: also making an app-event automation (`POST /api/app-triggers`, `GET /api/app-triggers/events`).
    * 3: also webhooks: list, make, pause or edit, test, replace the address and delete, with the desktop editor's fields only.
-   * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one. */
-  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1 };
+   * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one.
+   * `configPaths`, `keyKinds`, `botFields`: exactly what this computer takes from a paired phone. `configPaths`: the settings of
+   * `PUT /api/config`, as `section.field` (`privacy.usageData`). `keyKinds`: the API keys the same route saves, by the config path
+   * that holds each (`openai.key`); a key is never read back. `botFields`: the fields of `PATCH /api/bots/:id`. Absent from older
+   * versions: a phone then offers only what the markers above open. */
+  capabilities?: {
+    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1;
+    configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];
+  };
 }
 
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */
@@ -126,6 +133,8 @@ export interface BotsResponse<Message = WireMessage> {
    * that sees every conversation can miss more before that happens. It gets a reply's missed text deltas as one, under
    * the last one's `eventId`, and must resume from the last event id exactly as it came, never from a `seq`. */
   cursor?: string;
+  /** A Team Cloud: the person's own MausBot, where a page with no conversation to resume starts (`?own=1`). */
+  home?: string;
 }
 
 /** One match in GET /api/search, in a bot's conversation (`botId`) or a room's (`groupId`). */

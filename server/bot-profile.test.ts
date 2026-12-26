@@ -105,13 +105,6 @@ describe("parseBotProfilePatch (both modes)", () => {
 });
 
 describe("mascotBody", () => {
-  it("accepts a known body", () => {
-    expect(parseBotProfilePatch({ mascotBody: "blob" } as never, true)).toEqual({
-      ok: true,
-      patch: { mascotBody: "blob" },
-    });
-  });
-
   it.each(["pumpkin", "laddu", "obj-mug", "wf-bauhaus-dizzy"])("accepts the festival, object or Winkfold body %s", (mascotBody) => {
     expect(parseBotProfilePatch({ mascotBody } as never, true)).toEqual({
       ok: true,

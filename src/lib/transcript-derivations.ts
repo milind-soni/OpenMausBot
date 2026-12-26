@@ -3,7 +3,7 @@ import { activeLocale, t } from "@/lib/i18n";
 import { isReceipt } from "@/lib/receipts";
 import { noticeText } from "@/lib/activity-text";
 import type { ServerTextParams } from "../../shared/server-text";
-import { signInNotice } from "../../shared/sign-in-notice";
+import { cloudSignInRow, signInNotice } from "../../shared/sign-in-notice";
 
 export interface TranscriptLookups {
   editVersions(message: Message): readonly Message[] | undefined;
@@ -14,23 +14,27 @@ export interface TranscriptLookups {
 
 export function transcriptLookups(all: readonly Message[], branch: readonly Message[]): TranscriptLookups {
   const byId = new Map<string, Message>();
-  const forks = new Map<string | null, Message[]>();
+  const forks = new Map<string | null, Message[]>(), neverSent = new Set<string>();
   for (const message of all) {
     byId.set(message.id, message);
+    if (message.parentId && cloudSignInRow(message.tool)) neverSent.add(message.parentId);
     if (message.role !== "user" || message.kind !== "text") continue;
     const parent = message.parentId ?? null;
     const siblings = forks.get(parent);
     if (siblings) siblings.push(message);
     else forks.set(parent, [message]);
   }
-  for (const siblings of forks.values()) siblings.sort((a, b) => a.at - b.at);
+  for (const [parent, siblings] of forks) {
+    siblings.sort((a, b) => a.at - b.at);
+    if (neverSent.size) forks.set(parent, siblings.filter((one, at) => !neverSent.has(one.id) || !siblings.slice(at + 1).some((later) => later.text === one.text)));
+  }
   const retryableId = branch.findLast((message) => !isReceipt(message) && !signInNotice(message))?.id;
   const lastCompaction = branch.findLast((message) => message.kind === "compaction");
   return {
     editVersions(message) {
       if (message.role !== "user" || message.kind !== "text") return undefined;
       const versions = forks.get(message.parentId ?? null);
-      return versions && versions.length > 1 ? versions : undefined;
+      return versions && versions.length > 1 && versions.some((one) => one.id === message.id) ? versions : undefined;
     },
     replyTarget: (message) => (message.replyToId ? byId.get(message.replyToId) : undefined),
     retryableId,

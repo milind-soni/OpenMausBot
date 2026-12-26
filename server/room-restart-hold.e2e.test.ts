@@ -48,3 +48,17 @@ it("refuses a room message while the restart is held, and takes it once the hold
   expect(taken.status, JSON.stringify(taken.body)).toBeLessThan(300);
   expect((await call("POST", `/api/groups/${room.id}/tasks`, { activate: false })).status).toBe(201);
 }, 90_000);
+
+it("answers the repeat of a stored message with its receipt while the restart is held, and refuses a new one", async () => {
+  const { body: { bots: [bot] } } = await call("GET", "/api/bots");
+  const send = (sendId: string) => call("POST", `/api/bots/${bot.id}/messages`, { text: "Sort the shelf list", threadId: bot.activeTaskId, sendId });
+  const first = await send("sent-before-the-hold");
+  expect(first.status, JSON.stringify(first.body)).toBe(202);
+  await expect.poll(async () => (await call("POST", "/api/updates/hold", { by: "update-all" })).body.held, { timeout: 30_000 }).toBe(true);
+  try {
+    expect(await send("sent-before-the-hold")).toMatchObject({ status: 202, body: { message: { id: first.body.message.id } } });
+    expect(await send("sent-during-the-hold")).toMatchObject({ status: 409, body: { error: RESTARTING_REFUSAL, code: "restarting" } });
+  } finally {
+    await call("DELETE", "/api/updates/hold", { by: "update-all" });
+  }
+}, 90_000);
