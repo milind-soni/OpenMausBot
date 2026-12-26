@@ -10,9 +10,9 @@ import { rejectsKey } from "../key-rejections.ts";
 import type { Message } from "../store.ts";
 
 /** Closed, unlike the SDK's RunFailure: the compiler refuses any other words as a code. */
-export type FailureCode = "busy" | "spend_cap" | "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal";
+export type FailureCode = "busy" | "usage_limit" | "spend_cap" | "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal";
 
-const refusedStart = z.object({ code: z.enum(["busy", "spend_cap"]) });
+const refusedStart = z.object({ code: z.enum(["busy", "usage_limit", "spend_cap"]) });
 
 /** The code for a message the bot refused before a turn began; none when the refusal names none of these. */
 export const startFailure = (error: unknown): FailureCode | undefined => refusedStart.safeParse(error).data?.code;

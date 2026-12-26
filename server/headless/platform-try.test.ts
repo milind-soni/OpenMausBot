@@ -93,7 +93,7 @@ describe("what it says", () => {
     // Closed on the server's side (server/platform/failure.ts): a code added there does not compile here until it has words.
     const words: Record<FailureCode, string> = { engine_auth: "--rotate", engine_missing: "--install",
       model_unknown: "openmausbot set-model north-sales --model INSTANCE/MODEL", provider_limit: "Check your account there", timeout: "took too long", internal: "log has the cause",
-      busy: "busy with other conversations", spend_cap: "under Settings → Spending" };
+      busy: "busy with other conversations", usage_limit: "admin.usage.setLimits", spend_cap: "under Settings → Spending" };
     for (const [failure, fix] of Object.entries(words)) expect(tryLines({ status: "failed", failure, via: "public" }, at)[0]).toContain(fix);
     const said = Object.keys(words).map((failure) => tryLines({ status: "failed", failure, via: "public" }, at)[0]!);
     expect(new Set(said.map((text) => text.replace(/\([a-z_]+\)/, ""))).size).toBe(Object.keys(words).length);

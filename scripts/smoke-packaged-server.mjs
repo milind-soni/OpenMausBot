@@ -282,8 +282,9 @@ if (listening) {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ password: "packaged-fixture-password-only" }), signal: AbortSignal.timeout(30_000),
     });
-    assert.equal(response.status, 200, "Packaged backup worker did not export successfully");
-    const archive = await response.json();
+    const answer = await response.text();
+    assert.equal(response.status, 200, `Packaged backup worker did not export successfully: ${answer}`);
+    const archive = JSON.parse(answer);
     assert.equal(archive.summary.format, "openmaus.workspace-backup");
     const download = await fetch(`http://127.0.0.1:${port}/api/workspace-backup/download/${archive.id}`);
     assert.equal(download.status, 200);

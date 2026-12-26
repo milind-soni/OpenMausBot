@@ -9,7 +9,7 @@ import { parseJson, type JsonValue } from "../schema.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "../webhook-ingress.ts";
 import { advance, dueStatus, identifier, initialStatus, PlatformError, proposalSchema, refuse, scopeFields, signal } from "./actions.ts";
 import { startFailure, type FailureCode } from "./failure.ts";
-import { openJournal, type Entry, type Journal } from "./journal.ts";
+import { openJournal, RUNS_KEPT, RUNS_OPEN, type Entry, type Journal } from "./journal.ts";
 import { createPace } from "./pace.ts";
 import { journalPresent, refuseNewTenant, tenantsHeld } from "./tenants.ts";
 import { createWaitingLine } from "./waiting.ts";
@@ -104,6 +104,10 @@ export interface PlatformDeps {
   placeFree(bot: string, thread?: string): boolean;
   /** How many conversations the bot works on at once. */
   places(bot: string): number;
+  /** For how long the bot's longest waiting run that could start now has waited; 0 when there is none. */
+  runWaited?(bot: string): number;
+  /** Has the scheduler look at once whether one of the runs that wait for a bot may start. */
+  lookAtRuns?(): void;
   dispatch(bot: string, message: string, thread: string | undefined, bind: (thread: string, messageId: string) => void): Promise<void>;
   current(bot: string, thread: string, messageId: string): boolean;
   inspect(bot: string, thread: string, messageId: string): AgentState;
@@ -134,7 +138,7 @@ export function createPlatformHost(deps: PlatformDeps) {
   const sessions = new Map<string, Grant>();
   const metrics = new Map<string, { poll?: number; service: Window; worker: Window; monitor: Window }>();
   const dispatching = new Set<string>();
-  const waiting = createWaitingLine({ placeFree: deps.placeFree, places: deps.places, now });
+  const waiting = createWaitingLine({ placeFree: deps.placeFree, places: deps.places, now, runWaited: deps.runWaited, lookAtRuns: deps.lookAtRuns });
   const pace = createPace(now);
 
   function fail(installation: string, entry: Entry, failure: FailureCode = "internal") {
@@ -423,8 +427,9 @@ export function createPlatformHost(deps: PlatformDeps) {
         return db.senders(id).includes(installation) ? peer(id) : undefined;
       }
       /** The run as this caller may read it: why it failed is the operator's business, so only the backend key is told.
-       * `busy` a session may read too: it says no more than the 429 of the same name. */
-      const shown = (entry: Entry): Run => entry.failure && (!session || entry.failure === "busy") && !worker && entry.run.kind === "message" && entry.run.status === "failed"
+       * `busy` a session may read too: it says no more than the 429 of the same name. So may it `usage_limit`: its own
+       * customer has used what the operator gave it, and the chat can say so. */
+      const shown = (entry: Entry): Run => entry.failure && (!session || entry.failure === "busy" || entry.failure === "usage_limit") && !worker && entry.run.kind === "message" && entry.run.status === "failed"
         ? { ...entry.run, failure: entry.failure } : entry.run;
       function refresh(entry: Entry): Run {
         const run = entry.run;
@@ -464,7 +469,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         if ((summary.counts.approved || summary.counts.executing) && (workerIdleMs === null || workerIdleMs > 120_000)) alerts.push("worker_offline");
         if (summary.oldestApprovedMs > 300_000) alerts.push("approval_backlog");
         if (summary.oldestExecutingMs > 300_000) alerts.push("reconciliation_due");
-        if (summary.pending >= 200 || summary.total >= 16000) alerts.push("capacity");
+        if (summary.pending >= 0.8 * RUNS_OPEN || summary.lastDay >= 0.8 * RUNS_KEPT) alerts.push("capacity");
         if (summary.failedLastHour) alerts.push("recent_failures");
         send({ status: alerts.length ? "degraded" : "ok", alerts, ...summary, workerIdleMs, backupAgeMs });
       } else if (path === "/senders") {
@@ -565,9 +570,10 @@ export function createPlatformHost(deps: PlatformDeps) {
           send(refresh(old.entry));
           return true;
         }
-        if (!db.capacity(installation, at)) {
+        if (db.secondsToRoom(installation, at) !== undefined) {
           for (const entry of db.active(installation)) refresh(entry);
-          if (!db.capacity(installation, at)) refuse(429, "capacity");
+          const retryAfter = db.secondsToRoom(installation, at);
+          if (retryAfter !== undefined) refuse(429, "capacity", { retryAfter });
         }
         const common = { id: randomUUID(), subject: input.subject, resource: input.resource, createdAt: at, updatedAt: at };
         if ("message" in input) {
@@ -652,7 +658,7 @@ export function createPlatformHost(deps: PlatformDeps) {
     forget(bot: string) {
       if (!closed && (storage || existsSync(join(deps.home, "platform-v1", "runs.db")))) journal().remove(bot);
     },
-    turnEnded: waiting.turnEnded,
+    turnEnded: waiting.turnEnded, goesBefore: waiting.goesBefore, runStarted: waiting.runStarted,
     messageEnded, conversationChanged,
     close() {
       closed = true;

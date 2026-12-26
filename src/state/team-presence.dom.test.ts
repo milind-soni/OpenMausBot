@@ -70,6 +70,7 @@ describe("the conversation the server is told about", () => {
     expect(sharedThreadOf({ ...feed, panel: { kind: "group", ownerId: "g1", threadId: "side" } })).toBe("side");
     expect(sharedThreadOf({ ...feed, panel: { kind: "bot", ownerId: "scout", threadId: "ben-own" } })).toBeNull();
     expect(sharedThreadOf(state({ activeView: "routines" }))).toBeNull();
+    expect(sharedThreadOf(state({ skillsFinder: {} })), "a colleague's answer is then told to them").toBeNull();
     expect(sharedThreadOf(state({ newChat: { session: 1, botId: "scout", held: [] } }))).toBeNull();
     expect(sharedThreadOf(state({ newChat: { session: 1, botId: "other", held: [] } }))).toBe("scout-main");
   });

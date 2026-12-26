@@ -646,6 +646,22 @@ describe("thread control placement", () => {
     }
   });
 
+  it.each([false, true])("draws an answered skill card only with tool calls, and always one the bot applied on its own (tool calls: %s)", (showToolCalls) => {
+    fixture.showToolCalls = showToolCalls;
+    const card = (id: string, name: string, more: object = {}): Bot["messages"][number] => ({
+      id, role: "bot", kind: "options", at: 1,
+      card: { title: "Update a skill?", subtitle: name, options: ["Allow", "Deny"], requestId: id, tool: "stage_skill", answered: "allow",
+        skillRequest: { version: 1, requestId: id, botId: "bot", threadId: "selected", stagedId: id, action: "update", name, gist: "", warnings: [], createdAt: 1 }, ...more },
+    });
+    try {
+      const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false, messages: [card("a", "weekly-report"), card("b", "invoice-check", { autoApplied: true })] } }));
+      expect(markup.includes("weekly-report")).toBe(showToolCalls);
+      expect(markup).toContain("invoice-check");
+    } finally {
+      fixture.showToolCalls = false;
+    }
+  });
+
   it("offers the matching macOS Settings and relaunch actions only for a named CUA permission failure", () => {
     fixture.platform = "darwin";
     fixture.localMessage = "Screen Recording required";

@@ -10,6 +10,7 @@ import { KEEP_MS, KEEP_PER_FOLDER, isKept, keep, keepable, putBack } from "./che
 import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, quiet, refusalReason, release, serialize, serializeWorktree, snapshot } from "./checkpoints.ts";
 import { deferYielded, dropYielded, hasForeground, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const scratchDirs: string[] = [];
 afterAll(async () => {
@@ -762,7 +763,7 @@ describe("a collection cut short", () => {
     expect(() => userGit(shadow, "cat-file", "-e", `${last}^{commit}`)).toThrow();
     expect(() => userGit(shadow, "fsck", "--connectivity-only", "--no-dangling")).not.toThrow();
     await release(bot, cwd, "dispatch-S");
-  }, process.platform === "win32" ? 120_000 : 60_000);
+  }, hostTimeout(90_000));
 });
 
 describe("shared workspace serialization", () => {

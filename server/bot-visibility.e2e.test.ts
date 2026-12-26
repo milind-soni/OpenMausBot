@@ -11,6 +11,7 @@ import { sessionCookieName } from "./request-auth.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { noise, testPng } from "./testing/test-pictures.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLI = join(SERVER_DIR, "testing", "fake-acp-cli.ts");
@@ -758,5 +759,45 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     const reset = await waitFor(async () => (await api("GET", "/api/admin-activity?what=visibility", undefined, BOSS)).body.entries.find((entry: any) =>
       entry.action === "room.audience-reset" && entry.target?.id === ids.roomMixed && entry.after?.audienceFloor === "everyone"), 3_000);
     expect(reset).toMatchObject({ who: BOSS, target: { id: ids.roomMixed }, before: { audienceFloor: { people: [ADA] } }, after: { audienceFloor: "everyone" } });
+  });
+
+  it("asks for a picture's small copy exactly what it asks for the picture: access, a live session, and the picture itself", async () => {
+    const bytes = testPng(900, 700, (x, y) => [noise(x, y) + 100, noise(y, x), 60]);
+    const upload = await fetch(`${BASE}/api/attachments`, { method: "POST", headers: { "content-type": "image/png", authorization: `Bearer ${tokens[BOSS]}` }, body: new Uint8Array(bytes) });
+    const saved = (await upload.json()) as { path: string };
+    const url = `/api/attachments/${saved.path.split(/[\\/]/).at(-1)}?side=288`;
+    const bot = await makeBot("Portrait");
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { avatarUrl: url.split("?")[0] }, BOSS)).status).toBe(200);
+    const get = async (as?: string) => {
+      const res = await fetch(`${BASE}${url}`, { headers: headers(as, false) });
+      return [res.status, res.status === 200 ? res.headers.get("content-type") : null, res.status === 200 ? res.headers.get("cache-control") : null, (await res.arrayBuffer()).byteLength < bytes.length / 10];
+    };
+    const small = [200, "image/jpeg", "private, no-store", true];
+    expect([await get(ADA), await get(BOB)]).toEqual([small, small]);
+
+    const { path } = saved;
+    const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: `Look\n<attached-image path="${path}" name="look.png" />`, threadId: bot.threadId }, BOSS);
+    expect(sent.status).toBe(202);
+    const message = await waitFor(async () => (await api("GET", `/api/threads/${bot.threadId}/messages`, undefined, BOSS)).body.messages.find((one: any) => one.role === "user"));
+    const fromMessage = async (as: string) => {
+      const res = await fetch(`${BASE}/api/threads/${bot.threadId}/messages/${message.id}/file`, { method: "POST", headers: headers(as), body: JSON.stringify({ path, side: 288 }) });
+      return [res.status, res.headers.get("content-type")];
+    };
+    expect([await fromMessage(ADA), await fromMessage(BOB)]).toEqual([[200, "image/jpeg"], [200, "image/jpeg"]]);
+
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { visibility: { people: [ADA] } }, BOSS)).status).toBe(200);
+    expect(await get(ADA)).toEqual(small);
+    expect((await get(BOB))[0], "Bob lost access, with the copy still in the server's memory").toBe(404);
+    expect([(await fromMessage(ADA))[0], (await fromMessage(BOB))[0]]).toEqual([200, 404]);
+
+    // From the server's own machine a call without a session is the owner's; one a proxy passed on never is.
+    const fromAfar = async (as?: string) => {
+      const res = await fetch(`${BASE}${url}`, { headers: { ...headers(as, false), "x-forwarded-for": "203.0.113.9" } });
+      return [res.status === 200, res.headers.get("content-type") === "image/jpeg"];
+    };
+    expect(await fromAfar(ADA)).toEqual([true, true]);
+    expect(await fromAfar(), "nobody signed in").toEqual([false, false]);
+    expect((await api("POST", "/api/auth/logout", {}, ADA)).status).toBe(200);
+    expect(await fromAfar(ADA), "Ada signed out").toEqual([false, false]);
   });
 });

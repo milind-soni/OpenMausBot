@@ -69,6 +69,7 @@ On a server from the installer, leave it running, use `sudo /opt/openmausbot/ope
 | `usageCaps.server` | The most all bots may use together: `dailyUsd`, `monthlyUsd`, `dailyTokens`, `monthlyTokens`, by UTC days and months | none |
 | `usageCaps.bots` | The same four for single bots, by bot ID | none |
 | `usageCaps.stops` | What a reached cap stops: `unattended` (automations, webhooks, Bot API) or `everything` | `unattended` |
+| `customerCaps` | The same four for single [SDK](/docs/developers/sdk) customers, by tenant, for all bots of a customer together. For servers after 0.1.219 | none |
 | `signIn.admins`, `signIn.members` | Who may sign in to your server with a code by email: addresses, or `@example.com` for a whole domain | nobody |
 | `privacy.offTheGrid`, `privacy.usageData`, `privacy.dailyCheckin` | What MausBot may send, explained in [Analytics](/docs/security/analytics) | see there |
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isWorkspaceRunning, runOnboardingCommand, runServe, type CliOptions } from "./cli.ts";
 import { qrToString } from "./cli-pairing.ts";
+import { CRASH_EXIT_CODE, RESTART_EXIT_CODE } from "./restart.ts";
 
 const mocks = vi.hoisted(() => ({
   // the fleet path is off in these tests: no credential in the environment
@@ -213,6 +214,26 @@ describe("CLI startup lifecycle", () => {
     expect(mocks.startTunnel).not.toHaveBeenCalled();
     expect(children[0]!.kill).toHaveBeenCalledWith("SIGTERM");
     expect(mocks.cleanupTunnelOrigin).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { end: "killed, as over a log it cannot finish", code: null, signal: "SIGKILL" },
+    { end: "crashed", code: CRASH_EXIT_CODE, signal: null },
+    { end: "about to restart", code: RESTART_EXIT_CODE, signal: null },
+  ] as const)("does not start the server again after Ctrl+C when it ends $end", async ({ code, signal }) => {
+    let healthRequests = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => (++healthRequests === 1
+      ? Response.json({}, { status: 503 })
+      : Response.json({ app: "openmausbot", pid: childPid }))));
+    mocks.spawn.mockImplementation(() => {
+      const child = childProcess();
+      vi.mocked(child.kill).mockImplementation(() => { queueMicrotask(() => child.emit("exit", code, signal)); return true; });
+      return child;
+    });
+    const log = vi.fn((line: string) => { if (line.includes("Keep this terminal open")) interrupt(); });
+    // serveUntilStopped starts it again on 70 and 75.
+    expect(await runServe(options, log)).toBe(0);
+    expect(children[0]!.kill).toHaveBeenCalledWith("SIGTERM");
   });
 
   it("hands the running tunnel to background endpoint recovery and takes it back on stop", async () => {

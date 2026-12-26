@@ -1,5 +1,5 @@
 import type { PathRow } from "../shared/person-wait.ts";
-import { cardsSinceSql, prepared, readStoredActiveLeaf } from "./message-db.ts";
+import { CARD_KINDS, cardsSinceSql, prepared, readStoredActiveLeaf, threadsWithCardsSince } from "./message-db.ts";
 import type { Message } from "./store.ts";
 import { approxBytes, type ThreadCache } from "./thread-cache.ts";
 import { lastMessageId } from "./thread-history.ts";
@@ -14,7 +14,7 @@ const judged = ({ id, at, role, kind, text, card, secret, signIn, connector, fro
  * counts them. */
 export interface OpenCardPath { rows: readonly JudgedRow[]; whole: boolean; bytes: number }
 
-const FIRST_PAGE = 32;
+const FIRST_PAGE = 8;
 const LARGEST_PAGE = 512;
 const EARLIER_ROWS = "SELECT rowid, json FROM messages WHERE thread_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?";
 
@@ -72,6 +72,16 @@ export function cardRowsSince(since: number): Map<string, Message[]> {
     rows.push(JSON.parse(row.json) as Message);
     byThread.set(row.threadId, rows);
   }
+  return byThread;
+}
+
+export const SIGN_IN_ROWS_SQL = `SELECT thread_id AS threadId, json FROM messages INDEXED BY messages_cards_at WHERE ${CARD_KINDS} AND kind = 'signin' ORDER BY at`;
+
+/** Every sign-in card, however old, of the conversations threadsWithCardsSince finds. */
+export function signInCardsSince(since: number): Map<string, Message[]> {
+  const byThread = new Map<string, Message[]>(threadsWithCardsSince(since).map((threadId) => [threadId, []]));
+  const cards = byThread.size ? prepared(SIGN_IN_ROWS_SQL).all() as Array<{ threadId: string; json: string }> : [];
+  for (const { threadId, json } of cards) byThread.get(threadId)?.push(JSON.parse(json) as Message);
   return byThread;
 }
 

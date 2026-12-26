@@ -147,6 +147,7 @@ The word after it says why:
 | `provider_limit` | You reached a limit at the AI provider, or your credit there ran out. Check your account with them. |
 | `timeout` | The AI took too long. Send the message again. |
 | `busy` | The bot [had no free place](/docs/developers/sdk#when-many-people-write-at-once) for the message in time. Send it again. |
+| `usage_limit` | This customer has used up [the limit you set for it](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#limit-what-a-customer-uses). Its bots answer again when the day or month is over, or once you raise the limit with `admin.usage.setLimits`. |
 | `spend_cap` | A usage cap or spend limit you set is reached. Raise it in the app, under **Settings** → **Spending**. |
 | `internal`, or nothing | Something else. The server’s log has the cause. |
 
@@ -156,7 +157,7 @@ Then run `node hello.mjs` again. To read the log:
 cd /opt/openmausbot && sudo docker compose logs omb --tail 200 | grep 'turn=.*failed: '
 ```
 
-Only your backend gets the word; a customer’s session sees `failed` alone, or `failed` with `busy`. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
+Only your backend gets the word; a customer’s session sees `failed` alone, or `failed` with `busy` or `usage_limit`. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
 
 ### Put a chat box in your product
 
@@ -293,7 +294,7 @@ It worked if the answer has `"paused":true`. After you restore an older backup, 
 
 **Settings** → **Spending** → **Breakdown** shows what the AI cost you for each **Customer**. **Export CSV** has a `customer` column, and [the SDK](/docs/developers/sdk#the-rest) gives your billing the same figures. With the licence you can set **Sell prices** on that page and see the work at your own prices.
 
-If an AI reports no price, the server estimates the cost from its price list. Only a sell price in US dollars takes the list price’s place: the cost then shows what you charge, not what you pay. Read [what the figures leave out](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#what-each-customer-costs-you) before you send an invoice.
+If an AI reports no price, the server estimates the cost from its price list. A sell price in US dollars takes the list price’s place only if it isn’t higher, for example a rate you negotiated. (Before 0.1.219 it always did, and the cost then showed what you charge.) If a model isn’t on the list, your sell price in US dollars is the estimate: the cost shows what you charge, not what you pay. Read [what the figures leave out](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#what-each-customer-costs-you) before you send an invoice.
 
 ### Back up
 

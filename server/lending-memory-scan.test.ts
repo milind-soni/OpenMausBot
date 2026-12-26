@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { botMemoryInputs, createLendingMemory, memoryFilesOf, mergedOver, snapshotOf, type MemoryInputs, type MemorySnapshot } from "./lending-memory.ts";
 import { createMemoryScanWorker } from "./lending-memory-worker.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { botMemoryFiles as referenceFiles, createLendingMemory as createReference } from "./testing/lending-memory-reference.ts";
 
 const worker = createMemoryScanWorker();
@@ -204,7 +205,7 @@ describe("the lent computer's memory lock with its snapshots read in a worker (s
     } finally {
       spy.mockRestore();
     }
-  });
+  }, hostTimeout(60_000));
 
   for (const make of [["today's lock", reference], ["the worker's", scanned()]] as const) {
     describe(make[0], () => {

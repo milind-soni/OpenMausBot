@@ -1105,6 +1105,7 @@
   "customers.backup": "Ostatnia kopia zapasowa ich historii: {when}.",
   "customers.noBackup": "Ich historia nie ma jeszcze kopii zapasowej.",
   "customers.locked.run": "Możesz przeglądać, ale nie wprowadzać zmian. Aby zmieniać klientów, uruchom to na serwerze i otwórz link w tej przeglądarce:",
+  "customers.locked.runApp": "Możesz przeglądać, ale nie wprowadzać zmian. Aby zmieniać klientów, uruchom to na serwerze i wklej link w ＋ → {action}:",
   "customers.locked.copy": "Kopiuj polecenie",
   "customers.locked.origin": "Możesz przeglądać, ale nie wprowadzać zmian. Zrobisz to pod adresem",
   "customers.locked.originRun": "Aby się tam zalogować, uruchom to na serwerze i otwórz link oznaczony „SDK customers”:",

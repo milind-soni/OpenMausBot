@@ -196,6 +196,7 @@ const CONFIG_CATEGORY: Record<string, AdminActivityCategory> = {
   signIn: "people",
   budgets: "budget",
   usageCaps: "budget",
+  customerCaps: "budget",
   billing: "budget",
   mcpServers: "mcp",
   instances: "engine",

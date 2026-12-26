@@ -21,6 +21,7 @@ import { createBotLinkRoutes as routesOf, linkSessionRefusal } from "../routes/b
 import { createLinkedRooms, followRoomMentions, reserveRoomReply, type LinkedRooms, type LinkedRoomsDeps } from "../host/bot-link-rooms.ts";
 import { createRoomTranscript } from "../host/room-transcript.ts";
 import { CLOUD_IDLE_AWAKE_MS, createCloudPower, type CloudPower } from "../cloud-power.ts";
+import { hostTimeout } from "../testing/host-timeout.ts";
 import { EXCHANGE_BYTES, LINK_EXPIRES_MS, PAIR_PATH, STATE_PATH, SYNC_PATH, linkedId, peerKey, type Frame } from "./protocol.ts";
 
 /** How a place addresses a bot of another: by that place's key and the bot's id there. */
@@ -30,7 +31,7 @@ const onCloud = (id: string) => linkedId(CLOUD, id), onComputer = (id: string) =
 type Bot = { id: string; name: string; hidden?: boolean; paused?: boolean; farWorkRefused?: string; movedTo?: { team: { id: string; name: string }; state: "moving" | "moved" } };
 type Run = (node: HandoffView, resumed: boolean, signal: AbortSignal) => Promise<HostTurnResult>;
 
-const until = async (what: () => boolean, label: string, ms = 8_000) => {
+const until = async (what: () => boolean, label: string, ms = hostTimeout(8_000)) => {
   const end = Date.now() + ms;
   while (!what()) {
     if (Date.now() > end) throw new Error(`timed out: ${label}`);
@@ -791,7 +792,7 @@ describe("the link between a computer and its Cloud", () => {
     expect(cloud.results.every((result) => result.status === "completed" && result.result === words)).toBe(true);
     expect(cloud.results.map((result) => result.thread).sort()).toEqual(requesters.map((requester) => `${requester.id}-chat`).sort());
     await until(() => computer.link.outgoing(CLOUD, 0).every((entry) => entry.frame.t !== "result"), "all delivered reports are acknowledged", 15_000);
-  }, 60_000);
+  }, hostTimeout(60_000));
 
   it("a requester cut by two restarts fails the hand-off and stops the work where it runs", async () => {
     const { computer, cloud } = await two();
