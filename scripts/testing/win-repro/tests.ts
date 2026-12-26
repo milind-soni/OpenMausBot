@@ -20,7 +20,7 @@ function run(file: string, enginePath: string, report: string): Promise<{ code: 
     });
     let said = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => { said += String(chunk); process.stdout.write(chunk); });
-    const limit = setTimeout(() => { said += "\n[stopped after 280 s]"; child.kill(); }, 280_000);
+    const limit = setTimeout(() => { said += "\n[stopped after 150 s]"; child.kill(); }, 150_000);
     child.on("close", (code) => { clearTimeout(limit); done({ code, said }); });
   });
 }
