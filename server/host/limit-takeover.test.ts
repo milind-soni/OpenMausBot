@@ -199,6 +199,25 @@ describe("which AI carries on while one is limited", () => {
     expect(takeover().instance.backups("kai", on("gone", "m"))).toEqual([]);
   });
 
+  it("lets a Full-access-only backup take over unless This computer is needed below Full access", () => {
+    const local = { ...TOOLS, localComputerMcp: true } as TakeoverEngine["capabilities"];
+    const fullAccess = { ...TOOLS, localComputerMcp: "full-access" } as TakeoverEngine["capabilities"];
+    const claude = engine("claude", "claudeAgent", ["claude-opus-5-5"], { capabilities: local });
+    const grokBuild = engine("grok-build", "grokBuild", ["grok-code"], { capabilities: fullAccess });
+    const chosen = () => [on("grok-build", "grok-code")];
+    const { instance } = takeover({ engines: () => [claude, grokBuild], chosen });
+
+    expect(instance.backups("kai", on("claude", "claude-opus-5-5"), "engine", "ask", undefined, { localComputer: false, approvalMode: "ask" }))
+      .toEqual([on("grok-build", "grok-code")]);
+    expect(instance.weighBackups("kai", on("claude", "claude-opus-5-5"), "engine", "ask", undefined, { localComputer: true, approvalMode: "ask" }).skipped)
+      .toEqual([{ selection: on("grok-build", "grok-code"), why: "missing-capability", detail: "This backup can't continue work: it lacks this AI's tools or attachments." }]);
+    expect(instance.backups("kai", on("claude", "claude-opus-5-5"), "engine", "full", undefined, { localComputer: true, approvalMode: "full" }))
+      .toEqual([on("grok-build", "grok-code")]);
+
+    const wired = takeover({ engines: () => [claude, grokBuild], chosen, recoveryUse: () => ({ localComputer: false, approvalMode: "ask" }) }).instance;
+    expect(wired.backups("kai", on("claude", "claude-opus-5-5"), "engine", "ask")).toEqual([on("grok-build", "grok-code")]);
+  });
+
   it("says why it left out each backup the person chose, and leaves the choice as it was", () => {
     const unread = engine("kimi", "kimiAgent", ["auto"], { snapshot: { state: "unavailable", reason: "not read yet" } });
     const fewerTools = engine("claude", "claudeAgent", ["claude-opus-5-5"], { capabilities: { agentsMcp: true } as unknown as TakeoverEngine["capabilities"] });

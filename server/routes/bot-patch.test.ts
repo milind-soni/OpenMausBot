@@ -874,6 +874,45 @@ describe("PATCH /api/bots/:id fallback", () => {
     expect(refused).toEqual({ status: 400, body: { error: "This backup can't continue work: it lacks this AI's tools or attachments." } });
   });
 
+  it("accepts Grok Build unless This computer is needed below Full access", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { localComputerMcp: true } } } as unknown as ProviderInstance;
+    const grok = { instanceId: "grok", driverKind: "grokBuild", enabled: true, adapter: { capabilities: { localComputerMcp: "full-access" } } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "grok" ? grok : null } } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { approvalMode: "ask", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+
+    expect((await patch(bot.id, { fallback: [{ instanceId: "grok", model: "grok-code" }] })).status).toBe(200);
+    store.patchBot(bot.id, { fallback: [] });
+
+    const refused = await patch(bot.id, { computer: "local", fallback: [{ instanceId: "grok", model: "grok-code" }] });
+    expect(refused).toEqual({ status: 400, body: { error: "This backup can't continue work: it lacks this AI's tools or attachments." } });
+    expect(store.bot(bot.id)?.fallback).toEqual([]);
+
+    const saved = await patch(bot.id, { approvalMode: "full", computer: "local", fallback: [{ instanceId: "grok", model: "grok-code" }] });
+    expect(saved.status).toBe(200);
+    expect(store.bot(bot.id)?.fallback).toEqual([{ instanceId: "grok", model: "grok-code" }]);
+  });
+
+  it("uses the patch's own browser switch and disabled tool groups when checking a new backup", async () => {
+    const claude = {
+      instanceId: "claude", driverKind: "claudeAgent", enabled: true,
+      adapter: { capabilities: { localComputerMcp: true, browserMcp: true, dataMcp: true } },
+    } as unknown as ProviderInstance;
+    const grok = {
+      instanceId: "grok", driverKind: "grokBuild", enabled: true,
+      adapter: { capabilities: { localComputerMcp: "full-access" } },
+    } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "grok" ? grok : null },
+      browserLive: { closeForBot: vi.fn() },
+      forgetTemporaryBrowser: async () => {},
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { approvalMode: "ask", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+
+    expect((await patch(bot.id, { fallback: [{ instanceId: "grok", model: "grok-code" }] })).status).toBe(400);
+    expect((await patch(bot.id, { browser: false, toolsOff: ["data"], fallback: [{ instanceId: "grok", model: "grok-code" }] })).status).toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({ browser: false, toolsOff: ["data"] });
+  });
+
   it("keeps an already-saved incompatible backup editable", async () => {
     const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;
     const openai = { instanceId: "openai", driverKind: "openai-compat", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;

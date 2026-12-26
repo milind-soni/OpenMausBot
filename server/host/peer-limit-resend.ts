@@ -1,5 +1,5 @@
 import { approvalModeFor } from "../../shared/approval-mode.ts";
-import { recoveryCapabilityError } from "../automatic-recovery.ts";
+import { recoveryCapabilityError, recoveryUseForBot } from "../automatic-recovery.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
@@ -114,9 +114,9 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
   }
 
   /** The backup AI that takes this bot's next turn after `scope`'s limit, if one can. */
-  function nextBackup(current: BotRecord, scope: Claimed<Opts, Outcome>["scope"], logSkipped: boolean) {
+  function nextBackup(current: BotRecord, threadId: string, scope: Claimed<Opts, Outcome>["scope"], logSkipped: boolean) {
     const from = current.modelSelection, instance = registry.get(from.instanceId);
-    const { backups, skipped } = deps.takeover().weighBackups(current.id, from, scope, approvalModeFor(current));
+    const { backups, skipped } = deps.takeover().weighBackups(current.id, from, scope, approvalModeFor(current), undefined, recoveryUseForBot(current, store.taskByThread(current.id, threadId)));
     if (logSkipped) deps.takeover().passedOver(current, from, scope, skipped);
     return backups.find(candidate => {
       const target = registry.get(candidate.instanceId);
@@ -127,7 +127,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
 
   /** For the asking bot: the limit came after the turn had done part of the work, so it is not resent (no double actions). */
   function partlyRanNote(botId: string, threadId: string, scope: Claimed<Opts, Outcome>["scope"]): string {
-    const current = store.projectBotForTask(botId, threadId), backup = current && nextBackup(current, scope, false);
+    const current = store.projectBotForTask(botId, threadId), backup = current && nextBackup(current, threadId, scope, false);
     const next = backup ? `Its backup AI, ${registry.get(backup.instanceId)?.displayName ?? backup.instanceId} (${backup.model}), takes its next work.`
       : "It can take new work once its limit resets or a backup AI is set for it.";
     return `The bot hit its AI usage limit partway through this work, after it had already done part of it, so it was not sent again automatically. ${next} Check what it finished and send again only what is left.`;
@@ -202,7 +202,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
         || (turn.latestUser && store.activePath(threadId).findLast(m => m.role === "user" && m.kind === "text")?.id !== turn.latestUser)
         // A file the turn made lands after its end was judged: anything it left by now still means no resend.
         || !nothingRan(store.activePath(threadId), turn.since, turn.turnId, turn.stopError, REPLY_TEXT_RESENDS)) return giveUp();
-      const from = current.modelSelection, instance = registry.get(from.instanceId), backup = nextBackup(current, turn.scope, true);
+      const from = current.modelSelection, instance = registry.get(from.instanceId), backup = nextBackup(current, threadId, turn.scope, true);
       if (!backup) return giveUp();
       const checked = deps.checkedTaskModelSwitch(current, backup, false, false, true);
       const target = checked.ok ? registry.get(checked.selection.instanceId) : null;
@@ -210,7 +210,8 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
         : !store.taskByThread(turn.botId, threadId)?.cwd ? "This older thread has no pinned working folder. Choose its backup manually."
         : deps.policyModelRefusal(target) ?? (instance ? recoveryCapabilityError(
           { driverKind: instance.driverKind, capabilities: instance.adapter.capabilities },
-          { driverKind: target.driverKind, capabilities: target.adapter.capabilities }) : undefined);
+          { driverKind: target.driverKind, capabilities: target.adapter.capabilities },
+          recoveryUseForBot(current, store.taskByThread(turn.botId, threadId))) : undefined);
       if (refusal || !checked.ok) return giveUp(refusal);
       try {
         deps.assertWithinBudget();

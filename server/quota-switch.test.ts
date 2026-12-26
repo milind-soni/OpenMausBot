@@ -388,6 +388,25 @@ describe("quota switch", () => {
       expect(passed).toEqual([{ selection: CODEX, why: "probe-timed-out" }]);
     });
 
+    it("lets Grok Build carry on unless This computer is needed below Full access", async () => {
+      const grok = { instanceId: "grok", model: "grok-default" };
+      engines[0] = engine("claude", "claudeAgent", "Claude", { adapter: { capabilities: caps({ localComputerMcp: true }) } });
+      engines[2] = { ...engine("grok", "grokBuild", "Grok Build"), adapter: { capabilities: caps({ localComputerMcp: "full-access" }) } };
+      backups = [grok];
+      store.patchBot(bot.id, { approvalMode: "ask", computer: "local" });
+
+      await limited({ messageId: said("hi") });
+      expect(thread().modelSelection).toEqual(defaultSelection());
+      expect(resend).not.toHaveBeenCalled();
+      expect(passed).toEqual([{ selection: grok, why: "missing-capability" }]);
+
+      store.patchBot(bot.id, { computer: undefined });
+      passed = [];
+      await limited({ messageId: said("hi again") });
+      expect(thread().modelSelection).toEqual(grok);
+      expect(resend).toHaveBeenCalledTimes(1);
+    });
+
     it("says why a backup was left out even when nothing is sent again", async () => {
       const left: SkippedBackup = { selection: CODEX, why: "same-plan" };
       deps.takeover = { ...deps.takeover!, weighBackups: () => ({ backups: [KIMI], skipped: [left] }) };

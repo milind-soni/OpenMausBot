@@ -5,7 +5,8 @@ import { type ServerText } from "../shared/server-text.ts";
 import { approvalModeFor, modelSwitchNeedsAsk } from "../shared/approval-mode.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
 import type { QuotaSwitchCardData } from "../shared/wire.ts";
-import { recoveryCapabilityError } from "./automatic-recovery.ts";
+import type { RecoveryUse } from "../shared/recovery-compatibility.ts";
+import { recoveryCapabilityError, recoveryUseForBot } from "./automatic-recovery.ts";
 import type { EngineAccess, ModelCatalog, ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
 import type { Coordinator } from "./coordinator.ts";
 import { readyToRun, selectDefaultModelSelection, type SelectableInstance } from "./default-model-selection.ts";
@@ -143,13 +144,14 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
   };
 
   /** One rule for the card and for the answer. */
-  const takeover = async (engine: QuotaSwitchEngine, bot: BotRecord, current: QuotaSwitchEngine | undefined): Promise<ModelSelection | BackupSkip> => {
+  const takeover = async (engine: QuotaSwitchEngine, bot: BotRecord, current: QuotaSwitchEngine | undefined, use?: RecoveryUse): Promise<ModelSelection | BackupSkip> => {
     // No current engine: no backup check can be made, so none passes.
     if (!current) return "not-configured";
     if (limited.has(engine.instanceId)) return "limited";
     if (recoveryCapabilityError(
       { driverKind: current.driverKind, capabilities: current.adapter.capabilities },
       { driverKind: engine.driverKind, capabilities: engine.adapter.capabilities },
+      use,
     )) return "missing-capability";
     if (modelSwitchNeedsAsk(approvalModeFor(bot), current.driverKind, engine.driverKind)) return "needs-approval";
     const context = { refusal: () => deps.refusal?.(engine) };
@@ -177,11 +179,12 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     const current = before && engines.find((candidate) => candidate.instanceId === before.modelSelection.instanceId);
     if (!before || !sameModelSelection(before.modelSelection, build.from)) return { why: "conversation-changed" };
     if (!engine || !current) return { why: "not-configured" };
-    const ready = engine.instanceId === current.instanceId ? selection : await takeover(engine, before, current);
+    const recoveryUse = recoveryUseForBot(before, store.taskByThread(botId, threadId));
+    const ready = engine.instanceId === current.instanceId ? selection : await takeover(engine, before, current, recoveryUse);
     if (typeof ready === "string") return { why: ready };
     const bot = store.projectBotForTask(botId, threadId);
     if (!bot || build.stale || !store.taskByThread(botId, threadId) || !stillAsked(threadId, request) || !sameModelSelection(bot.modelSelection, build.from)) return { why: "conversation-changed" };
-    const weighed = deps.takeover?.weighBackups(botId, before.modelSelection, scope, approvalModeFor(before));
+    const weighed = deps.takeover?.weighBackups(botId, before.modelSelection, scope, approvalModeFor(before), undefined, recoveryUse);
     if (weighed && !weighed.backups.some((backup) => sameModel(backup, selection))) return { why: weighed.skipped.find((left) => sameModel(left.selection, selection))?.why ?? "not-configured" };
     const checked = deps.gate(bot, selection);
     if (!checked.ok) return { why: "switch-refused", detail: checked.error };
@@ -231,7 +234,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       const from = thread.modelSelection;
       if (scope === "engine") limited.add(from.instanceId);
       // OMB_QUOTA_SWITCH=0: nothing carries on by itself; the person still hears once that the bot waits.
-      const { backups, skipped } = enabled() ? deps.takeover?.weighBackups(bot.id, from, scope, approvalModeFor(thread)) ?? { backups: [], skipped: [] } : { backups: [], skipped: [] };
+      const { backups, skipped } = enabled() ? deps.takeover?.weighBackups(bot.id, from, scope, approvalModeFor(thread), undefined, recoveryUseForBot(thread, store.taskByThread(bot.id, threadId))) ?? { backups: [], skipped: [] } : { backups: [], skipped: [] };
       const resetsAt = scope === "signed-out" ? undefined : flags?.limitResetsAt;
       // A sign-out is told once, first and without a backup's name: what the person must do is sign in again.
       const told = scope === "signed-out" ? deps.takeover?.tell(thread, from, { scope }) : undefined;
@@ -329,7 +332,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     if (!before) return false;
     const current = engines.find((candidate) => candidate.instanceId === before.modelSelection.instanceId);
     if (!current) return refuse("this conversation's own AI is no longer configured here, so no other AI can be checked against it — nothing switched. Choose a model for this conversation instead.", closed);
-    const selection = await takeover(engine, before, current);
+    const selection = await takeover(engine, before, current, recoveryUseForBot(before, store.taskByThread(botId, threadId)));
     // No await from here to the resend: the gate, the switch and the resend must see one state.
     const card = offer();
     const bot = store.projectBotForTask(botId, threadId);

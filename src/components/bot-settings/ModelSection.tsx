@@ -13,6 +13,7 @@ import { t } from "@/lib/i18n";
 import { Select } from "../Select";
 import { BackupReasoning } from "../BackupReasoning";
 import { backupNote } from "@/lib/engine-rail";
+import { recoveryUseForBot } from "../../../shared/recovery-compatibility";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { MAX_CONCURRENT_BOT_THREADS } from "../../../shared/bot-threads";
 import { allowsImageInput } from "../../../shared/image-input";
@@ -148,6 +149,7 @@ function KeepWarmRow({ bot, workspaceOn, onChange }: { bot: Bot; workspaceOn: bo
 export function FallbackChain({ bot, onChange }: { bot: Bot; onChange: (fallback: Bot["fallback"]) => void }) {
   const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields);
   const chain = bot.fallback ?? [];
+  const backupUse = recoveryUseForBot(bot);
   // Backups may share an account with the main AI or each other, never a model.
   const taken = (instanceId: string, model: string, except?: number) =>
     (bot.modelSelection.instanceId === instanceId && bot.modelSelection.model === model)
@@ -166,7 +168,7 @@ export function FallbackChain({ bot, onChange }: { bot: Bot; onChange: (fallback
   const nameOf = (instanceId: string) => state.instances.find((instance) => instance.instanceId === instanceId)?.displayName ?? instanceId;
   const main = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
   const backupLabel = (instance: InstanceInfo) => {
-    const note = backupNote(main, instance);
+    const note = backupNote(main, instance, backupUse);
     return note ? `${instance.displayName} · ${note}` : instance.displayName;
   };
   const modelsOf = (entry: NonNullable<Bot["fallback"]>[number], index: number) => {

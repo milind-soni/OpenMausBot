@@ -324,4 +324,13 @@ describe("backupNote", () => {
       engine("codex", "codex", { capabilities: {} }),
     )).toMatch(/tools or attachments/);
   });
+
+  it("allows Grok Build as a backup unless This computer is needed below Full access", () => {
+    const claude = engine("claude", "claudeAgent", { capabilities: { localComputerMcp: true } });
+    const grokBuild = engine("grok-build", "grokBuild", { capabilities: { localComputerMcp: "full-access" } });
+    expect(backupNote(claude, grokBuild)).toMatch(/tools or attachments/);
+    expect(backupNote(claude, grokBuild, { localComputer: false, approvalMode: "ask" })).toBeUndefined();
+    expect(backupNote(claude, grokBuild, { localComputer: true, approvalMode: "ask" })).toMatch(/tools or attachments/);
+    expect(backupNote(claude, grokBuild, { localComputer: true, approvalMode: "full" })).toBeUndefined();
+  });
 });
