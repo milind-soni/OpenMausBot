@@ -45,7 +45,7 @@ export function isToolStep(message: Message): message is Message & { tool: NonNu
   return failedTurnCause(tool.name) === null;
 }
 
-function foldable(message: Message): boolean {
+export function foldable(message: Message): boolean {
   return isToolStep(message) && message.tool.ok === true;
 }
 

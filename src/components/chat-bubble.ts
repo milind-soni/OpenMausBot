@@ -1,7 +1,9 @@
+import { isPinnedSignIn } from "@/lib/pinned-sign-in";
+import { roomActivityVisible } from "@/lib/room-activity";
 import { cn } from "@/lib/cn";
 import { failedTurnCause } from "@/lib/failed-turn";
-import { isStatusActivity } from "@/lib/activity-runs";
-import { isPlanStep } from "@/lib/task-plan";
+import { foldable, groupActivityRuns, isStatusActivity, roomTurnFolds } from "@/lib/activity-runs";
+import { isPlanStep, taskPlans } from "@/lib/task-plan";
 import { automationNote } from "@/lib/automation-note";
 import { peerLine, peerRequest } from "@/lib/peer-message";
 import { localDay } from "@/lib/transcript-derivations";
@@ -80,6 +82,59 @@ export function quietRow(message: Message, showToolCalls: boolean): boolean {
   if (message.kind !== "activity" || showToolCalls) return false;
   if (isPlanStep(message) || message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || isStatusActivity(message)) return false;
   return !(message.tool && failedTurnCause(message.tool.name) !== null);
+}
+
+const tailAnchor = (showTools: boolean, room = false) => (message: Message) => {
+  if (message.kind === "subagent" || quietRow(message, showTools)) return false;
+  if (message.kind === "signin") return !!message.signIn && (!room || !!message.from?.botId) && !isPinnedSignIn(message);
+  if (room && message.kind === "activity" && !roomActivityVisible(message, showTools)) return false;
+  if (message.kind === "text" && message.role !== "user" && !message.attachments?.length &&
+      !message.template && !message.publishedPage && (room || !message.media) && isPureLeakedSystemHarnessMessage(message.text)) return false;
+  return !foldable(message) || (!room && isPlanStep(message));
+};
+
+export const transcriptTailAnchor = {
+  withTools: tailAnchor(true), withoutTools: tailAnchor(false),
+  roomWithTools: tailAnchor(true, true), roomWithoutTools: tailAnchor(false, true),
+};
+
+export function roomItems(messages: Message[], showTools: boolean, hidden: ReadonlySet<string>) {
+  return groupActivityRuns(messages.filter(message =>
+    !hidden.has(message.id) && (showTools || !settledSkillCard(message)) &&
+    (message.kind !== "activity" || roomActivityVisible(message, showTools))));
+}
+
+export function roomTailAnchor(messages: Message[], showTools: boolean) {
+  if (!showTools) return transcriptTailAnchor.roomWithoutTools;
+  let standalone: Set<string> | undefined;
+  return (message: Message) => {
+    if (transcriptTailAnchor.roomWithTools(message)) return true;
+    if (!isPlanStep(message) || quietRow(message, true)) return false;
+    if (!standalone) {
+      const items = roomItems(messages, true, roomTurnFolds(messages).hiddenIds);
+      standalone = new Set(items.flatMap(item => item.kind === "message" ? [item.message.id] : []));
+    }
+    return standalone.has(message.id);
+  };
+}
+
+export function chatTailAnchor(messages: readonly Message[], liveTools: ReadonlySet<string>, showTools: boolean) {
+  const independent = showTools ? transcriptTailAnchor.withTools : transcriptTailAnchor.withoutTools;
+  let hidden: Set<string> | undefined;
+  return (message: Message) => {
+    if (!independent(message)) return false;
+    if (!isPlanStep(message) && !isCancelledTranscriptRow(message)) return true;
+    if (!hidden) {
+      hidden = new Set<string>();
+      for (const plan of taskPlans(messages)) {
+        if (plan.steps.length && plan.stopped) hidden.add(plan.stopped.id);
+        if (!plan.steps.length && !liveTools.has(plan.ids.at(-1)!)) {
+          for (const id of plan.ids) hidden.add(id);
+        }
+      }
+    }
+    return !hidden.has(message.id);
+  };
 }
 
 export interface TranscriptSlot {
