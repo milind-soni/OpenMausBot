@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { createElement, useEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -92,6 +92,29 @@ it("waits for Finder to close before acknowledging a focused unread chat", () =>
     store.state = reducer(store.state, { type: "closeSkills" });
     flushSync(() => root!.render(createElement(Shell)));
     expect(store.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "select", id: "reviewer", keepPanel: true });
+  } finally {
+    focused.mockRestore();
+  }
+});
+
+it("leaves the chat that a link opened as Finder closed, and the covered one unread", () => {
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  try {
+    const asked: Bot = { ...bot(true), id: "asked", threadId: "asked-main", tasks: [{ threadId: "asked-main", title: "Main", createdAt: 1, updatedAt: 10, unread: true }] };
+    store.dispatch = (action) => { store.state = reducer(store.state, action as Action); };
+    store.state = { ...initialState, selectedId: "reviewer", activeView: "chat", bots: [bot(true), asked], skillsFinder: {} };
+    const Linked = () => {
+      const open = Boolean(store.state.skillsFinder);
+      useEffect(() => { if (!open) store.dispatch({ type: "select", id: "asked" }); }, [open]);
+      useReadShownChatOnFocus(open);
+      return null;
+    };
+    root = createRoot(document.createElement("div"));
+    flushSync(() => root!.render(createElement(Linked)));
+    store.state = reducer(store.state, { type: "closeSkills" });
+    flushSync(() => root!.render(createElement(Linked)));
+    expect(store.state.selectedId).toBe("asked");
+    expect(store.state.bots.map((one) => one.unread)).toEqual([true, false]);
   } finally {
     focused.mockRestore();
   }
