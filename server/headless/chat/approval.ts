@@ -17,10 +17,10 @@ const RUNS_COMMANDS = new Set(["Bash", "shell"]);
 const REASON = "\nReason: ";
 
 /** The server keeps no more than this of what a tool is given, and does not say that there was more.
- * Security invariant: the bot may write anything in there, a reason too, so only the place of the server's own counts, or a secret left out, which can move it. */
+ * Security invariant: the bot may write anything in there, a reason too, so only the place of the server's own counts. */
 const cutShort = ({ subtitle, tool, commandAllowlist, outboundRequest, yourComputer }: OptionCardData): boolean =>
   Boolean(tool) && !commandAllowlist && !outboundRequest && !yourComputer
-  && (subtitle.length === COMMAND_SUMMARY_MAX || subtitle.startsWith(REASON, COMMAND_SUMMARY_MAX) || previewIsPartial(subtitle));
+  && (subtitle.length === COMMAND_SUMMARY_MAX || subtitle.startsWith(REASON, COMMAND_SUMMARY_MAX));
 
 /** Everything a yes lets happen. */
 function wholeOf({ title, subtitle, commandAllowlist, yourComputer }: OptionCardData): string {
@@ -62,7 +62,8 @@ export class Approval implements Card {
   constructor(card: OptionCardData, exact: OptionCardData) {
     this.card = card;
     this.requestId = String(exact.requestId);
-    this.cut = cutShort(exact);
+    // Security invariant: a bot can write anything so that it looks like a secret, and what is left out as one still runs.
+    this.cut = cutShort(exact) || previewIsPartial(wholeOf(card));
   }
 
   get focused(): boolean {
