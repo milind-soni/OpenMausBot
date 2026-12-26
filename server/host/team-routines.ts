@@ -22,7 +22,7 @@ export interface TeamRoutinesDeps extends RoutineHomeDeps {
   team: boolean;
   /** index.ts's routines, made after this host. */
   routines(): Pick<RoutineManager, "listRoutines" | "update" | "removeForBot"> | null;
-  authors: Pick<ReturnType<typeof createCloudRoutineAuthors>, "forget" | "wrote" | "writer" | "remove"> | null;
+  authors: Pick<ReturnType<typeof createCloudRoutineAuthors>, "forget" | "wrote" | "writer" | "remove" | "persist"> | null;
   /** Runs `work` with `writer` as whoever opens the chats it makes (index.ts's withRoutineWriter). */
   withWriter<T>(writer: string, work: () => T): T;
   tasks(botId: string): ReadonlyArray<Pick<TaskRecord, "threadId" | "title" | "askedAt" | "routineRunId">>;
@@ -52,11 +52,20 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
     return routine ? home(routine) : null;
   };
   const botsOf = (routine: Routine): readonly string[] => (routine.groupId ? deps.roomBots?.(routine.groupId) : undefined) ?? routineBots(routine);
+  /** Handed over in memory only: nothing runs for who left, and the next request to finish the leave saves it. */
+  const unsaved = new Map<string, string>();
   const handToNobody = (id: string, left: string): void => {
-    deps.authors?.forget(id);
-    deps.authors?.wrote(id, CLOUD_NOBODY_KEY);
+    const again = unsaved.has(id);
+    unsaved.set(id, left);
+    try { deps.authors?.wrote(id, CLOUD_NOBODY_KEY); } finally { deps.authors?.forget(id); }
+    if (again) deps.authors?.persist();
+    unsaved.delete(id);
     const routine = heldRoutineOf(deps.routines(), id);
     if (routine?.resultsThreadId && deps.privateTo(routine.resultsThreadId) === left) deps.withWriter(CLOUD_NOBODY_KEY, () => deps.routines()!.update(id, { resultsThreadId: null }));
+  };
+  const writtenBy = (id: string): string | undefined => {
+    const writer = deps.authors?.writer(id);
+    return writer === CLOUD_NOBODY_KEY ? unsaved.get(id) ?? writer : writer;
   };
   const field = (body: unknown, key: "botId" | "resultsThreadId" | "name" | "target"): unknown => (body && typeof body === "object" ? (body as Record<string, unknown>)[key] : undefined);
   return {
@@ -120,9 +129,10 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
     /** The leave clean-up's part in routines. */
     leaving: {
       routines: () => (deps.routines()?.listRoutines() ?? []).map((routine) => ({ id: routine.id, name: routine.name, botId: routine.botId, home: home(routine),
-        writer: deps.authors?.writer(routine.id), files: (routine.attachments ?? []).map((file) => basename(file.path)) })),
+        writer: writtenBy(routine.id), files: (routine.attachments ?? []).map((file) => basename(file.path)) })),
       deleteRoutine: (id: string) => { const routine = heldRoutineOf(deps.routines(), id); if (routine) { deps.routines()!.removeForBot(routine.botId, id); deps.authors?.remove(id); } },
+      pauseRoutine: (id: string) => { if (heldRoutineOf(deps.routines(), id)?.enabled) deps.routines()!.update(id, { enabled: false }); },
       handRoutine: handToNobody,
-    } satisfies Pick<TeamMemberLeftDeps, "routines" | "deleteRoutine" | "handRoutine">,
+    } satisfies Pick<TeamMemberLeftDeps, "routines" | "deleteRoutine" | "pauseRoutine" | "handRoutine">,
   };
 }
