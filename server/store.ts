@@ -164,7 +164,7 @@ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
     allThreads?: true;
   };
   lastProfileRequestId?: string;
-  lastTeamSetupReceipt?: { requestId: string; result: TeamSetupResult };
+  lastTeamSetupReceipt?: { requestId: string; result: TeamSetupResult; incomplete?: true };
   packageBase?: Partial<Record<AgentPart, PartPair>>;
   assignedSkills?: string[];
 }
@@ -643,7 +643,7 @@ export class Store {
     }
   }
 
-  renameSection(name: string, nextName: string, computers?: TeamComputers): string | undefined {
+  renameSection(name: string, nextName: string, computers?: TeamComputers, ignoreBusyBotId?: string): string | undefined {
     if (!name || !this.sections.includes(name)) return "No such department";
     nextName = nextName.trim();
     if (!nextName || nextName.length > 60 || [...nextName].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return "Department name must be 1 to 60 characters without control characters";
@@ -652,7 +652,7 @@ export class Store {
     const members = this.bots.filter(bot => sectionKey(bot.section) === name);
     const rooms = this.groups.filter(group => sectionKey(group.section) === name);
     const affected = this.bots.filter(bot => members.includes(bot) || bot.managedSections?.some(section => sectionKey(section) === name));
-    if (affected.some(bot => bot.busy || bot.tasks?.some(task => task.busy)) || rooms.some(group => group.busyBotId)) {
+    if (affected.some(bot => bot.id !== ignoreBusyBotId && (bot.busy || bot.tasks?.some(task => task.busy))) || rooms.some(group => group.busyBotId)) {
       return "Stop this department's active work before renaming it";
     }
     // Removing an empty identity revokes its old grants, so recreating it cannot restore access.
@@ -1290,7 +1290,7 @@ export class Store {
     const chief = this.own(request.botId);
     if (!chief) throw new Error("The requesting Chief no longer exists");
     if (chief.lastTeamSetupReceipt?.requestId === request.requestId) return chief.lastTeamSetupReceipt.result;
-    const managedSections = [...new Set([...(chief.managedSections ?? []), ...request.newTeams])];
+    const managedSections = [...new Set([...(chief.managedSections ?? []).filter((name) => !request.deleteEmptyTeams?.includes(name)), ...request.newTeams])];
     if (managedSections.length > 100 || managedSections.some((name) => name.trim() !== name || name.length > 60) ||
         request.newTeams.some((name) => !name) || (request.newTeams.length && !chief.chiefOfStaff)) throw new Error("Invalid reviewed Chief team scope");
     const nextBots = [...this.bots];
@@ -1327,12 +1327,12 @@ export class Store {
       if (operation.fields.soul !== undefined) { next.soulHash = soulHash(operation.fields.soul); next.soulDrift = false; }
       changed.push(next);
     }
-    const result: TeamSetupResult = { state: "applied", newTeams: request.newTeams, bots: changed.map((bot, index) => ({
+    const result: TeamSetupResult = { state: "applied", newTeams: request.newTeams, ...(request.renameTeams?.length ? { renamedTeams: request.renameTeams } : {}), bots: changed.map((bot, index) => ({
       id: bot.id, name: bot.name, section: bot.section, modelSelection: structuredClone(bot.modelSelection), chiefOfStaff: Boolean(bot.chiefOfStaff),
       action: request.operations[index].action === "create" ? "created" : "updated",
     })) };
     const chiefAt = nextBots.findIndex((bot) => bot.id === chief.id);
-    const nextChief = { ...nextBots[chiefAt], lastTeamSetupReceipt: { requestId: request.requestId, result } };
+    const nextChief = { ...nextBots[chiefAt], lastTeamSetupReceipt: { requestId: request.requestId, result, ...(request.renameTeams?.length || request.deleteEmptyTeams?.length || request.sectionOrder?.length ? { incomplete: true as const } : {}) } };
     // Only new teams the human review named may extend this Chief's reach.
     if (request.newTeams.length && nextChief.chiefOfStaff) {
       nextChief.managedSections = managedSections;
