@@ -21,7 +21,7 @@ import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalF
 import { knownContextWindow } from "../context-budget.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, isolatesClaudeAccount, autoCompactWindow, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
 import { mountsLoopback, withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies, configureClaudeMcp } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
-import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
+import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, turnLaunches, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
 import { claudeCostSnapshot, noteCostState, recordCostState, settleTurnCost, type ClaudeCostRun } from "./claude-cost-history.ts";
 export { claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal } from "./claude-cost-history.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts"; import { CLAUDE_REPLAY_FLOOR, type ClaudeCliVersion, claudeCliSupports, claudeCliUpdate, parseClaudeCliVersion } from "./claude-cli-version.ts";
@@ -550,7 +550,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
      * a resumed one only when the CLI refreshed it (snapshot off); an older CLI's resume keeps what it started with. */
     const recordedPrompts = new Map<string, { session: string; prompt: string }>();
     const warmHolds = new Map<string, number>();
-    const spares = new Map<string, Promise<unknown>>(), spareTools = claudePrestartTools();
+    const spares = new Map<string, Promise<unknown>>(), spareTools = claudePrestartTools(), launches = turnLaunches();
     const sessionIdle = sessionIdlePolicy("CLAUDE");
 
     const stopSession = (session: Session) => {
@@ -1696,9 +1696,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           localComputerMcp: true, nativeCompaction: true,
           hooks: true, askTool: { kind: "mcp", server: ASK_SERVER, name: ASK_TOOL },
         },
-        sendTurn: (turn) => authRecovery.send(turn, sendTurn),
-        steer,
-        interruptTurn: async (threadId) => active.get(threadId)?.stop(),
+        sendTurn: (turn) => authRecovery.send(turn, (input) => launches.track(input.threadId, sendTurn(input))),
+        steer: async (threadId, text, images) => await launches.settled(threadId) ? steer(threadId, text, images) : "refused",
+        interruptTurn: async (threadId) => { launches.stop(threadId); active.get(threadId)?.stop(); },
         respondToRequest: async (threadId, requestId, decision) => {
           const elicited = sessions.get(threadId)?.elicit.answer(requestId, decision.behavior, decision.message);
           if (elicited) return elicited === "declined" || decision.behavior === "deny" ? "rejected" : decision.behavior === "allow" ? "allowed-once" : "answered";

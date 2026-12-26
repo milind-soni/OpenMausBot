@@ -410,6 +410,36 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await expect(fx.instance.adapter.steer!("t-steer", "late")).resolves.toBe("refused");
   });
 
+  it("steers messages sent while the turn's process is still being prepared into that turn, in their order", async () => {
+    const finishGate = join(fx.scratch, "early-steer-finish.gate");
+    const steers = join(fx.scratch, "early-steers.jsonl");
+    await fx.create("slow", { FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate, FAKE_CLAUDE_STEER_LOG: steers });
+    const started = fx.instance.adapter.sendTurn({ threadId: "t-early-steer", text: "first" });
+    const early = ["second", "third"].map((text) => fx.instance.adapter.steer!("t-early-steer", text));
+    await expect(Promise.all(early)).resolves.toEqual(["steered", "steered"]);
+    await expect.poll(() => existsSync(steers) ? readFileSync(steers, "utf8").trim().split("\n") : []).toEqual([JSON.stringify("second"), JSON.stringify("third")]);
+    writeFileSync(finishGate, "finish");
+    expect(await fx.recorder.until((e) => e.type === "turn.completed")).toMatchObject({ turnId: (await started).turnId, ok: true });
+  });
+
+  it("leaves a message for the next turn when the turn it was sent into is stopped before it has its process", async () => {
+    await fx.create("hang");
+    const started = fx.instance.adapter.sendTurn({ threadId: "t-early-stop", text: "first" });
+    const sentBefore = fx.instance.adapter.steer!("t-early-stop", "second");
+    await fx.instance.adapter.interruptTurn("t-early-stop");
+    const sentAfter = fx.instance.adapter.steer!("t-early-stop", "third");
+    await started;
+    await expect(Promise.all([sentBefore, sentAfter])).resolves.toEqual(["refused", "refused"]);
+  });
+
+  it("refuses a message sent into a turn that then could not start", async () => {
+    await fx.create();
+    const started = fx.instance.adapter.sendTurn({ threadId: "t-no-start", text: "first", images: [{ path: join(fx.scratch, "gone.png"), mime: "image/png", bytes: 1 }] });
+    const early = fx.instance.adapter.steer!("t-no-start", "second");
+    await expect(started).rejects.toThrow();
+    await expect(early).resolves.toBe("refused");
+  });
+
   it("steers images into the running turn as native blocks, and refuses a picture it cannot read", async () => {
     const finishGate = join(fx.scratch, "steer-images-finish.gate");
     const received = join(fx.scratch, "steer-images-received");
