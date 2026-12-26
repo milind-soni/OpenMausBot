@@ -344,8 +344,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       };
       const before = { ...(existing.owner ? { owner: existing.owner } : {}), ...(existing.closedAt !== undefined ? { closedAt: existing.closedAt } : {}) };
       const markRead = typeof patch.archivedAt === "number" && existing.archivedAt === undefined && deps.prepareArchiveRead?.(auth, m[2]);
-      if (markRead) patch.archiveReadId = markRead.archiveReadId;
-      const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], patch) : existing;
+      const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], markRead ? { ...patch, archiveReadId: markRead.archiveReadId } : patch) : existing;
       if (!task) return json(res, 404, { error: "no such channel task" });
       if (markRead) markRead();
       if (Object.keys(patch).length) deps.threadChanged?.(messageSender(auth), m[2], before, { ...(task.owner ? { owner: task.owner } : {}), ...(task.closedAt !== undefined ? { closedAt: task.closedAt } : {}) });

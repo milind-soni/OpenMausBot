@@ -75,3 +75,13 @@ it("invalidates room recovery on a repeat manual mark but not an incoming messag
   expect(task).toMatchObject({ unread: true, manualUnread: true });
   expect(task?.archiveReadId).toBeUndefined();
 });
+
+it("flushes the private cursor before marking archive inbox copies seen", () => {
+  const store = new Store(selection);
+  const bot = store.createBot({ name: "Test" });
+  store.patchTask(bot.id, bot.threadId, { archivedAt: 20, archiveReadId: "pending" });
+  batchSaves(() => {
+    store.patchTask(bot.id, bot.threadId, { unread: false, lastReadMessageId: "archive-cursor" });
+    expect(readFileSync(DATA_DIR + "/bots.json", "utf8")).toContain("archive-cursor");
+  });
+});

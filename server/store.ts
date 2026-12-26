@@ -54,10 +54,8 @@ export { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
 export { threadTitleFrom, UNTITLED_THREAD } from "./task-record.ts";
 export type { BotActivity, GroupDefaultResponder, OptionCardData, Surface } from "../shared/wire.ts";
 export type GroupTaskRecord = GroupTask & { archiveReadId?: string };
-export function toWireGroupTask({ archiveReadId: _archiveReadId, ...task }: GroupTaskRecord): GroupTask {
-  return task;
-}
-
+import type { TaskWireDerivedKeys } from "./task-wire.ts";
+export { toWireTask, toWireGroupTask, taskWireProjectionIsExact, type TaskWireDerivedKeys, type TaskWirePrivateKeys, type TaskWireProjection, type TaskWireProjectionIsExact } from "./task-wire.ts";
 export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
@@ -97,23 +95,8 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   botApiRoot?: { messageId: string; id: string; verifiedReply?: string; failed?: true; previous?: Array<{ messageId: string; id: string; verifiedReply?: string; failed?: true }> };
 }
 
-export type TaskWirePrivateKeys = "archiveReadId" | "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "botApiRoot";
-export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
-export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 type AssertSameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never;
-/** TS lets an optional extra field through (a type without it still extends {field?: T}), so keys are checked too. */
-export type TaskWireProjectionIsExact = AssertExact<WireTask, TaskWireProjection> & AssertSameKeys<WireTask, TaskWireProjection>;
-export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
-
-export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
-  const { archiveReadId: _archiveReadId, resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
-    appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
-    surfaceSource, askedAt: _askedAt, botApiRoot: _botApiRoot, ...stored } = task;
-  const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
-  return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
-}
-
 const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow: [] as string[] };
 
 const TASK_PATCH_FIELDS = [
@@ -2000,7 +1983,7 @@ export class Store {
       if (task.routineRunId) task.unread = false;
       if (bot.threadId === threadId) this.mirrorActiveTask(bot, task);
       bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
-    }, revocation && (() => Object.assign(task, revocation)), supersedesArchive || patch.archiveReadId || touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true);
+    }, revocation && (() => Object.assign(task, revocation)), supersedesArchive || patch.archiveReadId || (task.archiveReadId && patch.unread === false) || touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true);
     this.emit({ type: "bot", botId, threadId });
     return task;
   }

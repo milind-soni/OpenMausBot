@@ -5,7 +5,7 @@ import type { PlaceInbox } from "./place-inbox.ts";
 import type { PersonInbox } from "./person-inbox.ts";
 import type { createPersonRooms } from "./room-reads.ts";
 
-import { sameArchive, type archiveJournal, type ArchiveSnapshot } from "./archive-journal.ts";
+import { sameArchive, archiveJournal, type ArchiveSnapshot } from "./archive-journal.ts";
 
 export type ArchiveCommit = (() => void) & { archiveReadId: string };
 
@@ -107,4 +107,36 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
   }
 
   return { readCursor, prepareArchiveRead, recover: () => deps.journal.recover(apply) };
+}
+
+export function createArchiveHost({
+  dataDir, teamMessages, personal, severalPeople, cloudOwnerSession, cloudOwnerPerson, cloudGuestDriven, awaiting, ...deps
+}: Pick<ArchiveReadDeps, "store" | "personRooms" | "team" | "live" | "privateTo" | "shared"> & {
+  dataDir: string;
+  teamMessages: Pick<ReturnType<typeof import("./team-messages.ts").createTeamMessages>, "archiveViewer" | "archiveRecipient" | "inbox" | "archivePlace">;
+  personal: boolean;
+  severalPeople(): boolean;
+  cloudOwnerSession(auth: RequestAuth): boolean;
+  cloudOwnerPerson(person: string | undefined): boolean;
+  cloudGuestDriven(id: string): boolean;
+  awaiting(id: string): boolean;
+}) {
+  const { inbox, archiveViewer, archiveRecipient, archivePlace } = teamMessages;
+  const { recover, ...reads } = createArchiveRead({
+    ...deps, journal: archiveJournal(dataDir), teamViewer: archiveViewer, archiveRecipient, inbox, place: archivePlace,
+    recoverOwner: (person, id) => !severalPeople() && (!personal || (cloudOwnerPerson(person) && !cloudGuestDriven(id))),
+    soleViewer: auth => !severalPeople() && (!personal || cloudOwnerSession(auth)),
+    pending: id => awaiting(id) || inbox.openAsks(id) > 0 || inbox.waiting(id).length > 0,
+  });
+  return {
+    ...reads,
+    recover() {
+      try {
+        const failed = recover();
+        if (failed) console.warn("Could not recover archive reads:", failed);
+      } catch {
+        console.warn("Archive read journal unavailable");
+      }
+    },
+  };
 }

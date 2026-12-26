@@ -1,3 +1,5 @@
+import { mkdirSync, readdirSync, renameSync, rmdirSync } from "node:fs";
+import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
@@ -14,7 +16,7 @@ const roomBots: string[] = [];
 const as = (who: string, method: string, path: string, body?: unknown) => team.as(token[who]!, method, path, body);
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
+  fx = await launchCloudSendFixture({ env: { OMB_BUG_REPORT_URL: "http://127.0.0.1:9/devs-sink" }, onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
   team = fx.team!;
   for (const [who, member] of Object.entries({ ada: ADA, bob: BOB })) {
     const paired = await team.pair(member);
@@ -38,6 +40,11 @@ afterAll(async () => {
 });
 
 describe("manual archive on a Team Cloud", () => {
+  const unread = async (who: string, threadId: string) => {
+    const groups = (await as(who, "GET", "/api/bots")).body.groups as Array<{ id: string; tasks: Array<{ threadId: string; unread?: boolean }> }>;
+    return groups.find((group) => group.id === room)!.tasks.find((task) => task.threadId === threadId)!.unread;
+  };
+
   it("clears only the archiver's room thread mark", async () => {
     const created = await as("bob", "POST", `/api/groups/${room}/tasks`, { activate: false });
     const threadId = created.body.task.threadId as string;
@@ -47,11 +54,33 @@ describe("manual archive on a Team Cloud", () => {
     const path = `/api/groups/${room}/tasks/${threadId}`;
     expect((await as("ada", "PATCH", path, { archivedAt: Date.now() })).status).toBe(200);
     expect((await as("ada", "PATCH", path, { archivedAt: null })).status).toBe(200);
-    const unread = async (who: string) => {
-      const groups = (await as(who, "GET", "/api/bots")).body.groups as Array<{ id: string; tasks: Array<{ threadId: string; unread?: boolean }> }>;
-      return groups.find((group) => group.id === room)!.tasks.find((task) => task.threadId === threadId)!.unread;
-    };
-    expect(await unread("bob")).toBe(true);
-    expect(await unread("ada")).toBeFalsy();
+    expect(await unread("bob", threadId)).toBe(true);
+    expect(await unread("ada", threadId)).toBeFalsy();
   });
+
+  it("recovers a failed room read on restart without reading for another member", async () => {
+    const created = await as("bob", "POST", `/api/groups/${room}/tasks`, { activate: false });
+    const threadId = created.body.task.threadId as string;
+    for (const who of ["bob", "ada"]) {
+      expect((await as(who, "POST", `/api/groups/${room}/read`, { threadId, unread: true })).status).toBe(200);
+    }
+    const dir = join(team.home, ".openmausbot");
+    const file = join(dir, "room-reads.json");
+    const journal = join(dir, "archive-reads");
+    const path = `/api/groups/${room}/tasks/${threadId}`;
+    renameSync(file, file + ".saved");
+    mkdirSync(file);
+    try {
+      expect((await as("ada", "PATCH", path, { archivedAt: Date.now() })).status).toBe(200);
+      expect(readdirSync(journal)).toHaveLength(1);
+    } finally {
+      rmdirSync(file);
+      renameSync(file + ".saved", file);
+    }
+    await team.relaunch();
+    expect(readdirSync(journal)).toEqual([]);
+    expect((await as("ada", "PATCH", path, { archivedAt: null })).status).toBe(200);
+    expect(await unread("bob", threadId)).toBe(true);
+    expect(await unread("ada", threadId)).toBeFalsy();
+  }, hostTimeout(180_000));
 });
