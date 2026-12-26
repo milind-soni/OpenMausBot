@@ -42,7 +42,7 @@ import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, StopReceipts, taskCreationKey, type SendSequencer } from "../send-idempotency.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { assertWithinBudget } from "../spend.ts";
-import { mentionedBots, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
+import { mentionedBots, toWireGroupTask, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
 import { roomLeadId, steerMeantForSpeaker } from "../room-steer-addressee.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
 import { extractSteerImages } from "../turn-images.ts";
@@ -206,7 +206,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (existing) {
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
-        return json(res, 200, { group: own(groupWithThread(group)), task: existing } satisfies RoomTaskCreateResponse);
+        return json(res, 200, { group: own(groupWithThread(group)), task: toWireGroupTask(existing) } satisfies RoomTaskCreateResponse);
       }
       const restarting = deps.restarting?.();
       if (restarting) return json(res, 409, { error: restarting, code: "restarting" });
@@ -348,7 +348,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!task) return json(res, 404, { error: "no such channel task" });
       if (markRead) markRead();
       if (Object.keys(patch).length) deps.threadChanged?.(messageSender(auth), m[2], before, { ...(task.owner ? { owner: task.owner } : {}), ...(task.closedAt !== undefined ? { closedAt: task.closedAt } : {}) });
-      return json(res, 200, { task } satisfies RoomTaskUpdateResponse);
+      return json(res, 200, { task: toWireGroupTask(task) } satisfies RoomTaskUpdateResponse);
     }
     if (m && method === "DELETE") {
       const group = store.group(m[1]);

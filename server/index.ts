@@ -312,7 +312,7 @@ import {
   type GroupRecord,
   type Message,
   type TaskRecord,
-  toWireTask,
+  toWireTask, toWireGroupTask,
 } from "./store.ts";
 import * as tts from "./tts/index.ts";
 import { voiceNoteFailure } from "./tts/errors.ts";
@@ -4068,7 +4068,7 @@ function publicGroupState(record: GroupRecord): WireGroup {
     const working = groupThreadIsWorking(record.id, task.threadId) || openHandoffs.some(n => n.threadId === task.threadId);
     const speaker = groupSpeakers.get(task.threadId);
     return {
-      ...task,
+      ...toWireGroupTask(task),
       working,
       busyBotId: speaker?.botId ?? null,
     };

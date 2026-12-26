@@ -24,6 +24,7 @@ export function taskCountsAsBotUnread(task: Pick<TaskRecord, "unread" | "routine
 
 export function reopenForAsk(bot: BotRecord, task: TaskRecord, at: number): void {
   delete task.archivedAt;
+  delete task.archiveReadId;
   delete task.closedBy;
   task.askedAt = at;
   bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
