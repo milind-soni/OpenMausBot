@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "실행 취소가 완료되지 않았습니다. 소유자가 일정을 검토하고 저장해야 합니다.",
+  "server.routines.card.membersDenied": "이 일정의 모든 봇을 관리할 권한이 없습니다.",
+  "server.routines.card.clearComputer": "다른 봇을 추가하기 전에 일정의 컴퓨터 설정을 해제하세요.",
   "native.update.restartDeferred": "다시 시작을 보류했습니다. 채팅이 끝난 뒤 앱을 다시 시작하고 다시 시도하세요.",
   "room.topics": "주제",
   "serverError.secret.conversationOwnerOnly": "이 계정으로는 이 비밀 정보를 입력할 수 없습니다. 요청을 받은 계정으로 로그인하세요. 채팅에 비밀 정보를 붙여넣지 마세요.",

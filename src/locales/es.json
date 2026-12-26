@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "No se terminó de deshacer el cambio. El propietario debe revisar y guardar la programación.",
+  "server.routines.card.membersDenied": "Ya no puedes gestionar todos los bots de esta programación.",
+  "server.routines.card.clearComputer": "Quita el equipo asignado antes de añadir otro bot.",
   "native.update.restartDeferred": "Reinicio en pausa. Espera a que terminen los chats antes de reiniciar la aplicación para volver a intentarlo.",
   "room.topics": "Temas",
   "room.thread.resize": "Cambiar el tamaño del hilo",

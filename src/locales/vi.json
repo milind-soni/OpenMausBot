@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "Chưa hoàn tác xong. Chủ sở hữu cần xem lại và lưu lịch.",
+  "server.routines.card.membersDenied": "Bạn không còn có thể quản lý tất cả bot trong lịch này.",
+  "server.routines.card.clearComputer": "Hãy xóa cài đặt máy tính của lịch trước khi thêm bot khác.",
   "native.update.restartDeferred": "Đã hoãn khởi động lại. Hãy đợi các cuộc trò chuyện kết thúc rồi khởi động lại ứng dụng để thử lại.",
   "room.topics": "Chủ đề",
   "room.thread.resize": "Đổi cỡ luồng",

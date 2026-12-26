@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "การเลิกทำยังไม่เสร็จสมบูรณ์ เจ้าของต้องตรวจสอบและบันทึกกำหนดการ",
+  "server.routines.card.membersDenied": "คุณไม่มีสิทธิ์จัดการบอตทั้งหมดในกำหนดการนี้อีกต่อไป",
+  "server.routines.card.clearComputer": "ล้างการตั้งค่าคอมพิวเตอร์ของกำหนดการก่อนเพิ่มบอตอื่น",
   "native.update.restartDeferred": "พักการเริ่มใหม่ไว้ รอให้แชตเสร็จก่อนเริ่มแอปใหม่เพื่อลองอีกครั้ง",
   "chat.emailDraft.openInGmail": "เปิดใน Gmail",
   "serverError.emailDraft.sendTooLarge": "ฉบับร่างนี้ใหญ่เกินกว่าจะตรวจสอบที่นี่ ยังไม่ได้ส่งอีเมล เลือก “เปิดใน Gmail” เพื่อตรวจสอบและส่ง",

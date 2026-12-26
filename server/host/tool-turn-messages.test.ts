@@ -113,7 +113,7 @@ it("starts and patches in-flight tool messages via host helpers while ignoring e
   }
 });
 
-it("preserves canonical tool identity for completion handling while upgrading generic start names", () => {
+function activityFixture() {
   const turnMessages = createToolTurnMessages();
   const rows: Array<{ id: string; tool?: Parameters<typeof patchToolActivity>[0] }> = [];
   const host: ToolActivityHost = {
@@ -134,6 +134,34 @@ it("preserves canonical tool identity for completion handling while upgrading ge
     rows.push(msg);
     return msg;
   };
+  return { host, rows, push, turnMessages };
+}
+
+it.each(["trigger", "mcp__agents__trigger", "agents_trigger", "agents__create_trigger", "agents__use_tool", "mcp__agents__use_tool", "tool"])(
+  "keeps schedule members out of %s activity even after a display title change",
+  (title) => {
+    const { host, rows, push } = activityFixture();
+    const args = { action: "update", bot_ids: ["private-member"] };
+    const input = JSON.stringify(title.endsWith("use_tool") ? { name: "trigger", arguments: args } : args);
+    const event = { threadId: "t", itemId: "call", itemType: "tool" };
+    startToolActivity(host, { ...event, title, input }, "turn", "bot", push);
+    expect(rows[0]?.tool?.input).not.toContain("private-member");
+    applyToolItemUpdate(host, { ...event, title: "Changing automation" }, "turn", "bot");
+    applyToolItemUpdate(host, { ...event, input }, "turn", "bot");
+    expect(rows[0]?.tool?.input).not.toContain("private-member");
+  },
+);
+
+it("preserves other tool inputs and single-bot schedule details", () => {
+  const { host, rows, push } = activityFixture();
+  for (const [title, input] of [["coordinate_bots", '{"bot_ids":["peer"]}'], ["trigger", '{"action":"list"}']] as const) {
+    startToolActivity(host, { threadId: "t", itemType: "tool", title, input }, "turn", "bot", push);
+    expect(rows.at(-1)?.tool?.input).toBe(input);
+  }
+});
+
+it("preserves canonical tool identity for completion handling while upgrading generic start names", () => {
+  const { host, rows, push, turnMessages } = activityFixture();
   startToolActivity(host, { threadId: "t1", itemId: "s1", itemType: "tool", title: "mcp__computer__screenshot" }, "turn-1", "bot-1", push);
   applyToolItemUpdate(host, { threadId: "t1", itemId: "s1", itemType: "tool", title: "Capture desktop" }, "turn-1", "bot-1");
   expect(rows[0]?.tool?.name).toBe("Capture desktop");
@@ -141,5 +169,24 @@ it("preserves canonical tool identity for completion handling while upgrading ge
 
   startToolActivity(host, { threadId: "t1", itemId: "g1", itemType: "tool", title: "tool" }, "turn-1", "bot-1", push);
   applyToolItemUpdate(host, { threadId: "t1", itemId: "g1", itemType: "tool", title: "mcp__computer__screenshot" }, "turn-1", "bot-1");
-  expect(turnMessages.takeEntry("t1", "turn-1", "g1")).toEqual({ messageId: "m-2", toolName: "mcp__computer__screenshot" });
+  expect(turnMessages.takeEntry("t1", "turn-1", "g1")).toEqual({ messageId: "m-2", toolName: "mcp__computer__screenshot", genericStart: "tool" });
+});
+
+it("hides delayed trigger inputs after a generic title becomes a display label", () => {
+  const { host, rows, push } = activityFixture();
+  const event = { threadId: "t", itemId: "call", itemType: "tool" };
+  startToolActivity(host, { ...event, title: "tool" }, "turn", "bot", push);
+  applyToolItemUpdate(host, { ...event, title: "Changing automation" }, "turn", "bot");
+  applyToolItemUpdate(host, { ...event, input: '{"bot_ids":["private-member"]}' }, "turn", "bot");
+  expect(rows[0]?.tool?.input).not.toContain("private-member");
+});
+
+it("resolves delayed bridge inputs before hiding automation members", () => {
+  const { host, rows, push } = activityFixture();
+  host.bridgedTitle = (_thread, title, input) => input ? "coordinate_bots" : title;
+  const event = { threadId: "t", itemId: "call", itemType: "tool" };
+  startToolActivity(host, { ...event, title: "use_tool" }, "turn", "bot", push);
+  const input = '{"name":"coordinate_bots","arguments":{"bot_ids":["peer"]}}';
+  applyToolItemUpdate(host, { ...event, input }, "turn", "bot");
+  expect(rows[0]?.tool?.input).toBe(input);
 });

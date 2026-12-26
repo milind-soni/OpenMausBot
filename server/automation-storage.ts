@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { OwnedFile } from "./atomic.ts";
 
 type Row = Record<string, any>;
@@ -28,7 +28,7 @@ export function withAutomationState(file: string, main: Record<string, unknown>,
 
 export class AutomationFile {
   private readonly main: OwnedFile;
-  private readonly events: OwnedFile;
+  private events: OwnedFile;
   private readonly kind: "routines" | "waits";
   private hadEvents = false;
   constructor(file: string, kind: "routines" | "waits") {
@@ -41,11 +41,11 @@ export class AutomationFile {
     } catch { this.hadEvents = true; }
   }
   loaded(text: string): void { this.main.loaded(text); }
-  write(input: string | Record<string, unknown>): void {
+  write(input: string | Record<string, unknown>, beforeMainRename?: (tmp: string) => void): void {
     const value = (typeof input === "string" ? JSON.parse(input) : { ...input }) as Record<string, any>;
     const hasEvents = this.kind === "waits" ? value.waits.some((wait: Row) => wait.condition.kind === "thread_settled" || wait.automationId)
       : value.routines.some((routine: Row) => routine.schedule.type === "event") || value.runs.some((run: Row) => run.event);
-    if (!this.hadEvents && !hasEvents) { this.main.write(typeof input === "string" ? input : JSON.stringify(value)); return; }
+    if (!this.hadEvents && !hasEvents) { this.main.write(typeof input === "string" ? input : JSON.stringify(value), beforeMainRename); return; }
     const event: Record<string, any> = { version: 1 };
     if (this.kind === "waits") {
       event.waits = value.waits.filter((wait: Row) => wait.condition.kind === "thread_settled" || wait.automationId);
@@ -64,9 +64,42 @@ export class AutomationFile {
         event[key] = rows.filter(belongs); value[key] = rows.filter((row: Row) => !belongs(row));
       }
     }
-    this.main.write(JSON.stringify(value));
-    if (this.hadEvents || Object.values(event).some(rows => Array.isArray(rows) && rows.length)) {
-      this.events.write(JSON.stringify(event)); this.hadEvents = true;
+    const saveEvents = () => {
+      if (this.hadEvents || Object.values(event).some(rows => Array.isArray(rows) && rows.length)) {
+        this.events.write(JSON.stringify(event)); this.hadEvents = true;
+      }
+    };
+    if (!beforeMainRename) {
+      this.main.write(JSON.stringify(value));
+      saveEvents();
+      return;
+    }
+    const path = this.events.path;
+    let rollback: (() => void) | undefined;
+    try {
+      const changed = this.main.write(JSON.stringify(value), tmp => {
+        beforeMainRename(tmp);
+        let prior: string | undefined;
+        try { prior = readFileSync(path, "utf8"); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        const staged = JSON.stringify(event);
+        if (!this.events.write(staged)) return;
+        this.hadEvents = true;
+        rollback = () => {
+          this.events = new OwnedFile(path, { mode: 0o600 });
+          if (readFileSync(path, "utf8") !== staged) return;
+          if (prior === undefined) {
+            unlinkSync(path);
+            this.hadEvents = false;
+          } else this.events.write(prior);
+        };
+      });
+      if (!changed) saveEvents();
+    } catch (error) {
+      rollback?.();
+      throw error;
     }
   }
 }

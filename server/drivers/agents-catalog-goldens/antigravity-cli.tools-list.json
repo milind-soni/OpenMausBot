@@ -1576,6 +1576,12 @@
               "every_reset"
             ]
           },
+          "bot_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "for_bot_id": {
             "type": "string"
           }

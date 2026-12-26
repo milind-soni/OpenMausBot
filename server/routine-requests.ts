@@ -1,21 +1,25 @@
+import { groupCreateUndo, recoverGroupCards, routineSnapshot } from "./routine-group-undo.ts";
+import { userError } from "./user-errors.ts";
+import { WEEKDAY_NUMBER, intervalWeekdays, intervalWindow, rfc3339Instant } from "./routine-request-time.ts";
 import { duration, timeout, RoutineRequestError } from "./routine-request-limits.ts";
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
 import { requestScript, scriptCadenceLine, scriptCardSection, scriptNeedsApproval, withoutSavedScript } from "./routine-request-script.ts";
 import { asSchedule, requestSchedule, restorePatch } from "./routine-request-restore.ts";
 import type { RoutineScript } from "../shared/routines.ts";
-import { createHash } from "node:crypto";
+import { ROUTINE_REQUEST_FINGERPRINT_VERSION, routineRequestFingerprint } from "./routine-request-fingerprint.ts";
 import { isDeepStrictEqual } from "node:util";
 import { routineRunLimits } from "./routine-run-limits.ts";
 import { formatInstant, routineCronText } from "./routine-cron-text.ts";
 import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { plainClock, plainTimeZone, plainWeekdays } from "../shared/plain-time-zone.ts";
 import { normalizeCronSchedule, nextCronRuns } from "../shared/routine-schedule.ts";
+import { appendProposal, parseGroupProposal } from "./routine-group-proposal.ts";
 import { newId } from "./contracts.ts";
 import { UNDO_STALE, type DirectApply, type DirectApplyCheck } from "./direct-apply.ts";
 import { redactSecretsInText } from "./redact.ts";
-import { parseJson, schemaIssue, type JsonObject, type JsonValue } from "./schema.ts";
+import { schemaIssue } from "./schema.ts";
 import {
-  ENGINE_ID, intervalWindowMinutes, jsonObjectSchema, MAX_DATE_MS, ROUTINE_ID, routineProposalSchema, routineRequestCardDataSchema, storedScheduleSchema,
+  ENGINE_ID, MAX_DATE_MS, ROUTINE_ID, proposalMembers, routineProposalSchema, storedScheduleSchema,
   storedSnapshotSchema, storedUndoSchema, TIME, type ParsedRoutineProposal, type RoutineToolChangesInput, type RoutineToolDefinitionInput,
   type RoutineToolScheduleInput,
 } from "./routine-request-schemas.ts";
@@ -43,18 +47,6 @@ import type {
   RoutineRequestUndo,
 } from "../shared/routine-request.ts";
 
-const WEEKDAY_NUMBER = {
-  sunday: 0,
-  monday: 1,
-  tuesday: 2,
-  wednesday: 3,
-  thursday: 4,
-  friday: 5,
-  saturday: 6,
-} as const;
-
-const RFC3339_WITH_OFFSET =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/i;
 const ACTION_COPY = {
   create: { title: "Schedule", detail: "Create routine" },
   update: { title: "Update", detail: "Update routine" },
@@ -63,7 +55,7 @@ const ACTION_COPY = {
   run_now: { title: "Run now", detail: "Run routine now" },
   delete: { title: "Delete", detail: "Delete routine" },
 } as const satisfies Record<RoutineRequestOperation["action"], { title: string; detail: string }>;
-const ROUTINE_REQUEST_FINGERPRINT_VERSION = 1 as const;
+export { routineRequestFingerprint };
 
 export type { RoutineProposalInput, RoutineToolDefinitionInput } from "./routine-request-schemas.ts";
 
@@ -112,6 +104,7 @@ export interface RoutineRequestServiceOptions {
   timeZone?: () => string;
   /** Server-owned, never request input. */
   autoApply?: DirectApplyCheck;
+  isOwnersRoutine?: (id: string) => boolean;
   cloudReady?: (botId: string) => Promise<{ ready: boolean; reason?: string }>;
   /** Revalidates ownership and capacity synchronously right before the card append, closing races across the cloud probe. */
   canPersist?: (
@@ -119,6 +112,7 @@ export interface RoutineRequestServiceOptions {
     threadId: string,
     opensCard: boolean,
   ) => { ok: true } | { ok: false; status: number; error: string };
+  canRestoreSource?: (sourceThreadId: string, threadId: string) => boolean;
   /** Re-authorizes a cross-bot target at propose and confirm time: the card can outlive the target's section. */
   validateTarget?: (proposerBotId: string, target: { botId: string; name: string }) => string | null;
   engines?: LimitResetEngines; /** The computer the person chose for a chat, which a routine made there keeps. */ chatComputer?: (botId: string, threadId: string) => RoutineInput["computer"];
@@ -131,7 +125,9 @@ export interface ProposeRoutineRequestArgs {
   proposal: unknown;
   from?: { botId: string; name: string; color: string };
   /** Caller/turn lease, checked synchronously right before the durable card append. */
+  outsideEdit?: boolean;
   canCommit?: () => boolean;
+  memberRefusal?: (id: string | undefined, members: readonly string[]) => string | null;
 }
 
 export interface RoutineProposalResult {
@@ -197,61 +193,6 @@ function text(value: string, field: string, max: number): string {
 
 function runOn(value: RoutineRequestRunOn | undefined): RoutineRequestRunOn {
   return value ?? "maus";
-}
-
-function intervalWeekdays(values: string[]): number[] {
-  const weekdays = values.map((day) => {
-    const number = WEEKDAY_NUMBER[day.toLowerCase() as keyof typeof WEEKDAY_NUMBER];
-    if (number === undefined) throw new RoutineRequestError(`Unsupported weekday: ${day}`);
-    return number;
-  });
-  return [...new Set(weekdays)].sort();
-}
-
-function intervalWindow(
-  value: { start: string; end: string },
-  everyMinutes: number,
-): { start: string; end: string } {
-  if (!TIME.test(value.start) || !TIME.test(value.end)) {
-    throw new RoutineRequestError("Interval windows must use 24-hour HH:MM");
-  }
-  if (value.start >= value.end) {
-    throw new RoutineRequestError("Interval windows must end later on the same day");
-  }
-  if (intervalWindowMinutes(value) < everyMinutes) {
-    throw new RoutineRequestError("The interval window must be at least as long as everyMinutes");
-  }
-  return { start: value.start, end: value.end };
-}
-
-function rfc3339Instant(value: string, offsetMessage: string): number {
-  const parts = RFC3339_WITH_OFFSET.exec(value);
-  if (!parts) throw new RoutineRequestError(offsetMessage);
-  const year = Number(parts[1]);
-  const month = Number(parts[2]);
-  const day = Number(parts[3]);
-  const hour = Number(parts[4]);
-  const minute = Number(parts[5]);
-  const second = Number(parts[6]);
-  const offsetHour = Number(parts[7] ?? 0);
-  const offsetMinute = Number(parts[8] ?? 0);
-  const daysInMonth = month >= 1 && month <= 12
-    ? new Date(Date.UTC(year, month, 0)).getUTCDate()
-    : 0;
-  if (
-    day < 1 ||
-    day > daysInMonth ||
-    hour > 23 ||
-    minute > 59 ||
-    second > 59 ||
-    offsetHour > 23 ||
-    offsetMinute > 59
-  ) {
-    throw new RoutineRequestError("Choose a valid RFC3339 date and time");
-  }
-  const at = Date.parse(value);
-  if (!Number.isFinite(at)) throw new RoutineRequestError("Choose a valid RFC3339 date and time");
-  return at;
 }
 
 function normalizeSchedule(schedule: RoutineToolScheduleInput, now: number, ownEngine?: string): RoutineRequestSchedule {
@@ -389,41 +330,46 @@ function normalizedOperation(
   now: number,
   engines?: LimitResetEngines,
 ): RoutineRequestOperation {
-  const ownEngine = engines?.botEngine(validated.forBot?.botId ?? botId);
+  const ownerBotId = validated.forBot?.botId ?? botId;
+  const ownEngine = engines?.botEngine(ownerBotId);
+  const members = proposalMembers(ownerBotId).safeParse("botIds" in validated ? validated.botIds : undefined);
+  if (!members.success) throw new RoutineRequestError(schemaIssue(members.error, "Invalid routine members"));
+  const botIds = members.data;
+  const target = validated.forBot ? { forBot: validated.forBot } : {};
   if (validated.action === "create") {
-    const operation: Extract<RoutineRequestOperation, { action: "create" }> = {
-      action: "create",
-      routine: normalizeDefinition(validated.routine, now, ownEngine),
+    const group = botIds && botIds.length > 1;
+    if (group && validated.routine.script) throw new RoutineRequestError(userError("serverError.routine.script").error);
+    if (group && (validated.routine.sameConversation || validated.routine.schedule.type === "limit_reset")) throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
+    return {
+      action: "create", ...target,
+      routine: normalizeDefinition(group ? { ...validated.routine, sameConversation: false } : validated.routine, now, ownEngine),
+      ...(botIds ? { botIds } : {}),
     };
-    if (validated.forBot) operation.forBot = validated.forBot;
-    return operation;
   }
   const id = routineId(validated.routineId);
   // Ownership and every run's permissions stay with the named bot.
-  const ownerBotId = validated.forBot?.botId ?? botId;
   const current = ownedRoutine(manager, id, ownerBotId);
   if (!current) throw new RoutineRequestError("That routine does not exist", 404);
+  const existing = { routineId: id, expectedUpdatedAt: current.updatedAt, ...target };
   if (validated.action === "update") {
     const changes = withoutSavedScript(normalizeChanges(validated.changes, now, ownEngine, current.script, current.schedule.type === "event"), current.script);
+    const script = changes.script === undefined ? current.script : changes.script;
+    if ((botIds ?? current.botIds ?? []).length > 1) {
+      if (script) throw new RoutineRequestError(userError("serverError.routine.script").error);
+      if (current.target !== "bot" || current.checks?.length || current.deliver != null || changes.sameConversation || (changes.schedule ?? current.schedule).type === "limit_reset") throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
+      if (current.sameConversation) changes.sameConversation = false;
+    }
     const refusal = instructionsUpdateRefusal(current.prompt, changes.instructions);
     if (refusal) throw new RoutineRequestError(refusal, 409);
     return {
-      action: "update",
-      routineId: id,
-      expectedUpdatedAt: current.updatedAt,
-      changes,
-      ...(validated.forBot ? { forBot: validated.forBot } : {}),
+      action: "update", ...existing, changes,
+      ...(botIds ? { botIds } : {}),
     };
   }
   if (validated.action === "resume" && current.schedule.type !== "event" && current.schedule.type !== "limit_reset" && nextOccurrence(current.schedule, now) === null) {
     throw new RoutineRequestError(noFutureResumeMessage(current.schedule), 409);
   }
-  return {
-    action: validated.action,
-    routineId: id,
-    expectedUpdatedAt: current.updatedAt,
-    ...(validated.forBot ? { forBot: validated.forBot } : {}),
-  };
+  return { action: validated.action, ...existing };
 }
 
 function schedulePatch(
@@ -715,35 +661,6 @@ function updateFromChanges(
   return patch;
 }
 
-function canonicalValue(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(canonicalValue);
-  const parsedObject = jsonObjectSchema.safeParse(value);
-  if (!parsedObject.success) return value;
-  const sorted: JsonObject = {};
-  for (const key of Object.keys(parsedObject.data).sort()) {
-    const child = parsedObject.data[key];
-    if (child !== undefined) sorted[key] = canonicalValue(child);
-  }
-  return sorted;
-}
-
-/** Bound to the card owner as well as the operation; sorted keys keep old receipts valid across refactors. */
-export function routineRequestFingerprint(
-  payload: Pick<RoutineRequestCardData, "version" | "requestId" | "botId" | "threadId" | "operation">,
-  messageId: string,
-): string {
-  const document = parseJson(JSON.stringify({
-    fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
-    cardVersion: payload.version,
-    requestId: payload.requestId,
-    messageId,
-    botId: payload.botId,
-    threadId: payload.threadId,
-    operation: payload.operation,
-  }));
-  return createHash("sha256").update(JSON.stringify(canonicalValue(document))).digest("hex");
-}
-
 function verifyManageSnapshot(
   operation: Exclude<RoutineRequestOperation, { action: "create" }>,
   manager: RoutineManager,
@@ -761,7 +678,7 @@ function verifyManageSnapshot(
   return current;
 }
 
-function requestCommit(payload: RoutineRequestCardData, messageId: string): RoutineRequestCommit {
+function requestCommit(payload: RoutineRequestCardData, messageId: string, fingerprint = routineRequestFingerprint(payload, messageId)): RoutineRequestCommit {
   return {
     requestId: payload.requestId,
     messageId,
@@ -769,7 +686,7 @@ function requestCommit(payload: RoutineRequestCardData, messageId: string): Rout
     threadId: payload.threadId,
     action: payload.operation.action,
     fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
-    fingerprint: routineRequestFingerprint(payload, messageId),
+    fingerprint,
   };
 }
 
@@ -780,6 +697,7 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
     const schedule = asSchedule(definition.schedule, now);
     const duplicate = manager.listRoutines().find((routine) => {
       if (!routine.enabled || routine.target !== "bot" || routine.botId !== owner
+        || !isDeepStrictEqual(routine.botIds ?? [owner], operation.botIds ?? [owner])
         || routine.runOn !== definition.runOn || routine.prompt !== definition.instructions
         || routine.durationMinutes !== definition.durationMinutes
         || routine.timeoutMinutes !== definition.timeoutMinutes
@@ -859,28 +777,6 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
   }
 }
 
-function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false): RoutineRequestSnapshot | undefined {
-  const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
-  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || (deleting && redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? "")))) return undefined;
-  const snapshot: RoutineRequestSnapshot = {
-    name: enabledOnly ? name.slice(0, 80) : name,
-    instructions: enabledOnly ? instructions.slice(0, 20_000) : instructions,
-    schedule: enabledOnly && routine.schedule.type === "once" ? { type: "once", at: Math.max(0, Math.trunc(routine.schedule.at)) } : requestSchedule(routine.schedule),
-    runOn: routine.runOn,
-    durationMinutes: routine.durationMinutes,
-    ...(enabledOnly || routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
-    ...(enabledOnly || routine.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: routine.maxAiRunsPerDay }),
-    ...(!enabledOnly && routine.continuity ? { continuity: true } : {}), ...(!enabledOnly && routine.sameConversation ? { sameConversation: true } : {}),
-    ...(!enabledOnly && routine.overlap === "queue" ? { overlap: "queue" as const } : {}),
-    ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}), ...(deleting && routine.pushLine ? { pushLine: routine.pushLine } : {}),
-    enabled: routine.enabled,
-    ...(!enabledOnly && routine.target === "room-goal" ? { target: "room-goal" as const } : {}),
-    ...(!enabledOnly && routine.groupId ? { groupId: routine.groupId } : {}),
-    ...(!enabledOnly && routine.resultsThreadId ? { resultsThreadId: routine.resultsThreadId } : {}),
-  };
-  return storedSnapshotSchema.safeParse(snapshot).success ? snapshot : undefined;
-}
-
 export { asSchedule } from "./routine-request-restore.ts";
 
 export class RoutineRequestService {
@@ -890,9 +786,41 @@ export class RoutineRequestService {
   private readonly timeZone: () => string;
   private readonly cloudReady?: (botId: string) => Promise<{ ready: boolean; reason?: string }>;
   private readonly canPersist?: RoutineRequestServiceOptions["canPersist"];
+  private readonly canRestoreSource?: RoutineRequestServiceOptions["canRestoreSource"];
   private readonly validateTarget?: RoutineRequestServiceOptions["validateTarget"];
+  private readonly isOwnersRoutine?: RoutineRequestServiceOptions["isOwnersRoutine"];
   private readonly autoApply?: RoutineRequestServiceOptions["autoApply"];
   private readonly engines?: LimitResetEngines; private readonly chatComputer?: RoutineRequestServiceOptions["chatComputer"];
+
+  private targetRefusal(proposer: string, operation: RoutineRequestOperation, language?: string, resultId?: string, checkActor?: ProposeRoutineRequestArgs["memberRefusal"]): string | null {
+    if (operation.forBot && this.validateTarget) {
+      const refusal = this.validateTarget(proposer, operation.forBot);
+      if (refusal) return refusal;
+    }
+    const id = operation.action === "create" ? resultId : operation.routineId;
+    const owner = operation.forBot?.botId ?? proposer;
+    const current = id ? ownedRoutine(this.routines, id, owner) : null;
+    const proposed = operation.action === "create" || operation.action === "update" ? operation.botIds : undefined;
+    if (!current?.botIds && !proposed) return null;
+    const members = [...new Set([owner, ...(current?.botIds ?? []), ...(proposed ?? [])])];
+    const denied = checkActor?.(current?.id, members) ?? this.memberRefusal(proposer, owner, members, language);
+    if (denied) return denied;
+    if (operation.action === "update" && (current?.computer || current?.useLentComputer) &&
+        proposed?.some((id) => id !== owner && !current.botIds?.includes(id))) {
+      return serverLine(language, "server.routines.card.clearComputer");
+    }
+    return null;
+  }
+
+  private memberRefusal(proposer: string, owner: string, members: readonly string[], language?: string): string | null {
+    for (const botId of members) {
+      if (botId === owner || botId === proposer) continue;
+      if (!this.validateTarget || this.validateTarget(proposer, { botId, name: "bot" })) {
+        return serverLine(language, "server.routines.card.membersDenied");
+      }
+    }
+    return null;
+  }
 
   constructor(options: RoutineRequestServiceOptions) {
     this.store = options.store;
@@ -901,9 +829,12 @@ export class RoutineRequestService {
     this.timeZone = options.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
     this.cloudReady = options.cloudReady;
     this.canPersist = options.canPersist;
+    this.canRestoreSource = options.canRestoreSource;
     this.validateTarget = options.validateTarget;
     this.autoApply = options.autoApply;
+    this.isOwnersRoutine = options.isOwnersRoutine;
     this.engines = options.engines; this.chatComputer = options.chatComputer;
+    recoverGroupCards(this.store, this.routines);
   }
 
   /** Writes the card without applying it, the first half of submit(); no production path stops here since Triggers v2. */
@@ -929,14 +860,16 @@ export class RoutineRequestService {
       throw new RoutineRequestError(schemaIssue(parsedProposal.error, "Invalid routine proposal"));
     }
     const operation = normalizedOperation(this.routines, botId, parsedProposal.data, at, this.engines);
-    if (operation.forBot && this.validateTarget) {
-      const refusal = this.validateTarget(botId, operation.forBot);
+    const checkTargets = () => {
+      const refusal = this.targetRefusal(botId, operation, conversationLanguage(threadId), undefined, args.memberRefusal);
       if (refusal) throw new RoutineRequestError(refusal, 403);
-    }
+    };
+    checkTargets();
     await this.requireCloudReadiness(operation, botId);
     // The probe is async: re-check the captured revision before persisting the snapshot.
     const cardAt = this.now();
     revalidateOperation(operation, this.routines, botId, cardAt);
+    checkTargets();
     const requestId = newId();
     const payload: RoutineRequestCardData = {
       version: 1,
@@ -982,7 +915,7 @@ export class RoutineRequestService {
       messageInput.card.options = [];
       messageInput.card.dismissed = true;
     }
-    const message = this.store.appendMessage(threadId, messageInput);
+    const message = appendProposal(this.store, this.routines.proposalStorageFile, payload, messageInput);
     const proposal = {
       requestId,
       messageId: message.id,
@@ -995,12 +928,12 @@ export class RoutineRequestService {
     if (!automatic) return proposal;
     let result: ResolveRoutineRequestResult;
     try {
-      result = this.resolve({ botId, threadId, requestId, behavior: "allow" });
+      result = this.resolve({ botId, threadId, requestId, behavior: "allow", outsideEdit: args.outsideEdit });
     } catch (error) {
       result = { claimed: true, state: "invalid", error: error instanceof Error ? error.message : String(error), status: error instanceof RoutineRequestError ? error.status : 400 };
     }
     if (result.state === "applied") {
-      this.recordAutoApplied(threadId, message.id, definition, before);
+      if (operation.action !== "create" || !operation.botIds) this.recordAutoApplied(threadId, message.id, definition, before);
       return { ...proposal, result, ...(grant ? { appliedBy: grant } : {}) };
     }
     const receipt = this.routines.routineRequestReceipt(requestId);
@@ -1038,8 +971,8 @@ export class RoutineRequestService {
         ...(action === "create" || action === "update" || action === "resume"
           ? { schedule: after ? requestSchedule(after.schedule) : structuredClone(definition?.schedule) }
           : {}),
-        ...(after && (action === "update" || action === "pause" || action === "resume") ? { appliedUpdatedAt: after.updatedAt } : {}),
-        ...(before ? { before } : {}),
+        ...(after && (action === "create" || action === "update" || action === "pause" || action === "resume") ? { appliedUpdatedAt: after.updatedAt } : {}),
+        ...(this.routines.routineRequestReceipt(payload.requestId)?.previousBotIds ? { groupBefore: true as const } : before ? { before } : {}),
       };
       if (!storedUndoSchema.safeParse(undo).success) delete undo.schedule;
       this.store.patchMessage(threadId, messageId, {
@@ -1049,7 +982,18 @@ export class RoutineRequestService {
     }
   }
 
-  undo(args: { botId: string; threadId: string; requestId: string }): UndoRoutineRequestResult {
+  undo(args: {
+    botId: string; threadId: string; requestId: string;
+    refusal?: () => string | null;
+    restoreGroupWriter?: (previousId: string, restoredId: string, ownersBefore: boolean, mode?: "outside" | "regular" | "retry") => void;
+  }): UndoRoutineRequestResult | Promise<UndoRoutineRequestResult> {
+    return this.restoreRequest(args);
+  }
+
+  private restoreRequest(
+    args: Parameters<RoutineRequestService["undo"]>[0],
+    checked?: NonNullable<ReturnType<RoutineManager["routineRequestReceipt"]>>,
+  ): UndoRoutineRequestResult | Promise<UndoRoutineRequestResult> {
     const message = this.store
       .messagesFor(args.threadId)
       .find((candidate) => candidate.card?.requestId === args.requestId && candidate.card.routineRequest);
@@ -1058,7 +1002,7 @@ export class RoutineRequestService {
     if (card.undone) return { claimed: true, state: "already_undone" };
     const cannot = (error: string, status = 409): UndoRoutineRequestResult => ({ claimed: true, state: "invalid", error, status });
     if (!card.autoApplied || card.answered !== "allow") return cannot("Only a change that applied on its own can be undone here.");
-    const parsed = routineRequestCardDataSchema.safeParse(card.routineRequest);
+    const parsed = parseGroupProposal(this.routines.proposalStorageFile, card.routineRequest);
     if (!parsed.success) return cannot("This change can't be undone here.");
     const payload: RoutineRequestCardData = parsed.data;
     if (payload.botId !== args.botId || payload.threadId !== args.threadId) {
@@ -1066,8 +1010,39 @@ export class RoutineRequestService {
     }
     const operation = payload.operation;
     const owner = operation.forBot?.botId ?? payload.botId;
-    const undo = payload.undo;
+    const refusal = this.targetRefusal(payload.botId, operation, conversationLanguage(payload.threadId), payload.resultId);
+    if (refusal) return cannot(refusal, 403);
+    let undo = payload.undo;
     const stale: UndoRoutineRequestResult = { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
+    const receipt = this.routines.routineRequestReceipt(args.requestId);
+    if (checked && !isDeepStrictEqual(checked, receipt)) return stale;
+    const members = receipt?.previousBotIds;
+    if (undo?.groupBefore || members) {
+      if (!undo?.groupBefore || !receipt || !members || members[0] !== owner ||
+          (operation.action !== "delete" && operation.action !== "update") ||
+          receipt.resultId !== operation.routineId || receipt.fingerprint !== routineRequestFingerprint(payload, message.id)) return stale;
+      if (receipt.restoredId) {
+        const restored = ownedRoutine(this.routines, receipt.restoredId, owner);
+        if (!restored || restored.updatedAt !== restored.createdAt) return stale;
+      }
+      const snapshot = storedSnapshotSchema.safeParse(receipt.groupSnapshot);
+      if (!snapshot.success) return stale;
+      undo = { ...undo, before: snapshot.data, appliedUpdatedAt: receipt.groupRevision, ownersBefore: receipt.ownersBefore ?? undo.ownersBefore };
+      if (operation.action === "delete" && receipt.previousSourceThreadId &&
+          this.canRestoreSource?.(receipt.previousSourceThreadId, args.threadId) === false) {
+        return cannot("This schedule can no longer be restored from this conversation.", 403);
+      }
+      const denied = this.memberRefusal(payload.botId, owner, members, conversationLanguage(payload.threadId));
+      if (denied) return cannot(denied, 403);
+      if (!checked && this.cloudReady && snapshot.data.enabled && snapshot.data.runOn === "cloud") {
+        return this.checkCloudMembers(members).then(
+          () => this.restoreRequest(args, receipt),
+          error => cannot("Could not verify cloud readiness for all bots.", error instanceof RoutineRequestError ? error.status : 503),
+        );
+      }
+    }
+    const accessDenied = args.refusal?.();
+    if (accessDenied) return cannot(accessDenied, 403);
     const now = this.now();
     let routineId: string;
     let restoredId: string | undefined;
@@ -1077,7 +1052,9 @@ export class RoutineRequestService {
           return cannot("A routine run can't be undone.");
         case "create": {
           routineId = payload.resultId ?? "";
-          if (!routineId || !ownedRoutine(this.routines, routineId, owner)) return stale;
+          const current = routineId ? ownedRoutine(this.routines, routineId, owner) : null;
+          if (!current || (undo?.appliedUpdatedAt !== undefined && current.updatedAt !== undo.appliedUpdatedAt)) return stale;
+          if (!isDeepStrictEqual(current.botIds ?? [owner], operation.botIds ?? [owner])) return stale;
           this.routines.remove(routineId);
           break;
         }
@@ -1089,21 +1066,43 @@ export class RoutineRequestService {
             return cannot("This change can't be undone here.");
           }
           const current = ownedRoutine(this.routines, routineId, owner);
+          const restoreWriter = (mode: "outside" | "regular" | "retry") => {
+            try {
+              args.restoreGroupWriter?.(routineId, routineId, !!undo?.ownersBefore, mode);
+            } catch {
+              return cannot(serverLine(conversationLanguage(args.threadId), "server.routines.card.undoIncomplete"));
+            }
+          };
+          if (members && receipt?.restoredRevision !== undefined) {
+            if (!current || current.updatedAt !== receipt.restoredRevision ||
+                !isDeepStrictEqual(current.botIds ?? [owner], members)) return stale;
+            const failure = restoreWriter("retry");
+            if (failure) return failure;
+            break;
+          }
           if (!current || current.updatedAt !== undo.appliedUpdatedAt) return stale;
+          const appliedMembers = operation.action === "update" ? operation.botIds : undefined;
+          if (appliedMembers && !members) return stale;
+          if (members && !isDeepStrictEqual(current.botIds ?? [owner], appliedMembers ?? members)) return stale;
           const patch = operation.action === "update"
-            ? restorePatch(undo.before!, now)
+            ? { ...restorePatch(undo.before!, now), ...(appliedMembers && members ? { botIds: [...members] } : {}) }
             : { enabled: undo.before?.enabled ?? (operation.action === "pause") };
-          if (!this.routines.update(routineId, patch)) return stale;
+          if (!this.routines.update(routineId, patch, undefined, members ? args.requestId : undefined)) return stale;
+          if (members) {
+            const failure = restoreWriter(receipt?.outsideEdit ? "outside" : "regular");
+            if (failure) return failure;
+          }
           break;
         }
         case "delete": {
           routineId = operation.routineId;
           const before = undo?.before;
           if (!before) return cannot("This change can't be undone here.");
-          restoredId = this.routines.create({
+          restoredId = this.routines.restoreDeletedRoutine({
             name: before.name,
             prompt: before.instructions,
             botId: owner,
+            ...(members ? { botIds: [...members] } : {}),
             ...(before.target ? { target: before.target, groupId: before.groupId } : {}),
             runOn: before.runOn,
             enabled: before.enabled,
@@ -1115,7 +1114,8 @@ export class RoutineRequestService {
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
             ...(before.runOnStartup ? { runOnStartup: true } : {}), pushLine: before.pushLine,
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
-          }).id;
+          }, members ? args.requestId : undefined).id;
+          if (members) args.restoreGroupWriter?.(routineId, restoredId, !!undo?.ownersBefore);
           break;
         }
         default:
@@ -1124,7 +1124,8 @@ export class RoutineRequestService {
     } catch (error) {
       return cannot(redactSecretsInText(error instanceof Error ? error.message : String(error)).slice(0, 500));
     }
-    this.store.patchMessage(args.threadId, message.id, { card: { ...card, undone: true } });
+    const settled = this.store.patchMessage(args.threadId, message.id, { card: { ...card, undone: true } });
+    if (settled && receipt && members) this.forgetReceipt(receipt);
     return {
       claimed: true,
       state: "undone",
@@ -1139,21 +1140,29 @@ export class RoutineRequestService {
     if (!this.cloudReady || operation.action === "pause" || operation.action === "delete") return;
     const definition = effectiveDefinition(operation, this.routines);
     if (definition?.runOn !== "cloud") return;
-    let readiness: { ready: boolean; reason?: string };
-    try {
-      const targetBotId = operation.action === "create"
-        ? operation.forBot?.botId ?? proposerBotId
-        : heldRoutineOf(this.routines, operation.routineId)?.botId ?? proposerBotId;
-      readiness = await this.cloudReady(targetBotId);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new RoutineRequestError(`Could not verify cloud readiness: ${detail}`, 503);
+    const current = operation.action === "create" ? undefined : heldRoutineOf(this.routines, operation.routineId);
+    const owner = current?.botId ?? operation.forBot?.botId ?? proposerBotId;
+    const proposed = operation.action === "create" || operation.action === "update" ? operation.botIds : undefined;
+    await this.checkCloudMembers(new Set([owner, ...(proposed ?? current?.botIds ?? [])]));
+  }
+
+  private async checkCloudMembers(members: Iterable<string>): Promise<void> {
+    if (!this.cloudReady) return;
+    for (const botId of members) {
+      let readiness: { ready: boolean; reason?: string };
+      try {
+        readiness = await this.cloudReady(botId);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new RoutineRequestError(`Could not verify cloud readiness: ${detail}`, 503);
+      }
+      if (!readiness.ready) {
+        throw new RoutineRequestError(
+          readiness.reason?.trim() || "Running in the cloud isn't set up yet. Set up a cloud desktop first.",
+          409,
+        );
+      }
     }
-    if (readiness.ready) return;
-    throw new RoutineRequestError(
-      readiness.reason?.trim() || "Running in the cloud isn't set up yet. Set up a cloud desktop first.",
-      409,
-    );
   }
 
   /** Claims a card even after it settled: a duplicate click must never fall through to a provider that did not create the request id. */
@@ -1162,6 +1171,7 @@ export class RoutineRequestService {
     threadId: string;
     requestId: string;
     behavior: string | undefined;
+    outsideEdit?: boolean;
   }): ResolveRoutineRequestResult {
     const message = this.store
       .messagesFor(args.threadId)
@@ -1177,7 +1187,7 @@ export class RoutineRequestService {
         status: 400,
       };
     }
-    const parsedPayload = routineRequestCardDataSchema.safeParse(rawPayload);
+    const parsedPayload = parseGroupProposal(this.routines.proposalStorageFile, rawPayload);
     if (!parsedPayload.success) {
       if (card.answered) return { claimed: true, state: "already_settled", behavior: card.answered };
       const recovered = this.settleCommittedReceipt(args, message.id, card);
@@ -1213,7 +1223,7 @@ export class RoutineRequestService {
       return { claimed: true, state: "invalid", error: "This routine request belongs to another conversation", status: 403 };
     }
     if (card.answered) {
-      this.forgetSettledReceipt(payload, message.id);
+      if (!card.dismissed || !this.routines.routineRequestReceipt(payload.requestId)?.previousBotIds) this.forgetSettledReceipt(payload, message.id);
       return { claimed: true, state: "already_settled", behavior: card.answered };
     }
 
@@ -1253,12 +1263,11 @@ export class RoutineRequestService {
         return { claimed: true, state: "denied" };
       }
       revalidateOperation(payload.operation, this.routines, payload.botId, this.now());
-      if (payload.operation.forBot && this.validateTarget) {
-        const refusal = this.validateTarget(payload.botId, payload.operation.forBot);
-        if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
-      }
-      const resultId = this.apply(payload, message.id, fingerprint);
-      return this.settleApplied(args.threadId, message.id, card, payload, resultId);
+      const refusal = this.targetRefusal(payload.botId, payload.operation, conversationLanguage(payload.threadId));
+      if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
+      const resultId = this.apply(payload, message.id, fingerprint, args.outsideEdit);
+      const applied = this.routines.routineRequestReceipt(payload.requestId);
+      return this.settleApplied(args.threadId, message.id, card, payload, resultId, applied && (applied.groupSnapshot || applied.action === "create") ? applied.appliedAt : undefined);
     } catch (error) {
       const status = error instanceof RoutineRequestError ? error.status : 400;
       const detail = error instanceof Error ? error.message : String(error);
@@ -1283,16 +1292,18 @@ export class RoutineRequestService {
     resultId: string,
     appliedAt = this.now(),
   ): ResolveRoutineRequestResult {
+    const undo = card.dismissed ? groupCreateUndo(payload, appliedAt) : undefined;
     const applied: RoutineRequestCardData = {
-      ...payload,
+      ...(undo ? { undo } : {}),
+      ...(card.routineRequest ?? payload),
       appliedAt,
       resultId,
     };
     const settled = this.store.patchMessage(threadId, messageId, {
-      card: { ...card, answered: "allow", held: undefined, routineRequest: applied },
+      card: { ...card, ...(undo ? { autoApplied: true } : {}), answered: "allow", held: undefined, routineRequest: applied },
     });
     if (!settled) throw new RoutineRequestError("This routine confirmation card is no longer available", 409);
-    this.forgetSettledReceipt(payload, messageId);
+    if (!card.dismissed || !this.routines.routineRequestReceipt(payload.requestId)?.previousBotIds) this.forgetSettledReceipt(payload, messageId);
     return { claimed: true, state: "applied", action: payload.operation.action, resultId };
   }
 
@@ -1314,6 +1325,9 @@ export class RoutineRequestService {
         error: "This committed routine request belongs to another conversation",
         status: 403,
       };
+    }
+    if (card.dismissed && receipt.previousBotIds) {
+      return { claimed: true, state: "invalid", error: "The group change was saved, but its Undo data is unavailable.", status: 409 };
     }
     const settled = this.store.patchMessage(args.threadId, messageId, {
       card: { ...card, answered: "allow", held: undefined },
@@ -1342,36 +1356,29 @@ export class RoutineRequestService {
     }
   }
 
-  private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string): string {
+  private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string, outsideEdit = false): string {
     const operation = payload.operation;
+    const commit = requestCommit(payload, messageId, fingerprint);
     const confirmationAt = this.now();
     switch (operation.action) {
       case "create": {
         // Only a routine for the chat's own bot keeps the chat's computer; another bot works on its own setting.
-        const botId = operation.forBot?.botId ?? payload.botId, computer = botId === payload.botId ? this.chatComputer?.(botId, payload.threadId) : undefined;
-        return this.routines.create({ ...inputFromDefinition(operation.routine, botId, confirmationAt), ...(computer ? { computer } : {}) }, {
-          requestId: payload.requestId,
-          messageId,
-          botId: payload.botId,
-          threadId: payload.threadId,
-          action: "create",
-          fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
-          fingerprint,
-        }).id;
+        const botId = operation.forBot?.botId ?? payload.botId;
+        const computer = botId === payload.botId && (operation.botIds?.length ?? 1) === 1 ? this.chatComputer?.(botId, payload.threadId) : undefined;
+        return this.routines.create({ ...inputFromDefinition(operation.routine, botId, confirmationAt),
+          ...(operation.botIds ? { botIds: operation.botIds } : {}), ...(computer ? { computer } : {}) }, { ...commit, action: operation.action }).id;
       }
       case "update": {
         const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
         const updated = this.routines.update(
           operation.routineId,
-          updateFromChanges(operation.changes, confirmationAt, current.schedule),
           {
-            requestId: payload.requestId,
-            messageId,
-            botId: payload.botId,
-            threadId: payload.threadId,
-            action: "update",
-            fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
-            fingerprint,
+            ...updateFromChanges(operation.changes, confirmationAt, current.schedule),
+            ...(operation.botIds ? { botIds: operation.botIds } : {}),
+          },
+          {
+            ...commit, action: operation.action,
+            ...(current.botIds || operation.botIds ? { previousBotIds: [...(current.botIds ?? [current.botId])], groupSnapshot: routineSnapshot(current), ...(outsideEdit ? { outsideEdit } : {}), ownersBefore: this.isOwnersRoutine?.(current.id) } : {}),
           },
         );
         if (!updated) throw new RoutineRequestError("That routine no longer exists", 404);
@@ -1380,46 +1387,27 @@ export class RoutineRequestService {
       case "pause":
       case "resume": {
         verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
-        const updated = this.routines.update(operation.routineId, { enabled: operation.action === "resume" }, {
-          requestId: payload.requestId,
-          messageId,
-          botId: payload.botId,
-          threadId: payload.threadId,
-          action: operation.action,
-          fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
-          fingerprint,
-        });
+        const updated = this.routines.update(operation.routineId, { enabled: operation.action === "resume" }, { ...commit, action: operation.action });
         if (!updated) throw new RoutineRequestError("That routine no longer exists", 404);
         return updated.id;
       }
       case "run_now": {
         verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
-        const run = this.routines.runNow(operation.routineId, {
-          requestId: payload.requestId,
-          messageId,
-          botId: payload.botId,
-          threadId: payload.threadId,
-          action: "run_now",
-          fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
-          fingerprint,
-        });
+        const run = this.routines.runNow(operation.routineId, { ...commit, action: operation.action });
         if (!run) throw new RoutineRequestError("That routine no longer exists", 404);
         return run.id;
       }
-      case "delete":
-        verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
+      case "delete": {
+        const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
         if (!this.routines.remove(operation.routineId, {
-          requestId: payload.requestId,
-          messageId,
-          botId: payload.botId,
-          threadId: payload.threadId,
-          action: "delete",
-          fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
-          fingerprint,
+          ...commit, action: operation.action,
+          ...(current.botIds ? { previousBotIds: [...current.botIds], groupSnapshot: routineSnapshot(current, false, true), ownersBefore: this.isOwnersRoutine?.(current.id) } : {}),
+          ...(current.botIds && current.sourceThreadId ? { previousSourceThreadId: current.sourceThreadId } : {}),
         })) {
           throw new RoutineRequestError("That routine no longer exists", 404);
         }
         return operation.routineId;
+      }
       default:
         throw new RoutineRequestError("Unsupported persisted routine action");
     }

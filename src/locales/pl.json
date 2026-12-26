@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "Cofanie nie zostało zakończone. Właściciel musi sprawdzić i zapisać harmonogram.",
+  "server.routines.card.membersDenied": "Nie możesz już zarządzać wszystkimi botami w tym harmonogramie.",
+  "server.routines.card.clearComputer": "Usuń przypisanie komputera do harmonogramu przed dodaniem kolejnego bota.",
   "native.update.restartDeferred": "Wstrzymano ponowne uruchomienie. Poczekaj na zakończenie czatów, a potem uruchom aplikację ponownie i spróbuj jeszcze raz.",
   "room.topics": "Tematy",
   "room.thread.resize": "Zmień rozmiar wątku",

@@ -215,10 +215,10 @@ export function listTriggers(input: {
 
 const source = { fromBotId: z.string().min(1).max(128), fromThreadId: z.string().min(1).max(128), forBotId: z.unknown().optional() };
 const triggerRequestSchema = z.union([
-  z.object({ ...source, action: z.literal("create"), kind: z.literal("schedule"), routine: z.unknown() }).strict(),
+  z.object({ ...source, action: z.literal("create"), kind: z.literal("schedule"), botIds: z.unknown().optional(), routine: z.unknown() }).strict(),
   z.object({ ...source, action: z.literal("create"), kind: z.literal("webhook"), webhook: z.unknown() }).strict(),
   z.object({ ...source, action: z.literal("create"), kind: z.literal("app"), trigger: z.unknown() }).strict(),
-  z.object({ ...source, action: z.literal("update"), triggerId: z.string().min(1).max(200), changes: z.record(z.string(), z.unknown()) }).strict(),
+  z.object({ ...source, action: z.literal("update"), botIds: z.unknown().optional(), triggerId: z.string().min(1).max(200), changes: z.record(z.string(), z.unknown()) }).strict(),
   z.object({ ...source, action: z.enum(["pause", "resume", "run_now", "delete"]), triggerId: z.string().min(1).max(200) }).strict(),
 ]);
 
@@ -227,7 +227,7 @@ const APP_FIELDS = new Set(["name", "instructions", "runOn", "filter", "config",
 
 export type ParsedTriggerRequest =
   | { ok: false; error: string }
-  | { ok: true; kind: "schedule"; forBotId: unknown; proposal: { action: string; routine?: unknown; routineId?: string; changes?: unknown } }
+  | { ok: true; kind: "schedule"; forBotId: unknown; proposal: { action: string; botIds?: unknown; routine?: unknown; routineId?: string; changes?: unknown } }
   | { ok: true; kind: "webhook"; forBotId: unknown; operation: { action: string; webhook?: unknown; webhookId?: string; changes?: unknown } }
   | { ok: true; kind: "app"; forBotId: unknown; operation: { action: string; trigger?: unknown; triggerId?: string; changes?: unknown } };
 
@@ -236,13 +236,15 @@ export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "sche
   const parsed = triggerRequestSchema.safeParse(body);
   if (!parsed.success) return { ok: false, error: "invalid trigger request" };
   const request = parsed.data;
+  const members = "botIds" in request ? { botIds: request.botIds } : {};
   if (request.action === "create") {
     if (request.kind === "app") return { ok: true, kind: "app", forBotId: request.forBotId, operation: { action: "create", trigger: request.trigger } };
     return request.kind === "schedule"
-      ? { ok: true, kind: "schedule", forBotId: request.forBotId, proposal: { action: "create", routine: request.routine } }
+      ? { ok: true, kind: "schedule", forBotId: request.forBotId, proposal: { action: "create", routine: request.routine, ...members } }
       : { ok: true, kind: "webhook", forBotId: request.forBotId, operation: { action: "create", webhook: request.webhook } };
   }
   const kind = kindOf(request.triggerId);
+  if (kind !== "schedule" && "botIds" in request) return { ok: false, error: "Only scheduled routines can run for several bots." };
   const asked = request.action === "update" ? request.changes : undefined;
   // A null payload filter clears a webhook's; on another kind it changes nothing.
   const { payloadFilter, ...rest } = asked ?? {};
@@ -256,7 +258,7 @@ export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "sche
     if (changes && "eventTypes" in changes) return { ok: false, error: "webhook_event_types applies only to webhook triggers" };
     if (changes && "payloadFilter" in changes) return { ok: false, error: "webhook_payload_filter applies only to webhook triggers" };
     if (changes && ("filter" in changes || "config" in changes)) return { ok: false, error: "filter and event_config apply only to app-event triggers" };
-    return { ok: true, kind: "schedule", forBotId: request.forBotId, proposal: { action: request.action, routineId: request.triggerId, ...(changes ? { changes } : {}) } };
+    return { ok: true, kind: "schedule", forBotId: request.forBotId, proposal: { action: request.action, routineId: request.triggerId, ...members, ...(changes ? { changes } : {}) } };
   }
   const misplaced = changes && Object.keys(changes).find((key) => !WEBHOOK_FIELDS.has(key));
   if (misplaced) return { ok: false, error: `A webhook trigger has no ${misplaced}; it fires when its link is called. Change name, instructions, run_on, webhook_event_types, webhook_payload_filter or same_conversation.` };

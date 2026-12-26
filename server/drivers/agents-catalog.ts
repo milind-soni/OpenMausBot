@@ -659,6 +659,7 @@ const TOOL_DEFINITIONS = [
         account: { type: "string", description: "Only for multiple accounts." },
         engine: { type: "string", description: "limit_reset: e.g. claude or codex; omit for your own." },
         repeat: { type: "string", enum: ["once", "every_reset"] },
+        bot_ids: { type: "array", items: { type: "string" }, description: "Schedule create/update: replace bot IDs (max 10 including owner, always first). [] for owner only." },
         for_bot_id: { type: "string", description: "Another bot in your section from list_bots, with its own permissions." },
       },
       required: ["action"],

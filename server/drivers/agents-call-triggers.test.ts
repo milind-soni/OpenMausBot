@@ -205,3 +205,26 @@ it.each(["webhook", "app_event"])("passes an approved automation id on %s creati
   expect(result.isError).toBeUndefined();
   expect(calls[0]?.body).toMatchObject({ [when === "webhook" ? "webhook" : "trigger"]: { automationId: id } });
 });
+
+describe("scheduled trigger membership", () => {
+  it("sends ordered members separately from the routine and allows member-only edits", async () => {
+    const { calls, context: ctx } = context();
+    const bot_ids = ["scout", "peer"];
+    await callTool("trigger", { action: "create", when: "schedule", bot_ids, name: "A", instructions: "B", schedule: { type: "daily", time: "09:00" } }, ctx);
+    expect(calls[0]?.body).toMatchObject({ action: "create", kind: "schedule", botIds: bot_ids });
+    await callTool("trigger", { action: "update", trigger_id: "r", bot_ids }, ctx);
+    expect(calls[1]?.body).toMatchObject({ action: "update", triggerId: "r", changes: {}, botIds: bot_ids });
+  });
+
+  it("rejects member lists on other actions and non-schedule creation", async () => {
+    const { calls, context: ctx } = context();
+    for (const args of [
+      { action: "pause", trigger_id: "r" },
+      { action: "create", when: "limit_reset", name: "A", instructions: "B" },
+      { action: "create", when: "webhook", name: "A", instructions: "B" },
+    ]) {
+      expect((await callTool("trigger", { ...args, bot_ids: ["scout", "peer"] }, ctx)).isError).toBe(true);
+    }
+    expect(calls).toHaveLength(0);
+  });
+});

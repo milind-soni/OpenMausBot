@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "बदलाव पूरी तरह वापस नहीं हुआ। मालिक को शेड्यूल की जाँच करके उसे सेव करना होगा।",
+  "server.routines.card.membersDenied": "अब आप इस शेड्यूल के सभी बॉट प्रबंधित नहीं कर सकते।",
+  "server.routines.card.clearComputer": "दूसरा बॉट जोड़ने से पहले शेड्यूल से कंप्यूटर की सेटिंग हटाएँ।",
   "native.update.restartDeferred": "रीस्टार्ट रोक दिया गया है। दोबारा कोशिश करने के लिए ऐप रीस्टार्ट करने से पहले चैट पूरी होने दें।",
   "room.topics": "विषय",
   "room.thread.resize": "थ्रेड का आकार बदलें",

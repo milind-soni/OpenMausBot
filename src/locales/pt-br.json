@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "A alteração não foi totalmente desfeita. O proprietário precisa revisar e salvar o agendamento.",
+  "server.routines.card.membersDenied": "Você não pode mais gerenciar todos os bots deste agendamento.",
+  "server.routines.card.clearComputer": "Remova o computador associado ao agendamento antes de adicionar outro bot.",
   "native.update.restartDeferred": "Reinício em pausa. Aguarde o fim das conversas antes de reiniciar o aplicativo para tentar de novo.",
   "native.voice.missing": "Ditado interrompido. Ative o modo avançado nas configurações. Depois abra Voz para escolher outro mecanismo de reconhecimento.",
   "settings.voice.external": "{engine} (pasta vinculada)",

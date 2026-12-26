@@ -2,6 +2,7 @@
 // writes, editing changes its setup. Seeing at all is the visibility gate's (404 for a bot they cannot see); this is the
 // second check every member request passes, on the bot its path names, the bot of the conversation it names, and every
 // bot of a room. Admins pass: they can edit every bot.
+import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { IncomingMessage } from "node:http";
 
 import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
@@ -11,6 +12,7 @@ import { onParsedBody } from "../harness/http.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { heldRoutineOf, runOf } from "../routine-list.ts";
+import { parseGroupProposal } from "../routine-group-proposal.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { Store } from "../store.ts";
 import { userError, userErrorFields, type UserError } from "../user-errors.ts";
@@ -114,7 +116,7 @@ export interface BotAccessHostDeps {
   visibleFor(auth: RequestAuth): VisibleSet;
   /** index.ts's store, made after this host. */
   store(): Pick<Store, "bot" | "group" | "botByThread" | "messagesFor">;
-  routines(): Pick<RoutineManager, "listRoutines" | "listRuns"> | null;
+  routines(): Pick<RoutineManager, "listRoutines" | "listRuns" | "routineRequestReceipt" | "proposalStorageFile"> | null;
   threadOwner(threadId: string): ThreadOwner | undefined;
   routineWriter(id: string): string | undefined;
 }
@@ -130,11 +132,38 @@ export function createBotAccessHost(deps: BotAccessHostDeps) {
     run: (id) => runOf(deps.routines(), id),
     routineWriter: deps.routineWriter,
   });
-  function cardRefusal(auth: RequestAuth, threadId: string, requestId: string): string | null {
+  function scheduleRefusal(threadId: string, id: string | undefined, members: readonly string[], actor: string | null, visible?: VisibleSet): string | null {
+    const own = id && deps.routineWriter(id) === actor;
+    if (!actor || !visible || members.some((botId) => !atLeast(visible.level(botId), own ? "chat" : "edit"))) {
+      return serverLine(conversationLanguage(threadId), "server.routines.card.membersDenied");
+    }
+    return null;
+  }
+  function cardRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior = "allow"): string | null {
     const store = deps.store();
     const line = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId);
     if (!line?.card) return null;
+    let request = line.card.routineRequest;
+    if (request && behavior !== "deny" && auth.kind === "session") {
+      const manager = deps.routines();
+      if ("privateMembers" in request) {
+        const parsed = manager && parseGroupProposal(manager.proposalStorageFile, request);
+        if (!parsed?.success || parsed.data.threadId !== threadId || parsed.data.requestId !== requestId) {
+          return serverLine(conversationLanguage(threadId), "server.routines.card.membersDenied");
+        }
+        request = parsed.data;
+      }
+      const id = request.operation.action === "create" ? request.resultId : request.operation.routineId;
+      const current = id ? heldRoutineOf(manager, id)?.botIds : undefined;
+      const previous = manager?.routineRequestReceipt(requestId)?.previousBotIds;
+      const proposed = request.operation.action === "create" || request.operation.action === "update"
+        ? request.operation.botIds : undefined;
+      if (current || previous || proposed) {
+        const refusal = scheduleRefusal(threadId, id, [...(current ?? []), ...(previous ?? []), ...(proposed ?? [])], personKey(auth.session), deps.visibleFor(auth));
+        if (refusal) return refusal;
+      }
+    }
     return setupCardRefusal(line.card, store.bot(line.from?.botId ?? "") ?? store.botByThread(threadId) ?? undefined, (botId) => levelOf(auth, botId));
   }
-  return { levelOf, accessRefusal, cardRefusal };
+  return { levelOf, accessRefusal, cardRefusal, scheduleRefusal };
 }

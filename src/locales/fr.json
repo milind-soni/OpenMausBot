@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "Annulation incomplète. Le propriétaire doit vérifier et enregistrer la planification.",
+  "server.routines.card.membersDenied": "Vous ne pouvez plus gérer tous les bots de cette planification.",
+  "server.routines.card.clearComputer": "Retirez l’ordinateur associé à cette planification avant d’ajouter un autre bot.",
   "native.update.restartDeferred": "Redémarrage en pause. Attendez la fin des discussions avant de redémarrer l’application pour réessayer.",
   "room.topics": "Sujets",
   "room.thread.resize": "Redimensionner le fil",

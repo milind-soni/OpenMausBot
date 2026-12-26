@@ -73,6 +73,14 @@ export interface ToolActivityUpdateEvent {
 
 export type PushToolMessage = (message: { role: "bot"; kind: "activity"; tool: ToolActivity; turnId?: string }) => { id: string };
 
+const HIDDEN_MEMBERS = "[automation members hidden]";
+
+function activityInput(name: string, input: string, previous?: string): string {
+  if (previous === HIDDEN_MEMBERS) return HIDDEN_MEMBERS;
+  if (!isGenericToolName(name) && !/^(?:mcp__agents__|agents__?)?(?:(?:create_|manage_)?trigger|use_tool)$/.test(name)) return input;
+  return /\b(?:bot_ids|botIds)\b/.test(input) ? HIDDEN_MEMBERS : input;
+}
+
 /** Persists a new running tool activity message and records its turn ownership for later updates. */
 export function startToolActivity(
   host: ToolActivityHost,
@@ -91,7 +99,7 @@ export function startToolActivity(
       spoken: host.narrate(name) ?? undefined,
       ...(event.step ? { step: event.step } : {}),
       summary: event.summary,
-      input: event.input === undefined ? undefined : host.scrub(event.input, botId),
+      input: event.input === undefined ? undefined : host.scrub(activityInput(name, event.input), botId),
       itemId: event.itemId ?? event.eventId,
       ...host.whose(event.threadId, name, event.input),
     },
@@ -114,17 +122,22 @@ export function applyToolItemUpdate(
   ) {
     return;
   }
-  const messageId = host.turnMessages.get(event.threadId, turnId, event.itemId);
+  const entry = host.turnMessages.getEntry(event.threadId, turnId, event.itemId);
+  const messageId = entry?.messageId;
   const existing = messageId ? host.messagesFor(event.threadId).find((m) => m.id === messageId)?.tool : undefined;
   if (!messageId || !existing) return;
   const rawName = event.title !== undefined ? host.bridgedTitle(event.threadId, event.title, event.input ?? existing.input) : undefined;
   const whose = host.whose(event.threadId, rawName ?? existing.name, event.input ?? existing.input);
+  const canonical = entry?.genericStart ?? entry?.toolName ?? rawName ?? existing.name;
+  const inputName = event.input !== undefined && isGenericToolName(canonical)
+    ? host.bridgedTitle(event.threadId, canonical, event.input)
+    : canonical;
   const tool = patchToolActivity(
     existing,
     {
       ...(rawName !== undefined ? { name: rawName, spoken: host.narrate(rawName) ?? undefined } : {}),
       ...(event.summary !== undefined ? { summary: event.summary } : {}),
-      ...(event.input !== undefined ? { input: event.input } : {}),
+      ...(event.input !== undefined ? { input: activityInput(inputName, event.input, existing.input) } : {}),
       ...(event.step !== undefined ? { step: event.step } : {}),
       ...whose,
     },
@@ -134,11 +147,11 @@ export function applyToolItemUpdate(
   host.patchMessage(event.threadId, messageId, { tool });
 }
 
-const GENERIC_TOOL_NAMES = new Set(["tool", "unknown", "use_tool"]);
+const GENERIC_TOOL_NAMES = new Set(["tool", "unknown", "use_tool", "agents_use_tool"]);
 function isGenericToolName(name: string | undefined): boolean {
   return !name || GENERIC_TOOL_NAMES.has(name) || name.endsWith("__use_tool");
 }
-export interface PendingToolEntry { messageId: string; toolName?: string; }
+export interface PendingToolEntry { messageId: string; toolName?: string; genericStart?: string; }
 interface PendingToolMessages { instanceId?: string; messages: Map<string, PendingToolEntry>; }
 
 type ToolMessagesByTurn = Map<string, PendingToolMessages>;
@@ -163,8 +176,12 @@ export function createToolTurnMessages() {
     if (turns.size === 0) threads.delete(threadId);
   }
 
+  function getEntry(threadId: string, turnId: string | undefined, itemId: string): PendingToolEntry | undefined {
+    return turnId === undefined ? undefined : threads.get(threadId)?.get(turnId)?.messages.get(itemId);
+  }
+
   function get(threadId: string, turnId: string | undefined, itemId: string): string | undefined {
-    return turnId === undefined ? undefined : threads.get(threadId)?.get(turnId)?.messages.get(itemId)?.messageId;
+    return getEntry(threadId, turnId, itemId)?.messageId;
   }
   function takeEntry(threadId: string, turnId: string | undefined, itemId: string): PendingToolEntry | undefined {
     if (turnId === undefined) return undefined;
@@ -178,7 +195,10 @@ export function createToolTurnMessages() {
   }
   function promoteToolName(threadId: string, turnId: string | undefined, itemId: string, nextName: string): void {
     const entry = turnId === undefined ? undefined : threads.get(threadId)?.get(turnId)?.messages.get(itemId);
-    if (entry && isGenericToolName(entry.toolName) && !isGenericToolName(nextName)) entry.toolName = nextName;
+    if (entry && isGenericToolName(entry.toolName) && !isGenericToolName(nextName)) {
+      entry.genericStart = entry.toolName ?? "tool";
+      entry.toolName = nextName;
+    }
   }
 
   function retire(turnId: string): void {
@@ -193,5 +213,5 @@ export function createToolTurnMessages() {
     }
   }
 
-  return { start, get, take, takeEntry, promoteToolName, end, retire, detach };
+  return { start, get, getEntry, take, takeEntry, promoteToolName, end, retire, detach };
 }
