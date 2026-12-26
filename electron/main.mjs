@@ -2725,8 +2725,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready"); quietCloudFetch.i
   installServerSessions({ app, defaultSession: session.defaultSession, serverPort: () => SERVER_PORT,
     ownerToken: () => (app.isPackaged && serverReady ? desktopMutationToken : null) });
   if (app.isPackaged) app.setAsDefaultProtocolClient("openmausbot");
-  // Packaged builds take their icon from the bundle (icon.icns); overriding it would replace a Finder custom icon.
-  if (process.platform === "darwin" && !app.isPackaged) app.dock.setIcon(APP_ICON);
+  if (process.platform === "darwin" && !app.isPackaged) app.dock.setIcon(APP_ICON); // the packaged app keeps its bundle's icon, or the one set in Finder
   secureCredentials = await bootHeadStart.take("credentials"); launchRecord.mark("keysRead");
   // An orphaned third-party key with no clear handler left: drop it rather than keep it at rest.
   if (secureCredentials && Object.hasOwn(secureCredentials, "assemblyAiApiKey") && !credentialStoreUnavailable) {

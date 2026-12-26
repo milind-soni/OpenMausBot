@@ -20,7 +20,7 @@ function dockIconCalls({ platform, isPackaged }) {
   return calls;
 }
 
-test("packaged macOS keeps the bundle icon instead of overriding a Finder custom icon (#10639)", () => {
+test("packaged macOS keeps the bundle icon instead of overriding a Finder custom icon", () => {
   assert.deepEqual(dockIconCalls({ platform: "darwin", isPackaged: true }), []);
 });
 
