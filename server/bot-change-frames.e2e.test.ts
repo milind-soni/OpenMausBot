@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { orderedThreadList } from "../packages/phone-protocol/src/thread-list.ts";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
@@ -32,6 +32,7 @@ const apiOf = (url: string) => async (method: string, path: string, body?: unkno
 it("sends only the conversations a change touched, and every app ends with the bot the server holds", async () => {
   const { initialState, reducer } = await import(APP_STORE);
   const fixture = await launchVerificationServer({ ...process.env });
+  onTestFinished(() => fixture.close());
   const { url } = fixture.info;
   const control = (args: string[]) => runControlOmb([...args, "--url", url]) as Promise<any>;
   const api = apiOf(url);
@@ -144,7 +145,6 @@ it("sends only the conversations a change touched, and every app ends with the b
     }
   } finally {
     for (const stream of [today, released, whole, every]) stream.close();
-    await fixture.close();
   }
 }, 120_000);
 
@@ -223,6 +223,7 @@ it("sends a change to thousands of finished runs without them to an app that lea
 
 it("says on every answer with a bot how far the live events were when it was read, and on every frame about one where it stands", async () => {
   const fixture = await launchVerificationServer({ ...process.env });
+  onTestFinished(() => fixture.close());
   const { url } = fixture.info, api = apiOf(url);
   const { bot } = await api("POST", "/api/bots", { name: "Maus" }), at = `/api/bots/${bot.id}`;
   const thread = (await api("POST", `${at}/tasks`, { title: "Second", select: false })).task.threadId;
@@ -250,6 +251,5 @@ it("says on every answer with a bot how far the live events were when it was rea
     for (const frame of about) expect([frame.asOf, frame.bot?.asOf]).toEqual([`${id}:${frame.seq}`, undefined]);
   } finally {
     stream.close();
-    await fixture.close();
   }
 }, 120_000);

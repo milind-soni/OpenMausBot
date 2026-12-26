@@ -25,12 +25,13 @@ function openFeed(subscribe: (writer: EventWriter) => void, writer: EventWriter,
     return true;
   } });
   opened = true;
-  const hello = opening[0];
+  // Taken out: `send` holds `opening` for as long as the stream is open.
+  const frames = opening.splice(0), hello = frames[0];
   if (hello?.[0] === "hello" && bytes > maxBytes) {
     writer.send("hello", JSON.stringify({ ...JSON.parse(hello[1]), resumed: false }));
     return;
   }
-  for (const frame of opening) if (!writer.send(...frame)) return;
+  for (const frame of frames) if (!writer.send(...frame)) return;
 }
 
 export function createEventFeed(upgrades: Upgrades, everyMs: number, sessionLive: (id: string) => boolean, maxBytes = SSE_MAX_BUFFERED_BYTES) {

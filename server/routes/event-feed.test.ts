@@ -161,7 +161,7 @@ it("keeps pinging sockets and streams on the shared heartbeat, closes them once 
 const LIMIT = 256 * 1024;
 const big = (size: number) => ({ kind: "bot", bot: { id: "b", name: "x".repeat(size) } });
 
-/** The feed over the server's replay buffer, as /api/events subscribes a stream to it; `openings` counts the streams. */
+/** The feed over the server's replay buffer, as /api/events subscribes a stream to it. */
 async function replaying(missed: object[], everyMs = 60_000) {
   const buffer = new ReplayBuffer();
   missed.forEach((frame, index) => buffer.push({ seq: index + 2, kind: "bot", json: JSON.stringify(frame), clientJson: null, payload: null }));
