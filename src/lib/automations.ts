@@ -4,7 +4,7 @@ import { cronPresetText, cronText } from "@/lib/cron-text";
 import { clockOptions } from "@/lib/clock-time";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { ROUTINE_HANDOFF_WAIT, isCountedSkip, isRoutineProblemRun, type Routine, type RoutineRun, type RoutineSchedule, type RoutineScript, type RoutineScriptRun } from "@/lib/routines";
+import { ROUTINE_HANDOFF_WAIT, isCountedSkip, isRoutineProblemRun, runsByRoutine, type Routine, type RoutineRun, type RoutineSchedule, type RoutineScript, type RoutineScriptRun } from "@/lib/routines";
 import type { WebhookAttempt, WebhookTrigger } from "@/lib/webhooks";
 import type { AppTrigger } from "@/lib/app-triggers";
 import { appProblem, appStatusParts, appWhen, skippedToday } from "@/lib/app-automations";
@@ -52,7 +52,9 @@ const newestFirst = (left: RoutineRun, right: RoutineRun) => runTime(right) - ru
 
 /** With `bots`, an automation whose bot no longer exists is left out: it can never run, so it is never shown. */
 export function automationsFrom(sources: { routines: readonly Routine[]; webhooks: readonly WebhookTrigger[]; appTriggers?: readonly AppTrigger[]; runs: readonly RoutineRun[]; bots?: readonly { id: string }[] }): Automation[] {
-  const runsOf = (id: string) => sources.runs.filter((run) => run.routineId === id).sort(newestFirst);
+  const count = sources.routines.length + sources.webhooks.length + (sources.appTriggers?.length ?? 0);
+  const groups = count > 1 ? runsByRoutine(sources.runs) : null;
+  const runsOf = (id: string) => (groups ? groups.get(id) ?? [] : sources.runs.filter((run) => run.routineId === id)).sort(newestFirst);
   const botIds = sources.bots && new Set(sources.bots.map((bot) => bot.id));
   return [
     ...sources.routines.map((routine): Automation => ({
