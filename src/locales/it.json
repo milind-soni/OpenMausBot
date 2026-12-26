@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Questo Mac non può modificare questa scorciatoia con la connessione attuale.",
   "native.update.restartDeferred": "Riavvio in pausa. Attendi che le chat finiscano prima di riavviare l’app per riprovare.",
   "native.voice.missing": "Dettatura interrotta. Attiva la modalità avanzata nelle impostazioni. Poi apri Voce per scegliere un altro motore di riconoscimento.",
   "settings.voice.external": "{engine} (cartella collegata)",

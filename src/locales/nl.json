@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Op deze Mac kun je deze sneltoets niet wijzigen via de huidige verbinding.",
   "native.update.restartDeferred": "Opnieuw starten is uitgesteld. Wacht tot de chats klaar zijn en start de app dan opnieuw om het nog eens te proberen.",
   "settings.externalMemory.group": "Extern geheugen",
   "settings.externalMemory.hindsight.line": "Langetermijngeheugen voor elke bot. Bots raadplegen het voordat ze antwoorden en voegen elk gesprek eraan toe.",

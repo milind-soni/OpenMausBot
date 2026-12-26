@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "لا يمكن تغيير هذا الاختصار على هذا الـ Mac عبر الاتصال الحالي.",
   "native.update.restartDeferred": "تم إيقاف إعادة التشغيل مؤقتًا. انتظر انتهاء المحادثات قبل إعادة تشغيل التطبيق للمحاولة مجددًا.",
   "connectedWorkspaces.localTitle": "البيئات على هذا الكمبيوتر",
   "connectedWorkspaces.missing": "مفقودة",

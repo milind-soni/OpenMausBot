@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "現在の接続では、このMacでこのショートカットを変更できません。",
   "native.update.restartDeferred": "再起動を保留しました。チャットが終わってからアプリを再起動して、もう一度お試しください。",
   "native.voice.missing": "音声入力を停止しました。設定で詳細モードをオンにしてから、音声設定で別の認識エンジンを選んでください。",
   "settings.voice.external": "{engine}（リンク済みフォルダ）",
