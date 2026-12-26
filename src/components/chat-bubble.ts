@@ -2,7 +2,7 @@ import { isPinnedSignIn } from "@/lib/pinned-sign-in";
 import { roomActivityVisible } from "@/lib/room-activity";
 import { cn } from "@/lib/cn";
 import { failedTurnCause } from "@/lib/failed-turn";
-import { foldable, isStatusActivity } from "@/lib/activity-runs";
+import { foldable, groupActivityRuns, isStatusActivity, roomTurnFolds } from "@/lib/activity-runs";
 import { isPlanStep, taskPlans } from "@/lib/task-plan";
 import { automationNote } from "@/lib/automation-note";
 import { peerLine, peerRequest } from "@/lib/peer-message";
@@ -97,6 +97,26 @@ export const transcriptTailAnchor = {
   withTools: tailAnchor(true), withoutTools: tailAnchor(false),
   roomWithTools: tailAnchor(true, true), roomWithoutTools: tailAnchor(false, true),
 };
+
+export function roomItems(messages: Message[], showTools: boolean, hidden: ReadonlySet<string>) {
+  return groupActivityRuns(messages.filter(message =>
+    !hidden.has(message.id) && (showTools || !settledSkillCard(message)) &&
+    (message.kind !== "activity" || roomActivityVisible(message, showTools))));
+}
+
+export function roomTailAnchor(messages: Message[], showTools: boolean) {
+  if (!showTools) return transcriptTailAnchor.roomWithoutTools;
+  let standalone: Set<string> | undefined;
+  return (message: Message) => {
+    if (transcriptTailAnchor.roomWithTools(message)) return true;
+    if (!isPlanStep(message) || quietRow(message, true)) return false;
+    if (!standalone) {
+      const items = roomItems(messages, true, roomTurnFolds(messages).hiddenIds);
+      standalone = new Set(items.flatMap(item => item.kind === "message" ? [item.message.id] : []));
+    }
+    return standalone.has(message.id);
+  };
+}
 
 export function chatTailAnchor(messages: readonly Message[], liveTools: ReadonlySet<string>, showTools: boolean) {
   const independent = showTools ? transcriptTailAnchor.withTools : transcriptTailAnchor.withoutTools;
