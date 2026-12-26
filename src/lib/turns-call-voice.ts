@@ -5,7 +5,6 @@ import type { LiveReplyItem } from "@/state/live-reply";
 import { stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard";
 import { closableLength, settledBlocks, settledStreamText } from "./streamed-speech-text";
 
-/** The Speaker surface this voice drives. */
 export interface TurnsVoiceSink {
   begin(opts: TurnsVoiceOptions & { onDrained?: () => void; onError?: (error: string) => void; onCut?: () => void }): SpeechStream;
   prepareText(text: string, opts: { voiceId?: string; signal?: AbortSignal }): Promise<string[]>;
@@ -26,19 +25,14 @@ interface Part {
   key?: string;
   turnId?: string;
   text: string;
-  /** How far of the text the splitter was asked about while it was written. */
-  asked: number;
-  /** No more text comes after `text`. */
+  askedLength: number;
   final: boolean;
   /** `saved`: its message is on its way. `lost`: its stream broke off, and its message may still come. */
   stream: "open" | "saved" | "lost";
-  /** The blocks of the final text are known. */
   split: boolean;
   splitting: boolean;
-  /** Every block closed so far, spoken or not. */
-  closed: string[];
-  /** Blocks not yet given to the speaker. */
-  blocks: string[];
+  closedBlocks: string[];
+  waiting: string[];
   failure: string | null;
   controller: AbortController;
 }
@@ -81,12 +75,10 @@ export class TurnsCallVoice {
     private readonly changed: () => void,
   ) {}
 
-  /** Something is being said, or is ready to be. */
   get speaking(): boolean {
-    return this.playing !== null || this.parts.some((part) => part.final || part.blocks.length > 0);
+    return this.playing !== null || this.parts.some((part) => part.final || part.waiting.length > 0);
   }
 
-  /** A reply is being written, so more may be said. */
   get writing(): boolean {
     return this.parts.some((part) => !part.final);
   }
@@ -105,9 +97,9 @@ export class TurnsCallVoice {
     for (const item of items) {
       if (item.itemId === undefined || item.savedAs !== undefined || heard.has(item.itemId)) continue;
       const part = this.parts.find((one) => one.key === item.itemId) ?? this.add("reply", { key: item.itemId, turnId: item.turnId });
-      const text = settledStreamText(item.text), closable = closableLength(text, part.asked);
-      if (part.final || closable === part.asked) continue;
-      part.asked = closable;
+      const text = settledStreamText(item.text), closable = closableLength(text, part.askedLength);
+      if (part.final || closable === part.askedLength) continue;
+      part.askedLength = closable;
       part.text = text;
       this.split(part);
     }
@@ -122,7 +114,7 @@ export class TurnsCallVoice {
     const part = this.parts.find((one) => one.key === key) ?? this.add("reply", { key, turnId: message.turnId }, this.firstWriting());
     if (part.final && !begun) return;
     this.unfinished.delete(key);
-    if (begun) part.closed = [...begun];
+    if (begun) part.closedBlocks = [...begun];
     part.final = true;
     part.split = false;
     part.text = stripLeakedSystemHarnessMessages(message.text);
@@ -134,18 +126,17 @@ export class TurnsCallVoice {
    * tools never holds up the answer, and so is one that comes when what follows it is already being said. */
   line(text: string, turnId?: string): void {
     const at = this.firstWriting(), after = this.parts[at];
-    if (this.parts[at - 1]?.kind === "line" || (after && after.closed.length > after.blocks.length)) return;
+    if (this.parts[at - 1]?.kind === "line" || (after && after.closedBlocks.length > after.waiting.length)) return;
     this.say(text, "line", turnId);
   }
 
-  /** The call's own words, after what is being said. */
   prompt(text: string): void {
     this.say(text, "prompt");
   }
 
   /** Silence now: what was being said or waiting is dropped, and the rest of a reply already begun is not said. */
   silence(): void {
-    this.remove((part) => part.final || part.closed.length > 0);
+    this.remove((part) => part.final || part.closedBlocks.length > 0);
     this.next();
   }
 
@@ -153,10 +144,10 @@ export class TurnsCallVoice {
   turnOver(): void {
     for (const part of this.parts) {
       if (part.final || part.stream !== "lost") continue;
-      if (!part.closed.length) this.drop(part);
+      if (!part.closedBlocks.length) this.drop(part);
       else {
         part.final = part.split = true;
-        this.unfinished.set(part.key!, part.closed);
+        this.unfinished.set(part.key!, part.closedBlocks);
         if (this.playing?.part === part) this.finish();
       }
     }
@@ -171,7 +162,6 @@ export class TurnsCallVoice {
     this.next();
   }
 
-  /** The call is over. */
   end(): void {
     this.remove(() => true);
   }
@@ -193,12 +183,11 @@ export class TurnsCallVoice {
   }
 
   private add(kind: Kind, more: { key?: string; turnId?: string }, at = this.parts.length): Part {
-    const part: Part = { kind, ...more, text: "", asked: 0, final: false, stream: "open", split: false, splitting: false, closed: [], blocks: [], failure: null, controller: new AbortController() };
+    const part: Part = { kind, ...more, text: "", askedLength: 0, final: false, stream: "open", split: false, splitting: false, closedBlocks: [], waiting: [], failure: null, controller: new AbortController() };
     this.parts = this.parts.toSpliced(at, 0, part);
     return part;
   }
 
-  /** One request at a time per part, always for its newest text. */
   private split(part: Part): void {
     if (part.splitting) return;
     part.splitting = true;
@@ -210,10 +199,9 @@ export class TurnsCallVoice {
         try {
           blocks = text.trim() ? await this.sink.prepareText(text, { voiceId: this.options().voiceId, signal: part.controller.signal }) : [];
         } catch (error) {
-          // The whole text is asked for once more when it is saved.
           if (!final) continue;
           part.failure = error instanceof Error ? error.message : String(error);
-          blocks = part.closed;
+          blocks = part.closedBlocks;
         }
         this.close(part, final ? blocks : settledBlocks(blocks), final);
       }
@@ -224,11 +212,11 @@ export class TurnsCallVoice {
   private close(part: Part, closed: string[], final: boolean): void {
     if (!this.parts.includes(part) || (part.split && !final)) return;
     let same = 0;
-    while (same < closed.length && closed[same] === part.closed[same]) same += 1;
-    if (!final && same < part.closed.length) return;
+    while (same < closed.length && closed[same] === part.closedBlocks[same]) same += 1;
+    if (!final && same < part.closedBlocks.length) return;
     const fresh = closed.slice(same);
-    if (fresh.length && !part.closed.length && part.kind === "reply") this.replaceOlderTurns(part);
-    part.closed = closed;
+    if (fresh.length && !part.closedBlocks.length && part.kind === "reply") this.replaceOlderTurns(part);
+    part.closedBlocks = closed;
     if (final) part.split = true;
     for (const block of fresh) this.push(part, block);
     if (this.playing?.part === part && final) this.finish();
@@ -244,14 +232,14 @@ export class TurnsCallVoice {
   private push(part: Part, block: string): void {
     const playing = this.playing;
     if (playing?.part === part && !playing.closing) playing.stream.push(block);
-    else part.blocks.push(block);
+    else part.waiting.push(block);
   }
 
   private next(): void {
     if (!this.playing && this.onCall()) {
       let waiting = false;
       for (const part of this.parts) {
-        if (part.blocks.length || part.failure !== null) {
+        if (part.waiting.length || part.failure !== null) {
           if (waiting && part.kind !== "prompt") break;
           this.play(part);
           break;
@@ -275,13 +263,12 @@ export class TurnsCallVoice {
       onCut: () => own(() => this.standBack())(),
     });
     this.playing = { part, stream, closing: false };
-    const blocks = part.blocks.splice(0);
+    const blocks = part.waiting.splice(0);
     for (const block of blocks) stream.push(block);
     if (part.failure !== null && !blocks.length) stream.fail(part.failure);
     else if (part.split) this.finish();
   }
 
-  /** Lets what the speaker was given play out; a reply still being written goes on in a new stream. */
   private finish(): void {
     const playing = this.playing;
     if (!playing || playing.closing) return;
@@ -293,7 +280,6 @@ export class TurnsCallVoice {
     });
   }
 
-  /** The speaker failed: the rest of this message is not said, and what comes after it is. */
   private giveUp(part: Part): void {
     this.playing = null;
     this.drop(part);
@@ -302,7 +288,7 @@ export class TurnsCallVoice {
 
   /** Something else took the speaker, such as a voice note. It is still taking it now, so nothing may start yet. */
   private standBack(): void {
-    this.remove((part) => part.final || part.closed.length > 0);
+    this.remove((part) => part.final || part.closedBlocks.length > 0);
     queueMicrotask(() => this.next());
   }
 
@@ -313,7 +299,7 @@ export class TurnsCallVoice {
 
   private drop(part: Part): void {
     this.parts = this.parts.filter((other) => other !== part);
-    if (part.key !== undefined && (part.final || part.closed.length)) over(part.key);
+    if (part.key !== undefined && (part.final || part.closedBlocks.length)) over(part.key);
     part.controller.abort();
     if (this.playing?.part !== part) return;
     const { stream } = this.playing;

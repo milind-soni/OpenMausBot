@@ -658,9 +658,9 @@ function Call({ bot }: { bot: Bot }) {
       asked: Boolean((asking && !asking.submitted) || askedQuestion.current),
     });
     if (next === phaseRef.current) return;
-    // The person is having another message read aloud: the microphone waits for that too.
-    if (next === "listening" && !speaker.isSpeaking()) return listen();
-    move(next === "listening" ? "working" : next);
+    const readingAnotherMessage = next === "listening" && speaker.isSpeaking();
+    if (next === "listening" && !readingAnotherMessage) return listen();
+    move(readingAnotherMessage ? "working" : next);
     hush();
   };
   const say = useCallback(
