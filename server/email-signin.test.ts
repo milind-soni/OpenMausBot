@@ -326,6 +326,26 @@ describe("MausBot's app sign-in for a self-hosted member", () => {
       await expect.poll(async () => (await call("/api/bots", { headers: bearer(token) })).body.code, { timeout: 5_000 }).toBe("session_revoked");
     } finally { writeFileSync(configPath, JSON.stringify(config)); }
   });
+
+  it("gives the phone app a bearer token in the body, and still refuses any caller a browser sends", async () => {
+    const probe = await call("/.well-known/openmausbot/environment");
+    expect(probe.body.capabilities).toMatchObject({ emailSignIn: true, phoneEmail: 1 });
+    const phone = async (extra: Record<string, unknown>, headers: Record<string, string> = {}, ip = "198.51.100.81") => {
+      expect((await call("/api/auth/email/start", { body: { email: "staff@example.test" }, from: ip })).status).toBe(200);
+      return call("/api/auth/email/app-verify", { body: { email: "staff@example.test", code: stub.otp, label: "Ada's iPhone", ...extra }, headers, from: ip });
+    };
+    const signedIn = await phone({ platform: "ios" });
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.headers["set-cookie"]).toBeUndefined();
+    expect(signedIn.body).toMatchObject({ token: expect.stringMatching(/^omb_sess_/), role: "member", session: { scopes: ["client"], email: "staff@example.test", label: "Ada's iPhone" } });
+    expect(signedIn.body.session.installation).toBeUndefined();
+    expect((await call("/api/bots", { headers: bearer(signedIn.body.token) })).status).toBe(200);
+    expect((await phone({ platform: "android" }, {}, "198.51.100.82")).status).toBe(200);
+    // Security: a browser always sends Origin on a POST, so no web page reaches the phone's door.
+    expect((await phone({ platform: "ios" }, { origin: `https://${HOST}` }, "198.51.100.83"))).toMatchObject({ status: 403, body: { code: "email_app_not_extension" } });
+    expect((await phone({ platform: "chrome", installation: MBX }, {}, "198.51.100.84"))).toMatchObject({ status: 400, body: { code: "email_app_bad_request" } });
+    expect((await phone({}, {}, "198.51.100.85"))).toMatchObject({ status: 400, body: { code: "email_app_bad_request" } });
+  });
 });
 
 describe("the one-click page for MausBot", () => {
