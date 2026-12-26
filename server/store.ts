@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
 import { writeFileAtomic } from "./atomic.ts"; import { persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
-import { forgetThreadLogSize } from "./thread-log-rotation.ts";
+import { removeThreadLog } from "./thread-log-rotation.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { rosterOrEmpty } from "./registry-stop.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts"; import { applyBotConnectorAccessPatch, type BotConnectorAccessPatch } from "./bot-connector-access.ts";
@@ -848,10 +848,7 @@ export class Store {
       `${messagesFile(threadId)}.imported`,
       join(EVENTS_DIR, `${threadId}.ndjson`),
       join(NATIVE_DIR, `${threadId}.ndjson`),
-    ]) {
-      forgetThreadLogSize(file);
-      try { unlinkSync(file); } catch {}
-    }
+    ]) try { removeThreadLog(file); } catch {}
     this.emit({ type: "thread.deleted", threadId, ...(botId ? { botId } : {}) });
   }
 
