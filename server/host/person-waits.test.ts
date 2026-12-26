@@ -11,6 +11,7 @@ import { createPersonWaits, restingRoutineAsk } from "./person-waits.ts";
 
 const SECRET: SecretRequestCardData = { target: CUSTOM_SECRET_TARGET, label: "Mailbox password", description: "desc", reason: "To read the mail.", placeholder: "", helpUrl: "", requestKey: "k", delivery: "ref" };
 const SIGN_IN = { url: "https://example.com", site: "example.com", place: "browser", reason: "The dashboard is behind a login." } as const;
+const cardsIn = (store: Store, threads: Iterable<string>) => new Map([...threads].map((id) => [id, store.messagesFor(id)]));
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function fixture(now?: () => number) {
@@ -20,7 +21,7 @@ function fixture(now?: () => number) {
   const elsewhere: string[] = [];
   const resumed: string[] = [];
   const held = new Set<string>();
-  const waits = createPersonWaits({ store, now, notify: (notification) => { if (notification) sent.push(notification); }, threadsWithCards: () => [...known], heldElsewhere: (threadId) => held.has(threadId),
+  const waits = createPersonWaits({ store, now, notify: (notification) => { if (notification) sent.push(notification); }, cardsSince: () => cardsIn(store, known), heldElsewhere: (threadId) => held.has(threadId),
     waitingElsewhere: (threadId, wait, asker) => elsewhere.push(`open ${threadId} ${wait.messageId} ${wait.kind} ${wait.label} ${asker.name}`),
     waitSettled: (threadId, messageId) => elsewhere.push(`settled ${threadId} ${messageId}`),
     waitResumed: (threadId, messageId) => resumed.push(`${threadId} ${messageId}`) });
@@ -38,7 +39,7 @@ function savedBeforeRestart() {
   const thread = store.createTask(bot.id, "Work", false)!.threadId;
   const task = () => store.taskByThread(bot.id, thread)!;
   const card = (patch: Record<string, unknown> = {}) => store.appendMessage(thread, { role: "bot", kind: "secret", text: "enter it", secret: { ...SECRET, ...patch } });
-  const restart = (held = false) => createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [thread], heldElsewhere: () => held }).boot();
+  const restart = (held = false) => createPersonWaits({ store, notify: () => {}, cardsSince: () => cardsIn(store, [thread]), heldElsewhere: () => held }).boot();
   return { store, bot, thread, task, card, restart };
 }
 
@@ -329,7 +330,7 @@ describe("a conversation resting on the person", () => {
     const { store, known, thread, task } = fixture();
     report(store, thread, true);
     (store.bots as BotRecord[]).forEach((one) => one.tasks?.forEach((row) => { row.activity = "idle"; }));
-    const restarted = createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [...known] });
+    const restarted = createPersonWaits({ store, notify: () => {}, cardsSince: () => cardsIn(store, known) });
     known.add(thread);
     restarted.boot();
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });

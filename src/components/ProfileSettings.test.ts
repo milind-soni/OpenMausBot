@@ -4,13 +4,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConfigStatus } from "@/state/store";
+import { setTeamPeople } from "@/state/team-people";
 
-const fixture = vi.hoisted(() => ({ config: {} as Partial<ConfigStatus>, dispatch: vi.fn(), api: vi.fn() }));
+const fixture = vi.hoisted(() => ({ config: {} as Partial<ConfigStatus>, dispatch: vi.fn(), api: vi.fn(), teamLayout: false }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/state/store")>()),
   api: fixture.api,
   useStore: () => ({ state: { config: fixture.config }, dispatch: fixture.dispatch }),
 }));
+vi.mock("@/lib/team-shell", () => ({ useTeamShell: () => fixture.teamLayout }));
 vi.mock("./AboutMeSettings", () => ({ AboutMeSettings: () => null }));
 
 const { ProfileFields, profilePhotoFileProblem, profilePhotoSizeProblem } = await import("./ProfileSettings");
@@ -24,12 +26,13 @@ const photo = "/api/attachments/5f0c2b1e-8a43-4c1d-9e7a-2b6f1d3c4e5a.webp";
 beforeEach(() => {
   fixture.dispatch.mockReset();
   fixture.api.mockReset();
+  fixture.teamLayout = false;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
 });
 afterEach(() => {
-  act(() => root.unmount());
+  act(() => { root.unmount(); setTeamPeople(null); });
   host.remove();
 });
 
@@ -47,6 +50,18 @@ describe("the profile photo", () => {
     expect(profilePhotoSizeProblem(8192, 300)).toBeNull();
     expect(profilePhotoSizeProblem(63, 400)).toBe("settings.profile.avatar.tooSmall");
     expect(profilePhotoSizeProblem(400, 8193)).toBe("settings.profile.avatar.tooLargeDimensions");
+  });
+
+  it("shows someone without a photo the face their team sees", async () => {
+    fixture.config = { profile: { name: "Ada Reyes", email: "ada@acme.test" } };
+    const me = { email: "ada@acme.test", name: "Ada Reyes", role: "admin", you: true as const };
+    setTeamPeople({ people: [me], me, admin: true, needsYou: [] });
+    const face = () => host.querySelector("[data-avatar-kind=person]")!.textContent;
+    await act(async () => root.render(createElement(ProfileFields)));
+    expect(face()).toBe("AR");
+    fixture.teamLayout = true;
+    await act(async () => root.render(createElement(ProfileFields, { personal: true })));
+    expect(face()).toBe("A");
   });
 
   it("shows the saved photo and removes it with an empty address", async () => {

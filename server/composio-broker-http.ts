@@ -10,6 +10,7 @@ export async function brokerRequest(path: string, init?: RequestInit, broker: Br
   return fetch(`${broker.url}${path}`, {
     ...init,
     headers,
+    redirect: "error",
     signal: init?.signal ?? AbortSignal.timeout(30_000),
   });
 }

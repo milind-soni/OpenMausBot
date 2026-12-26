@@ -6,7 +6,8 @@ import { t } from "@/lib/i18n";
 import type { OfferedOrgSkill } from "@/lib/org-library";
 import { useBotEditor } from "./BotEditorContext";
 
-export function OrgSkillsCard({ bot, onAdded }: { bot: Bot; onAdded: () => void }) {
+/** The skills the bot's company offers it, and adding one. */
+export function useOrgSkills(bot: Bot, onAdded: () => void) {
   const { request, draft } = useBotEditor();
   // The editor's transport may be a new function each render; the fetch must re-run only when the bot changes.
   const api = useRef(request);
@@ -39,8 +40,6 @@ export function OrgSkillsCard({ bot, onAdded }: { bot: Bot; onAdded: () => void 
     };
   }, [draft, refresh]);
 
-  if (draft || !organization || skills.length === 0) return null;
-
   const add = async (skill: OfferedOrgSkill) => {
     setWorking(`${skill.installId}:${skill.name}`);
     setError("");
@@ -57,7 +56,12 @@ export function OrgSkillsCard({ bot, onAdded }: { bot: Bot; onAdded: () => void 
       setWorking("");
     }
   };
+  return { organization: draft || skills.length === 0 ? null : organization, skills, add, working, error };
+}
 
+export function OrgSkillsCard({ bot, onAdded }: { bot: Bot; onAdded: () => void }) {
+  const { organization, skills, add, working, error } = useOrgSkills(bot, onAdded);
+  if (!organization) return null;
   return (
     <div className="rounded-xl bg-card p-4">
       <div className="flex items-center gap-2">

@@ -71,6 +71,23 @@ it("registers, uploads in parts, lists, serves a range, deletes and restores", a
   expect((await call("GET", "/api/sync")).body.folders).toEqual([]);
 });
 
+it("a bot's folder of someone else's chat answers as missing under any spelling of its id, and follows who may see it", async () => {
+  for (const thread of ["mine", "theirs"]) {
+    const dir = join(home, ".openmausbot", "task-workspaces", "bot1", thread);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "report.md"), thread);
+  }
+  const files = async (id: string) => (await call("GET", `/api/sync/folders/${id}/files`)).status;
+  const hide = (hidden: string) => routes.showFolders(() => (id) => id !== hidden);
+  hide("bot-bot1-theirs");
+  expect((await call("GET", "/api/sync")).body.folders.map((folder: { id: string }) => folder.id)).toEqual(["bot-bot1-mine"]);
+  expect(await files("bot-bot1-mine")).toBe(200);
+  for (const id of ["bot-bot1-theirs", "bot-bot1-THEIRS", "bot-BOT1-theirs", "BOT-bot1-theirs"]) expect(await files(id), id).toBe(404);
+  hide("bot-bot1-mine");
+  expect(await files("bot-bot1-theirs")).toBe(200);
+  for (const id of ["bot-bot1-mine", "bot-BOT1-MINE"]) expect(await files(id), id).toBe(404);
+});
+
 it("answers a stale commit with what is there now", async () => {
   const id = (await call("POST", "/api/sync/folders", { computerId: PC, computerName: "PC", pcPath: "/p", name: "P" })).body.folder.id;
   const upload = async (text: string, baseSha256: string | null) => {

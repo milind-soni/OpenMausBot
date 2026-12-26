@@ -12,7 +12,7 @@ const BACKUP_REPLY = "done from fake codex";
 const jsonLines = (path: string): any[] => existsSync(path)
   ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
-type Room = { api: (method: string, path: string, body?: unknown) => Promise<any>; send: (text: string, settles?: string) => Promise<void>; messages: () => Promise<any[]>; claudeTurns: () => any[]; usage: () => any[]; serverLog: () => string; bot: any };
+type Room = { api: (method: string, path: string, body?: unknown) => Promise<any>; send: (text: string, settles?: string) => Promise<void>; messages: () => Promise<any[]>; claudeTurns: () => any[]; usage: () => Promise<any[]>; serverLog: () => string; bot: any };
 
 /** One room with one member on fake Claude, whose every turn its usage limit refuses, and fake Codex beside it. */
 async function withLimitedRoom(choose: (f: { api: (method: string, path: string, body?: unknown) => Promise<any>; bot: any; codex: { instanceId: string; model: string } }) => Promise<void>,
@@ -55,7 +55,7 @@ async function withLimitedRoom(choose: (f: { api: (method: string, path: string,
     };
     const messages = async () => (await api("GET", `/api/threads/${channel.activeTaskId}/messages?limit=200`)).messages as any[];
     try {
-      const usage = () => readUsage(dataDir, { from: new Date(Date.now() - 3_600_000), to: new Date(Date.now() + 3_600_000) }).filter((row) => row.threadId === channel.activeTaskId && row.botId === bot.id);
+      const usage = async () => (await readUsage(dataDir, { from: new Date(Date.now() - 3_600_000), to: new Date(Date.now() + 3_600_000) })).filter((row) => row.threadId === channel.activeTaskId && row.botId === bot.id);
       await check({ api, send, messages, claudeTurns: () => jsonLines(`${planPath}.evidence.jsonl`).filter((turn) => turn.botId === bot.id), usage, serverLog: () => readFileSync(logPath, "utf8"), bot });
     } finally {
       evidence.push({ messages: await messages() });
@@ -84,7 +84,7 @@ async function carriesOn({ api, send, messages, claudeTurns, usage, bot }: Room)
   rows = await messages();
   expect(rows.filter((row) => row.role === "bot" && row.kind === "text" && row.text === BACKUP_REPLY)).toHaveLength(2);
   expect((await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).modelSelection.instanceId).toBe("claude");
-  await expect.poll(() => usage().filter((row) => row.instanceId === "codex").length, { timeout: 15_000, message: "each backup turn is booked to the backup" }).toBe(2);
+  await expect.poll(async () => (await usage()).filter((row) => row.instanceId === "codex").length, { timeout: 15_000, message: "each backup turn is booked to the backup" }).toBe(2);
 }
 
 it("carries a room member at its usage limit on with that bot's own backup", async () => {
@@ -103,7 +103,7 @@ it("never sends a room member's turn to the installation's backup, which leaves 
     const rows = await messages();
     expect(rows.some((row) => row.kind === "text" && row.text === BACKUP_REPLY)).toBe(false);
     expect(rows.some((row) => row.kind === "activity" && /took over/.test(row.tool?.name ?? ""))).toBe(false);
-    expect(usage().some((row) => row.instanceId === "codex")).toBe(false);
+    expect((await usage()).some((row) => row.instanceId === "codex")).toBe(false);
   });
 }, 180_000);
 
@@ -116,7 +116,7 @@ it("keeps a room member on its own AI when none of its own backups can take the 
     expect(claudeTurns(), "each turn is tried on its own AI").toHaveLength(2);
     const rows = await messages();
     expect(rows.some((row) => row.kind === "activity" && /took over/.test(row.tool?.name ?? ""))).toBe(false);
-    expect(usage().some((row) => row.instanceId === "codex")).toBe(false);
+    expect((await usage()).some((row) => row.instanceId === "codex")).toBe(false);
     await expect.poll(serverLog, { timeout: 15_000 }).toMatch(/limit takeover: Analyst \([^)]+\) on claude\/\S+ \(engine\) passed over backup codex\/gpt-gone: unknown-model/);
   });
 }, 180_000);

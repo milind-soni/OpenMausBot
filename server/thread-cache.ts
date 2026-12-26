@@ -1,5 +1,6 @@
 import { boxMemory, isSmallBox } from "./box-memory.ts";
 import type { ThreadRows } from "./message-db.ts";
+import type { OpenCardPath } from "./open-card-path.ts";
 import type { Message } from "./store.ts";
 
 export interface ThreadState extends ThreadRows {
@@ -33,6 +34,9 @@ export function approxBytes(value: unknown, depth = 0): number {
   return bytes;
 }
 
+/** Of the transcripts' budget, what the branches kept for open cards may hold. */
+const KEPT_PATHS_SHARE = 1 / 16;
+
 interface Entry { state: ThreadState; usedAt: number; bytes: number }
 
 export class ThreadCache {
@@ -40,6 +44,9 @@ export class ThreadCache {
   private sweptAt = Date.now();
   private nextBudgetRetryAt = 0;
   private bytes = 0;
+  /** Branches read for open cards of conversations that are not loaded: the least recently used first. */
+  private paths = new Map<string, { path: OpenCardPath; usedAt: number }>();
+  private pathBytes = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly busyThreadIds: () => ReadonlySet<string>;
   private readonly maxBytes: number;
@@ -101,7 +108,49 @@ export class ThreadCache {
     if (change > 0) this.shrink(threadId);
   }
 
+  keptPath(threadId: string): OpenCardPath | undefined {
+    const kept = this.paths.get(threadId);
+    if (!kept) return undefined;
+    this.paths.delete(threadId);
+    this.paths.set(threadId, { path: kept.path, usedAt: Date.now() });
+    return kept.path;
+  }
+
+  /** The most a branch of this conversation may hold to be kept. Branches in use keep their room: were they dropped for
+   * each other, every look at all of them would read them all again. */
+  roomForPath(threadId: string): number {
+    const idleBefore = Date.now() - THREAD_IDLE_MS;
+    let room = this.maxBytes * KEPT_PATHS_SHARE - this.pathBytes;
+    const own = this.paths.get(threadId);
+    if (own && own.usedAt > idleBefore) room += own.path.bytes;
+    for (const { path, usedAt } of this.paths.values()) {
+      if (usedAt > idleBefore) break;
+      room += path.bytes;
+    }
+    return room;
+  }
+
+  /** Stays until the transcript is loaded, which every change to it does first, or deleted, or until it is idle and its
+   * room is needed. False when there is no room. */
+  keepPath(threadId: string, path: OpenCardPath): boolean {
+    if (path.bytes > this.roomForPath(threadId)) return false;
+    this.dropPath(threadId);
+    for (const oldest of this.paths.keys()) {
+      if (this.pathBytes + path.bytes <= this.maxBytes * KEPT_PATHS_SHARE) break;
+      this.dropPath(oldest);
+    }
+    this.paths.set(threadId, { path, usedAt: Date.now() });
+    this.pathBytes += path.bytes;
+    return true;
+  }
+
+  private dropPath(threadId: string): void {
+    this.pathBytes -= this.paths.get(threadId)?.path.bytes ?? 0;
+    this.paths.delete(threadId);
+  }
+
   delete(threadId: string): void {
+    this.dropPath(threadId);
     const entry = this.entries.get(threadId);
     if (!entry) return;
     this.bytes -= entry.bytes;

@@ -10,18 +10,26 @@ import { runHeadless } from "./main.ts";
 type Rec = Record<string, any>;
 const KEY = "sk-ant-api03-test-0123456789abcdefghijklmnop";
 
-function workspace(seed: { configured?: Record<string, boolean>; available?: string[] } = {}) {
+function workspace(seed: { configured?: Record<string, boolean>; available?: string[]; refused?: string[]; verdict?: Rec | Error } = {}) {
   const config: Rec = {
     anthropic: { configured: Boolean(seed.configured?.anthropic), everyClaudeBot: true },
     openai: { configured: false }, openaiCompat: { configured: false, url: "" }, mistral: { configured: false },
   };
   const writes: Array<{ path: string; body?: Rec }> = [];
+  const checks: Rec[] = [];
   const instances = () => ["claude", "claudeApi", "openai", "openaiCompat", "mistral"].map((instanceId) => ({
     instanceId, driverKind: instanceId.startsWith("claude") ? "claudeAgent" : "openai-compat",
-    snapshot: { state: seed.available?.includes(instanceId) ? "available" : "unavailable" },
+    access: instanceId === "claude" ? "subscription" : "api",
+    snapshot: { state: seed.available?.includes(instanceId) ? "available" : "unavailable", ...(seed.refused?.includes(instanceId) ? { authenticated: false } : {}) },
   }));
   const request = vi.fn(async (path: string, init: RequestInit = {}) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    if (path === "/api/keys/test") {
+      checks.push(body);
+      const verdict = seed.verdict ?? { ok: true, check: "models", models: [] };
+      if (verdict instanceof Error) throw verdict;
+      return verdict;
+    }
     if ((init.method ?? "GET") !== "GET") writes.push({ path, ...(body ? { body } : {}) });
     if (path === "/api/config" && init.method === "PUT") {
       for (const [name, value] of Object.entries(body as Rec)) {
@@ -45,7 +53,7 @@ function workspace(seed: { configured?: Record<string, boolean>; available?: str
     const code = await runHeadless(argv, { io, env: { OPENMAUSBOT_URL: "http://127.0.0.1:19997", ...env }, request: request as any, callTool: callTool as any });
     return { code, out: out.join("\n"), err: err.join("\n") };
   };
-  return { config, writes, run };
+  return { config, writes, checks, run };
 }
 
 describe("engine set", () => {
@@ -130,11 +138,60 @@ describe("engine set", () => {
     const w = workspace();
     const unset = await w.run(["engine", "set", "claude", "--key-env", "NOT_SET", "--json"], {});
     expect(JSON.parse(unset.out)).toMatchObject({ exitCode: 2, error: "the claude key: the environment variable NOT_SET is not set" });
+    for (const swapped of ["--key-env", "--key-file"]) {
+      const { code, out, err } = await w.run(["engine", "set", "claude", swapped, "a-key-in-place-of-its-name"]);
+      expect({ code, says: /the claude key: (the environment variable is not set|its file could not be read \(not found\))/.test(err) }).toEqual({ code: 2, says: true });
+      expect(out + err).not.toContain("a-key-in-place-of-its-name");
+    }
     const both = await w.run(["engine", "set", "claude", "--key-env", "A", "--key-file", "B", "--json"]);
     expect(JSON.parse(both.out)).toMatchObject({ exitCode: 2, error: "give the key one way: --key-env VAR or --key-file FILE" });
     const dry = await w.run(["engine", "set", "claude", "--key-env", "ANTHROPIC_API_KEY", "--dry-run", "--json"]);
     expect(JSON.parse(dry.out)).toMatchObject({ dryRun: true, changed: ["key"] });
     expect(w.writes).toEqual([]);
+  });
+});
+
+describe("engine set checks a new key at its provider", () => {
+  const set = ["engine", "set", "openai", "--key-env", "ANTHROPIC_API_KEY"];
+
+  it("does not save a key the provider refuses, and says why, what to do and how to save it anyway", async () => {
+    const w = workspace({ verdict: { ok: false, reason: "rejected", status: 401 } });
+    const refused = await w.run([...set, "--rotate"]);
+    expect(refused.code).toBe(1);
+    expect(w.checks).toEqual([{ provider: "openai", key: KEY }]);
+    expect(w.writes).toEqual([]);
+    expect(refused.err).toContain("error: OpenAI refused this key (HTTP 401), so it was not saved");
+    expect(refused.err).toContain("A key with limited permissions can be refused here and still work for chat: add --no-check to save it");
+    expect(refused.err + refused.out).not.toContain(KEY);
+
+    expect((await w.run([...set, "--no-check"])).code).toBe(0);
+    expect(w.checks).toHaveLength(1);
+    expect(w.writes).toEqual([{ path: "/api/config", body: { openai: { key: KEY } } }]);
+  });
+
+  it("saves the key with a warning when the check could not be made", async () => {
+    const old = Object.assign(new Error("OpenMausBot API error (404): {}"), { status: 404 });
+    for (const [verdict, words] of [
+      [{ ok: false, reason: "unreachable" }, "the server could not reach OpenAI"],
+      [{ ok: false, reason: "unexpected", status: 500 }, "OpenAI gave an answer that does not tell (HTTP 500)"],
+      [{ ok: false, reason: "unexpected" }, "the server could not check it"],
+      [old, "this server could not check it"],
+    ] as const) {
+      const w = workspace({ verdict: verdict as Rec | Error });
+      const saved = await w.run(set);
+      expect(saved.code).toBe(0);
+      expect(saved.out).toContain(`warning: the key was saved without a check: ${words}`);
+      expect(w.writes).toHaveLength(1);
+    }
+  });
+
+  it("checks at the address the key is for, and only a key it is about to save", async () => {
+    const w = workspace();
+    await w.run(["engine", "set", "openai-compatible", "--key-env", "ANTHROPIC_API_KEY", "--base-url", "https://gw.example.com/v1"]);
+    expect(w.checks).toEqual([{ provider: "openaiCompat", key: KEY, url: "https://gw.example.com/v1" }]);
+    await w.run(["engine", "set", "openai-compatible", "--key-env", "ANTHROPIC_API_KEY", "--base-url", "https://gw.example.com/v1"]);
+    await w.run([...set, "--dry-run"]);
+    expect(w.checks).toHaveLength(1);
   });
 });
 
@@ -146,5 +203,7 @@ describe("engine list", () => {
     const human = await w.run(["engine", "list"]);
     expect(human.out).toContain("claude · claudeAgent · available");
     expect(human.out).toContain("Keys set: claude");
+    expect((await workspace({ available: ["openai", "claude"], refused: ["openai", "claude"] }).run(["engine", "list"])).out.split("\n").slice(0, 3))
+      .toEqual(["claude · claudeAgent · not signed in", "claudeApi · claudeAgent · unavailable", "openai · openai-compat · key refused"]);
   });
 });

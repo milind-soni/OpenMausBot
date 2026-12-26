@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { EVALS_LANE, PACKAGED_SERVER_LANE, vitestLane } from "./ci-linux-lanes.mjs";
 import { SELECTABLE_JOBS, SOURCE_GUARDS, vitestMatrix } from "./ci-scope.mjs";
 import { evaluate, interpolate } from "./testing/github-expression.ts";
 
@@ -88,7 +87,9 @@ describe("CI concurrency", () => {
     expect(workflow.jobs.vitest.strategy.matrix).toBe("${{ fromJSON(needs.static.outputs.vitest_matrix) }}");
     expect(workflow.jobs.vitest["timeout-minutes"]).toBe("${{ matrix.os == 'ubuntu-latest' && 25 || matrix.os == 'macos-latest' && 40 || 30 }}");
     // Ubuntu 26.04 (today's ubuntu-latest) lets bubblewrap box the Cloud e2e fixtures; the Linux shards keep 24.04.
-    expect(workflow.jobs.vitest["runs-on"]).toBe("${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}");
+    for (const [os, runner] of [["ubuntu-latest", "ubuntu-24.04"], ["windows-latest", "windows-latest"], ["macos-latest", "macos-latest"]]) {
+      expect(interpolate(workflow.jobs.vitest["runs-on"], { ...runContext(), matrix: { os }, needs: { static: { outputs: { boat: "false" } } } })).toBe(runner);
+    }
   });
 
   it("runs each selected platform's own shards, and its e2e files, from ci-scope's matrix", () => {
@@ -198,7 +199,7 @@ describe("CI concurrency", () => {
     // Windows jobs when it carries the windows label.
     expect(workflow.jobs.static.permissions).toEqual({ contents: "read", actions: "read", "pull-requests": "read" });
     const scope = workflow.jobs.static.steps.find((step: { id?: string }) => step.id === "scope");
-    expect(scope.env).toEqual({ GH_TOKEN: "${{ github.token }}", OMB_CI_LINUX_IN_STATIC: "${{ runner.environment == 'self-hosted' }}" });
+    expect(scope.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
     for (const [name, job] of Object.entries(workflow.jobs) as [string, { permissions?: unknown }][]) {
       if (name !== "static") expect(job.permissions, name).toBeUndefined();
     }
@@ -283,7 +284,7 @@ describe("CI concurrency", () => {
     expect(workflow.jobs.static.if).toBeUndefined();
     expect(workflow.jobs.static.steps[0].with["fetch-depth"]).toBe(0);
     expect(workflow.jobs.static.steps.find((step: { id?: string }) => step.id === "scope").run).toBe("node scripts/ci-scope.mjs");
-    expect(workflow.jobs.static.outputs).toEqual({
+    expect(workflow.jobs.static.outputs).toMatchObject({
       jobs: "${{ steps.scope.outputs.jobs }}",
       vitest_os: "${{ steps.scope.outputs.vitest_os }}",
       vitest_matrix: "${{ steps.scope.outputs.vitest_matrix }}",
@@ -303,7 +304,7 @@ describe("CI concurrency", () => {
     }
     expect((workflow.jobs.static.steps as { if?: string }[]).some((step) => step.if?.includes("outputs.build"))).toBe(false);
     expect(workflow.jobs.static.steps.some((step: { run?: string }) =>
-      step.run === "pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-linux-lanes.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts scripts/testing/no-shell-spawn.test.ts",
+      step.run === "pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts scripts/testing/no-shell-spawn.test.ts",
     )).toBe(true);
     for (const [name, job] of Object.entries(workflow.jobs) as [string, { needs?: string | string[]; if?: string }][]) {
       if (["static", "gate"].includes(name)) continue;
@@ -406,70 +407,63 @@ function runContext({ boat = "on", event = "pull_request", actor = "milind-soni"
   };
 }
 
+/** The required and advisory Linux jobs that follow static onto Boat, each with the runner it has on GitHub. */
+const BOAT_JOBS = { build: "ubuntu-latest", vitest: "ubuntu-24.04", "behavior-evals": "ubuntu-latest", "packaged-server": "ubuntu-latest", foss: "ubuntu-latest", "control-plane": "ubuntu-latest", gate: "ubuntu-latest" };
+
 describe("CI on Boat", () => {
-  const routed = (context: ReturnType<typeof runContext>) => ({
-    runsOn: interpolate(workflow.jobs.static["runs-on"], context),
-    name: interpolate(workflow.jobs.static.name, context),
-    timeout: interpolate(String(workflow.jobs.static["timeout-minutes"]), context),
-  });
-  const boat = { runsOn: "boat-xlarge", name: "preflight + Linux tests (Boat)", timeout: 45 };
-  const github = (timeout: number) => ({ runsOn: "ubuntu-latest", name: "preflight", timeout });
+  const staticRunner = (context: ReturnType<typeof runContext>) => interpolate(workflow.jobs.static["runs-on"], context);
+  const staticOutputs = (environment: string) => Object.fromEntries(["boat", "linux_shell"].map((name) =>
+    [name, String(interpolate(workflow.jobs.static.outputs[name], { runner: { environment } }))]));
+  const follow = (job: string, field: (job: any) => string, { environment = "self-hosted", triggering = "milind-soni", os = "ubuntu-latest" } = {}) =>
+    interpolate(field(workflow.jobs[job]), { ...runContext({ triggering }), matrix: { os }, needs: { static: { outputs: staticOutputs(environment) } } });
+  const runner = (job: any) => job["runs-on"];
+  const shell = (job: any) => job.defaults.run.shell;
 
   it.each([
     ["the owner's pull request", {}],
     ["the owner's push to main", { event: "push" }],
     ["a merge group the owner queued", { event: "merge_group" }],
-  ])("runs the static job, with the Linux work, on one Boat VM for %s", (_, run) => {
-    expect(routed(runContext(run))).toEqual(boat);
+  ])("runs the static job on a Boat VM for %s", (_, run) => {
+    expect(staticRunner(runContext(run))).toBe("boat");
   });
 
   it.each([
-    ["while BOAT_CI is not set", { boat: null }, 15],
-    ["while BOAT_CI is off", { boat: "off" }, 15],
-    ["for a fork's pull request", { head: "someone/OpenMausBot", author: "someone", actor: "someone" }, 45],
-    ["for a fork's pull request the owner started", { head: "someone/OpenMausBot", author: "someone" }, 45],
-    ["for a deleted fork's pull request", { head: null }, 45],
-    ["for a teammate's pull request on this repository", { author: "teammate", actor: "teammate" }, 45],
-    ["for the owner's pull request that a teammate pushed to", { actor: "teammate" }, 45],
-    ["for the owner's pull request that a teammate re-ran", { triggering: "teammate" }, 45],
-    ["for a push a bot made", { event: "push", actor: "github-actions[bot]" }, 45],
-    ["for the nightly run", { event: "schedule" }, 45],
-    ["for a manual run, the release lane among them", { event: "workflow_dispatch" }, 45],
-  ])("keeps every job on GitHub's runners %s", (_, run, timeout) => {
-    expect(routed(runContext(run))).toEqual(github(timeout));
+    ["while BOAT_CI is not set", { boat: null }],
+    ["while BOAT_CI is off", { boat: "off" }],
+    ["for a fork's pull request", { head: "someone/OpenMausBot", author: "someone", actor: "someone" }],
+    ["for a fork's pull request the owner started", { head: "someone/OpenMausBot", author: "someone" }],
+    ["for a deleted fork's pull request", { head: null }],
+    ["for a teammate's pull request on this repository", { author: "teammate", actor: "teammate" }],
+    ["for the owner's pull request that a teammate pushed to", { actor: "teammate" }],
+    ["for the owner's pull request that a teammate re-ran", { triggering: "teammate" }],
+    ["for a push a bot made", { event: "push", actor: "github-actions[bot]" }],
+    ["for the nightly run", { event: "schedule" }],
+    ["for a manual run, the release lane among them", { event: "workflow_dispatch" }],
+  ])("keeps every job on GitHub's runners %s", (_, run) => {
+    expect(staticRunner(runContext(run))).toBe("ubuntu-latest");
   });
 
-  it("does the Linux work in the static job only where ci-scope moved it there, without Boat's extra rights or desktop", () => {
-    const steps = workflow.jobs.static.steps as Step[];
-    const boatOnly = steps.slice(steps.findIndex((step) => step.name === "Remove what Boat installs and GitHub's runners lack"));
-    expect(boatOnly.map((step) => step.if)).toEqual([
-      "steps.scope.outputs.linux_lanes", "steps.scope.outputs.linux_lanes", "steps.scope.outputs.linux_lanes",
-      "${{ !cancelled() && steps.scope.outputs.linux_lanes }}", "failure() && steps.scope.outputs.linux_lanes",
-    ]);
-    const lanes = boatOnly.find((step) => step.run === "node scripts/ci-linux-lanes.mjs")!;
-    expect(lanes.env).toMatchObject({ OMB_CI_LINUX_LANES: "${{ steps.scope.outputs.linux_lanes }}", LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TZ: "UTC" });
-    expect(lanes.shell).toBe("setpriv --inh-caps=-all --ambient-caps=-all -- env -u DISPLAY -u XAUTHORITY bash --noprofile --norc -eo pipefail {0}");
-    expect(boatOnly.find((step) => step.run?.startsWith("sudo rm -f "))!.run).toContain("/usr/bin/bwrap");
-    // The same report and artifact as the vitest and behavior-evals jobs.
-    const report = (workflow.jobs.vitest.steps as Step[]).find((step) => step.run === "node scripts/testing/ci-retry-summary.mjs")!;
-    expect(boatOnly.find((step) => step.run === "node scripts/testing/ci-retry-summary.mjs")!.env).toEqual(report.env);
-    const upload = (workflow.jobs["behavior-evals"].steps as Step[]).find((step) => step.uses?.startsWith("actions/upload-artifact@"))!;
-    expect(boatOnly.at(-1)).toEqual({ ...upload, if: "failure() && steps.scope.outputs.linux_lanes" });
-  });
-
-  it("runs on Boat exactly the commands the Linux jobs run on GitHub's runners", () => {
-    const steps = (job: string) => workflow.jobs[job].steps as Step[];
-    const work = (job: string) => steps(job).filter((step) => step.run && step.run !== "pnpm install --frozen-lockfile").map((step) => step.run);
-    for (const entry of vitestMatrix(["ubuntu-latest"]).include.slice(0, 2)) {
-      const context = { matrix: entry, runner: { temp: "/t" } };
-      const tests = steps("vitest").find((step) => step.name === "Run tests")!;
-      const units = steps("vitest").find((step) => step.name === "Broker and Electron unit tests")!;
-      const lane = vitestLane(entry, "/t/vitest-retries.jsonl");
-      expect(lane.commands).toEqual([interpolate(tests.run!, context), ...(entry.node_tests ? [units.run] : [])]);
-      expect(lane.env).toEqual(Object.fromEntries(Object.entries(tests.env!).map(([key, value]) => [key, interpolate(value, context)])));
+  it("gives each Linux job the gate waits for a VM of its own where static had one", () => {
+    for (const [job, github] of Object.entries(BOAT_JOBS)) {
+      expect(follow(job, runner), job).toBe(job === "build" ? "boat-large" : "boat");
+      expect(follow(job, runner, { environment: "github-hosted" }), job).toBe(github);
+      expect(follow(job, runner, { triggering: "teammate" }), `${job} re-run by someone Boat refuses`).toBe(github);
     }
-    expect(EVALS_LANE.commands).toEqual(work("behavior-evals"));
-    expect(PACKAGED_SERVER_LANE.commands).toEqual(work("packaged-server"));
+    for (const job of ["vitest", "packaged-server"]) expect(follow(job, runner, { os: "windows-latest" }), job).toBe("windows-latest");
+    const elsewhere = Object.entries(workflow.jobs).filter(([name, job]) => name !== "static" && /'boat/.test((job as { "runs-on": string })["runs-on"])).map(([name]) => name);
+    expect(elsewhere.sort()).toEqual(Object.keys(BOAT_JOBS).sort());
+  });
+
+  it("runs the tests there without Boat's extra rights, display, locale or programs", () => {
+    for (const job of ["vitest", "behavior-evals", "packaged-server", "foss"]) {
+      expect(follow(job, shell), job).toBe("setpriv --inh-caps=-all --ambient-caps=-all -- env -u DISPLAY -u XAUTHORITY LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC bash -e {0}");
+      expect(follow(job, shell, { environment: "github-hosted" }), `${job}: GitHub's own default`).toBe("bash -e {0}");
+      const steps = workflow.jobs[job].steps as Step[];
+      const clean = steps.findIndex((step) => step.run === "bash scripts/ci-boat-vm.sh");
+      expect(steps[clean]!.if, job).toBe("runner.environment == 'self-hosted'");
+      expect(steps[clean - 1]!.run, job).toBe("pnpm install --frozen-lockfile");
+    }
+    for (const job of ["vitest", "packaged-server"]) expect(follow(job, shell, { os: "windows-latest" }), job).toBe("pwsh");
   });
 
   it("starts Boat VMs from no other workflow", () => {

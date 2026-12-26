@@ -6,15 +6,18 @@ whichever chat they are in.
 
 ## For people
 
-**Team files** in the Tools menu (and the sidebar's tools) opens it, only on a Team Cloud. The page lists one folder at
-a time with breadcrumbs back up, and for each file its size and its last change: *"Uploaded by Ben · 5 min ago"*,
-*"Changed by Mira with Payroll · 2 hr ago"* (Payroll changed it in a turn Mira asked for). Under the title it shows the
-space used of 5 GB.
+**Team files** in the Tools menu (and the sidebar's tools; the account menu in the [team
+layout](team-cloud.md#the-team-layout)) opens it, only on a Team Cloud. The page lists one folder at a time with
+breadcrumbs back up, and for each file its last change: *"Uploaded by Ben · 5 min ago"*, *"Changed by Mira with Payroll
+· 2 hr ago"* (Payroll changed it in a turn Mira asked for). Advanced mode adds each file's size and the space
+used of 5 GB.
 
-- **Upload** with the button or by dropping files on the list: at most 100 MB a file, 5 GB in all. An upload that does not
-  fit is refused and says why; a file with the same name is replaced only by whoever uploaded it, or an admin.
-- **New folder**, **Download**, **Rename** and **Delete**. An Owner or Admin renames and deletes anything; a member what
-  they uploaded (and a folder of theirs only when everything in it is theirs too).
+- **Upload** with the button (*Add* → *Upload files* in the team layout) or by dropping files on the list: at most 100
+  MB a file, 5 GB in all. An upload that does not fit is refused and says why; a file with the same name is replaced
+  only by whoever uploaded it, or an admin.
+- **New folder**, **Download**, **Rename** and **Delete**, and in the team layout **Move**. An Owner or Admin renames,
+  moves and deletes anything; a member what they uploaded (and a folder of theirs only when everything in it is theirs
+  too).
 - **`templates/`** is the team's template library (`server/team-templates.ts`, added from Share): everyone sees it,
   only an Owner or Admin uploads, renames or deletes anything in it there.
 - **Preview** of text, Markdown, CSV and JSON (up to 1 MB) and of PNG, JPEG, GIF and WebP pictures; anything else downloads.

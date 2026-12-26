@@ -41,12 +41,12 @@ afterEach(() => {
 });
 
 describe("Open on your phone, on a Team Cloud: the phones it opened", () => {
-  it("lists the paired phone under the code as its device and its member, with Remove", async () => {
+  it("lists the paired phone as its device and its member, with Remove", async () => {
     flushSync(() => root.render(createElement(TeamPhoneCard, { team: "Acme" })));
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     expect(fixture.api).toHaveBeenCalledWith("/api/team/phones");
-    expect(rows()[0]).toContain("Ada's iPhone · ada@acme.test");
-    expect(rows()[0]).toContain("seen 3 min ago");
+    expect(rows()[0]).toContain("Ada's iPhone");
+    expect(rows()[0]).toContain("ada@acme.test · seen 3 min ago");
     expect(host.textContent).toContain("Paired devices");
     expect(removeButtons().map((button) => button.textContent)).toEqual(["Remove"]);
   });
@@ -55,7 +55,7 @@ describe("Open on your phone, on a Team Cloud: the phones it opened", () => {
     fixture.phones = [phone("ph-ada", "Ada's iPhone", "ada@acme.test"), phone("ph-cleo", "Cleo's Pixel", "cleo@acme.test")];
     flushSync(() => root.render(createElement(TeamPhoneCard, { team: "Acme" })));
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
-    expect(rows().map((row) => row.split(" · seen")[0])).toEqual(["Ada's iPhone · ada@acme.test", "Cleo's Pixel · cleo@acme.test"]);
+    expect(rows().map((row) => row.split(" · seen")[0])).toEqual(["Ada's iPhoneada@acme.test", "Cleo's Pixelcleo@acme.test"]);
     flushSync(() => removeButtons()[1]!.click());
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     expect(fixture.api).toHaveBeenCalledWith("/api/team/phones/ph-cleo", { method: "DELETE" });
@@ -70,10 +70,11 @@ describe("Open on your phone, on a Team Cloud: the phones it opened", () => {
     expect(removeButtons()).toEqual([]);
   });
 
-  it("says when there is none yet, and shows the phone that scans the code without a reload", async () => {
+  it("lists nothing while there is none, and shows the phone that scans the code without a reload", async () => {
     fixture.phones = [];
     flushSync(() => root.render(createElement(TeamPhoneCard, { team: "Acme" })));
-    await vi.waitFor(() => expect(host.textContent).toContain("No devices paired yet."));
+    await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledWith("/api/team/phones"));
+    expect(host.textContent).not.toContain("Paired devices");
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     flushSync(() => host.querySelector<HTMLButtonElement>("[data-phone-pairing-action]")!.click());
     await vi.waitFor(() => expect(host.querySelector("[data-team-phone-code]")).not.toBeNull());
@@ -82,7 +83,7 @@ describe("Open on your phone, on a Team Cloud: the phones it opened", () => {
     fixture.phones = [phone("ph-ada", "Ada's iPhone", "ada@acme.test")];
     await vi.advanceTimersByTimeAsync(PHONE_ARRIVAL_POLL_MS);
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
-    expect(rows()[0]).toContain("Ada's iPhone · ada@acme.test");
+    expect(rows()[0]).toContain("Ada's iPhone");
   });
 
   it("shows the server's refusal instead of a silent failure", async () => {

@@ -87,11 +87,11 @@ function placedPlaceChoices(bot: Bot, current: PlaceChoice): { options: PlaceOpt
   ] };
 }
 
-export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
+/** Choosing where the bot works; `warning` is the question asked before this computer is handed over unasked. */
+export function usePlaceChooser(bot: Bot, { patch, approvalMode }: Derived) {
   const dispatch = useStoreDispatch();
   const { options, current, usingNow } = usePlaceChoices(bot);
   const [localAutoWarning, setLocalAutoWarning] = useState<{ botId: string; patch: BotPatch } | null>(null);
-  const { patch, approvalMode } = derived;
   const choosePlace = (value: PlaceChoice) => {
     if (value === current || value === "off") return;
     if (value === "local" && approvalMode === "auto") {
@@ -100,7 +100,23 @@ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
     }
     patch(value === "browser" ? { computer: "browser", browser: true } : { computer: value === "auto" ? null : value });
   };
+  const warning = (
+    <LocalComputerAutoWarning
+      open={localAutoWarning !== null}
+      onCancel={() => setLocalAutoWarning(null)}
+      onConfirm={() => {
+        const target = localAutoWarning;
+        setLocalAutoWarning(null);
+        if (!target) return;
+        dispatch({ type: "updateBot", botId: target.botId, patch: target.patch });
+      }}
+    />
+  );
+  return { options, current, usingNow, choosePlace, warning };
+}
 
+export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
+  const { options, current, usingNow, choosePlace, warning } = usePlaceChooser(bot, derived);
   return (
     <>
       <Card>
@@ -118,18 +134,9 @@ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
           ))}
         </div>
       </Card>
-      <CloudPreference bot={bot} patch={patch} />
+      <CloudPreference bot={bot} patch={derived.patch} />
       {usingNow && <p data-panel-using-now className="mx-1 text-[13px] text-ink-secondary">{t("computer.simple.usingNow", { place: usingNow })}</p>}
-      <LocalComputerAutoWarning
-        open={localAutoWarning !== null}
-        onCancel={() => setLocalAutoWarning(null)}
-        onConfirm={() => {
-          const target = localAutoWarning;
-          setLocalAutoWarning(null);
-          if (!target) return;
-          dispatch({ type: "updateBot", botId: target.botId, patch: target.patch });
-        }}
-      />
+      {warning}
     </>
   );
 }

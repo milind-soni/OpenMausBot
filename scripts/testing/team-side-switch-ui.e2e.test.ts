@@ -123,7 +123,7 @@ async function openAs(who: keyof typeof tokens, size: readonly [string, string])
     tokens.ada = (await team.pair({ email: "ada@acme.test", role: "member" })).token!;
     tokens.ben = (await team.pair({ email: "ben@acme.test", role: "member" })).token!;
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(tokens.olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(tokens.olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     for (const who of ["ada", "ben"] as const) expect((await team.as(tokens[who], "PUT", "/api/me/welcome", { welcomed: true })).status).toBe(200);
     // Each person said yes to "Add MausBot", as its card saves it: their own helper sits at the top of their sidebar.
     for (const who of ["olive", "ada", "ben"] as const) {

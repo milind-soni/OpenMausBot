@@ -748,6 +748,23 @@ describe("a run waiting on an approval nobody is there to give", () => {
     expect(JSON.parse(readFileSync(h.options.file!, "utf8")).runs[0]).toMatchObject({ status: "failed", error: stopped });
   });
 
+  it("uses its run limit beside a question its engine does not wait for, whose answer ends no other wait", async () => {
+    const h = harness();
+    const at = await started(h);
+    h.manager.handleRuntimeEvent({ ...opened("thread-1", "q1", "ask_user", "Which?", "question"), blocking: false });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
+    expect(h.manager.listRuns()[0]).not.toHaveProperty("asked");
+    h.manager.handleRuntimeEvent(opened("thread-1", "r1", "Bash"));
+    h.manager.handleRuntimeEvent({ ...resolved("thread-1", "q1", "user", "answer"), blocking: false });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "waiting" });
+    h.manager.handleRuntimeEvent(resolved("thread-1", "r1", "user"));
+    h.manager.handleRuntimeEvent({ ...opened("thread-1", "q2", "ask_user", "Which?", "question"), blocking: false });
+
+    h.setNow(at + minutes(12)); await h.manager.tick();
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "failed" });
+    await vi.waitFor(() => expect(h.interruptedTurns).toEqual([{ botId: "maus-1", threadId: "thread-1" }]));
+  });
+
   it("counts only the time it worked toward the limit once the person answers", async () => {
     const h = harness();
     const at = await started(h);
@@ -861,7 +878,7 @@ describe("cron routines use the existing persistent scheduler", () => {
     expect(h.manager.listRoutines()[0].nextRunAt).toBe(Date.parse("2026-11-01T09:00:00Z"));
   });
 
-  it("asks the computer to stay awake for the hour before a due routine and while a run is in flight", async () => {
+  it("asks the computer to stay awake for the hour before a due routine, and leaves a started run to its bot's turn", async () => {
     const h = harness(start);
     expect(h.manager.wakeHold()).toEqual({ hold: false });
     const routine = h.manager.create(input());
@@ -876,7 +893,7 @@ describe("cron routines use the existing persistent scheduler", () => {
     h.setNow(h.manager.listRoutines()[0].nextRunAt!);
     await h.manager.tick(); await h.manager.tick();
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
-    expect(h.manager.wakeHold()).toEqual({ hold: true, reason: "running" });
+    expect(h.manager.wakeHold()).toEqual({ hold: false });
   });
 
   it.each([8, 20])("catches up once with the newest slot after %i hours and counts the missed minute slots on one row", async (hours) => {
@@ -4401,7 +4418,7 @@ describe("turning a schedule back on, and a deleted bot's schedules", () => {
     const paused = "Ada is paused, so it takes no new work.";
     h.options.pausedText = (botId) => (botId === "maus-1" ? paused : null);
     h.options.held = (botId) => botId === "maus-1";
-    const routine = h.manager.create(once(start + 60_000));
+    const routine = h.manager.create({ ...once(start), schedule: { type: "interval", everyMinutes: 60, anchorAt: start + 60_000 } });
     h.setNow(start + 60_000);
     await h.manager.tick();
     h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-1", runOn: "maus", deliveryId: "d1", receivedAt: start });
@@ -4616,6 +4633,19 @@ describe("runs that report into a chat", () => {
       expect(run(lent.id)).toMatchObject({ eventSource: "wait", waitLends: true });
       for (const other of [app, hook]) expect(run(other.id)).not.toHaveProperty("waitLends");
     }
+  });
+
+  it("keeps the SDK tenant a wait's follow-up works for across a restart, and shows it on no copy of the run", () => {
+    const h = harness();
+    const event = { prompt: "[Wait finished: the build] Deploy.", botId: "maus-1", runOn: "maus" as const, receivedAt: Date.now(), waitTenant: "north" };
+    const follow = h.manager.enqueueWebhook({ ...event, webhookId: "wait:w1", webhookName: "the build", deliveryId: "w1", eventSource: "wait" });
+    const app = h.manager.enqueueWebhook({ ...event, webhookId: "trigger-1", webhookName: "Mail", deliveryId: "m1", eventSource: "app" });
+    for (const manager of [h.manager, new RoutineManager(h.options)]) {
+      expect([follow.id, app.id, "gone", undefined].map((id) => manager.waitTenantOf(id))).toEqual(["north", undefined, undefined, undefined]);
+      expect(JSON.stringify([manager.listRuns(), manager.runById(follow.id)])).not.toContain("north");
+    }
+    expect(h.emitted).not.toHaveLength(0);
+    expect(JSON.stringify([follow, h.emitted])).not.toContain("north");
   });
 
   it("finds a conversation's live run before an older finished one", async () => {
