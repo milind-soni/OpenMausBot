@@ -7,6 +7,7 @@ import { z } from "zod";
 import { sharedSignIn, type SignInLists } from "./admin-activity.ts";
 import type { AppConfig } from "./config.ts";
 import { saveConfig } from "./config.ts";
+import { connectionsChanged } from "./composio.ts";
 import {
   apiBase,
   canonicalToolkitSlug,
@@ -118,6 +119,7 @@ export function choosePersonalOrganization(cfg: AppConfig, orgId: string): Promi
     if (cfg.composio?.apiKey?.trim() !== key) throw inputError("The Composio key changed while switching, so nothing was changed. Try again.", 409);
     saveConfig({ composio: { userId: next.userId, sessionId: next.sessionId, personal: next.personal } });
     cfg.composio = { ...cfg.composio, ...next };
+    connectionsChanged(cfg);
     return cfg.composio;
   });
 }
@@ -426,6 +428,7 @@ function switchTo(cfg: AppConfig, userId: string, guard: SwitchGuard): Promise<U
     rememberChosenUser(apiKey, prepared.userId);
     saveConfig({ composio: { userId: prepared.userId, sessionId: prepared.sessionId } });
     cfg.composio = { ...cfg.composio, userId: prepared.userId, sessionId: prepared.sessionId };
+    connectionsChanged(cfg);
     return stateOf(discovery, cfg, apiKey, unaligned);
   });
 }

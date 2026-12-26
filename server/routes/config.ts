@@ -743,6 +743,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook"] as const) if (patch[key] === null) delete cfg[key];
       localVmModeChanged?.();
       postiz?.configSaved(patch);
+      if (patch.composio) composio.connectionsChanged(cfg);
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
       if (patchMayChangeEngineStatus(patch)) registry.forgetSnapshots();
       if (changingVpsAlias) {

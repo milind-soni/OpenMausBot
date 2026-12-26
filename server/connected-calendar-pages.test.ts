@@ -16,7 +16,7 @@ function fixture(answer: (slug: string, args: Record<string, unknown>) => unknow
     const text = JSON.stringify({ successful: true, data: { results: [{ tool_slug: item.tool_slug, response: { successful: true, data } }] } });
     return { status: 200, bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { content: [{ type: "text", text }] } })) };
   };
-  const session = createConnectedReads({ connected: async () => ({ gmail: false, googlecalendar: true }), relay }).session();
+  const session = createConnectedReads({ relay }).session();
   return { calls, read: () => session.events(Date.parse("2026-11-11T00:00:00Z"), Date.parse("2026-11-12T00:00:00Z")) };
 }
 

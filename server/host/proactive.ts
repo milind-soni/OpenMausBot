@@ -12,6 +12,7 @@ import { accountLimit, connectorAccessDecision } from "../../shared/connector-sc
 import type { Notification } from "../../shared/notification.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { writeFileAtomic } from "../atomic.ts";
+import { cloudPowerNow } from "../cloud-power.ts";
 import type { AppConfig } from "../config.ts";
 import { createConnectedReads, OUTLOOK_LIST_TOOL, READ_APPS, type ReadApp } from "../connected-reads.ts";
 import { evaluateConnectorTools } from "../connector-verdict.ts";
@@ -30,7 +31,7 @@ import { WATCH_EVERY_MINUTES, WATCH_INSTRUCTIONS, WATCH_NAME } from "./default-w
 import { createHelperSuggestion } from "./helper-suggestion.ts";
 import { createInboxTriage } from "./inbox-triage.ts";
 import { mainChief, proactiveOwner } from "./proactive-owner.ts";
-import { createRoutineChecks, type AccountsHere } from "./routine-checks.ts";
+import { createRoutineChecks, type ConnectedLook } from "./routine-checks.ts";
 import type { ValueKind } from "./value-ledger.ts";
 
 export { WATCH_NAME } from "./default-watch.ts";
@@ -100,11 +101,6 @@ export interface ProactiveDeps {
 export function createProactive(deps: ProactiveDeps) {
   const { store, cfg, composio } = deps;
   const reads = createConnectedReads({
-    connected: async () => {
-      if (!composio.configured(cfg)) return null;
-      const services = await composio.connectedServices(cfg);
-      return Object.fromEntries(READ_APPS.map((app) => [app, services[app]?.connected === true || (services[app]?.pending === true && "pending")])) as Record<ReadApp, boolean | "pending">;
-    },
     // Several accounts of one app: read the newest active one, as Composio refuses a read that names none. A bot limited
     // to some accounts reads one of those, named even when it is the app's only one; with none of them active the read
     // names the first anyway, so it is refused rather than run as another account, also while the lookup fails.
@@ -128,18 +124,21 @@ export function createProactive(deps: ProactiveDeps) {
     relay: (payload, session, signal) => composio.relayMcp(cfg, payload as never, session, undefined, signal),
   });
 
-  /** Each read app's accounts here, as a routine's checks pick from them: the active ones newest first, every one, and the
-   * bot's own account limit. */
-  const accountsHere = async (botId: string): Promise<Partial<Record<ReadApp, AccountsHere>>> => {
-    const scopes = store.bot(botId)?.connectorScopes;
+  /** One look for a routine's checks: what is connected, and each read app's accounts here to pick from: the active ones
+   * newest first, every one, and the bot's own account limit as it is when asked. */
+  const look = async (): Promise<ConnectedLook | null> => {
+    if (!composio.configured(cfg)) return null;
     const services = await composio.connectedServices(cfg);
-    return Object.fromEntries(READ_APPS.map((app) => {
-      const listed = services[app]?.accounts ?? [];
-      const allowed = accountLimit(scopes, app);
-      const aliases = Object.fromEntries(listed.flatMap((one) => (one.alias ? [[one.id, one.alias]] : [])));
-      return [app, { active: listed.filter((one) => /^active$/i.test(one.status)).map((one) => one.id), listed: listed.map((one) => one.id),
-        ...(allowed ? { allowed } : {}), ...(Object.keys(aliases).length ? { aliases } : {}) }];
-    }));
+    return {
+      apps: Object.fromEntries(READ_APPS.map((app) => [app, services[app]?.connected === true || (services[app]?.pending === true && "pending")])),
+      accounts: (botId) => Object.fromEntries(READ_APPS.map((app) => {
+        const listed = services[app]?.accounts ?? [];
+        const allowed = accountLimit(store.bot(botId)?.connectorScopes, app);
+        const aliases = Object.fromEntries(listed.flatMap((one) => (one.alias ? [[one.id, one.alias]] : [])));
+        return [app, { active: listed.filter((one) => /^active$/i.test(one.status)).map((one) => one.id), listed: listed.map((one) => one.id),
+          ...(allowed ? { allowed } : {}), ...(Object.keys(aliases).length ? { aliases } : {}) }];
+      })),
+    };
   };
 
   /** Connected apps are on for this bot, and its own app switches and tool grants let it read this app. */
@@ -191,7 +190,7 @@ export function createProactive(deps: ProactiveDeps) {
     settled: () => deciderEnabled(cfg) || cfg.decider?.enabled === false || cfg.decider?.provider === "off",
   });
   const checks = createRoutineChecks({
-    dataDir: deps.dataDir, reads, accounts: accountsHere, mayRead, fenced, runs, timeZone: brief.timeZone, dismissedFrom: brief.dismissedFrom,
+    dataDir: deps.dataDir, reads, look, mayRead, fenced, runs, timeZone: brief.timeZone, dismissedFrom: brief.dismissedFrom,
     report: async (found) => {
       await brief.report(found);
       if (found.gmail) suggestion.consider({ gmailConnected: found.gmail.connected, ...(found.gmail.address ? { inbox: found.gmail.address } : {}) });
@@ -199,6 +198,7 @@ export function createProactive(deps: ProactiveDeps) {
     ...(inbox ? { inbox } : {}),
     ...(composio.connectionChanges ? { connectionChanges: composio.connectionChanges } : {}),
     ...(composio.connectionStartedAt ? { connectionStartedAt: composio.connectionStartedAt } : {}),
+    sleptUntil: () => cloudPowerNow()?.sleptUntil() ?? null,
     sorted: (routineId, count) => {
       if (heldRoutineOf(deps.routines(), routineId)?.botId === owner()?.id) deps.counted?.("sorted", count);
     },
