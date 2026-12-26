@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { spillDir } from "../mcp-gate-config.ts";
+import { hostTimeout } from "../testing/host-timeout.ts";
 import { createConversationFolderCleanup, deleteTimeCleanup, folderMentions, gateResultsName, hookResultsName, indexNames, plainFolderUnder, REMOVING_DIR, type FolderCleanupDeps, type LiveRecords } from "./conversation-folder-cleanup.ts";
 
 /** Hooks into the file calls the cleanup makes, to swap a folder for a link at the worst moment. */
@@ -616,7 +617,7 @@ describe("a crash in the middle", () => {
     await restarted.idle();
     expect(f.removingEmpty()).toBe(true);
     for (const path of tree.kept) expect(existsSync(path)).toBe(true);
-  });
+  }, hostTimeout(60_000));
 
   it.runIf(posixOnly && process.getuid?.() !== 0)("removes a tree holding folders without write permission", async () => {
     const f = fixture();

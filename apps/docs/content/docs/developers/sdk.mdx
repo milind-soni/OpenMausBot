@@ -100,7 +100,7 @@ Only you can read the file it writes, and the keys are not shown again.
 
 The tenant is the company the bot works for, and one is free. If you already have one, such as `north` from the setup guide, use it here too: it can have more than one bot. The bot’s AI must be Claude, Codex, or one you use with an API key: choose it with `--model INSTANCE/MODEL`.
 
-`openmausbot platform rotate studio-help --tenant studio --out new-keys.json` replaces the keys. `platform disable` ends them and deletes the bot’s history in the SDK.
+`openmausbot platform rotate studio-help --tenant studio --out new-keys.json` replaces the keys. `platform disable` ends them and deletes the bot’s history in the SDK. To stop a customer and lose nothing, or to do all this in the app, see [Manage your customers](/docs/self-hosting/sdk-setup#manage-your-customers).
 
 ## Let a customer chat
 
@@ -122,11 +122,11 @@ const next = await chat.send(
 );
 ```
 
-Read the answer the same way as before, with `chat.watch()` and `chat.get(next.id)`.
+Read the answer the same way as before, with `chat.watch()` and `chat.get(next.id)`. [The example chat](/docs/self-hosting/sdk-setup#put-a-chat-box-in-your-product) does all of this, with a page to type in. When your server restarts, for example to update, `chat.watch()` ends with `401`: open a new session, and call `watch` with the last `cursor` you saw.
 
-- **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15.
-- **`parentId`** continues a conversation from its last finished message.
-- **`idempotencyKey`** is your own ID for the request. Send the same one again with the same request after a lost connection, and the bot isn’t asked twice.
+- **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15. Open it when the visitor opens the chat, not with every web page.
+- **`parentId`** continues a conversation from its last message, also when that one `failed` or was `cancelled`. After `busy`, use the message before it, because the bot never got this one. Without `parentId` your message starts a new conversation. Do that where there is none to continue, after `not_latest`, and after `404`: that message is [no longer stored](#errors-and-limits).
+- **`idempotencyKey`** is your own ID for the request. Send the same one again with the same request after a lost connection, and the bot isn’t asked twice. That holds for 24 hours.
 - **Browsers can’t call MausBot directly.** Pass the requests through your backend.
 
 <Callout type="warn" title="Every customer can learn what the bot knows">
@@ -183,7 +183,9 @@ await worker.run(AbortSignal.timeout(60_000), ({ state }) => console.log(state))
 ```
 
 - **`version`** is the version of your record. If the booking changed since, `authorize` says no and nothing happens.
+- **Keep the worker running.** `run` can end with an error when your MausBot server restarts, for example to update. Let systemd, Docker or your host start the worker again: it goes on with what is open.
 - **Nothing runs twice.** If the worker stops halfway, the action stays `uncertain` until your `lookup` handler finds the receipt, or you call `finish`.
+- **Save the receipt** in your own system too. MausBot can clear a finished action a day after it ended. The same proposal would then need a new approval.
 - **Keep the request with its key.** The same `idempotencyKey` with a changed request, even a new `expiresAt`, is refused with `409`. To run this file again, change the key.
 - **Wait for something first** with `wait: { event: "class.cancelled" }`, then `publish({ runId, event }, { idempotencyKey })`. Waiting uses no AI.
 - **Up to seven more steps** in `nextSteps` share one approval.
@@ -192,7 +194,8 @@ await worker.run(AbortSignal.timeout(60_000), ({ state }) => console.log(state))
 
 | `status` | What is going on |
 |---|---|
-| `starting`, `running` | The bot works on a message |
+| `starting` | The message waits for [a free place at the bot](#when-many-people-write-at-once) |
+| `running` | The bot works on it |
 | `operator_required` | The bot waits for an answer in the MausBot app |
 | `waiting`, `review` | An action waits for its event or time, or for a person |
 | `approved`, `executing` | The worker’s turn |
@@ -210,14 +213,28 @@ await worker.run(AbortSignal.timeout(60_000), ({ state }) => console.log(state))
 | `mcpAction(…)`, `browserAction(…)` | Ready-made handlers: a tool of an MCP server, or a Playwright browser |
 | `createMonitorClient(…).health()` | `ok` or `degraded`, with the reasons. Uses `monitorKey`. |
 | `createTenantRouter(…)` | Finds the right keys when you have many tenants |
-| `createAdminClient(…)` | Manages MausBot itself: bots, tasks, group chats, automations, apps. So your own app can [make a bot for each new customer](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md). Needs a token from `openmausbot token create "SDK operator" --scope admin --out operator-token`. |
+| `createAdminClient(…)` | Manages MausBot itself: bots, tasks, group chats, automations, apps. So your own app can [make a bot for each new customer](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md). From SDK 0.2.0-rc.4, `usage.tenants({ from, to })` returns [what each customer cost you](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md#read-what-each-customer-used). From the SDK after 0.2.0-rc.4, `usage.setLimits(tenant, limits)` [limits what a customer uses](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md#limit-what-a-tenant-uses). Needs a token from `openmausbot token create "SDK operator" --scope admin --out operator-token`. |
 
 [The reference](https://github.com/milind-soni/OpenMausBot/blob/main/packages/mausbot-sdk/README.md) has every field, and the HTTP addresses for other languages.
 
+## When many people write at once
+
+A bot works on several conversations at the same time: one for every 2 GB of memory your server has, at least 3 and at most 16. To change that, open **Settings** in the MausBot app in [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), then **You and your bots** → **Limits** → **Parallel threads**.
+
+When all of them are taken, a new message waits as `starting` and goes ahead by itself as soon as one is free. Messages go in the order they came, but one person’s many messages never hold up everyone else’s.
+
+A message waits two minutes at most. Then it ends as `failed`, with `failure: "busy"`. A restart of your server ends the wait the same way. The bot never got the message, so send it again, with a new `idempotencyKey`. A customer’s session can read this reason too, so your page can say that the bot is busy.
+
+A bot lets as many messages wait as it can start within the two minutes, judged by its last answers: at least four for each conversation it can work on, 50 at most. Five of them can be from one person. One more is refused at once with `429` and the code `busy`. Send it again a few seconds later, with the same `idempotencyKey`. For somebody who has nothing waiting, only the number of people ahead counts, not all their messages.
+
+Give every person their own `subject`. People who share one also share the five waiting messages and the ten new messages a minute.
+
+Before MausBot 0.1.218, messages don’t wait: one too many ends as `failed` at once.
+
 ## Errors and limits
 
-A refused request throws a `MausBotError` with a `status` and a `code`. `401`: open a new session. `409`: something changed, so read it again. `429`: wait a minute.
+A refused request throws a `MausBotError` with a `status` and a `code`. `401`: open a new session. `403` with `paused`: you [stopped this customer](/docs/self-hosting/sdk-setup#stop-a-customer-who-hasnt-paid). `409`: something changed, so read it again. `429`: wait ten seconds if the code is `busy`, otherwise up to a minute.
 
-- Ten new messages a minute for each bot, from all customers together.
+- Ten new messages a minute for each person (`subject`), and 120 for each bot. To keep what they can cost you in bounds, set a [usage cap](/docs/providers/usage) for the bot. On servers after 0.1.219 you can also [give a customer one limit](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#limit-what-a-customer-uses) for all its bots. Its messages then end as `failed` with `usage_limit`, and its session can read that, so your page can say so.
 - 120 requests a minute for each session.
-- 250 open messages and actions for each bot. Finished ones are deleted after 30 days.
+- 250 open messages and actions for each bot, and 20,000 in all. Past that, the oldest finished ones make room for new ones, a day after they ended at the earliest. New ones also clear what is older than 30 days.

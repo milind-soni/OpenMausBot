@@ -110,6 +110,8 @@ case "$*" in
   compose*" ps -q omb") echo c1 ;;
   compose*" ps -a -q omb") printf '%s' "\${FAKE_CONTAINER-c1}" ;;
   "image inspect -f {{json .Config.Env}} "*) echo "$FAKE_IMAGE_ENV" ;;
+  "image inspect -f {{.Id}} "*) printf '%s' "\${FAKE_IMAGE_ID:-}" ;;
+  "volume inspect "*) exit "\${FAKE_NO_COPY:-0}" ;;
   "image inspect -f {{index .Config.Labels "*) echo "\${FAKE_IMAGE_VERSION-v0.1.151}" ;;
   "compose exec -T omb node dist-server/bot-box/box-check.js --public=none") echo "$FAKE_BOX_CHECK"; case "$FAKE_BOX_CHECK" in *'"failed":[]'*) ;; *) exit 1 ;; esac ;;
   "inspect --format {{.State.Health.Status}} c1") echo "$FAKE_HEALTH" ;;
@@ -370,7 +372,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const boxed = run(["--domain", "maus.example.com"]);
     const downgrade = run(["--check", "--domain", "maus.example.com"], registry(""), { dir: boxed.dir });
     expect(downgrade.status).toBe(1);
-    expect(downgrade.fixes).toEqual(["This install runs its bots in the sandbox, and the version chosen (v0.1.151) has none, so it would run them without it. Name a version that has it with OMB_INSTALL_IMAGE, or add --no-sandbox to install without the sandbox, on a server you alone sign in to."]);
+    expect(downgrade.fixes).toEqual(["This install runs its bots in the sandbox, and the version chosen (v0.1.151) has none, so it would run them without it. Name a version that has it with OMB_INSTALL_IMAGE and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."]);
   });
 
   it("reads the newest release without a token, and sends one only when a test run's OMB_INSTALL_GITHUB_TOKEN gives it, never on a command line", () => {
@@ -618,7 +620,10 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const bin = join(installed.dir, "wrapper-bin");
     mkdirSync(bin);
     const log = join(installed.dir, "wrapper.log");
-    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\n[ -z "\${FAKE_NO_KEYS:-}" ] || exit 0\ncase "$*" in *"--out -"*|*"--out=-"*) echo '{"key":"omp_k"}' ;; esac\n`);
+    // As platformVerb writes them (server/headless/platform.ts); FAKE_HALF is what a lost connection leaves.
+    const keys = `${JSON.stringify({ botId: "north-sales", key: "omp_k", workerKey: "omw_w", monitorKey: "ommon_m" }, null, 2)}\n`;
+    const half = keys.slice(0, keys.indexOf("omw_w"));
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\n[ -z "\${FAKE_NO_KEYS:-}" ] || exit 0\n[ -z "\${FAKE_ERROR:-}" ] || { printf '{\\n  "ok": false,\\n  "error": "refused"\\n}\\n'; exit 5; }\ncase "$*" in *"--out -"*|*"--out=-"*) [ -z "\${FAKE_HALF:-}" ] || { [ -z "\${FAKE_STOP:-}" ] || { kill "-$FAKE_STOP" $PPID; exit 130; }; printf '%s' '${half}'; exit 1; }; printf '%s' '${keys}' ;; esac\n[ -z "\${FAKE_STOP:-}" ] || { kill "-$FAKE_STOP" $PPID; exit "\${FAKE_STOP_EXIT:-130}"; }\n`);
     chmodSync(join(bin, "docker"), 0o755);
     for (const tool of ["dirname", "mv", "rm", "sh", "mktemp", "readlink"]) {
       const found = ["/usr/bin", "/bin"].map((folder) => join(folder, tool)).find((path) => existsSync(path));
@@ -633,12 +638,12 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
 
     expect(wrapper(["status"]).status).toBe(0);
     const home = realpathSync(installed.install);
-    expect(calls().at(-1)).toBe(`${home} | docker compose exec -T omb openmausbot status`);
+    expect(calls().at(-1)).toBe(`${home} | docker compose exec -T -e OMB_HOST_COMMAND=sudo ${home}/openmausbot omb openmausbot status`);
     // Called through a link elsewhere, it still runs Compose in the install's folder.
     const linked = join(installed.dir, "linked-openmausbot");
     symlinkSync(command, linked);
     expect(wrapper(["status"], {}, linked).status).toBe(0);
-    expect(calls().at(-1)).toBe(`${home} | docker compose exec -T omb openmausbot status`);
+    expect(calls().at(-1)).toBe(`${home} | docker compose exec -T -e OMB_HOST_COMMAND=sudo ${home}/openmausbot omb openmausbot status`);
 
     // Keys never go to standard output through it, whatever that is: --out FILE is required, and Docker is not called.
     const before = calls().length;
@@ -656,8 +661,8 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(made.status, made.stderr).toBe(0);
     expect(made.stdout).toBe("");
     expect(made.stderr).toBe(`The new keys are in ${join(realpathSync(work), "north.json")}, which only its owner can read.\n`);
-    expect(calls().at(-1)).toBe(`${home} | docker compose exec -T omb openmausbot platform provision north-sales --tenant north --name Piper --out -`);
-    expect(readFileSync(join(work, "north.json"), "utf8")).toBe('{"key":"omp_k"}\n');
+    expect(calls().at(-1)).toBe(`${home} | docker compose exec -T -e OMB_KEYS_KEPT=1 -e OMB_HOST_COMMAND=sudo ${home}/openmausbot omb openmausbot platform provision north-sales --tenant north --name Piper --out -`);
+    expect(readFileSync(join(work, "north.json"), "utf8")).toBe(keys);
     expect(statSync(join(work, "north.json")).mode & 0o777).toBe(0o600);
     const taken = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out=north.json"]);
     expect(taken.status).toBe(2);
@@ -673,11 +678,44 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     symlinkSync(join(work, "target.json"), join(work, "linked.json"));
     expect(wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "linked.json", "--force"]).status).toBe(0);
     expect(readFileSync(join(work, "target.json"), "utf8")).toBe("someone else's\n");
-    expect(readFileSync(join(work, "linked.json"), "utf8")).toBe('{"key":"omp_k"}\n');
+    expect(readFileSync(join(work, "linked.json"), "utf8")).toBe(keys);
     const failed = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "lost.json"], { FAKE_FAIL: "1" });
     expect(failed.status).toBe(6);
     expect(existsSync(join(work, "lost.json"))).toBe(false);
     expect(readdirSync(work).filter((name) => name.startsWith("lost.json"))).toEqual([]);
+    const provision = (out: string, env: Record<string, string>, ...more: string[]) =>
+      wrapper(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", out, ...more], env);
+    const left = (out: string) => readdirSync(work).filter((name) => name.startsWith(out));
+    // An error printed as JSON is not a keys file: it is shown, where the result would be.
+    const error = provision("lost.json", { FAKE_ERROR: "1" }, "--json");
+    expect(error.status).toBe(5);
+    expect(JSON.parse(error.stderr)).toEqual({ ok: false, error: "refused" });
+    expect(error.stdout).toBe("");
+    expect(left("lost.json")).toEqual([]);
+    // With --json nothing is added to the result.
+    expect(provision("json.json", {}, "--json").stderr).toBe("");
+    expect(readFileSync(join(work, "json.json"), "utf8")).toBe(keys);
+    // Stopped after the keys were issued, while the bot is being tried: they are kept, since they are shown nowhere else.
+    for (const [signal, exit] of [["INT", "130"], ["TERM", "143"], ["HUP", "0"], ["TERM", "0"]] as const) {
+      const out = `stopped-${signal}-${exit}.json`;
+      const stopped = provision(out, { FAKE_STOP: signal, FAKE_STOP_EXIT: exit }, "--json");
+      expect(stopped.status, out).not.toBe(0);
+      expect(readFileSync(join(work, out), "utf8")).toBe(keys);
+      expect(stopped.stderr).toContain(`${out}, which only its owner can read.`);
+      expect(left(out)).toEqual([out]);
+    }
+    // Stopped before they arrived: they may be issued, so it says how to get new ones.
+    const early = provision("early.json", { FAKE_HALF: "1", FAKE_STOP: "INT" });
+    expect(early.status).toBe(130);
+    expect(early.stderr).toContain("early.json: this command was stopped. If the bot is installed now, its new keys are lost\n");
+    expect(early.stderr).toContain("platform rotate north-sales --tenant north --out FILE");
+    expect(left("early.json")).toEqual([]);
+    // Half of them is none: the file is not made, and it says how to issue new ones.
+    const cut = provision("cut.json", { FAKE_HALF: "1" });
+    expect(cut.status).toBe(1);
+    expect(cut.stderr).toBe(`error: the new keys could not be saved to ${join(realpathSync(work), "cut.json")}: only a part came out of the server's container\n`
+      + `hint: issue new ones with: sudo ${home}/openmausbot platform rotate north-sales --tenant north --out FILE\n`);
+    expect(left("cut.json")).toEqual([]);
 
     // A device or a pipe is refused, --force or not, before Docker is called: moving the keys there would replace it.
     const asked = calls().length;
@@ -701,7 +739,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
       expect(none.stderr).toBe(`error: the new keys could not be saved to ${join(realpathSync(work), "north.json")}: none came out of the server's container\n`
         + `hint: issue new ones with: sudo ${home}/openmausbot platform rotate north-sales --tenant north --out FILE\n`);
     }
-    expect(readFileSync(join(work, "north.json"), "utf8")).toBe('{"key":"omp_k"}\n');
+    expect(readFileSync(join(work, "north.json"), "utf8")).toBe(keys);
     expect(readdirSync(work).filter((name) => name.startsWith("north.json"))).toEqual(["north.json"]);
   });
 
@@ -780,7 +818,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const failed = run(["--domain", "maus.example.com"], { env: { FAKE_BOX_CHECK: BOX_FAILED } });
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain("MausBot's sandbox self-check did not show that a bot cannot read the server's settings (config-hidden)");
-    expect(failed.stderr).toContain("MausBot was stopped, so no bot runs until this is fixed. To see why: cd ");
+    expect(failed.stderr).toContain("MausBot was stopped, so no bot runs until this is fixed.");
     expect(failed.calls.indexOf("docker compose stop omb")).toBeGreaterThan(failed.calls.indexOf("docker compose up -d --remove-orphans"));
     expect(failed.all).not.toContain("MausBot is running at");
     const silent = run(["--domain", "maus.example.com"], { env: { FAKE_BOX_CHECK: '{"box":"bwrap","failed":[],"results":[]}' } });
@@ -798,6 +836,65 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(unpublished.stderr).toContain(`The files that prepare this server for the bots' sandbox could not be downloaded from ${FILES}.`);
     expect(unpublished.docker).not.toContain("docker compose up -d --remove-orphans");
   });
+
+  it("shows the way back and the way to the cause when the sandbox does not hold, and never offers to go on without it on a server with customers", () => {
+    const failing = { env: { FAKE_BOX_CHECK: BOX_FAILED } };
+    const offer = "; or add --no-sandbox to install without the sandbox, on a server you alone sign in to.";
+    const words = (result: ReturnType<typeof run>) => result.stderr.trim().split("\n").slice(1).join("\n").trim();
+    const why = (install: string) => `To see why, with MausBot still stopped:\n  cd ${install} && sudo docker compose run --rm --no-deps omb node dist-server/bot-box/box-check.js --public=none\nSend us what it prints. Then run this again`;
+    // A first install: there is no update to undo, and nobody's customers.
+    const first = run(["--domain", "maus.example.com"], failing);
+    expect(words(first)).toBe(`${why(first.install)}${offer}`);
+
+    // After an update, as update.sh records it (write_record) for its --rollback.
+    const state = join(first.install, ".update"), last = join(state, "last");
+    mkdirSync(state);
+    const updated = `sha256:${"b".repeat(64)}`, ran = { env: { ...failing.env, FAKE_IMAGE_ID: updated } };
+    const record = `phase=wait\ntarget_id=${updated}\n` + "version=0.1.151\nprevious_version=0.1.150\nbackup=openmausbot_data-before-update-20261110T114233Z\nstarted=2026-11-10T11:42:33Z\n";
+    writeFileSync(last, record);
+    const back = (version: string, taken: string) => `If this came with the last update, the quickest way back is:\n  sudo ${first.install}/update.sh --rollback\nIt puts back MausBot ${version} with its data as it was then${taken}. Anything newer is lost.\n\n`;
+    expect(words(run([], ran, { dir: first.dir }))).toBe(`${back("0.1.150", " (2026-11-10 11:42 UTC)")}${why(first.install)}${offer}`);
+    // No way back is promised that is not there: the copy of the data is gone, or this run put on another version than
+    // that update did.
+    for (const env of [{ ...ran.env, FAKE_NO_COPY: "1" }, { ...ran.env, FAKE_IMAGE_ID: `sha256:${"c".repeat(64)}` }]) {
+      expect(words(run([], { env }, { dir: first.dir }))).toBe(`${why(first.install)}${offer}`);
+    }
+    // A build of one's own has no version.
+    writeFileSync(last, record.replace("0.1.150", "").replace(/started=.*/, "started="));
+    expect(words(run([], ran, { dir: first.dir }))).toBe(`${back("from before that update", "")}${why(first.install)}${offer}`);
+    writeFileSync(last, record);
+
+    // With customers: the same help, and no message offers to run their bots without the sandbox.
+    const home = join(first.install, "data", ".openmausbot"), store = join(home, "platform-v1");
+    mkdirSync(store, { recursive: true });
+    const plain = { config: { Env: ["HOME=/data"] } }, digest = (letter: string) => `sha256:${letter.repeat(64)}`;
+    const refusals: Server[] = [failing, { env: { FAKE_IMAGE_ENV: '["HOME=/data"]', OMB_INSTALL_IMAGE: "ghcr.io/milind-soni/openmausbot:v0.1.150" } },
+      { env: { FAKE_INDEX: JSON.stringify({ manifests: [{ digest: digest("d"), platform: { architecture: "amd64", os: "linux" } }] }),
+        FAKE_MANIFEST: JSON.stringify({ config: { mediaType: "x", digest: digest("e") } }), FAKE_CONFIG: JSON.stringify(plain) } },
+      { env: { FAKE_PREPARE: "1" } }, { env: { FAKE_SOURCE: "missing" } }, { apparmor: null }, { userns: { max: "0" } }, { env: { FAKE_SECURITY: '["name=cgroupns"]' } }];
+    for (const refusal of refusals) expect(run([], refusal, { dir: first.dir }).all).toContain(offer);
+    // Told by the history the server keeps of them, or, in a workspace moved here without it, by its bots' API settings.
+    const signs: [string, string][] = [[join(store, "runs.db"), ""], [join(home, "bot-api.json"), JSON.stringify({ version: 1, bots: [{ botId: "north-sales", platform: { tenant: "north" } }] }, null, 2)]];
+    for (const [file, text] of signs) {
+      writeFileSync(file, text);
+      for (const refusal of refusals) {
+        const result = run([], refusal, { dir: first.dir });
+        expect(result.status).toBe(1);
+        expect(result.all).toMatch(/run this again\.$/m);
+        expect(result.all).not.toContain("--no-sandbox");
+      }
+      expect(run(["--no-sandbox"], {}, { dir: first.dir }).stdout).toContain("This server has customers of the SDK: without the sandbox its bots can read and replace their keys.");
+      rmSync(file);
+    }
+    writeFileSync(join(store, "runs.db"), "");
+    // --check without sudo can't look into the data folder, so it doesn't say there are none (root looks into any).
+    if (process.getuid?.() !== 0) {
+      chmodSync(join(first.install, "data"), 0o000);
+      try { expect(run(["--check"], { env: { FAKE_UID: "1000" }, apparmor: null }, { dir: first.dir }).all).not.toContain("--no-sandbox"); }
+      finally { chmodSync(join(first.install, "data"), 0o700); }
+    }
+    expect(words(run([], ran, { dir: first.dir }))).toBe(`${back("0.1.150", " (2026-11-10 11:42 UTC)")}${why(first.install)}.`);
+  }, 90_000); // about thirty runs of the script
 
   const box = (results: { id: string; ok: boolean; detail: string; severity?: string }[]) => JSON.stringify({
     box: "bwrap", bridge: "socat", mutate: [], passed: results.filter((result) => result.ok).length, total: results.length,
@@ -995,6 +1092,11 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const heredoc = (text: string, mark: string) => text.slice(text.indexOf(`<<'${mark}'\n`) + `<<'${mark}'\n`.length, text.indexOf(`\n${mark}\n`));
     const updater = readFileSync(UPDATE, "utf8");
     for (const mark of ["COMPOSE", "CADDY"]) expect(heredoc(updater, mark), mark).toBe(heredoc(script, mark));
+    // The openmausbot command it reads out of this script, at the tag it updates to, by these same two lines: an
+    // update.sh already on a server looks for them in every later version.
+    expect(updater).toContain(`-v start="<<'COMMAND'"`);
+    const installed = run(["--domain", "maus.example.com"]);
+    expect(readFileSync(join(installed.install, "openmausbot"), "utf8")).toBe(`${heredoc(script, "COMMAND")}\n`);
   });
 
   it("writes the Caddyfile and the server's settings the manual Compose setup uses", () => {
@@ -1006,7 +1108,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const settings = (text: string) => [...text.matchAll(/^ {6}(OMB_[A-Z_]+:.*)$/gm)].map((match) => match[1]);
     expect(settings(written)).toEqual(settings(manual));
     // The sign-in lists and mail server are passed only when .env sets them: an empty one would still be set.
-    for (const name of ["OMB_SIGNIN_EMAILS", "OMB_SIGNIN_MEMBER_EMAILS", "OMB_SIGNIN_SMTP_URL", "OMB_SIGNIN_SMTP_FROM", "OMB_PHONE_RELAY", "OMB_LICENSE_KEY"]) expect(settings(written)).toContain(`${name}:`);
+    for (const name of ["OMB_SIGNIN_EMAILS", "OMB_SIGNIN_MEMBER_EMAILS", "OMB_SIGNIN_SMTP_URL", "OMB_SIGNIN_SMTP_FROM", "OMB_PHONE_RELAY", "OMB_LICENSE_KEY", "OMB_LOOPBACK_TRUST"]) expect(settings(written)).toContain(`${name}:`);
     for (const line of ['test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]', "init: true", "shm_size: 512m", '- "80:80"', '- "443:443"',
       "- edge:/run/openmausbot", "type: tmpfs"]) {
       expect(written).toContain(line);

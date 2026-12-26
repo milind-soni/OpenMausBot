@@ -1,15 +1,10 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readJson } from "./claude-bot-settings.ts";
 
 /** `<cwd>/.mcp.json`, forwarded verbatim because --strict-mcp-config stops the CLI reading it.
  * A malformed file is ignored. */
-export function projectMcpServers(cwd: string): Record<string, unknown> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(join(cwd, ".mcp.json"), "utf8"));
-  } catch {
-    return {};
-  }
+export async function projectMcpServers(cwd: string): Promise<Record<string, unknown>> {
+  const parsed = await readJson(join(cwd, ".mcp.json"), { links: true });
   const servers = (parsed as { mcpServers?: unknown } | null)?.mcpServers;
   if (!servers || typeof servers !== "object" || Array.isArray(servers)) return {};
   const out: Record<string, unknown> = {};

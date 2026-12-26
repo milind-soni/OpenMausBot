@@ -67,6 +67,18 @@ describe("Speaker lifecycle", () => {
     expect(speaker.state).toEqual({ status: "idle" });
   });
 
+  it("tells a stream that something else took the speaker, and only that stream", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["mp3"]))));
+    const speaker = new Speaker();
+    const first = vi.fn(), second = vi.fn();
+    speaker.begin({ onCut: first });
+    speaker.begin({ onCut: second });
+    expect([first.mock.calls.length, second.mock.calls.length]).toEqual([1, 0]);
+    speaker.claimExternalVoice(() => {});
+    speaker.stop();
+    expect([first.mock.calls.length, second.mock.calls.length]).toEqual([1, 1]);
+  });
+
   it("resumes the same clip and plays the following block only after it ends", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["mp3"]))));
     const speaker = new Speaker();

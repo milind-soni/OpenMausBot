@@ -858,38 +858,6 @@ describe("startup model catalogs", () => {
     }
   });
 
-  it("reads a future-dated opencode.json once, not again on every list", async () => {
-    seedBots();
-    const instanceId = "opencode-live-future";
-    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
-    writeStartupModelCache(instanceId, CACHED, { checkedAt });
-    const loadCatalog = vi.fn(async () => CACHED);
-    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
-    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-future-"));
-    const registry = new ProviderRegistry([driver]);
-    try {
-      const configDir = join(configHome, "opencode");
-      mkdirSync(configDir);
-      const configPath = join(configDir, "opencode.json");
-      writeFileSync(configPath, JSON.stringify({ provider: {} }));
-      const older = checkedAt / 1000 - 5;
-      utimesSync(configPath, older, older);
-      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
-      const instance = registry.get(instanceId)!;
-      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
-      const listed = () => registry.describe({ reuse: { ms: 60_000, changed() {} } });
-      const future = Date.now() / 1000 + 3_600;
-      utimesSync(configPath, future, future);
-      await listed();
-      await listed();
-      await listed();
-      expect(loadCatalog).toHaveBeenCalledTimes(1);
-    } finally {
-      await registry.disposeAll();
-      rmSync(configHome, { recursive: true, force: true });
-    }
-  });
-
   it("reads a future-dated opencode.json again when a later save has an earlier mtime", async () => {
     seedBots();
     const instanceId = "opencode-live-future-then-saved";

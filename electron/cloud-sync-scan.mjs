@@ -81,14 +81,78 @@ export function caseInsensitive(root, platform = process.platform) {
   } catch { return false; }
 }
 
-export function watchFolder(root, onChange, { debounceMs = 1_000, watchImpl = watch } = {}) {
-  let timer = null;
+/**
+ * True when no scan could see this change: it is inside a folder scans skip, or an entry they skip was written in place.
+ * An entry that came, went or was renamed may have been, or have become, one they read.
+ */
+function unseenByScans(root, eventType, filename) {
+  if (typeof filename !== "string") return false;
+  const parents = filename.split(/[\\/]/);
+  const name = parents.pop();
+  if (parents.some((parent) => skipped(parent, true))) return true;
+  if (eventType !== "change" || !(skipped(name, true) || skipped(name, false))) return false;
+  try { return skipped(name, lstatSync(join(root, filename)).isDirectory()); } catch { return false; }
+}
+
+// Linux drops events past fs.inotify.max_queued_events (16,384 by default) and Node does not report the loss: this many
+// unseen changes may have cost a seen one its event.
+const MAY_HAVE_DROPPED = 1_000;
+
+export function changeInSkippedFolder(name, platform = process.platform) {
+  const parts = name.split(/[\\/]/);
+  // On Linux fs.watch reports what is in .git only while .git itself is watched; macOS and Windows watch the whole tree.
+  if (parts[0] === ".git" && (parts.length === 1 ? platform === "linux" : parts.length === 2 && ["HEAD", "config"].includes(parts[1]))) return false;
+  return parts.some((part) => skipped(part, true));
+}
+
+export function watchSettledFolder(root, onChange, options = {}) {
+  return watchFolder(root, onChange, { quietMs: QUIET_MS + 100, now: () => performance.now(), ...options });
+}
+
+const inOwnGit = (filename) => /^\.git(?:[\\/]|$)/.test(filename);
+
+/** Calls `onChange` once a burst of changes goes quiet. Changes no scan could see count only while the last seen one may
+ * still have been too fresh for a scan to carry (QUIET_MS), or when they are in the folder's own .git and `gitMoved` then
+ * answers true. */
+export function watchFolder(root, onChange, { debounceMs = 1_000, watchImpl = watch, quietMs = 0, now = Date.now, gitMoved } = {}) {
+  let timer = null, oldest = null;
   let watcher;
+  let seenAt = now(), settled = quietMs > 0, unseen = 0, eventAt = 0;
+  const schedule = (ms) => {
+    clearTimeout(timer);
+    timer = setTimeout(report, ms);
+    timer.unref?.();
+  };
+  const report = () => {
+    if (settled && !gitMoved?.()) return;
+    const at = now();
+    const rest = seenAt + quietMs - at;
+    if (quietMs && oldest !== null && rest >= 2) {
+      schedule(rest);
+      if (at - oldest < quietMs) return;
+      oldest = seenAt;
+    } else {
+      oldest = null;
+      settled = at - seenAt >= QUIET_MS;
+    }
+    unseen = 0;
+    onChange();
+  };
+  const ignore = (name) => {
+    if (gitMoved && /^\.git(?:$|[\\/](?:refs(?:$|[\\/]heads(?:$|[\\/]))|packed-refs$))/.test(name)) return false;
+    return changeInSkippedFolder(name);
+  };
   try {
-    watcher = watchImpl(root, { recursive: true }, () => {
-      clearTimeout(timer);
-      timer = setTimeout(onChange, debounceMs);
-      timer.unref?.();
+    watcher = watchImpl(root, { recursive: true, ignore }, (eventType, filename) => {
+      if (now() - eventAt >= debounceMs) unseen = 0;
+      eventAt = now();
+      const gitMetadata = !gitMoved && typeof filename === "string" && /^\.git[\\/](HEAD|config)$/.test(filename);
+      if (gitMetadata || !unseenByScans(root, eventType, filename) || ++unseen >= MAY_HAVE_DROPPED) {
+        seenAt = now();
+        oldest ??= seenAt;
+        settled = false;
+      } else if (settled ? !inOwnGit(filename) : quietMs > 0) return;
+      schedule(debounceMs);
     });
     watcher.on?.("error", () => {});
   } catch { return () => {}; }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { botsWorking } from "./bots-working.ts";
 import { withDefault } from "./runtime/questions.ts";
-import { queuedBehindPersonText, settledWaitingChip, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
+import { Store } from "./store.ts";
+import { queuedBehindPersonText, settledWaitingChip, turnRequestSettled, turnWaitedOnPerson, turnWaitsOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
 
 describe("the waiting-on-you chip once its card settles", () => {
   it.each([
@@ -115,4 +117,78 @@ describe("approvals nobody answered", () => {
     expect(note).not.toContain("step 9");
     expect(note.split("”")[0]!.length).toBeLessThan(220);
   });
+});
+
+describe.each(["conversation", "room"] as const)("a turn in a %s with cards open", (where) => {
+  function turn() {
+    const store = new Store(() => ({ instanceId: "claude", model: "m" }));
+    const bot = store.createBot({ name: "Scout" });
+    const threadId = where === "room" ? store.createGroup("Launch", [bot.id]).threadId : bot.threadId;
+    const set = (activity: "working" | "idle") =>
+      where === "room" ? store.setActivity(bot.id, activity, threadId) : store.setTaskActivity(bot.id, threadId, activity);
+    const ask = (requestId: string) => {
+      const card = store.appendMessage(threadId, { role: "bot", kind: "options", card: { title: "May I?", subtitle: "", options: ["Allow", "Deny"], requestId, requestType: "permission" } });
+      turnWaitsOnPerson(store, bot.id, threadId, requestId);
+      return () => { store.patchMessage(threadId, card.id, { card: { ...card.card!, answered: "deny", dismissed: true } }); };
+    };
+    set("working");
+    return { set, ask, settled: (requestId: string) => turnRequestSettled(store, bot.id, threadId, requestId),
+      activity: () => (store.taskByThread(bot.id, threadId) ?? store.roomActivities.of(bot.id, threadId)).activity, works: () => botsWorking(store) };
+  }
+
+  it("works again only once the last one is answered, whichever is answered first", () => {
+    const at = turn();
+    at.ask("first"); at.ask("second");
+    expect([at.activity(), at.works()]).toEqual(["waiting-on-you", false]);
+    at.settled("second");
+    expect([at.activity(), at.works()]).toEqual(["waiting-on-you", false]);
+    at.settled("first");
+    expect([at.activity(), at.works()]).toEqual(["working", true]);
+  });
+
+  it("is not kept waiting by a card that closed without an answer", () => {
+    const at = turn();
+    const drop = at.ask("dropped"); at.ask("second");
+    drop();
+    at.settled("second");
+    expect(at.activity()).toBe("working");
+  });
+
+  it("is not kept waiting by a question an earlier turn left open, nor started by its late answer", () => {
+    const at = turn();
+    at.ask("earlier");
+    at.set("idle");
+    at.settled("earlier");
+    expect(at.activity()).toBe("idle");
+    at.set("working");
+    at.ask("earlier");
+    at.set("idle");
+    at.set("working");
+    at.ask("now");
+    at.settled("now");
+    expect(at.activity()).toBe("working");
+    at.ask("later");
+    at.settled("earlier");
+    expect(at.activity()).toBe("waiting-on-you");
+  });
+
+  it("does not wait for a bot with no turn running", () => {
+    const at = turn();
+    at.set("idle");
+    at.ask("first");
+    expect(at.activity()).toBe("idle");
+  });
+});
+
+it("each bot in a room waits on its own cards", () => {
+  const store = new Store(() => ({ instanceId: "claude", model: "m" }));
+  const bots = [store.createBot({ name: "Scout" }), store.createBot({ name: "Mira" })];
+  const { threadId } = store.createGroup("Launch", bots.map((bot) => bot.id));
+  for (const bot of bots) {
+    store.setActivity(bot.id, "working", threadId);
+    store.appendMessage(threadId, { role: "bot", kind: "options", card: { title: "May I?", subtitle: "", options: ["Allow", "Deny"], requestId: bot.id, requestType: "permission" } });
+    turnWaitsOnPerson(store, bot.id, threadId, bot.id);
+  }
+  turnRequestSettled(store, bots[0]!.id, threadId, bots[0]!.id);
+  expect(bots.map((bot) => store.roomActivities.of(bot.id, threadId).activity)).toEqual(["working", "waiting-on-you"]);
 });

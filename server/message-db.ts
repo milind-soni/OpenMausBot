@@ -13,11 +13,11 @@ import { GOAL_MESSAGE_INDEXES_SQL } from "./message-db-goals.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { createAttachmentNameIndex, STORED_UPLOAD_NAME } from "./message-db-attachment-names.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
 import { attentionSelect } from "./message-db-attention.ts";
+import { PEER_NOTE_HEAD_CHARS, recallRows, SNIPPET_TOKENS } from "./message-db-recall.ts";
 import { ensureNotificationLog } from "./message-db-notification-schema.ts";
 import { ensureThreadPurges } from "./thread-purges.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageRow, messageWritten, UPDATE_MESSAGE, UPSERT_MESSAGE } from "./message-writes.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
-import { listingThreadsIsCheaper, MATCHES_IN_THREADS } from "./message-recall-scope.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
 export type { SearchHit } from "./message-search-query.ts";
 export { workingGoalRunMessages } from "./message-db-goals.ts";
@@ -25,9 +25,9 @@ export { workingGoalRunMessages } from "./message-db-goals.ts";
 const DB_FILE = () => join(DATA_DIR, "messages.db");
 /** The rows the Today page reads, and among them the failed tool calls. JSON.stringify escapes every quote inside a
  * string value, so a stored row holds the bare text "ok":false only as a real key. */
-const WORK_KINDS = "kind IN ('activity', 'digest', 'options')";
+export const WORK_KINDS = "kind IN ('activity', 'digest', 'options')";
 const OPEN_SUBAGENT = "kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'";
-const CARD_KINDS = "kind IN ('secret', 'signin', 'connector')";
+export const CARD_KINDS = "kind IN ('secret', 'signin', 'connector')";
 /** A routine's report that ended on a NEEDS INPUT question (automation-reports.ts): no card, yet it waits on the person. */
 const ROUTINE_ASK = "kind = 'text' AND json_extract(json, '$.automation.needsYou') IS NOT NULL AND json_extract(json, '$.automation.copyOf') IS NULL";
 const FAILED_CALL = "kind = 'activity' AND instr(json, '\"ok\":false') > 0";
@@ -551,15 +551,16 @@ export function openCardRows(): Array<{ threadId: string; id: string; at: number
   ).all() as Array<{ threadId: string; id: string; at: number; card: string | null; fromBotId: string | null; copyOf: string | null }>;
 }
 
+export const cardsSinceSql = (columns: string): string =>
+  `SELECT ${columns} FROM messages INDEXED BY messages_cards_at WHERE ${CARD_KINDS} AND at >= ? ` +
+  `UNION SELECT ${columns} FROM messages INDEXED BY messages_routine_asks WHERE ${ROUTINE_ASK} AND at >= ? ` +
+  `UNION SELECT ${columns} FROM messages INDEXED BY messages_work_at WHERE ${WORK_KINDS} AND kind = 'options' AND at >= ? ` +
+  "AND json_extract(json, '$.card.requestId') IS NOT NULL AND json_extract(json, '$.card.answered') IS NULL AND coalesce(json_extract(json, '$.card.dismissed'), 0) = 0";
+
 /** The conversations with a card or a routine's question asked since `since` that has not been answered, oldest first;
  * the caller reads each one. */
 export function threadsWithCardsSince(since: number): string[] {
-  const rows = prepared(
-    `SELECT DISTINCT thread_id AS threadId FROM messages INDEXED BY messages_cards_at WHERE ${CARD_KINDS} AND at >= ? ` +
-    `UNION SELECT DISTINCT thread_id AS threadId FROM messages INDEXED BY messages_routine_asks WHERE ${ROUTINE_ASK} AND at >= ? ` +
-    `UNION SELECT DISTINCT thread_id AS threadId FROM messages INDEXED BY messages_work_at WHERE ${WORK_KINDS} AND kind = 'options' AND at >= ? ` +
-    "AND json_extract(json, '$.card.requestId') IS NOT NULL AND json_extract(json, '$.card.answered') IS NULL AND coalesce(json_extract(json, '$.card.dismissed'), 0) = 0",
-  ).all(since, since, since) as Array<{ threadId: string }>;
+  const rows = prepared(cardsSinceSql("DISTINCT thread_id AS threadId")).all(since, since, since) as Array<{ threadId: string }>;
   return rows.map((row) => row.threadId);
 }
 
@@ -714,8 +715,6 @@ function peerAuthor(peerName: string | null, text: string): string | null {
   return peerName ?? peerProvenanceAuthor(text);
 }
 
-const PEER_NOTE_HEAD_CHARS = 160;
-
 const STOP_WORDS = new Set(
   "a an and are as at be by did do for from had has have how i in is it its of on or that the this to was we were what when where which who why with you your".split(" "),
 );
@@ -772,8 +771,6 @@ export function recallWords(text: string): { words: string[]; bigrams: string[] 
 /** Words first, then the CJK bigrams, each list capped on its own so a long Chinese message cannot crowd out the words. */
 export const recallTerms = (query: string): string[] => ((parts) => [...parts.words.slice(0, 16), ...parts.bigrams.slice(0, 24)])(recallWords(query));
 
-const SNIPPET_TOKENS = 48;
-
 export function readMessageText(
   threadId: string,
   messageId: string,
@@ -821,31 +818,7 @@ function rangeClause(range: RecallRange | undefined, column: string): { sql: str
 export function recallMessages(query: string, threadIds: readonly string[], limit = 12, range?: RecallRange, mode: SearchMode = "all"): RecallHit[] {
   const match = ftsQuery(query, mode);
   if (!match || !threadIds.length) return [];
-  const placeholders = threadIds.map(() => "?").join(", ");
-  const window = rangeClause(range, "m.at");
-  const threadsJson = JSON.stringify(threadIds);
-  const listed = listingThreadsIsCheaper(prepared, match, threadsJson);
-  const rows = db()
-    .prepare(
-      "SELECT m.thread_id, m.id, m.at, m.role, m.kind, json_extract(m.json, '$.from.name') AS from_name, " +
-        `json_extract(m.json, '$.peerAsk.name') AS peer_name, substr(m.text, 1, ${PEER_NOTE_HEAD_CHARS}) AS head, ` +
-        `snippet(messages_fts, 0, '[', ']', '…', ${SNIPPET_TOKENS}) AS snippet ` +
-        "FROM messages_fts CROSS JOIN messages m ON m.rowid = messages_fts.rowid " +
-        `WHERE messages_fts MATCH ?${listed ? MATCHES_IN_THREADS : ""} AND m.kind IN ('text', 'digest') AND m.thread_id IN (${placeholders})${window.sql} ` +
-        "ORDER BY (m.kind = 'digest'), bm25(messages_fts), m.at DESC LIMIT ?",
-    )
-    .all(match, ...(listed ? [threadsJson] : []), ...threadIds, ...window.params, limit) as Array<{
-    thread_id: string;
-    id: string;
-    at: number;
-    role: string;
-    kind: string;
-    from_name: string | null;
-    peer_name: string | null;
-    head: string;
-    snippet: string;
-  }>;
-  return rows.map((row) => {
+  return recallRows(match, threadIds, rangeClause(range, "at"), limit).map((row) => {
     const peer = peerAuthor(row.peer_name, row.head);
     return {
       threadId: row.thread_id,

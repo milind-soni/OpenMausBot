@@ -193,10 +193,10 @@ export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   cacheKeepWarm?: CacheKeepWarmStatus;
   /** the folder this task's turns run in, pinned on its first turn; one in its own folder moves to its bot's working folder. */
   cwd?: string | null;
-  /** Set me up was pressed here (server/setup-request.ts): the person's next line in this conversation runs as a
-   * setup request. Server-owned; a client only shows it. `by`: who pressed, where several people share the place (their
-   * reactor key); only their next line takes it, and only they see its chip. */
-  setupRequest?: { at: number; by?: string };
+  /** Set me up was pressed here (server/setup-request.ts): the person's next line runs as a setup request. Server-owned; a
+   * client only shows it. `by`: who pressed, where several people share the place (their reactor key); only their next
+   * line takes it, and only they see its chip. `greeted`: the bot asked its maker what it is for; never sent. */
+  setupRequest?: { at: number; by?: string; greeted?: true };
 }
 
 /** One thread's keep-warm window as a client shows it. Times are epoch ms. */
@@ -271,13 +271,13 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   id: string;
   /** The task selected in the UI; running turns keep their own thread id. */
   threadId: string;
-  /** Where a routine without a thread of its own reports. Absent only for a
-   * bot without threads. */
+  /** Where a routine without a thread of its own reports. Absent only for a bot without threads. */
   mainThreadId?: string;
+  mainThreadChosen?: boolean; // Someone set it as main: such a routine reports there, no longer where it last did.
   /** newest first */
   tasks?: WireTask[];
-  /** Only on `GET /api/bots?threads=page`: how many conversations each list holds for this viewer, and how many settled
-   * ones `tasks` leaves out. `runs` are an automation's run conversations, which are in none of the lists. */
+  /** `tasks` is not the whole list: how many conversations each list holds for this viewer. `runs` are an automation's run conversations; the
+   * finished ones are left out. `settledMore`: settled ones left out. On `?threads=page`, and with `?runs=active` (the stream's bot frames too) when a run was. */
   threadCounts?: { open: number; settled: number; archived: number; runs: number; settledMore: number };
   projects?: BotProject[];
   name: string;
@@ -602,7 +602,7 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** On a Team Cloud, a line in its person's inbox: who it is from and where it came from. */ inbox?: InboxItem;
   /** On a Team Cloud, under a person's room line that tagged a teammate or a department: whose inbox it reached, the bots it woke, and each tagged department or teammate who can't see the thread. */ reach?: { people: string[]; bots: string[]; unseen: string[] };
   /** A hand-off to this bot that coordinate_bots refused: nothing was sent. `reason` absent: shared with different people. */ handoffRefused?: { botId: string; name: string; reason?: "department" | "rules" }; /** thread chips: "Opened thread #Title on @X". */
-  threadRef?: { botId: string; threadId: string; title: string; machine?: import("./task-provenance.ts").ThreadMachine }; /** This row opened the thread it names (start_thread, a hand-off sent): the chat groups such rows by `turnId`, the turn that opened it, as subagents. Not the row's own `turnId`, which marks a turn's output (guardedRequestSnapshot). */ spawn?: { turnId?: string }; /** The quiet line recording hand-offs to this bot ("Mochi asked me: …"): who asked, how many it folds, their threads. */ askedBy?: { botId: string; name: string; count?: number; threadIds?: string[] };
+  threadRef?: { botId: string; threadId: string; title: string; questionRequestId?: string; machine?: import("./task-provenance.ts").ThreadMachine }; /** This row opened the thread it names (start_thread, a hand-off sent): the chat groups such rows by `turnId`, the turn that opened it, as subagents. Not the row's own `turnId`, which marks a turn's output (guardedRequestSnapshot). */ spawn?: { turnId?: string }; /** The quiet line recording hand-offs to this bot ("Mochi asked me: …"): who asked, how many it folds, their threads. */ askedBy?: { botId: string; name: string; count?: number; threadIds?: string[] };
   /** A "Sent to" row for work addressed into a room the bot `name` isn't in, so it went to the bot directly. `room`
    * names that room when this row is not in it. Clients say it in their own words; `tool.name` is the English. */
   sentDirectly?: { name: string; room?: string };
@@ -855,7 +855,7 @@ export interface WireGroup {
   lastReadMessageId?: string;
   createdAt: number;
   /** true for auto-created bot-bot channels. */
-  dm?: boolean;
+  dm?: boolean; /** Transient, on each person's copy on a Team Cloud: the newest thing said in any of its threads. */ said?: import("./room-threads.ts").RoomSaid;
   /** transient: the member currently running a turn. */
   busyBotId?: string | null;
   /** transient: when the busy member's turn started; never persisted. */
@@ -865,7 +865,7 @@ export interface WireGroup {
   pinnedCwd?: string | null;
   pinnedMessageId?: string;
   /** A team-wide group created without bots. Losing a room's last bot does not set this. */
-  peopleOnly?: true;
+  peopleOnly?: true; /** Transient, on the copy of the person who made this group on a Team Cloud: they may manage it as an admin can. */ youManage?: true;
   /** sidebar section heading this room is filed under, plus optional default-group & cross-department markers. */
   section?: string; defaultKind?: DefaultGroupKind; crossDepartment?: boolean;
   /** New user-created rooms start with setup pending. */
@@ -947,9 +947,9 @@ export interface BotAssignedSkillsWire {
 }
 
 export type ServerFrame =
-  /** Always the first frame of an event stream. `cursor` is `<stream id>:<last seq>`; `resumed`: the frames after the
-   * client's `since` follow, so it keeps what it has; otherwise it loads everything again. */
-  | { kind: "hello"; cursor: string; resumed: boolean }
+  /** Always the first frame of an event stream. `cursor` is `<stream id>:<last seq>`; `resumed`: the frames after `since`
+   * follow, else the client reloads. `showToolCalls`: Settings › Show tool calls, for a phone with no choice of its own. */
+  | { kind: "hello"; cursor: string; resumed: boolean; showToolCalls?: boolean }
   /** From a computer's companion, on a phone's own stream, when where the phone may connect changes. It has no seq. */
   | ({ kind: "companion.endpoints" } & CompanionEndpointsSnapshot)
   | { kind: "sections"; sections: string[] } | { kind: "departmentMeta"; departmentMeta: DepartmentMetaSnapshot }
@@ -988,7 +988,7 @@ export type ServerFrame =
   /** A bot's data sheet changed. Whole sheet each time. */
   | DataBroadcast
   | { kind: "bot.deleted"; botId: string }
-  /** Only on a stream opened with `?threads=page`: these conversations of the bot were deleted. A room's are not sent. */
+  /** Only on a stream opened with `?threads=page` or `?runs=active`: these conversations of the bot were deleted. A room's are not sent. */
   | { kind: "thread.deleted"; botId: string; threadIds: string[] }
   /** The whole fleet (PUT /api/bots/order) or every room (PUT /api/groups/order) in its new order; a member is sent only the ones they see. */
   | { kind: "bots.order"; botIds: string[] } | { kind: "groups.order"; groupIds: string[] } | WindowPrefFrame | { kind: "theme"; skin?: string } | /** The Apps page's catalog changed; the list is read again. */ { kind: "apps-catalog" }

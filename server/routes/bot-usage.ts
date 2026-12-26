@@ -4,7 +4,6 @@ import type { json as sendJson } from "../harness/http.ts";
 import { blockingCap, capStates, dayKey, effectiveCaps, type CapState, type UsageCapsConfig } from "../usage-caps.ts";
 import { flushUsageLedger, parseUsageRange, readLatestUsage, readUsage, summarizeUsage, type UsageRow } from "../usage-ledger.ts";
 import { PASS } from "./table.ts";
-import { notBilledShare } from "./usage.ts";
 
 interface BotUsageDeps {
   dataDir: string;
@@ -12,8 +11,12 @@ interface BotUsageDeps {
   readableFrom(threadId: string): (otherThreadId: string) => boolean;
   crossThreadReads(): boolean;
   knownThread(botId: string, threadId: string): boolean;
+  /** When the conversation was opened; undefined when that isn't known. */
+  openedAt(botId: string, threadId: string): number | undefined;
   canReadCapTotals(threadId: string): boolean;
   caps(): UsageCapsConfig | undefined;
+  /** Whether this bot's SDK customer has a cap of its own: that one is never listed here. */
+  customerCapped(botId: string): boolean;
   onPlan(instanceId: string): boolean;
   env?: NodeJS.ProcessEnv;
   now?(): Date;
@@ -55,24 +58,26 @@ export function createBotUsageRoute(deps: BotUsageDeps) {
     }
 
     await flushUsageLedger(deps.dataDir);
-    ctx.requireActive();
-    if (deps.guestDriven(ctx.threadId)) return void ctx.json(ctx.res, 403, { error: GUEST_REFUSAL });
     const now = deps.now?.() ?? new Date();
     const month = parseUsageRange(null, null, now)!;
-    let ledger: UsageRow[];
+    let ledger: UsageRow[] | null;
     try {
-      ledger = readUsage(deps.dataDir, month, { requireReadable: true });
+      ledger = await readUsage(deps.dataDir, month, { requireReadable: true });
     } catch {
-      return void ctx.json(ctx.res, 503, { error: "The usage ledger could not be read. Try again shortly." });
+      ledger = null;
     }
+    const since = new Date(deps.openedAt(ctx.botId, ctx.threadId) ?? 0);
+    const latest = await readLatestUsage(deps.dataDir, { since, now }, (row) => row.botId === ctx.botId && row.threadId === ctx.threadId
+      && Number.isFinite(row.contextTokens) && Number.isFinite(row.contextWindow));
+    ctx.requireActive();
+    if (deps.guestDriven(ctx.threadId)) return void ctx.json(ctx.res, 403, { error: GUEST_REFUSAL });
+    if (!ledger) return void ctx.json(ctx.res, 503, { error: "The usage ledger could not be read. Try again shortly." });
     const readable = usageReadableFrom(deps, ctx.botId, ctx.threadId, thread === "this" || !deps.crossThreadReads());
     const today = dayKey(now);
     const rows = ledger.filter((row) => row.botId === ctx.botId
       && (period === "month" || row.at.startsWith(today)) && readable(row.threadId));
-    const { turns, input, output, cachedInput, barTokens, costUsd, unpriced } = summarizeUsage(rows, "bot").total;
+    const { total: { turns, input, output, cachedInput, barTokens, costUsd, unpriced }, notBilled } = summarizeUsage(rows, "bot", null, null, deps.onPlan);
     const currentReadable = readable(ctx.threadId);
-    const latest = currentReadable ? readLatestUsage(deps.dataDir, now, (row) => row.botId === ctx.botId && row.threadId === ctx.threadId
-      && Number.isFinite(row.contextTokens) && Number.isFinite(row.contextWindow)) : undefined;
 
     const config = deps.caps();
     const states = capStates(config, deps.dataDir, now, deps.env, ctx.botId);
@@ -82,9 +87,9 @@ export function createBotUsageRoute(deps: BotUsageDeps) {
     const caps = exactCaps ? states.map(capHeadroom) : blocking ? [capStatus(blocking)] : [];
     return void ctx.json(ctx.res, 200, { text: JSON.stringify({
       period, thread: thread ?? "visible", timeZone: "UTC",
-      totals: { turns, input, output, cachedInput, barTokens, costUsd, unpricedTurns: unpriced, notBilled: notBilledShare(rows, deps.onPlan) },
-      context: latest ? { contextTokens: latest.contextTokens, contextWindow: latest.contextWindow } : null,
-      caps, capsComplete: exactCaps || states.length === 0, stops: caps.length ? effectiveCaps(config, deps.env).stops : null,
+      totals: { turns, input, output, cachedInput, barTokens, costUsd, unpricedTurns: unpriced, notBilled },
+      context: currentReadable && latest ? { contextTokens: latest.contextTokens, contextWindow: latest.contextWindow } : null,
+      caps, capsComplete: (exactCaps || states.length === 0) && !deps.customerCapped(ctx.botId), stops: caps.length ? effectiveCaps(config, deps.env).stops : null,
       note: "Usage covers settled turns visible to this conversation. Dollar amounts are estimates; unpriced turns have no cost estimate. When exact headroom is unavailable, only the cap that would refuse work is shown.",
     }) });
   };

@@ -81,7 +81,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     await fx.instance.adapter.interruptTurn("mcp-stop");
     await fx.recorder.until((event) => event.type === "turn.completed");
     expect(fx.recorder.events.find((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "interrupted" });
-    flushNativeLog("mcp-stop");
+    await flushNativeLog("mcp-stop");
     const sent = readFileSync(join(NATIVE_DIR, "mcp-stop.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line))
       .filter((entry) => entry.dir === "out").map((entry) => entry.msg?.method);
     expect(sent).toContain("thread/start");

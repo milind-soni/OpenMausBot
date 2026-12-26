@@ -59,13 +59,13 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
   const compact = (threadId: string, session: string, options: { signal?: AbortSignal; model?: string; selectionNow?: () => { instanceId: string; model: string } } = {}): Promise<EngineCompactResult> =>
     instance.adapter.compactSession!(threadId, { session, model: options.model ?? MODEL, ...(options.selectionNow ? { selectionNow: options.selectionNow } : {}), ...(options.signal ? { signal: options.signal } : {}) });
   const pidOf = () => calls("turn/start").at(-1)!.pid;
-  const closes = (threadId: string) => {
-    flushNativeLog(threadId);
+  const closes = async (threadId: string) => {
+    await flushNativeLog(threadId);
     return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line))
       .filter((entry) => entry.source === "codex.session").map((entry) => entry.msg);
   };
-  const decisions = (threadId: string) => {
-    flushNativeLog(threadId);
+  const decisions = async (threadId: string) => {
+    await flushNativeLog(threadId);
     return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line))
       .filter((entry) => entry.source === "codex.instructions").map((entry) => entry.msg);
   };
@@ -154,8 +154,8 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
     expect(signedIn.events.filter((event) => event.type === "turn.retrying")).toEqual([]);
     expect(calls("thread/inject_items")).toHaveLength(1);
     expect(calls("thread/start")).toHaveLength(1);
-    expect(decisions("t-chatgpt-budget").at(-1)).toMatchObject({ instructions: "inject", limit: CODEX_CHATGPT_INSTRUCTION_LIMIT });
-    expect(closes("t-chatgpt-budget")).toEqual([]);
+    expect((await decisions("t-chatgpt-budget")).at(-1)).toMatchObject({ instructions: "inject", limit: CODEX_CHATGPT_INSTRUCTION_LIMIT });
+    expect(await closes("t-chatgpt-budget")).toEqual([]);
     await instance.dispose();
 
     writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "synthetic-key" }));
@@ -194,7 +194,7 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
     expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("login") });
     expect(calls("thread/compact/start")).toEqual([]);
     expect(alive(pid)).toBe(false);
-    expect(closes(threadId).at(-1)).toMatchObject({ close: expect.stringContaining("login") });
+    expect((await closes(threadId)).at(-1)).toMatchObject({ close: expect.stringContaining("login") });
   });
 
   it("refuses when the account changed while its configuration was being read, before the request is sent", async () => {
@@ -387,20 +387,20 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
       const { threadId, session, pid } = await kept({ FAKE_CODEX_COMPACT: mode });
       await expect(compact(threadId, session)).resolves.toMatchObject({ ok: false, reason: expect.stringContaining("refused") });
       expect(alive(pid)).toBe(false);
-      expect(closes(threadId).at(-1)).toMatchObject({ close: expect.stringContaining("compaction not completed") });
+      expect((await closes(threadId)).at(-1)).toMatchObject({ close: expect.stringContaining("compaction not completed") });
     });
   });
 
   it("settles on the compaction's own turn, not on a helper thread's completion or usage", async () => {
     const hold = join(scratch, "compact-hold");
     const { threadId, session } = await kept({ FAKE_CODEX_COMPACT_HELPER: "1", FAKE_CODEX_COMPACT_HOLD_FILE: hold });
-    flushNativeLog(threadId);
+    await flushNativeLog(threadId);
     rmSync(join(NATIVE_DIR, `${threadId}.ndjson`), { force: true });
     writeFileSync(hold, "");
     let finished = false;
     const pending = compact(threadId, session).then((result) => { finished = true; return result; });
     await until(() => {
-      flushNativeLog(threadId);
+      void flushNativeLog(threadId);
       const file = join(NATIVE_DIR, `${threadId}.ndjson`);
       return existsSync(file) && readFileSync(file, "utf8").includes('"itemType":"marker"');
     }, "the notification the app-server sent after the helper's");

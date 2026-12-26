@@ -10,10 +10,10 @@ import { pathToFileURL } from "node:url";
 
 const ENTERPRISE = join(import.meta.dirname, "..", "..", "enterprise", "server");
 
-export function tenantLicence(tenants: number): { dir: string; licenseKey: string } {
+export function tenantLicence(tenants: number, expires: string | null = null): { dir: string; licenseKey: string } {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const x = String(publicKey.export({ format: "jwk" }).x);
-  const claims = { v: 1, customer: "Fixture", features: [], issued: "2026-01-01", expires: null, tenants };
+  const claims = { v: 1, customer: "Fixture", features: [], issued: "2026-01-01", expires, tenants };
   const part = Buffer.from(JSON.stringify(claims), "utf8").toString("base64url");
   const signature = sign(null, Buffer.from(part, "utf8"), createPrivateKey(privateKey.export({ format: "pem", type: "pkcs8" })));
   const dir = mkdtempSync(join(tmpdir(), "omb-tenant-licence-"));

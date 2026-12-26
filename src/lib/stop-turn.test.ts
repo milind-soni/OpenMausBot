@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runtimeFrameAction } from "@/state/store";
 import type { RuntimeEvent } from "../../shared/runtime-events";
-import { forgetStops, sendStop, STOP_REPEAT_MS } from "./stop-turn";
+import { forgetStops, onStopPressed, sendStop, STOP_REPEAT_MS } from "./stop-turn";
 
 const frame = (type: string, turnId: string, threadId = "thread-1") =>
   ({ eventId: `e-${Math.random()}`, provider: "fake", threadId, turnId, createdAt: "", type, ok: true }) as unknown as RuntimeEvent;
@@ -45,6 +45,20 @@ describe("Stop", () => {
     vi.advanceTimersByTime(STOP_REPEAT_MS - 1);
     sendStop(api, action, vi.fn());
     expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells who listens at once, before the server answers, and only for a Stop that is sent", () => {
+    const api = vi.fn(() => new Promise<never>(() => {}));
+    const pressed = vi.fn();
+    const off = onStopPressed(pressed);
+    const action = { type: "interrupt", botId: "bot-1", threadId: "thread-1" } as const;
+    sendStop(api, action, vi.fn());
+    sendStop(api, action, vi.fn());
+    expect(pressed.mock.calls).toEqual([["thread-1"]]);
+    off();
+    vi.advanceTimersByTime(STOP_REPEAT_MS);
+    sendStop(api, action, vi.fn());
+    expect(pressed).toHaveBeenCalledTimes(1);
   });
 
   it("takes a later, deliberate Stop", () => {

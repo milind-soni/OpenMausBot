@@ -211,3 +211,41 @@ it("names a bot left behind on any refusal, never deleting one whose Bot API sta
   await expect(quiet.admin.bots.provision(input)).rejects.toMatchObject({ code: "tenant_mismatch", leftBehind: { botId: "north-sales" } });
   expect(quiet.calls.filter((call) => call.endsWith("bot-api false"))).toEqual([]);
 });
+
+it("reads, sets and removes a tenant's own limits, and names a tenant that isn't there", async () => {
+  const north = { tenant: "north", limits: { monthlyUsd: 50 }, used: { dailyUsd: 1, monthlyUsd: 2, dailyTokens: 3, monthlyTokens: 4 }, reached: false };
+  const calls: unknown[] = [];
+  const admin = createAdminClient({ endpoint, token, fetch: async (url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push([init?.method, String(url).slice(endpoint.length), body]);
+    if (body?.tenant === "nroth") return Response.json({ error: "unknown_tenant", message: "No bot on this server is installed for nroth." }, { status: 404 });
+    return Response.json(body ? { customer: body.limits && north } : { customers: [north] });
+  } });
+  expect(await admin.usage.limits()).toEqual([north]);
+  expect(await admin.usage.setLimits("north", { monthlyUsd: 50 })).toEqual(north);
+  expect(await admin.usage.setLimits("north", null)).toBeNull();
+  await expect(admin.usage.setLimits("nroth", { monthlyUsd: 50 })).rejects.toMatchObject({ status: 404, code: "unknown_tenant" });
+  await expect(admin.usage.setLimits("", { monthlyUsd: 50 })).rejects.toThrow();
+  const path = "/api/usage/caps/customers";
+  expect(calls).toEqual([["GET", path, undefined], ["PUT", path, { tenant: "north", limits: { monthlyUsd: 50 } }], ["PUT", path, { tenant: "north", limits: null }],
+    ["PUT", path, { tenant: "nroth", limits: { monthlyUsd: 50 } }]]);
+});
+
+it("reports what every tenant used between two days, with work for no tenant apart and nothing else of the answer", async () => {
+  const group = { key: "customer:north", label: "north", turns: 3, input: 900, cachedInput: 100, output: 50, costUsd: 0.5, estimatedUsd: 0.25,
+    notBilledUsd: 0.125, unpriced: 1, billableUsd: 1.5, unbillable: 2, barTokens: 850 };
+  const other = { key: "customer:", label: "", turns: 1, input: 10, cachedInput: 0, output: 5, costUsd: null, estimatedUsd: null, unpriced: 1, billableUsd: null };
+  let billing: { currency: string } | null = { currency: "EUR" };
+  const admin = createAdminClient({ endpoint, token, fetch: async (url, init) => {
+    expect(String(url)).toBe(endpoint + "/api/usage?from=2026-12-01&to=2026-12-31&groupBy=customer");
+    expect(init?.method).toBe("GET");
+    return Response.json({ from: "2026-12-01T00:00:00.000Z", to: "2026-12-31T23:59:59.999Z", groups: [group, other], total: group, billing, budget: { spentUsd: 9 }, caps: [] });
+  } });
+  const december = { from: "2026-12-01", to: "2026-12-31" };
+  expect(await admin.usage.tenants(december)).toEqual({ from: "2026-12-01T00:00:00.000Z", to: "2026-12-31T23:59:59.999Z", currency: "EUR", tenants: [
+    { tenant: "north", turns: 3, inputTokens: 900, cachedInputTokens: 100, outputTokens: 50, costUsd: 0.5, estimatedUsd: 0.25, notBilledUsd: 0.125, unpricedTurns: 1, billable: 1.5, unbillableTurns: 2 },
+    { tenant: null, turns: 1, inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: null, estimatedUsd: 0, notBilledUsd: 0, unpricedTurns: 1, billable: null, unbillableTurns: 0 },
+  ] });
+  billing = null;
+  expect(await admin.usage.tenants(december)).toMatchObject({ currency: null });
+});

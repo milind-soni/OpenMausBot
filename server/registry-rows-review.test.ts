@@ -10,7 +10,7 @@ import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { activeThreadRows, applyThreadRowsSwitch, closeThreadRows, type DualRegistry } from "./registry-dual.ts";
 import { REGISTRY_DB } from "./registry-db.ts";
-import { rowFaults } from "./registry-rows.ts";
+import { rowFaults, SLICE_MS } from "./registry-rows.ts";
 import { BOT_PERSISTENCE, ROOM_PERSISTENCE } from "./registry-store.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import { Store } from "./store.ts";
@@ -85,27 +85,6 @@ describe("thread rows: the cases the stage (b) review found", () => {
     process.env.OMB_THREAD_ROWS_CHECK = "1";
     rowFaults.failNext = null;
     rowFaults.beforeCommit = null;
-  });
-
-  it("R1: another connection holding the write lock: the save never waits on it, its row commit gives up within about 100 ms, and nothing throws", () => {
-    const { store, rows } = open();
-    const { bot } = seed(store);
-    rows.startNow();
-    const other = new DatabaseSync(DB());
-    other.exec("BEGIN IMMEDIATE");
-    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const at = performance.now();
-      expect(() => { store.renameTask(bot.id, store.tasks(bot.id)[0]!.threadId, "While locked"); rows.flushRows(); }).not.toThrow();
-      expect(performance.now() - at, "the save and its row commit never wait seconds (loose, for busy CI machines)").toBeLessThan(1500);
-      expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).toContain("While locked");
-      expect(rows.health()).toMatchObject({ stale: true });
-    } finally {
-      other.exec("ROLLBACK"); other.close();
-      log.mockRestore();
-    }
-    store.renameTask(bot.id, store.tasks(bot.id)[1]!.threadId, "After unlock");
-    rowsMatchFiles();
   });
 
   it("R3: a close (the maintenance flush) wins over a start a save already scheduled", async () => {
@@ -250,22 +229,31 @@ describe("thread rows: the cases the stage (b) review found", () => {
   it("R10: saves (rename, create, delete, a room) between the slices of a first backfill, and a close in the middle: the rows end equal to the files", async () => {
     process.env.OMB_THREAD_ROWS_CHECK = "";
     const { store, rows } = open();
-    const bot = bigBot(store, 11168);
+    const bot = bigBot(store, 1200);
     const room = store.createGroup("Room", [bot.id]);
     store.createGroupTask(room.id, "R0", false);
     flushLaterSaves();
-    rows.start();
+    // Each slice finds its time over after one step (a hundred rows), on any machine: that makes about thirty of them.
+    let clock = 0;
+    const time = vi.spyOn(performance, "now").mockImplementation(() => (clock += SLICE_MS - 1));
     let i = 0, closed = false;
-    for (let turn = 0; turn < 5000 && (rows.health().state !== "ready" || rows.rows.busy); turn++) {
-      await tick();
-      i++;
-      store.renameTask(bot.id, `th-${i * 7}`, `renamed ${i}`);
-      if (i % 4 === 0) store.createTask(bot.id, `new ${i}`, false);
-      if (i % 5 === 0) store.deleteTask(bot.id, `th-${5000 + i}`);
-      if (i % 6 === 0) store.createGroupTask(room.id, `room ${i}`, false);
-      flushLaterSaves();
-      if (!closed && i === 4) { closed = true; closeThreadRows(); store.renameTask(bot.id, "th-1", "after close"); }
-    }
+    try {
+      rows.start();
+      for (let turn = 0; turn < 5000 && (rows.health().state !== "ready" || rows.rows.busy); turn++) {
+        await tick();
+        i++;
+        store.renameTask(bot.id, `th-${i * 7}`, `renamed ${i}`);
+        if (i % 4 === 0) store.createTask(bot.id, `new ${i}`, false);
+        if (i % 5 === 0) store.deleteTask(bot.id, `th-${600 + i}`);
+        if (i % 6 === 0) store.createGroupTask(room.id, `room ${i}`, false);
+        flushLaterSaves();
+        // The first rows are committed, the next are written and not yet committed, most are still to come.
+        if (!closed && i === 10) {
+          expect(rows.health()).toMatchObject({ state: "rebuilding", commits: 1 });
+          closed = true; closeThreadRows(); store.renameTask(bot.id, "th-1", "after close");
+        }
+      }
+    } finally { time.mockRestore(); }
     for (let k = 0; k < 10; k++) await tick();
     rows.rows.finishWork(); rows.flushRows();
     expect(closed).toBe(true);

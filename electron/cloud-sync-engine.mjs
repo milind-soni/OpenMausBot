@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { RESERVE_BYTES, clashPath, foldKey, neverFromCloud, validWirePath, windowsProblem } from "./cloud-sync-rules.mjs";
-import { planOutputs, planShare } from "./cloud-sync-plan.mjs";
+import { groupTogether, planOutputs, planShare } from "./cloud-sync-plan.mjs";
 import { caseInsensitive, scanPc, sha256File } from "./cloud-sync-scan.mjs";
 import { SyncAuthError } from "./cloud-sync-client.mjs";
 import { CloudAsleepError } from "./cloud-power.mjs";
@@ -24,32 +24,42 @@ export function passStopper(error) {
     || (error?.name === "TypeError" && /fetch/i.test(String(error.message)));
 }
 
+const smallestFirst = (a, b) => a.size - b.size;
 const defaultFree = (dir) => { const stats = fs.statfsSync(dir); return stats.bavail * stats.bsize; };
 
+/** At most `size` items at a time. Items that `work` answers with are done next. */
 async function inPool(items, size, work) {
-  let next = 0, stop = null;
-  const runner = async () => {
-    while (next < items.length && !stop) {
-      const item = items[next++];
-      try { await work(item); } catch (error) { stop ??= error; }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, runner));
+  const waiting = [...items];
+  let running = 0, stop = null;
+  await new Promise((resolve) => {
+    const one = async (item) => {
+      try { waiting.unshift(...(await work(item)) ?? []); } catch (error) { stop ??= error; }
+      running--;
+      more();
+    };
+    const more = () => {
+      while (!stop && running < size && waiting.length) { running++; void one(waiting.shift()); }
+      if (!running) resolve();
+    };
+    more();
+  });
   if (stop) throw stop;
 }
 
 /** Each action once; a failure is this file's (three in a row show as the folder's problem), unless it stops the pass. */
 async function carryOut(ctx, actions, work) {
-  await inPool(actions, CONCURRENCY, async (action) => {
-    try {
-      await work(action);
-      ctx.state.cleared(ctx.folder.id, action.path);
-    } catch (error) {
-      if (passStopper(error)) throw error;
-      const message = String(error?.message ?? error);
-      if (ctx.state.failed(ctx.folder.id, action.path, message) >= 3) ctx.result.problem ??= `${action.path}: ${message}`;
-    }
-  });
+  await inPool(actions, CONCURRENCY, (action) => carryOne(ctx, action, work));
+}
+
+async function carryOne(ctx, action, work) {
+  try {
+    await work(action);
+    ctx.state.cleared(ctx.folder.id, action.path);
+  } catch (error) {
+    if (passStopper(error)) throw error;
+    const message = String(error?.message ?? error);
+    if (ctx.state.failed(ctx.folder.id, action.path, message) >= 3) ctx.result.problem ??= `${action.path}: ${message}`;
+  }
 }
 
 /**
@@ -70,11 +80,20 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
   result.done = result.files - plan.uploads.length;
   state.recordBase(folder.id, plan.records, plan.forgets);
   // Smallest first, so one file that does not fit cannot hold the small ones back.
-  await carryOut(ctx, plan.uploads.sort((a, b) => a.size - b.size), async (action) => {
-    const sent = await send(ctx, action);
-    if (sent === "full") { result.waitingBytes += action.size; return; }
-    state.setBase(folder.id, action.path, action);
-    result.done++;
+  await inPool(groupTogether(plan.uploads.sort(smallestFirst), client.roomTogether()), CONCURRENCY, async ({ together, files: uploads }) => {
+    const answers = together ? await client.uploadTogether(folder.id, uploads).catch((error) => {
+      if (passStopper(error)) throw error;
+      return [];
+    }) : [];
+    state.recordBase(folder.id, uploads.filter((_, index) => answers[index]?.ok));
+    for (const [index, upload] of uploads.entries()) {
+      await carryOne(ctx, upload, async (action) => {
+        const sent = await send(ctx, action, answers[index]);
+        if (sent === "full") { result.waitingBytes += action.size; return; }
+        if (!answers[index]?.ok) state.setBase(folder.id, action.path, action);
+        result.done++;
+      });
+    }
   });
   if (plan.deletes.length) {
     if (plan.ask && approveDeletes == null) result.pendingDeletes = plan.deletes.length;
@@ -89,13 +108,14 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
 }
 
 /** This computer's version wins: a change a bot made on My Cloud since the listing is replaced too (its copy goes to the trash there). */
-async function send(ctx, action, again = true) {
-  const sent = await ctx.client.upload({ folderId: ctx.folder.id, path: action.path, file: action.file, size: action.size, sha256: action.sha256, baseSha256: action.baseSha256 });
+async function send(ctx, action, answer = null, again = true) {
+  const sent = answer ?? await ctx.client.upload({ folderId: ctx.folder.id, path: action.path, file: action.file, size: action.size, sha256: action.sha256, baseSha256: action.baseSha256 });
+  if (sent.error) throw sent.error;
   if (sent.ok) return "ok";
   if (sent.full) return "full";
   if (sent.conflict) {
     if (sent.current?.sha256 === action.sha256) return "ok";
-    if (again) return send(ctx, { ...action, baseSha256: sent.current?.sha256 ?? null }, false);
+    if (again) return send(ctx, { ...action, baseSha256: sent.current?.sha256 ?? null }, null, false);
     throw new Error("It kept changing on My Cloud; it will be sent again.");
   }
   throw new Error("My Cloud gave an answer this app does not understand.");
@@ -120,9 +140,21 @@ export async function fetchOutputs({ client, state, folder, local, platform = pr
   result.files = cloud.size;
   result.done = cloud.size - downloads.length;
   state.recordBase(folder.id, records);
-  await carryOut(ctx, downloads, async (action) => {
-    if (await receive(ctx, action) === "full") { result.waitingBytes += action.size; return; }
+  const land = (download, content = null) => carryOne(ctx, download, async (action) => {
+    if (await receive(ctx, action, content) === "full") { result.waitingBytes += action.size; return; }
     result.done++;
+  });
+  const room = client.fetchesTogether() && downloads.length > 1 ? freeBytes(local) - RESERVE_BYTES : 0;
+  await inPool(groupTogether(downloads.sort(smallestFirst), room), CONCURRENCY, async ({ files }) => {
+    if (files.length === 1) return land(files[0]);
+    const alone = new Set(files);
+    if (files.reduce((bytes, { size }) => bytes + size, RESERVE_BYTES) < freeBytes(local)) {
+      for await (const { file, content } of client.downloadTogether(folder.id, files)) {
+        alone.delete(file);
+        await land(file, content);
+      }
+    }
+    return [...alone].map((file) => ({ files: [file] }));
   });
   result.status = result.waitingBytes ? "waiting" : result.problem ? "problem" : result.done < result.files ? "copying" : "synced";
   return result;
@@ -158,7 +190,8 @@ function localFile(ctx, wire) {
   return file;
 }
 
-async function receive(ctx, { path: wire, sha256, size, replace, beside }) {
+/** `content`: the file as it came in a shared request; without it, the file is downloaded on its own. */
+async function receive(ctx, { path: wire, sha256, size, replace, beside }, content) {
   const { client, folder, state } = ctx;
   if (ctx.freeBytes(ctx.local) - size < RESERVE_BYTES) return "full";
   let target = localFile(ctx, wire);
@@ -171,7 +204,8 @@ async function receive(ctx, { path: wire, sha256, size, replace, beside }) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const tag = createHash("sha256").update(`${folder.id}\n${wire}`).digest("hex").slice(0, 8);
   const temporary = path.join(path.dirname(target), `.${path.basename(target).slice(0, 180)}${TEMP_TAG}${tag}`);
-  const sent = await client.download(folder.id, wire, temporary, size);
+  if (content) await fs.promises.writeFile(temporary, content, { mode: 0o600 }).catch((error) => { fs.rmSync(temporary, { force: true }); throw error; });
+  const sent = content ? { sha256 } : await client.download(folder.id, wire, temporary, size);
   const got = await sha256File(temporary);
   if (got !== (sent.sha256 ?? sha256)) { fs.rmSync(temporary, { force: true }); throw new Error("The download was damaged; it will be fetched again."); }
   await ctx.markDownloaded(temporary);

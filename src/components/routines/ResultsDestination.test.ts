@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
-import { ResultsDestination, resultsOfPlace, RoutineAudience, type RoutinePlace } from "./ResultsDestination";
+import { previousResultsThread, ResultsDestination, resultsOfPlace, RoutineAudience, type RoutinePlace } from "./ResultsDestination";
 
 const bot = {
   id: "pepper", projects: [{ id: "management", name: "OMB management" }],
@@ -29,6 +29,16 @@ describe("routine result destination", () => {
   it("names the previous thread in the default option when it is available", () => {
     const html = renderToStaticMarkup(createElement(ResultsDestination, { bot, value: null, lastReportedThreadId: "health", onChange: vi.fn() }));
     expect(html).toContain("Same thread as last time (Fleet health)");
+  });
+
+  it("names the main thread someone set as the default, not the thread it last used", () => {
+    const pinned = { ...bot, mainThreadId: "main", mainThreadChosen: true } as Bot;
+    const html = renderToStaticMarkup(createElement(ResultsDestination, { bot: pinned, value: null, lastReportedThreadId: "health", onChange: vi.fn() }));
+    expect(html).toContain('<option value="new" selected="">The bot&#x27;s main thread</option>');
+    expect(html).not.toContain("last time");
+    expect(html).not.toContain("last thread");
+    expect(previousResultsThread(pinned, "health")).toBe("main");
+    expect(previousResultsThread({ ...pinned, mainThreadChosen: false }, "health")).toBe("health");
   });
 
   it("preserves a legacy destination on unrelated edits", () => {

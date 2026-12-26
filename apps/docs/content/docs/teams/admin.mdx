@@ -1,82 +1,72 @@
 ---
 title: Run your team
-description: Invite people, set rules, and see activity and spending.
+description: Invite people, set rules and limits, and see who changed what.
 ---
 
-If you’re an Owner or Admin, you run the team from two places. Bot access, spending and apps are in MausBot, under **Settings**. People, rules and activity are on a web page called Team admin: open **Settings** → **People** and press **Open Team admin**. Sign in there with the email you use in MausBot.
+If you’re an Owner or Admin, click your name at the bottom and choose **Team**. Inviting, roles and billing open on the website, where you sign in with the same email.
+
+<Shot name="team-people" alt="Team: each person with what they used this month, then the team’s spending and limit, then Pause all bots, History and the rules" />
 
 ## Invite and remove people
 
-In **Settings** → **People**, press **Invite people**. It opens the team’s People page in your browser. Each person signs in with exactly the address you invite. If the plan has no seat left, the Owner presses **Add seats** first.
+Press **Invite people**. Each person signs in with exactly the address you invite. If the plan has no seat left, the Owner adds one first.
 
-You remove people on the same page, and the Owner changes roles there. Someone you remove is signed out within minutes, and what was [theirs alone](/docs/teams/who-sees-what#when-someone-leaves) is deleted. The automations they made for the team keep running.
+To remove someone, click them under **People** and choose **Remove from Ada’s Pottery**. If you’re the Owner, it says **Change role or remove**. They are signed out within minutes, and what was [theirs alone](/docs/teams/who-sees-what#when-someone-leaves) is deleted. Automations they made for the team keep running.
 
 ## Choose a role
 
 | | Member | Admin | Owner |
 |---|---|---|---|
-| Use the bots shared with them, and make their own | Yes | Yes | Yes |
-| Connect their own apps | Yes | Yes | Yes |
-| Change any team bot, and who can use it | | Yes | Yes |
+| Make bots, and use the ones shared with them | Yes | Yes | Yes |
+| Change every team bot, and who can use it | | Yes | Yes |
 | Connect the team’s AI, and apps for everyone | | Yes | Yes |
-| Invite people, set rules, see activity and spending | | Yes | Yes |
-| Change seats and the plan | | | Yes |
+| Invite people, set rules and limits | | Yes | Yes |
+| Change roles, seats and the plan | | | Yes |
 
-The People page calls a Member **User**. No role opens another person’s private chats.
+The website calls a Member **User**. No role opens another person’s private conversations.
 
 ## Decide who can use a bot
 
-**Bot access**, also in **Settings** → **People**, has two views:
+**Bots** lists every bot, its owner and who can use it. Click one to [share it](/docs/teams/bots#share-it) with more people or fewer.
 
-- **By bot** shows who can find each bot. Open one to share it with more people or fewer.
-- **By person** shows the bots one person has. Set each to **View only**, **Chat** or **Edit and share**.
+Or click somebody under **People** to give them a bot. **Hand over their 3 bots** makes a colleague the owner of all of them. The former owner keeps only what is shared with everyone or with their department.
 
-<Shot name="team-people" alt="Bot access, by bot: most bots are for everyone in the team, and three only for the people added" />
+If you take a bot away from someone, the scheduled automations they made with it are switched off, not deleted. A webhook they made keeps working until you delete it.
 
-Someone with **View only** can ask to chat from inside the bot’s chat. The bot’s owner answers.
+**Pause all bots** stops them all at once, until you press **Resume**. To pause one, open its settings and choose **More**. A question it asked comes back when you resume it. A request for approval doesn’t. A one-time automation that came due meanwhile runs then.
 
 ## Set rules
 
-In Team admin, under Settings, Rules sets what the whole team may use: which AI and models, which computers and apps, whether bots can add MCP servers, and whether the team opens on a phone. These limits hold for you too.
+Under **What members can do** are three switches:
 
-You can also give some people a shorter list of apps, AI and models. That never applies to an Owner or Admin.
+- **Make bots**
+- **Share a bot with everyone**. When it’s off, they can still share with people they name.
+- **Add new apps**, GitHub included but not Telegram. When it’s off, they can still use the apps they have, and sign in to those you set to **Each person**.
 
-A change counts from each bot’s next answer. In MausBot, what you limited says **Managed by Ada’s Pottery**.
+**Rules for every bot**, below them, is a text every bot follows, such as “Write in British English.”
+
+To limit which AI, models, computers and apps the team may use, click **More on the website** and open Rules there. Those limits hold for you too.
 
 ## Watch and limit spending
 
-**Settings** → **Spending** shows what the bots used, by person, bot, model or day. **Export CSV** saves it for your accounts.
+**Spending** shows about how much the team used this month. What each person used, their automations included, is beside their name under **People**, and who spent most comes first. **Bots on their own** is work that belongs to nobody in particular.
 
-<Shot name="team-usage" alt="The breakdown by person: each one’s turns, share, tokens and spend" />
+Click **Limit** to set a monthly amount in dollars. When it’s reached, bots finish the answer they’re on and start nothing more, for anyone, until the next month (midnight UTC) or until you raise it. MausBot tells every Owner and Admin when that happens. Assigned work and one-time automations that waited start as soon as you raise it.
 
-To set a limit, fill in **Usage caps** on the same page:
-
-<Steps>
-<Step>
-Type an amount per day or per month, in dollars or tokens, for **All bots together**. For one bot, press **Add a cap for a bot**.
-</Step>
-<Step>
-Under **What a reached cap stops**, choose only work that runs by itself, such as automations, or **Everything, including your own messages**.
-</Step>
-</Steps>
-
-At the cap, bots finish the answer they’re on and start nothing new until the next day or month (midnight UTC). You get one notification.
-
-<Callout title="On a Claude, ChatGPT or Grok plan, cap tokens">The dollars shown are an estimate, not your bill. The plan costs the same however much you use it.</Callout>
+The dollars are an estimate. On a ChatGPT or Grok plan you pay the same however much you use it, so limit tokens there: in Advanced mode, use **Usage caps** in **Settings** → **Spending**. You can limit one bot or one day there too.
 
 ## See who changed what
 
-In Team admin, under Usage, Activity lists every change to the team’s settings: its bots, who can use them, AI, apps, spending limits and people. Each line says who made it, when, and what it was before. For a bot’s instructions it says only that they changed. Keys and passwords are never shown, and what people change on their own MausBot isn’t listed.
-
-## When a bot gets stuck
-
-If a bot’s work fails, or shows no activity for 20 minutes, the Chief of Staff hears first. In a thread called “Problems to look at” it tries again, gives the work to another bot, or tells you what only a person can fix, such as an expired sign-in.
-
-With no Chief of Staff, the bot’s owner gets a notification.
+**History**, under **Pause all bots**, lists who made, changed, archived, shared or deleted a bot, who deleted a group chat, and who changed a rule or the limit. The website has the full list, under Usage, with what each setting was before.
 
 ## For larger companies
 
 <Accordions>
+<Accordion title="Group people and bots by department">
+
+With many bots, a department saves you sharing them one by one: its people can use every bot in it, also ones added later. Turn on **Advanced mode** in **Settings** → **General**, press ＋ and choose **Add department**. Its ⋯ menu has **Add bots** and **Manage people**. **Make lead**, beside a person’s name, lets them change those bots without being an admin.
+
+</Accordion>
 <Accordion title="Reach sites that only open in your office">
 
 Bots on a Team Cloud can’t open a stock list or help desk that lives inside your office. A small program on one office computer lets them in:

@@ -19,7 +19,9 @@ export class CoordinationWorld extends BaseWorld {
   private latestRuns = new Map<string, string>();
 
   override async boot(scenario: Scenario): Promise<void> {
-    this.session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
+    // The limit clock tries a routine run held behind a busy bot again every 250 ms instead of every 10 s.
+    const clock = scenario.steps.some((step) => step.kind === "runRoutine") ? { OMB_TEST_LIMIT_CLOCK: "1" } : {};
+    this.session = await launchVerificationServer({ ...process.env, ...clock }, undefined, undefined, undefined, undefined, { scripted: true });
     this.dataDir = this.session.info.dataDir;
     this.planPath = join(this.dataDir, "room-plan.json");
     await this.initBase(this.session.info.url, this.planPath + ".evidence.jsonl", join(this.dataDir, "eval-gates"));

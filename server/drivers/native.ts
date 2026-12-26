@@ -1,20 +1,41 @@
 // Tees every provider-native message beside the canonical stream, so protocol drift shows up in a diff. Lines are held
-// per thread and appended together every FLUSH_MS, when a caller flushes, and at exit.
+// per thread and appended together every FLUSH_MS, when a caller flushes, and at exit. Appends run off the event loop: a
+// log on a disk that does not answer keeps its own lines waiting, never the server.
 import { appendFileSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { NATIVE_DIR } from "../config.ts";
 import { redactSecrets } from "../redact.ts";
-import { capThreadLog, currentThreadLogCap, forgetThreadLogSize } from "../thread-log-rotation.ts";
+import { appendThreadLog, STUCK_MS } from "../thread-log-rotation.ts";
 
 const INLINE_DATA_CHARS = 1024;
 const DATA_URL = /^data:[^,;]{0,100};base64,/;
 const FLUSH_MS = 250;
 const MAX_HELD_CHARS = 256 * 1024;
+/** Appends at once. One that is stuck keeps a thread of libuv's pool, which has four unless set otherwise and serves
+ * every other file as well. */
+const MAX_APPENDS = 2;
+/** What a stuck log may hold back; past it, the lines it holds are dropped and counted. */
+const MAX_STUCK_CHARS = 1024 * 1024;
 
-const held = new Map<string, string[]>();
-let heldChars = 0;
+interface Append {
+  written: Promise<void>;
+  done: () => void;
+  since: number;
+}
+
+/** The lines each thread's log still has to take, and how many were dropped before them. */
+const held = new Map<string, { lines: string[]; chars: number; dropped: number }>();
+/** The appends that wait for their turn, by thread; each takes all the lines held by then. */
+const waiting = new Map<string, Append>();
+/** The appends under way, by thread; `payload` is empty once it is in the file. */
+const writing = new Map<string, Append & { payload: string }>();
 let timer: ReturnType<typeof setTimeout> | null = null;
+
+const nativeLog = (threadId: string) => join(NATIVE_DIR, `${threadId}.ndjson`);
+const logLine = (entry: { dir: "in" | "out"; source: string; msg: unknown }) => `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`;
+const stuck = (append: Append | undefined) => append !== undefined && Date.now() - append.since > STUCK_MS;
 
 function carriesBase64(record: Record<string, unknown>): boolean {
   return record.type === "base64" || record.type === "image" || imageMedia(record);
@@ -69,53 +90,107 @@ export function appendNative(threadId: string, entry: { dir: "in" | "out"; sourc
   try {
     // Session setup carries agent credentials (boat/comms tokens, MCP headers) and
     // people paste these logs into bug reports, so values are masked.
-    line = JSON.stringify({ at: new Date().toISOString(), ...entry, msg: redactSecrets(withoutInlineData(entry.msg)) }) + "\n";
+    line = logLine({ ...entry, msg: redactSecrets(withoutInlineData(entry.msg)) });
   } catch {
     return;
   }
-  const lines = held.get(threadId);
-  if (lines) lines.push(line);
-  else held.set(threadId, [line]);
-  heldChars += line.length;
-  // What OpenMausBot sent is a few lines a turn, and the line a bug report most needs: it lands at once.
-  if (entry.dir === "out") flushNativeLog(threadId);
-  else if (heldChars >= MAX_HELD_CHARS) flushNativeLogs();
+  const log = held.get(threadId) ?? { lines: [], chars: 0, dropped: 0 };
+  held.set(threadId, log);
+  if (log.chars >= MAX_STUCK_CHARS && stuck(waiting.get(threadId))) {
+    log.dropped += log.lines.length;
+    log.lines = [];
+    log.chars = 0;
+  }
+  log.lines.push(line);
+  log.chars += line.length;
+  // What OpenMausBot sent is a few lines a turn, and the line a bug report most needs: it is written at once.
+  if (entry.dir === "out" || log.chars >= MAX_HELD_CHARS) append(threadId);
   else if (!timer) {
-    timer = setTimeout(flushNativeLogs, FLUSH_MS);
+    timer = setTimeout(appendAll, FLUSH_MS);
     timer.unref?.();
   }
 }
 
-export function flushNativeLog(threadId: string): void {
-  const lines = take(threadId);
-  if (!lines) return;
-  const file = join(NATIVE_DIR, `${threadId}.ndjson`);
-  try {
-    const payload = lines.join("");
-    appendFileSync(file, payload, { mode: 0o600 });
-    capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
-  } catch {
-    forgetThreadLogSize(file);
+/** Resolves once every line this thread holds is in its log, or could not be written. */
+export function flushNativeLog(threadId: string): Promise<void> {
+  append(threadId);
+  return (waiting.get(threadId) ?? writing.get(threadId))?.written ?? Promise.resolve();
+}
+
+export function flushNativeLogs(): Promise<void> {
+  appendAll();
+  return Promise.all([...writing.keys(), ...waiting.keys()].map(flushNativeLog)).then(() => undefined);
+}
+
+/** No line of this thread waits for its log, and no append is under way. */
+export const nativeLogQuiet = (threadId: string): boolean => !held.has(threadId) && !writing.has(threadId);
+
+/** A deleted thread's lines are dropped, so nothing written later recreates its log. */
+export function discardNativeLog(threadId: string): void {
+  held.delete(threadId);
+  const write = writing.get(threadId);
+  if (write) write.payload = "";
+}
+
+function appendAll(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  for (const threadId of held.keys()) append(threadId);
+}
+
+function append(threadId: string): void {
+  if (held.has(threadId) && !waiting.has(threadId)) {
+    let done!: () => void;
+    const written = new Promise<void>((resolve) => { done = resolve; });
+    waiting.set(threadId, { written, done, since: Date.now() });
+  }
+  startAppends();
+}
+
+/** One append to a log at a time, so its lines keep their order. */
+function startAppends(): void {
+  for (const [threadId, next] of waiting) {
+    if (writing.size >= MAX_APPENDS) return;
+    if (writing.has(threadId)) continue;
+    waiting.delete(threadId);
+    const payload = take(threadId);
+    if (!payload) {
+      next.done();
+      continue;
+    }
+    const write = { ...next, payload, since: Date.now() };
+    writing.set(threadId, write);
+    void appendThreadLog(nativeLog(threadId), payload, async (path, data, options) => {
+      await appendFile(path, data, options);
+      write.payload = "";
+    }).catch(() => undefined).finally(() => {
+      writing.delete(threadId);
+      write.done();
+      startAppends();
+    });
   }
 }
 
-export function flushNativeLogs(): void {
-  if (timer) clearTimeout(timer);
-  timer = null;
-  for (const threadId of Array.from(held.keys())) flushNativeLog(threadId);
-}
-
-/** A deleted thread's held lines are dropped, so a later flush cannot recreate its log. */
-export function discardNativeLog(threadId: string): void {
-  take(threadId);
-}
-
-function take(threadId: string): string[] | undefined {
-  const lines = held.get(threadId);
-  if (!lines) return undefined;
+function take(threadId: string): string {
+  const log = held.get(threadId);
+  if (!log) return "";
   held.delete(threadId);
-  for (const line of lines) heldChars -= line.length;
-  return lines;
+  const gap = log.dropped ? logLine({ dir: "in", source: "openmausbot.native-log", msg: { droppedLines: log.dropped } }) : "";
+  return gap + log.lines.join("");
 }
 
-process.once("exit", flushNativeLogs);
+// 'exit' runs no asynchronous work, so one synchronous append writes what is held, and first what an append cut off by
+// the exit had not written yet: a line twice is better than a line lost.
+process.once("exit", () => {
+  // With every append stuck, a log that waited behind them may well be on the same disk.
+  const allStuck = writing.size >= MAX_APPENDS && [...writing.values()].every(stuck);
+  for (const threadId of new Set([...writing.keys(), ...held.keys()])) {
+    const cut = writing.get(threadId);
+    // Writing to a stuck log would never return, and the other logs' lines are still to come.
+    if ((cut?.payload && stuck(cut)) || (allStuck && stuck(waiting.get(threadId)))) continue;
+    const payload = (cut?.payload ?? "") + take(threadId);
+    try {
+      if (payload) appendFileSync(nativeLog(threadId), payload, { mode: 0o600 });
+    } catch {}
+  }
+});

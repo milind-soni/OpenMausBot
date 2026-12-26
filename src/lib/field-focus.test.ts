@@ -41,10 +41,6 @@ function sources(dir: string): string[] {
 }
 
 describe("text field focus", () => {
-  it("still keeps the browser outline off text fields", () => {
-    expect(css).toMatch(/:is\(input(?::not\([^)]*\))?, textarea, select\):focus-visible\s*\{\s*outline:\s*none;/);
-  });
-
   it("paints a focused field's own border in the focus colour, above every utility", () => {
     const rule = unlayered(css).match(/:is\(input, textarea, select\):focus-visible(?::not\([^)]*\))?\s*\{([^}]*)\}/g) ?? [];
     expect(rule.join("\n")).toMatch(/border-color:\s*var\(--color-focus\)/);

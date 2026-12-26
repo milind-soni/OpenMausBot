@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { inStore } from "@/testing/in-store";
 import type { InboxRow } from "../../shared/inbox";
 import { AskReply } from "./AskCard";
 import { InboxQuestionAnswer } from "./inbox/InboxQuestionAnswer";
@@ -39,7 +40,7 @@ const IME = [
 describe("answering a bot's question with an input method", () => {
   function renderReply() {
     const onSend = vi.fn();
-    flushSync(() => root.render(createElement(AskReply, { label: "Answer", placeholder: "Answer", color: undefined, onSend, value: "ni hao", onChange: () => {} })));
+    flushSync(() => root.render(inStore(createElement(AskReply, { label: "Answer", placeholder: "Answer", color: undefined, onSend, value: "ni hao", onChange: () => {} }))));
     return { field: host.querySelector("textarea")!, onSend };
   }
 
@@ -59,7 +60,7 @@ describe("answering a bot's question with an input method", () => {
   function renderInbox() {
     const onAnswer = vi.fn();
     const row = { id: "row-1" } as unknown as InboxRow;
-    flushSync(() => root.render(createElement(InboxQuestionAnswer, { row, question: { question: "Which branch?", options: [] }, onAnswer })));
+    flushSync(() => root.render(inStore(createElement(InboxQuestionAnswer, { row, question: { question: "Which branch?", options: [] }, onAnswer }))));
     const field = host.querySelector("textarea")!;
     type(field, "ni hao");
     return { field, onAnswer };

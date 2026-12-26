@@ -11,6 +11,7 @@ const calls: Array<{ path: string; method: string }> = [];
 let answer: CliUpdateRow[] = [];
 let instances: Array<Pick<InstanceInfo, "instanceId" | "readOnly">> = [];
 
+vi.mock("@/lib/shared-session", () => ({ readSharedSessionState: async () => ({ kind: "loopback" }) }));
 vi.mock("@/state/store", async (actual) => ({
   ...await actual<typeof import("@/state/store")>(),
   api: vi.fn(async (path: string, init?: { method?: string }) => {

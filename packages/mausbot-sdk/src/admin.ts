@@ -1,3 +1,5 @@
+// `.ts`, because the server runs this file as it is; the build writes `.js` into the package.
+import { sendable } from "./token.ts";
 import type { Handler } from "./workflow.js";
 
 export type AdminConnection = { endpoint: string; fetch?: typeof fetch } &
@@ -10,10 +12,44 @@ export type BotSummary = Pick<BotProfile, "name" | "title" | "description" | "se
   id: string; computer?: string; browser?: boolean; cloudBackend?: string;
 };
 export type Installation = { id: string; endpoint: string; tenant: string };
-export type IssuedKeys = Installation & { key: string; workerKey: string; monitorKey: string };
+/** `paused`: this bot is paused, as its tenant was, so its new keys work once it is resumed. */
+export type IssuedKeys = Installation & { key: string; workerKey: string; monitorKey: string; paused?: true };
 export type Workspace = {
   slug: string; host: string; status: string; live: string;
   usage: { month: string; turns: number | null; costUsd: number | null; billableUsd: number | null; unavailable?: boolean };
+};
+/** What one tenant's bots used, the work they handed to other bots included. */
+export type TenantUsage = {
+  /** `null`: work for no tenant, such as your team's own bots, and all work from before the server kept the tenant. */
+  tenant: string | null;
+  turns: number; inputTokens: number; cachedInputTokens: number; outputTokens: number;
+  /** What the AI cost in US dollars, as it reported it or as the server estimated it; `null` when no turn has a known cost. */
+  costUsd: number | null;
+  /** The part of `costUsd` that is an estimate. */
+  estimatedUsd: number;
+  /** The part of `costUsd` nobody bills you for, because it ran on a subscription or a local model. */
+  notBilledUsd: number;
+  /** Turns with no known cost. While this is above 0, the tenant may have cost you more than `costUsd` says. */
+  unpricedTurns: number;
+  /** The same work at your own prices, in `currency`; `null` when the server has none that cover it. */
+  billable: number | null;
+  /** Turns `billable` leaves out: your prices have none for the model, or the AI didn't say how much the turn used. */
+  unbillableTurns: number;
+};
+/** `currency` is the one `billable` is in; `null` when the server has no prices of its own. */
+export type TenantUsageReport = { from: string; to: string; currency: string | null; tenants: TenantUsage[] };
+/** What a tenant may use in a UTC day and in a UTC month, in US dollars by the server's own figures and in tokens, new input
+ * plus output. Leave out what you don't limit; a limit is above 0. */
+export type TenantLimits = { dailyUsd?: number; monthlyUsd?: number; dailyTokens?: number; monthlyTokens?: number };
+export type TenantLimitUse = {
+  tenant: string;
+  limits: TenantLimits;
+  /** What the tenant has used in this UTC day and month. */
+  used: Required<TenantLimits>;
+  /** While `true`, the tenant's messages fail with `usage_limit`. */
+  reached: boolean;
+  /** With `reached`: when its bots answer again, in milliseconds since 1970, unless you raise the limit sooner. */
+  resetsAt?: number;
 };
 export type Job = {
   threadId: string; since: number; version: string;
@@ -100,14 +136,15 @@ function management(connection: AdminConnection): Request {
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
     !(url.protocol === "https:" || (local && url.protocol === "http:"))) throw new TypeError("Expected an HTTPS server origin without a path");
-  const token = connection.token;
-  if (connection.local === true ? !local || token !== undefined : !token?.trim() || /^(omp|oms|omw|ommon)_/.test(token)) {
+  const token = connection.token?.trim();
+  if (connection.local === true ? !local || token !== undefined : !token || /^(omp|oms|omw|ommon)_/.test(token)) {
     throw new TypeError("Use a workspace admin token or opt in to local loopback");
   }
+  const authorization = token && "Bearer " + sendable(token);
   const request = connection.fetch ?? globalThis.fetch;
   return async <T>(path: string, method = "GET", data?: object, signal?: AbortSignal) => {
     const headers = new Headers({ "content-type": "application/json" });
-    if (token) headers.set("authorization", "Bearer " + token);
+    if (authorization) headers.set("authorization", authorization);
     const timeout = AbortSignal.timeout(180_000);
     const response = await request(url.origin + "/api" + path, {
       headers, method, body: data === undefined ? undefined : JSON.stringify(data),
@@ -265,6 +302,30 @@ function connections(call: Request) {
   };
 }
 
+function usage(call: Request) {
+  type Group = { label: string; turns: number; input: number; cachedInput: number; output: number; unpriced: number; unbillable?: number;
+    costUsd: number | null; estimatedUsd: number | null; notBilledUsd?: number; billableUsd: number | null };
+  return {
+    /** Every tenant's use between two UTC days, `YYYY-MM-DD`, both included and at most a year apart. A tenant with no turn in
+     * them is not listed; one since removed is. */
+    async tenants({ from, to }: { from: string; to: string }): Promise<TenantUsageReport> {
+      const report = await call<{ from: string; to: string; billing: { currency: string } | null; groups: Group[] }>(
+        "/usage?" + new URLSearchParams({ from, to, groupBy: "customer" }));
+      return { from: report.from, to: report.to, currency: report.billing?.currency ?? null, tenants: report.groups.map((group) => ({
+        tenant: group.label || null, turns: group.turns, inputTokens: group.input, cachedInputTokens: group.cachedInput, outputTokens: group.output,
+        costUsd: group.costUsd, estimatedUsd: group.estimatedUsd ?? 0, notBilledUsd: group.notBilledUsd ?? 0, unpricedTurns: group.unpriced,
+        billable: group.billableUsd, unbillableTurns: group.unbillable ?? 0,
+      })) };
+    },
+    /** Every tenant with limits of its own, and what it has used of them. */
+    limits: async () => (await call<{ customers: TenantLimitUse[] }>("/usage/caps/customers")).customers,
+    /** Replaces a tenant's limits, or removes them with `null`. Once one is reached, messages to any of the tenant's bots end
+     * as `failed` with `usage_limit`. */
+    setLimits: async (tenant: string, limits: TenantLimits | null) =>
+      (await call<{ customer: TenantLimitUse | null }>("/usage/caps/customers", "PUT", { tenant: part(tenant), limits })).customer,
+  };
+}
+
 function validateSend(text: string, id: string) {
   if (typeof id !== "string" || !/^[\w-]{16,80}$/.test(id) || !text.trim()) throw new TypeError("Provide a 16–80 character request ID and text");
 }
@@ -328,7 +389,7 @@ export function createAdminClient(connection: AdminConnection) {
     sleep: (id: string) => call(botPath(id) + "/computer/sleep", "POST", {}),
   };
   return {
-    bots: botAdmin(call), connections: connections(call), tasks: tasks(call), computers,
+    bots: botAdmin(call), connections: connections(call), tasks: tasks(call), computers, usage: usage(call),
     workspaces: {
       list: () => call<{ domain: string; workspaces: Workspace[] }>("/fleet"),
       create: ({ slug, admins, members, cap, memory }: { slug: string; admins: string[]; members?: string[]; cap?: number; memory?: string }) =>

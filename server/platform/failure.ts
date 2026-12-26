@@ -1,5 +1,7 @@
 // Why a tenant's chat run failed, as one of the SDK's fixed codes (RunFailure). Security invariant: only a code leaves
 // here. The cause it is read from holds the provider's own words, which can name a key, a path or an account.
+import { z } from "zod";
+import { isStoppedTurnName } from "../../shared/client-cancel.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { fixedCode, START_CODES } from "../cloud-health.ts";
 import { engineFailureKind, httpStatusOf } from "../drivers/engine-errors.ts";
@@ -8,7 +10,12 @@ import { rejectsKey } from "../key-rejections.ts";
 import type { Message } from "../store.ts";
 
 /** Closed, unlike the SDK's RunFailure: the compiler refuses any other words as a code. */
-export type FailureCode = "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal";
+export type FailureCode = "busy" | "usage_limit" | "spend_cap" | "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal";
+
+const refusedStart = z.object({ code: z.enum(["busy", "usage_limit", "spend_cap"]) });
+
+/** The code for a message the bot refused before a turn began; none when the refusal names none of these. */
+export const startFailure = (error: unknown): FailureCode | undefined => refusedStart.safeParse(error).data?.code;
 
 const NOT_RUNNABLE = /^`[^`\n]{1,200}` isn't executable\b/;
 /** The watchdog's own lines: a silent turn, a command that never ended, a turn past its time. */
@@ -37,6 +44,15 @@ function codeOf(cause: string, tool: NonNullable<Message["tool"]>): FailureCode 
   if (NO_MODEL.test(cause)) return "model_unknown";
   // A row fixed by setting something up, and by neither installing nor updating the engine, is a sign-in.
   return BY_CLASS[classifyError({ text: cause }).reason] ?? (tool.setup && !tool.claudeUpdate ? "engine_auth" : "internal");
+}
+
+/** Whether the bot's last words among `lines` end its answer. They don't when the turn failed or was stopped after them,
+ * unless its answer had come back and only a step failed (`partial`). `failed`: the turn did, with or without a line yet. */
+export function answered(lines: readonly Message[], failed: boolean): boolean {
+  const last = lines.findLastIndex((line) => line.role === "bot" && line.kind === "text" && !!line.text?.trim());
+  if (last < 0) return false;
+  const end = lines.slice(last).find(({ tool }) => tool && (isStoppedTurnName(tool.name) || (tool.ok === false && failedTurnCause(tool.name) !== null)));
+  return lines[last]!.turnSucceeded === true || (end ? end.tool?.partial === true : !failed);
 }
 
 /** The code for the last failed turn among `lines`; `internal` when it left no line or its cause is not one of these. */

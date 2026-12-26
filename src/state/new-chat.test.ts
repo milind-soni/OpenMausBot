@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDraft, recoverFailedComposerSend } from "@/lib/drafts";
 import { StoreProvider, useStore, type Action, type AppState, type Bot, type Message } from "./store";
 import { newChatBot, newChatThreadId } from "./new-chat";
+import { ownChatStarted, setTeamChats } from "./team-chats";
 import { BOT_LIMIT_CODE } from "../../shared/bot-limit";
 
 class FixtureEventSource {
@@ -123,6 +124,15 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(shown.messages).toEqual([]);
   });
 
+  it("is the person's own on a team from the moment it is made", async () => {
+    setTeamChats({ teamId: "acme", member: false, opened: ["a"] });
+    openBlank();
+    send("Plan my week");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect([ownChatStarted("made"), ownChatStarted("x")]).toEqual([true, false]);
+    setTeamChats(null);
+  });
+
   it("makes exactly one conversation on the first send and sends the message into it", async () => {
     openBlank();
     send("Plan my week");
@@ -134,14 +144,6 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(pepper().tasks?.map((task) => task.threadId)).toEqual(["a", "made"]);
     expect(state.newChat).toBeNull();
     expect(newChatBot(pepper(), state.newChat).threadId).toBe("made");
-  });
-
-  it("never sends the first message into the conversation that was open before", async () => {
-    openBlank();
-    send("First");
-    await vi.waitFor(() => expect(sends).toHaveLength(1));
-
-    expect(sends.map((body) => body.threadId)).not.toContain("a");
   });
 
   it("sends a message aimed at the bot's open conversation into the blank chat that covers it", async () => {

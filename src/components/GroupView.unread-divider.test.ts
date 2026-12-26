@@ -72,6 +72,11 @@ describe("NewMessagesDivider", () => {
     expect(html).toContain("grid-rows-[1fr]");
   });
 
+  it("marks its side lines, for a chat that leaves them out", () => {
+    const html = renderToStaticMarkup(createElement(NewMessagesDivider, { fading: false }));
+    expect(html.match(/data-unread-rule/g)).toHaveLength(2);
+  });
+
   it("folds its height and the row gap away while fading", () => {
     const html = renderToStaticMarkup(createElement(NewMessagesDivider, { fading: true }));
     expect(html).toContain("opacity-0");

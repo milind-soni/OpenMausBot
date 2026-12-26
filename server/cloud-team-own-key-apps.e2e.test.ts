@@ -35,7 +35,7 @@ beforeAll(async () => {
   project = await startFakeComposioProject(KEY);
   service = createServer((req, res) => { serviceRequests.push(`${req.method} ${req.url}`); res.writeHead(503); res.end(); });
   await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: TEAM_ID, name: "Acme", engine: ENGINE, env: {
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: TEAM_ID, name: "Acme", alone: true, engine: ENGINE, env: {
     OMB_BOT_BOX: "0", COMPOSIO_API_KEY: KEY, OMB_COMPOSIO_API: project.api, OMB_COMPOSIO_BROKER_URL: `http://127.0.0.1:${(service.address() as AddressInfo).port}`,
   } } });
   team = fx.team!;

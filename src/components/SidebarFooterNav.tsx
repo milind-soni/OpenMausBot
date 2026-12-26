@@ -20,6 +20,7 @@ function NavRow({
   label,
   icon,
   active = false,
+  dialog = false,
   attention = false,
   iconsOnly,
   rail = false,
@@ -30,6 +31,7 @@ function NavRow({
   label: string;
   icon: (active: boolean) => ReactNode;
   active?: boolean;
+  dialog?: boolean;
   attention?: boolean;
   iconsOnly: boolean;
   rail?: boolean;
@@ -44,7 +46,9 @@ function NavRow({
       onClick={onClick}
       aria-label={iconsOnly ? label : undefined}
       title={iconsOnly ? label : undefined}
-      aria-current={active ? "page" : undefined}
+      aria-current={active && !dialog ? "page" : undefined}
+      aria-haspopup={dialog ? "dialog" : undefined}
+      aria-expanded={dialog ? active : undefined}
       className={cn(
         "relative flex shrink-0 items-center rounded-xl transition-colors focus-visible:-outline-offset-2 motion-reduce:transition-none",
         // A labelled row follows the bot rows: a 16px icon, a 10px gap, a regular 14/20 label and the ink hover.
@@ -118,7 +122,7 @@ export function SidebarFooterNav({
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
 }) {
-  const { activeView, pluginsOpen, hasTeam, webPanelId } = useStoreSelector((state) => ({ activeView: state.activeView, pluginsOpen: state.pluginsOpen, hasTeam: Boolean(state.config?.team), webPanelId: state.webPanelId }), sameFields);
+  const { activeView, finderOpen, pluginsOpen, hasTeam, webPanelId } = useStoreSelector((state) => ({ activeView: state.activeView, finderOpen: Boolean(state.skillsFinder), pluginsOpen: state.pluginsOpen, hasTeam: Boolean(state.config?.team), webPanelId: state.webPanelId }), sameFields);
   const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
   const webPanels = useWebPanels();
@@ -168,7 +172,8 @@ export function SidebarFooterNav({
         id="skills"
         label={t("sidebar.nav.skills")}
         iconsOnly={iconsOnly || toolbar}
-        active={activeView === "skills"}
+        dialog
+        active={finderOpen}
         icon={(active) => <Sparkles size={iconSize} className={tone(active)} />}
         onClick={() => dispatch({ type: "showSkills" })}
       />

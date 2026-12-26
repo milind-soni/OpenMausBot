@@ -13,8 +13,10 @@ import {
   ZoomOut,
 } from "lucide-react";
 
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { smallPictureBeneath } from "@/lib/small-picture";
 import {
   canonicalDownloadFilename,
   previewKeyAction,
@@ -41,6 +43,7 @@ export function AttachmentPreviewDialog({
   const current = items[activeIndex] ?? image;
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
+  useBackLayer(1, onClose);
   const [loadedSources, setLoadedSources] = useState<Set<string>>(() => new Set());
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -101,6 +104,7 @@ export function AttachmentPreviewDialog({
 
   const loaded = loadedSources.has(current.src);
   const failed = failedSource === current.src;
+  const small = smallPictureBeneath(current.src);
   const retry = () => {
     setFailedSource(null);
     setLoadedSources((sources) => {
@@ -222,15 +226,16 @@ export function AttachmentPreviewDialog({
             <img
               key={`${current.src}:${attempt}`}
               ref={zoom.image}
-              style={zoom.style}
+              style={!loaded && small ? { ...zoom.style, ...small } : zoom.style}
               draggable={false}
               src={current.src}
               alt={current.name}
               onLoad={() => setLoadedSources((sources) => new Set(sources).add(current.src))}
               onError={() => setFailedSource(current.src)}
               className={cn(
-                "block max-h-full max-w-full rounded-lg object-contain shadow-2xl transition-opacity duration-150",
-                loaded ? "opacity-100" : "opacity-0",
+                "block max-h-full max-w-full rounded-lg object-contain shadow-2xl",
+                !small && "transition-opacity duration-150",
+                loaded || small ? "opacity-100" : "opacity-0",
               )}
             />
           )}
