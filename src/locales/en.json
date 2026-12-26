@@ -63,6 +63,8 @@
   "klingAi.notice": "Sign in with your Kling AI Global account (kling.ai). No API key needed. A bot that can use Kling AI can start video, image and audio generations that spend credits on your account, so choose which bots get it under Bot access.",
   "klingAiCn.description": "AI videos, images and audio your bots make with Kling AI (可灵) models, on your own klingai.com account.",
   "klingAiCn.notice": "Sign in with your Kling AI China account (klingai.com). No API key needed. A bot that can use Kling AI (China) can start video, image and audio generations that spend credits on your account, so choose which bots get it under Bot access.",
+  "beatra.description": "Voice cloning, speech, songs, sound effects, images and videos your bots make with Beatra, on your own Beatra account.",
+  "beatra.notice": "Sign in with your Beatra account, or create one free with 600 credits. No API key needed. A bot that can use Beatra can start voice, music, image and video generations that spend credits on your account, so choose which bots get it under Bot access.",
   "composioConnect.description": "Your own Composio account over one MCP connection: the apps already authorized there, without signing in to each one again.",
   "composioConnect.notice": "Sign in with Composio. One connection carries every app authorized in your Composio account, so choose which bots can reach it under Bot access. It is separate from Connected apps: OpenMausBot's own Composio key and its per-app controls do not apply here.",
   "adplug.description": "Google Ads, Meta Ads (Facebook and Instagram), LinkedIn Ads, Microsoft Ads (Bing) and Reddit Ads in one connection: reports, campaigns, budgets, keywords and audiences.",
