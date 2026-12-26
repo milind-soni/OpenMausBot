@@ -1,6 +1,7 @@
 // The Cloud side of folder sync's records: which PC folders sync (folders.json), what each synced folder holds with
 // hashes cached by size and modified time (index.db), and the trash. Bot output folders are not stored: they are the
 // conversation folders under task-workspaces that hold a file.
+import { open } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, type Stats } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -34,6 +35,21 @@ export function sha256File(path: string): Promise<string> {
     const hash = createHash("sha256");
     createReadStream(path).on("error", reject).on("data", (chunk) => hash.update(chunk)).on("end", () => resolve(hash.digest("hex")));
   });
+}
+
+/** `file`'s first `size` bytes, or null when it holds fewer. */
+async function readBytes(file: string, size: number): Promise<Buffer | null> {
+  const handle = await open(file, "r");
+  try {
+    const bytes = Buffer.alloc(size);
+    let filled = 0;
+    while (filled < size) {
+      const { bytesRead } = await handle.read(bytes, filled, size - filled, filled);
+      if (bytesRead === 0) return null;
+      filled += bytesRead;
+    }
+    return bytes;
+  } finally { await handle.close(); }
 }
 
 type FileRow = { path: string; size: number; mtime: number; sha256: string };
@@ -244,11 +260,26 @@ export class CloudSyncStore {
     return files;
   }
 
-  /** The file at `path` now, hashed through the cache; null when there is none. */
-  async current(folder: SyncFolder, path: string): Promise<SyncFile | null> {
+  /** The file at `path`, unless it is a link or has another name elsewhere. */
+  private own(folder: SyncFolder, path: string) {
     const file = join(folder.cloudPath, ...path.split("/"));
     const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.nlink !== 1) return null;
+    return stat?.isFile() && stat.nlink === 1 ? { file, stat } : null;
+  }
+
+  /** The file at `path` now, to read at most `size` bytes of; null when there is none or it is larger than `most`. `read` gives null for a file cut short. */
+  upTo(folder: SyncFolder, path: string, most: number): { size: number; read: () => Promise<Buffer | null> } | null {
+    const found = this.own(folder, path);
+    if (!found || found.stat.size > most) return null;
+    const { file, stat: { size } } = found;
+    return { size, read: () => readBytes(file, size) };
+  }
+
+  /** The file at `path` now, hashed through the cache; null when there is none. */
+  async current(folder: SyncFolder, path: string): Promise<SyncFile | null> {
+    const found = this.own(folder, path);
+    if (!found) return null;
+    const { file, stat } = found;
     const row = this.db.prepare("SELECT path, size, mtime, sha256 FROM files WHERE folder = ? AND path = ?").get(folder.id, path) as FileRow | undefined;
     if (row && row.size === stat.size && row.mtime === stat.mtimeMs) return { path, size: stat.size, mtimeMs: stat.mtimeMs, sha256: row.sha256 };
     const current = { path, size: stat.size, mtimeMs: stat.mtimeMs, sha256: await sha256File(file) };
