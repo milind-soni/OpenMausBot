@@ -127,8 +127,9 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
       delete reads[bucket]![person];
       save();
     },
-    markThread(groupId: string, person: string, threadId: string, unread: boolean, newest?: string): void {
-      const hold = key(groupId, threadHoldKey(threadId)), line = key(groupId, threadId);
+    markThread(groupId: string | undefined, person: string, threadId: string, unread: boolean, newest?: string): void {
+      const hold = groupId === undefined ? threadHoldKey(threadId) : key(groupId, threadHoldKey(threadId));
+      const line = groupId === undefined ? threadReadKey(threadId) : key(groupId, threadId);
       const next = { ...reads, [hold]: { ...reads[hold] } };
       if (unread) next[hold]![person] = newest ?? "";
       else {
@@ -278,12 +279,12 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     },
     /** Marks a room read or unread for the person signed in (server/routes/channels.ts `personMarkRoom`), told to their
      * streams alone; absent anywhere but a Team Cloud. */
-    ...(reads ? { personMarkRoom: (auth: RequestAuth, room: GroupRecord, unread: boolean, threadId = room.threadId): WireGroup | null => {
+    ...(reads ? { personMarkRoom: (auth: RequestAuth, room: GroupRecord, unread: boolean, threadId = room.threadId, source?: "archive"): WireGroup | null => {
       if (auth.kind !== "session") return null;
       const person = personKey(auth.session);
       const newest = deps.newestMessageId(threadId);
       const hold = threadHoldKey(threadId);
-      if (!room.dm && (unread || reads.readUpTo(room.id, person, hold) !== undefined)) {
+      if (source === "archive" || (!room.dm && (unread || reads.readUpTo(room.id, person, hold) !== undefined))) {
         reads.markThread(room.id, person, threadId, unread, newest);
       } else if (unread) {
         reads.forget(room.id, person, threadId);
@@ -297,7 +298,7 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     },
     /** Marks a bot's shared conversation read or unread for the person signed in, told to their streams alone; false for
      * a private chat, which keeps its one mark. Unread reads up to just before the conversation's newest reply. */
-    personMarkThread: (auth: RequestAuth, threadId: string, unread: boolean): boolean => {
+    personMarkThread: (auth: RequestAuth, threadId: string, unread: boolean, source?: "archive"): boolean => {
       if (auth.kind !== "session" || !deps.shared(threadId)) return false;
       const person = personKey(auth.session), key = threadReadKey(threadId), newest = deps.newestMessageId(threadId);
       if (unread) {
@@ -305,6 +306,8 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
         if (reply > 0) reads.read(key, person, path[reply - 1]!.id);
         else reads.forget(key, person);
         reads.read(threadHoldKey(threadId), person, heldFrom(path, deps.store().messagesFor(threadId)));
+      } else if (source === "archive") {
+        reads.markThread(undefined, person, threadId, false, newest);
       } else {
         reads.forget(threadHoldKey(threadId), person);
         if (newest) reads.read(key, person, newest);

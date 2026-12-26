@@ -37,12 +37,12 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
       if (room) {
         if (store.groupTaskByThread(room.id, threadId)?.archivedAt === undefined) return;
         if (deps.team) {
-          if (!personRooms.personMarkRoom?.(auth, room, false, threadId)) return;
+          if (!personRooms.personMarkRoom?.(auth, room, false, threadId, "archive")) return;
         } else store.markGroupThreadUnread(room.id, threadId, false, cursor.lastReadMessageId);
       } else {
         const bot = store.botByThread(threadId);
         if (!bot || store.taskByThread(bot.id, threadId)?.archivedAt === undefined) return;
-        if (!personRooms.personMarkThread?.(auth, threadId, false)) {
+        if (!personRooms.personMarkThread?.(auth, threadId, false, "archive")) {
           if (deps.team && (auth.kind !== "session" || deps.privateTo(threadId) !== personKey(auth.session))) return;
           store.patchTask(bot.id, threadId, { unread: false, ...cursor });
         }

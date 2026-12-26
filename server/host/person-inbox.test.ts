@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -458,4 +458,30 @@ describe("why a line is here", () => {
     expect(row).toMatchObject({ text: "Cleo wrote in “Launch”." });
     expect(row!.reason).toBeUndefined();
   });
+});
+
+it("archives only the reader's original room copies and preserves them on a failed save", () => {
+  const f = fixture();
+  const ben = key(BEN.email), cleo = key(CLEO.email);
+  const post = (person: string, text: string) => f.team.inbox.deliver(person, {
+    kind: "message", from: { name: "Scout", botId: "scout" }, text, title: text, notify: "mention",
+    origin: { botId: "scout", threadId: "room-thread", groupId: "room" },
+  });
+  post(ben, "first");
+  post(cleo, "other reader");
+  const ids = f.team.inbox.archiveItems(ben, "room-thread");
+  expect(ids).toHaveLength(1);
+  post(ben, "later");
+  const apply = () => f.team.inbox.archiveSeen(ben, "room-thread", ids);
+  const file = join(f.dataDir, PERSON_INBOX_FILE);
+  renameSync(file, join(f.dataDir, "saved"));
+  mkdirSync(file);
+  expect(apply).toThrow();
+  expect(f.team.inbox.unseen(ben)).toHaveLength(2);
+  rmdirSync(file);
+  apply();
+  f.restart();
+  apply();
+  expect(f.team.inbox.unseen(ben).map((item) => item.text)).toEqual(["later"]);
+  expect(f.team.inbox.unseen(cleo).map((item) => item.text)).toEqual(["other reader"]);
 });

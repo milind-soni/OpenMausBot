@@ -150,10 +150,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`person inbox: ${file} is unreadable; starting fresh`);
     }
   }
+  const write = (next: Item[]) => { writeFileAtomic(file, `${JSON.stringify({ version: 1, homes, items: next })}\n`, { mode: 0o600 }); };
   const save = () => {
     items = items.filter((item) => now() - item.at < KEEP_MS).slice(-MAX_ITEMS);
     try {
-      writeFileAtomic(file, `${JSON.stringify({ version: 1, homes, items })}\n`, { mode: 0o600 });
+      write(items);
     } catch (error) {
       console.warn(`person inbox: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -503,6 +504,8 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     }
   }) : () => {};
 
+  const archiveMatch = (item: Item, person: string, threadId: string) => item.person === person && !item.seen
+    && item.kind !== "ask" && !item.requestId && (item.threadId === threadId || item.origin?.threadId === threadId);
   return {
     home,
     personOf,
@@ -618,6 +621,21 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     unseen(person: string): Item[] {
       dropUnshared(person);
       return items.filter((item) => item.person === person && !item.seen && !settled(item)).sort((a, b) => b.at - a.at);
+    },
+    archiveItems(person: string, threadId: string): string[] {
+      return items.filter((item) => archiveMatch(item, person, threadId)).map((item) => item.id);
+    },
+    archiveSeen(person: string, threadId: string, ids: readonly string[]): void {
+      const selected = new Set(ids), changed = new Set<string>();
+      const next = items.map((item) => {
+        if (!selected.has(item.id) || !archiveMatch(item, person, threadId)) return item;
+        changed.add(item.threadId);
+        return { ...item, seen: true };
+      });
+      if (!changed.size) return;
+      write(next);
+      items = next;
+      for (const id of changed) touch(id);
     },
     /** The person opened or wrote in this conversation: what waited there for them is seen. */
     seen(person: string, threadId: string): void {
