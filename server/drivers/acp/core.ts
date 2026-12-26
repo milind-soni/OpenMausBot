@@ -149,7 +149,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   selectModel?: AcpModelSelection;
   /** With `selectModel`: the model a turn runs when it asked for none or for one this session does
    * not offer; null keeps the strict behaviour. */
-  fallbackModel?(sessionConfig: unknown, catalogDefault: string): string | null;
+  fallbackModel?(sessionConfig: unknown, catalogDefault: string, wanted?: string): string | null;
   /** Env var the runtime reads its new-session default model from, set at spawn so session/new runs
    * it. The runtime takes any id unchecked, so it is set only for a model this account offered. Not
    * part of the spawn contract. */

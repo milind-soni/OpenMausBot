@@ -218,6 +218,20 @@ interface ParsedModels {
   paid: string[];
 }
 
+/** The automatic fallback for a session missing its chosen model. A configured model is never
+ * replaced by a free one; only an unconfigured session may keep OpenCode's free default. */
+export function preferredOpenCodeFallback(
+  offered: readonly string[],
+  current: string | null | undefined,
+  catalogDefault: string,
+  wanted?: string,
+  catalog?: ModelCatalog,
+): string | null {
+  const candidates = wanted ? offered.filter((id) => !isFreeOpenCodeModel(id, catalog)) : offered;
+  if (catalogDefault && candidates.includes(catalogDefault)) return catalogDefault;
+  return preferredOpenCodeModel(candidates, current, catalog) || null;
+}
+
 /** `opencode models --verbose` (V1): `provider/model` header lines, each followed by a JSON object.
  * Ids can contain `/` (OpenRouter), so only the first separator names the provider; older CLIs print
  * headers only. */
@@ -795,10 +809,10 @@ const support = (
     backgroundWork: openCodeBackgroundWork(),
     credentialEnv: ["OPENCODE_API_KEY", ...OPENCODE_PROVIDER_ENV],
     selectModel: { configId: "model" },
-    fallbackModel: (sessionConfig, catalogDefault) => {
+    fallbackModel: (sessionConfig, catalogDefault, wanted) => {
       const offered = offeredModels(sessionConfig, "model");
-      if (catalogDefault && offered.includes(catalogDefault)) return catalogDefault;
-      return preferredOpenCodeModel(offered, catalogFromOpenCodeSession(sessionConfig)?.current, priceCatalog) || null;
+      const current = catalogFromOpenCodeSession(sessionConfig)?.current;
+      return preferredOpenCodeFallback(offered, current, catalogDefault, wanted, priceCatalog);
     },
     modelVariants: true,
     ownMcpOverHttp: true,
