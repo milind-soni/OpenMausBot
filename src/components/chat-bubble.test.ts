@@ -198,7 +198,7 @@ describe("transcript tail anchors", () => {
   it("retains a standalone room plan across bots but skips one folded with the next tool", () => {
     const plan: Message = { id: "p", role: "bot", kind: "activity", at: 1, from: { botId: "a", name: "A", color: "blue" }, tool: { name: "TodoWrite", ok: true } };
     const tool = { ...plan, id: "t", tool: { name: "Read", ok: true } };
-    const other = { ...tool, from: { botId: "b", name: "B", color: "blue" } };
+    const other: Message = { ...tool, from: { botId: "b", name: "B", color: "blue" } };
     const select = (messages: Message[]) => roomTailAnchor(messages, true);
     expect(select([plan, tool])(plan)).toBe(false);
     expect(select([plan, other])(plan)).toBe(true);
