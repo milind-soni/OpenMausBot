@@ -1,0 +1,25 @@
+# See docs/job-hunting.md. compose.server.yaml adds what a MausBot server in Docker needs.
+services:
+  camofox:
+    build: { context: ., target: camofox }
+    restart: unless-stopped
+    shm_size: 1g
+    ports: ["127.0.0.1:${CAMOFOX_PORT:-9377}:9377"]
+    environment:
+      CAMOFOX_ACCESS_KEY: ${CAMOFOX_KEY:?set CAMOFOX_KEY as docs/job-hunting.md says}
+    volumes:
+      - camofox:/home/node/.camofox
+      # The only folder an application form can attach files from.
+      - ${JOB_HUNT_FILES:-./files}:/home/node/.camofox/uploads:ro
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9377/health"]
+      interval: 30s
+      start_period: 30s
+  obscura:
+    build: { context: ., target: obscura }
+    restart: unless-stopped
+    ports: ["127.0.0.1:${OBSCURA_PORT:-3000}:3000"]
+    environment:
+      OBSCURA_MCP_TOKEN: ${OBSCURA_KEY:?set OBSCURA_KEY as docs/job-hunting.md says}
+volumes:
+  camofox:
