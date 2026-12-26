@@ -31,12 +31,14 @@ it("gives the snapshot's cursor, and a stream opened from it carries what change
       expect(sent.message.role).toBe("user");
     } finally { resumed.close(); }
 
-    const fresh = await api("GET", "/api/bots?messages=0");
-    const atNow = await openSse(`${url}/api/events?frames=thread&since=${encodeURIComponent(fresh.cursor)}`, { origin: url });
-    try {
-      const hello = await atNow.until((frame) => frame.kind === "hello");
-      expect(hello).toMatchObject({ resumed: true, cursor: fresh.cursor });
-    } finally { atNow.close(); }
+    await expect.poll(async () => {
+      const fresh = await api("GET", "/api/bots?messages=0");
+      const atNow = await openSse(`${url}/api/events?frames=thread&since=${encodeURIComponent(fresh.cursor)}`, { origin: url });
+      try {
+        const { resumed, cursor } = await atNow.until((frame) => frame.kind === "hello");
+        return { resumed, missed: cursor !== fresh.cursor };
+      } finally { atNow.close(); }
+    }, { message: "once the bot has answered, nothing happens between a snapshot and its stream", timeout: 30_000 }).toEqual({ resumed: true, missed: false });
   } finally {
     await fixture.close();
   }
