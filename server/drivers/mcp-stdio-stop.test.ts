@@ -39,14 +39,18 @@ describe.skipIf(process.platform === "win32")("stopping a stdio tool server", ()
       process.stdin.resume(); setInterval(() => {}, 60_000); process.stdout.write("ready");`);
     return { command: process.execPath, args: [script], env };
   };
-  /** One run of the server and its stop: what it did on its way out, and whether it had to be killed. */
-  const stopOnce = async (stops: StdioServerStops, command: StdioServerCommand) => {
+  const start = async (command: StdioServerCommand) => {
     const out = join(directory, `out-${runs += 1}`);
     const child = spawnCli(command.command, command.args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...command.env, OUT: out } });
     await new Promise((resolve) => child.stdout.once("data", resolve));
+    return { child, did: () => existsSync(out) ? readFileSync(out, "utf8").trim().split("\n") : [] };
+  };
+  /** One run of the server and its stop: what it did on its way out, and whether it had to be killed. */
+  const stopOnce = async (stops: StdioServerStops, command: StdioServerCommand) => {
+    const { child, did } = await start(command);
     const before = forced.mock.calls.length;
     expect(await stops.stop(child, command)).toBe(true);
-    return { did: existsSync(out) ? readFileSync(out, "utf8").trim().split("\n") : [], killed: forced.mock.calls.length > before };
+    return { did: did(), killed: forced.mock.calls.length > before };
   };
 
   const waitedOut = { did: ["signal"], killed: true };
@@ -82,6 +86,21 @@ describe.skipIf(process.platform === "win32")("stopping a stdio tool server", ()
     expect(await stopOnce(stops, obeys()), "a remembered one that leaves before its input is closed").toEqual({ did: ["saved"], killed: false });
     server("sometimes", DEAF);
     expect(await stopOnce(stops, sometimes)).toEqual(waitedOut);
+  });
+
+  it("starts over when a server leaves on the signal while another stop of it still waits", async () => {
+    const stops = new StdioServerStops(1_500);
+    const deaf = server("either", DEAF);
+    expect(await stopOnce(stops, deaf)).toEqual(waitedOut);
+    const waiting = await start(deaf);
+    const waited = stops.stop(waiting.child, deaf);
+    expect(await stopOnce(stops, server("either", saves(0)))).toEqual({ did: ["saved"], killed: false });
+    expect(await waited).toBe(true);
+    expect(waiting.did()).toEqual(["signal"]);
+    server("either", DEAF);
+    expect(await stopOnce(stops, deaf)).toEqual(waitedOut);
+    expect(await stopOnce(stops, deaf)).toEqual(waitedOut);
+    expect(await stopOnce(stops, deaf)).toEqual(endOfInput);
   });
 
   it("keeps a save of 1.5 s on the signal at every stop, of a server that also exits at end of input", async () => {

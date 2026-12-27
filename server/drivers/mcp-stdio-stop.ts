@@ -18,6 +18,7 @@ export interface StdioServerCommand { command: string; args: string[]; env: Reco
 export class StdioServerStops {
   /** Stops in a row that a server sat out, by its command. */
   private readonly satOut = new Map<string, number>();
+  private readonly underWay = new Set<{ key: string; counts: boolean }>();
   private readonly termGraceMs: number;
   private readonly endOfInputMs: number;
 
@@ -33,6 +34,8 @@ export class StdioServerStops {
     if (process.platform === "win32") return killCliTree(child, 15_000).catch(() => false);
     const key = createHash("sha256").update(JSON.stringify([command, args, env])).digest("base64");
     const before = this.satOut.get(key) ?? 0;
+    const thisStop = { key, counts: true };
+    this.underWay.add(thisStop);
     let inputClosed = false;
     const endOfInput = before < DEAF_STOPS ? undefined : setTimeout(() => {
       inputClosed = true;
@@ -44,13 +47,24 @@ export class StdioServerStops {
     const started = performance.now();
     const stopped = await killCliTree(child, this.termGraceMs).catch(() => false);
     clearTimeout(endOfInput);
+    this.underWay.delete(thisStop);
     if (inputClosed) return stopped;
-    if (child.signalCode === "SIGKILL" && performance.now() - started >= this.termGraceMs) this.remember(key, before + 1);
-    else if (stopped) this.satOut.delete(key);
+    if (child.signalCode === "SIGKILL" && performance.now() - started >= this.termGraceMs) {
+      if (thisStop.counts) this.remember(key, before + 1);
+    } else if (stopped) {
+      this.discountUnderWay(key);
+      this.satOut.delete(key);
+    }
     return stopped;
   }
 
+  /** The stops of one server that overlap give one answer: the first to end. */
+  private discountUnderWay(key: string): void {
+    for (const stop of this.underWay) if (stop.key === key) stop.counts = false;
+  }
+
   private remember(key: string, stops: number): void {
+    this.discountUnderWay(key);
     this.satOut.delete(key);
     this.satOut.set(key, stops);
     if (this.satOut.size > REMEMBERED_SERVERS) this.satOut.delete(this.satOut.keys().next().value!);
