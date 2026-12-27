@@ -93,8 +93,9 @@ type Effects = {
   state: () => AppState;
   rawDispatch: Dispatch<Action>;
   dispatch: Dispatch<Action>;
-  /** `key`: the blank chat's own, so making its conversation twice (ahead, then at the send) makes one. */
-  create: (botId: string, projectId: string | undefined, key: string, replacement?: ModelSelection) => Promise<{ bot: Bot; replacementApplied?: true }>;
+  /** `key`: the blank chat's own, so making its conversation twice (ahead, then at the send) makes one. `task` is that
+   * conversation; `bot` shows whichever one is the bot's active one, which another device may have changed. */
+  create: (botId: string, projectId: string | undefined, key: string, replacement?: ModelSelection) => Promise<{ bot: Bot; task?: { threadId: string }; replacementApplied?: true }>;
   /** Makes the conversation ahead, kept out of the lists until it has a message; answers null where the server does not. */
   prepare: (botId: string, projectId: string | undefined, key: string) => Promise<{ prepared?: string | null }>;
   /** Removes a conversation made ahead that its blank chat never sent into. */
@@ -139,11 +140,18 @@ export function createNewChat(effects: Effects) {
       const held = heldWhileMaking.get(open.session) ?? open.held;
       submitted = held.findLast(heldModel);
       return effects.create(open.botId, open.projectId, keyOf(open.session), submitted && heldModel(submitted));
-    }).then(({ bot, replacementApplied }) => {
+    }).then(({ bot, task, replacementApplied }) => {
+      const threadId = task?.threadId ?? bot.threadId;
       prepared.delete(open.session);
-      if (team) rememberOwnChat(team, bot.threadId);
+      if (team) rememberOwnChat(team, threadId);
       const now = effects.state().newChat;
-      if (now?.session === open.session && now.botId === open.botId) effects.dispatch({ type: "taskSwitched", bot });
+      if (now?.session === open.session && now.botId === open.botId) {
+        if (bot.threadId === threadId) effects.dispatch({ type: "taskSwitched", bot });
+        else {
+          effects.dispatch({ type: "botPatched", bot });
+          effects.dispatch({ type: "switchTask", botId: bot.id, threadId });
+        }
+      }
       const all = heldWhileMaking.get(open.session) ?? open.held;
       const applied = replacementApplied && submitted ? all.indexOf(submitted) + 1 : 0;
       const held = [...settingsBesideReplacement(all.slice(0, applied)), ...all.slice(applied)];
@@ -152,21 +160,21 @@ export function createNewChat(effects: Effects) {
         const selection = heldModel(action);
         if (!selection) {
           reset = undefined;
-          effects.dispatch({ ...action, threadId: bot.threadId });
+          effects.dispatch({ ...action, threadId });
           return;
         }
         if (reset?.instanceId !== selection.instanceId || reset?.model !== selection.model) reset = undefined;
         if (resetsApproval(action)) reset = selection;
         const next = held[index + 1];
         if (!next || !heldModel(next)) {
-          effects.dispatch({ ...action, threadId: bot.threadId,
+          effects.dispatch({ ...action, threadId,
             ...(reset ? action.type === "setModel" ? { resetApprovalToAsk: true } : { patch: { ...action.patch, resetApprovalToAsk: true } } : {}) });
         } else if (action.type === "updateTask") {
           const { modelSelection: _superseded, resetApprovalToAsk: _reset, ...patch } = action.patch;
-          if (Object.keys(patch).length) effects.dispatch({ ...action, patch, threadId: bot.threadId });
+          if (Object.keys(patch).length) effects.dispatch({ ...action, patch, threadId });
         }
       });
-      return bot.threadId;
+      return threadId;
     });
     making.set(open.session, made);
     void made.finally(() => {

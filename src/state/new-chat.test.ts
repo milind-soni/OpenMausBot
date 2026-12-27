@@ -91,6 +91,7 @@ beforeEach(async () => {
       if (patchAnswer) return patchAnswer;
     }
     if (path === "/api/bots/bot/tasks/a") return json({ bot: bot("a", ["a"]) });
+    if (path.startsWith("/api/bots/bot/tasks/made") && init?.method === "POST") return json({ bot: bot("made", ["a", "b", "made"]) });
     if (path.startsWith("/api/bots/bot/tasks/b")) return switchAnswer ?? json({ bot: bot("b", ["a", "b"]) });
     if (path === "/api/instances") return json({ instances: [] });
     if (path.startsWith("/api/routines?since=")) return json({ routines: [], runs: [] });
@@ -478,6 +479,24 @@ describe("a new conversation opens blank and is made by its first send", () => {
 
       expect(taskPatchBodies).toEqual([{ modelSelection: low }]);
     });
+  });
+
+  it.each([true, undefined])("uses the conversation it made when another became the bot's active one before the retry (acknowledged: %s)", async (replacementApplied) => {
+    createAnswer = Promise.reject(new TypeError("connection lost"));
+    openBlank();
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: { instanceId: "fake", model: "picked" } }));
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { approvalMode: "edits" } }));
+    send("For the new conversation");
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+
+    createAnswer = Promise.resolve(json({ bot: bot("b", ["a", "b", "made"]), task: { threadId: "made" }, replacementApplied }));
+    flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(sends[0]).toMatchObject({ threadId: "made" });
+    expect(new Set(taskPatches)).toEqual(new Set(["/api/bots/bot/tasks/made"]));
+    await vi.waitFor(() => expect(pepper().threadId).toBe("made"));
+    expect(state.newChat).toBeNull();
   });
 
   it("gives the first message back when the bot limit refuses its conversation, as before", async () => {
