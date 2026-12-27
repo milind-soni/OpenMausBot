@@ -23,7 +23,7 @@ import { answeredFiles, savedExtension } from "./app-file-answer.ts";
 import { fetchStagedFile, type StagedFetchFailure, type StagedFetchOptions, type StagedFetchResult } from "./app-file-fetch.ts";
 import type { AppFileOrigins } from "./app-file-origins.ts";
 import { APP_FILES_PART, createAppFileSpace, type DiskReading, type SpaceRefusal } from "./app-file-space.ts";
-import { linksIn, replacedLinks, stagedFileUrl, withheldFileLinks } from "./connector-file-links.ts";
+import { FILE_LINK_WITHHELD, linksIn, replacedLinks, stagedFileUrl, withheldFileLinks } from "./connector-file-links.ts";
 import { INBOX_FOLDER, inboxSenderPart, placeInInbox } from "./host/handoff-inbox.ts";
 
 export interface AppFileLimits {
@@ -161,6 +161,10 @@ function failedNote(call: AppFileSaveCall, why: NotSaved, limits: AppFileLimits,
     "not-placed": "it could not be put in this conversation's folder",
   }[why];
   const note = `OpenMausBot did not save this file: ${reason}. The link was not kept. Tell the person which file could not be fetched.`;
+  return deliveryNote(call, note);
+}
+
+function deliveryNote(call: AppFileSaveCall, note: string): string {
   return call.speechDeadline === undefined ? note
     : `Fish Audio returned audio. ${note} Do not regenerate automatically. Another generation may incur a charge.`;
 }
@@ -249,7 +253,13 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
         deps.origins?.record(fetched.sha256);
         return savedNote(shown, fetched.bytes);
       } finally {
-        try { rmSync(partial, { force: true }); } finally { room?.done(saved); }
+        try {
+          rmSync(partial, { force: true });
+        } catch {
+          // The next saver clears abandoned partials on first use.
+        } finally {
+          room.done(saved);
+        }
       }
     });
     const stopped = () => placing
@@ -275,7 +285,7 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
     /** The answer with each of the provider's file links replaced by the saved file's path, or by a reason it was not
      * saved; any other staged link withheld. */
     async save(bytes: Uint8Array, call: AppFileSaveCall): Promise<Uint8Array> {
-      if (call.still && !call.still()) return withheldFileLinks(bytes);
+      if (call.still && !call.still()) return withheldFileLinks(bytes, undefined, deliveryNote(call, FILE_LINK_WITHHELD));
       const text = new TextDecoder().decode(bytes);
       const loopbackOrigin = loopbackServiceOrigin(call.service);
       const pick = (link: string): URL | null => {

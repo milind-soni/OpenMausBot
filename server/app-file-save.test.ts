@@ -301,6 +301,40 @@ describe("Fish Audio delivery", () => {
   const speech = (names: string[]) => new TextEncoder().encode(text(answer(names.map(name => file(link(name), name, "audio/mpeg"))))
     .replace("GOOGLEDRIVE_DOWNLOAD_FILE", "FISH_AUDIO_SYNTHESIZE_SPEECH"));
 
+  it("keeps the path and releases the slot when partial cleanup fails", async () => {
+    const held = setup({ limits: { atOnce: 1 } });
+    const place = inbox.placeInInbox;
+    const spy = vi.spyOn(inbox, "placeInInbox").mockImplementationOnce(async (...args) => {
+      const landed = await place(...args);
+      rmSync(args[1], { force: true });
+      mkdirSync(args[1]);
+      return landed;
+    });
+    try {
+      const out = text(await held.saver.save(speech(["paid.mp3"]), {
+        ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000,
+      }));
+      expect(savedPaths(out)).toHaveLength(1);
+      expect(out).not.toContain(CANARY);
+      expect(savedPaths(text(await held.saver.save(answer(file()), held.call)))).toHaveLength(1);
+      expect(held.recorded).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("warns against regeneration without fetching when approval was revoked", async () => {
+    const held = setup();
+    const out = text(await held.saver.save(speech(["paid.mp3"]), {
+      ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000, still: () => false,
+    }));
+    expect(held.fetchFile).not.toHaveBeenCalled();
+    expect(out).toContain(FILE_LINK_WITHHELD);
+    expect(out).not.toContain(CANARY);
+    expect(out).toContain("Fish Audio returned audio");
+    expect(out).toContain("Do not regenerate");
+  });
+
   it("reports generation without starting a download when the relay has no time left", async () => {
     const held = setup();
     const out = text(await held.saver.save(speech(["one.mp3"]), { ...held.call, app: "Fish Audio", speechDeadline: Date.now() }));
