@@ -28,7 +28,7 @@ const EXPECTED: Record<string, EngineCapabilities> = {
   hermesAgent: { resume: true, nativeReviewer: false, full: true, edits: true, subagents: false },
   deepseekAgent: { ...bare, nativeReviewer: true },
   clineAgent: { resume: true, nativeReviewer: false, full: true, edits: false, subagents: false },
-  copilotAgent: bare,
+  copilotAgent: { resume: true, nativeReviewer: true, full: true, edits: true, subagents: false },
   commandCodeAgent: bare,
   minimaxCodeAgent: bare,
   qoderAgent: bare,
