@@ -92,6 +92,7 @@ import { useThreadRefs } from "./ThreadRefs";
 import {
   QueuedComposerMessages,
   composerCanSteerQueuedMessages,
+  composerSteerSupport,
   doubleEnterSteerWindowExpiresAt,
   doubleEnterSteersQueue, queuedImageNeedsStop, steerableQueued, STOP_AFTER_STEER_MS,
   roomSteersQueued,
@@ -164,7 +165,7 @@ export function Composer({
     ? members?.find((member) => member.id === groupBusyBotId)?.modelSelection.instanceId
     : bot?.modelSelection.instanceId;
   const steerCapabilities = state.instances.find((i) => i.instanceId === steerInstanceId)?.capabilities;
-  const canSteer = steerCapabilities?.queueing === true;
+  const steerSupport = composerSteerSupport(state.instances, steerInstanceId), canSteer = steerSupport === "yes";
   const composerTask = profile?.tasks?.find((task) => task.threadId === threadId);
   // Visible branch only: an approval left on an abandoned branch must not block the composer.
   const approvals = pendingApprovals(group ? group.messages : bot ? visibleMessages(bot) : []);
@@ -439,7 +440,7 @@ export function Composer({
     if (group) dispatch({ type: "interruptGroup", groupId: group.id, threadId });
     else if (bot) dispatch({ type: "interrupt", botId: bot.id, threadId });
   };
-  const sendStops = !group && (!canSteer || queuedNeedStop), offered = canSteerQueued ? (sendStops ? "stop" : "steer") : null;
+  const sendStops = !group && (steerSupport === "no" || queuedNeedStop), offered = canSteerQueued ? (sendStops ? "stop" : canSteer ? "steer" : null) : null;
   // Steer turns into "Stop and send" under the pointer once the messages it took are gone: the second click of a double click stops nothing.
   const offer = useRef({ kind: offered, stopSince: 0 });
   useEffect(() => { offer.current = { kind: offered, stopSince: offered === "stop" && offer.current.kind === "steer" ? Date.now() : 0 }; }, [offered]);
@@ -454,9 +455,8 @@ export function Composer({
       else settle();
     } else if (bot && canSteer && !queuedNeedStop) {
       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
-    } else if (bot) {
-      dispatch({ type: "interrupt", botId: bot.id, threadId, sendQueued: true, onError: settle });
-    }
+    } else if (bot && sendStops) dispatch({ type: "interrupt", botId: bot.id, threadId, sendQueued: true, onError: settle });
+    else settle();
   };
   useEffect(() => setSteering(false), [threadId, queueHeadId]);
   // Only a confirmed removal hands the words back, so a message that already drained into a turn is never resent.
@@ -771,7 +771,7 @@ export function Composer({
           items={queuedMessages} steerable={steerable}
           oneThreadPerBot={state.config?.cloudStarter === true}
           onSeePlans={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })}
-          onSteer={canSteerQueued && (!group || roomSteers) ? steerQueued : undefined}
+          onSteer={canSteerQueued && (group ? roomSteers : canSteer || sendStops) ? steerQueued : undefined}
           steerInterrupts={sendStops}
           held={Boolean(group) && busy && !roomSteers}
           steerMode={group ? "next" : "all"}
