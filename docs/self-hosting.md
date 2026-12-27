@@ -240,6 +240,16 @@ its npx cache. The service log never shows a code. Get one with:
 npx openmausbot pair
 ```
 
+On Linux, newly generated units set `OOMPolicy=continue` (systemd 243 or
+later). If Linux kills a child process to free memory, systemd leaves the
+rest of the service running. This does not limit memory use or prevent a
+host restart. If the server itself dies, its restart policy still applies.
+
+For an existing service, compare the generated unit with your installed
+unit before replacing it. Keep your original serve options and any local
+changes. After installing the unit and reloading systemd, check the policy
+with `systemctl show openmausbot.service -p OOMPolicy`.
+
 ### Podman (rootless, as a service)
 
 > **Warning: this install isolates less than the Docker install.** The

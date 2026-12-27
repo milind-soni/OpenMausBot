@@ -202,7 +202,7 @@ export function ownsConversation(n: Assignment, owner: Owner): boolean {
 export function restartNote(n: Assignment, children: readonly Assignment[], nameOf: (child: Assignment) => string): string {
   if (!n.restart) return "";
   const own = n.restart === "rerun"
-    ? "OpenMausBot restarted while your previous turn here was running and cut it off; this turn continues it. First check what that turn already did (files, commits, messages, anything sent or started) and verify anything uncertain, so nothing is done twice; then finish and report as usual. A restart alone is not a blocker."
+    ? "OpenMausBot restarted while your previous turn here was running and cut it off; this turn continues it. First check what that turn already did (files, commits, messages, anything sent or started) and verify anything uncertain, so nothing is done twice."
     : n.restart === "cut" ? "OpenMausBot restarted before your previous turn here finished, after it sent work to teammates. Check what that turn already did before repeating any of it." : "";
   const cut = children.filter(child => child.restarts > 0 || outwardInterrupted(child)).map(child => `${nameOf(child)} (${
     outwardInterrupted(child) ? "cut after an outward action, not resumed: see its result"
@@ -210,5 +210,6 @@ export function restartNote(n: Assignment, children: readonly Assignment[], name
       : child.status === "completed" ? "resumed once in place and told to check what it had already done"
       : `set to resume once but ended ${child.status} before finishing, so it may be partly done: see its result`})`);
   const teammates = cut.length ? `A restart cut these teammates' turns: ${cut.join("; ")}. Check their results as usual.` : "";
-  return own || teammates ? `${[own, teammates].filter(Boolean).join(" ")}\n` : "";
+  const safety = own ? "The host may have run out of memory. Check the last command and any processes still running. Do not repeat a command that could have caused the interruption until you understand the risk and can bound its resource use. If you cannot, leave it stopped and report why. Continue other safe work." : "";
+  return own || teammates ? `${[own, safety, teammates].filter(Boolean).join(" ")}\n` : "";
 }
