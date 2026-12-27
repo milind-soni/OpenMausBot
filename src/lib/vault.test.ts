@@ -39,6 +39,12 @@ describe("a pasted .env file", () => {
     ]);
   });
 
+  it("keeps literal hashes and accepts long or Unicode whitespace before values", () => {
+    expect(parseEnv('A=' + ' '.repeat(100_000) + 'x#y   # comment\nB=\u2028"quoted # value"')).toEqual([
+      { name: "A", value: "x#y" }, { name: "B", value: "quoted # value" },
+    ]);
+  });
+
   it("skips an empty value followed by a comment", () => {
     expect(parseEnv("EMPTY= # comment")).toEqual([]);
   });

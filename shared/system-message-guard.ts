@@ -38,14 +38,16 @@ function isReportNote(line: string): boolean {
   return trimmed.startsWith("[From @") && trimmed.endsWith("]") && trimmed.includes(REPORT_NOTE);
 }
 
-function isReportEnvelope(line: string): boolean {
+function isReportEnvelope(line: string, afterNote = false): boolean {
   const trimmed = line.trim();
   if (trimmed[0] !== "{" || trimmed[trimmed.length - 1] !== "}") return false;
   try {
     const value = JSON.parse(trimmed) as Record<string, unknown>;
-    return Boolean(value) && typeof value === "object" && !Array.isArray(value)
-      && Object.hasOwn(value, "bot") && Object.hasOwn(value, "task")
+    if (afterNote) return Object.hasOwn(value, "bot") && Object.hasOwn(value, "task")
       && Object.hasOwn(value, "status") && Object.hasOwn(value, "result");
+    return Object.keys(value).length === 4 && typeof value.bot === "string" && typeof value.task === "string"
+      && typeof value.result === "string" && typeof value.status === "string"
+      && ["completed", "failed", "cancelled"].includes(value.status);
   } catch {
     return false;
   }
@@ -94,7 +96,7 @@ function stripTeammateReports(text: string): string {
       held.push(line);
       continue;
     }
-    if (held && (isReportEnvelope(line) || isJsonStringLine(line))) {
+    if (held && (isReportEnvelope(line, true) || isJsonStringLine(line))) {
       pushAll(out, held.slice(1));
       held = null;
       continue;

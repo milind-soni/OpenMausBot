@@ -156,6 +156,17 @@ Anything else?`;
     expect(stripLeakedSystemHarnessMessages(reformatted)).toBe(reformatted);
   });
 
+  it("keeps structured results and user records that share the report field names", () => {
+    for (const line of [
+      '{"bot":"Atlas","task":"x","status":"completed","result":{"rows":3}}',
+      '{"bot":"Atlas","task":"x","status":"completed","result":"y","id":4}',
+      '{"bot":"Atlas","task":"x","status":"in stock","result":"y"}',
+    ]) {
+      expect(stripLeakedSystemHarnessMessages(line)).toBe(line);
+      expect(isPureLeakedSystemHarnessMessage(line)).toBe(false);
+    }
+  });
+
   it("strips a standalone report envelope written with spaces", () => {
     const spaced = '{ "bot": "Atlas", "task": "x", "status": "completed", "result": "y" }';
     expect(stripLeakedSystemHarnessMessages(spaced)).toBe("");
