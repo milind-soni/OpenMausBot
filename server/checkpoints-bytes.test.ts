@@ -262,13 +262,16 @@ describe("a shadow made before it kept exact bytes", () => {
       writeFileSync(join(dir, "HEAD"), "not a repository");
       writeFileSync(join(dir, "index.lock"), "");
     }
-    // A folder that cannot be written keeps its files, as an open file does on Windows.
-    chmodSync(held, 0o500);
+    // A folder that cannot be written keeps its files, as an open file does on Windows, where permissions do not stop a removal.
+    const heldBack = process.platform !== "win32";
+    if (heldBack) chmodSync(held, 0o500);
     writeFileSync(join(cwd, "a.txt"), "changed since");
     expect(await putBack(bot, "old", "undo", ["a.txt"])).toEqual({ ok: true });
     expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe(`one${EOL}two${EOL}`);
-    if (process.platform !== "win32") expect(leftovers()).toEqual(["converting-held"]);
-    chmodSync(held, 0o700);
+    if (heldBack) {
+      expect(leftovers()).toEqual(["converting-held"]);
+      chmodSync(held, 0o700);
+    }
     const before = await snapshot(bot, cwd, "turn");
     expect(await keep(bot, cwd, "turn", before!)).toBe(true);
     expect(leftovers()).toEqual([]);
