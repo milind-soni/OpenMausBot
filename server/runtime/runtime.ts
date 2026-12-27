@@ -7,7 +7,7 @@ import { composeEnvelope } from "./envelope.ts";
 import { assignmentLevel } from "./level.ts";
 import { requesterDecides } from "./questions.ts";
 import type { RuntimeStore } from "./store.ts";
-import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardInterruption, ownsConversation, ownThread, path, restartNote, stallHeads, stallTree, wakeOwner } from "./tree.ts";
+import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, countAsk, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardInterruption, ownsConversation, ownThread, path, restartNote, stallHeads, stallTree, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, STOPPED_BEFORE_RESUME, STOPPED_BEFORE_START, STOPPED_BY_USER, STOPPED_WITH_REQUEST, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
   type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
@@ -133,7 +133,7 @@ export class Runtime {
         const handedOut = childrenSince(this.store, n).length > 0;
         const outward = handedOut ? undefined : this.outwardOf(n);
         if (handedOut) {
-          n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
+          n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now; delete n.asks;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
           this.touch(n);
         } else if (outward) {
@@ -580,7 +580,8 @@ export class Runtime {
   private settleTurn(n: Assignment, result: RunResult, live?: LiveTurn): void {
     const now = this.clock.now();
     if (!live?.interruption) delete n.restart;
-    delete n.answer; delete n.answeredBy; delete n.carrying;
+    const unanswered = n.answeredBy?.kind === "default" ? n.asks : undefined;
+    delete n.answer; delete n.answeredBy; delete n.carrying; delete n.asks;
     // Access is rechecked as the turn ends: a reply that lands after the route closed is never retained.
     const parentRow = n.parentId ? this.store.get(n.parentId) : undefined;
     const problem = this.safe("validate", () => this.runner.validate(n, parentRow));
@@ -592,11 +593,7 @@ export class Runtime {
       n.result = clip(result.text, RESULT_MAX);
       n.guard = nextGuard(n.guard, result.evidence);
       const stop = loopStop(n.guard, result.text);
-      if (stop) {
-        this.store.update(n, { kind: "stalled", at: now, detail: `no progress: ${stop.reason}` });
-        this.settle(n, "failed", "stalled", stop.detail);
-        return;
-      }
+      if (stop) { this.settle(n, "failed", "stalled", stop.detail, false, stop.reason); return; }
       n.status = "queued"; n.lastActivityAt = now;
       n.continuation = { note: result.note, ...(result.handoffPath ? { handoffPath: result.handoffPath } : {}), count: continuations(this.store, n.id) + 1 };
       if (root && root.id !== n.id) root.lastActivityAt = now;
@@ -613,6 +610,8 @@ export class Runtime {
       if (result.cards?.length) n.cards = result.cards; else delete n.cards;
       const choice = result.decide?.default?.trim();
       if (result.decide && n.parentId && !n.cards) n.decide = choice ? { default: clip(choice, BRIEF_MAX) } : {}; else delete n.decide;
+      const repeated = n.decide && requesterDecides(n) ? countAsk(n, unanswered, result.question) : undefined;
+      if (repeated) { this.settle(n, "failed", "stalled", repeated.detail, false, repeated.reason); return; }
       this.store.update(n, { kind: "parked", at: now, detail: `needs_input${n.decide ? " (its requester decides)" : ""}: ${clip(result.question, DETAIL_MAX)}` });
       this.touch(n);
       this.safe("park", () => this.runner.park(n, n.question ?? ""));
@@ -812,7 +811,7 @@ export class Runtime {
     for (const child of children) this.stopTree(child, STOPPED_WITH_REQUEST);
   }
 
-  private settle(n: Assignment, status: TerminalStatus, outcome: Outcome, detail?: string, ownTurn = false): void {
+  private settle(n: Assignment, status: TerminalStatus, outcome: Outcome, detail?: string, ownTurn = false, noProgress?: string): void {
     if (isTerminal(n)) return;
     const now = this.clock.now();
     n.status = status; n.outcome = outcome; n.finishedAt = now; n.lastActivityAt = now;
@@ -820,10 +819,11 @@ export class Runtime {
     if (status !== "completed" && detail !== undefined && n.result === "") n.result = clip(detail, RESULT_MAX);
     if (outcome === "refused" && detail !== undefined) { n.result = clip(detail, RESULT_MAX); delete n.evidence; }
     if (outcome === "budget" && detail !== undefined && detail !== STOPPED_WITH_REQUEST) n.result = clip(detail, RESULT_MAX);
-    delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying;
+    delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying; delete n.asks;
     const kind: EventKind = status === "cancelled" ? "cancelled" : outcome === "refused" ? "refused" : "settled";
     const root = n.parentId ? this.store.get(n.rootId) : n;
     this.store.transaction(() => {
+      if (noProgress !== undefined) this.store.update(n, { kind: "stalled", at: now, detail: `no progress: ${noProgress}` });
       this.store.update(n, { kind, at: now, detail: `${status}: ${outcome}${detail ? ` — ${clip(detail, DETAIL_MAX)}` : ""}` });
       if (root && root.id !== n.id && !isTerminal(root)) {
         if (status === "completed" || !unattendedRoot(root)) this.renew(root, now);

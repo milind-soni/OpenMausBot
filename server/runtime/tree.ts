@@ -1,4 +1,6 @@
 // "Since this turn began" is read from event ids (one global order), never timestamps: a clock can step back.
+import { redactSecretsInText } from "../../shared/redact.ts";
+import { sameWords } from "../same-request.ts";
 import type { RuntimeStore } from "./store.ts";
 import { terminal, type Assignee, type Assignment, type Mode, type Owner, type TurnEvidence } from "./types.ts";
 
@@ -49,6 +51,7 @@ export const outwardInterrupted = (a: Assignment): boolean =>
 
 export const NO_PROGRESS_STRIKES = 2;
 export const SAME_ERROR_STRIKES = 3;
+export const SAME_QUESTION_ASKS = 3;
 const ERROR_TEXT_MAX = 200;
 const STOP_TEXT_MAX = 300;
 
@@ -72,6 +75,23 @@ export function loopStop(guard: LoopGuard, text: string): { reason: string; deta
     return { reason: `the same error ${SAME_ERROR_STRIKES} times`, detail: `Stopped after ${SAME_ERROR_STRIKES} identical errors: ${first}` };
   }
   return undefined;
+}
+
+/** Security: `detail` still travels when a report's words are withheld, so only `result` quotes the question, with its
+ * secrets masked before the clip can cut one. */
+function repeatStop(question: string): { reason: string; detail: string; result: string } {
+  const detail = `Stopped after asking the same question ${SAME_QUESTION_ASKS} times with no answer`;
+  return { reason: `the same question ${SAME_QUESTION_ASKS} times`, detail,
+    result: `${detail}: "${clip(redactSecretsInText(question).replace(/\s+/g, " ").trim(), STOP_TEXT_MAX)}"` };
+}
+
+export function countAsk(n: Assignment, unanswered: Assignment["asks"], asked: string): { reason: string; detail: string } | undefined {
+  // The whole question, not the row's clipped copy: two long ones may differ only past the clip.
+  const count = unanswered && sameWords(unanswered.question, asked) ? unanswered.count + 1 : 1;
+  if (count < SAME_QUESTION_ASKS) { n.asks = { question: asked, count }; return undefined; }
+  const { reason, detail, result } = repeatStop(asked);
+  n.result = result;
+  return { reason, detail };
 }
 
 export const duration = (ms: number): string => ms >= 60_000 ? `${Math.floor(ms / 60_000)}m` : `${Math.floor(ms / 1000)}s`;
