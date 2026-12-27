@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const pageCleanup = vi.hoisted(() => vi.fn());
+const destroyed = vi.hoisted(() => vi.fn());
 const file = vi.hoisted(() => ({ pages: 1 }));
 vi.mock("pdfjs-dist", () => {
   const page = {
@@ -16,7 +17,7 @@ vi.mock("pdfjs-dist", () => {
   return {
     GlobalWorkerOptions: {},
     TextLayer: class {},
-    getDocument: () => ({ promise: Promise.resolve(pdf), destroy: async () => undefined }),
+    getDocument: () => ({ promise: Promise.resolve(pdf), destroy: async () => destroyed() }),
   };
 });
 
@@ -113,8 +114,10 @@ it("hands over to the browser's viewer when that cannot be printed from the page
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Print"]')!.click());
   const frame = host.querySelector("iframe")!;
   Object.defineProperty(frame, "contentWindow", { value: { print: () => { throw new DOMException("Blocked", "SecurityError"); } } });
+  destroyed.mockClear();
   await act(async () => void frame.dispatchEvent(new Event("load")));
   expect(host.textContent).toBe("the browser's viewer");
+  expect(destroyed, "pdf.js lets go of the file").toHaveBeenCalledTimes(1);
 });
 
 it("offers no printing in a browser without a PDF viewer of its own", async () => {

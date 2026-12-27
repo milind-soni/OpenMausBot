@@ -33,10 +33,19 @@ const PAGE_GAP = 12;
 const PAGE_PADDING = 12;
 const MAX_MATCHES = 1000;
 
-/** A PDF drawn with pdf.js: only pages near the view hold a canvas, text stays selectable, and links open outside. */
-export default function PdfViewer({ data, fill = false, fallback, onSelectionChange }: { data: Blob; fill?: boolean; fallback?: ReactNode; onSelectionChange?: (selection: PdfSelection | null) => void }) {
-  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+interface ViewerProps { data: Blob; fill?: boolean; onSelectionChange?: (selection: PdfSelection | null) => void }
+
+/** A PDF drawn with pdf.js, or `fallback` once that cannot show or print it. */
+export default function PdfViewer({ fallback, ...viewer }: ViewerProps & { fallback?: ReactNode }) {
   const [failed, setFailed] = useState(false);
+  const giveUp = useCallback(() => setFailed(true), []);
+  if (!failed) return <DrawnPdf {...viewer} onFailed={giveUp} />;
+  return fallback || <p role="alert" className="p-8 text-center text-sm text-ink-secondary">{t("pdf.loadFailed")}</p>;
+}
+
+/** Only pages near the view hold a canvas, text stays selectable, and links open outside. */
+function DrawnPdf({ data, fill = false, onSelectionChange, onFailed }: ViewerProps & { onFailed: () => void }) {
+  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [sizes, setSizes] = useState<PageSizes | null>(null);
   const [zoom, setZoom] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
@@ -74,7 +83,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
         setSizes({ widths: new Float64Array(loaded.numPages).fill(size.width), heights: new Float64Array(loaded.numPages).fill(size.height) });
         setPdf(loaded);
       } catch {
-        if (!cancelled) setFailed(true);
+        if (!cancelled) onFailed();
       }
     })();
     return () => {
@@ -85,9 +94,9 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
       flushFrame.current = 0;
       void loading?.destroy();
     };
-  }, [data]);
+  }, [data, onFailed]);
 
-  const { print, printFrame } = usePrint(data, () => setFailed(true));
+  const { print, printFrame } = usePrint(data, onFailed);
 
   const width = useRoomWidth(scroller, pdf !== null && sizes !== null);
 
@@ -274,8 +283,6 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     return byPage;
   }, [matches]);
 
-  if (failed && fallback) return fallback;
-  if (failed) return <p role="alert" className="p-8 text-center text-sm text-ink-secondary">{t("pdf.loadFailed")}</p>;
   if (!pdf || !sizes || !tops) return <div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>;
   return <div className={cn("flex flex-col gap-2", fill && "min-h-0 flex-1")} onKeyDown={onKeyDown}>
     <div className="flex flex-wrap items-center gap-1 text-[12px] text-ink-secondary">
