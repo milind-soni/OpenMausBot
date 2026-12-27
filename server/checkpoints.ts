@@ -16,6 +16,7 @@ import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMessage, insideDirSet, removeStagedExclusions, untrackedExcludes, type ExcludedFile } from "./checkpoints-excludes.ts";
+import { storesExactBytes, writeAttributes } from "./checkpoints-attributes.ts";
 import { DATA_DIR } from "./config.ts";
 import type { DigestFiles } from "../shared/digest.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, forgetLeftCollection, isQuiescing, leaveCollection, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
@@ -363,6 +364,7 @@ async function makeShadow(shadow: string, cwd: string): Promise<void> {
   // --template= keeps the user's init.templateDir hooks/config out
   await runGit(["init", "--initial-branch=main", "--template="], cwd, env);
   await runGit(["commit", "--no-verify", "--allow-empty", "-m", "checkpoint base"], cwd, env);
+  writeAttributes(env, "");
   renameSync(draft, shadow);
 }
 
@@ -600,8 +602,11 @@ async function indexNeedsRebuild(cwd: string, { staged, ignored }: Prepared): Pr
 const WHOLE_PROJECT = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.bigFileThreshold", GIT_CONFIG_VALUE_0: "1" };
 
 async function stageWorkTree(cwd: string, env: NodeJS.ProcessEnv, prepared: Prepared, signal?: AbortSignal): Promise<void> {
-  const rebuild = await indexNeedsRebuild(cwd, prepared);
+  const exact = storesExactBytes(env);
+  const rebuild = !exact || (await indexNeedsRebuild(cwd, prepared));
   if (rebuild) await runGit(["read-tree", "--empty"], cwd, env, signal);
+  // Only once the index is empty: git never reads a file again whose size and times it knows, so a converted entry would stay.
+  if (!exact) writeAttributes(env, await runGit(["for-each-ref", "--format=# %(refname)", KEPT_REFS], cwd, env, signal));
   const unread = prepared.staged === "" && prepared.head.hash === prepared.head.base;
   await runGit(["add", "-A", "--ignore-errors", "."], cwd, unread ? { ...env, ...WHOLE_PROJECT } : env, signal);
   prepared.excluded = await removeStagedExclusions(cwd, env, prepared.excluded, signal);
