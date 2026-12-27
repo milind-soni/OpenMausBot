@@ -21,7 +21,7 @@ export function ChangeAlerts({ bot, enabled, children }: { bot: Bot; enabled: bo
   const available = enabled && !isPlaceId(bot.id) && !task?.routineRunId && !task?.archivedAt && !task?.closedBy && schedulableBots([bot], team).length > 0;
   return <ChangeAlertContext value={available ? open : null}>
     {children}
-    {available && editor?.threadId === bot.threadId && createPortal(
+    {available && editor && editor.threadId === bot.threadId && createPortal(
       <Suspense fallback={null}>
         <ChangeAlertEditor bot={bot} sources={editor.sources} onClose={() => setEditor(null)} onSaved={(routine) => {
           dispatch({ type: "routinePatched", routine });
