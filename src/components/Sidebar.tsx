@@ -76,7 +76,7 @@ import { SidebarProfileMenu } from "./SidebarProfileMenu";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "./GlassScrollFrame";
 import { DesktopWorkspaceSwitcher, endCloudHowTo } from "./DesktopWorkspaceSwitcher"; import { PlaceTint } from "./PlaceTint"; import { ChromeRailToggle } from "./ChromeRailToggle"; import { ViewHistoryButtons } from "./ViewHistoryButtons";
-import { useCloudOwner } from "./CloudOwner"; import { OtherPlaceLine } from "./OtherPlaceBots"; import { BotPlaceBadge, BotPlaceMark } from "./BotPlaceMark"; import { isPlacedBot, otherPlaceDispatch, placedLine, rowPlaceMark, useOneListHere, useOtherPlaceBots } from "@/lib/place-rows"; import { openPlacedMenu, PlacedBotMenuHost, PlacedRowActions } from "./PlacedBotMenu"; import { isPlaceId } from "@/lib/place-chat"; import { useOneList } from "./one-list-sidebar"; import { PlaceGroups, PlaceListTop, usePlaceList } from "./PlaceGroups"; const NO_SECTIONS: string[] = []; import type { BotHome } from "@/lib/places-together"; import { NewBotItems } from "./LivesOn";
+import { useCloudOwner } from "./CloudOwner"; import { OtherPlaceLine } from "./OtherPlaceBots"; import { BotPlaceBadge, BotPlaceMark } from "./BotPlaceMark"; import { isPlacedBot, otherPlaceDispatch, placedLine, rowPlaceMark, useOneListHere, useOtherPlaceBots } from "@/lib/place-rows"; import { openPlacedMenu, PlacedBotMenuHost, PlacedRowActions } from "./PlacedBotMenu"; import { isPlaceId } from "@/lib/place-chat"; import { useOneList } from "./one-list-sidebar"; import { placeFoldIds, PlaceGroups, PlaceListTop, usePlaceList } from "./PlaceGroups"; const NO_SECTIONS: string[] = []; import type { BotHome } from "@/lib/places-together"; import { NewBotItems } from "./LivesOn";
 import { SidebarFold } from "./SidebarFold";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { NeedsYouButton, OwnerPickerHost } from "./TeamOwner"; import { SidebarPeople } from "./SidebarPeople"; import { SidebarInboxButton, SidebarInboxRow } from "./SidebarInboxRow"; import { TeamSideSwitch, useTeamSideLists } from "./TeamSideSwitch"; import { SidebarActiveThreads } from "./SidebarActiveThreads"; import { setAttentionPinned, useAttentionPinned } from "./inbox/attention-pinned"; import { useInboxSupport } from "@/state/inbox";
@@ -1058,7 +1058,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const visibleGroups = viewing.rooms(sideLists.groups.filter((g) => !q || groupDisplayName(g).toLowerCase().includes(q) || g.tasks?.some((task) => task.title.toLowerCase().includes(q))));
   const viewerEmail = useViewerEmail(), placed = viewing.bots(useOtherPlaceBots(q)), placeHere = useOneListHere(), oneList = useOneList(matchingBots, placed, state.sections ?? NO_SECTIONS, dispatch, state.hydrated === true), placeList = usePlaceList(placed, matchingBots.length, q, density === "icons", sections);
   const welcoming = useWelcomingBot();
-  const parts = partitionSidebarBots(botDrag.preview(oneList?.bots ?? matchingBots), { universalPins, viewerEmail, welcoming, searching: Boolean(q) });
+  const parts = partitionSidebarBots(botDrag.preview(oneList ? viewing.bots(oneList.bots) : matchingBots), { universalPins, viewerEmail, welcoming, searching: Boolean(q) });
   const saved = simpleDesk ? withPrimaryTile(parts, myDefaultBot(state.bots, viewerEmail)?.id) : { ...parts, primary: null };
   const floats = () => false;
   const { primary, unsectionedChief } = saved;
@@ -1100,7 +1100,8 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const inlineSearch = advanced && !phone && density !== "icons" && !lights && (placeList?.coversRail || (!window.ogb?.workspaces && !state.config?.cloudHome));
   const plusItem = cn(MENU_ITEM, "text-ink hover:bg-menu-hover touch:min-h-10"), plusBot = state.activeView === "chat" ? state.bots.find((candidate) => candidate.id === state.selectedId) : undefined, plusRoom = state.activeView === "chat" ? state.groups.find((candidate) => candidate.id === state.selectedId && !candidate.dm) : undefined, plusRoomBusy = Boolean(plusRoom && !roomFeedShows(state.config, plusRoom) && (plusRoom.busyBotId || plusRoom.working));
   const topButton = sidebarTopButton({ phone, simpleDesk, simple: rail || simple, icons: density === "icons" }), topIcon = phone || (density === "icons" && !rail) ? 20 : advanced ? 18 : 16;
-  const viewMenu = <SidebarViewMenu viewing={viewing} density={density} focus={focus} phone={phone} canHide={!lights} forced={collapseToIcons && !focus} unread={filter} className={topButton} iconSize={topIcon} sections={sections} sectionIds={sectionIds} />;
+  const viewMenu = <SidebarViewMenu viewing={viewing} density={density} focus={focus} phone={phone} canHide={!lights} forced={collapseToIcons && !focus} unread={filter} className={topButton} iconSize={topIcon} sections={sections} sectionIds={[...sectionIds, ...placeFoldIds(placeList)]} />;
+  const liveCall = (iconOnly: boolean) => <LiveCallPill currentBotId={state.activeView === "chat" ? state.selectedId : null} onOpen={(botId, threadId) => openThread(dispatch, { botId, threadId }, state, showThreads)} iconOnly={iconOnly} />;
   const hidden = view.hidden && !phone && !lights && importUrl === null && !state.cloudHowTo;
   const plusControl = (
     <div ref={plusMenuRef} className="contents" onKeyDown={(event) => {
@@ -1208,7 +1209,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
         open ? "max-md:translate-x-0" : "max-md:-translate-x-full", hidden && "md:w-11! md:min-w-11! md:[&>:not([data-sidebar-hidden])]:hidden",
       )}
     >
-      {hidden && <SidebarShowStrip />}<GlassScrollFrame className="flex-1" fade><PlaceTint />
+      {hidden && <SidebarShowStrip>{liveCall(true)}</SidebarShowStrip>}<GlassScrollFrame className="flex-1" fade><PlaceTint />
       <GlassBar edge="top" className="z-20">
       <div
         data-sidebar-top-row={corner ? "corner" : simpleDesk ? "simple" : true}
@@ -1406,11 +1407,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       </p>
 
       <GlassBar edge="bottom">
-      <LiveCallPill
-        currentBotId={state.activeView === "chat" ? state.selectedId : null}
-        onOpen={(botId, threadId) => openThread(dispatch, { botId, threadId }, state, showThreads)}
-        iconOnly={density === "icons"}
-      />
+      {liveCall(density === "icons")}
 
       {rail ? <SimpleRailFooter
         owner={cloudOwner}
