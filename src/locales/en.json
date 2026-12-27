@@ -245,6 +245,7 @@
   "pdf.zoomIn": "Zoom in",
   "pdf.zoomOut": "Zoom out",
   "pdf.fitWidth": "Fit to width",
+  "pdf.print": "Print",
   "pdf.find": "Find in document",
   "pdf.searching": "Searching…",
   "pdf.noMatches": "No matches",

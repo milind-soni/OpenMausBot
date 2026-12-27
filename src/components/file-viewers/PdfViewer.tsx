@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ChevronDown, ChevronUp, LoaderCircle, Minus, Plus, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, LoaderCircle, Minus, Plus, Printer, Search, X } from "lucide-react";
 import { flushSync } from "react-dom";
 import { GlobalWorkerOptions, getDocument, TextLayer, type PDFDocumentLoadingTask, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -25,6 +25,10 @@ interface PageSizes { widths: Float64Array; heights: Float64Array }
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 // Pages this many pixels outside the view are drawn ahead of the scroll; pages further away give their canvas back.
 const NEAR_MARGIN = 800;
+// A scroll faster than a view in this time races past pages nobody sees, so drawing waits until it slows down.
+const RACE_VIEW_MS = 100;
+// A move after a longer rest is a jump to a page, not a race.
+const REST_MS = 150;
 const PAGE_GAP = 12;
 const PAGE_PADDING = 12;
 const MAX_MATCHES = 1000;
@@ -37,6 +41,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
   const [zoom, setZoom] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
   const [nearPages, setNearPages] = useState<[number, number]>([1, 2]);
+  const [racing, setRacing] = useState(false);
   const [pageInput, setPageInput] = useState("1");
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -81,6 +86,8 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
       void loading?.destroy();
     };
   }, [data]);
+
+  const { print, printFrame } = usePrint(data);
 
   const width = useRoomWidth(scroller, pdf !== null && sizes !== null);
 
@@ -203,7 +210,19 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
   useEffect(() => {
     const element = scroller.current;
     if (!element || !pdf || !tops) return;
+    let top = element.scrollTop;
+    let movedAt = -Infinity;
+    let slowed: ReturnType<typeof setTimeout> | undefined;
     const onScroll = () => {
+      const now = performance.now();
+      const elapsed = now - movedAt;
+      if (elapsed < REST_MS && Math.abs(element.scrollTop - top) * RACE_VIEW_MS > element.clientHeight * elapsed) {
+        setRacing(true);
+        clearTimeout(slowed);
+        slowed = setTimeout(() => setRacing(false), RACE_VIEW_MS);
+      }
+      top = element.scrollTop;
+      movedAt = now;
       const view = pagesInView(element.scrollTop - PAGE_PADDING, element.clientHeight, tops, NEAR_MARGIN);
       setCurrentPage(view.current);
       setNearPages((old) => old[0] === view.first && old[1] === view.last ? old : [view.first, view.last]);
@@ -215,6 +234,8 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     return () => {
       element.removeEventListener("scroll", onScroll);
       resize.disconnect();
+      clearTimeout(slowed);
+      setRacing(false);
     };
   }, [pdf, tops]);
   useEffect(() => setPageInput(String(currentPage)), [currentPage]);
@@ -236,6 +257,9 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     } else if ((event.ctrlKey || event.metaKey) && event.key === "-") {
       event.preventDefault();
       changeZoom(-1);
+    } else if (print && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p") {
+      event.preventDefault();
+      print();
     }
   };
 
@@ -269,6 +293,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
       <button type="button" className="table-action" aria-label={t("pdf.zoomOut")} title={t("pdf.zoomOut")} disabled={zoom <= ZOOM_STEPS[0]!} onClick={() => changeZoom(-1)}><Minus size={14} /></button>
       <button type="button" className="min-w-11 rounded-md px-1 py-1 tabular-nums hover:bg-raised" title={t("pdf.fitWidth")} onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
       <button type="button" className="table-action" aria-label={t("pdf.zoomIn")} title={t("pdf.zoomIn")} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]!} onClick={() => changeZoom(1)}><Plus size={14} /></button>
+      {print && <button type="button" className="table-action" aria-label={t("pdf.print")} title={t("pdf.print")} onClick={print}><Printer size={14} /></button>}
       <button type="button" className="table-action" aria-label={t("pdf.find")} title={t("pdf.find")} aria-pressed={findOpen} onClick={() => {
         setFindOpen(!findOpen);
         if (!findOpen) requestAnimationFrame(() => findInput.current?.focus());
@@ -293,13 +318,34 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
         {width > 0 && nearPages[0] > 0 && Array.from({ length: nearPages[1] - nearPages[0] + 1 }, (_, index) => {
           const number = nearPages[0] + index;
           return <div key={number} className="absolute inset-x-0 flex justify-center" style={{ top: tops[number - 1] }}>
-            <PdfPage pdf={pdf} number={number} scale={scale} size={{ width: sizes.widths[number - 1]!, height: sizes.heights[number - 1]! }} onSize={learnSize} near
+            <PdfPage pdf={pdf} number={number} scale={scale} size={{ width: sizes.widths[number - 1]!, height: sizes.heights[number - 1]! }} onSize={learnSize} near={!racing}
               matches={pageMatches.get(number)} current={current?.page === number ? current : undefined} />
           </div>;
         })}
       </div>
     </div>
+    {printFrame}
   </div>;
+}
+
+/** Prints through the browser's own PDF viewer, kept out of sight: it prints every page of the file as it is, where the
+ * pages here are pictures of the few near the view. Null in a browser without one, such as Chrome on Android. */
+function usePrint(data: Blob): { print: (() => void) | null; printFrame: ReactNode } {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => url === null ? undefined : () => URL.revokeObjectURL(url), [url]);
+  const printLoaded = () => {
+    try {
+      frame.current?.contentWindow?.print();
+    } catch {
+      // Firefox keeps its PDF viewer out of the page's reach; its own print button is one click away in a tab.
+      if (url) window.open(url, "_blank");
+    }
+  };
+  return {
+    print: navigator.pdfViewerEnabled === false ? null : () => url === null ? setUrl(URL.createObjectURL(data)) : printLoaded(),
+    printFrame: url && <iframe ref={frame} src={url} onLoad={printLoaded} referrerPolicy="no-referrer" title={t("pdf.print")} aria-hidden="true" tabIndex={-1} className="pointer-events-none fixed size-0 opacity-0" />,
+  };
 }
 
 function useRoomWidth(box: RefObject<HTMLElement | null>, shown: boolean): number {
@@ -397,6 +443,9 @@ function PdfPage({ pdf, number, scale, size, onSize, near, matches, current }: {
       host.replaceChildren();
     };
   }, [near, page, viewport, scale]);
+
+  // pdf.js keeps every picture it decoded for a page until told otherwise; declared after the drawing, so that has stopped.
+  useEffect(() => page ? () => void page.cleanup() : undefined, [page]);
 
   useEffect(() => {
     if (!textLayer) return;

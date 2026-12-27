@@ -148,6 +148,8 @@ jobs:
       - run: pnpm check:electron
       - name: production UI build
         run: pnpm exec vite build
+      - name: Every built file has a content type
+        run: node --experimental-strip-types scripts/check-built-file-types.ts
       - name: The bots' browsers' kernel memory limit, on a real kernel, as root
         # A Cloud home's root supervisor puts the bots' Chrome under a cgroup v2 memory limit (server/browser/memory-cgroup.ts):
         # here a memory-hungry child started through the real launcher must be killed by the kernel while the unprivileged
