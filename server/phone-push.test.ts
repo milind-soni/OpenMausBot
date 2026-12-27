@@ -642,3 +642,33 @@ it("identifies an ordinary completed iPhone reply without relaying text", async 
   expect(relay.sends().map(call => call.preview)).toEqual([id, undefined]);
   expect(JSON.stringify(relay.sends())).not.toContain("PRIVATE");
 });
+
+it("keeps the reply preview id when a paired iPhone must register again", async () => {
+  const { push, relay } = harness();
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  await push.register(OTHER, { platform: "apns", token: APNS_2 });
+  relay.answers.push({ status: 404, error: "push_device_unknown" });
+  push.offer({ notification: notification({ kind: "done", id }), seq: 1 }, everyone);
+  await push.flush();
+  expect(relay.sends().map(call => [call.body.token, call.preview])).toEqual([
+    [APNS, id], [APNS, id], [APNS_2, undefined],
+  ]);
+});
+
+it("uses the latest reply preview when a newer reply replaces a queued retry", async () => {
+  const { push, relay } = harness();
+  const first = "499ef901-cdb0-432a-b032-8db07899d321";
+  const latest = "7eaea276-d791-4908-8951-e85918948351";
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  relay.answers.push("unreachable");
+  push.offer({ notification: notification({ kind: "done", id: first }), seq: 1 }, everyone);
+  await push.flush();
+  expect(push.pending()).toBe(1);
+  push.offer({ notification: notification({ kind: "done", id: latest }), seq: 2 }, everyone);
+  await push.flush();
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends().map(call => [call.body.collapseId, call.preview])).toEqual([
+    ["openmaus.th_1.1", first], ["openmaus.th_1.2", latest],
+  ]);
+});
