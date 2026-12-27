@@ -8389,7 +8389,7 @@
   "githubSignIn.source.token": "Используется вставленный вами токен",
   "githubSignIn.orgs": "Организации: {orgs}",
   "githubSignIn.manage": "Управлять на GitHub",
-  "githubSignIn.cliReason": "Это вход вашего собственного GitHub CLI. Выйти из него можно в терминале командой gh auth logout.",
+  "githubSignIn.cliReason": "Это вход вашего собственного GitHub CLI. Боту, который запускает gh, может потребоваться отдельный вход. Выйти из него можно в терминале командой gh auth logout.",
   "githubSignIn.invalid": "Вход в GitHub перестал работать. Боты не смогут отправлять изменения, пока вы не подключитесь снова.",
   "githubSignIn.refused": "Здесь нельзя начать новый вход в GitHub.",
   "githubSignIn.pasteInstead": "Вставить токен",

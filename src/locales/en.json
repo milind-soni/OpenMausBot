@@ -14590,7 +14590,7 @@
   "githubSignIn.source.token": "Using a token you pasted",
   "githubSignIn.orgs": "Organizations: {orgs}",
   "githubSignIn.manage": "Manage on GitHub",
-  "githubSignIn.cliReason": "This is your own GitHub CLI sign-in. Sign out of it in your terminal with gh auth logout.",
+  "githubSignIn.cliReason": "This is your own GitHub CLI sign-in. A bot running gh may need a separate sign-in. Sign out of it in your terminal with gh auth logout.",
   "githubSignIn.invalid": "GitHub sign-in stopped working. Bots can't push until you connect again.",
   "githubSignIn.refused": "A new GitHub sign-in can't start here.",
   "githubSignIn.pasteInstead": "Paste a token instead",

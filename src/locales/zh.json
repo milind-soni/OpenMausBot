@@ -13189,7 +13189,7 @@
   "githubSignIn.source.token": "使用你粘贴的令牌",
   "githubSignIn.orgs": "组织：{orgs}",
   "githubSignIn.manage": "在 GitHub 上管理",
-  "githubSignIn.cliReason": "这是你自己的 GitHub CLI 登录。请在终端中运行 gh auth logout 退出。",
+  "githubSignIn.cliReason": "这是你自己的 GitHub CLI 登录。运行 gh 的机器人可能需要单独登录。请在终端中运行 gh auth logout 退出。",
   "githubSignIn.invalid": "GitHub 登录已失效。重新连接之前，机器人无法推送。",
   "githubSignIn.refused": "无法在此处开始新的 GitHub 登录。",
   "githubSignIn.pasteInstead": "改为粘贴令牌",

@@ -14046,7 +14046,7 @@
   "githubSignIn.source.token": "Usando um token que você colou",
   "githubSignIn.orgs": "Organizações: {orgs}",
   "githubSignIn.manage": "Gerenciar no GitHub",
-  "githubSignIn.cliReason": "Este é o login do seu próprio GitHub CLI. Para sair dele, rode gh auth logout no seu terminal.",
+  "githubSignIn.cliReason": "Este é o login do seu próprio GitHub CLI. Um bot que executa gh pode precisar fazer login separadamente. Para sair dele, rode gh auth logout no seu terminal.",
   "githubSignIn.invalid": "O login no GitHub parou de funcionar. Os bots não podem enviar alterações até você conectar novamente.",
   "githubSignIn.refused": "Não é possível iniciar um novo login no GitHub aqui.",
   "githubSignIn.pasteInstead": "Colar um token",
