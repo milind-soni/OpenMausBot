@@ -26,6 +26,8 @@ export class McpRenewals {
   private readonly underWay = new Map<string, Renewal>();
   /** Renewal.key by name. */
   private readonly unconnected = new Map<string, string>();
+  /** The sign-in whose old token was last given out while its renewal went on, by name. */
+  private readonly lent = new Map<string, McpOAuthRecord>();
   private readonly reconnectWaitMs: number;
 
   constructor(reconnectWaitMs = RECONNECT_WAIT_MS) {
@@ -54,11 +56,20 @@ export class McpRenewals {
     if (this.unconnected.get(name) !== key || await settlesWithin([request.sent, done], this.reconnectWaitMs)) return (await done).token;
     void done.catch((error: unknown) => console.error("mcp sign-in: a renewal failed", error));
     const { access, expiresAt = 0 } = record.tokens!;
-    return expiresAt > Date.now() && current() ? access : null;
+    if (expiresAt <= Date.now() || !current()) return null;
+    this.lent.set(name, record);
+    return access;
+  }
+
+  /** Whether a message was given `access` while the renewal of `record`'s own sign-in went on. */
+  gaveOut(name: string, record: McpOAuthRecord, access: string): boolean {
+    const from = this.lent.get(name);
+    return from?.tokens?.access === access && from.url === record.url && from.signedInAt === record.signedInAt;
   }
 
   forget(name: string): void {
     this.unconnected.delete(name);
+    this.lent.delete(name);
   }
 
   /** Gives up the requests that surely have not left, so their refresh tokens stay good after a restart. */

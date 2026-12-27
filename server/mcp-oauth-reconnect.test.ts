@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { McpOAuthManager, withMcpSignIn, type McpRefreshOutcome } from "./mcp-oauth.ts";
 import { McpOAuthStore, type McpOAuthRecord } from "./mcp-oauth-store.ts";
+import { createSignedInMcp } from "./signed-in-mcp.ts";
 import { PeopleConnections } from "./team-connections.ts";
 
 const resource = "https://docs.example.test/mcp";
@@ -117,6 +118,27 @@ it("uses a token that is still valid for a moment while the endpoint cannot be r
   attempts[0]!.cannotConnect();
   expect(await first).toBe("short-access");
   expect(await token()).toBe("short-access");
+});
+
+it("puts a message given the old token behind the sign-in's own address, also when the renewal finishes before it starts", async () => {
+  const since = 1_700_000_000_000;
+  manager.adopt("docs", resource, { ...record("short", Date.now() + 60_000), signedInAt: since }, () => true);
+  const first = token();
+  attempts[0]!.cannotConnect();
+  await first;
+  const custom = await withMcpSignIn({ docs: { type: "http", url: resource, headers: {} } }, manager);
+  expect(custom.docs).toMatchObject({ headers: { Authorization: "Bearer short-access" } });
+  renewed(attempts[1]!, "new");
+  await vi.waitFor(() => expect(events).toEqual(["unreachable", "refreshed"]));
+
+  const relay = createSignedInMcp({
+    server: async () => undefined, signIn: () => ({ oauth: manager, person: null }), mint: () => "conversation-bearer", holder: () => null, origin: "http://127.0.0.1:1",
+  });
+  const mounts = () => relay.mounts(custom, { botId: "bot", threadId: "thread", generation: "turn" });
+  expect(mounts().docs).toMatchObject({ url: expect.stringMatching(new RegExp(`^http://127\\.0\\.0\\.1:1/.*/${since}$`)), headers: { authorization: "Bearer conversation-bearer" } });
+
+  manager.adopt("docs", resource, { ...record("again", Date.now() + 3_600_000), signedInAt: since + 1 }, () => true);
+  expect(mounts(), "a new sign-in never gave out that token").toEqual({});
 });
 
 it.each([

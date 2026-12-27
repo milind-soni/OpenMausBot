@@ -286,15 +286,21 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
           ? probeAsBots(viaBots, name, server, signal, options)
           : probeMcpServer(server, undefined, signal, options);
         let result = await probe(target);
+        const refused = () => !result.ok && result.auth === "required";
         let freshBearerRefused = false;
-        if (!result.ok && result.auth === "required" && isRemoteMcpServer(target)) {
+        if (refused() && isRemoteMcpServer(target)) {
           // Only a Bearer we sent and the server refused drops the sign-in; a probe that sent none must not sign anyone out.
           // A refused Bearer is renewed first, as on a real call: a server can end an access token before the expiry it gave.
-          const refusal = sentSignIn ? await oauth.tokenRefused(name, target.url, signInTokenOf(target.headers)) : null;
-          const renewed = refusal === "refreshed" ? (await withMcpSignIn({ [name]: target }, oauth))[name] : undefined;
-          if (renewed) result = await probe({ ...renewed, enabled: target.enabled } as typeof target);
-          const refusedAgain = !result.ok && result.auth === "required";
-          freshBearerRefused = refusedAgain && renewed !== undefined;
+          // Twice at most: the first refusal may only find that a renewal under way had replaced the Bearer already.
+          for (let tries = 0; sentSignIn && refused() && tries < 2; tries++) {
+            const refusal = await oauth.tokenRefused(name, target.url, signInTokenOf(target.headers));
+            freshBearerRefused = refusal === "again" && tries > 0;
+            const renewed = refusal === "refreshed" ? (await withMcpSignIn({ [name]: target }, oauth))[name] : undefined;
+            if (!renewed) break;
+            target = { ...renewed, enabled: target.enabled } as typeof target;
+            result = await probe(target);
+            freshBearerRefused = refused() && tries > 0;
+          }
           if (!sentSignIn) oauth.requireSignIn(name, target.url);
           // Google refuses a fresh token when its app was not made for an AI agent: signing in again would not help, and
           // the sign-in serves every Google service, so it stays and the Google card says what to change.

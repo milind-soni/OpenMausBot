@@ -490,13 +490,13 @@ export class McpOAuthManager {
     return this.renewable(name, record) ? null : record.tokens.expiresAt;
   }
 
-  /** When the person signed in, for a sign-in that holds `access` and can be renewed (0: signed in before this was kept):
-   * the same through every renewal, another once they sign in again. Null for any other. */
+  /** When the person signed in, for a sign-in that can be renewed and holds `access`, or gave it out while its renewal went on
+   * (0: signed in before this was kept): the same through every renewal, another once they sign in again. Null for any other. */
   renewableSince(name: string, url: string, access: string): number | null {
     [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
-    if (record?.state !== "signed-in" || record.tokens?.access !== access || !this.renewable(name, record)) return null;
-    return record.signedInAt ?? 0;
+    if (record?.state !== "signed-in" || !this.renewable(name, record)) return null;
+    return record.tokens?.access === access || this.renewals.gaveOut(name, record, access) ? record.signedInAt ?? 0 : null;
   }
 
   /** The server refused this sign-in's token on a real call (HTTP 401): it is refreshed now, or, when nothing can refresh
