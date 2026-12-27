@@ -21,8 +21,9 @@ const KEY = "Bearer personal-key-12345";
 function setup() {
   const cfg = { mcpServers: { mail: { type: "http", url: URL_A, headers: { Authorization: "" } } } } as unknown as AppConfig;
   const people = new PeopleConnections({ dataDir: join(DATA_DIR, randomUUID()), brokerUrl: () => null, clients: () => undefined, isOwnerLive: () => true });
-  const access = { active: true, refused: false, personal: true };
+  const access = { active: true, live: true, refused: false, personal: true };
   const route = createTeamConnectionRoutes({
+    sessionLive: () => access.live,
     policy: { appRefusal: () => undefined, mcpRefusal: () => access.refused ? "blocked" : undefined },
     cfg: () => cfg,
     host: { memberActive: () => access.active, team: { id: "team-acme-1", name: "Acme" }, people, personMcp: () => access.personal ? ["mail"] : [], personApps: () => [], link: () => null,
@@ -63,6 +64,8 @@ it("binds a phone key to the displayed server, including a private path change o
   const body = { value: KEY, keyTarget: target };
   expect((await save(body, () => { access.active = false; })).status).toBe(403);
   access.active = true;
+  expect((await save(body, () => { access.live = false; })).status).toBe(403);
+  access.live = true;
   expect((await save(body, () => { access.refused = true; })).status).toBe(403);
   access.refused = false;
   expect((await save(body, () => { access.personal = false; })).status).toBe(409);

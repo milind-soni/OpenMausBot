@@ -76,7 +76,7 @@ function openMessages(dir: string) {
   };
 }
 
-export function createDirectRoutes(dir: string, people: TeamPeople, changed: (person: string) => void): RouteHandler {
+export function createDirectRoutes(dir: string, people: TeamPeople, changed: (person: string) => void, sessionLive: (id: string) => boolean): RouteHandler {
   let store: ReturnType<typeof openMessages> | undefined;
   const messages = () => store ??= openMessages(dir);
   people.onRemoval(email => { messages().leave.run(key(email), key(email)); });
@@ -89,7 +89,7 @@ export function createDirectRoutes(dir: string, people: TeamPeople, changed: (pe
     }
     const body = method === "POST" ? await readBody(req, MAX_ENCODED + 64 * 1024) : null;
     const email = ownerEmail(auth.session.email);
-    if (!people.has(email)) return json(res, 403, { error: "Team membership required" });
+    if (!sessionLive(auth.session.id) || !people.has(email)) return json(res, 403, { error: "Team membership required" });
     const me = key(email);
     const db = messages();
     if (method === "GET" && !url.searchParams.has("peer")) {

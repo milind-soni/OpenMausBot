@@ -31,6 +31,7 @@ export const MY_CONNECTIONS_PATH = "/api/team/my-connections";
 
 export interface TeamConnectionRouteDeps {
   host: TeamConnectionsHost;
+  sessionLive?(id: string): boolean;
   cfg: () => AppConfig;
   composio: Pick<typeof Composio, "configured" | "connectedServices" | "authorizeService" | "removeService" | "listToolkits">;
   /** This server's own https address, where a member's MCP sign-in comes back. */
@@ -220,7 +221,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
           || ((bound || body?.keyTarget !== undefined) && (current.oauth || !Object.keys(current.headers).length
             || new URL(current.url).protocol !== "https:" || body?.keyTarget !== keyTarget(person, name, current.url)))
           || (body?.url !== undefined && current.url !== body.url)) return json(res, 409, { ...userError("serverError.mcp.addressChanged") });
-        if (!deps.host.memberActive(person)) return json(res, 403, { error: "Team membership required" });
+        if (!deps.host.memberActive(person) || deps.sessionLive?.(auth.session.id) === false) return json(res, 403, { error: "Team membership required" });
         const refused = deps.policy?.mcpRefusal(name, current.url);
         if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
         const headerKeys = Object.keys(current.headers);

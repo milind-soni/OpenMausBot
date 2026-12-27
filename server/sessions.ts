@@ -323,7 +323,10 @@ export class SessionRegistry {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = { version: 1, sessions, ended: this.ended.rows(), removedInstallations: this.removals.rows() };
     writeFileAtomic(this.options.file, JSON.stringify(file, null, 2) + "\n", { mode: 0o600 });
-    this.syncDirectory();
+    try { this.syncDirectory(); } catch (error) {
+      if (sessions === this.sessions) throw error;
+      console.warn("The pairing was saved but directory sync failed.");
+    }
   }
 
   /** Call after HTTP/stream shutdown. Never remove the open marker before the reduced set is saved. */
@@ -603,11 +606,7 @@ export class SessionRegistry {
     const checkedAt = pairing.memberCheckedAt ?? now;
     const label = (deviceLabel(input.label) || deviceLabel(pairing.label) || deviceLabel(input.fallbackLabel) || "Unnamed device").slice(0, 80);
     const deviceKind = inferSessionDeviceKind({
-      browser,
-      userAgent: input.userAgent,
-      platform: input.platform,
-      label,
-      fallbackLabel: input.fallbackLabel,
+      browser, userAgent: input.userAgent, platform: input.platform, label, fallbackLabel: input.fallbackLabel,
     });
     const record: SessionRecord = {
       id: randomUUID(),
@@ -633,7 +632,8 @@ export class SessionRegistry {
     next.push(record);
     this.persist(next);
     this.pairings.splice(index, 1);
-    this.sessions = next;
+    for (const [i, session] of this.sessions.entries()) if (session !== next[i]) Object.assign(session, next[i]);
+    this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     for (const listener of this.onIssued) listener({ ...record, pairingLabel: record.token ? "" : pairing.label });
     const result: ExchangeResult = { ok: true, token, session: publicSession(record) };

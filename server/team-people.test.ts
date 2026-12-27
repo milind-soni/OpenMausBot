@@ -56,6 +56,15 @@ describe("the people a Team Cloud bot can report to", () => {
     expect(() => reopened.seen(email, "member")).toThrow("disk full");
     expect(reopened.has(email)).toBe(false);
     off();
+    const save = vi.spyOn(atomic, "writeFileAtomic").mockImplementation(() => { throw new Error("roster unavailable"); });
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(() => reopened.seen(email, "member")).toThrow("roster unavailable");
+        expect(reopened.gone(email)).toBe(true);
+      }
+    } finally {
+      save.mockRestore();
+    }
     const remove = vi.fn();
     reopened.onRemoval(remove);
     reopened.seen(email, "member");

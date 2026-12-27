@@ -48,14 +48,16 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
     }
   };
   let byKey: Map<string, TeamPerson> | null = null;
-  const save = (next: TeamPerson[], required = false) => {
+  const save = (next: TeamPerson[], required = false, rejoining?: string) => {
     byKey = null;
     try {
-      writeFileAtomic(file, `${JSON.stringify({ version: 1, people: next, pendingErasure: [...pendingErasure] })}\n`, { mode: 0o600 });
+      const pending = [...pendingErasure].filter(email => email !== rejoining);
+      writeFileAtomic(file, `${JSON.stringify({ version: 1, people: next, pendingErasure: pending })}\n`, { mode: 0o600 });
     } catch (error) {
       if (required) throw error;
       console.warn(`team people: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
+    if (rejoining) pendingErasure.delete(rejoining);
     people = next;
   };
   return {
@@ -65,15 +67,12 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       const at = now();
       const known = people.find((person) => person.email === address);
       const returning = known?.leftAt !== undefined || pendingErasure.has(address);
-      if (returning) {
-        for (const remove of cleanup) remove(address);
-        pendingErasure.delete(address);
-      }
+      if (returning) for (const remove of cleanup) remove(address);
       if (known && known.role === role && known.leftAt === undefined && at - known.lastSeenAt < 60_000) return;
       save([
         { email: address, role, firstSeenAt: known && known.leftAt === undefined ? known.firstSeenAt : at, lastSeenAt: at },
         ...people.filter((person) => person.email !== address),
-      ].slice(0, MAX_PEOPLE), returning);
+      ].slice(0, MAX_PEOPLE), returning, returning ? address : undefined);
       if (!known || known.leftAt !== undefined) changed(address, "joined");
       else if (known.role !== role) changed(address, "role");
     },
