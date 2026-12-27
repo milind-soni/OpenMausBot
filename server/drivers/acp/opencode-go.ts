@@ -147,6 +147,8 @@ function probeOpenCodeVersion(cli: string, env: OpenCodeEnv, allowEnv: readonly 
 function discoveryContext(env: OpenCodeEnv, cli: string, allowEnv: readonly string[], instanceId?: string, active?: DiscoveryContext): DiscoveryContext {
   // OpenCode configs can reference arbitrary {env:NAME} values, including credentials.
   const entries = Object.keys(env).filter((name) => {
+    // Installing or updating any other engine changes PATH; an instance's OpenCode and its logins stay the same.
+    if (instanceId !== undefined && name === "PATH") return false;
     // Claude Agent SDK 0.3.321 sets these process-wide on first use, even while other engines are starting.
     if (instanceId !== undefined && (name === "CLAUDE_AGENT_SDK_VERSION" || name === "NoDefaultCurrentDirectoryInExePath") && !allowEnv.includes(name)) return false;
     return env[name] !== undefined;
@@ -855,13 +857,13 @@ const support = (
       const cache = currentCache();
       let catalog: ModelCatalog | undefined;
       try {
-        if (fresh) markOpenCodeCatalogRefreshed(instanceId, (sources.now ?? Date.now)());
         const owns = () => cache !== undefined && cache === currentCache() && started === generation;
         await refreshLiveModelLists(environment, { lists: sources.liveLists, fetch: sources.fetch, now: sources.now, owns });
         if (!owns()) return NO_MODELS;
         environment.OPENCODE_CONFIG_CONTENT = preparedContexts.get(environment)!.config;
         declareLiveOpenCodeModels(environment, sources.liveLists);
         catalog = await loadCatalog(environment, config.cli, { refresh: fresh === true, allowEnv });
+        if (fresh && catalog.options.length) markOpenCodeCatalogRefreshed(instanceId, (sources.now ?? Date.now)());
         const merged = await mergeLocalInject(catalog, environment);
         carryModelReadMarks(catalog, merged);
         return merged;
