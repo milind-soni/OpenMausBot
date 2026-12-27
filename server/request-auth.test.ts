@@ -442,6 +442,7 @@ describe("resolveRequestAuth", () => {
       ["GET", "/api/groups/g/threads/summary"],
     ]) expect(check(method, path).auth?.kind, path).toBe("loopback");
     expect(check("GET", "/api/phones/self/jobs").auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
+    expect(check("POST", "/api/local-apps").auth).toBeNull();
     expect(check("GET", "/api/bots/b/skills").auth?.kind).toBe("loopback");
     expect(check("POST", "/api/bots/b/skills").auth?.kind).toBe("loopback");
     expect(check("GET", "/api/bots/b/skills/research").auth).toBeNull();
