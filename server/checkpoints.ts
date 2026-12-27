@@ -349,6 +349,35 @@ async function outlastCollection(shadow: string): Promise<void> {
   rmSync(marker, { force: true });
 }
 
+/** Git converts line endings, encodings and `$Id$` on the way in and out, and runs filters, as attributes say. Git's
+ * info/attributes outranks every .gitattributes and the person's own attributes file, so a shadow stores and returns the
+ * bytes a file has. */
+const EXACT_BYTES = "* -text -ident -filter !working-tree-encoding\n";
+
+function attributesFile(env: NodeJS.ProcessEnv): string {
+  return join(env.GIT_DIR!, "info", "attributes");
+}
+
+function readAttributes(env: NodeJS.ProcessEnv): string {
+  try {
+    return readFileSync(attributesFile(env), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function writeAttributes(env: NodeJS.ProcessEnv, convertedRefs: string): void {
+  const file = attributesFile(env);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(`${file}.new`, EXACT_BYTES + convertedRefs, { mode: 0o600 });
+  renameSync(`${file}.new`, file);
+}
+
+/** Whether a kept version was stored with git's conversions, before its shadow kept exact bytes. */
+export function keptConverted(env: NodeJS.ProcessEnv, ref: string): boolean {
+  return readAttributes(env).split("\n").includes(`# ${ref}`);
+}
+
 /** A shadow is made beside its place and moved there whole, so nothing that stops this process part-way leaves a shadow
  * git cannot open. Takes no stop signal, for the same reason. */
 async function makeShadow(shadow: string, cwd: string): Promise<void> {
@@ -362,6 +391,7 @@ async function makeShadow(shadow: string, cwd: string): Promise<void> {
   // --template= keeps the user's init.templateDir hooks/config out
   await runGit(["init", "--initial-branch=main", "--template="], cwd, env);
   await runGit(["commit", "--no-verify", "--allow-empty", "-m", "checkpoint base"], cwd, env);
+  writeAttributes(env, "");
   renameSync(draft, shadow);
 }
 
@@ -599,8 +629,11 @@ async function indexNeedsRebuild(cwd: string, { staged, ignored }: Prepared): Pr
 const WHOLE_PROJECT = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.bigFileThreshold", GIT_CONFIG_VALUE_0: "1" };
 
 async function stageWorkTree(cwd: string, env: NodeJS.ProcessEnv, prepared: Prepared, signal?: AbortSignal): Promise<void> {
-  const rebuild = await indexNeedsRebuild(cwd, prepared);
+  const exact = readAttributes(env).startsWith(EXACT_BYTES);
+  const rebuild = !exact || (await indexNeedsRebuild(cwd, prepared));
   if (rebuild) await runGit(["read-tree", "--empty"], cwd, env, signal);
+  // Only once the index is empty: git never reads a file again whose size and times it knows, so a converted entry would stay.
+  if (!exact) writeAttributes(env, await runGit(["for-each-ref", "--format=# %(refname)", KEPT_REFS], cwd, env, signal));
   const unread = prepared.staged === "" && prepared.head.hash === prepared.head.base;
   await runGit(["add", "-A", "--ignore-errors", "."], cwd, unread ? { ...env, ...WHOLE_PROJECT } : env, signal);
   prepared.excluded = await removeStagedExclusions(cwd, env, prepared.excluded, signal);
