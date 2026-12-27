@@ -12,7 +12,7 @@ import { augmentedPath } from "../env-path.ts";
 import { mcpCommandEnvironment } from "../mcp-environment.ts";
 import { cloudHomeConfigured } from "../cloud-home.ts";
 import { spawnCli } from "../procs.ts";
-import { stopStdioServer } from "./mcp-stdio-stop.ts";
+import { stdioServerStops } from "./mcp-stdio-stop.ts";
 import { AGENTS_TOOL_ALIASES } from "../../shared/agents-tool-names.ts";
 import { bridgedCallTarget, unbridgedServer } from "./agents-bridge.ts";
 import { tryCreateDirectMcpClient, type ChatMcpTransport } from "./chat-direct-mcp.ts";
@@ -205,6 +205,7 @@ export class ChatMcpClient {
   private cleanup?: { elapsed: number; stopped: boolean };
   private stderrTail = "";
   private readonly configured: string[];
+  private readonly server: Server;
   /** Where a failed start stopped, for the log line that reports it. */
   startupPhase?: string;
   private pending = new Map<number, { method: string; cancel(): void; resolve(value: unknown): void; reject(error: Error, matched?: boolean): void }>();
@@ -212,6 +213,7 @@ export class ChatMcpClient {
   /** `configured`: a server the person set up, whose own environment passes the bot box as theirs. */
   constructor(server: Server, computerUse = false, configured = false) {
     this.frameBytes = computerUse ? 32 * 1024 * 1024 : FRAME_BYTES;
+    this.server = server;
     this.configured = Object.values(server.env).filter((value) => value.length >= 6);
     try {
       // The desktop shell inherits Finder's bare PATH, where `npx`-style servers cannot find `node`.
@@ -263,7 +265,7 @@ export class ChatMcpClient {
     this.pending.clear();
     this.buffer = "";
     this.bufferBytes = 0;
-    this.closing = stopStdioServer(this.child).then((stopped) => {
+    this.closing = stdioServerStops.stop(this.child, this.server).then((stopped) => {
       this.cleanup = { elapsed: Math.round(performance.now() - started), stopped };
       if (stopped) return;
       if (!inFlight) {
