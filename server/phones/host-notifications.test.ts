@@ -21,7 +21,7 @@ function fixture() {
   const inbox = new NotificationInbox(join(dir, "phone-notifications.json"));
   const jobs = new PhoneJobs();
   cleanups.push(async () => { jobs.close(); await flushDecisionLog(dir); await removeTempDir(dir); });
-  const state = { bot: { id: "helper", name: "Helper" } as BotRecord, owner: "owner" as string | null };
+  const state = { bot: { id: "helper", name: "Helper", phoneApps: { calendar: "write", notifications: "read" } } as BotRecord, owner: "owner" as string | null };
   const host = createPhoneHost({
     registry, jobs, inbox, dataDir: dir, bot: () => state.bot, turnOwner: () => state.owner, owner: () => "owner",
     inRoom: () => false, appendMessage: () => {}, active: () => true,
@@ -59,12 +59,14 @@ describe("the notification search tool", () => {
     expect(h.jobs.busy("companion:d1")).toBe(false);
   });
 
-  it("is per bot: a bot whose phone apps leave Notifications off gets neither the tool nor a result", async () => {
+  it("is per bot: only a bot the person gave Notifications gets the tool or a result", async () => {
     const h = fixture();
     share(h.inbox);
-    h.state.bot = { ...h.state.bot, phoneApps: { calendar: "write" } } as BotRecord;
-    expect(h.host.mounts(h.state.bot, "owner")).toBe(false);
-    expect(await h.search()).toMatchObject({ isError: true });
+    for (const phoneApps of [undefined, { calendar: "write" }]) {
+      h.state.bot = { ...h.state.bot, phoneApps } as BotRecord;
+      expect(h.host.mounts(h.state.bot, "owner")).toBe(false);
+      expect(await h.search()).toMatchObject({ isError: true });
+    }
   });
 
   it("refuses a turn that is not the owner's own", async () => {

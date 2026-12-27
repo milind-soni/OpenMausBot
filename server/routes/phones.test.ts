@@ -274,5 +274,16 @@ describe("phone routes", () => {
       const listed = await call("GET", "/api/phones");
       expect(listed.body.phones[0].registration.capabilities).toEqual({ calendar: "full", notifications: "listener" });
     });
+
+    it("lists a phone that only shares notifications, and the computer can remove it", async () => {
+      const { call, inbox } = await setup({ auth: companion("d1") });
+      await call("POST", "/api/phones/self/notifications", shared(), fromPhone("d1"));
+      const { phones } = (await call("GET", "/api/phones")).body;
+      expect(phones).toMatchObject([{ key: "companion:d1", online: false, registration: { name: "Pixel", platform: "android", capabilities: { notifications: "listener" } } }]);
+      expect(phones[0]).not.toHaveProperty("owner");
+      await call("DELETE", `/api/phones/${encodeURIComponent("companion:d1")}`);
+      expect((await call("GET", "/api/phones")).body.phones).toEqual([]);
+      expect(inbox.enabled("owner")).toBe(false);
+    });
   });
 });

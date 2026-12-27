@@ -49,7 +49,9 @@ export function createPhoneRoutes(deps: PhoneRouteDeps): RouteHandler {
 
     if (path === "/api/phones" && method === "GET") {
       if (!deps.isAdmin(auth)) return json(res, 403, userError("serverError.phone.list"));
-      return json(res, 200, { phones: registry.list(deps.owner(auth), (key) => jobs.busy(key)).map(withInbox) });
+      const owner = deps.owner(auth), registered = registry.list(owner, (key) => jobs.busy(key));
+      const shareOnly = owner === null ? [] : inbox.shareOnly(owner, (key) => registered.some((phone) => phone.key === key));
+      return json(res, 200, { phones: [...registered.map(withInbox), ...shareOnly.map(({ owner: _owner, ...phone }) => ({ ...phone, online: false, busy: false }))] });
     }
 
     if (path === "/api/phones/self" || path.startsWith("/api/phones/self/")) {

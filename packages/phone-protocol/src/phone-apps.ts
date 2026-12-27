@@ -70,3 +70,7 @@ export function normalizePhoneApps(value: unknown): PhoneApps | null {
 }
 
 export const ALL_PHONE_APPS: PhoneApps = Object.fromEntries(PHONE_CAPABILITIES.map((c) => [c, "write"])) as PhoneApps;
+
+const { notifications: _pickedPerBot, ...defaults } = ALL_PHONE_APPS;
+/** What a bot without a list of its own may use. Notifications carry other people's words, so the person gives them bot by bot. */
+export const DEFAULT_PHONE_APPS: PhoneApps = defaults;

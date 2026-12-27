@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 
 import { writeFileAtomic } from "../atomic.ts";
+import type { PhoneRecord } from "./registry.ts";
 
 export const NOTIFICATION_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** Per phone; the oldest go first. */
@@ -100,6 +101,17 @@ export class NotificationInbox {
     return true;
   }
 
+  /** Drops what is past its seven days from the file too, also for a phone that no longer posts. */
+  prune(): void {
+    let dropped = false;
+    for (const phone of this.phonesByKey.values()) {
+      const kept = this.fresh(phone.entries);
+      dropped ||= kept.length < phone.entries.length;
+      phone.entries = kept;
+    }
+    if (dropped) this.save();
+  }
+
   has(key: string): boolean {
     return this.phonesByKey.has(key);
   }
@@ -115,6 +127,14 @@ export class NotificationInbox {
       .filter((phone) => phone.owner === owner)
       .map((phone) => ({ key: phone.key, name: phone.name, at: phone.entries.at(-1)?.at ?? 0 }))
       .sort((a, b) => b.at - a.at);
+  }
+
+  /** A record for each of the owner's phones that shares notifications and is not registered for its apps. */
+  shareOnly(owner: string, registered: (key: string) => boolean): PhoneRecord[] {
+    return this.phones(owner).filter((phone) => !registered(phone.key)).map((phone) => ({
+      key: phone.key, owner, registeredAt: phone.at, seen: phone.at, lastUsedAt: null,
+      registration: { installId: "", name: phone.name, platform: "android", appVersion: "", timeZone: "", capabilities: { notifications: "listener" } },
+    }));
   }
 
   count(key: string): number {

@@ -75,12 +75,22 @@ describe("phone notification inbox", () => {
     const { inbox: store, file } = inbox();
     store.add("companion:d1", "owner", "Pixel", [entry("a", NOW - 1000, { text: "secret" })]);
     store.add("companion:d2", "owner", "Tablet", [entry("b", NOW - 1000)]);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(new NotificationInbox(file, () => NOW).count("companion:d1")).toBe(1);
     expect(store.remove("companion:d1")).toBe(true);
     expect(store.remove("companion:d1")).toBe(false);
     expect(readFileSync(file, "utf8")).not.toContain("secret");
     expect(new NotificationInbox(file, () => NOW).phones("owner").map((p) => p.name)).toEqual(["Tablet"]);
+  });
+
+  it("takes entries past seven days out of the file though the phone posts no more", () => {
+    let now = NOW;
+    const { inbox: store, file } = inbox(() => now);
+    store.add("companion:d1", "owner", "Pixel", [entry("a", NOW - 1000, { text: "secret" })]);
+    now = NOW + NOTIFICATION_KEEP_MS;
+    store.prune();
+    expect(readFileSync(file, "utf8")).not.toContain("secret");
+    expect(store.enabled("owner")).toBe(true);
   });
 
   it("starts empty from an unreadable file", () => {

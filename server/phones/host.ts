@@ -75,16 +75,10 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
   /** The owner's registered phones, and the phones sharing notifications: a registered one gains Notifications, one that
    * only shares gets a record of its own. */
   const ownerPhones = (owner: string): PhoneRecord[] => {
-    const shared = inbox?.phones(owner) ?? [];
-    const sharing = new Set(shared.map((phone) => phone.key));
-    const registered = registry.forOwner(owner).map((phone) => (sharing.has(phone.key)
+    const registered = registry.forOwner(owner).map((phone) => (inbox?.has(phone.key)
       ? { ...phone, registration: { ...phone.registration, capabilities: { ...phone.registration.capabilities, notifications: "listener" } } }
       : phone));
-    const only = shared.filter((phone) => !registered.some((record) => record.key === phone.key)).map((phone): PhoneRecord => ({
-      key: phone.key, owner, registeredAt: phone.at, seen: phone.at, lastUsedAt: null,
-      registration: { installId: "", name: phone.name, platform: "android", appVersion: "", timeZone: "", capabilities: { notifications: "listener" } },
-    }));
-    return [...registered, ...only];
+    return [...registered, ...(inbox?.shareOnly(owner, (key) => registered.some((record) => record.key === key)) ?? [])];
   };
   /** The owner's phones that allow at least one app, in default order. */
   const phonesOf = (owner: string) => ownerPhones(owner)

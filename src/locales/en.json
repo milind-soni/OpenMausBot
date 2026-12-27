@@ -15342,6 +15342,7 @@
   "botAccess.phone.cap.alarms": "Alarms",
   "botAccess.phone.cap.shortcuts": "Shortcuts",
   "botAccess.phone.cap.notifications": "Notifications",
+  "botAccess.phone.notificationsPerBot": "Notifications stay off until you turn them on for a bot. That bot can then read them, including messages from other people, and send them to its AI provider.",
   "botAccess.viewNotUse": "You can view {bot}, not use it.",
   "botAccess.askToUse": "Ask to use it",
   "botAccess.youAsked": "You asked {name}.",

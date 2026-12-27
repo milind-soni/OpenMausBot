@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isOutboundTool, isReadOnlyTool } from "./outbound.ts";
-import { ALL_PHONE_APPS, PHONE_CAPABILITIES, PHONE_TOOL_NAMES, isPhoneWrite, normalizePhoneApps, phoneToolCapability, phoneToolSends } from "./phone-apps.ts";
+import { ALL_PHONE_APPS, DEFAULT_PHONE_APPS, PHONE_CAPABILITIES, PHONE_TOOL_NAMES, isPhoneWrite, normalizePhoneApps, phoneToolCapability, phoneToolSends } from "./phone-apps.ts";
 
 describe("phone tool vocabulary", () => {
   it("maps every tool to one capability", () => {
@@ -28,5 +28,6 @@ describe("phone tool vocabulary", () => {
     expect(normalizePhoneApps({ health: "read" })).toBeNull();
     expect(normalizePhoneApps("read")).toBeNull();
     expect(Object.keys(ALL_PHONE_APPS)).toEqual([...PHONE_CAPABILITIES]);
+    expect(Object.keys(DEFAULT_PHONE_APPS)).toEqual(PHONE_CAPABILITIES.filter((cap) => cap !== "notifications"));
   });
 });

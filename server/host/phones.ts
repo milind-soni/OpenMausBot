@@ -69,6 +69,10 @@ export function createPhones(deps: PhonesDeps) {
   const sends = createPhoneSends();
   const jobs = new PhoneJobs((phone, id) => deps.nudge({ kind: "device.job", phone, id }));
   const inbox = new NotificationInbox(join(deps.dataDir, "phone-notifications.json"));
+  const pruneInbox = () => { try { inbox.prune(); } catch {} };
+  pruneInbox();
+  const pruning = setInterval(pruneInbox, 60 * 60_000);
+  pruning.unref();
   const unsubscribe = deps.sessions.onSessionRevoked((id) => {
     const key = `session:${id}`;
     try { registry.remove(key); } catch {}
@@ -269,6 +273,8 @@ export function createPhones(deps: PhonesDeps) {
       if (!deps.ownerOrAdmin(auth)) routineAuthors.forget(routine.id);
       else if (ownersAgain) routineAuthors.record(routine.id, routine);
     },
-    close: () => { unsubscribe(); jobs.close(); },
+    /** An unpaired phone takes the notifications it shared with it. */
+    forgetShared: (key: string) => { inbox.remove(key); },
+    close: () => { clearInterval(pruning); unsubscribe(); jobs.close(); },
   };
 }

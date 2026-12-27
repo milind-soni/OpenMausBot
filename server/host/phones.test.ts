@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { CloudLendingTurn } from "../cloud-lending.ts";
 import { splitSessionPrompt, type PromptSplitReceipt } from "../drivers/prompt-split.ts";
 import { PHONE_PLACE_PROMPT } from "../phones/instructions.ts";
+import { NotificationInbox } from "../phones/notifications.ts";
 import type { PhoneToolsList } from "../phones/rpc.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
@@ -31,7 +32,7 @@ const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await removeTempDir(dir); });
 
 function world(overrides: Partial<PhonesDeps> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "omb-phones-host-"));
+  const dir = overrides.dataDir ?? mkdtempSync(join(tmpdir(), "omb-phones-host-"));
   dirs.push(dir);
   // The owner's iPhone, paired as a session, allowing Calendar.
   writeFileSync(join(dir, "phones.json"), JSON.stringify({ version: 1, phones: [{
@@ -57,8 +58,18 @@ function world(overrides: Partial<PhonesDeps> = {}) {
     lines.push({ id, role: "user", sendId, ...(sender ? { sender: { id: sender } } : {}) });
     requests.set(THREAD, { messageId: id, ...request });
   };
-  return { phones, send, lines };
+  return { phones, send, lines, dir };
 }
+
+it("an unpaired phone takes the notifications it shared with it", () => {
+  const { phones, dir } = world();
+  const file = join(dir, "phone-notifications.json");
+  new NotificationInbox(file).add("companion:d1", "owner", "Pixel", []);
+  const again = world({ dataDir: dir }).phones;
+  again.forgetShared("companion:d1");
+  expect(new NotificationInbox(file).enabled("owner")).toBe(false);
+  phones.close(); again.close();
+});
 
 describe("where the person is", () => {
   it("a send from the owner's phone is the phone's; the same words typed at the computer stay at the computer", () => {
