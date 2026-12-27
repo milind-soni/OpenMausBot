@@ -25,6 +25,9 @@ export const SESSION_TOOL_BUDGET_ENV = "OMB_SESSION_TOOL_BUDGET";
 /** The least set aside for a server whose list is not known yet. */
 export const UNKNOWN_LIST_RESERVE = 8_000;
 
+/** Set aside for the tool names of the servers an engine lists lazily, which it still shows the model. */
+export const LAZY_NAMES_RESERVE = 4_000;
+
 /** Servers every session lists in full: OpenMausBot's own and the connected apps. The rest may be served through a search. */
 export const CORE_SERVERS: ReadonlySet<string> = new Set(["agents", "computer", "browser", "composio", OWN_APPS_SERVER]);
 
@@ -50,6 +53,9 @@ export interface SessionBudgetOptions {
   /** Where relays record the lists they relay. */
   recordsDir?: string;
   log?: (line: string) => void;
+  /** Whether the engine loads a server's tool definitions only when the model asks for them. Those cost the session's
+   * budget their names alone, so they are listed in full. */
+  lazy?: (server: string) => boolean;
 }
 
 export function toolListRecordPath(recordsDir: string, botId: string, server: string): string {
@@ -81,6 +87,13 @@ type Planned =
 /** `servers` with every server the session can size given its share of `budget`: OpenMausBot's own by their
  * OMB_TOOL_SCHEMA_PROFILE, relayed ones by OMB_TOOL_LIST_SHARE (and OMB_TOOL_LIST_RECORD, where they record their list). */
 export function withSessionToolBudget(servers: AcpMcpServer[], budget: number, options: SessionBudgetOptions = {}): AcpMcpServer[] {
+  const { lazy, ...rest } = options;
+  if (lazy && servers.some((server) => lazy(server.name))) {
+    const eager = servers.filter((server) => !lazy(server.name));
+    const fitted = withSessionToolBudget(eager, budget - LAZY_NAMES_RESERVE, rest);
+    const fittedOf = new Map(eager.map((server, index) => [server, fitted[index]!]));
+    return servers.map((server) => fittedOf.get(server) ?? server);
+  }
   const env = options.env ?? process.env;
   const log = options.log ?? ((line: string) => console.warn(line));
   if (env[SESSION_TOOL_BUDGET_ENV] === "0") return withSessionToolShares(servers, budget, log);

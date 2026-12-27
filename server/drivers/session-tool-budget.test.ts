@@ -21,12 +21,12 @@ import {
 import { readRecordedToolList, recordToolList, TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, toolsForSessionShare } from "../tool-list-share.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, toolSchemaProfile } from "../tool-schema-profile.ts";
 import { agentsToolList } from "./agents-mcp.ts";
-import { antigravityCliTakesHttpMcp, antigravityCliToolBudget } from "./antigravity-acp.ts";
+import { antigravityCliTakesHttpMcp, antigravityCliToolBudget, antigravityLazyMcpServers } from "./antigravity-acp.ts";
 import { acpSessionMcpServers } from "./own-mcp-http.ts";
 import { withSessionToolShares } from "./own-mcp-session-budget.ts";
 // The browser's list as its endpoint serves it: the engine's tools and the script tool the router adds.
 import { BROWSER_CATALOG as BROWSER_TOOLS } from "./own-mcp-session-budget.ts";
-import { SESSION_TOOL_BUDGET_ENV, toolListRecordPath, UNKNOWN_LIST_RESERVE, withSessionToolBudget } from "./session-tool-budget.ts";
+import { LAZY_NAMES_RESERVE, SESSION_TOOL_BUDGET_ENV, toolListRecordPath, UNKNOWN_LIST_RESERVE, withSessionToolBudget } from "./session-tool-budget.ts";
 import { acpMcpServers, type AcpMcpServer } from "./turn-mcp.ts";
 import type { SendTurnInput } from "../contracts.ts";
 
@@ -392,5 +392,24 @@ describe("the session's tool budget over every server", () => {
     for (const server of Object.keys(OWN)) expect(lists[server]!.map((tool) => tool.name), server).toEqual(OWN[server]!.map((tool) => tool.name));
     expect(lists.composio!.length).toBeLessThan(apps.length);
     expect(lists.agents!.map((tool) => tool.name)).toContain("coordinate_bots");
+  });
+});
+
+describe("servers the engine lazy-loads", () => {
+  const native = (version: string) => ({ agentInfo: { name: "Antigravity ACP Server", version } });
+
+  it("shares the budget among the eager servers only, on native CLI 1.5.26 and newer", () => {
+    const servers = [agents, composio];
+    const planned = withSessionToolBudget(servers, 55_000, { botId: "b1", recordsDir: mkdtempSync(join(tmpdir(), "omb-lazy-")), lazy: antigravityLazyMcpServers(native("1.6.4")), log: () => {} });
+    expect(planned[1]).toBe(servers[1]);
+    expect(planned[0]).not.toBe(servers[0]);
+    expect(planned[0]).toEqual(withSessionToolBudget([servers[0]!], 55_000 - LAZY_NAMES_RESERVE, { botId: "b1", log: () => {} })[0]);
+  });
+
+  it("shares it among every server on an engine that loads them all up front", () => {
+    expect(antigravityLazyMcpServers(native("1.5.18"))).toBeUndefined();
+    expect(antigravityLazyMcpServers({ agentInfo: { name: "antigravity-acp", version: "1.6.4" } })).toBeUndefined();
+    expect(antigravityLazyMcpServers(native("1.5.26"))?.("computer")).toBe(true);
+    expect(antigravityLazyMcpServers(native("1.5.26"))?.("agents")).toBe(false);
   });
 });
