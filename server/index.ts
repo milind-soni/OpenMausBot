@@ -11751,7 +11751,7 @@ ROUTES.push(createBotCreateRoutes({
   profileOf: (email) => teamHost.people.profile(personKey({ id: "", email })) }));
 const modelSwitched: typeof noTerminal.modelSwitched = (...args) => { limitFailovers.forget(args[1]); noTerminal.modelSwitched(...args); };
 ROUTES.push(createBotSettingsRoutes({
-  store, cfg, registry, commandAllowlist, commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS, modelSwitched,
+  visibleFor: auth => visibleTo(viewerFor(auth)), store, cfg, registry, commandAllowlist, commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS, modelSwitched,
   cloudHome: Boolean(CLOUD_HOME), cloudOwnerProfileFields: CLOUD_OWNER_PROFILE_FIELDS,
   hostedModels, supportsApprovalMode, directTurnBots, broadcast, botChanged: botFrames.send, notificationListed, wireBot, cloudOwnerSession, storedAvatarExists,
   requestedTaskBot, threadBusy, activeGroupTurnForBot, checkedModelSelection, engineSwitchNeedsAsk, readCursor,

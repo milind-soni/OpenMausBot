@@ -18,11 +18,12 @@ function setup() {
   const own = store.createTask(id, "Separate")!.threadId;
   store.switchTaskModel(id, own, { ...old, model: "other" }, false, false, {}, true);
   const busy = new Set<string>();
-  const gate = { owner: true, blocked: false };
+  const gate = { owner: true, blocked: false, hidden: "", actor: "one" };
   const provider = { enabled: true, models: { options: [] }, snapshot: async () => ({ state: "available" }) };
   const switched: string[] = [];
   const routes = () => createBotSettingsRoutes({
     store, registry: { get: () => provider }, cloudHome: true, cloudOwnerSession: () => gate.owner, activeGroupTurnForBot: () => null,
+    visibleFor: () => ({ thread: (thread: string) => thread !== gate.hidden }),
     threadBusy: (_: string, thread: string) => busy.has(thread),
     modelSwitched: (_: string, thread: string) => switched.push(thread),
     supportsApprovalMode: () => true, engineSwitchNeedsAsk: () => gate.blocked,
@@ -37,7 +38,7 @@ function setup() {
   async function send(body: unknown) {
     const server = createServer(async (req, res) => {
       const url = new URL(req.url!, "http://localhost");
-      const auth = { kind: "loopback", scopes: ["admin"] } as RequestAuth;
+      const auth = { kind: "session", session: { id: gate.actor }, via: "cookie", scopes: ["admin"] } as RequestAuth;
       try {
         const handled = await handler({ req, res, url, path: url.pathname, method: req.method!, auth, json, readBody });
         if (handled === PASS) json(res, 404, {});
@@ -160,4 +161,32 @@ it("does not replace or attach a previous receipt to a no-op", async () => {
   expect(second.status).toBe(200);
   expect(second.undo).toBeUndefined();
   expect((await send({ recover: true })).undo).toBe(first.undo);
+});
+
+it.each([true, false])("preserves private chats through apply and undo with sync %s", async sync => {
+  const { send, busy, own, store, id, gate, read, switched, threadId } = setup();
+  gate.hidden = threadId;
+  busy.add(threadId);
+  const visible = bulkSnapshot(read());
+  visible.threads = visible.threads.filter(t => t.id === own);
+  const { status, undo } = await send({ selection: target, sync, expected: modelFingerprint(visible) });
+  expect(status).toBe(200);
+  expect(undo).toBeTruthy();
+  expect(store.projectBotForTask(id, threadId)?.modelSelection).toEqual(old);
+  gate.actor = "two";
+  expect((await send({ recover: true })).undo).toBeNull();
+  expect((await send({ undo })).status).toBe(409);
+  gate.actor = "one";
+  const privateChoice = { ...old, model: "later" };
+  store.switchTaskModel(id, threadId, privateChoice, false, false);
+  expect((await send({ undo })).status).toBe(200);
+  expect(store.projectBotForTask(id, threadId)?.modelSelection).toEqual(privateChoice);
+  expect(switched).not.toContain(threadId);
+});
+
+it("rechecks visibility after provider lookup", async () => {
+  const { send, provider, own, gate, read } = setup();
+  provider.snapshot = async () => { gate.hidden = own; return { state: "available" }; };
+  expect((await send({ selection: target, expected: modelFingerprint(bulkSnapshot(read())), sync: true })).status).toBe(409);
+  expect(read().modelSelection).toEqual(old);
 });

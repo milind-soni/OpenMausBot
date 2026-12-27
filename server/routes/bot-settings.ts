@@ -40,6 +40,7 @@ export interface BotSettingsRouteDeps {
   /** The bot changed, and of its conversations only these. */
   botChanged(bot: BotRecord, threadIds: readonly string[]): void;
   notificationListed: NotificationListed;
+  visibleFor(auth: RequestAuth): { thread(id: string): boolean };
   wireBot(bot: BotRecord): WireBot;
   cloudOwnerSession(auth: RequestAuth): boolean;
   /** On a Team Cloud a member who can edit the bot changes its profile as its owner would. */

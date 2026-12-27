@@ -56,8 +56,7 @@ export type { BotActivity, GroupDefaultResponder, OptionCardData, Surface } from
 export type GroupTaskRecord = GroupTask & { archiveReadId?: string };
 import type { TaskWireDerivedKeys } from "./task-wire.ts";
 export { toWireTask, toWireGroupTask, taskWireProjectionIsExact, type TaskWireDerivedKeys, type TaskWirePrivateKeys, type TaskWireProjection, type TaskWireProjectionIsExact } from "./task-wire.ts";
-export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
-export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
+export type { BotProject as BotProjectRecord, InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
 export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
 
@@ -153,7 +152,7 @@ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
     allThreads?: true;
   };
   lastProfileRequestId?: string;
-  bulkModelReceipt?: { token: string; before: import("../shared/bulk-model.ts").BulkSnapshot; after: string };
+  bulkModelReceipt?: { actor: string; token: string; before: import("../shared/bulk-model.ts").BulkSnapshot; after: string };
   lastTeamSetupReceipt?: { requestId: string; result: TeamSetupResult; incomplete?: true };
   packageBase?: Partial<Record<AgentPart, PartPair>>;
   assignedSkills?: string[];

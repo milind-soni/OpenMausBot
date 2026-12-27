@@ -35,6 +35,7 @@ export function requestDeadline(signal?: AbortSignal | null, timeoutMs?: number,
       return await new Response(stream).json();
     } catch (error) {
       combined?.throwIfAborted();
+      if (error instanceof Error && error.name === "TimeoutError") throw error;
       if ((idle || timeoutMs !== undefined) && !(error instanceof SyntaxError)) throw error;
       return {};
     } finally {
