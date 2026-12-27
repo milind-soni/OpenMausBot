@@ -11,6 +11,28 @@ const dir = () => { const made = mkdtempSync(join(tmpdir(), "omb-team-people-"))
 afterEach(() => { for (const made of dirs.splice(0)) rmSync(made, { recursive: true, force: true }); });
 
 describe("the people a Team Cloud bot can report to", () => {
+  it("retries required cleanup on repeated removal and before rejoining across a restart", () => {
+    const at = dir();
+    const email = "ada@acme.test";
+    const people = createTeamPeople(at);
+    people.seen(email, "member");
+    const fail = () => { throw new Error("storage unavailable"); };
+    people.onRemoval(fail);
+    expect(() => people.left(email)).toThrow("storage unavailable");
+    expect(people.has(email)).toBe(false);
+    expect(() => people.left(email)).toThrow("storage unavailable");
+    const restarted = createTeamPeople(at);
+    const off = restarted.onRemoval(fail);
+    expect(() => restarted.seen(email, "member")).toThrow("storage unavailable");
+    expect(restarted.gone(email)).toBe(true);
+    off();
+    const erased: string[] = [];
+    restarted.onRemoval(address => { erased.push(address); });
+    restarted.seen(email, "member");
+    expect(erased).toEqual([email]);
+    expect(restarted.has(email)).toBe(true);
+  });
+
   it("are everyone the Admin paired, kept across a restart, by address", () => {
     const at = dir();
     const people = createTeamPeople(at);

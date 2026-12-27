@@ -37,6 +37,7 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`team people: ${file} is unreadable; starting fresh`);
   }
+  const cleanup = new Set<(email: string) => void>();
   const listeners = new Set<(email: string, change: TeamPeopleChange) => void>();
   const changed = (email: string, change: TeamPeopleChange) => {
     for (const listener of listeners) {
@@ -58,6 +59,7 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       const address = ownerEmail(email);
       const at = now();
       const known = people.find((person) => person.email === address);
+      if (known?.leftAt !== undefined) for (const remove of cleanup) remove(address);
       if (known && known.role === role && known.leftAt === undefined && at - known.lastSeenAt < 60_000) return;
       people = [
         { email: address, role, firstSeenAt: known && known.leftAt === undefined ? known.firstSeenAt : at, lastSeenAt: at },
@@ -76,6 +78,12 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
         ...people.filter((person) => person.email !== address)].slice(0, MAX_PEOPLE);
       save();
       if (known?.leftAt === undefined) changed(address, "left");
+      for (const remove of cleanup) remove(address);
+    },
+    /** Required, idempotent erasure. A failed removal must finish before the member can rejoin. */
+    onRemoval(remove: (email: string) => void): () => void {
+      cleanup.add(remove);
+      return () => cleanup.delete(remove);
     },
     onChange(listener: (email: string, change: TeamPeopleChange) => void): () => void {
       listeners.add(listener);

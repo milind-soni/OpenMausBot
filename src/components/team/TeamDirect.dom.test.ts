@@ -81,7 +81,7 @@ describe("a conversation with a teammate", () => {
     await draw();
     expect(q("[data-direct-file]")?.textContent).toBe("plan.pdf");
     await press("[data-direct-file]");
-    expect(q("[data-direct-file]")?.textContent).toBe("Try again");
+    expect(q("[data-direct-file]")?.textContent).toBe("plan.pdf · Try again");
   });
   it("opens the first time with one sentence", async () => {
     await draw();

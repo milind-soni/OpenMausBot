@@ -21,9 +21,11 @@ const KEY = "Bearer personal-key-12345";
 function setup() {
   const cfg = { mcpServers: { mail: { type: "http", url: URL_A, headers: { Authorization: "" } } } } as unknown as AppConfig;
   const people = new PeopleConnections({ dataDir: join(DATA_DIR, randomUUID()), brokerUrl: () => null, clients: () => undefined, isOwnerLive: () => true });
+  const access = { active: true, refused: false, personal: true };
   const route = createTeamConnectionRoutes({
+    policy: { appRefusal: () => undefined, mcpRefusal: () => access.refused ? "blocked" : undefined },
     cfg: () => cfg,
-    host: { team: { id: "team-acme-1", name: "Acme" }, people, personMcp: () => ["mail"], personApps: () => [], link: () => null,
+    host: { memberActive: () => access.active, team: { id: "team-acme-1", name: "Acme" }, people, personMcp: () => access.personal ? ["mail"] : [], personApps: () => [], link: () => null,
       ownAppsNeedKey: () => false, ownAppsPossible: () => false } as unknown as TeamConnectionsHost,
     composio: {} as TeamConnectionRouteDeps["composio"], publicOrigin: null,
   });
@@ -31,9 +33,9 @@ function setup() {
     id: "s-ada", tokenHash: "0".repeat(64), label: "Desktop", scopes: ["client"], createdAt: 1, lastSeenAt: 1, expiresAt: 9_000,
     email: EMAIL, teamRole: "member", membershipAuthority: "team",
   } };
-  const save = async (body: Record<string, unknown>, duringBodyRead = () => {}) => {
+  const save = async (body: Record<string, unknown>, duringBodyRead = () => {}, bound = "keyTarget" in body) => {
     const answers: Array<{ status: number; body: unknown }> = [];
-    const path = "/api/team/my-connections/mcp/mail/key";
+    const path = "/api/team/my-connections/mcp/mail/" + (bound ? "bound-key" : "key");
     await route({
       req: {} as IncomingMessage, res: {} as ServerResponse, url: new URL(`http://localhost${path}`), path, method: "PUT", auth,
       json: (_res, status, answer) => { answers.push({ status, body: answer }); },
@@ -41,11 +43,12 @@ function setup() {
     });
     return answers[0]!;
   };
-  return { cfg, people, save, route, auth };
+  return { cfg, people, save, route, auth, access };
 }
 
 it("binds a phone key to the displayed server, including a private path change on the same host", async () => {
-  const { route, auth, save, cfg, people } = setup();
+  const { route, auth, save, cfg, people, access } = setup();
+  cfg.mcpServers!.mail = { type: "http", url: URL_A.replace("https:", "HTTPS:"), headers: { Authorization: "" } };
   const path = "/api/team/my-connections";
   let response: unknown;
   await route({
@@ -55,7 +58,21 @@ it("binds a phone key to the displayed server, including a private path change o
   const target = (response as { mcp: { keyTarget: string }[] }).mcp[0]!.keyTarget;
   expect(target).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(JSON.stringify(response)).not.toContain(URL_A);
-  expect((await save({ value: KEY, keyTarget: target })).status).toBe(200);
+  expect((await save({ value: KEY }, undefined, true)).status).toBe(409);
+  const body = { value: KEY, keyTarget: target };
+  expect((await save(body, () => { access.active = false; })).status).toBe(403);
+  access.active = true;
+  expect((await save(body, () => { access.refused = true; })).status).toBe(403);
+  access.refused = false;
+  expect((await save(body, () => { access.personal = false; })).status).toBe(409);
+  access.personal = true;
+  if (auth.kind !== "session") throw new Error("Missing session");
+  auth.session.email = "ben@acme.test";
+  expect((await save(body)).status).toBe(409);
+  expect(people.key(personKey({ id: "", email: auth.session.email }), "mail", URL_A)).toBeNull();
+  auth.session.email = EMAIL;
+  expect(people.key(PERSON, "mail", URL_A)).toBeNull();
+  expect((await save(body)).status).toBe(200);
   const moved = URL_A + "/different";
   const result = await save({ value: "another-value", keyTarget: target }, () => {
     cfg.mcpServers!.mail = { type: "http", url: moved, headers: { Authorization: "" } };

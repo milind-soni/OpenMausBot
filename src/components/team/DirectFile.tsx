@@ -28,6 +28,7 @@ export function DirectFile({ peer, message }: { peer: string; message: DirectMes
   return <button data-direct-file="" type="button" disabled={status === "busy"} onClick={() => void download()}
     className="flex max-w-full items-center gap-1.5 rounded-md py-1 text-[14px] text-ink-secondary hover:text-ink focus-visible:outline-2 focus-visible:outline-focus">
     <Paperclip size={15} aria-hidden="true" />
-    <span className="truncate">{status === "busy" ? t("direct.loading") : status === "failed" ? t("common.tryAgain") : file.name}</span>
+    <span className="truncate">{status === "busy" ? t("direct.loading") : file.name}</span>
+    {status === "failed" && <span className="shrink-0"> · {t("common.tryAgain")}</span>}
   </button>;
 }

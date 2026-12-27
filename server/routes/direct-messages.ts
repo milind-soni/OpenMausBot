@@ -79,9 +79,7 @@ function openMessages(dir: string) {
 export function createDirectRoutes(dir: string, people: TeamPeople, changed: (person: string) => void): RouteHandler {
   let store: ReturnType<typeof openMessages> | undefined;
   const messages = () => store ??= openMessages(dir);
-  people.onChange((email, change) => {
-    if (change === "left") messages().leave.run(key(email), key(email));
-  });
+  people.onRemoval(email => { messages().leave.run(key(email), key(email)); });
   return async ({ path, method, url, req, res, json, auth, readBody }) => {
     if (path !== "/api/team/direct") return PASS;
     res.setHeader("Cache-Control", "private, no-store");

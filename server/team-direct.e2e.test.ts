@@ -66,6 +66,9 @@ it("keeps a direct exchange between the two people across retries, reads and mem
     for (const invalid of [{ ...attachment, name: "../file" }, { ...attachment, base64: "!!!!" }, { ...attachment, base64: "" }]) {
       expect((await post(alice, { ...reply, attachment: invalid })).status).toBe(400);
     }
+    expect((await list(ben)).body.chats[0].unread).toBe(true);
+    expect((await post(ben, { peer: a, thread: root, through: id })).status).toBe(200);
+    expect((await list(ben)).body.chats[0].unread).toBe(false);
     expect((await post(alice, { ...message, nonce: randomUUID() })).status).toBe(200);
     expect((await post(alice, { ...message, thread: root, nonce: randomUUID() })).status).toBe(200);
     const through = (await thread(ben, a)).body.messages.at(-1).id;
