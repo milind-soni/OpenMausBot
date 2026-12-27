@@ -71,6 +71,8 @@ extraResources:
     to: licenses/hpke-core-LICENSE.txt
   - from: third_party/hpke-js/common-LICENSE.txt
     to: licenses/hpke-common-LICENSE.txt
+  - from: third_party/jpeg-js/LICENSE.txt
+    to: licenses/jpeg-js-LICENSE.txt
   # The model provider catalog: models.dev data and OpenCode's refresh logic.
   - from: third_party/models-dev/LICENSE
     to: licenses/models-dev-LICENSE.txt

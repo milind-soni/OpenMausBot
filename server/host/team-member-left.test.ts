@@ -27,7 +27,7 @@ function fixture() {
   const deletedBots: string[] = [];
   const working = new Set<string>();
   const routines: Array<{ id: string; name: string; botId: string; home: string | null; writer: string | undefined; files: string[] }> = [];
-  const handed: Array<[string, string, string | null]> = [];
+  const handed: Array<[string, string]> = [];
   const rows: unknown[] = [];
   const vault = new VaultStore({ dataDir });
   const deps: TeamMemberLeftDeps = {
@@ -59,9 +59,8 @@ function fixture() {
     forgetSecrets: (person) => { vault.forgetPerson(person); },
     routines: () => routines,
     deleteRoutine: (id) => { routines.splice(routines.findIndex((routine) => routine.id === id), 1); },
-    handRoutine: (id, left, to) => { handed.push([id, left, to]); },
+    handRoutine: (id, left) => { handed.push([id, left]); },
     forgetOnBots: () => 0,
-    ownerOf: (botId) => (botId === "scout" ? "olive@acme.test" : botId === "ledger" ? BOB : null),
     record: (row) => { rows.push(row); },
   };
   const file = (n: number) => { writeFileSync(join(attachments, name(n)), "x"); return name(n); };
@@ -81,7 +80,7 @@ describe("createTeamMemberLeft", () => {
     expect(recorded).toEqual([bob]);
   });
 
-  it("deletes the routines in their private chats with the files only those used, and hands the shared ones they wrote over", async () => {
+  it("deletes the routines in their private chats with the files only those used, and leaves the shared ones they wrote to nobody", async () => {
     const fx = fixture();
     const own = fx.file(1), shared = fx.file(2);
     fx.routines.push(
@@ -92,14 +91,38 @@ describe("createTeamMemberLeft", () => {
     );
     const result = await createTeamMemberLeft({ ...fx.deps, openedBy: () => [] })(BOB);
     expect(fx.routines.map((routine) => routine.id)).toEqual(["standup", "tally", "theirs"]);
-    expect(fx.handed).toEqual([["standup", bob, personKey({ id: "", email: "olive@acme.test" })], ["tally", bob, null]]);
+    expect(fx.handed).toEqual([["standup", bob], ["tally", bob]]);
     expect(fx.rows).toEqual([
-      { category: "bot", action: "routine.handover", target: { kind: "routine", id: "standup", name: "Standup" }, after: { owner: "olive@acme.test" } },
+      { category: "bot", action: "routine.handover", target: { kind: "routine", id: "standup", name: "Standup" }, after: { owner: null } },
       { category: "bot", action: "routine.handover", target: { kind: "routine", id: "tally", name: "Tally" }, after: { owner: null } },
       { category: "people", action: "member.left", target: { kind: "person", name: BOB }, after: { botsHandedBack: 0, routinesHandedOver: 2 } },
     ]);
     expect(fx.deleted).toEqual([own]);
     expect(result).toMatchObject({ routines: 1, routinesHandedOver: 2 });
+  });
+
+  it("deletes nothing, routines included, when it can't say which conversations they shared", async () => {
+    const fx = fixture();
+    fx.messages.set("bob-private", [{ text: "hi" }]);
+    fx.routines.push({ id: "r1", name: "Daily", botId: "scout", home: bob, writer: bob, files: [] }, { id: "r2", name: "Weekly", botId: "scout", home: null, writer: bob, files: [] });
+    const paused: string[] = [];
+    fx.deps.pauseRoutine = (id) => { paused.push(id); if (paused.length === 1) throw new Error("not saved"); };
+    fx.deps.sharesLeft = () => { throw new Error("unreadable"); };
+    await expect(createTeamMemberLeft(fx.deps)(BOB)).rejects.toThrow("unreadable");
+    expect([fx.routines.length, fx.handed, fx.messages.has("bob-private"), fx.deletedBots]).toEqual([2, [["r2", bob]], true, []]);
+    expect(paused, "theirs alone runs no more; the shared place's does, as nobody's").toEqual(["r1"]);
+  });
+
+  it("pauses their private routines and tries every shared one when one can't be handed over", async () => {
+    const fx = fixture(), paused: string[] = [], shares: string[] = [];
+    fx.routines.push({ id: "r1", name: "Daily", botId: "scout", home: bob, writer: bob, files: [] }, { id: "r2", name: "Weekly", botId: "scout", home: null, writer: bob, files: [] }, { id: "r3", name: "Monthly", botId: "scout", home: null, writer: bob, files: [] });
+    fx.deps.pauseRoutine = (id) => { paused.push(id); };
+    fx.deps.sharesLeft = (person) => { shares.push(person); };
+    const hand = fx.deps.handRoutine;
+    fx.deps.handRoutine = (id, left) => { if (id === "r2") throw new Error("not saved"); hand(id, left); };
+    await expect(createTeamMemberLeft(fx.deps)(BOB)).rejects.toThrow("not saved");
+    expect([paused, fx.handed, fx.routines.length, shares]).toEqual([["r1"], [["r3", bob]], 3, []]);
+    expect(fx.rows.filter((row) => (row as { action: string }).action === "routine.handover")).toHaveLength(1);
   });
 
   it("deletes the departing member's own MausBot with its chats, and counts them", async () => {

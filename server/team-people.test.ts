@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { personKey } from "./person-key.ts";
 import { createTeamPeople } from "./team-people.ts";
 
 const dirs: string[] = [];
@@ -30,6 +31,22 @@ describe("the people a Team Cloud bot can report to", () => {
     expect([reread.has("bob@acme.test"), reread.gone("bob@acme.test")]).toEqual([false, true]);
     reread.seen("bob@acme.test", "member");
     expect([reread.has("bob@acme.test"), reread.gone("bob@acme.test")]).toEqual([true, false]);
+  });
+
+  it("are found by their key while they are on the team, joined when they last did", () => {
+    let at = 100;
+    const people = createTeamPeople(dir(), () => at);
+    const bob = personKey({ id: "", email: "bob@acme.test" });
+    expect(people.member(bob)).toBeUndefined();
+    people.seen("bob@acme.test", "member");
+    at = 200;
+    people.seen("bob@acme.test", "admin");
+    expect(people.member(bob)).toMatchObject({ role: "admin", firstSeenAt: 100 });
+    people.left("bob@acme.test");
+    expect([people.member(bob), people.member(null)]).toEqual([undefined, undefined]);
+    at = 300;
+    people.seen("bob@acme.test", "member");
+    expect(people.member(bob)?.firstSeenAt).toBe(300);
   });
 
   it("say who joined, changed role or left, not each pairing", () => {

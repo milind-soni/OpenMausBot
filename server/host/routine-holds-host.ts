@@ -3,7 +3,8 @@
 // app and MCP server (marked when the last one goes, cleared when one comes back), and whether the plan was cancelled (the
 // Admin's signed request, routes/cloud-signed.ts). What was last read is kept in routine-holds.json, so a restart neither
 // frees nor pauses anything before the engines are read again. A cause that begins and pauses routines writes one quiet
-// line in the owner's Chief's chat; nothing else is sent, so nobody who left is messaged.
+// line in the owner's Chief's chat; nothing else is sent, so nobody who left is messaged. A team's own layout says it on the
+// automation itself.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RoutineHoldCause } from "../../shared/routines.ts";
@@ -32,6 +33,8 @@ export interface RoutineHoldsHostDeps {
   mcpServers: () => number;
   /** Whether any app is connected here; null when that can't be read now. */
   appsConnected: () => Promise<boolean | null>;
+  /** Whether a held automation says why where people see it, so that no chat has to. */
+  shown?: () => boolean;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -63,6 +66,7 @@ export function createRoutineHoldsHost(deps: RoutineHoldsHostDeps) {
 
   /** The owner's Chief: the place's own one, else the first made (a Team Cloud's founder's). */
   function tell(cause: RoutineHoldCause): void {
+    if (deps.shown?.()) return;
     const chief = deps.store.bots.filter((bot) => !bot.hidden && bot.chiefOfStaff)
       .sort((a, b) => Number(Boolean(b.defaultBot)) - Number(Boolean(a.defaultBot)) || a.createdAt - b.createdAt)[0];
     if (chief) {

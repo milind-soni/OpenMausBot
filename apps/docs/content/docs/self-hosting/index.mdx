@@ -1,80 +1,122 @@
 ---
-title: Self-hosting MausBot
-description: Run the harness and desktop app on infrastructure you control.
-icon: Server
+title: Host MausBot yourself
+description: Run it on your own server and open it from anywhere.
 ---
 
-MausBot is local-first by default: the harness listens on loopback, agent CLIs run on your machine, and application state lives under `~/.openmausbot`.
+Your bots live on a machine you control and keep working when your laptop is closed. You open them from any browser, the desktop app or your phone.
 
-If you only want to use a remote Docker desktop while MausBot and its agents stay on your current computer, follow [Your own VPS (BYO)](/docs/computers/byo-vps) instead.
+Hosting MausBot is free. You pay for the machine and for the AI your bots use, and you look after updates and backups.
 
-## From the desktop app, with no terminal
+## Decide if you want a server
 
-If this computer can already sign in to a Mac or Linux machine with SSH (a Mac mini at home, a Linux box, a VPS), open **Settings → Devices → Add a device → Your own server**, pick the machine from your SSH config or type `user@address`, and choose **Set up**. The app:
+| Where MausBot runs | Good when | You look after |
+|---|---|---|
+| [The desktop app](/docs/getting-started/installation) | You want to start now, for free. Bots work while your computer is on. | Nothing |
+| [MausBot Cloud](/docs/cloud) | Bots should always be on, and you don’t want to run a server. It is a paid plan. | Nothing |
+| Your own server | Bots should always be on, on a machine that is yours. | The machine, updates, backups and who can sign in |
 
-1. checks the machine (Linux or macOS, 64-bit, 1 GB free, `curl`, `tar` and a systemd user session on Linux) and says plainly when it can't be used;
-2. installs Node.js and MausBot in `~/.openmausbot-server` on that machine, with no root, Docker or domain;
-3. keeps it running as you: a systemd user unit on Linux, a LaunchAgent on macOS;
-4. connects through an SSH tunnel it keeps open, and pairs itself, so nothing on that machine is opened to the network.
+## Choose a way to run it
 
-Running it again repairs the install. The server's row in **Devices** has **Update** (goes back to the old version if the new one doesn't start), **Uninstall** (your data stays) and **Reconnect**. On Linux, if the last screen asks for it, run `sudo loginctl enable-linger <you>` once on that machine so the server keeps running when neither you nor this app is signed in there. [Self-hosting in the repository](https://github.com/milind-soni/OpenMausBot/blob/main/docs/self-hosting.md#from-the-desktop-app-with-no-terminal) lists every file it writes.
+| Way | Best for | What it needs |
+|---|---|---|
+| [The installer](/docs/self-hosting/deploy-vps) | A rented server, for you or a team | Ubuntu 22.04 or 24.04 on Intel or AMD, 2 cores, 4 GB of memory, 20 GB of free disk, a domain name |
+| [The desktop app](#set-up-a-machine-from-the-desktop-app) | A Mac mini or Linux machine at home | A machine you can sign in to with an SSH key |
+| [`npx openmausbot`](#start-it-by-hand) | Any computer | Node.js 24 or newer |
+| [Containers](/docs/self-hosting/deploy-vps#other-ways-to-install) | A machine where you use Docker or Podman already | Docker with Compose, or Podman 4.9 or newer |
 
-## On a server, with one command
+If other people will sign in, choose the installer. It keeps bots in a sandbox, away from the server’s settings and keys.
 
-On a fresh Ubuntu 22.04 or 24.04 server (x86-64) with a domain name pointing at it, the installer checks the server, installs MausBot with Docker under `/opt/openmausbot` and ends with HTTPS on your domain:
+Building MausBot into your own product? [Set up the MausBot SDK](/docs/self-hosting/sdk-setup) goes from an empty server to a first reply. One customer works free, without a licence.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh | sudo sh -s -- --domain maus.example.com
+## The shortest way to a working address
+
+You have a server with Ubuntu, and a domain name that points at it. Run one command there, with your own domain in it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh |
+  sudo sh -s -- --domain maus.example.com
 ```
 
-Add `--check` to only check the server; it changes nothing. Run the command again to update or repair, and `--uninstall` to stop the server while keeping your data. [Deploy on a VPS](/docs/self-hosting/deploy-vps#quick-start-one-command-on-your-own-domain) lists every check, the files it writes and how the first admin signs in.
+It checks the server, installs MausBot, and ends with a link that signs you in. [Install on a server](/docs/self-hosting/deploy-vps) goes through it step by step.
 
-**Who needs it:** you need no licence to self-host for yourself or to run the open-source core (Apache 2.0). A team or company needs the Server plan's licence only to run the business features in production: Installations and hosted sign-in, budgets, your own prices, your brand and seats (company sign-in is planned). The plan also connects your server to MausBot for updates and backups. See [Who needs it](/docs/self-hosting/server-plan#who-needs-it) and [LICENSING.md](https://github.com/milind-soni/OpenMausBot/blob/main/LICENSING.md).
+You have no domain? With Node.js 24, these two give you a free `https://` address, on any computer:
 
-## On your own computer, or by hand
-
-1. Run MausBot on your personal macOS, Windows, or Ubuntu computer.
-2. Install and authenticate the agent CLIs you want to use separately; the npm OpenMausBot package does not include them. Use the same operating-system account for setup and the running server.
-3. Add optional third-party keys only for the services you need.
-4. Keep the harness on loopback.
-5. Use it from other devices by pairing them. `openmausbot serve` prints one pairing link for the way in you choose; paste it into the desktop app under **＋ → Connect to another computer**, open it in a browser, or scan its QR with a phone.
-
-| You have | Run |
-|---|---|
-| HTTPS in front already (cloudflared, Caddy, nginx) | `npx openmausbot serve --public-url https://maus.example.com` |
-| A domain name, ports 80 and 443 open | `npx openmausbot serve --domain maus.example.com` |
-| Tailscale | `npx openmausbot serve --tailscale` |
-| Only this network | `npx openmausbot serve --lan` |
-| Nothing at all | `npx openmausbot account login`, then `npx openmausbot serve --tunnel` |
-
-A code works once, for 10 minutes. `npx openmausbot pair` makes another, and `npx openmausbot devices` lists the paired devices. See [Deploy on a VPS](/docs/self-hosting/deploy-vps) for a server from scratch, and [Networking](/docs/self-hosting/networking).
-
-For a Linux service, the VPS guide covers [account setup](/docs/self-hosting/deploy-vps#before-you-start), [browser installation](/docs/self-hosting/deploy-vps#give-the-bots-a-browser-optional), and [unattended startup](/docs/self-hosting/deploy-vps#keep-it-running). Installing browser libraries as administrator still requires installing the browser in the service user's home. The service runs an installed, chosen release; upgrading it is an explicit step.
-
-Stop the server before a filesystem backup. Application state under `.openmausbot` is only part of a complete backup: preserve the service user's engine credentials, browser state, and external workspaces too. See [Data and backups](/docs/self-hosting/data-and-backups).
-
-## What is still third party
-
-Self-hosting MausBot does not self-host every service it talks to. A standalone server, or its web UI, contacts these:
-
-- Agent providers authenticate and bill through their own CLI or API.
-- Composio owns connected-app OAuth grants. MausBot's connected-apps service serves only the desktop app and MausBot's Clouds; a server you run yourself needs your own Composio project key, in **Settings → AI → Other services**.
-- The MausBot account service (`accounts.openmausbot.com`) sends emailed sign-in codes unless you set your own mail server (`OMB_SIGNIN_SMTP_URL`), reserves the `serve --tunnel` address, and signs a server in to MausBot Relay for phones (`OMB_PHONE_RELAY`).
-- Cloudflare carries path A's traffic: `serve --tunnel` is a Cloudflare tunnel.
-- GitHub answers update checks (the release list and the stable channel's file), and by default serves the model list, refreshed about hourly (`OMB_DISABLE_MODEL_MANIFEST_FETCH=1` turns it off), and the announcements feed (`OMB_DISABLE_ANNOUNCEMENTS=1`).
-- PostHog receives usage data from the web UI, on unless turned off under **Settings → Privacy** (or for every page of the server with `OMB_TELEMETRY=0` or `DO_NOT_TRACK=1`), and the server's own daily check-in, one anonymous event a day (`OMB_DAILY_CHECKIN=0` turns it off). `OMB_OFF_THE_GRID=1` turns off everything MausBot sends about the people using the server. [Privacy and usage data](/docs/security/analytics) lists what is sent.
-- The npm registry serves engine installs and a Codex version check; on an npm install, Google's `storage.googleapis.com` serves the bots' Chrome for Testing.
-- MausBot's own page publishing and sharing to the community go through MausBot from a Cloud or the desktop app only; a standalone server does not offer them.
-- Boat owns managed cloud computers.
-- ElevenLabs or Fish Audio synthesizes speech when its hosted voice engine is enabled. On Windows and Linux, Fish Audio also turns what you say into text for Take turns calls and dictation.
-
-Local chat through a locally installed agent CLI needs none of the optional ones, but the model list, announcements and analytics are contacted by default until switched off as above.
-
-## Run headless during development
-
-```bash
-pnpm install --frozen-lockfile
-pnpm dev:server
+```sh
+npx openmausbot account login
+npx openmausbot serve --tunnel
 ```
 
-The main harness listens on `127.0.0.1:8799` by default. Keep it private; it owns agent processes, approvals, computers, and workspace configuration.
+The first asks for your email and a code. The second prints a link to open. It works while the command runs.
+
+## Set up a machine from the desktop app
+
+This needs no terminal and no domain. The machine can be a Mac or run Linux, and this computer must be able to sign in to it over SSH without typing a password.
+
+<Steps>
+<Step>
+Open **Settings** → **Devices**, then **Add a device** and **Your own server**.
+</Step>
+<Step>
+Pick the machine, or type its address, such as `ada@192.168.1.20`.
+</Step>
+<Step>
+Choose **Set up**. The app installs MausBot there and connects to it.
+</Step>
+</Steps>
+
+Nothing on that machine is opened to the network, and MausBot runs there under your own user. Its row in **Devices** has **Update**, **Reconnect** and **Uninstall**. Uninstalling keeps your bots and chats on the machine.
+
+If the last screen shows a `loginctl` command, run it once on the machine. Without it, MausBot stops there when you sign out.
+
+## Start it by hand
+
+```sh
+npx openmausbot
+```
+
+It asks which AI you use, then opens MausBot in your browser. To open it from your other devices, start it with [a way in](/docs/self-hosting/networking). To keep it running after a restart, [make it a service](/docs/self-hosting/deploy-vps#other-ways-to-install).
+
+## Connected apps
+
+On your own server, apps like Gmail and Slack connect through your own [Composio](https://composio.dev) account.
+
+<Steps>
+<Step>
+Open **Settings** → **AI** → **Other services** and find **Composio key**.
+</Step>
+<Step>
+Choose **Sign in with Composio** and approve it in the browser. Apps you already use on composio.dev are there straight away.
+</Step>
+<Step>
+Choose **Connect apps** in the sidebar to add more.
+</Step>
+</Steps>
+
+If several people sign in to your server, paste a project key instead. It starts with `ak_` and comes from [your project’s API keys](https://dashboard.composio.dev/~/project/settings/api-keys). A personal sign-in isn’t used on a shared server, because everyone’s bots would reach your own apps.
+
+With your own Composio account, an automation can’t start from an app event such as a new email. Use [a schedule](/docs/automations) or [a webhook](/docs/automations/triggers).
+
+<Accordions>
+<Accordion title="Project keys in detail">
+
+- A key with limited rights needs to read and write sessions and connected accounts, and read toolkits. If you made your own sign-in for an app in Composio, it also needs to read and write auth configs.
+- Apps you connected in Composio before may belong to another Composio user. The **Composio key** row lists them: choose **Use these**, or **Switch back** to undo it. Nothing in Composio is deleted.
+- If you run MausBot with `npx`, you can set the key as `COMPOSIO_API_KEY` in the environment.
+
+</Accordion>
+</Accordions>
+
+## What your server still contacts
+
+Your bots and chats stay on your machine. These services still see some traffic:
+
+| Service | What for | To avoid it |
+|---|---|---|
+| Your AI provider | Every answer | Use [a local model](/docs/providers/model-providers) |
+| Composio | Apps you connect through it | Don’t connect any |
+| MausBot’s account service | Sign-in codes by email, and the free address | Pair with a code, or use [your own mail server](/docs/self-hosting/networking#let-people-sign-in-by-email) |
+| Cloudflare | Carries the free address | Use another [way in](/docs/self-hosting/networking) |
+| GitHub | New versions, the list of AI models, announcements. Nothing about you is sent. | |
+| Usage data | Counts, never content | Turn on **Off the grid** in **Settings** → **Privacy** |
+
+[Every address MausBot contacts](/docs/security/analytics#what-mausbot-itself-contacts) is listed with its reason.

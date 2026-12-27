@@ -5,7 +5,7 @@ import { GithubSignInError, type GithubSignIn } from "../github/sign-in.ts";
 import { personKey } from "../person-key.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
-import { createGithubSignInRoutes, githubAudience } from "./github-sign-in.ts";
+import { createGithubSignInRoutes, githubAudience, type GithubSignInRouteDeps } from "./github-sign-in.ts";
 import { PASS } from "./table.ts";
 
 const PASTED = ["github", "pat", "11FIXTURE0", "y".repeat(40)].join("_");
@@ -20,9 +20,10 @@ const PHONE = session({}, ["client"]);
 const ADA = session({ email: "ada@example.com", teamRole: "member", membershipAuthority: "team" }, ["client"]);
 const TEAM_ADMIN = session({ email: "bo@example.com", teamRole: "admin", membershipAuthority: "team" }, ["admin", "client"]);
 
-function fakeSignIn() {
+function fakeSignIn(signedIn = false) {
   const seen: Array<{ action: string; audience: string; token?: string }> = [];
-  const signIn: Pick<GithubSignIn, "status" | "start" | "cancel" | "saveToken" | "signOut"> = {
+  const signIn: Pick<GithubSignIn, "status" | "start" | "cancel" | "saveToken" | "signOut" | "signedIn"> = {
+    signedIn: () => signedIn,
     status: vi.fn(async (audience: string) => { seen.push({ action: "status", audience }); return { state: "signed-out" as const, download: false }; }),
     start: vi.fn(async (audience: string) => { seen.push({ action: "start", audience }); return { state: "signing-in" as const, code: "ABCD-1234", verificationUrl: "https://github.com/login/device", expiresAt: 5 }; }),
     cancel: vi.fn(async (audience: string) => { seen.push({ action: "cancel", audience }); return { state: "signed-out" as const, download: false }; }),
@@ -36,9 +37,9 @@ function fakeSignIn() {
   return { signIn, seen };
 }
 
-async function call(team: boolean, auth: RequestAuth, method: string, path: string, options: { body?: unknown; headers?: Record<string, string> } = {}) {
-  const { signIn, seen } = fakeSignIn();
-  const route = createGithubSignInRoutes({ signIn, team });
+async function call(team: boolean, auth: RequestAuth, method: string, path: string, options: { body?: unknown; headers?: Record<string, string>; signedIn?: boolean; addAppRefusal?: GithubSignInRouteDeps["addAppRefusal"] } = {}) {
+  const { signIn, seen } = fakeSignIn(options.signedIn);
+  const route = createGithubSignInRoutes({ signIn, team, addAppRefusal: options.addAppRefusal });
   const answers: Array<{ status: number; body: unknown }> = [];
   const headers: Record<string, string> = { host: "127.0.0.1:8799", ...options.headers };
   const out = await route({
@@ -82,6 +83,19 @@ describe("GitHub sign-in routes", () => {
     for (const action of ["start", "cancel", "token", "sign-out"]) expect(requiredScope("POST", `/api/github/sign-in/${action}`)).toBe("client");
     expect(requiredScope("GET", "/api/github/sign-in/token")).toBe("admin");
     expect(requiredScope("POST", "/api/github/sign-in/other")).toBe("admin");
+  });
+
+  it("where only admins add apps, lets a member renew a sign-in they have and start none, and says so as the apps do", async () => {
+    const refusal = { error: "Only admins of Acme can add new apps. Ask Ada to add GitHub.", code: "team_rule" as const, rule: "connectApps" as const };
+    const addAppRefusal: GithubSignInRouteDeps["addAppRefusal"] = (person, app) => (person === personKey({ id: "", email: "ada@example.com" }) && app === "GitHub" ? refusal : null);
+    for (const [action, body] of [["start", undefined], ["token", { token: PASTED }]] as const) {
+      const path = `/api/github/sign-in/${action}`;
+      const refused = await call(true, ADA, "POST", path, { body, addAppRefusal });
+      expect([refused.answer, refused.seen]).toEqual([{ status: 403, body: refusal }, []]);
+      expect((await call(true, ADA, "POST", path, { body, addAppRefusal, signedIn: true })).answer?.status).toBe(200);
+      expect((await call(true, TEAM_ADMIN, "POST", path, { body, addAppRefusal })).answer?.status).toBe(200);
+    }
+    expect((await call(true, ADA, "POST", "/api/github/sign-in/cancel", { addAppRefusal })).answer?.status).toBe(200);
   });
 
   it("takes changes only from this server's own page", async () => {

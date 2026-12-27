@@ -7,7 +7,13 @@ import { threadEventLogMaxBytes, type AppConfig } from "./config.ts";
 import { DEFAULT_THREAD_EVENT_LOG_MAX_BYTES, threadLogCapOrDefault } from "./thread-log-rotation.ts";
 
 it("a workspace at its bot limit says the limit and what to do about it", () => {
-  expect(botLimitRefusal(100)).toMatch(/already has 100 bots.*To add another, delete a bot you no longer need, or create the new bots in another workspace\./);
+  expect(botLimitRefusal(100)).toMatch(/already has 100 bots.*To add another, delete a bot you no longer need, or create the new bots in another workspace\.$/);
+});
+
+it("names the setting that raises the limit only where an operator can set it, and not at the ceiling", () => {
+  expect(botLimitRefusal(100, true)).toMatch(/in another workspace\. The server's operator can raise the limit with OMB_MAX_WORKSPACE_BOTS\.$/);
+  expect(botLimitRefusal(9_999, true).length, "the SDK repeats one line of at most 300 characters").toBeLessThanOrEqual(300);
+  expect(botLimitRefusal(10_000, true)).not.toContain("OMB_MAX_WORKSPACE_BOTS");
 });
 
 it("a self-hosted server raises the workspace bot limit with OMB_MAX_WORKSPACE_BOTS, up to the ceiling", () => {

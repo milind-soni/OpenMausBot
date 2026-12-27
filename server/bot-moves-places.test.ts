@@ -9,6 +9,7 @@ import { peerKey } from "./bot-link/protocol.ts";
 import { arrivalMark, botMoveRefusal, COMPUTER_TEAM_PREFIX, createBotMoves, MY_CLOUD_TEAM, NOT_ONE_OWNER, personalTeam, serverTeam, SERVER_TEAM_PREFIX } from "./bot-moves.ts";
 import { arrivalsFile } from "./move-back.ts";
 import type { BotRecord } from "./store.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -278,4 +279,4 @@ it("the invariant, three places: one live copy at every point of any sequence of
     expect(KINDS.filter((kind) => live(places[kind])), said()).toEqual([going]);
     for (const kind of KINDS) if (kind !== going && scoutOf(places[kind])) expect(scoutOf(places[kind]), `${said()}: ${kind}`).toMatchObject({ hidden: true, movedTo: { state: "moved", team: TEAMS[going] } });
   }
-});
+}, hostTimeout(60_000));

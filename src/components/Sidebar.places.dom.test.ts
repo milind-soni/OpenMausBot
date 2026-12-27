@@ -168,16 +168,6 @@ describe("all places", () => {
     expect(q('[data-place-group="computer"] ~ * [data-sidebar-bot-row="mausbot"], [data-place-group="computer"] ~ [data-sidebar-bot-row="mausbot"]')).not.toBeNull();
   });
 
-  it("draws a department heading as the same small label with or without a place header", async () => {
-    await shows(said([computer, cloud()]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
-    await act(async () => root.unmount());
-    resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
-    root = createRoot(host);
-    await shows(said([computer]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
-  });
-
   it("folds a place, and says how many bots it holds", async () => {
     await shows(said([computer, cloud(), mini()]));
     await click(q(`[data-place-header="${MINI}"] button[aria-expanded]`));

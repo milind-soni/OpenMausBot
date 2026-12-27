@@ -11,6 +11,7 @@ import {
   type ShortcutItem,
 } from "@/lib/keyboard-shortcuts";
 import { useSendKey } from "@/lib/send-key";
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { t } from "@/lib/i18n";
 
 export interface KeyboardShortcutsModalProps {
@@ -44,6 +45,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
   const inputRef = useRef<HTMLInputElement>(null);
   const isMac = isMacPlatform();
   const sendKey = useSendKey();
+  useBackLayer(open ? 1 : 0, onClose);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;

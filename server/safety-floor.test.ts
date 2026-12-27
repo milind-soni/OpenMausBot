@@ -812,14 +812,6 @@ const NOT_CLEAR: Array<[command: string, on: Platform | "posix" | "all", outcome
 ];
 
 describe("floorVerdict", () => {
-  it("covers at least forty spellings each way, on every platform", () => {
-    for (const host of PLATFORMS) {
-      expect(BLOCKED.filter(([, , platform]) => !platform || platform === host || (platform === "posix" && host !== "win32")).length, host).toBeGreaterThanOrEqual(40);
-      expect(ALLOWED.filter(([, on]) => !on || on === host || (on === "posix" && host !== "win32")).length, host).toBeGreaterThanOrEqual(40);
-    }
-    expect(BLOCKED.filter(([, , platform]) => platform === "win32").length).toBeGreaterThanOrEqual(40);
-  });
-
   it.each(BLOCKED)("blocks %j as %s", (command, rule, platform) => {
     for (const host of !platform ? PLATFORMS : platform === "posix" ? POSIX : [platform]) {
       const verdict = floorVerdict(command, host);

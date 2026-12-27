@@ -30,12 +30,13 @@ import { acpModelOption } from "./config-options.ts";
 import { MISTRAL_VIBE_STANDALONE } from "./mistral-vibe-release.ts";
 
 /** The stock chat-capable models mistral.ai lists for Vibe (only some ship per version; a signed-in
- * session's own list replaces these on Refresh). The `mistral-medium-3.5` id is the CLI's current default. */
+ * session's own list replaces these on Refresh). The `mistral-large-4-0` id is the CLI's current
+ * default, and Mistral's API refuses the `mistral-medium-3.5` / `mistral-medium` ids to Vibe keys
+ * up to tier t3 (vibe-acp 3.2.2 retired the built-in). */
 export const MISTRAL_VIBE_MODELS: ModelCatalog = {
-  default: "mistral-medium-3.5",
+  default: "mistral-large-4-0",
   options: [
-    { id: "mistral-medium-3.5", label: "Mistral Medium 3.5" },
-    { id: "mistral-medium", label: "Mistral Medium" },
+    { id: "mistral-large-4-0", label: "Mistral Large 4" },
     { id: "mistral-large", label: "Mistral Large" },
     { id: "codestral", label: "Codestral" },
     { id: "zai-glm-5-3", label: "Z.ai GLM 5.3" },
@@ -215,6 +216,7 @@ export const mistralVibeSupport: AcpSupport = {
   closeBeforeLiveLoad: true,
   resolveModels: resolveMistralVibeModels,
   resolveModelsOnCreate: false,
+  withdrawnModels: ["mistral-medium-3.5", "mistral-medium"],
   fallbackModel(sessionConfig, catalogDefault) {
     const { values, current } = offeredModels(sessionConfig);
     if (catalogDefault && values.includes(catalogDefault)) return catalogDefault;

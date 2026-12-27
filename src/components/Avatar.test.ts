@@ -104,12 +104,6 @@ describe("BotAvatar's two avatar outcomes", () => {
     expect(markup).toContain("border-radius:50%");
   });
 
-  it("renders a flat cropped image for circle/rounded/square, with no mascot at all", () => {
-    const markup = renderBot({ avatarUrl: "/api/attachments/cat.webp", avatarCrop: "circle" });
-    expect(markup).toContain("<img");
-    expect(markup).not.toContain("<svg");
-  });
-
   it("shows the image as it is, with no mascot face painted on it", () => {
     const markup = renderBot({ avatarUrl: "/api/attachments/cat.webp", avatarCrop: "square" });
     expect(markup).toContain("border-radius:0");

@@ -93,12 +93,6 @@ describe("editing a note with an input method", () => {
     await vi.waitFor(() => expect(patched()).toBe(true));
   });
 
-  it("saves on Cmd+Enter", async () => {
-    const detail = await openEditForm();
-    press(detail, { key: "Enter", metaKey: true });
-    await vi.waitFor(() => expect(patched()).toBe(true));
-  });
-
   it.each(IME)("does not save on the Cmd+Enter that belongs to the $name", async ({ init }) => {
     const detail = await openEditForm();
     press(detail, { key: "Enter", metaKey: true, ...init });

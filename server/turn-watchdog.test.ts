@@ -19,6 +19,8 @@ const base = { eventId: "e1", provider: "claudeAgent", threadId: "t1", createdAt
 const text: RuntimeEvent = { ...base, type: "content.delta", streamKind: "assistant_text", delta: "working" };
 const toolStarted = (itemId: string): RuntimeEvent => ({ ...base, type: "item.started", itemType: "tool", itemId });
 const shellStarted = (itemId: string, summary: string): RuntimeEvent => ({ ...base, type: "item.started", itemType: "tool", itemId, title: "Bash", summary });
+const opened = (requestId: string, threadId = "t1"): RuntimeEvent => ({ ...base, threadId, type: "request.opened", requestId, requestType: "permission", tool: "Bash", summary: "ls" });
+const resolved = (requestId: string, threadId = "t1"): RuntimeEvent => ({ ...base, threadId, type: "request.resolved", requestId, behavior: "allow", source: "user" });
 const toolEnded = (itemId: string): RuntimeEvent => ({ ...base, type: "item.completed", itemType: "tool", itemId, ok: true });
 
 function rig(extra: Partial<TurnWatchdogOptions> = {}) {
@@ -101,11 +103,11 @@ describe("TurnWatchdog", () => {
       if (adapter) adapters.set("t1", adapter);
       alive.add(ENGINE_PID);
       dog.watch("t1", "bot1");
-      dog.setWaitingOnHuman("t1", true);
+      dog.noteWait(opened("a", "t1"));
       tick(PARKED_STALL * 2);
       dog.sweep();
       expect(stalls, name).toHaveLength(0);
-      dog.setWaitingOnHuman("t1", false);
+      dog.noteWait(resolved("a", "t1"));
       tick(STALL - 1);
       dog.sweep();
       expect(stalls, name).toHaveLength(0);
@@ -115,13 +117,70 @@ describe("TurnWatchdog", () => {
     }
   });
 
+  it("never stalls a turn with a request still open after another was answered, and does once the last one settles", () => {
+    const { dog, stalls, tick } = rig();
+    dog.watch("t1", "bot1");
+    dog.observe(toolStarted("i1"));
+    dog.noteWait(opened("a"));
+    dog.noteWait(opened("b"));
+    dog.noteWait(resolved("a"));
+    expect(dog.waiting("t1")).toBe(true);
+    tick(TOOL_STALL * 2);
+    dog.sweep();
+    expect(stalls).toHaveLength(0);
+    dog.noteWait(resolved("b"));
+    tick(TOOL_STALL - 1);
+    dog.sweep();
+    expect(stalls).toHaveLength(0);
+    tick(1);
+    dog.sweep();
+    expect(stalls).toHaveLength(1);
+  });
+
+  it("still stalls a turn whose engine works on beside its question, and never lets that question end another wait", () => {
+    const { dog, stalls, tick } = rig();
+    dog.watch("t1", "bot1");
+    const question: RuntimeEvent = { ...base, type: "request.opened", requestId: "q", requestType: "question", blocking: false, tool: "ask_user", summary: "Which?" };
+    expect(dog.noteWait(question), "an ordinary event of a working turn").toBe(false);
+    expect(dog.waiting("t1")).toBe(false);
+    dog.noteWait(opened("a"));
+    dog.noteWait({ ...base, type: "request.resolved", requestId: "q", blocking: false, behavior: "answer", source: "user" });
+    expect(dog.waiting("t1")).toBe(true);
+    dog.noteWait(resolved("a"));
+    dog.noteWait(question);
+    tick(STALL);
+    dog.sweep();
+    expect(stalls).toHaveLength(1);
+  });
+
+  it("is not held by a request sent twice, one that can't be answered, or one an earlier turn left open", () => {
+    const { dog, stalls, tick } = rig();
+    dog.watch("t1", "bot1");
+    dog.noteWait(opened("a"));
+    dog.noteWait(opened("a"));
+    dog.noteWait(resolved("a"));
+    expect(dog.waiting("t1")).toBe(false);
+    dog.noteWait(opened("b"));
+    dog.requestSettled("t1", "b");
+    expect(dog.waiting("t1")).toBe(false);
+    dog.noteWait(opened("c"));
+    dog.settle("t1");
+    dog.watch("t1", "bot1");
+    expect(dog.waiting("t1")).toBe(false);
+    tick(STALL - 1);
+    dog.noteWait(resolved("c"));
+    tick(1);
+    dog.sweep();
+    expect(stalls).toHaveLength(1);
+  });
+
   it("stops a parked turn whose engine is known to be gone, once it has been silent past the parked limit", () => {
     for (const park of ["human", "computer"] as const) {
       for (const [name, adapter] of [["no process tracked for the turn", tracked(undefined)], ["its process exited", tracked(ENGINE_PID)]] as const) {
         const { dog, stalls, limits, adapters, tick } = rig();
         adapters.set("t1", adapter);
         dog.watch("t1", "bot1");
-        if (park === "human") dog.setWaitingOnHuman("t1", true);
+        if (park === "human") dog.noteWait(opened("a", "t1"));
         else dog.setWaitingOnComputer("t1", true);
         tick(PARKED_STALL - 1);
         dog.sweep();
@@ -141,7 +200,7 @@ describe("TurnWatchdog", () => {
     adapters.set("t1", tracked(ENGINE_PID));
     alive.add(ENGINE_PID);
     dog.watch("t1", "bot1");
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     tick(PARKED_STALL * 3);
     dog.sweep();
     expect(stalls).toHaveLength(0);
@@ -254,14 +313,14 @@ describe("TurnWatchdog", () => {
     expect(dog.waiting("t1")).toBe(false);
     dog.watch("t1", "bot1");
     expect(dog.waiting("t1")).toBe(false);
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     expect(dog.waiting("t1")).toBe(true);
     dog.setWaitingOnComputer("t1", true);
-    dog.setWaitingOnHuman("t1", false);
+    dog.noteWait(resolved("a", "t1"));
     expect(dog.waiting("t1")).toBe(true);
     dog.setWaitingOnComputer("t1", false);
     expect(dog.waiting("t1")).toBe(false);
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     dog.settle("t1");
     expect(dog.waiting("t1")).toBe(false);
   });
@@ -273,7 +332,7 @@ describe("TurnWatchdog", () => {
     tick(STALL * 100);
     dog.sweep();
     expect(stalls).toHaveLength(0);
-    dog.setWaitingOnHuman("t1", false);
+    dog.noteWait(resolved("a", "t1"));
     tick(STALL * 100);
     dog.sweep();
     expect(stalls).toHaveLength(0);
@@ -399,7 +458,7 @@ describe("TurnWatchdog", () => {
     dog.watch("t1", "bot1");
     dog.watch("t2", "bot2");
     expect(dog.answering("bot1")).toBe(true);
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     expect(dog.answering("bot1"), "paused on the person's approval").toBe(false);
     dog.watch("t3", "bot1");
     expect(dog.answering("bot1"), "its other conversation answers").toBe(true);
@@ -431,7 +490,7 @@ describe("TurnWatchdog", () => {
     const { dog, working, freed, tick } = rig();
     dog.watch("t1", "bot1");
     working.push({ threadId: "t1", botId: "bot1" });
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     dog.sweep();
     tick(STALL * 3);
     dog.sweep();
@@ -674,14 +733,14 @@ describe("the stall handler", () => {
   it.each([
     { name: "no pending work", changes: {}, eligible: true },
     { name: "a running tool", changes: { runningTools: new Map([["tool", { startedAt: 1 }]]) }, eligible: false },
-    { name: "a pending approval", changes: { waitingOnHuman: true }, eligible: false },
+    { name: "a pending approval", changes: { openRequests: new Set(["a"]) }, eligible: false },
     { name: "a computer wait", changes: { waitingOnComputer: true }, eligible: false },
     { name: "missing tool state", changes: { runningTools: undefined }, eligible: false },
   ])("checks for $name before considering engine recovery", ({ changes, eligible }) => {
     const { context } = load();
     const settle = vi.fn();
     context.settleDirectFollowup = settle;
-    const turn = { threadId: "t1", botId: "eli", runningTools: new Map(), waitingOnHuman: false, waitingOnComputer: false, ...changes };
+    const turn = { threadId: "t1", botId: "eli", runningTools: new Map(), openRequests: new Set(), waitingOnComputer: false, ...changes };
     context.watchdog.options.onStall(turn, ENGINE_EXIT_STALL_MS, "engine-exited");
     expect(settle).toHaveBeenCalledWith("gen-1", expect.objectContaining({ cleanEngineExit: eligible, stallNoticeId: "stall-row" }));
   });

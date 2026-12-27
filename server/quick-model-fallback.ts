@@ -7,12 +7,13 @@ import { readFileSync } from "node:fs";
 import type { EffortLevel } from "../shared/wire.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import type { ProviderAdapter, RuntimeEvent, SendTurnInput, TurnStartResult } from "./contracts.ts";
+import { MODEL_NO_ROUTE_PLAIN } from "./drivers/retry.ts";
 
 const MODEL_REFUSED = /\b(?:400|404)\b|invalid_request_error|model_not_found|not supported|unsupported|not available|does not exist|may not exist|not have access|unknown model|invalid model|no such model|not found/i;
 
 /** A model-unsupported or invalid-model answer that names `model`. */
 export function refusesModel(message: string | null | undefined, model: string): boolean {
-  if (!message || !MODEL_REFUSED.test(message)) return false;
+  if (!message || !(MODEL_REFUSED.test(message) || MODEL_NO_ROUTE_PLAIN.test(message))) return false;
   return [model, model.split("::").at(-1), model.split("/").at(-1)].some((name) => name && message.includes(name));
 }
 

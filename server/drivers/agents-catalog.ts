@@ -26,7 +26,7 @@ import { VIDEO_TOOL_DEFINITIONS, VIDEO_TOOL_NAMES } from "./agents-video-tools.t
 import { SPEECH_TOOL_DEFINITIONS, SPEECH_TOOL_NAMES } from "./agents-speech-tools.ts";
 import { HOSTING_TOOL_DEFINITIONS, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { MEETING_TOOL_DEFINITIONS, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
-import { HINDSIGHT_TOOL_DEFINITIONS, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts";
+import { HINDSIGHT_TOOL_DEFINITIONS, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts"; import { CALL_PHONE_TOOL_DEFINITIONS, CALL_PHONE_TOOL_NAMES } from "./agents-call-phone-tool.ts";
 import { MAUSBOT_TOOL_DEFINITIONS } from "./agents-mausbot-tools.ts";
 import { PERSON_TOOL_DEFINITIONS } from "./agents-person-tools.ts";
 import { RESEARCH_TOOL_DEFINITIONS, RESEARCH_TOOL_NAMES, X_TOOL_NAMES } from "./agents-research-tools.ts";
@@ -410,34 +410,37 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "propose_team_setup",
-    description: "Chief of Staff only: create specialists and change bots' profiles, models, Chiefs and teams as the person asked, all in ONE plan, with exact ids from list_team_setup. One operation per bot, at most 40 (8 new). A new team goes in newTeams with a specialist in this plan; teams you are not authorized for cannot be included. Models change defaults for new threads; fallback sets an existing bot's ordered backup AIs (at most five, no duplicates) without changing its model or effort; mcpServers sets an existing bot's MCP servers; no other execution permission changes." + APPLIES_AT_ONCE,
+    description: "Chief of Staff only: update/create bots (max 40, 8 new; ids from list_team_setup) and authorized teams (newTeams, renameTeams, deleteEmptyTeams, sectionOrder) as the person asked, in ONE plan. New teams need a specialist. Models set new-thread defaults; fallback sets max 5 backup AIs; mcpServers sets an existing bot's MCP servers; no other execution permission changes." + APPLIES_AT_ONCE,
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
         reason: { type: "string", minLength: 1, maxLength: 500 },
         newTeams: { type: "array", maxItems: 8, items: { type: "string", minLength: 1, maxLength: 60 } },
-        operations: { type: "array", minItems: 1, maxItems: 40, items: {
+        renameTeams: { type: "array", maxItems: 20, description: "Rename authorized teams ({from,to}).", items: { type: "object", additionalProperties: false, properties: { from: { type: "string", minLength: 1, maxLength: 60 }, to: { type: "string", minLength: 1, maxLength: 60 } }, required: ["from", "to"] } },
+        deleteEmptyTeams: { type: "array", maxItems: 40, description: "Delete authorized teams empty after operations.", items: { type: "string", minLength: 1, maxLength: 60 } },
+        sectionOrder: { type: "array", minItems: 1, maxItems: 100, description: "Sidebar order for authorized teams.", items: { type: "string", minLength: 1, maxLength: 60 } },
+        operations: { type: "array", maxItems: 40, items: {
           type: "object", additionalProperties: false,
           properties: {
             action: { type: "string", enum: ["create", "update"] },
-            key: { type: "string", description: "create: your short name for the new bot." },
-            botId: { type: "string", description: "update: the bot's id from list_team_setup." },
+            key: { type: "string", description: "create: short name." },
+            botId: { type: "string", description: "update: bot id from list_team_setup." },
             fields: { type: "object", additionalProperties: false, properties: {
               name: { type: "string", maxLength: 100 }, title: { type: "string", maxLength: 200 },
-              chiefOfStaff: { type: "boolean", description: "Appoint or remove the team's Chief; one per team, so demote the current one in this plan. Grants no other access." },
-              description: { type: "string", maxLength: 4000 }, soul: { type: "string", description: "Standing instructions; a new bot needs name, title, soul and modelSelection." },
-              soulAppend: { type: "string", description: "update, instead of soul: text to append." },
-              cwd: { type: "string", maxLength: 1024, description: "create: an existing absolute folder; omit for a private workspace." },
-              section: { type: "string", maxLength: 60, description: "An authorized team or one in newTeams; \"\" = General." },
+              chiefOfStaff: { type: "boolean", description: "Set/remove team Chief (one per team; demote current in this plan)." },
+              description: { type: "string", maxLength: 4000 }, soul: { type: "string", description: "Instructions; create needs name, title, soul, modelSelection." },
+              soulAppend: { type: "string", description: "update: text to append to soul." },
+              cwd: { type: "string", maxLength: 1024, description: "create: existing absolute folder; omit for private workspace." },
+              section: { type: "string", maxLength: 60, description: "Authorized team or newTeams; \"\" = General." },
               modelSelection: { type: "object", additionalProperties: false, properties: {
                 instanceId: { type: "string" }, model: { type: "string" }, effort: { type: "string" }, variant: { type: "string" },
               }, required: ["instanceId", "model"] },
-              fallback: { type: "array", maxItems: 5, description: "update: this bot's backup AIs, first tried first. Exact instanceId and model from list_team_setup. Does not change its model or effort. [] clears the list.", items: { type: "object", additionalProperties: false, properties: { instanceId: { type: "string" }, model: { type: "string" } }, required: ["instanceId", "model"] } },
-              mcpServers: { type: "array", maxItems: MAX_MCP_SERVERS_TOTAL, items: { type: "string" }, description: "update: the bot's full MCP server list by name." },
+              fallback: { type: "array", maxItems: 5, description: "update: backup AIs (ids from list_team_setup); [] clears.", items: { type: "object", additionalProperties: false, properties: { instanceId: { type: "string" }, model: { type: "string" } }, required: ["instanceId", "model"] } },
+              mcpServers: { type: "array", maxItems: MAX_MCP_SERVERS_TOTAL, items: { type: "string" }, description: "update: bot's MCP server names." },
             } },
           }, required: ["action", "fields"],
         } },
-      }, required: ["reason", "operations"],
+      }, required: ["reason"],
     },
   },
   {
@@ -550,7 +553,7 @@ const TOOL_DEFINITIONS = [
       required: ["text"],
     },
   },
-  ...RESEARCH_TOOL_DEFINITIONS, ...HELPER_TOOL_DEFINITIONS, WHAT_CHANGED_TOOL_DEFINITION, ...IMAGE_TOOL_DEFINITIONS, ...VIDEO_TOOL_DEFINITIONS, ...SPEECH_TOOL_DEFINITIONS, ...MEETING_TOOL_DEFINITIONS, ...HINDSIGHT_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...HOSTING_TOOL_DEFINITIONS, ...SHARE_TOOL_DEFINITIONS,
+  ...RESEARCH_TOOL_DEFINITIONS, ...HELPER_TOOL_DEFINITIONS, WHAT_CHANGED_TOOL_DEFINITION, ...IMAGE_TOOL_DEFINITIONS, ...VIDEO_TOOL_DEFINITIONS, ...SPEECH_TOOL_DEFINITIONS, ...MEETING_TOOL_DEFINITIONS, ...HINDSIGHT_TOOL_DEFINITIONS, ...CALL_PHONE_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...HOSTING_TOOL_DEFINITIONS, ...SHARE_TOOL_DEFINITIONS,
   {
     name: "memory_update",
     description:
@@ -943,7 +946,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.computerSelection === true || tool.name !== "select_computer") &&
     (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room === true || !ROOM_PLAN_TOOL_NAMES.has(tool.name)) && (profile.roomMeeting === true || !MEETING_WORK_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.videoGeneration === true || !VIDEO_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&
-    (profile.hindsight === true || !HINDSIGHT_TOOL_NAMES.has(tool.name)) &&
+    (profile.hindsight === true || !HINDSIGHT_TOOL_NAMES.has(tool.name)) && (profile.callPhone === true || !CALL_PHONE_TOOL_NAMES.has(tool.name)) &&
     (profile.meetings === true || (!MEETING_TOOL_NAMES.has(tool.name) && tool.name !== "reset_cloud_computer")) &&
     (profile.skillBurger !== false || !WORKFLOW_TOOL_NAMES.has(tool.name)));
   const AUTHORING_TOOLS = profile.skillAuthoring

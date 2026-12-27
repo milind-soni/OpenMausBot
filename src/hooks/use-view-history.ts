@@ -67,6 +67,7 @@ export function openPlace(state: PlaceOwners, dispatch: Dispatch, place: ViewPla
     case "team-map": dispatch({ type: "showTeamMap" }); return;
     case "published-apps": dispatch({ type: "showPublishedApps" }); return;
     case "skill-burgers": dispatch({ type: "showSkillBurgers" }); return;
+    case "team": dispatch({ type: "showTeam" }); return;
     case "team-files": dispatch({ type: "showTeamFiles" }); return;
     case "announcements": dispatch({ type: "showAnnouncements" }); return;
   }

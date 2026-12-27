@@ -218,13 +218,17 @@ export function createConnectionHealthHost<B extends Bot>(deps: ConnectionHealth
       if (outcome) store.observe({ kind: "mcp", id: name }, outcome);
     },
 
-    /** An admin added the team's MCP server or started connecting an app (`email`: who, when known). */
-    added(kind: "app" | "mcp", id: string, email: string | null): void {
-      if (!store) return;
+    /** An admin added the team's MCP server or started connecting an app (`email`: who, when known). True when it is new to the team. */
+    added(kind: "app" | "mcp", id: string, email: string | null): boolean {
+      if (!store) return false;
       if (kind === "mcp") store.forget("mcp", id);
       else store.reset({ kind, id });
-      if (email && (kind === "mcp" || !store.addedBy(kind, id))) store.added(kind, id, email);
+      if (!email || (kind === "app" && store.addedBy(kind, id))) return false;
+      store.added(kind, id, email);
+      return true;
     },
+    /** Whether someone connected it for the team since this is kept. */
+    brought: (kind: "app" | "mcp", id: string): boolean => Boolean(store?.addedBy(kind, id)),
     removed(kind: "app" | "mcp", id: string): void { store?.forget(kind, id); },
     /** The team's sign-in to a server succeeded, or a member connected their own again. */
     connectedAgain(ref: ConnectionRef): void { store?.reset(ref); },

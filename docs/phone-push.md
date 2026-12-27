@@ -145,7 +145,7 @@ bot's brief, sends the usual title instead, and so does an empty line, the defau
 title, so the control plane, Apple or Google, and anyone who can see the lock
 screen can read it.
 
-On iPhone the payload is `{aps: {alert: {title}, sound, thread-id, category,
+On iPhone the payload is `{aps: {alert: {title}, sound, thread-id, category, mutable-content,
 interruption-level}, omb: {...}, body: {...}}`. On Android it is a data-only
 FCM message with `title`, `tag`, `channelId`, `categoryId`, `threadIdentifier`
 and `body` (the same fields as JSON), and no message text. The exact shapes are
@@ -339,6 +339,50 @@ in order (all done; kept as the record and for a new environment):
    in a home's environment is lost at its next update).
 5. Turn `OMB_CLOUD_PHONE_PUSH` on in the Admin's Cloud operations → Switches.
 6. Run "Test plan on real devices" against a Cloud.
+
+## Rings
+
+A bot can ring its owner's phone to start a Live call. The phone shows an ordinary
+incoming call with the bot's name; Answer opens the same Live call the person could
+start themselves, in the chat the bot rang from.
+
+- **Opt-in on the phone.** Settings → Notifications → Let bots call me, off by
+  default. On, the phone adds `call` to `kinds` in `PUT /api/push/device` and, on
+  iPhone, its PushKit VoIP token as `ringToken`; Android rings through its FCM
+  token. Without `call` the server keeps no ring token, and a token that goes away
+  (switch off, a new token, the phone removed) is unregistered at the relay at
+  once: a phone that said no is never sent a VoIP push it would have to show. The
+  readback's `device.ring` says whether this computer can ring the phone now. A
+  computer that can ring sends `capabilities.ring: 1` in its endpoints snapshot.
+- **The bot tool.** `call_phone` (with a short `reason` that stays in the bot's own
+  transcript) is listed in a direct chat only when the owner has a phone that can be
+  rung and Live calls are set up; never in a room, never on a Team Cloud. The server
+  refuses it on any turn that is not the owner's own (the phone tools' rule). It
+  rings, waits up to 35 seconds and tells the bot `answered`, `declined`, `missed`
+  or `unavailable` (no phone, a limit, the relay refused).
+- **Per bot.** A bot's `mayCallPhone: false` (May call your phone in its desktop
+  settings, May call me on a paired phone, which may set it through
+  `capabilities.botFields`) leaves `call_phone` out for that bot, and the server
+  answers its ring `unavailable` without ringing. Absent means yes, so the phone's
+  switch alone decides until the owner turns a bot off. The desktop shows the
+  switch when `phoneRing` in its config says a bot could ring a phone now.
+- **Limits, on the server.** One ring at a time per phone, a bot once in 10
+  minutes, a phone 4 times an hour, and a ring lasts 30 seconds. Rings count in the
+  phone's hourly push cap as asks. Quiet hours are the phone's own Focus or Do Not
+  Disturb. Ring records live in memory and are gone 2 minutes after a ring began.
+- **The push.** `POST /v1/installations/self/push/ring` with names and ids only:
+  `{ v, token, platform, ring: { id, botId, botName, threadId, pairing?, expiresAt } }`.
+  On iPhone an APNs `voip` push to `<bundle id>.voip` (a token registered with
+  purpose `call`, migration `0020`), expiring with the ring; on Android a
+  high-priority FCM data message with `type: "call"`. The control plane refuses
+  any other field, an alert to a `call` token and a ring to any other APNs token.
+- **The answer.** The phone posts `POST /api/live/ring/:id {answer: "answered" |
+  "declined" | "missed"}` over its usual link; an unknown, expired or other
+  phone's ring is `404`, and the same answer twice is not. `answered` is followed by
+  the phone's ordinary `POST /api/live/session`.
+- **Not in v1.** Cloud homes relayed by their Admin (the Admin has no ring route
+  yet; a home with its own installation credential can ring), rooms, quiet hours
+  of our own.
 
 ## Always-on and the grace period
 

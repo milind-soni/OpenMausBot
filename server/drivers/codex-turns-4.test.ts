@@ -4,6 +4,7 @@ import { join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { type RuntimeEvent } from "../contracts.ts";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { chatgptAccountHome } from "./codex-account-home.ts";
 import { recordEvents } from "../testing/events.ts";
@@ -150,7 +151,9 @@ describe("CodexDriver turns (fake app-server)", () => {
     const token = vi.spyOn(ChatGptPlanAuthController.prototype, "accessToken").mockResolvedValue("synthetic-plan-token");
     let releaseRevocation!: () => void;
     const pendingRevocation = new Promise<void>(resolve => { releaseRevocation = resolve; });
-    const revoke = vi.spyOn(ChatGptPlanAuthController.prototype, "signOut").mockReturnValue(pendingRevocation);
+    let revokeAsked!: () => void;
+    const revoking = new Promise<void>(resolve => { revokeAsked = resolve; });
+    const revoke = vi.spyOn(ChatGptPlanAuthController.prototype, "signOut").mockImplementation(() => { revokeAsked(); return pendingRevocation; });
     const start = vi.spyOn(ChatGptPlanAuthController.prototype, "start");
     const spawn = vi.spyOn(procs, "spawnCli");
     process.env.FAKE_CODEX_INTERRUPT_SILENT = "1";
@@ -167,9 +170,12 @@ describe("CodexDriver turns (fake app-server)", () => {
       // The first attempt lands during process shutdown, the second while token revocation is pending.
       await assertBlocked();
       expect(revoke).not.toHaveBeenCalled();
-      // Revocation follows the task's process stopping, which can take over a second on a busy Windows runner.
-      await vi.waitFor(() => expect(revoke).toHaveBeenCalledOnce(), { timeout: 10_000 });
+      // Revocation follows the task's process stopping, however long that takes; a sign-out that fails instead says why.
+      await Promise.race([revoking, signingOut]);
+      expect(revoke).toHaveBeenCalledOnce();
       await assertBlocked();
+      // The turn ends when its process's pipes close, which can come just after the exit that lets the revocation start.
+      await fx.recorder.until(event => event.type === "turn.completed");
       expect(fx.instance.adapter.hasSession("plan-running")).toBe(false);
       expect(spawn).toHaveBeenCalledOnce();
       expect(token).toHaveBeenCalledOnce();
@@ -692,6 +698,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       if (index) expect(JSON.stringify(updates[0].params)).toContain(JSON.stringify(`No OpenMausBot bot-specific instructions remain.${modeSuffix}\n\nPrivate native rules.`).slice(1, -1));
       expect(calls.filter((call: { method: string }) => call.method === "turn/start").at(-1).params.input).toEqual([{ type: "text", text: `message-${index}` }]);
     }
+    await flushNativeLog(threadId);
     const nativeLog = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8");
     expect(nativeLog).toContain("[effective config omitted]");
     expect(nativeLog).toContain("[developer instructions omitted]");
@@ -915,6 +922,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     const opened = await fx.recorder.until((e) => e.type === "request.opened");
     expect(opened).toMatchObject({
       requestType: "question",
+      blocking: false,
       tool: "ask_user",
       summary: "Which source should I use?",
       choices: ["Directly in OpenMausBot", "The official server in Executor"],
@@ -926,7 +934,7 @@ describe("CodexDriver turns (fake app-server)", () => {
 
     const answer = "The user answered your questions.\n\nQ: Which source should I use?\nA: Directly in OpenMausBot";
     await expect(fx.instance.adapter.respondToRequest("t-async-question", opened.requestId!, { behavior: "answer", message: answer })).resolves.toBe("answered");
-    expect(await fx.recorder.until((e) => e.type === "request.resolved")).toMatchObject({ requestId: opened.requestId, behavior: "answer", source: "user" });
+    expect(await fx.recorder.until((e) => e.type === "request.resolved")).toMatchObject({ requestId: opened.requestId, blocking: false, behavior: "answer", source: "user" });
     expect(JSON.parse(readFileSync(dump, "utf8")).calls.find((c: any) => c.method === "turn/steer")?.params?.input).toEqual([{ type: "text", text: answer }]);
 
     writeFileSync(gate, "");
@@ -940,7 +948,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     await fx.instance.adapter.sendTurn({ threadId: "t-async-late", text: "which source?" });
     const opened = await fx.recorder.until((e) => e.type === "request.opened");
     await fx.recorder.until((e) => e.type === "turn.completed");
-    expect(fx.recorder.events.find((e) => e.type === "request.resolved")).toMatchObject({ requestId: opened.requestId, behavior: "deny", source: "system" });
+    expect(fx.recorder.events.find((e) => e.type === "request.resolved")).toMatchObject({ requestId: opened.requestId, blocking: false, behavior: "deny", source: "system" });
     await expect(fx.instance.adapter.respondToRequest("t-async-late", opened.requestId!, { behavior: "answer", message: "Directly" })).resolves.toBe("unavailable");
   });
 

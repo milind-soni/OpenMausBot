@@ -7,6 +7,7 @@ import { phonePairingLink } from "../../shared/pairing-link.ts";
 import { json, readBody } from "../harness/http.ts";
 import { pairingLinkBase } from "../pairing-base.ts";
 import { pairingRequest } from "../pairing-request.ts";
+import { adminLinkBase, mayMakeKeys } from "../platform/app-admin.ts";
 import type { PhoneRelay } from "../phone-relay.ts";
 import { requestOrigin, type RequestAuth } from "../request-auth.ts";
 import { formatPairingCode, type SessionRegistry } from "../sessions.ts";
@@ -28,9 +29,10 @@ export async function createPairingCode(req: IncomingMessage, res: ServerRespons
   }
   const requested = pairingRequest(body);
   if ("error" in requested) return json(res, 400, requested);
+  const madeOnServer = mayMakeKeys(req, auth);
   let opened: ReturnType<SessionRegistry["openPairing"]>;
   try {
-    opened = deps.sessions.openPairing(requested.installation && !requested.renewal ? { ...requested, restore: true } : requested);
+    opened = deps.sessions.openPairing({ ...requested, ...(requested.installation && !requested.renewal ? { restore: true as const } : {}), madeOnServer });
   } catch (error) {
     const refused = (error as { code?: unknown }).code;
     if (refused === "cloud_personal" || refused === "installation_removed") return json(res, 403, { error: (error as Error).message, code: refused, ...userErrorFields(error) });
@@ -38,6 +40,8 @@ export async function createPairingCode(req: IncomingMessage, res: ServerRespons
   }
   const base = pairingLinkBase(deps.publicUrl(), auth.kind === "session" ? requestOrigin(req) : null);
   const code = formatPairingCode(opened.code);
+  // A browser's sign-in counts for one host, and a named admin origin is the only one that takes changes to tenants.
+  const admin = madeOnServer && requested.scopes?.includes("admin") !== false ? adminLinkBase() : null;
   // `inviteUrl` is the custom scheme the native companion scanners accept; they cannot take a typed code.
   const serverName = deps.serverName();
   const relay = deps.relay();
@@ -48,6 +52,7 @@ export async function createPairingCode(req: IncomingMessage, res: ServerRespons
     credential: opened.credential,
     expiresAt: opened.expiresAt,
     url: base ? `${base}/pair#code=${code}` : null,
+    ...(admin ? { adminUrl: `${admin}/pair?connect=customers#code=${code}` } : {}),
     inviteUrl: invite,
     serverName, ...(relay ? { relay: relay.status() } : {}), phoneSecrets: deps.phoneSecretsReady(),
     hint: base

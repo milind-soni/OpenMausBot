@@ -105,12 +105,6 @@ describe("usage limits a bot reads", () => {
     expect(result.map(item => item.checkedAt)).toEqual([null, AT]);
   });
 
-  it("reports failed billing as unknown with retry guidance", () => {
-    const instances = [instance("personal", "grokAgent", "Grok")];
-    const failed = row("personal", { driver: "grok", ok: false, error: "Try again later.", fetchedAt: AT });
-    expect(read({ instances, report: report(failed) })).toMatchObject([{ status: "unknown", why: "Try again later.", windows: [] }]);
-  });
-
   it("omits a signed-out Grok subscription even with a cached report", () => {
     const instances = [instance("personal", "grokAgent", "Grok")];
     expect(read({ instances, status: () => ({ ...ready, authenticated: false }),

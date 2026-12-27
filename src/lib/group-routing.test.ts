@@ -79,6 +79,14 @@ describe("roomRespondersForComposer", () => {
     expect(roomRespondersForComposer("İ @everyone", members, mentionsOnly)).toEqual(members);
   });
 
+  it("says @everyone to the people in the team layout's own group, where a bot answers to its name", () => {
+    const everyone = { defaultResponder: { kind: "mentions" as const }, defaultKind: "team" as const };
+    expect(roomRouteForComposer("@everyone lunch at 12", members, everyone, [], [], true).responders).toEqual([]);
+    expect(roomRouteForComposer(`@everyone lunch, @${members[0]!.name} please book`, members, everyone, [], [], true).responders).toEqual([members[0]]);
+    expect(roomRouteForComposer("@everyone lunch at 12", members, everyone).responders, "the earlier layout").toEqual(members);
+    expect(roomRouteForComposer("@everyone lunch at 12", members, { defaultResponder: everyone.defaultResponder }, [], [], true).responders, "a group of its own").toEqual(members);
+  });
+
   it("reads @all as @everyone, unless a member has that name", () => {
     const mentionsOnly = { defaultResponder: { kind: "mentions" } } as const;
     expect(roomRespondersForComposer("@all hello", members, mentionsOnly)).toEqual(members);

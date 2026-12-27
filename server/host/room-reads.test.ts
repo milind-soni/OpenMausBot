@@ -1,41 +1,55 @@
-import { mkdirSync, mkdtempSync, renameSync, rmdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, renameSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import type { WireGroup } from "../../shared/wire.ts";
+import { BranchEnd, loadedRows, type PathMessage } from "../branch-end.ts";
 import { personKey } from "../person-key.ts";
-import { createPersonRooms, createRoomReads, roomUnreadFor, stillHeldUnread } from "./room-reads.ts";
+import { createPersonRooms, createRoomReads, newestSaid, roomUnreadFor, stillHeldUnread } from "./room-reads.ts";
 
+/** A conversation whose visible branch is `path`, oldest first, and whose messages were written in the order of `written`. */
+const branch = (path: readonly PathMessage[], written: readonly PathMessage[] = path) => new BranchEnd(loadedRows({
+  messages: written.map((message) => ({ ...message, parentId: path[path.indexOf(message) - 1]?.id ?? null })), activeLeafId: path.at(-1)?.id ?? null,
+}));
+const noRoom = { bots: [], groups: [], groupByThread: () => null, markGroupThreadUnread: () => null };
 const path = [{ id: "m1", role: "user" }, { id: "m2", role: "bot" }, { id: "m3", role: "user" }];
 
 it("is unread for a person only while a bot's line follows where they read up to", () => {
-  expect(roomUnreadFor(path, "m2", true)).toBe(false);
-  expect(roomUnreadFor(path, "m1", false)).toBe(true);
-  expect(roomUnreadFor(path, undefined, true), "never opened: the room's own mark").toBe(true);
+  expect(roomUnreadFor(branch(path), "m2", true)).toBe(false);
+  expect(roomUnreadFor(branch(path), "m1", false)).toBe(true);
+  expect(roomUnreadFor(branch(path), undefined, true), "never opened: the room's own mark").toBe(true);
+});
+
+it("has nothing unread for someone new in what was said before they joined", () => {
+  const said = [{ id: "m1", role: "bot", at: 10 }, { id: "m2", role: "user", at: 20, sender: { id: "ben", name: "Ben" } }];
+  const seen = (joinedAt: number, person?: string) => roomUnreadFor(branch(said), undefined, true, { joinedAt, person });
+  expect([seen(21, "ada"), seen(15, "ada"), seen(15, "ben"), seen(15), seen(5)]).toEqual([false, true, false, false, true]);
+  expect(roomUnreadFor(branch(said), undefined, false, { joinedAt: 5 }), "the room's own mark still decides").toBe(false);
 });
 
 it("counts only a bot's replies, not its tool or status lines", () => {
   const working = [{ id: "m1", role: "user", kind: "text" }, { id: "m2", role: "bot", kind: "activity" }, { id: "m3", role: "bot", kind: "screen" }];
-  expect(roomUnreadFor(working, "m1", true)).toBe(false);
-  expect(roomUnreadFor([...working, { id: "m4", role: "bot", kind: "text" }], "m1", false)).toBe(true);
+  expect(roomUnreadFor(branch(working), "m1", true)).toBe(false);
+  expect(roomUnreadFor(branch([...working, { id: "m4", role: "bot", kind: "text" }]), "m1", false)).toBe(true);
 });
 
 it("holds a conversation marked unread with it open until a reply follows the message newest then", () => {
-  expect(stillHeldUnread(path, "m3")).toBe(true);
-  expect(stillHeldUnread([...path, { id: "m4", role: "bot", kind: "activity" }], "m3"), "a tool line is no reply").toBe(true);
-  expect(stillHeldUnread([...path, { id: "m4", role: "bot" }], "m3")).toBe(false);
-  expect(stillHeldUnread(path, undefined), "never marked").toBe(false);
-  expect(stillHeldUnread(path, "edited away"), "its message left the path").toBe(false);
-  expect(stillHeldUnread([], ""), "marked with no message yet").toBe(true);
-  expect(stillHeldUnread(path, ""), "a reply came after an empty conversation was marked").toBe(false);
+  expect(stillHeldUnread(branch(path), "m3")).toBe(true);
+  expect(stillHeldUnread(branch([...path, { id: "m4", role: "bot", kind: "activity" }]), "m3"), "a tool line is no reply").toBe(true);
+  expect(stillHeldUnread(branch([...path, { id: "m4", role: "bot" }]), "m3")).toBe(false);
+  expect(stillHeldUnread(branch(path), undefined), "never marked").toBe(false);
+  expect(stillHeldUnread(branch(path), "edited away"), "its message left the path").toBe(false);
+  expect(stillHeldUnread(branch([]), ""), "marked with no message yet").toBe(true);
+  expect(stillHeldUnread(branch(path), ""), "a reply came after an empty conversation was marked").toBe(false);
 });
 
 it("reads a line no longer on the path as read up to the last message at or before it", () => {
   const timed = [{ id: "m1", role: "user", at: 1 }, { id: "m2", role: "bot", at: 2 }, { id: "m4", role: "bot", at: 4 }];
-  expect(roomUnreadFor(timed, "edited", true, () => 3), "only the reply after it is unread").toBe(true);
-  expect(roomUnreadFor(timed, "edited", true, () => 5)).toBe(false);
-  expect(roomUnreadFor(timed, "gone", true, () => undefined), "a line gone from the room reads as read").toBe(false);
+  expect(roomUnreadFor(branch(timed), "edited", true, { atOf: () => 3 }), "only the reply after it is unread").toBe(true);
+  expect(roomUnreadFor(branch(timed), "edited", true, { atOf: () => 4 }), "a reply at the same moment is not after it").toBe(false);
+  expect(roomUnreadFor(branch(timed), "edited", true, { atOf: () => 5 })).toBe(false);
+  expect(roomUnreadFor(branch(timed), "gone", true, { atOf: () => undefined }), "a line gone from the room reads as read").toBe(false);
 });
 
 it("keeps each person's line apart and across a restart", () => {
@@ -76,7 +90,7 @@ it("keeps a person's background fork unread after they read the room's main conv
     { threadId: "main", unread: true }, { threadId: "fork", unread: true },
   ] } as WireGroup;
   const rooms = createPersonRooms({ reads, store: () => ({
-    activePath: (threadId) => paths.get(threadId) ?? [], messagesFor: (threadId) => paths.get(threadId) ?? [], botByThread: () => null,
+    activePath: (threadId) => paths.get(threadId) ?? [], messagesFor: (threadId) => paths.get(threadId) ?? [], branchEnd: (threadId) => branch(paths.get(threadId) ?? []), botByThread: () => null, ...noRoom,
   }), newestMessageId: (threadId) => paths.get(threadId)?.at(-1)?.id,
   shared: () => false, wireBot: () => null, publicGroupState: () => group, broadcast: () => {},
   });
@@ -95,7 +109,7 @@ it("publishes a room mark and its read line only after they save together", () =
   const reads = createRoomReads(dir);
   const frames: unknown[] = [];
   const rooms = createPersonRooms({
-    reads, store: () => ({ activePath: () => path, messagesFor: () => path, botByThread: () => null }),
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, branchEnd: () => branch(path), botByThread: () => null, ...noRoom }),
     shared: () => false, wireBot: () => null, newestMessageId: () => "m3",
     publicGroupState: (room) => room as never, broadcast: (frame) => frames.push(frame),
   });
@@ -122,7 +136,7 @@ it("reads a bot's shared chat per person, leaves a private chat's one mark alone
   const frames: Array<{ person: string }> = [];
   const rooms = createPersonRooms({
     reads: createRoomReads(dir),
-    store: () => ({ activePath: () => thread, messagesFor: () => thread, botByThread: () => ({ id: "scout" }) }),
+    store: () => ({ activePath: () => thread, messagesFor: () => thread, branchEnd: () => branch(thread), botByThread: () => ({ id: "scout" }), ...noRoom }),
     shared: (threadId) => threadId === "main",
     wireBot: (id) => ({ id }),
     newestMessageId: () => "m4",
@@ -165,7 +179,7 @@ it("shows a person's mark on a shared chat with no reply before its newest one a
   const thread: Array<{ id: string; role: string }> = [];
   const rooms = createPersonRooms({
     reads: createRoomReads(dir),
-    store: () => ({ activePath: () => thread, messagesFor: () => thread, botByThread: () => ({ id: "scout" }) }),
+    store: () => ({ activePath: () => thread, messagesFor: () => thread, branchEnd: () => branch(thread), botByThread: () => ({ id: "scout" }), ...noRoom }),
     shared: (threadId) => threadId === "main",
     wireBot: (id) => ({ id }),
     newestMessageId: () => thread.at(-1)?.id,
@@ -190,7 +204,7 @@ type Line = { id: string; role: string; kind?: string; at: number };
 function sharedChat(path: Line[], written: Line[] = [...path]) {
   const rooms = createPersonRooms({
     reads: createRoomReads(mkdtempSync(join(tmpdir(), "room-reads-"))),
-    store: () => ({ activePath: () => path, messagesFor: () => written, botByThread: () => ({ id: "scout" }) }),
+    store: () => ({ activePath: () => path, messagesFor: () => written, branchEnd: () => branch(path, written), botByThread: () => ({ id: "scout" }), ...noRoom }),
     shared: (threadId) => threadId === "main",
     wireBot: (id) => ({ id }),
     newestMessageId: () => path.at(-1)?.id,
@@ -237,4 +251,113 @@ it("ends a mark on a shared chat by when a reply was written, not by its clock",
   untimed.rooms.personMarkThread!(ada, "main", true);
   untimed.insert(0, { id: "old", role: "bot", at: 0 });
   expect(untimed.rooms.personHeldUnread!(ada, "main"), "any reply written after the mark, even one dated long before").toBe(false);
+});
+
+it("counts a colleague's words as news to everybody but their writer", () => {
+  const dir = mkdtempSync(join(tmpdir(), "room-reads-"));
+  const lines = [{ id: "m1", role: "user", kind: "text", text: "Dates are fixed", sender: { id: "ada", name: "Ada" }, at: 1 }];
+  const room = { id: "room", threadId: "t", unread: false, tasks: [{ threadId: "t", unread: false }] } as unknown as WireGroup;
+  const reads = createRoomReads(dir);
+  const rooms = createPersonRooms({
+    reads, shared: () => false, wireBot: () => null, newestMessageId: () => lines.at(-1)?.id, publicGroupState: () => room, broadcast: () => {},
+    store: () => ({ activePath: () => lines, messagesFor: () => lines, branchEnd: () => branch(lines), bots: [], groups: [], botByThread: () => null, groupByThread: () => ({ id: "room" }),
+      markGroupThreadUnread: () => { room.tasks![0]!.unread = true; } }),
+  });
+  const unread = (person: string) => rooms.groupForPerson(room, person).unread;
+  const wrote = (line: (typeof lines)[number]) => rooms.personWrote({ type: "message", threadId: "t", message: line });
+  wrote(lines[0]!);
+  expect([unread("ada"), unread("bob")]).toEqual([false, true]);
+  reads.read("room", "bob", "m1", "t");
+  lines.push({ id: "m2", role: "user", kind: "text", text: "Good", sender: { id: "bob", name: "Bob" }, at: 2 });
+  wrote(lines[1]!);
+  expect([unread("ada"), unread("bob")]).toEqual([true, false]);
+  expect(rooms.groupForPerson(room, "bob").said).toEqual({ text: "Good", at: 2, id: "bob", name: "Bob" });
+});
+
+it("finds the newest thing said in any of a room's conversations, past what the server and a tool wrote", () => {
+  const from = { botId: "scout", name: "Scout", color: "blue" };
+  expect(newestSaid([
+    [{ id: "a", role: "user", kind: "text", text: "Older", at: 1, sender: { id: "ada", name: "Ada" } }],
+    [{ id: "b", role: "bot", kind: "text", text: "Here it is", at: 3, from },
+      { id: "c", role: "user", kind: "text", text: "[brief] Give a clear result", at: 4, sender: { name: "Handoff" } },
+      { id: "d", role: "bot", kind: "activity", at: 5, from },
+      { id: "e", role: "bot", kind: "text", text: "thinking", turnId: "t1", at: 6, from }],
+  ].map((path) => branch(path)))).toEqual({ text: "Here it is", at: 3, botId: "scout", name: "Scout" });
+  expect(newestSaid([branch([])])).toBeNull();
+});
+
+it.each(["room", "bot"])("keeps the previous %s read state when an archive read cannot save", (kind) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  const reads = createRoomReads(dir);
+  const frames: unknown[] = [];
+  const rooms = createPersonRooms({
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, branchEnd: () => branch(path), botByThread: () => null, ...noRoom }),
+    shared: () => true, wireBot: () => null, newestMessageId: () => "m3",
+    publicGroupState: (room) => room as never, broadcast: (frame) => frames.push(frame),
+  });
+  const session = { id: "s1", email: "reader@example.test" } as never;
+  const auth = { kind: "session", session, via: "bearer", scopes: [] } as const;
+  const person = personKey(session);
+  const room = { id: "g", threadId: "t", tasks: [{ threadId: "t" }], unread: true } as never;
+  const mark = () => kind === "room" ? rooms.personMarkRoom!(auth, room, false, "t", "archive")
+    : rooms.personMarkThread!(auth, "t", false, "archive");
+  const cursor = (source: typeof reads) => kind === "room" ? source.readUpTo("g", person, "t") : source.readUpTo("thread:t", person);
+  if (kind === "bot") {
+    reads.read("held:t", person, "m2");
+    renameSync(file, join(dir, "saved"));
+  }
+  mkdirSync(file);
+  expect(mark).toThrow();
+  expect(cursor(reads)).toBeUndefined();
+  if (kind === "bot") expect(reads.readUpTo("held:t", person)).toBe("m2");
+  expect(frames).toHaveLength(0);
+  rmdirSync(file);
+  mark();
+  const restarted = createRoomReads(dir);
+  expect(cursor(restarted)).toBe("m3");
+  expect(restarted.readUpTo("held:t", person)).toBeUndefined();
+});
+
+it.each(["room", "bot", "dm"])("distinguishes repeated manual unread on the same %s message after restart", (kind) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const reads = createRoomReads(dir);
+  const rooms = createPersonRooms({
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, branchEnd: () => branch(path), botByThread: () => null, ...noRoom }),
+    shared: () => true, wireBot: () => null, newestMessageId: () => "m3",
+    publicGroupState: (room) => room as never, broadcast: () => {},
+  });
+  const session = { id: "s1", email: "reader@example.test" } as never;
+  const auth = { kind: "session", session, via: "bearer", scopes: [] } as const;
+  const room = { id: "g", dm: kind === "dm", threadId: "t", tasks: [{ threadId: "t" }], unread: true } as never;
+  const mark = () => kind === "bot" ? rooms.personMarkThread!(auth, "t", true) : rooms.personMarkRoom!(auth, room, true);
+  const revision = () => createRoomReads(dir).unreadRevision(kind === "bot" ? undefined : "g", personKey(session), "t");
+  mark();
+  const first = revision();
+  expect(first).toBeTruthy();
+  mark();
+  expect(revision()).not.toBe(first);
+});
+
+it.each(["{", '{"version":2,"reads":{}}'])("preserves an unreadable cursor file during archive replay: %s", (contents) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  writeFileSync(file, contents);
+  const reads = createRoomReads(dir);
+  expect(() => reads.markRead("g", "ada", "t", "m3")).toThrow();
+  expect(readFileSync(file, "utf8")).toBe(contents);
+});
+
+it("invalidates pending reads when an older writer updates a hold without advancing its revision", () => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  const reads = createRoomReads(dir);
+  reads.markUnread("g", "ada", "t", "m1");
+  const revision = reads.unreadRevision("g", "ada", "t");
+  reads.read("g", "bob", "m2", "t");
+  expect(createRoomReads(dir).unreadRevision("g", "ada", "t")).toBe(revision);
+  const legacy = JSON.parse(readFileSync(file, "utf8"));
+  legacy.reads["g/held:t"].ada = "m3";
+  writeFileSync(file, JSON.stringify({ version: 1, reads: legacy.reads }));
+  expect(createRoomReads(dir).unreadRevision("g", "ada", "t")).not.toBe(revision);
 });

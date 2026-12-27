@@ -13,7 +13,7 @@ import { remarkMentions, sameMentionPerson, type MentionPeer, type MentionPerson
 import { createMarkdownRenderCache } from "@/lib/markdown-render-cache";
 import { closedFence, mayHoldMath, openFence, splitMarkdownBlocks, splitStreamPieces, type MarkdownPart } from "@/lib/markdown-stream-blocks";
 import { drawStreamPieces, type ItemScope, type ParsePiece } from "@/lib/markdown-stream-pieces";
-import { streamedReply, StreamingReplyContext } from "@/state/live-reply";
+import { streamedReply, StreamingReplyContext } from "@/state/live-reply"; import { useLinkedThreads } from "@/state/use-left-out-threads";
 
 import { downloadSnippetFile, parseFenceInfo, startsWrapped } from "../lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "../lib/markdown-image";
@@ -22,7 +22,7 @@ import { escapeLiteralDollars, formatDisplayMathBlock } from "../lib/markdown-ma
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { linkPlainPaths } from "../../shared/markdown-plain-paths";
-import { GITHUB_REF_CLASS, isUseMyComputerUrl, LINK_CLASS, SettingsLink, settingsLinkTarget, UseMyComputerLink, usePageOpener, withPageOpen } from "./ChatLinks";
+import { GITHUB_REF_CLASS, isUseMyComputerUrl, LINK_CLASS, SettingsLink, settingsLinkTarget, UseMyComputerLink, usePageOpener, withConnect, withPageOpen } from "./ChatLinks";
 import { githubRefFromProps, remarkGithubRefs } from "@/lib/github-refs";
 import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
 import { useThreadLinkMenu } from "@/components/ThreadLinkMenu";
@@ -515,7 +515,7 @@ function Spoiler({ children }: { children?: ReactNode }) {
 
 const NO_MENTION_PEERS: readonly MentionPeer[] = [];
 
-const MARKDOWN_IMAGE = "![";
+export const MARKDOWN_IMAGE = "![";
 
 export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>): string {
   if (!imageOffsets && !mayHoldMath(text)) return text;
@@ -714,9 +714,9 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
   const props = rest as Record<string, unknown>;
   const { threads, currentBotId, message, delivered, originals } = useContext(MessageScopeContext);
   const linkMenu = useThreadLinkMenu(href), openPage = usePageOpener({ beside: true });
+  const address = href ? parseThreadRefUrl(href) : null; useLinkedThreads([address]);
   if (!href) return <span className="break-words">{children}</span>;
   if (isUseMyComputerUrl(href)) return <UseMyComputerLink>{children}</UseMyComputerLink>; if (settingsLinkTarget(href)) return <SettingsLink href={href}>{children}</SettingsLink>;
-  const address = parseThreadRefUrl(href);
   const ref = address ? resolveThreadRefAddress(threads, address, currentBotId) : null;
   if (ref) return <ThreadLink target={ref} ambiguous={ref.ambiguous}>{children}</ThreadLink>;
   if (address || looksLikeThreadRefUrl(href)) return <span className="break-words">{children}</span>;
@@ -739,7 +739,7 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
   }
   const github = githubRefFromProps(props, href);
   const Icon = github ? GITHUB_REF_ICONS[github.kind] : null;
-  return (
+  return withConnect(href, (
     <LinkHoverCard href={href} github={github}>
       {(hoverAnchor) => { const anchor = withPageOpen(href, openPage, linkMenu.onContextMenu ? { ...hoverAnchor, onContextMenu: linkMenu.onContextMenu } : hoverAnchor); return <>{linkMenu.menu}{Icon ? (
         <a {...anchor} href={href} target="_blank" rel="noreferrer" dir="ltr" title={href} data-github-ref={github!.kind} className={GITHUB_REF_CLASS}>
@@ -752,7 +752,7 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
         </a>
       )}</>; }}
     </LinkHoverCard>
-  );
+  ), message?.messageId);
 }
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -944,7 +944,7 @@ function ChatMarkdownComponent({ text, sourceStart, message, mentionPeers = NO_M
   const draw = ({ text: partText, source, finished, pieces, repair }: MarkdownPart): ReactNode => {
     if (finished) {
       return <StreamSourceContext value={null}>{parse(source, partText, false, () => {
-        const split = splitStreamPieces(partText);
+        const split = partText.includes(MARKDOWN_IMAGE) ? null : splitStreamPieces(partText);
         const joined = split && drawStreamPieces(split, false, piece, itemScope);
         return joined ? <>{joined}</> : null;
       })}</StreamSourceContext>;

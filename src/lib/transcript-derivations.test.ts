@@ -57,6 +57,17 @@ describe("transcriptLookups", () => {
     expect(lookups.editVersions(a3)).toBeUndefined();
   });
 
+  it("counts a message that was sent again once its AI was signed in as one", () => {
+    const refused = (id: string, parentId: string) => msg(id, { kind: "activity", tool: { name: "error: Claude isn't signed in on Acme yet.", nameCode: "chat.notice.teamCloudNotSignedInResends", ok: false, setup: true }, at: 41, parentId });
+    const said = (id: string, text: string, at: number) => msg(id, { role: "user", text, at, parentId: "a3" });
+    const tried = said("t1", "and this?", 40), again = said("t2", "and this?", 42), edited = said("t3", "and that?", 44);
+    const versions = (message: Message, ...said: Message[]) => transcriptLookups([root, q3, a3, ...said], [root, q3, a3, message]).editVersions(message)?.map((one) => one.id);
+    expect(versions(again, tried, refused("e1", "t1"), again)).toBeUndefined();
+    expect(versions(tried, tried, refused("e1", "t1"), again, edited), "left out of the count, not counted as none").toBeUndefined();
+    expect(versions(edited, tried, refused("e1", "t1"), again, edited)).toEqual(["t2", "t3"]);
+    expect(versions(edited, tried, refused("e1", "t1"), edited), "other words are a version").toEqual(["t1", "t3"]);
+  });
+
   it("finds reply targets on any branch, as the per-bubble find did", () => {
     for (const message of all) expect(lookups.replyTarget(message)).toBe(replyTargetBefore(all, message));
     expect(lookups.replyTarget(follow)).toBe(a1);
@@ -101,7 +112,7 @@ describe("formatTime", () => {
   it("says what toLocaleTimeString said, in the browser's own locale", () => {
     const options = { hour: "numeric", minute: "2-digit" } as const;
     for (const at of [0, 1_700_000_000_000, Date.UTC(2026, 2, 8, 6, 59), Date.UTC(2026, 9, 3, 23, 30), Date.now()]) {
-      expect(formatTime(at)).toBe(new Date(at).toLocaleTimeString([], options));
+      expect(formatTime(at)).toBe(new Date(at).toLocaleTimeString(navigator.language, options));
     }
   });
 });

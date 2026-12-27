@@ -15,7 +15,9 @@ const calls = {
 };
 
 function Harness() {
+  const dialog = createRef<HTMLDivElement>();
   useFinderKeyboard({
+    dialog,
     disabled: false,
     location: { kind: "all-bots" } as never,
     searchRef: createRef<HTMLInputElement>(),
@@ -27,7 +29,7 @@ function Harness() {
     onNewSkill: vi.fn(), onUp: vi.fn(), onBack: vi.fn(), onForward: vi.fn(), onCopy: vi.fn(), onCut: vi.fn(), onPaste: vi.fn(),
     ...calls,
   });
-  return createElement("div", null,
+  return createElement("div", { ref: dialog },
     createElement("button", { id: "in-list" }, "row"),
     createElement("div", { "data-finder-inspector": "" }, createElement("button", { id: "in-inspector" }, "bold")),
   );

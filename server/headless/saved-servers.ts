@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { fitsHeader } from "../given-token.ts";
 import { HeadlessError, EXIT } from "./args.ts";
 import { inBotShell } from "./bot-shell.ts";
 
@@ -131,15 +132,20 @@ export class SavedServers {
   }
 
   token(name: string): string | null {
+    const token = this.storedToken(name);
+    return token && fitsHeader(token) ? token : null;
+  }
+
+  private storedToken(name: string): string | null {
     const server = this.get(name);
     if (!server) return null;
     if (server.store === "keychain") {
       const found = this.security(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", name, "-w"]);
-      return found.status === 0 && found.stdout.trim() ? found.stdout.trim() : null;
+      return found.status === 0 ? found.stdout.trim() : null;
     }
     const file = this.tokenFile(name);
     try {
-      return readFileSync(file, "utf8").trim() || null;
+      return readFileSync(file, "utf8").trim();
     } catch {
       return null;
     }

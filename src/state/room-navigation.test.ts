@@ -222,7 +222,10 @@ describe("jumping from Activity to a room without a feed", () => {
     await liveReply();
     flushSync(() => dispatch({ type: "showSkills" }));
     await answer(switchPath("two"), { group: room("two", []) });
-    expect(seen.activeView).toBe("skills");
+    expect(seen.activeView).toBe("files");
+    expect(seen.skillsFinder).toBeDefined();
+    flushSync(() => dispatch({ type: "closeSkills" }));
+    expect(seen.activeView).toBe("files");
     expect(reads).toEqual([]);
   });
 
@@ -282,7 +285,9 @@ describe("jumping from Activity to a room without a feed", () => {
     if (view === "skills") flushSync(() => dispatch({ type: "showSkills" }));
     await answer(switchPath("two"), { group: room("two", []) });
     expect(shown()).toBeUndefined();
-    expect(seen.activeView).toBe(view);
+    expect(seen.activeView).toBe("files");
+    expect(Boolean(seen.skillsFinder)).toBe(view === "skills");
+    if (view === "skills") flushSync(() => dispatch({ type: "closeSkills" }));
     expect(reads).toEqual([]);
   });
 });

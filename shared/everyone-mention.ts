@@ -3,6 +3,11 @@ import { isMentionBoundary, isMentionNameContinuation } from "./mention-boundary
 
 export const EVERYONE_TAGS = ["everyone", "all"] as const;
 
+/** Whether @everyone calls a room's bots. The team layout's own "Everyone" seats every bot open to the team, and there it
+ * is said to the people: a bot answers when called by its name. */
+export const everyoneCallsBots = (room: { defaultKind?: "team" | "department" }, teamLayout: boolean): boolean =>
+  !teamLayout || room.defaultKind !== "team";
+
 const startsWithName = (rest: string, name: string) =>
   rest.slice(0, name.length).toLowerCase() === name.toLowerCase() && !isMentionNameContinuation(rest.slice(name.length));
 

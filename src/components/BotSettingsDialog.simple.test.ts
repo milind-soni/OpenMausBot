@@ -262,8 +262,8 @@ const ofType = (rendered: { nodes: Node[] }, type: unknown) => rendered.nodes.fi
 const click = (node: Node) => (node.props.onClick as () => void)();
 const change = (node: Node, value: string) => (node.props.onChange as (event: unknown) => void)({ target: { value } });
 const submit = (node: Node) => (node.props.onSubmit as (event: unknown) => void)({ preventDefault: () => {} });
-const key = (node: Node, name: string) => {
-  const event = { key: name, nativeEvent: { isComposing: false, keyCode: 0 }, defaultPrevented: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+const key = (node: Node, name: string, nativeEvent = { isComposing: false, keyCode: 0 }) => {
+  const event = { key: name, nativeEvent, currentTarget: { blur: vi.fn() }, defaultPrevented: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn() };
   (node.props.onKeyDown as (event: unknown) => void)(event);
   return event;
 };
@@ -1295,6 +1295,7 @@ describe("the Bot settings page", () => {
     expect(job().props).toMatchObject({ value: "Researcher", placeholder: "What it does", "aria-label": "Job" });
     change(job(), "  Writer ");
     expect(job().props.value).toBe("  Writer ");
+    expect(key(job(), "Enter").currentTarget.blur).toHaveBeenCalledOnce();
     (job().props.onBlur as () => void)();
     expect(patch).toHaveBeenLastCalledWith({ title: "Writer" });
     expect(job().props.value).toBe("Researcher");
@@ -1306,6 +1307,22 @@ describe("the Bot settings page", () => {
     expect(job().props.value).toBe("Researcher");
     (job().props.onBlur as () => void)();
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the job draft and focus when Enter or Escape belongs to the input method", () => {
+    const bot = makeBot();
+    openPopup = "instructions";
+    const job = () => find(settingsPage(bot), "data-panel-job");
+    change(job(), "Writer");
+    for (const nativeEvent of [{ isComposing: true, keyCode: 13 }, { isComposing: false, keyCode: 229 }]) {
+      for (const name of ["Enter", "Escape"]) {
+        const event = key(job(), name, nativeEvent);
+        expect(event.currentTarget.blur).not.toHaveBeenCalled();
+        expect(event.preventDefault).not.toHaveBeenCalled();
+        expect(event.stopPropagation).toHaveBeenCalled();
+      }
+    }
+    expect(job().props.value).toBe("Writer");
   });
 
   it("keeps a typed job when the Instructions pop-up closes before the field blurs, as a click outside does", () => {
@@ -1895,11 +1912,6 @@ describe("the panel's switches", () => {
 
 describe("the hero while an input method is composing", () => {
   const hero = (bot: Bot) => capture(() => PanelHero({ bot, activeState: "idle", patch, editorOpen: false, onToggleEditor: vi.fn() }));
-  const composingKey = (node: Node, name: string, nativeEvent: { isComposing: boolean; keyCode: number }) => {
-    const event = { key: name, nativeEvent, preventDefault: vi.fn(), stopPropagation: vi.fn() };
-    (node.props.onKeyDown as (event: unknown) => void)(event);
-    return event;
-  };
 
   for (const [field, open, input] of [
     ["name", "data-panel-rename", "data-panel-rename-input"],
@@ -1911,7 +1923,7 @@ describe("the hero while an input method is composing", () => {
       change(find(hero(bot), input), "Ni");
       for (const nativeEvent of [{ isComposing: true, keyCode: 13 }, { isComposing: false, keyCode: 229 }]) {
         for (const name of ["Enter", "Escape"]) {
-          const event = composingKey(find(hero(bot), input), name, nativeEvent);
+          const event = key(find(hero(bot), input), name, nativeEvent);
           expect(event.preventDefault).not.toHaveBeenCalled();
           // The panel goes back a page on an Escape that reaches it.
           expect(event.stopPropagation).toHaveBeenCalled();

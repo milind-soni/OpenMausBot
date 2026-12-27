@@ -13,7 +13,7 @@ import { sidebarConnectorPreview, sidebarGoalRunPreview } from "@/lib/sidebar-la
 import { citationPreviewText } from "@/lib/citations";
 import { plainPreviewText } from "@/lib/plain-preview";
 import { isClientCancellation, isStoppedTurnName } from "../../shared/client-cancel";
-import { roomWorkingPreview } from "@/lib/room-threads";
+import { roomThreadWorking, roomWorkingPreview } from "@/lib/room-threads";
 import { localizedCard } from "@/lib/widget-text";
 import { widgetToText } from "../../shared/widget-text";
 import { isSavedToThreadLine } from "@/lib/activity-text";
@@ -101,10 +101,26 @@ export function automationRunPreview(run: Pick<RoutineRunCardData, "routineName"
   return t(RUN_PREVIEW[run.status], { name: run.routineName });
 }
 
-export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[], advanced: boolean): string {
+/** The newest thing said in a group in any of its conversations, with the speaker's first name before it. */
+function saidPreview(said: Group["said"], bots: readonly Bot[], viewer: string): string {
+  if (!said) return "";
+  const text = plainPreviewText(citationPreviewText(said.text)) || t("room.feed.attachment");
+  if (!said.botId && (said.id === viewer || !said.name)) return t("sidebar.preview.you", { text });
+  const name = said.botId ? bots.find((bot) => bot.id === said.botId)?.name ?? said.name ?? t("room.aBot") : said.name!.trim().split(/\s+/)[0]!;
+  return `${name}: ${text}`;
+}
+
+/** Whether a bot in the group has stopped for an answer. Work that rests on one person has no bot at it, and does not count. */
+export const groupWaits = (group: Group): boolean =>
+  group.tasks?.some((task) => task.activity === "waiting-on-you" && roomThreadWorking(group, task.threadId)) ?? false;
+
+/** `viewer`: whose list this is on a team, where a group is one line of news. */
+export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[], advanced: boolean, viewer: string | null = null): string {
+  if (viewer !== null && groupWaits(group)) return t("sidebar.preview.waiting");
   const working = roomWorkingPreview(group, (botId) => bots.find((b) => b.id === botId)?.name);
   if (working) return working;
-  if (group.working) return t("sidebar.preview.teamWorking");
+  if (group.working) return t(viewer !== null ? "sidebar.preview.working" : "sidebar.preview.teamWorking");
+  if (viewer !== null) return saidPreview(group.said, bots, viewer);
   const newest = lastPreviewable(group.messages);
   // An empty room says nothing under its name: a list of departments read "No messages yet" once per folder.
   if (!newest) return "";

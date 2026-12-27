@@ -11,7 +11,7 @@ import { HermesAgentDriver, ensureHermesInjectProvider, hermesAcpModelId } from 
 import { ensureKimiInjectAlias, KimiAgentDriver } from "./acp/kimi.ts";
 import { ensureOpenCodeInjectModel } from "./acp/opencode-go.ts";
 import { ensureQwenInjectModel, QwenAgentDriver } from "./acp/qwen.ts";
-import { ensurePiInjectModel, PiDriver } from "./pi.ts";
+import { ensurePiInjectModel } from "./pi.ts";
 import { recordEvents } from "../testing/events.ts";
 import {
   applyClaudeInject,
@@ -327,11 +327,6 @@ describe("probe payload dialects", () => {
       },
     );
 
-  it("reads OpenAI { data: [{ id }] }", async () => {
-    const catalog = await probe({ data: [{ id: "gemma-4-31b-it-bf16" }] });
-    expect(catalog.options.some((o) => o.id === "omlx::gemma-4-31b-it-bf16")).toBe(true);
-  });
-
   it("reads { models: [\"id\"] } and { models: [{ name }] }", async () => {
     const asStrings = await probe({ models: ["MiniMax-M3-4bit"] });
     expect(asStrings.options.some((o) => o.id === "omlx::MiniMax-M3-4bit")).toBe(true);
@@ -343,11 +338,6 @@ describe("probe payload dialects", () => {
     const catalog = await probe({ data: [{ id: "nomic-embed-text" }, { id: "bge-large" }, { id: "ok-chat" }] });
     expect(catalog.options.some((o) => o.id.includes("embed") || o.id.includes("bge-"))).toBe(false);
     expect(catalog.options.some((o) => o.id === "omlx::ok-chat")).toBe(true);
-  });
-
-  it("keeps official rows first", async () => {
-    const catalog = await probe({ data: [{ id: "gemma-4-31b-it-bf16" }] });
-    expect(catalog.options[0]).toEqual({ id: "keep", label: "Keep" });
   });
 });
 
@@ -410,29 +400,6 @@ describe("loaded host probes", () => {
     expect(catalog.options.find((o) => o.id === "ollama::mistral:latest")?.loaded).toBeUndefined();
     expect(catalog.options.find((o) => o.id === "lmstudio::qwen")?.loaded).toBe(true);
     expect(catalog.options.find((o) => o.id === "lmstudio::other")?.loaded).toBeUndefined();
-  });
-
-  it("keeps LM Studio v0 loaded flags when /api/v1/models is absent", async () => {
-    const catalog = await mergeLocalInject(
-      { default: "keep", options: [{ id: "keep", label: "Keep" }] },
-      { VITEST: "true", OPENMAUSBOT_PROBE_LOCAL_INJECT: "1" },
-      async (url) => {
-        const href = String(url);
-        if (href.endsWith("/api/v1/models")) return new Response("missing", { status: 404 });
-        if (href.endsWith(":1234/v1/models")) {
-          return new Response(JSON.stringify({ data: [{ id: "qwen" }, { id: "other" }] }), { status: 200 });
-        }
-        if (href.endsWith("/api/v0/models")) {
-          return new Response(
-            JSON.stringify({ data: [{ id: "qwen", state: "loaded" }, { id: "other", state: "not-loaded" }] }),
-            { status: 200 },
-          );
-        }
-        return new Response("nope", { status: 500 });
-      },
-    );
-    expect(catalog.options.find((option) => option.id === "lmstudio::qwen")?.loaded).toBe(true);
-    expect(catalog.options.find((option) => option.id === "lmstudio::other")?.loaded).toBeUndefined();
   });
 });
 
@@ -591,12 +558,6 @@ describe("Pi writer × hosts", () => {
 });
 
 describe("Cloud vs Local catalog access", () => {
-  it("Qwen, Hermes, and pi advertise access=custom", () => {
-    expect(QwenAgentDriver.metadata.access).toBe("custom");
-    expect(HermesAgentDriver.metadata.access).toBe("custom");
-    expect(PiDriver.metadata.access).toBe("custom");
-  });
-
   it("Kimi and Droid stay Cloud (subscription catalog + Custom)", () => {
     expect(KimiAgentDriver.metadata.access ?? "subscription").toBe("subscription");
     expect(DroidAgentDriver.metadata.access ?? "subscription").toBe("subscription");

@@ -17,11 +17,12 @@ export interface CompanionEndpointsSnapshot {
   version?: string;
   e2e?: CompanionE2EDescriptor;
   /** A desktop's companion only. `botSettings`: its harness takes a bot's access and settings fields from a paired phone
-   * (`PAIRED_DEVICE_BOT_PATCH_FIELDS`), at this level; absent from older versions, which refuse them.
+   * (`PHONE_BOT_FIELDS`), at this level; absent from older versions, which refuse them.
    * `threads`: it opens forks, Rename with AI and /btw side questions to a paired phone.
    * `notices`: it lets a paired phone read the notification history and the announcements.
    * `agentCards`: it opens the agent cards' burst, check-back, saved-steps, draft and put-back-files routes to a paired phone.
-   * `botDepth`: it opens a bot's settings history and undo, the prompt preview, the Bot API, adding library skills and Skill Burgers to them.
+   * `botDepth`: a level. 1: it opens a bot's settings history and undo, the prompt preview, the Bot API, adding library skills and Skill Burgers to them.
+   * 2: also using one of a bot's skills on every bot (`/api/bots/:id/skills/:name/all-bots`) and /refine (`POST /api/bots/:id/skill-review`).
    * `ownerSettings`: it takes a room's responder, turns and working folder (`PAIRED_DEVICE_GROUP_PATCH_FIELDS`), reads and clears a bot's
    * signed-in sites, edits About me and the lines bots added to it, and sets the privacy and optional-feature switches of its Settings.
    * `githubSignIn`: it lets a paired phone read and change the owner's GitHub sign-in (`/api/github/sign-in`).
@@ -30,8 +31,42 @@ export interface CompanionEndpointsSnapshot {
    * `automations`: a level. 1: it opens scheduled calls (`/api/calendar-calls`, without attachments) to a paired phone.
    * 2: also making an app-event automation (`POST /api/app-triggers`, `GET /api/app-triggers/events`).
    * 3: also webhooks: list, make, pause or edit, test, replace the address and delete, with the desktop editor's fields only.
-   * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one. */
-  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1 };
+   * 4: also the guided GitHub and Slack trigger recipes (`/api/trigger-recipes`) and the owner's automation folders (`/api/automation-folders`).
+   * `botAccess`: it opens a bot's tool budget, the connected apps' tools, copying one bot's app access to others with undo (`/api/bots/access/bulk-apply`, `bulk-undo`) and `PUT /api/bots/:id/reports-to`.
+   * `botLifecycle`: it duplicates a bot for a paired phone (`POST /api/bots/:id/duplicate`) and takes `chiefOfStaff` from it.
+   * `ring`: its bots can ring a paired phone that turned on Let bots call me (`ringToken`, `call` in `/api/push/device`'s
+   * `kinds`), and it takes the phone's answer at `POST /api/live/ring/:id`.
+   * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one.
+   * `planUsage`: each subscription's 5-hour and weekly window (`GET /api/plan-usage`) is open to a paired phone.
+   * `vault`: a level. 2: it lists masked words and adds one (`GET /api/vault/masked`, `POST /api/vault/masked/words`); revealing
+   * or unmasking stays at the computer. Absent or 1: only the Vault's secrets and logins.
+   * `pause`: it pauses and wakes a bot, a department or every bot (`GET`/`POST /api/paused`) and stops the work bots are doing now
+   * (`POST /api/turns/stop`) for a paired phone.
+   * `roomMeetings`: it opens a room's voice meeting to a paired phone: start, keep open, hearing, end and who has work waiting
+   * (`/api/groups/:id/meetings`, never the blockers' answers).
+   * `rooms`: it deletes a room, saves the rooms' order, forks a room conversation from one of its messages, and shows a room's
+   * bots' browser stills to a device with browser control (`DELETE /api/groups/:id`, `PUT /api/groups/order`,
+   * `POST /api/groups/:id/tasks/:t/forks`, `GET /api/groups/:id/browser-previews`).
+   * `roomUnread`: `POST /api/groups/:id/read` takes `{unread: true, threadId}` (`RoomReadBody`) and marks that room thread unread;
+   * older versions ignore `unread` and mark it read.
+   * `files`: it opens an "Only you" published page for a paired phone through a one-time link (`POST /api/published-pages/:id/open`).
+   * `departments`: it opens a department's people, colour, defaults for new bots, brief and room, the workspace's coordination,
+   * deleting a department and the bot-notes approval switch (`/api/sidebar-sections/meta|members|defaults|color|coordination`,
+   * `DELETE /api/sidebar-sections`, `/api/section-context`, `/api/team-memory/review`, `POST /api/groups/default`).
+   * `configPaths`, `keyKinds`, `botFields`: exactly what this computer takes from a paired phone. `configPaths`: the settings of
+   * `PUT /api/config`, as `section.field` (`privacy.usageData`), or the bare name of a top-level setting (`computerName`). `keyKinds`: the API keys the same route saves, by the config path
+   * that holds each (`openai.key`); a key is never read back. `botFields`: the fields of `PATCH /api/bots/:id`. Absent from older
+   * versions: a phone then offers only what the markers above open. */
+  capabilities?: {
+    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1; botLifecycle?: 1; planUsage?: 1; vault?: number; pause?: 1; roomMeetings?: 1; rooms?: 1; roomUnread?: 1; files?: 1; departments?: 1; ring?: 1;
+    /** 1: a phone may reorder a bot's queued messages (`PATCH /api/bots/:id/queue/reorder`). */
+    composer?: 1;
+    /** Built-in app connections (mailboxes, iCloud Calendar, Telegram, Google with your own app, X and Postiz keys) and MCP server edit, removal and sign-out. */
+    connections?: 1;
+    /** A bot's cloud or VPS computer's start, sleep, reset and recovery, set-aside cloud computers, remote teammates and a bot's browser profile. */
+    computers?: 1;
+    configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];
+  };
 }
 
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */
@@ -109,7 +144,8 @@ export interface WireComputerControl {
 
 /** GET /api/bots?messages=N: the fleet, each bot and room with the newest page of its selected conversation. With
  * `&tail=T&open=ID,…`, a bot not named in `open` carries only the newest T or more of those rows (`hasMore` true when
- * rows were left out), reaching back to every line a client reads from a conversation it is not showing. */
+ * rows were left out), reaching back to every line a client reads from a conversation it is not showing. `&rooms=tail`
+ * asks for the same of the rooms, which otherwise always carry the whole page. */
 export interface BotsResponse<Message = WireMessage> {
   bots: Array<WireBot & WireMessagePage<Message>>;
   botQueuedMessages: BotQueuedMessages;
@@ -121,8 +157,12 @@ export interface BotsResponse<Message = WireMessage> {
   /** What this place's page does when the person's other place asks: `newBot`, it makes a new bot. */
   together?: { newBot: true };
   /** The live events cursor as this snapshot was read: `GET /api/events?since=` with it carries every change after the
-   * snapshot, or says `resumed: false` when it can't. */
+   * snapshot, or says `resumed: false` when it can't. With `frames=thread&replay=merged` a client
+   * that sees every conversation can miss more before that happens. It gets a reply's missed text deltas as one, under
+   * the last one's `eventId`, and must resume from the last event id exactly as it came, never from a `seq`. */
   cursor?: string;
+  /** A Team Cloud: the person's own MausBot, where a page with no conversation to resume starts (`?own=1`). */
+  home?: string;
 }
 
 /** One match in GET /api/search, in a bot's conversation (`botId`) or a room's (`groupId`). */
@@ -208,6 +248,9 @@ export interface SignedInSessionResponse {
   hosted?: true;
   speechPortal?: true;
   speechOwner?: true;
+  /** On a Cloud, what speaking from a Mac takes: nothing more for the owner on their own My Cloud, else an approved Mac.
+   * Absent: a Cloud from before this. */
+  speechApproval?: "none" | "mac";
   cloudHome?: true;
   /** How a team member signs in again, on a team Cloud. */
   teamSignIn?: string;

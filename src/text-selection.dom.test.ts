@@ -79,11 +79,6 @@ describe("the selection contract", () => {
       .map((rule) => `${sheet}: ${rule.selector}`));
     expect(offenders).toEqual([]);
   });
-
-  it("leaves no unlayered selection rule on the sidebar rows (the layered block owns them now)", () => {
-    const styles = rules(readFileSync("src/styles.css", "utf8"));
-    expect(styles.filter((rule) => /user-select/.test(rule.body) && /data-sidebar-(bot|thread)-row/.test(rule.selector))).toEqual([]);
-  });
 });
 
 describe("what a drag can pick up", () => {

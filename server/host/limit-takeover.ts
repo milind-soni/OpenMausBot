@@ -309,10 +309,13 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     ? `${deps.engineName(from.instanceId)} ${from.model}` : deps.engineName(from.instanceId));
 
   /** Once for this stretch of `from`'s limit or sign-out, and for a sign-out again every SIGNED_OUT_REPEAT_MS: which AI carries
-   * on for `bot` meanwhile, or that it waits. The words told, or null when there is nothing to say now. */
+   * on for `bot` meanwhile, or that it waits. The words told, or null when there is nothing to say now.
+   * Security invariant: on a team it never names the other bots that wait, which its reader may not know of; the stopped
+   * turn's own line says what a person there can do. */
   const tell = (bot: Bot, from: ModelSelection, facts: { resetsAt?: number; scope?: TakeoverScope; backup?: ModelSelection }): string | null => {
     const scope = facts.scope ?? "engine";
     const signOut = scope === "signed-out";
+    if (signOut && deps.team && !facts.backup) return null;
     const first = notices.first(bot.id, limitedKey(from, scope), signOut ? now() + SIGNED_OUT_STRETCH_MS : facts.resetsAt);
     const scheduled = signOut && notices.due(EVERY_BOT, limitedKey(from, scope), SIGNED_OUT_REPEAT_MS);
     if (!first && !scheduled) return null;

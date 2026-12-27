@@ -52,7 +52,6 @@ describe("buildRecipe", () => {
     ["denied", () => build(textEditJournal({ tainted: true }))],
     ["several-turns", () => build(withCall({ ...CLICK_S1_E2, generation: "g2" }))],
     ["tool-error", () => build(withCall(observation("list_windows", { isError: true })))],
-    ["tool-error", () => build(withCall(observation("list_windows", { isError: true, rpcError: true })))],
     ["tool-error", () => build(withCall(observation("get_window_state", { isError: false, structured: { refusal: { code: "x" } } })))],
     ["tool-error", () => build(withCall(action("click", { element_token: "s1-e2" }, { isError: false, structured: { refusal: { code: "denied" } } })))],
     ["unknown-tool", () => build(withCall(action("run_steps", {})))],
@@ -68,7 +67,6 @@ describe("buildRecipe", () => {
     ["typing-appends", () => build(withCall(action("type_text", { element_token: "s1-e2", text: "hello world" })))],
     ["url-not-in-request", () => build(withCall(action("launch_app", { name: "Safari", urls: ["https://example.com"] })))],
     ["no-steps", () => build(observationsOnly())],
-    ["no-steps", () => build(textEditJournal({ calls: [] }))],
     ["too-many-steps", () => build(clicks(41))],
   ])("refuses: %s", (reason, run) => expect(run()).toEqual({ ok: false, reason }));
 

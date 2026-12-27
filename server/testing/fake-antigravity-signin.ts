@@ -36,4 +36,4 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const redirect = encodeURIComponent(`http://127.0.0.1:${port}/`);
     process.stderr.write(`${PREFIX}https://accounts.google.com/o/oauth2/v2/auth?response_type=code&state=fixture&redirect_uri=${redirect}\n`);
   });
-});
+}).on("close", () => process.exit(0));

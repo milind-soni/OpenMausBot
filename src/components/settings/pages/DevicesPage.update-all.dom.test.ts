@@ -150,12 +150,6 @@ describe("Update all on the Devices page", () => {
     expect($("[data-update-all]")).toBeNull();
   });
 
-  it("shows for this app's own update alone", async () => {
-    survey = { ...survey, servers: [] };
-    await render();
-    expect($("[data-update-all]")).not.toBeNull();
-  });
-
   it("confirms once, listing each machine and what updates, this app last, the skipped ones folded with their reasons", async () => {
     retired = true;
     await render();

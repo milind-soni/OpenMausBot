@@ -1,5 +1,5 @@
 import type { Bot, ConfigStatus, Group, GroupDefaultResponder } from "@/state/store";
-import { tagsEveryone } from "../../shared/everyone-mention";
+import { everyoneCallsBots, tagsEveryone } from "../../shared/everyone-mention";
 import { departmentMentions, taggableDepartments } from "../../shared/department-mention";
 import type { MentionablePerson } from "../../shared/person-mention";
 import { mentionsOnlyTeammates } from "../../shared/person-only-mention";
@@ -61,12 +61,13 @@ export function openTaskWorking(group: Pick<Group, "threadId" | "working" | "tas
 export function roomRouteForComposer<T extends { id: string; name: string; section?: string; hidden?: boolean }>(
   text: string,
   members: T[],
-  group: Pick<Group, "defaultResponder">,
+  group: Pick<Group, "defaultResponder" | "defaultKind">,
   picked: readonly string[] = [],
   people: readonly MentionablePerson[] = [],
+  teamLayout = false,
 ): { responders: T[]; ambiguous: boolean } {
   const available = members.filter((member) => !member.hidden);
-  if (tagsEveryone(text, [...available, ...taggableDepartments(available)].map((one) => one.name))) return { responders: available, ambiguous: false };
+  if (everyoneCallsBots(group, teamLayout) && tagsEveryone(text, [...available, ...taggableDepartments(available)].map((one) => one.name))) return { responders: available, ambiguous: false };
   const mentioned = resolveMentions(text, available, picked);
   if (mentioned.ambiguous.length) return { responders: [], ambiguous: true };
   const tagged = [...new Set([...mentioned.bots, ...departmentMentions(text, available)])];

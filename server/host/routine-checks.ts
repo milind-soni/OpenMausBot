@@ -30,6 +30,9 @@ const READ_RETRY_MS = 15 * MINUTE;
 const READ_RETRY_MAX_MS = 2 * 60 * MINUTE;
 /** A connection still pending this long after one was started here is taken for an abandoned sign-in. */
 export const SIGN_IN_OPEN_MS = 30 * MINUTE;
+/** With none of its apps connected, a routine looks at the connected apps again after this long: every fourth 15-minute
+ * check, one that comes a little early included. */
+const LOOK_AGAIN_MS = 55 * MINUTE;
 export const CHECKS_FILE = "routine-checks.json";
 
 const at = z.number().finite().nonnegative();
@@ -100,13 +103,16 @@ export interface CheckReport {
 /** One app's connected accounts here: the active ones newest first, every one in any state, and the bot's own limit. */
 export interface AccountsHere { active: readonly string[]; listed: readonly string[]; allowed?: readonly string[]; aliases?: Readonly<Record<string, string>> }
 const NO_ACCOUNTS: AccountsHere = { active: [], listed: [] };
+/** One read of the connected apps list: whether each read app is connected, or "pending" while it is being connected and
+ * cannot be read yet, and the accounts each has, as a bot may use them. */
+export interface ConnectedLook { apps: Partial<Record<ReadApp, boolean | "pending">>; accounts(botId: string): Partial<Record<ReadApp, AccountsHere>> }
 
 /** The account a check reads in one app. The routine's own choice while it is active here and the bot may use it; else the
  * one these checks read last, while the bot may still use it; else the newest one it may use. A choice that names no
  * account here at all came with a move or a restore, and counts as none. One that is here but not active, or that the bot
  * may not use, is "refused": nothing else is read in its place. `here` null: the lookup failed, so the choice or the last
- * account is named as it is, never left to whichever account the connected apps would pick. `strict`: the app has another account a read or a run could name instead, so this one is
- * named; an app with one account names none, as before. */
+ * account is named as it is, never left to whichever account the connected apps would pick. `strict`: the app has another
+ * account a run could name instead, so the run is held to this one. */
 export function pickAccount(here: AccountsHere | null, chosen: string | undefined, last: string | undefined): { id: string; strict: boolean } | "refused" | undefined {
   if (!here) return chosen !== undefined ? { id: chosen, strict: true } : last !== undefined ? { id: last, strict: true } : undefined;
   const usable = here.allowed ? here.active.filter((one) => here.allowed!.includes(one)) : here.active;
@@ -118,8 +124,8 @@ export function pickAccount(here: AccountsHere | null, chosen: string | undefine
 export interface RoutineChecksDeps {
   dataDir: string;
   reads: ConnectedReads;
-  /** Each read app's connected accounts here, as the bot may use them; absent, the reads pick the account by themselves. */
-  accounts?(botId: string): Promise<Partial<Record<ReadApp, AccountsHere>>>;
+  /** Null while connected apps are not set up here. */
+  look(): Promise<ConnectedLook | null>;
   now?: () => number;
   /** Connected apps are on for this bot and its app switches let it read this app. */
   mayRead(botId: string, app: ReadApp): boolean;
@@ -139,6 +145,8 @@ export interface RoutineChecksDeps {
   connectionChanges?(): number;
   /** When this process last started a connection of its own; null when it has not. */
   connectionStartedAt?(): number | null;
+  /** When this Cloud home last woke from a sleep; null when it has not, or never sleeps. */
+  sleptUntil?(): number | null;
 }
 
 const ACTIVE = new Set(["queued", "running", "waiting"]);
@@ -196,8 +204,10 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   /** The headers and events a pending run was handed, while this process holds them: the state keeps only their ids. */
   const handed = new Map<string, { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> }>();
   const changes = (): number => deps.connectionChanges?.() ?? 0;
-  /** The connected apps as the last lookup found them, and the connection changes counted before it began. */
-  let lookedUp: { apps: Partial<Record<ReadApp, boolean | "pending">>; changes: number } | undefined;
+  /** The last look at the connected apps, when it began, and the connection changes counted before it did. */
+  let lookedUp: (ConnectedLook & { at: number; changes: number }) | undefined;
+  /** The apps each routine's own last look settled as connected or not; none after a look that failed. */
+  const lookedFor = new Map<string, ReadApp[]>();
 
   const save = (): void => {
     try {
@@ -262,6 +272,26 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     if (entry.failures?.[app]) delete entry.failures[app];
   };
 
+  const checksApp = (routine: Routine, app: ReadApp): boolean => Boolean(routine.checks?.includes(app === "googlecalendar" ? "calendar" : "mail"));
+  const readableApps = (routine: Routine): ReadApp[] => READ_APPS.filter((app) => checksApp(routine, app) && deps.mayRead(routine.botId, app));
+
+  /** The connected apps for a whole check: one read of the list, or the last look while it stands: nothing this routine
+   * can read was connected then, nothing here can have changed that since, and it is under LOOK_AGAIN_MS old. Null: the
+   * read failed, or connected apps are not set up here. */
+  async function lookFor(routine: Routine, manual: boolean, at: number): Promise<ConnectedLook | null> {
+    const readable = readableApps(routine), last = lookedUp, before = changes();
+    const signInsOver = (deps.connectionStartedAt?.() ?? -Infinity) + SIGN_IN_OPEN_MS;
+    const stands = last !== undefined && last.changes === before && last.at >= Math.max(signInsOver, deps.sleptUntil?.() ?? 0)
+      && Math.abs(at - last.at) < LOOK_AGAIN_MS
+      && readable.every((app) => last.apps[app] !== true && lookedFor.get(routine.id)?.includes(app));
+    if (stands && !manual) return last;
+    const look = await deps.look().catch(() => null);
+    if (look) lookedUp = { ...look, at, changes: before };
+    // An app gone since the look before is not settled yet: the service's list may have come up short.
+    lookedFor.set(routine.id, look ? readable.filter((app) => last?.apps[app] !== true) : []);
+    return look;
+  }
+
   async function check(routine: Routine, context: { manual: boolean; hold?: CheckHold }): Promise<RoutineCheckResult> {
     const checks = routine.checks ?? [];
     const entry = of(routine.id);
@@ -283,14 +313,12 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const pending: Omit<Pending, "at"> = { mail: [], prep: [], replies: [] };
     const held = new Set(Object.values(entry.pending ?? {}).flatMap((one) => [...one.mail, ...one.prep]));
     let wakeAt: number | undefined;
-    const before = changes();
-    const lookup = checks.includes("calendar") || checks.includes("mail") ? await deps.reads.connected().then((found) => ({ found }), () => null) : null;
-    if (lookup?.found) lookedUp = { apps: lookup.found, changes: before };
-    const apps = lookup?.found ?? null;
+    const look = checks.includes("calendar") || checks.includes("mail") ? await lookFor(routine, context.manual, at) : null;
+    const apps = look?.apps ?? null;
     // Each app reads one account, the same one tick after tick: the routine's choice, else the one read last.
-    const here = lookup && deps.accounts ? await deps.accounts(routine.botId).catch(() => null) : null;
-    const picked: AppAccounts = {}, named: AppAccounts = {}, refused = new Set<ReadApp>();
-    for (const app of deps.accounts && lookup ? READ_APPS : []) {
+    const here = look?.accounts(routine.botId) ?? null;
+    const picked: AppAccounts = {}, named: AppAccounts = {}, only: AppAccounts = {}, refused = new Set<ReadApp>();
+    for (const app of READ_APPS) {
       const chosen = routine.accounts?.[app];
       const pick = pickAccount(here ? here[app] ?? NO_ACCOUNTS : null, chosen, entry.accounts?.[app]);
       if (pick === "refused") {
@@ -302,12 +330,13 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       } else if (pick) {
         picked[app] = pick.id;
         if (pick.strict) named[app] = pick.id;
+        // Limited to an account the list leaves out, it names none: Composio refuses such a read while the app has several.
+        else if (chosen === undefined) only[app] = pick.id;
       }
     }
     // A run is held only to the accounts of the apps its checks read: a calendar check says nothing of which Gmail the
     // person's own instructions mean.
-    const checked = (app: ReadApp): boolean => checks.includes(app === "googlecalendar" ? "calendar" : "mail");
-    const runAccounts: AppAccounts = Object.fromEntries(Object.entries(named).filter(([app]) => checked(app as ReadApp)));
+    const runAccounts: AppAccounts = Object.fromEntries(Object.entries(named).filter(([app]) => checksApp(routine, app as ReadApp)));
     const runAliases: AppAccounts = Object.fromEntries(Object.entries(runAccounts).flatMap(([app, id]) => {
       const alias = here?.[app as ReadApp]?.aliases?.[id!];
       return alias ? [[app, alias]] : [];
@@ -318,12 +347,12 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       const { [app]: _was, ...others } = entry.named ?? {};
       entry.named = named[app] !== undefined ? { ...others, [app]: named[app] } : others;
     };
-    // Named even when it is the only account, so one connected while the read waits can't take its place.
-    const session = deps.reads.session(routine.botId, picked.gmail === undefined ? named : { gmail: picked.gmail, ...named });
+    // An only account is named too, so one connected while the read waits can't take its place.
+    const session = deps.reads.session(routine.botId, only.gmail === undefined ? named : { gmail: only.gmail, ...named }, look ? only : undefined);
     report.session = session;
     const mayCheck = (app: ReadApp): boolean => apps?.[app] === true && deps.mayRead(routine.botId, app) && (context.manual || !readsBackOff(entry, app));
     for (const app of refused) {
-      if (checked(app) && mayCheck(app)) trouble.push(failed(entry, app, new SourceError(app, CHOSEN_UNREADABLE), true));
+      if (checksApp(routine, app) && mayCheck(app)) trouble.push(failed(entry, app, new SourceError(app, CHOSEN_UNREADABLE), true));
     }
     const readable = (app: ReadApp): boolean => mayCheck(app) && !refused.has(app) && !trouble.some((one) => one.app === app);
     // The person's own address is the Gmail account's: another account in use reads it again.
@@ -499,10 +528,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
    * of a connection started here. Not known (no lookup yet, or a connection changed since) counts as connected, so the home
    * wakes and its next check finds out. */
   function sleepReads(routine: Routine): SleepReads {
-    const checks = routine.checks ?? [];
-    const apps = [...(checks.includes("calendar") ? ["googlecalendar" as const] : []), ...(checks.includes("mail") ? ["gmail" as const, "outlook" as const] : [])]
-      .filter((app) => deps.mayRead(routine.botId, app));
-    if (!apps.length) return checks.includes("runs") ? "local" : "nothing";
+    const apps = readableApps(routine);
+    if (!apps.length) return routine.checks?.includes("runs") ? "local" : "nothing";
     if (!lookedUp || lookedUp.changes !== changes()) return "connected";
     const started = deps.connectionStartedAt?.() ?? null;
     const signingIn = started !== null && now() - started < SIGN_IN_OPEN_MS;

@@ -197,6 +197,20 @@ describe("the line after the press", () => {
     expect(s.waiting()).toBeUndefined();
   });
 
+  it("reads a conversation whose bot greeted its maker as one where nobody pressed", () => {
+    const s = setup();
+    const chat = s.store.createTask(s.bot.id, "Bob's chat", false)!.threadId;
+    const mark = { at: 1, by: "member-a", greeted: true as const };
+    s.store.patchTask(s.bot.id, chat, { setupRequest: mark });
+    expect(askForSetup(s.store, s.bot.id, chat, "en", "member-a")).toMatchObject({ ok: false, status: 409, errorKey: "serverError.setup.started" });
+    s.store.patchBot(s.bot.id, { description: "Files bugs." });
+    expect(askForSetup(s.store, s.bot.id, chat, "en", "member-a")).toMatchObject({ ok: false, status: 409, errorKey: "serverError.setup.hasInstructions" });
+    expect(cancelSetupRequest(s.store, s.bot.id, chat, "member-a")).toBe("cleared");
+    expect(s.waiting(chat)).toEqual(mark);
+    expect(forgetSetupPresser(s.store, "member-a")).toBe(1);
+    expect(s.waiting(chat)).toBeUndefined();
+  });
+
   it("is dropped when its presser leaves the team, and nobody else's goes with it", () => {
     const s = setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en", "member-a");

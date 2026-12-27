@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n";
 import { closeRoomPanel } from "@/lib/room-panel";
 import { responderShortLabel } from "@/lib/room-responder";
 import { imeComposing } from "@/lib/send-key";
+import { useTeamShell } from "@/lib/team-shell";
 import type { LocaleKey } from "@/locales";
 import type { Bot, Group } from "@/state/store";
 import { sameItems, useStoreSelector } from "@/state/store-select";
@@ -19,6 +20,7 @@ import { RoomMoreMenu } from "../RoomMoreMenu";
 import { RoomWorkingFolder, roomWorkingFolder } from "../RoomWorkingFolder";
 import { buttonCls, Card, ColRow, NavRow, PageHeader, PageIntro, roundButtonCls, rowCls, RowText } from "../bot-panel/rows";
 import { sidePanelCls } from "../bot-panel/side-panel";
+import { TeamGroupPanel } from "../team/TeamGroupPanel";
 import { ResponderPage } from "./ResponderPage";
 
 type RoomPage = "responder" | "folder";
@@ -120,7 +122,11 @@ function InstructionsRow({ group }: { group: Group }) {
   );
 }
 
-export function RoomPanel({ group, overlay = false }: { group: Group; overlay?: boolean }) {
+export function RoomPanel(props: { group: Group; overlay?: boolean }) {
+  return useTeamShell() && !props.group.dm ? <TeamGroupPanel {...props} /> : <SimpleRoomPanel {...props} />;
+}
+
+function SimpleRoomPanel({ group, overlay = false }: { group: Group; overlay?: boolean }) {
   const { dragProps } = useCaptionChrome();
   const [page, setPage] = useState<RoomPage | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);

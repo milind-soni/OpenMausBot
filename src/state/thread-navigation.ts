@@ -2,6 +2,7 @@ import { notificationTrayPinned } from "@/lib/notification-preferences";
 import { newestWaitingHandoff } from "@/lib/handoff";
 import { openPersonWait, overtakenQuestions, restingOnPerson } from "../../shared/person-wait";
 import { visibleMessages } from "./snapshot-navigation";
+import { leavesRunsOut } from "./held-runs";
 import type { Action, AppState, Bot } from "./store";
 import { openOwnTeamChat, teamChats } from "./team-chats";
 import { teamThreadToOpen } from "./team-side";
@@ -22,9 +23,10 @@ interface NotificationRoutingState {
 }
 
 export function visibleNotificationThread(
-  state: NotificationRoutingState & Pick<AppState, "activeView" | "selectedId" | "forkPanel"> & Partial<Pick<AppState, "config">>,
+  state: NotificationRoutingState & Pick<AppState, "activeView" | "selectedId" | "forkPanel"> & Partial<Pick<AppState, "config" | "skillsFinder">>,
   threadId?: string,
 ): string | null {
+  if (state.skillsFinder) return null;
   if (threadId && state.forkPanel?.threadId === threadId) return threadId;
   if (state.activeView !== "chat") return null;
   const room = state.groups.find((candidate) => candidate.id === state.selectedId);
@@ -191,11 +193,12 @@ export interface ThreadTarget {
 }
 
 interface ThreadOpeningState extends NotificationRoutingState, Partial<Pick<AppState, "config">> {
-  bots: Array<NotificationThreadOwner & { name: string }>;
+  bots: Array<NotificationThreadOwner & { name: string; threadCounts?: Bot["threadCounts"] }>;
 }
 
 /** The one way a click on a bot's message reaches its thread, wherever the thread is and whoever started it: a room's, or
- * any bot's own. A thread that is gone says so on its bot, never silently on some other chat. */
+ * any bot's own. A thread that is gone says so on its bot, never silently on some other chat. One the bot's list may only
+ * have left out is asked for by opening it: the server answers with it, or says it is gone and the switch says so. */
 export function openThread(
   dispatch: (action: Action) => void,
   target: ThreadTarget,
@@ -206,8 +209,8 @@ export function openThread(
   const owns = (owner: NotificationThreadOwner) =>
     owner.threadId === target.threadId || (owner.tasks ?? []).some((task) => task.threadId === target.threadId);
   // A room notification carries the asker bot with the room's thread id; switching the bot to it would 404.
-  const group = state.groups.find(owns), owner = group ? undefined : state.bots.find(owns);
   const named = state.bots.find((candidate) => candidate.id === target.botId);
+  const group = state.groups.find(owns), owner = group ? undefined : state.bots.find(owns) ?? (leavesRunsOut(named) ? named : undefined);
   if (group) {
     dispatch({ type: "select", id: group.id });
     if (roomFeedShows(state.config, group)) dispatch(openFeedThread(group.id, target.threadId));

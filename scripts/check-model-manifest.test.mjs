@@ -75,6 +75,13 @@ describe("what the CI check refuses", () => {
     expect(problems(manifest)[0]).toMatch(/future/);
   });
 
+  it("a shutdown whose day has not passed: servers would give up a model that still works", () => {
+    const row = { on: "2027-01-14", models: ["synthetic-model"], replacement: "synthetic-next", source: "https://example.test/deprecations" };
+    const text = JSON.stringify({ ...doc(), updatedAt: "2027-01-01T00:00:00Z", retired: [row] });
+    expect(manifestProblems(text, { now: Date.parse("2027-01-14T23:59:00Z") })[0]).toMatch(/synthetic-model still works on 2027-01-14/);
+    expect(manifestProblems(text, { now: Date.parse("2027-01-15T00:00:00Z") })).toEqual([]);
+  });
+
   it("a price that is not a number, negative or absurd", () => {
     const manifest = doc();
     manifest.prices["claude-sonnet-5"].inputPerMillion = "2";

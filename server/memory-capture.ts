@@ -47,6 +47,8 @@ export interface CaptureTurn {
   bot: string;
   /** Another person's facts may be kept, but never offered for the owner's About me. */
   owner?: boolean;
+  /** The person (their key) whose words these are, when they are one person's alone. */
+  asker?: string;
   turnId?: string;
   room?: RoomLine[];
 }
