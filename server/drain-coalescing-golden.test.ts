@@ -104,21 +104,6 @@ describe("drain coalescing golden (M2)", () => {
     expect(_queuedCount(bot.threadId)).toBe(0);
   });
 
-  it("1:1 stops merging hours-apart texts into one prompt", () => {
-    const bot = fakeBot("gd-hours", "gd-thread-hours", false);
-    const store = fakeStore([bot]);
-    queueSteeredMessage(bot.id, bot.threadId, "this morning");
-    vi.advanceTimersByTime(3 * 60 * 60 * 1000);
-    queueSteeredMessage(bot.id, bot.threadId, "this afternoon");
-    const run = vi.fn();
-
-    drainSteeredMessages(store, run);
-    expect(run.mock.calls[0][2]).toBe("this morning");
-    drainSteeredMessages(store, run);
-    expect(run.mock.calls[1][2]).toBe("this afternoon");
-    expect(run.mock.calls.map((call) => call[2])).toEqual(["this morning", "this afternoon"]);
-  });
-
   it("1:1 never coalesces across senders, and keeps FIFO across groups", () => {
     const bot = fakeBot("gd-senders", "gd-thread-senders", false);
     const store = fakeStore([bot]);

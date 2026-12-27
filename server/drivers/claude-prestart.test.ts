@@ -113,6 +113,7 @@ describe("ClaudeDriver: a process started before the first message (fake CLI)", 
 
   afterEach(async () => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     delete process.env.FAKE_CLAUDE_LAUNCHES;
     delete process.env.FAKE_CLAUDE_PROMPTS;
     delete process.env.FAKE_CLAUDE_MCP_RECONNECT;
@@ -440,6 +441,19 @@ describe("ClaudeDriver: a process started before the first message (fake CLI)", 
     expect(instance.adapter.prestart!.running("t-up")).toBe(true);
     await instance.adapter.stopAll();
     expect(instance.adapter.prestart!.running("t-up")).toBe(false);
+  });
+
+  it("starts ahead with a server someone signed in to, whose loopback address no proxy of the engine's gets", async () => {
+    const dump = join(scratch, "dump.json");
+    vi.stubEnv("FAKE_CLAUDE_DUMP", dump);
+    const integrations = { custom: { docs: { type: "http" as const, url: "http://127.0.0.1:1/api/internal/signed-in/mcp/docs/0123456789abcdef/0", headers: { authorization: "Bearer b" } } } };
+    expect(await started("t-signed-in", 1, { integrations })).toBe(true);
+    await instance.adapter.sendTurn(turn("t-signed-in", { integrations }));
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(pids()).toHaveLength(1);
+    const { env, mcpConfig } = JSON.parse(readFileSync(dump, "utf8"));
+    expect(mcpConfig.mcpServers.docs).toEqual(integrations.custom.docs);
+    expect((env.NO_PROXY ?? env.no_proxy).split(",")).toContain("127.0.0.1");
   });
 
   it("says nothing when it cannot start", async () => {

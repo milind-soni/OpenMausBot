@@ -46,7 +46,7 @@ function KeysDialog({ customer, keys, nameOf, onClose }: { customer: string; key
     return () => window.removeEventListener("beforeunload", stay);
   }, [all]);
   return (
-    <SettingsDialog title={t("customers.keys.title", { customer })} onClose={close} footer={<>
+    <SettingsDialog title={t("customers.keys.title", { customer })} returnTo="[data-settings-sub-back], [data-settings-back]" onClose={close} footer={<>
       {leaving && !all && <button type="button" data-keys-close-anyway="" className="ui-button" onClick={onClose}>{t("customers.keys.closeAnyway")}</button>}
       <button type="button" data-keys-done="" className="ui-button" onClick={close}>{t("common.done")}</button>
     </>}>

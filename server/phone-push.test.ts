@@ -31,14 +31,14 @@ const FCM = `fcmInstance_1:APA91b${"x".repeat(140)}`;
 const PHONE = "session:phone-1";
 const OTHER = "companion:device-2";
 
-interface RelayCall { path: string; body: Record<string, unknown>; authorization: string | null }
+interface RelayCall { preview?: string; path: string; body: Record<string, unknown>; authorization: string | null }
 
 function fakeRelay() {
   const calls: RelayCall[] = [];
   const answers: Array<{ status: number; error?: string; retryAfter?: number } | "unreachable"> = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
-    calls.push({ path: url.pathname, body: JSON.parse(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
+    calls.push({ preview: new Headers(init?.headers).get("x-omb-reply-preview") ?? undefined, path: url.pathname, body: JSON.parse(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
     const answer = answers.shift();
     if (answer === "unreachable") throw new TypeError("fetch failed");
     const status = answer?.status ?? (url.pathname.endsWith("/send") ? 202 : url.pathname.endsWith("/unregister") ? 204 : 200);
@@ -192,7 +192,7 @@ describe("registering a phone", () => {
   it("keeps the token on this computer only (0600), registers it at the relay and never echoes it", async () => {
     const { push, relay } = harness();
     const answer = await push.register(PHONE, { platform: "apns", token: APNS, environment: "sandbox", pairing: "pair-tag-0001" });
-    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], routineReports: true, updatedAt: clock } });
+    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], routineReports: true, ring: false, updatedAt: clock } });
     expect(JSON.stringify(answer)).not.toContain(APNS);
     expect(relay.calls).toEqual([{ path: "/v1/installations/self/push/register", body: { v: 1, platform: "apns", token: APNS, environment: "sandbox" }, authorization: `Bearer ${CREDENTIAL}` }]);
     const file = join(dataDir, PHONE_PUSH_FILE);
@@ -629,4 +629,108 @@ describe("where the relay credential comes from", () => {
     expect(at({ OMB_PUSH_CREDENTIAL: "not-a-credential" })).toBeNull();
     expect(at({ OMB_INSTALLATION_CREDENTIAL: CREDENTIAL, OMB_CONTROL_PLANE_URL: "http://127.0.0.1:8787" })).toEqual({ controlPlane: "http://127.0.0.1:8787", credential: CREDENTIAL });
   });
+});
+
+it("identifies an ordinary completed iPhone reply without relaying text", async () => {
+  const { push, relay } = harness();
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  await push.register(OTHER, { platform: "fcm", token: FCM, pairing: "pair-tag-0002" });
+  push.offer({ notification: notification({ kind: "done", id }), seq: 10 }, everyone);
+  await push.flush();
+  expect(relay.sends().map(call => call.body.collapseId)).toEqual(["openmaus.th_1.10", "openmaus.th_1.10"]);
+  expect(relay.sends().map(call => call.preview)).toEqual([id, undefined]);
+  expect(JSON.stringify(relay.sends())).not.toContain("PRIVATE");
+});
+
+it("keeps the reply preview id when a paired iPhone must register again", async () => {
+  const { push, relay } = harness();
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  await push.register(OTHER, { platform: "apns", token: APNS_2 });
+  relay.answers.push({ status: 404, error: "push_device_unknown" });
+  push.offer({ notification: notification({ kind: "done", id }), seq: 1 }, everyone);
+  await push.flush();
+  expect(relay.sends().map(call => [call.body.token, call.preview])).toEqual([
+    [APNS, id], [APNS, id], [APNS_2, undefined],
+  ]);
+});
+
+it("omits the pairing and reply preview if the phone unpairs during relay recovery", async () => {
+  const relay = fakeRelay();
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  let updated = false;
+  const { push } = harness({
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const answer = await relay.fetchImpl(input, init);
+      if (!updated && String(input).endsWith("/register") && relay.sends().length === 1) {
+        updated = true;
+        await push.register(PHONE, { platform: "apns", token: APNS });
+      }
+      return answer;
+    }) as typeof fetch,
+  });
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice });
+  push.offer({ notification: notification({ kind: "done", id }), seq: 1 }, everyone);
+  await push.flush();
+  expect(relay.sends().map(call => [call.body.pairing, call.preview])).toEqual([
+    ["pair-tag-0001", id], [undefined, undefined],
+  ]);
+});
+
+it("uses the latest reply preview when a newer reply replaces a queued retry", async () => {
+  const { push, relay } = harness();
+  const first = "499ef901-cdb0-432a-b032-8db07899d321";
+  const latest = "7eaea276-d791-4908-8951-e85918948351";
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  relay.answers.push("unreachable");
+  push.offer({ notification: notification({ kind: "done", id: first }), seq: 1 }, everyone);
+  await push.flush();
+  expect(push.pending()).toBe(1);
+  push.offer({ notification: notification({ kind: "done", id: latest }), seq: 2 }, everyone);
+  await push.flush();
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends().map(call => [call.body.collapseId, call.preview])).toEqual([
+    ["openmaus.th_1.1", first], ["openmaus.th_1.2", latest],
+  ]);
+});
+
+it.each(["token", "kind", "live"] as const)("rechecks %s changes during relay recovery", async (change) => {
+  const relay = fakeRelay();
+  const liveKeys = new Set<string>();
+  let updated = false;
+  const { push } = harness({
+    liveKeys,
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const answer = await relay.fetchImpl(input, init);
+      if (!updated && String(input).endsWith("/register") && relay.sends().length === 1) {
+        updated = true;
+        if (change === "live") liveKeys.add(PHONE);
+        else if (change === "kind") await push.register(PHONE, { platform: "apns", token: APNS, kinds: [] });
+        else await push.register(PHONE, { platform: "apns", token: APNS_2 });
+      }
+      return answer;
+    }) as typeof fetch,
+  });
+  await push.register(PHONE, { platform: "apns", token: APNS });
+  relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice });
+  push.offer({ notification: notification({ kind: "done" }), seq: 1 }, everyone);
+  await push.flush();
+  expect(updated).toBe(true);
+  expect(relay.sends().map(call => call.body.token)).toEqual([APNS]);
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends().map(call => call.body.token)).toEqual(change === "token" ? [APNS, APNS_2] : [APNS]);
+});
+
+it("drops a queued retry when the phone disables that kind", async () => {
+  const { push, relay } = harness();
+  await push.register(PHONE, { platform: "apns", token: APNS });
+  relay.answers.push("unreachable");
+  push.offer({ notification: notification({ kind: "done" }), seq: 1 }, everyone);
+  await push.flush();
+  expect(push.pending()).toBe(1);
+  await push.register(PHONE, { platform: "apns", token: APNS, kinds: [] });
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends()).toHaveLength(1);
 });

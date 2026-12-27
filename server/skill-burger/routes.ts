@@ -17,7 +17,10 @@ import { applyEdit, editUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import { findWorkflowSkill, listWorkflowSkills, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, replaceWorkflowSkill, saveWorkflowSkill, saverOf } from "./store.ts";
+import {
+  findWorkflowSkill, listWorkflowSkills, readWorkflowSkill, removedWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, replaceWorkflowSkill,
+  restoreWorkflowSkill, saveWorkflowSkill, saverOf,
+} from "./store.ts";
 
 export const SKILL_BURGERS_PATH = "/api/skill-burgers";
 export const SKILL_BURGER_SUMMARY_PATH = "/api/skill-burger-summary";
@@ -48,6 +51,7 @@ export interface SkillBurgerRouteDeps {
 
 const NOT_YOURS = "Only the person who saved this Skill Burger, or an admin, can change it.";
 const CANT_ADD = "Only people who can chat with this bot can add its Skill Burgers.";
+const CANT_UNDO = "This can't be undone any more. Add the Skill Burger again from its chat.";
 
 const id = z.string().min(1).max(100);
 const summaryBody = z.object({ botId: id, threadId: z.string().min(1).max(200) }).strict();
@@ -182,10 +186,12 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       let saved;
       const savedBy = deps.actorOf?.(auth) ?? null;
       if ("workflow" in body.data) {
-        // Undo of a removal: whoever removed it may put it back.
+        // Security: only whoever saved it, or an admin, undoes a removal, and what goes back is the workflow that was
+        // removed here. One the caller sends is taken from an admin alone.
         const { workflow, name, botId } = body.data;
-        if (!admin(auth) && !(botId && mayAdd(auth, botId))) return json(res, 403, { error: NOT_YOURS });
-        saved = saveWorkflowSkill({ workflow, name, origin: botId, savedBy, botIds, root: deps.root });
+        const gone = removedWorkflowSkill(name, deps.root);
+        if (!admin(auth) && !(savedBy && gone?.saver === savedBy)) return json(res, 403, { error: gone ? NOT_YOURS : CANT_UNDO });
+        saved = gone ? restoreWorkflowSkill(gone, botIds, deps.root) : saveWorkflowSkill({ workflow, name, origin: botId, savedBy, botIds, root: deps.root });
       } else {
         const { botId, threadId, summary, name, skip, inputs } = body.data;
         if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });

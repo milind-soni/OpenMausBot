@@ -737,6 +737,32 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     expect(instance.resetAt("opencodeGo", "opencode-go/kimi-k2")).toBe(NOW + 4 * HOUR);
   });
 
+  it("keeps the Go plan's own free models running at a full Go meter", () => {
+    const goAccounts = [{ id: "opencodeGo", name: "OpenCode", driver: "opencode" as const, environment: {} }];
+    const instance = new LimitResetClock({ accounts: () => goAccounts, now: () => NOW,
+      freeOfPlanLimit: (engine, model) => engine === "opencodeGo" && model === "opencode-go/beam-contributor" });
+    instance.noteUsage(report(row("opencodeGo", "opencode", parseOpenCodeUsage({ usage: {
+      rolling: { percent: 100, resetsAt: iso(NOW + 4 * HOUR) },
+      weekly: { percent: 60, resetsAt: iso(NOW + 5 * 24 * HOUR) },
+    } }))));
+    expect(instance.blockedUntil("opencodeGo", "opencode-go/beam-contributor")).toBeNull();
+    expect(instance.blockedUntil("opencodeGo", "typed::opencode-go/beam-contributor"), "typed by hand").toBeNull();
+    expect(instance.holdScope("opencodeGo", "opencode-go/beam-contributor")).toBeNull();
+    expect(instance.blockedUntil("opencodeGo", "opencode-go/kimi-k2"), "a paid Go model waits for the reset").toBe(NOW + 4 * HOUR);
+    instance.noteRefusal("opencodeGo", NOW + 2 * HOUR);
+    expect(instance.blockedUntil("opencodeGo", "opencode-go/beam-contributor"), "a refusal of the whole account still holds it").toBe(NOW + 2 * HOUR);
+  });
+
+  it("sends a conversation back to a free Go model once usage shows room", () => {
+    const goAccounts = [{ id: "opencodeGo", name: "OpenCode", driver: "opencode" as const, environment: {} }];
+    const instance = new LimitResetClock({ accounts: () => goAccounts, now: () => NOW, freeOfPlanLimit: () => true });
+    instance.noteUsage(report(row("opencodeGo", "opencode", parseOpenCodeUsage({ usage: {
+      rolling: { percent: 5, resetsAt: iso(NOW + 4 * HOUR) },
+      weekly: { percent: 60, resetsAt: iso(NOW + 5 * 24 * HOUR) },
+    } }))));
+    expect(instance.roomSince("opencodeGo", "opencode-go/beam-contributor", NOW - HOUR)).toBe(true);
+  });
+
   it("still holds every model of an engine other than OpenCode at a full window", () => {
     const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW });
     instance.noteUsage(report(claude([100, NOW + 2 * HOUR], [40, NOW + 3 * 24 * HOUR])));

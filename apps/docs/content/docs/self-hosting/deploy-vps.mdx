@@ -130,6 +130,7 @@ Run the install command again first. It repairs MausBot, and keeps your data and
 | The page doesn’t open, or the browser warns about its certificate | Check that the domain points at the server, and that ports 80 and 443 are open. Then run the install command again. |
 | Another website on the server uses port 80 or 443 | Move it, or [install MausBot without Docker](#other-ways-to-install) behind it. |
 | A bot says its AI isn’t signed in | Open **Settings** → **AI** and sign in again. |
+| The log says the data “was written by a newer OpenMausBot” | An older version was started on data a newer one had already used. Nothing was changed. Install the version the message names, or [go back after an update](/docs/self-hosting/data-and-backups#going-back-after-an-update). |
 
 To see which AIs are ready, run `sudo /opt/openmausbot/openmausbot doctor`. To read the log:
 
@@ -273,6 +274,8 @@ Environment=AGENT_BROWSER_EXECUTABLE_PATH=/opt/openmausbot-browser/chrome
 EOF
 sudo systemctl daemon-reload && sudo systemctl restart openmausbot
 ```
+
+If you choose Brave in Settings, bots use Brave instead of this copy. To keep them on it, set `OMB_CHROME_PATH` to the same path.
 
 This copy doesn’t update itself. After you install a newer browser, run both again.
 

@@ -232,20 +232,20 @@ describe("SkillsFinderPage inspector scope editing with undo", () => {
     await settle();
 
     // Select the skill so FinderInspector opens.
-    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true })); });
+    act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true })); });
     await settle();
 
     // Switch All bots off in the Inspector scope editor.
-    const scopeSwitch = host.querySelector<HTMLButtonElement>('[data-scope-editor] [role="switch"]')!;
+    const scopeSwitch = document.querySelector<HTMLButtonElement>('[data-scope-editor] [role="switch"]')!;
     expect(scopeSwitch.getAttribute("aria-checked")).toBe("true");
     act(() => scopeSwitch.click());
     await settle();
 
     expect(patches).toEqual([{ allBots: false, departments: [], bots: [] }]);
-    expect(host.textContent).toContain("Updated deploy-helper.");
+    expect(document.body.textContent).toContain("Updated deploy-helper.");
 
     // Click Undo in the path bar to restore All bots.
-    const undoBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Undo")!;
+    const undoBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Undo")!;
     expect(undoBtn).not.toBeUndefined();
     act(() => undoBtn.click());
     await settle();

@@ -84,6 +84,7 @@ export interface TaskRouteDeps {
   revokeInternalCapabilitiesForThread(threadId: string): void;
   stagedSkillCleanupsForThread(threadId: string): Array<{ botId: string; stagedId: string }>;
   rejectDeletedThreadSkillStages(cleanups: Array<{ botId: string; stagedId: string }>): void;
+  prepareArchiveRead?(auth: RequestAuth, threadId: string): import("../host/archive-read.ts").ArchiveCommit | undefined;
   /** A person opened this conversation (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
   /** The model, and level where it is not the bot's, of a thread a person opens on `bot` (host/own-threads.ts). */
@@ -468,10 +469,14 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         }, patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true, body.requireAvailableModel === true);
         if (!checked.ok) return json(res, checked.status, refusalBody(checked));
       }
+      const markRead = patch.archivedAt !== undefined && store.taskByThread(m[1], m[2])?.archivedAt === undefined
+        ? deps.prepareArchiveRead?.(auth, m[2]) : undefined;
+      if (markRead) patch.archiveReadId = markRead.archiveReadId;
       const task = patch.modelSelection
         ? store.switchTaskModel(m[1], m[2], patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true,
           { ...patch, ...hostedModels?.resetTask(current.modelSelection, patch.modelSelection) }, ownsBotModel)!
         : store.patchTask(m[1], m[2], patch)!;
+      if (task) markRead?.();
       if (patch.modelSelection) deps.modelSwitched?.(m[1], m[2], current.modelSelection, patch.modelSelection, body.updateBotDefault === true);
       return json(res, 200, { task: wireTask(task, store.bot(m[1])!.modelSelection), bot: publicBot(store.bot(m[1])!) } satisfies TaskResponse);
     }

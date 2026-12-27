@@ -108,7 +108,7 @@ describe("GET /api/computers/usage", () => {
     expect(body).toEqual({ cloudComputers: 2, teamComputers: 1 });
     expect(Object.values(body as object).every((value) => Number.isInteger(value))).toBe(true);
     expect(JSON.stringify(body)).not.toMatch(/bx_|Research|Team box|ogb-|ready|archived/);
-    expect(requests).toEqual(["GET /api/v1/sandboxes?limit=200"]);
+    expect(requests).toEqual(["GET /api/v1/sandboxes?limit=200&namePrefix=ogb-"]);
   });
 
   it.each([401, 503])("says it does not know when Boat answers %i", async (status) => {

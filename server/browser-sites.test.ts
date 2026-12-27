@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 
 import { browserRestoreKey } from "./browser-engine.ts";
@@ -264,6 +264,66 @@ describe("signing a running browser out", () => {
     expect(saved().cookies.map((entry: { domain: string }) => entry.domain)).toEqual(["www.example.com"]);
     await signOutOfSites(target, "example.com", deps);
     expect(lifecycle).toEqual(["start", "stop"]);
+  });
+
+  it("clears the profile of the browser not chosen now, which could hold the same sign-in", async () => {
+    const { home, current, target } = profile();
+    writeFileSync(current, SAVED_BY_ENGINE);
+    const chrome = join(home, "a".repeat(32)), brave = `${chrome}-brave`;
+    for (const [chosen, other] of [[brave, chrome], [chrome, brave]] as const) {
+      mkdirSync(other, { recursive: true });
+      const given = { ...target, env: { ...target.env, AGENT_BROWSER_PROFILE: chosen } };
+      await listSignedInSites(given, { engine: async () => null });
+      expect(existsSync(other)).toBe(true);
+      await signOutOfSites(given, "wikipedia.org", { engine: async () => null });
+      expect(existsSync(other)).toBe(false);
+    }
+  });
+
+  it("deletes no profile and says to try again when the browser is switched during a sign-out", async () => {
+    const { home, current, target } = profile();
+    writeFileSync(current, SAVED_BY_ENGINE);
+    const chosen = join(home, "a".repeat(32)), other = `${chosen}-brave`;
+    for (const folder of [chosen, other]) mkdirSync(folder, { recursive: true });
+    let switched = false;
+    const given = { ...target, env: { ...target.env, AGENT_BROWSER_PROFILE: chosen }, current: () => !switched };
+    const stop = vi.fn(async () => true);
+    await expect(signOutOfSites(given, "wikipedia.org", { engine: async () => null, start: async () => { switched = true; return true; }, stop })).rejects.toThrow("Try again");
+    expect([chosen, other, current].map((path) => existsSync(path))).toEqual([true, true, true]);
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("runs the whole sign-out, its start and stop included, while the host keeps other browsers away", async () => {
+    const { home, target } = profile();
+    const chosen = join(home, "c".repeat(32));
+    mkdirSync(chosen, { recursive: true });
+    const events: string[] = [];
+    const given: BrowserSitesTarget = { ...target, env: { ...target.env, AGENT_BROWSER_PROFILE: chosen }, alone: async (work) => { events.push("alone"); try { return await work(); } finally { events.push("over"); } } };
+    await signOutOfSites(given, null, { engine: async () => null, start: async () => { events.push("start"); return true; }, stop: async () => { events.push("stop"); return true; } });
+    expect(events).toEqual(["alone", "start", "stop", "over"]);
+  });
+
+  it("says a browser it started is still running when it did not close", async () => {
+    const { home, target } = profile();
+    const chosen = join(home, "d".repeat(32));
+    mkdirSync(chosen, { recursive: true });
+    const given = { ...target, env: { ...target.env, AGENT_BROWSER_PROFILE: chosen } };
+    const chrome = await fakeChrome([cookie("sid", "www.example.com")]);
+    let started = false;
+    const deps = { engine: async (at: BrowserSitesTarget, args: string[]) => started ? chrome.engine(at, args) : null, start: async () => started = true };
+    expect(await signOutOfSites(given, null, { ...deps, stop: async () => false })).toMatchObject({ running: true });
+    started = false;
+    expect(await signOutOfSites(given, null, { ...deps, stop: async () => { started = false; return false; } }), "already stopped").toMatchObject({ running: false });
+  });
+
+  it("starts no browser to sign out until the one chosen is ready", async () => {
+    const { home, target } = profile();
+    const chosen = join(home, "b".repeat(32));
+    mkdirSync(join(chosen, "Default"), { recursive: true });
+    const start = vi.fn(async () => true);
+    const given = { ...target, env: { ...target.env, AGENT_BROWSER_PROFILE: chosen }, ready: async () => { throw new Error("Getting the browser ready."); } };
+    await expect(signOutOfSites(given, null, { engine: async () => null, start })).rejects.toThrow("Getting the browser ready");
+    expect(start).not.toHaveBeenCalled();
   });
 
   it("only ever connects to the engine's own Chrome on this machine", async () => {

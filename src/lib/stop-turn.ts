@@ -22,6 +22,13 @@ const subscribe = (watch: () => void) => {
   return () => { watchers.delete(watch); };
 };
 
+const stopListeners = new Set<(threadId: string) => void>();
+/** Calls `listener` as soon as Stop is pressed here, before the server has answered. */
+export function onStopPressed(listener: (threadId: string) => void): () => void {
+  stopListeners.add(listener);
+  return () => { stopListeners.delete(listener); };
+}
+
 /** Follows turn.started and turn.completed frames; a thread between turns has no live turn to name. */
 export function noteRuntimeTurn(event: Pick<RuntimeEvent, "type" | "threadId" | "turnId">): void {
   if (!event.turnId) return;
@@ -68,7 +75,10 @@ export function sendStop(api: Api, action: StopAction, showError: (error: unknow
   const last = lastStops.get(key);
   if (last !== undefined && now - last < STOP_REPEAT_MS) return;
   lastStops.set(key, now);
-  if (action.threadId) stopLiveReply(action.threadId);
+  if (action.threadId) {
+    stopLiveReply(action.threadId);
+    for (const listener of Array.from(stopListeners)) listener(action.threadId);
+  }
   const turnId = action.threadId ? liveTurns.get(action.threadId) : undefined;
   api(`/api/bots/${action.botId}/interrupt`, {
     method: "POST",

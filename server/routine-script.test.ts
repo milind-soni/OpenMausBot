@@ -1,8 +1,9 @@
 import { EventEmitter } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { readResult, scanScript, SCRIPT_CODE_BYTES, SCRIPT_MEMORY_MB, SCRIPT_USES_MAX, SEND_CHARS, type ScriptInput, type ScriptTools } from "./routine-script.ts";
+import { readResult, scanScript, SCRIPT_CODE_BYTES, SCRIPT_MEMORY_MB, SCRIPT_USES_MAX, SEND_CHARS, type ScriptInput, type ScriptOutcome, type ScriptTools } from "./routine-script.ts";
 import { callRefusal, runScript, watchMemory, SCRIPT_CALLS_AT_ONCE, SCRIPT_CALLS_PER_RUN, SCRIPTS_AT_ONCE, SCRIPTS_PER_BOT } from "./routine-script-runner.ts";
 import { scriptResult } from "./host/routine-scripts.ts";
 
@@ -17,6 +18,44 @@ const run = (code: string, extra: Partial<ScriptInput> = {}) => {
   const scan = scanScript(code);
   return runScript({ code, uses: scan.ok ? scan.uses : [], state: null, now: 1_000, runs: 0, tools: tools(), ...extra });
 };
+
+/** The runner's clocks, moved on by hand: its timers, the time it reads, and when its threads say they started. The threads
+ * themselves are real, so a loaded machine may take as long as it needs over a program. By these clocks each takes `startMs`
+ * to start. */
+function handClock(startMs = 0) {
+  const { bigint } = process.hrtime, { on } = EventEmitter.prototype;
+  let passed = 0n, started = 0;
+  const pass = (ms: number) => { passed += BigInt(ms) * 1_000_000n; vi.advanceTimersByTime(ms); };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const read = vi.spyOn(process.hrtime, "bigint").mockImplementation(() => bigint() + passed);
+  const heard = vi.spyOn(Worker.prototype as EventEmitter, "on").mockImplementation(function (this: EventEmitter, event, listener) {
+    return on.call(this, event, event !== "message" ? listener : (message: { started?: bigint }) => {
+      if (message.started === undefined) return listener(message);
+      pass(startMs);
+      listener({ started: message.started + passed });
+      started++;
+    });
+  });
+  const restore = () => { read.mockRestore(); heard.mockRestore(); vi.useRealTimers(); };
+  onTestFinished(restore);
+  return { pass, started: () => started, restore };
+}
+
+const LIMIT_MS = 20_000;
+/** Starts runs with a limit of LIMIT_MS and lets it pass at once when `there` holds, told how many have started. */
+async function atTheLimit(start: () => Promise<ScriptOutcome>[], there: (started: number) => boolean): Promise<ScriptOutcome[]> {
+  const clock = handClock();
+  let ended = 0;
+  const runs = start().map((one) => one.finally(() => { ended++; }));
+  await until(() => ended > 0 || there(clock.started()));
+  clock.pass(LIMIT_MS / 2);
+  await sleep(0);
+  expect(ended, "runs that ended before their limit").toBe(0);
+  clock.pass(LIMIT_MS / 2);
+  const outcomes = await Promise.all(runs);
+  clock.restore();
+  return outcomes;
+}
 
 describe("scanScript", () => {
   it("lists the tools a program calls, an app by name when it is written out", () => {
@@ -131,39 +170,19 @@ describe("runScript", () => {
   });
 
   it("stops at its limit when a tool never answers, and when the program never yields", async () => {
-    const stuck = tools({ app: () => new Promise(() => {}) });
-    // Long enough for the worker to start and send its call on a loaded runner, so the call is pending at the limit.
-    expect(await run("await tools.app('github', 'GITHUB_X', {});", { tools: stuck, timeoutMs: 5_000 })).toEqual({
+    let asked = false;
+    const stuck = tools({ app: () => { asked = true; return new Promise(() => {}); } });
+    expect(await atTheLimit(() => [run("await tools.app('github', 'GITHUB_X', {});", { tools: stuck, timeoutMs: LIMIT_MS })], () => asked)).toEqual([{
       ok: false,
-      error: "The script ran out of time (5 s).",
+      error: "The script ran out of time (20 s).",
       output: expect.stringMatching(/^tool calls: 0 finished, 1 pending \(app \d+ ms\)$/),
-    });
+    }]);
     expect(await run("while (true) {}", { timeoutMs: 1_000 })).toMatchObject({ ok: false, error: expect.stringContaining("ran out of time") });
   });
 
   it("counts its limit from when its thread is running, so a slow thread start is not charged to the program", async () => {
-    // The start is held past the limit, and the limit leaves seconds for a loaded runner to run the program itself.
-    vi.resetModules();
-    vi.doMock("node:worker_threads", async (importOriginal) => {
-      const real = await importOriginal<typeof import("node:worker_threads")>();
-      class SlowStart extends real.Worker {
-        private held = false;
-        override postMessage(...args: Parameters<InstanceType<typeof real.Worker>["postMessage"]>): void {
-          if (this.held) return super.postMessage(...args);
-          this.held = true;
-          setTimeout(() => super.postMessage(...args), 5_500);
-        }
-      }
-      return { ...real, Worker: SlowStart };
-    });
-    try {
-      const { runScript: runSlow } = await import("./routine-script-runner.ts");
-      expect(await runSlow({ code: "return { state: 1 };", uses: [], state: null, now: 1_000, runs: 0, tools: tools(), timeoutMs: 5_000 }))
-        .toEqual({ ok: true, state: 1 });
-    } finally {
-      vi.doUnmock("node:worker_threads");
-      vi.resetModules();
-    }
+    handClock(5_500);
+    expect(await run("return { state: 1 };", { timeoutMs: 5_000 })).toEqual({ ok: true, state: 1 });
   });
 
   /** Shifts the time a thread says it started by shiftMs; with together, hands that message over with the next one. */
@@ -313,19 +332,22 @@ describe("runScript", () => {
   });
 
   it("keeps bounded, redacted tool-call diagnostics on a hard timeout, and the run's limit still bounds a call's timeoutMs", async () => {
+    let asked = false;
     const never = tools({
-      fetch: ({ url }) => url.endsWith("/slow")
-        ? new Promise<never>(() => {})
-        : Promise.resolve({ status: 200, headers: {}, body: "{}" }),
+      fetch: ({ url }) => {
+        if (!url.endsWith("/slow")) return Promise.resolve({ status: 200, headers: {}, body: "{}" });
+        asked = true;
+        return new Promise<never>(() => {});
+      },
     });
-    const outcome = await run(`
+    const [outcome] = await atTheLimit(() => [run(`
       await fetch("https://api.example.com/fast");
       await fetch("https://api.example.com/slow", { timeoutMs: 60_000 });
       return { state: "never reached" };
-    `, { tools: never, timeoutMs: 1_000 });
+    `, { tools: never, timeoutMs: LIMIT_MS })], () => asked);
     expect(outcome).toEqual({
       ok: false,
-      error: "The script ran out of time (1 s).",
+      error: "The script ran out of time (20 s).",
       output: expect.stringMatching(/^tool calls: 1 finished, 1 pending \(fetch \d+ ms\)$/),
     });
     expect(JSON.stringify(outcome)).not.toContain("api.example.com");
@@ -333,10 +355,13 @@ describe("runScript", () => {
 
   it("never holds the server's thread: a regular expression that backtracks for hours ends at the limit", async () => {
     let beats = 0;
-    const heart = setInterval(() => { beats++; }, 100);
-    const outcome = await run("return { state: /^(a+)+$/.test('a'.repeat(40) + '!') };", { timeoutMs: 2_000 });
+    let heart: ReturnType<typeof setInterval> | undefined;
+    const [outcome] = await atTheLimit(() => [run("return { state: /^(a+)+$/.test('a'.repeat(40) + '!') };", { timeoutMs: LIMIT_MS })], (started) => {
+      if (started) heart ??= setInterval(() => { beats++; }, 100);
+      return beats > 5;
+    });
     clearInterval(heart);
-    expect(outcome).toEqual({ ok: false, error: "The script ran out of time (2 s)." });
+    expect(outcome).toEqual({ ok: false, error: "The script ran out of time (20 s)." });
     expect(beats, "the server's timers kept running while the script was stuck").toBeGreaterThan(5);
   });
 
@@ -374,7 +399,7 @@ async function until(ready: () => boolean, ms = 15_000): Promise<void> {
   const end = Date.now() + ms;
   while (!ready()) {
     if (Date.now() > end) throw new Error("timed out waiting");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await sleep(20);
   }
 }
 
@@ -565,10 +590,12 @@ describe("what a run may reach", () => {
   });
 
   it("lets a script wait out runs that take their whole limit, and never counts the wait as a failure", async () => {
-    const slow = Array.from({ length: SCRIPTS_AT_ONCE }, (_, i) => run("for (;;) {}", { timeoutMs: 2_000, owner: `slow-${i}` }));
-    const quick = [5, 6].map((i) => run(`return { state: ${i} };`, { timeoutMs: 2_000, owner: `quick-${i}` }));
-    for (const outcome of await Promise.all(slow)) expect(outcome).toEqual({ ok: false, error: "The script ran out of time (2 s)." });
-    const [five, six] = await Promise.all(quick);
+    const outcomes = await atTheLimit(() => [
+      ...Array.from({ length: SCRIPTS_AT_ONCE }, (_, i) => run("for (;;) {}", { timeoutMs: LIMIT_MS, owner: `slow-${i}` })),
+      ...[5, 6].map((i) => run(`return { state: ${i} };`, { timeoutMs: LIMIT_MS, owner: `quick-${i}` })),
+    ], (started) => started === SCRIPTS_AT_ONCE);
+    for (const outcome of outcomes.slice(0, SCRIPTS_AT_ONCE)) expect(outcome).toEqual({ ok: false, error: "The script ran out of time (20 s)." });
+    const [five, six] = outcomes.slice(SCRIPTS_AT_ONCE);
     expect(five).toMatchObject({ ok: true, state: 5 });
     expect(six).toMatchObject({ ok: true, state: 6 });
     const routine = { prompt: "p", schedule: { type: "interval", everyMinutes: 5, anchorAt: 0 }, scriptRun: { state: 4, runs: 3, failures: 0, outcome: "quiet", at: 0 } } as never;

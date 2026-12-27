@@ -106,6 +106,22 @@ describe("which SDK tenant a usage row was spent for", () => {
 });
 
 describe("who and which department a usage row was spent for", () => {
+  it("puts the department, the customer and the person on one row, each found its own way", () => {
+    const sections: Record<string, string> = { helpdesk: "Support", payroll: "Finance" }, installed: Record<string, string> = { helpdesk: "north" };
+    const { began, booked } = createUsageAttribution({ section: (botId) => sections[botId], tenant: (botId) => installed[botId], routineWriter: (id) => (id === "digest" ? ADA : undefined) });
+    began({ botId: "helpdesk", turnId: "turn-asked" });
+    began({ botId: "payroll", turnId: "turn-handed", parent: { threadId: "t", turnId: "turn-asked" } });
+    expect(booked(row("helpdesk", { kind: "user", email: ADA }, "turn-asked"))).toMatchObject({ section: "Support", tenant: "north", trigger: { email: ADA } });
+    expect(booked(row("payroll", { kind: "bot", botId: "helpdesk" }, "turn-handed", "turn-asked"))).toMatchObject({ section: "Finance", tenant: "north", trigger: { email: ADA } });
+    began({ botId: "payroll", turnId: "turn-after-the-wait", tenant: "north" });
+    expect(booked(row("payroll", { kind: "bot" }, "turn-after-the-wait"))).toMatchObject({ section: "Finance", tenant: "north" });
+    // The department is the one the bot is in at the end, the customer the one the turn started for.
+    began({ botId: "helpdesk", turnId: "turn-routine" });
+    sections.helpdesk = "Sales";
+    delete installed.helpdesk;
+    expect(booked(row("helpdesk", { kind: "routine", routineId: "digest" }, "turn-routine"))).toMatchObject({ section: "Sales", tenant: "north", trigger: { kind: "routine", email: ADA } });
+  });
+
   it("stamps the bot's department as it is when booked, and none for a blank one", () => {
     const attribute = world();
     expect(attribute(row("payroll", { kind: "owner" }))).toMatchObject({ section: "Finance" });

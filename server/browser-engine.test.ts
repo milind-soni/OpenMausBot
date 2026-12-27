@@ -174,8 +174,10 @@ describe("deleting one browser session's saved logins", () => {
       mkdirSync(join(browserProfileDirectory(session, home), "Default"), { recursive: true });
       writeFileSync(join(browserProfileDirectory(session, home), "Default", "Cookies"), "signed in");
     }
+    mkdirSync(browserProfileDirectory("work", home, "brave"));
     expect(await clearBrowserSessionState("fixture-browser", "work", options)).toBe(true);
     expect(existsSync(browserProfileDirectory("work", home))).toBe(false);
+    expect(existsSync(browserProfileDirectory("work", home, "brave"))).toBe(false);
     expect(readFileSync(join(browserProfileDirectory("work-client", home), "Default", "Cookies"), "utf8")).toBe("signed in");
   });
 
@@ -673,12 +675,12 @@ describe("finding the browser engine", () => {
   it("pins the native-verified Windows revision in both download and desktop manifests", () => {
     const asset = resolveAgentBrowserReleaseAsset("win32", "x64")!;
     expect(asset).toEqual({
-      target: "win32-x64", version: "0.36.0-omb.1",
-      asset: "agent-browser-win32-x64-0.36.0-omb.1.exe",
-      url: "https://github.com/milind-soni/OpenMausBot/releases/download/browser-engine-v0.36.0-omb.1/agent-browser-win32-x64-0.36.0-omb.1.exe",
-      bytes: 13806080, sha256: "33bee834f6a6072ec8688b0914726e0262874d758f69f27e8baf7eaac6b5ed15",
+      target: "win32-x64", version: "0.45.0-omb.1",
+      asset: "agent-browser-win32-x64-0.45.0-omb.1.exe",
+      url: "https://github.com/milind-soni/OpenMausBot/releases/download/browser-engine-v0.45.0-omb.1/agent-browser-win32-x64-0.45.0-omb.1.exe",
+      bytes: 22816256, sha256: "9bface7f9dfa5393a200636eff6984e4c0148cc9f5dc4d1dc28e7bfabb1219cd",
     });
-    expect(agentBrowserReleaseVersion(asset)).toBe("0.36.0-omb.1");
+    expect(agentBrowserReleaseVersion(asset)).toBe("0.45.0-omb.1");
     expect(browserBundleSpec("win32-x64").engine).toEqual({
       version: asset.version, asset: asset.asset, url: asset.url,
       bytes: asset.bytes, sha256: asset.sha256, executable: "agent-browser.exe",
@@ -690,23 +692,15 @@ describe("finding the browser engine", () => {
 
   it("does not reuse a pre-fix Windows managed install for a revised release", () => {
     const dataDir = join(tmpdir(), "omb-versioned-browser-fixture");
-    const old = join(dataDir, "tools", "agent-browser", "0.36.0", "agent-browser.exe");
+    const old = join(dataDir, "tools", "agent-browser", "0.36.0-omb.1", "agent-browser.exe");
     const revised = pinnedBinaryPath(dataDir, "win32", "x64");
-    expect(revised).toBe(join(dataDir, "tools", "agent-browser", "0.36.0-omb.1", "agent-browser.exe"));
+    expect(revised).toBe(join(dataDir, "tools", "agent-browser", "0.45.0-omb.1", "agent-browser.exe"));
     const files = new Set([old]);
     const options = { dataDir, platform: "win32" as const, arch: "x64", env: { PATH: "" }, exists: (file: string) => files.has(file) };
     expect(resolveAgentBrowserBinary(options)).toBeNull();
     files.add(revised);
-    expect(browserEngineStatus(options)).toMatchObject({ kind: "ready", binaryPath: revised, version: "0.36.0-omb.1" });
+    expect(browserEngineStatus(options)).toMatchObject({ kind: "ready", binaryPath: revised, version: "0.45.0-omb.1" });
     expect(resolveAgentBrowserBinary({ ...options, env: { PATH: "", OMB_AGENT_BROWSER_PATH: old } })).toBe(old);
-  });
-
-  it("retains default upstream versions and permits a pinned platform-specific asset URL", () => {
-    const official = resolveAgentBrowserReleaseAsset("linux", "x64")!;
-    expect(agentBrowserReleaseVersion(official)).toBe(AGENT_BROWSER_VERSION);
-    const revised = { ...official, version: "0.36.0-omb.1", url: "https://example.invalid/releases/download/fixed/fixture.exe" };
-    expect(agentBrowserReleaseVersion(revised)).toBe("0.36.0-omb.1");
-    expect(agentBrowserReleaseUrl(revised)).toBe(revised.url);
   });
 
   it.each(SUPPORTED_BROWSER_TARGETS)("uses the complete %s desktop bundle before old downloaded engines", (target) => {

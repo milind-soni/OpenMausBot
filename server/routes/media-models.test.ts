@@ -35,7 +35,7 @@ describe("the image and video models the chat's menu offers", () => {
     expect(openai.images[2]).toEqual({ provider: "openai", providerName: "OpenAI", model: "gpt-image-2", label: "GPT Image 2" });
     expect(openai.videos).toEqual([]);
     const gemini = await t.list({ tts: { geminiKey: "AIza-gemini" } });
-    expect(gemini.images.map((choice) => [choice.providerName, choice.model])).toEqual([["Gemini", "gemini-2.5-flash-image"], ["Gemini", "gemini-3.1-flash-image"], ["Gemini", "gemini-3-pro-image"]]);
+    expect(gemini.images.map((choice) => [choice.providerName, choice.model])).toEqual(IMAGE_MODEL_CHOICES.gemini.map((choice) => ["Gemini", choice.id]));
     const xai = await t.list({ xai: { key: "xai-secret" } });
     expect(xai.images.map((choice) => choice.model)).toEqual(["grok-imagine-image-2.0"]);
     const routed = await t.list({ openrouter: { key: "sk-or-v1-secret" } });

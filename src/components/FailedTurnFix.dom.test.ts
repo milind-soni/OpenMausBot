@@ -27,6 +27,8 @@ const { FailedTurnRow } = await import("./FailedTurnRow");
 
 const RETIRED = failedTurnTool("OpenAI has shut down the model gpt-5, so this bot can't answer with it.",
   { text: { key: "chat.notice.modelRetired", params: { provider: "OpenAI", model: "gpt-5", replacement: "gpt-6.2-sol", detail: "" } } });
+const noRoute = (model: string) => failedTurnTool(`OpenCode can't use the model ${model} here, so choose another model for this bot.`,
+  { text: { key: "chat.notice.modelNoRoute", params: { provider: "OpenCode", model } } });
 const NO_SUCH_MODEL = failedTurnTool("upstream HTTP 404: The model `gpt-5` does not exist or you do not have access to it. (model_not_found)");
 const RATE_LIMIT = failedTurnTool("OpenAI hit a rate limit (HTTP 429). Wait a minute, then run it again.");
 
@@ -72,8 +74,13 @@ async function pickFromRow(tool: ReturnType<typeof failedTurnTool>, threadId = "
   return fixture.dispatch.mock.calls.map(([action]) => action).find((action) => action.type === "setModel");
 }
 
-it.each([["shut down", RETIRED], ["unknown to the provider", NO_SUCH_MODEL]])("gives the bot itself another model when its own is %s", async (_what, tool) => {
+it.each([["shut down", RETIRED], ["unknown to the provider", NO_SUCH_MODEL], ["refused by its engine", noRoute("gpt-5")]])("gives the bot itself another model when its own is %s", async (_what, tool) => {
   expect(await pickFromRow(tool)).toMatchObject({ botId: "scout", threadId: "thread-scout", updateBotDefault: true, selection: { instanceId: "openai", model: "gpt-6.2-sol" } });
+});
+
+it("gives the bot itself another model when OpenCode refuses the one typed by hand", async () => {
+  fixture.bots = [{ ...fixture.bots[0]!, modelSelection: onModel("typed::chutes/gpt-5") }];
+  expect(await pickFromRow(noRoute("chutes/gpt-5"))).toMatchObject({ updateBotDefault: true, selection: onModel("gpt-6.2-sol") });
 });
 
 const onModel = (model: string) => ({ instanceId: "openai", model });
@@ -85,6 +92,7 @@ it.each([
   ["a conversation that chose the bot's own dead model for itself", RETIRED, "gpt-5", task("side", "gpt-5", false)],
   ["an old row, after the bot moved to a model that works", RETIRED, "gpt-6.1-terra", task("side", "gpt-6.1-terra", true)],
   ["the same, in the provider's words", NO_SUCH_MODEL, "gpt-6.1-terra", task("side", "gpt-6.1-terra", true)],
+  ["the same, refused by its engine", noRoute("gpt-5"), "gpt-6.1-terra", task("side", "gpt-6.1-terra", true)],
 ])("changes only the conversation for %s", async (_what, tool, botModel, side) => {
   fixture.bots = [{ ...fixture.bots[0]!, modelSelection: onModel(botModel), tasks: [side] }];
   expect(await pickFromRow(tool, "side")).toMatchObject({ threadId: "side", updateBotDefault: false, selection: onModel("gpt-6.2-sol") });

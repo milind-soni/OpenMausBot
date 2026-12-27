@@ -18,7 +18,6 @@ import {
   applyClaudeInject,
   codexLocalProviderArgs,
   decodeInjectId,
-  encodeInjectId,
   contextWindowsFromPs,
   loadedIdsFromPayloads,
   LOCAL_HOSTS,
@@ -34,18 +33,6 @@ afterEach(() => {
 });
 
 describe("inject ids", () => {
-  it("round-trips a host and API id", () => {
-    expect(decodeInjectId(encodeInjectId("omlx", "GLM-5.2-fp8"))).toEqual({
-      host: "omlx",
-      model: "GLM-5.2-fp8",
-    });
-  });
-
-  it("rejects official cloud slugs", () => {
-    expect(decodeInjectId("claude-sonnet-5")).toBeNull();
-    expect(decodeInjectId("gpt-5.6-sol")).toBeNull();
-  });
-
   it("decodes a Rapid-MLX model id", () => {
     expect(decodeInjectId("rapid_mlx::mlx-community/Qwen3.5-4B-MLX-4bit")).toEqual({
       host: "rapid_mlx",

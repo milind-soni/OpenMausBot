@@ -5,6 +5,8 @@ import { t } from "@/lib/i18n";
 import { useStoreSelector } from "@/state/store-select";
 import { teamChats } from "@/state/team-chats";
 import { setTeamSide } from "@/state/team-side";
+import { ResultDialog } from "./ResultDialog";
+import { PhoneHandoff } from "./PhoneHandoff";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Select } from "../Select";
 import { UndoToast, useTeamName } from "../bot-access/ShareBotButton";
@@ -21,6 +23,8 @@ export function ConversationShareDialogs() {
   const dialog = useConversationDialog();
   const teamName = useTeamName();
   const bot = useStoreSelector((s) => (dialog ? s.bots.find((candidate) => candidate.id === dialog.botId) : undefined));
+  if (dialog?.kind === "result") return <ResultDialog key={dialog.messageId} text={dialog.text} />;
+  if (dialog?.kind === "phone") return bot ? <PhoneHandoff target={dialog} /> : null;
   if (!dialog || !teamName || !bot) return null;
   const key = `${dialog.kind}:${dialog.threadId}:${dialog.kind === "memory" ? dialog.messageId : ""}`;
   if (dialog.kind === "memory") return <SaveToTeamMemory key={key} dialog={dialog} botName={bot.name} />;

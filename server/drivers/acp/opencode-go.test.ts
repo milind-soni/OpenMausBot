@@ -25,11 +25,11 @@ import {
   openCodeProviderKeysAllowed,
   openMausOwnsWorkingFolder,
   parseOpenCodeModelsOutput,
-  preferredOpenCodeModel,
   resetOpenCodeModelCache,
   setOpenCodeProviderKeyPolicy,
   surveyOpenCodeEfforts,
 } from "./opencode-go.ts";
+import { isFreeOfGoLimit, preferredOpenCodeFallback, preferredOpenCodeModel } from "./opencode-free-models.ts";
 import { ATTACHMENTS_DIR } from "../../attachments.ts";
 import { enginesBinDir, serverInstallFor } from "../../engine-install.ts";
 import { registerFallbackPathDir, registerPathDir, resetPathCacheForTests } from "../../env-path.ts";
@@ -607,6 +607,47 @@ describe("OpenCode catalog", () => {
       .toEqual({ limit: "model", limitModels: ["opencode-go/glm-5.3", "opencode-go/minimax-m3"] });
   });
 
+  it("leaves the Go plan's free models out of a Go limit", () => {
+    const catalog = parseOpenCodeModelsOutput([
+      "opencode-go/beam-contributor", JSON.stringify({ cost: { input: 0, output: 0 } }),
+      "opencode-go/iceman-contributor-free", JSON.stringify({ cost: { input: 0, output: 0 } }),
+      "opencode-go/muse-spark-1.3-contributor", JSON.stringify({ cost: { input: 0.1, output: 0.2 } }),
+      "opencode-go/glm-5.3", JSON.stringify({ cost: { input: 1, output: 2 } }),
+    ].join("\n"))!;
+    const said = "OpenCode Go weekly usage limit reached";
+    const paid = ["opencode-go/glm-5.3", "opencode-go/muse-spark-1.3-contributor"];
+    expect(openCodeLimitFacts(said, "opencode-go/glm-5.3", catalog).limitModels?.toSorted()).toEqual(paid);
+    // The list a restart or OpenCode 2 gives has no prices.
+    const unpriced = { default: "", options: catalog.options };
+    expect(openCodeLimitFacts(said, "opencode-go/glm-5.3", undefined, unpriced).limitModels?.toSorted()).toEqual(paid);
+    expect(openCodeLimitFacts(said, "opencode-go/beam-contributor", catalog).limitModels, "the model that was refused is held, free or not")
+      .toContain("opencode-go/beam-contributor");
+  });
+
+  it("never widens a Go limit to the account when every listed Go model is free", () => {
+    const catalog = parseOpenCodeModelsOutput([
+      "opencode/big-pickle", JSON.stringify({ cost: { input: 0, output: 0 } }),
+      "opencode-go/beam-contributor", JSON.stringify({ cost: { input: 0, output: 0 } }),
+    ].join("\n"))!;
+    for (const model of ["opencode/big-pickle", undefined]) {
+      expect(openCodeLimitFacts("OpenCode Go weekly usage limit reached", model, catalog))
+        .toEqual({ limit: "model", limitModels: ["opencode-go/beam-contributor"] });
+    }
+  });
+
+  it("holds a Go model that was free once its listing prices it", () => {
+    const priced = parseOpenCodeModelsOutput([
+      "opencode-go/beam-contributor", JSON.stringify({ cost: { input: 1, output: 2 } }),
+      "opencode-go/glm-5.3", JSON.stringify({ cost: { input: 1, output: 2 } }),
+    ].join("\n"))!;
+    expect(isFreeOfGoLimit("opencode-go/beam-contributor", priced)).toBe(false);
+    expect(isFreeOfGoLimit("opencode-go/beam-contributor")).toBe(true);
+    expect(isFreeOfGoLimit("opencode-go/glm-5.3")).toBe(false);
+    expect(openCodeLimitFacts("GoUsageLimitError", "opencode-go/glm-5.3", priced).limitModels).toContain("opencode-go/beam-contributor");
+    expect(openCodeLimitFacts("GoUsageLimitError", "opencode-go/glm-5.3", undefined, priced).limitModels, "while the list is read again")
+      .toContain("opencode-go/beam-contributor");
+  });
+
   // A usage limit on one provider's key holds that provider's models: Zen, OpenRouter and the other providers the
   // instance serves share nothing with it.
   it("holds a limit on one provider's key to that provider's models", () => {
@@ -844,6 +885,33 @@ describe("OpenCode catalog discovery from the ACP session", () => {
     expect(preferredOpenCodeModel(offered, "opencode/big-pickle", catalog!)).toBe("opencode/big-pickle");
     expect(preferredOpenCodeModel(["anthropic/claude-sonnet-5", "openai/gpt-6"], "openai/gpt-6")).toBe("openai/gpt-6");
     expect(preferredOpenCodeModel([], null)).toBe("");
+  });
+
+  it("never puts another model in the place of a paid, local or other provider's one", () => {
+    const offered = ["opencode/claude-sonnet-5-5", "opencode/deepseek-v4.1-flash-free"];
+    for (const wanted of ["opencode-go/deepseek-v4.1-flash", "opencode/claude-haiku-4", "openrouter/meta-llama/llama-3.3-70b-free", "ollama/qwen3"]) {
+      expect(preferredOpenCodeFallback(offered, "opencode/claude-sonnet-5-5", "opencode/deepseek-v4.1-flash-free", wanted), wanted).toBeNull();
+    }
+    expect(preferredOpenCodeFallback(offered, "opencode/claude-sonnet-5-5", "opencode/deepseek-v4.1-flash-free"))
+      .toBe("opencode/deepseek-v4.1-flash-free");
+  });
+
+  it("puts only a free model of OpenCode's in the place of a free one", () => {
+    const offered = ["opencode/claude-sonnet-5-5", "ollama/qwen3", "opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"];
+    for (const wanted of ["opencode/north-nano-code-free", "opencode-go/beam-contributor"]) {
+      expect(preferredOpenCodeFallback(offered, "opencode/claude-sonnet-5-5", "opencode/claude-sonnet-5-5", wanted), wanted).toBe("opencode/deepseek-v4.1-flash-free");
+    }
+    expect(preferredOpenCodeFallback(offered.slice(0, 3), "ollama/qwen3", "ollama/qwen3", "opencode/north-nano-code-free")).toBe("opencode/big-pickle");
+    expect(preferredOpenCodeFallback(offered.slice(0, 2), "ollama/qwen3", "ollama/qwen3", "opencode/north-nano-code-free")).toBeNull();
+    const priced = parseOpenCodeModelsOutput(["opencode/big-pickle", JSON.stringify({ cost: { input: 1, output: 2 } })].join("\n"))!;
+    expect(preferredOpenCodeFallback(offered, "opencode/claude-sonnet-5-5", "", "opencode/big-pickle")).toBe("opencode/deepseek-v4.1-flash-free");
+    expect(preferredOpenCodeFallback(offered, "opencode/claude-sonnet-5-5", "", "opencode/big-pickle", priced)).toBeNull();
+  });
+
+  it("keeps a free model the session is on while OpenCode still has it, though the session's list leaves it out", () => {
+    const beam = "opencode-go/beam-contributor", offered = ["opencode/deepseek-v4.1-flash-free"];
+    expect(preferredOpenCodeFallback(offered, beam, "", beam, catalog(beam, ...offered))).toBeNull();
+    expect(preferredOpenCodeFallback(offered, beam, "", beam, catalog(...offered))).toBe(offered[0]);
   });
 
   it("keeps price metadata on the list that stands in when both probes fail", async () => {
@@ -1291,9 +1359,9 @@ describe("OpenCode after a login added since its process started", () => {
     }
     resetOpenCodeModelCache();
   });
-  const open = async () => {
+  const open = async ({ held = false } = {}) => {
     const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-login-"));
-    const modelsFile = join(scratch, "models");
+    const modelsFile = join(scratch, "models"), gate = join(scratch, "gate");
     writeFileSync(modelsFile, "opencode/big-pickle");
     const driver = createOpenCodeDriver(async () => catalog("opencode/big-pickle", added));
     const instance = await driver.create({
@@ -1303,12 +1371,16 @@ describe("OpenCode after a login added since its process started", () => {
         HOME: scratch, USERPROFILE: scratch, XDG_CONFIG_HOME: scratch, XDG_DATA_HOME: join(scratch, "data"),
         FAKE_ACP_MODELS_FILE: modelsFile, FAKE_ACP_LAUNCH_COUNT_FILE: join(scratch, "launches"),
         FAKE_ACP_RPC_APPEND_FILE: join(scratch, "rpc.jsonl"),
+        ...(held ? { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gate } : {}),
       },
     });
     const recorder = recordEvents(instance.adapter);
     fixtures.push({ scratch, instance, recorder });
-    const run = async (model: string) => {
-      const { turnId } = await instance.adapter.sendTurn({ threadId: "t-login", text: "hello", model });
+    // Each conversation has a folder of its own: only then does another one join a process that already runs.
+    const run = async (model: string, threadId = "t-login") => {
+      const cwd = join(scratch, "conversations", threadId);
+      mkdirSync(cwd, { recursive: true });
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "hello", model, cwd });
       const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
       return { done, events: recorder.events.filter((event) => event.turnId === turnId) };
     };
@@ -1320,7 +1392,7 @@ describe("OpenCode after a login added since its process started", () => {
       mkdirSync(join(scratch, "data", "opencode"), { recursive: true });
       writeFileSync(join(scratch, "data", "opencode", "auth.json"), JSON.stringify({ openrouter: { type: "api", key: "sk-or-fixture" } }));
     };
-    return { run, launches, prompts, login, modelsFile };
+    return { run, launches, prompts, login, modelsFile, release: () => writeFileSync(gate, "") };
   };
 
   it("starts a fresh process once OpenCode's logins change, and runs the new model", async () => {
@@ -1334,18 +1406,112 @@ describe("OpenCode after a login added since its process started", () => {
     expect(f.launches()).toBe(2);
   });
 
-  it("never swaps a model the catalog lists for another one, and retries on a fresh process", async () => {
+  it.each([
+    ["in the same conversation", "t-login"],
+    ["in a new conversation, which joins the process that already runs", "t-new"],
+  ])("runs a model the catalog lists on a fresh process when the running one lacks it, %s", async (_where, threadId) => {
     const f = await open();
     expect((await f.run("opencode/big-pickle")).done).toMatchObject({ ok: true });
     writeFileSync(f.modelsFile, `opencode/big-pickle,${added}`);
-    const stale = await f.run(added);
-    expect(stale.done).toMatchObject({ ok: false });
-    expect(stale.events.some((event) => event.type === "runtime.notice")).toBe(false);
-    expect(stale.events.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining(added) });
-    expect(f.prompts()).toBe(1);
-    const retry = await f.run(added);
-    expect(retry.done).toMatchObject({ ok: true });
+    const { done, events } = await f.run(added, threadId);
+    expect(done).toMatchObject({ ok: true });
+    expect(events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
+    expect(events.filter((event) => event.type === "session.started").at(-1)).toMatchObject({ model: added });
+    expect(f.prompts()).toBe(2);
     expect(f.launches()).toBe(2);
+  });
+
+  it("leaves the old process to the conversations that run in it", async () => {
+    const f = await open({ held: true });
+    const first = f.run("opencode/big-pickle");
+    await expect.poll(f.prompts, { timeout: 15_000 }).toBe(1);
+    writeFileSync(f.modelsFile, `opencode/big-pickle,${added}`);
+    const second = f.run(added, "t-new");
+    await expect.poll(f.prompts, { timeout: 15_000 }).toBe(2);
+    f.release();
+    for (const { done } of await Promise.all([first, second])) expect(done).toMatchObject({ ok: true });
+    expect((await f.run("opencode/big-pickle")).done).toMatchObject({ ok: true });
+    expect(f.launches()).toBe(2);
+  });
+
+  it("starts one fresh process, then says so, when that one lacks the model too", async () => {
+    const f = await open();
+    expect((await f.run("opencode/big-pickle")).done).toMatchObject({ ok: true });
+    const { done, events } = await f.run(added);
+    expect(done).toMatchObject({ ok: false });
+    expect(events.filter((event) => event.type === "runtime.error")).toEqual([expect.objectContaining({
+      message: `OpenCode can't use the model ${added} here, so choose another model for this bot.`, unsent: true,
+    })]);
+    expect(f.prompts()).toBe(1);
+    expect(f.launches()).toBe(2);
+  });
+});
+
+// Recorded from opencode 2.4.5: session/load names the model the session ran on though its list, read with another login,
+// lacks it; a set of a model it lacks answers -32602; a prompt on one it can't run answers -32603 provider.no-route.
+describe("OpenCode when a session's list lacks the bot's model", () => {
+  const PAID = "opencode/claude-sonnet-5-5", FREE = "opencode/deepseek-v4.1-flash-free", GO = "opencode-go/deepseek-v4.1-flash", GONE = "opencode/north-nano-code-free";
+  const cleanups: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    for (const cleanup of cleanups.splice(0)) await cleanup();
+    resetOpenCodeModelCache();
+  });
+
+  /** One turn of a bot set to `wanted`; `on`: the model its session is on, a loaded one with `loaded`. */
+  const turn = async ({ wanted, app, session, on, loaded = false, refused }: { wanted: string; app: string[]; session: string[]; on: string; loaded?: boolean; refused?: unknown }) => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-unlisted-")), refusal = join(scratch, "refusal.json"), rpc = join(scratch, "rpc.jsonl"), dump = join(scratch, "dump");
+    if (refused) writeFileSync(refusal, JSON.stringify(refused));
+    const instance = await createOpenCodeDriver(async () => ({ ...catalog(...app), default: app.find((id) => id.endsWith("-free")) ?? app[0]! })).create({
+      instanceId: "opencode-unlisted", displayName: "OpenCode", enabled: true, config: { cli: FAKE_CLI, fullAuto: false, workspace: scratch },
+      environment: {
+        HOME: scratch, USERPROFILE: scratch, XDG_CONFIG_HOME: scratch, XDG_DATA_HOME: scratch, OPENCODE_API_KEY: "fixture-key",
+        FAKE_ACP_MODELS: session.join(","), [loaded ? "FAKE_ACP_LOADED_MODEL" : "AGY_ACP_DEFAULT_MODEL"]: on,
+        FAKE_ACP_RPC_APPEND_FILE: rpc, FAKE_ACP_DUMP: dump, ...(refused ? { FAKE_ACP_RPC_FAILURE_FILE: refusal } : {}),
+      },
+    });
+    const recorder = recordEvents(instance.adapter);
+    cleanups.push(async () => { recorder.stop(); await instance.dispose(); await removeTempDir(scratch); });
+    await instance.startupModelRefresh;
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-unlisted", text: "hello", model: wanted, ...(loaded ? { resumeCursor: "fake-acp-session" } : {}) });
+    const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    const said = recorder.events.flatMap((event) => event.type === "runtime.notice" || event.type === "runtime.error" ? [{ type: event.type, message: event.message, text: event.text }] : []);
+    const prompted = readFileSync(rpc, "utf8").trim().split("\n").some((line) => (JSON.parse(line) as { method: string }).method === "session/prompt");
+    const set = existsSync(`${dump}.config.json`) ? (JSON.parse(readFileSync(`${dump}.config.json`, "utf8")) as Array<{ params: { value: string } }>).map(({ params }) => params.value) : [];
+    return { ok: (done as { ok: boolean }).ok, ran: recorder.events.find((event) => event.type === "session.started")?.model, said, prompted, set };
+  };
+  const cannotUse = (model: string) => [{
+    type: "runtime.error", message: `OpenCode can't use the model ${model} here, so choose another model for this bot.`,
+    text: { key: "chat.notice.modelNoRoute", params: { provider: "OpenCode", model } },
+  }];
+
+  it("goes on with the model a loaded session is on", async () => {
+    expect(await turn({ wanted: GO, app: [GO, PAID, FREE], session: [PAID, FREE], on: GO, loaded: true }))
+      .toEqual({ ok: true, ran: GO, said: [], prompted: true, set: [] });
+  });
+
+  it("says that OpenCode can't use that model when the prompt is refused", async () => {
+    const refused = { code: -32603, message: `Internal error: Model unavailable: ${GO}`, data: { service: "session", errorName: "provider.no-route" } };
+    expect(await turn({ wanted: GO, app: [PAID, FREE], session: [PAID, FREE], on: GO, loaded: true, refused }))
+      .toEqual({ ok: false, ran: GO, said: cannotUse(GO), prompted: true, set: [] });
+  });
+
+  it.each([
+    ["the app's list still has it", [GO, PAID, FREE], [PAID, FREE]],
+    ["only another paid model is left", [PAID], [PAID]],
+    ["only free models are left", [FREE], [FREE]],
+  ])("sends nothing to another model in the place of a paid one, and says which to change: %s", async (_when, app, session) => {
+    expect(await turn({ wanted: GO, app, session, on: session[0]! }))
+      .toEqual({ ok: false, ran: session[0], said: cannotUse(GO), prompted: false, set: [] });
+  });
+
+  it.each([
+    ["new", { on: PAID }],
+    ["loaded", { on: GONE, loaded: true }],
+  ])("moves a bot from a free model that is gone to another free one, with a notice, in a %s session", async (_which, at) => {
+    expect(await turn({ wanted: GONE, app: [PAID, FREE], session: [PAID, FREE], ...at })).toEqual({
+      ok: true, ran: FREE, prompted: true, set: [FREE],
+      said: [{ type: "runtime.notice", message: expect.stringContaining(`no longer offers ${GONE}, so this conversation uses ${FREE}`), text: expect.objectContaining({ key: "chat.notice.acpModelFallback" }) }],
+    });
   });
 });
 
@@ -1769,18 +1935,19 @@ describe("OpenCode session variants", () => {
   });
 
   it.each(["opencode/x-preview-f-free", "opencode-go/ox-alpha-free"])(
-    "runs a retired saved model %s on the catalog default and says so once",
+    "runs a retired saved free model %s on another free one and says so once",
     async (retired) => {
-      const f = await fixture({ [model]: variantConfig(["low", "high"]) });
+      const free = "opencode/deepseek-v4.1-flash-free";
+      const f = await fixture({ [free]: variantConfig(["low", "high"]) }, { FAKE_ACP_MODELS: [model, free].join(",") });
       const first = await f.run({ model: retired, variant: "high" });
       expect(first.done).toMatchObject({ ok: true });
       const notices = first.events.filter((event) => event.type === "runtime.notice");
       expect(notices).toHaveLength(1);
       expect(notices[0]).toMatchObject({ message: expect.stringContaining(retired) });
-      expect(notices[0]).toMatchObject({ message: expect.stringContaining(model) });
-      expect(first.events.find((event) => event.type === "session.started")).toMatchObject({ model });
-      expect(first.events.filter((event) => event.type === "session.model-variants").at(-1)).toMatchObject({ model });
-      expect(f.calls()).toEqual([]);
+      expect(notices[0]).toMatchObject({ message: expect.stringContaining(free) });
+      expect(first.events.find((event) => event.type === "session.started")).toMatchObject({ model: free });
+      expect(first.events.filter((event) => event.type === "session.model-variants").at(-1)).toMatchObject({ model: free });
+      expect(f.calls().map(({ params }) => params.value)).toEqual([free]);
 
       const second = await f.run({ model: retired });
       expect(second.done).toMatchObject({ ok: true });

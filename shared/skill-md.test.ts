@@ -162,6 +162,12 @@ describe("shared/skill-md YAML frontmatter parsing", () => {
     if (!("error" in roundTripped)) expect(roundTripped.description).toBe(tricky);
   });
 
+  it("round-trips a description containing a carriage return", () => {
+    const description = "First\rSecond";
+    const raw = `---\nname: round-trip\ndescription: ${yamlFrontmatterValue(description)}\n---\n`;
+    expect(parseSkillMd(raw)).toMatchObject({ description });
+  });
+
   it("handles trailing spaces/tabs after block scalar headers, nested block scalars in metadata, and YAML comments", () => {
     const trailingSpace = [
       "---",

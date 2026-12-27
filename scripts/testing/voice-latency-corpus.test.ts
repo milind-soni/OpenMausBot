@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../../server/tts/speech-text.ts";
 import {
   buildCorpus,
-  CADENCE,
   CORPUS_PATH,
   corpusFixtureId,
   corpusJson,
@@ -71,11 +70,6 @@ describe("voice latency corpus fixture", () => {
       expect([...(capped[0] ?? "")].length, reply.id).toBeLessThanOrEqual(VOICE_FIRST_BLOCK_MAX_CHARS);
       expect(capped.join(" "), reply.id).toBe(toUtterances(reply.text).join(" "));
     }
-  });
-
-  it("documents the replay cadence both sides share", () => {
-    expect(CADENCE.chunkChars).toBeGreaterThan(0);
-    expect(CADENCE.intervalMs).toBeGreaterThan(0);
   });
 
   it("pins the gap threshold the protocol shares", () => {

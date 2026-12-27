@@ -20,7 +20,7 @@
 // Not started ahead: a bot's very first conversation (no launch to go by), a launch that mounts another computer (a
 // cloud or team computer's bearer is the turn's own), a team member's own apps, the person's own Claude Code setup or
 // dweb, a guest's or tool-scoped turn, and any host where engines wait for memory or memory is short.
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import type { ProviderAdapter, SendTurnInput } from "./contracts.ts";
 import { OPENED_PRESTART_IDLE_MS, PRESTART_IDLE_MS, PRESTART_MOST } from "./drivers/session-idle.ts";
@@ -38,6 +38,17 @@ export function bearerForGrants(credentials: SessionCredentials, threadId: strin
   const token = randomBytes(24).toString("hex");
   slots.set(slot, { grants, token });
   return token;
+}
+
+/** Whose bearer of `kind` an Authorization header carries: the bot and the conversation, whether or not a turn runs. */
+export function bearerHolder(credentials: SessionCredentials, authorization: string | undefined, kind: string): { botId: string; threadId: string } | null {
+  const got = Buffer.from(authorization ?? "");
+  for (const [threadId, slots] of credentials) for (const [slot, held] of slots) {
+    if (!slot.endsWith(` ${kind}`)) continue;
+    const expected = Buffer.from(`Bearer ${held.token}`);
+    if (got.length === expected.length && timingSafeEqual(got, expected)) return { botId: slot.slice(0, -kind.length - 1), threadId };
+  }
+  return null;
 }
 
 export interface EnginePrestartDeps {

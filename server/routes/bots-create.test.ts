@@ -20,7 +20,7 @@ beforeEach(() => {
   rmSync(DATA_DIR, { recursive: true, force: true });
 });
 
-function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"]; cfg?: Partial<AppConfig>; makeRefusal?: BotCreateRouteDeps["makeRefusal"] } = {}) {
+function fixture(options: Partial<Pick<BotCreateRouteDeps, "newBotComputer" | "maxWorkspaceBots" | "botLimitRaisable" | "makeRefusal">> & { cfg?: Partial<AppConfig> } = {}) {
   const store = new Store(() => sonnet);
   const asked: ModelSelection[] = [];
   const deps = {
@@ -31,7 +31,8 @@ function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"
     hostedWorkspace: false,
     hostedFullAccessRefusal: "",
     desktopManaged: true,
-    maxWorkspaceBots: 100,
+    maxWorkspaceBots: options.maxWorkspaceBots ?? 100,
+    botLimitRaisable: options.botLimitRaisable,
     paused: () => false,
     cloudOwnerKey: null,
     hostedModels: null,
@@ -104,6 +105,12 @@ describe("where a new bot works", () => {
     expect((await fixture({ newBotComputer: () => undefined }).create({ name: "Bea" })).computer).toBeUndefined();
     expect((await fixture().create({ name: "Cy" })).computer).toBeUndefined();
   });
+});
+
+it("refuses a bot past the limit, and names the setting that raises it where the server's operator can", async () => {
+  const refused = async (botLimitRaisable?: boolean) => (await fixture({ maxWorkspaceBots: 0, botLimitRaisable }).post({ name: "Ada" }));
+  expect(await refused(true)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/delete a bot you no longer need.*OMB_MAX_WORKSPACE_BOTS/) } });
+  expect((await refused()).body.error).not.toContain("OMB_MAX_WORKSPACE_BOTS");
 });
 
 describe("a new bot's MCP servers", () => {

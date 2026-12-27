@@ -47,7 +47,9 @@ function availableThread(task: NonNullable<Bot["tasks"]>[number]): boolean {
   return !task.routineRunId && !task.archivedAt && !task.closedBy;
 }
 
+/** Where a routine with no thread of its own reports next: the main thread someone set, else the thread `id` it last used. */
 export function previousResultsThread(bot: Bot | undefined, id: string | undefined): string | undefined {
+  if (bot?.mainThreadChosen) return bot.mainThreadId;
   return id && bot?.tasks?.find((task) => task.threadId === id && availableThread(task))?.threadId;
 }
 
@@ -71,7 +73,7 @@ export function ResultsDestination({ bot, value, allowCurrent = false, team, las
     <Select className="w-full" id={id} aria-describedby={`${id}-help`} disabled={!bot} value={value ?? (value === null ? "new" : "current")}
       onChange={(event) => onChange(event.target.value === "new" ? null : event.target.value === "current" ? undefined : event.target.value)}>
       {allowCurrent && <option value="current">{t("routines.results.keep")}</option>}
-      <option value="new">{lastTitle ? t("routines.results.previousNamed", { thread: lastTitle }) : t("routines.results.previous")}</option>
+      <option value="new">{bot?.mainThreadChosen ? t("routines.results.main") : lastTitle ? t("routines.results.previousNamed", { thread: lastTitle }) : t("routines.results.previous")}</option>
       {selectedMissing && <option value={value!} disabled>{t("routines.results.unavailable")}</option>}
       {groups.map((group) => {
         const members = tasks.filter((task) => group.id ? task.projectId === group.id : !bot?.projects?.some((project) => project.id === task.projectId));
@@ -80,7 +82,7 @@ export function ResultsDestination({ bot, value, allowCurrent = false, team, las
         </optgroup> : null;
       })}
     </Select>
-    <p id={`${id}-help`} className="text-[11px] leading-relaxed text-ink-secondary">{t("routines.results.previousHelp")}</p>
+    <p id={`${id}-help`} className="text-[11px] leading-relaxed text-ink-secondary">{bot?.mainThreadChosen ? t("routines.results.mainChosenHelp") : t("routines.results.previousHelp")}</p>
   </div>;
 }
 

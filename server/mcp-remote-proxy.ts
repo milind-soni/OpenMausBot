@@ -22,6 +22,7 @@ import {
   McpRpcError,
   REMOTE_MCP_CONFIG_ENV,
   RemoteMcpClient,
+  SERVER_UNREACHED,
   plainHttpProxyFetch,
   remoteMcpSpec,
 } from "./mcp-http.ts";
@@ -51,9 +52,8 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-const CREDENTIALS_REFUSED = "This MCP server refused its credentials (HTTP 401). If it uses a sign-in, send the message again: "
-  + "OpenMausBot refreshes sign-ins when a message starts. If it still fails, open Plugins → MCP servers and sign in to it again, "
-  + "or check its header values.";
+const CREDENTIALS_REFUSED = "This MCP server refused its credentials (HTTP 401). If it uses a sign-in, open Plugins → MCP servers "
+  + "and sign in to it again; otherwise check its header values there.";
 
 /** A refusal of our own: its words carry nothing remote, so they are relayed. */
 class Refusal extends Error {
@@ -399,7 +399,7 @@ async function handle(message: Json): Promise<void> {
     else if (failure instanceof McpRpcError) { code = failure.code ?? -32603; reason = remoteErrorText(failure.detail); }
     else if (failure instanceof McpHttpError && failure.status === 401) reason = CREDENTIALS_REFUSED;
     else if (failure instanceof McpHttpError && failure.kind === "status" && !signal.aborted) reason = remoteStatusText(failure.status, failure.responseDetail);
-    else if (failure instanceof McpHttpError && failure.kind === "network" && failure.message === "request failed" && !signal.aborted) reason = "Could not reach this MCP server. Check its URL and that it is online.";
+    else if (failure instanceof McpHttpError && failure.kind === "network" && failure.message === "request failed" && !signal.aborted) reason = SERVER_UNREACHED;
     else if (failure instanceof McpHttpError && failure.kind === "protocol" && !signal.aborted) reason = remoteErrorText(failure.message);
     else if (signal.aborted) { code = -32800; reason = "MCP request cancelled"; }
     if (!(failure instanceof Refusal) && !signal.aborted) process.stderr.write(`mcp-remote-proxy: ${message.method} failed: ${reason}\n`);

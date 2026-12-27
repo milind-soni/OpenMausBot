@@ -113,6 +113,14 @@ describe("the store side of waits", () => {
     expect(waitRunChat({ botId: "bot-1", resultsThreadId: "room" }, () => false, () => true)).toBeNull();
   });
 
+  it("keeps the customer a wait was for, and lets that follow-up join the chat only where any other may", () => {
+    host.followUp({ ...wait, followUp: "Deploy it.", tenant: "north", setBy: "person" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ waitTenant: "north", waitSetBy: "person", resultsThreadId: "t-1" });
+    elsewhere.followUp({ ...wait, followUp: "Deploy it.", tenant: "north", setBy: "person" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ waitTenant: "north", waitSetBy: "person" });
+    expect(enqueue.mock.lastCall![0]).not.toHaveProperty("resultsThreadId");
+  });
+
   it("hands the follow-up whose turn set the wait, and nothing when no record says", () => {
     host.followUp({ ...wait, followUp: "Deploy it.", setBy: "owner" });
     expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitSetBy: "owner" });

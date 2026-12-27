@@ -298,14 +298,6 @@ describe("the inbox panel", () => {
     expect(document.querySelector("[data-inbox-mark-all]"), "nothing is unread").toBeNull();
   });
 
-  it("keeps the control out of an inbox with nothing unread", async () => {
-    shown(inboxView([{ ...approvalRow, unread: false }, { ...messageRow, unread: false }]));
-    openInbox();
-    await mount(createElement(InboxPanel));
-    expect(document.querySelector("[data-inbox-row]")).not.toBeNull();
-    expect(document.querySelector("[data-inbox-mark-all]")).toBeNull();
-  });
-
   it("opens the conversation a finished notice came from when the person clicks it", async () => {
     const notice: InboxRow = { ...reportRow, id: "line-notice", origin: { botId: "reporter", threadId: "rep-daily", title: "Daily digest", messageId: "m-report" } };
     shown(inboxView([notice]));

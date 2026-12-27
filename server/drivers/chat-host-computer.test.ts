@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import type { SendTurnInput } from "../contracts.ts";
 import { HOST_COMPUTER_READY, HOST_COMPUTER_STAND_IN, hostComputerKey, hostComputerStartupMs } from "./chat-host-computer.ts";
 
 const FAKE = `
-  import { existsSync, writeFileSync } from "node:fs";
+  import { appendFileSync, existsSync, writeFileSync } from "node:fs";
   const { MODE, DELAY_MS, ANSWERED, GATE } = process.env;
   const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
   const reply = (message, result) => send({ jsonrpc: "2.0", id: message.id, result });
@@ -21,6 +21,7 @@ const FAKE = `
     while ((newline = buffer.indexOf("\\n")) !== -1) {
       const message = JSON.parse(buffer.slice(0, newline));
       buffer = buffer.slice(newline + 1);
+      appendFileSync(ANSWERED + ".received", message.method + "\\n");
       if (MODE === "silent") continue;
       if (MODE === "exit") process.exit(3);
       const answer = () => setTimeout(() => {
@@ -49,6 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await Promise.all(sessions.splice(0).map((session) => session.close().catch(() => {})));
   for (const dir of dirs.splice(0)) rmSync(dir, { force: true, recursive: true });
@@ -59,6 +61,8 @@ function computer(driver: string, env: Record<string, string> = {}) {
   const answered = join(dirs[0]!, `answered-${randomUUID()}`);
   return {
     answered,
+    /** The methods its server has read so far. */
+    received: () => readFileSync(`${answered}.received`, "utf8").trim().split("\n"),
     server: {
       command: process.execPath, args: [script], scope: "local-computer" as const, platform: "win32" as const,
       env: { OMB_CUA_COMMAND: driver, OMB_CUA_ARGS: '["mcp"]', OMB_CUA_PLATFORM: "win32", OMB_CONTROL_TOKEN: randomUUID(), ANSWERED: answered, ...env },
@@ -91,18 +95,33 @@ describe("this desktop's own computer in a chat turn", () => {
   });
 
   it("is not skipped when slow, and the next turn lists its last tools after a short wait and its first call waits for the start", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const driver = `slow-${randomUUID()}`;
-    const cold = await mount(computer(driver, { DELAY_MS: "1500" }).server, 10_000, 20_000);
+    /** Mounts a computer that answers only after `open`, and moves the clock `ms` on once it was asked to start. */
+    const mountHeld = async (ms: number) => {
+      const gate = join(dirs[0]!, `gate-${randomUUID()}`);
+      const held = computer(driver, { GATE: gate });
+      const mounted = mount(held.server, 10_000, 20_000);
+      await vi.waitFor(() => expect(held.received()).toContain("initialize"), 10_000);
+      await vi.advanceTimersByTimeAsync(ms);
+      return { ...held, mounted, open: () => writeFileSync(gate, "") };
+    };
+    const first = await mountHeld(1_500);
+    first.open();
+    const cold = await first.mounted;
     expect(cold.skipped).toEqual([]);
     expect(names(cold)).toEqual(["computer_write"]);
 
-    const second = computer(driver, { DELAY_MS: "6000" });
-    const warm = await mount(second.server, 10_000, 20_000);
+    const second = await mountHeld(6_000);
+    const warm = await second.mounted;
     expect(existsSync(second.answered)).toBe(false);
     expect(warm.skipped).toEqual([]);
     expect(names(warm)).toEqual(["computer_write"]);
-    await expect(warm.execute("computer_write", { value: "x" }, controller.signal)).resolves.toMatchObject({ ok: true, text: "recorded:x" });
+    const call = warm.execute("computer_write", { value: "x" }, controller.signal);
+    second.open();
+    await expect(call).resolves.toMatchObject({ ok: true, text: "recorded:x" });
     expect(existsSync(second.answered)).toBe(true);
+    expect(second.received()).toEqual(["initialize", "notifications/initialized", "tools/list", "tools/call"]);
   }, 30_000);
 
   it("on a first start slower than the turn's wait, goes on with a stand-in that waits for it and then lists the real tools beside the runtime's own", async () => {

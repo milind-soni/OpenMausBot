@@ -257,6 +257,27 @@ describe("the switch follows the conversation by the message box", () => {
     expect(stored.get("omb.team-side.team-acme.ada@acme.test")).not.toBe("team");
   });
 
+  it("goes back only once the Skills window over the chat is closed", () => {
+    const asked = { revealThread: { threadId: "ada-own", nonce: 1 } };
+    box(acme(asked), { bot: bot({ threadId: "ada-own" }) });
+    box(acme({ ...asked, skillsFinder: {} }), { bot: bot({ threadId: "scout-main" }) });
+    expect(fixture.dispatch, "a chat opened behind the window would close it").not.toHaveBeenCalled();
+    box(acme(asked), { bot: bot({ threadId: "scout-main" }) });
+    expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: "scout", threadId: "ada-own" });
+    expect(checked()).toBe("me");
+    expect(savedTeamSide()).toBe("me");
+  });
+
+  it("leaves the side chosen on a phone's list, which opens nothing, when the Skills window was only open for a while", () => {
+    const own = bot({ threadId: "ada-own" });
+    box(acme({ bots: [own, MINE] }), { bot: own });
+    act(() => setTeamSide("team"));
+    box(acme({ bots: [own, MINE], skillsFinder: {} }), { bot: own });
+    box(acme({ bots: [own, MINE] }), { bot: own });
+    expect(checked()).toBe("team");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
   it("stays in a conversation that is shared while it is on screen, and shows its new side", () => {
     const own = bot({ threadId: "ada-own" });
     box(acme({ bots: [own, MINE] }), { bot: own });

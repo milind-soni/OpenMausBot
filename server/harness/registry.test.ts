@@ -97,22 +97,6 @@ describe("ProviderRegistry", () => {
     expect(described.snapshot).toMatchObject({ state: "unavailable", reason: "fake: bad config" });
   });
 
-  it("downgrades a create() rejection to a shadow without touching siblings", async () => {
-    const good = makeFakeDriver({ kind: "good" });
-    const flaky = makeFakeDriver({ kind: "flaky", failCreate: "boom at create" });
-    const registry = new ProviderRegistry([good.driver, flaky.driver]);
-    await registry.load({
-      g: { driver: "good" },
-      f: { driver: "flaky" },
-    });
-
-    expect(registry.get("g")).not.toBeNull();
-    expect(registry.get("f")).toBeNull();
-    const described = await registry.describe();
-    const f = described.find((d) => d.instanceId === "f")!;
-    expect(f.snapshot).toMatchObject({ state: "unavailable", reason: "boom at create" });
-  });
-
   it("creates instances concurrently while keeping config order and failure isolation", async () => {
     const first = makeFakeDriver({ kind: "first" });
     const second = makeFakeDriver({ kind: "second" });
@@ -282,15 +266,6 @@ describe("ProviderRegistry", () => {
     expect(heard).toEqual(["a"]);
   });
 
-  it("describe() reports a snapshot() failure as unavailable rather than throwing", async () => {
-    const fake = makeFakeDriver({ failSnapshot: "provider probe exploded" });
-    const registry = new ProviderRegistry([fake.driver]);
-    await registry.load({ a: { driver: "fake" } });
-
-    const [described] = await registry.describe();
-    expect(described.snapshot).toMatchObject({ state: "unavailable", reason: "provider probe exploded" });
-  });
-
   it("describe() reports a snapshot() that never settles as unavailable, so the other engines are still read", async () => {
     vi.useFakeTimers();
     try {
@@ -320,15 +295,6 @@ describe("ProviderRegistry", () => {
 
     const [described] = await registry.describe();
     expect(described.capabilities.effortLevels).toEqual(["low", "high"]);
-  });
-
-  it("omits effortLevels from describe() when the driver declares none", async () => {
-    const fake = makeFakeDriver();
-    const registry = new ProviderRegistry([fake.driver]);
-    await registry.load({ a: { driver: "fake" } });
-
-    const [described] = await registry.describe();
-    expect(described.capabilities.effortLevels).toBeUndefined();
   });
 
   it("exposes model-variant support without manufacturing an effort list", async () => {

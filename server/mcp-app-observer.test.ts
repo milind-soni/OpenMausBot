@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -337,20 +337,3 @@ describe("OMB's own client and the UI extension", () => {
   });
 });
 
-// Keep the scratch helpers honest: a write the gate's fake logs is readable.
-it("the fake app server logs every frame it is sent", async () => {
-  const scratch = mkdtempSync(join(tmpdir(), "omb-app-observer-"));
-  try {
-    const log = join(scratch, "frames.jsonl");
-    writeFileSync(log, "");
-    const fake = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", FAKE_APP], { stdio: "pipe", env: { ...process.env, FAKE_APP_LOG: log } });
-    const lines = createInterface({ input: fake.stdout })[Symbol.asyncIterator]();
-    fake.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: BOARD_URI } })}\n`);
-    const read = JSON.parse((await lines.next()).value as string);
-    expect(read.result.contents[0]).toMatchObject({ uri: BOARD_URI, mimeType: APP_MIME, _meta: { ui: { prefersBorder: true } } });
-    expect(readFileSync(log, "utf8")).toContain("resources/read");
-    const closed = once(fake, "close"); fake.kill(); await closed;
-  } finally {
-    await removeTempDir(scratch);
-  }
-});

@@ -4,9 +4,11 @@
 // volume as it is now and when the owner may ask for a pass; POST /api/diagnostics/storage/measure asks for one. POST /api/diagnostics/launch: the desktop app's main process and its page each hand in their part
 // of the launch record (perf/launch-timings.ts), which keeps only checked numbers and fixed codes. GET /api/diagnostics/memory-pressure:
 // turns running and waiting for room, the idle engines kept, and the kernel's memory pressure now and since start, watched
-// in report-only form (memory-pressure.ts), numbers only; null where turns never wait for room. All admin scope (request-auth's default), so on a Cloud home a bot's shell, a service-trust
+// in report-only form (memory-pressure.ts), numbers only; null where turns never wait for room. GET /api/diagnostics/system: the machine's memory, CPU and disk
+// (system-resources.ts) for the desktop rail's ring, numbers only. All admin scope (request-auth's default), so on a Cloud home a bot's shell, a service-trust
 // loopback caller, never reaches them.
 import type { MemoryPressureReport } from "../memory-pressure.ts";
+import type { SystemResources } from "../system-resources.ts";
 import type { BotFootprintReport } from "../perf/bot-footprint.ts";
 import type { StorageReport, VolumeBytes } from "../perf/disk-usage.ts";
 import type { MeasureAnswer } from "../perf/storage-measure.ts";
@@ -19,6 +21,7 @@ export const STORAGE_MEASURE_PATH = "/api/diagnostics/storage/measure";
 
 export const LAUNCH_PATH = "/api/diagnostics/launch";
 export const MEMORY_PRESSURE_PATH = "/api/diagnostics/memory-pressure";
+export const SYSTEM_PATH = "/api/diagnostics/system";
 const LAUNCH_BODY_MAX = 16 * 1024;
 
 export interface StorageViewDeps {
@@ -36,7 +39,7 @@ export interface MemoryPressureView {
 }
 
 export function createPerfDiagnosticsRoutes(deps: { text(): string; bots?(): BotFootprintReport | null; storage?(): StorageReport | null; launch?(part: unknown): { ok: boolean; complete: boolean } | null;
-  memoryPressure?(): MemoryPressureView | null } & StorageViewDeps): RouteHandler {
+  memoryPressure?(): MemoryPressureView | null; system?(): SystemResources | Promise<SystemResources> } & StorageViewDeps): RouteHandler {
   return async ({ req, res, path, method, json, readBody }) => {
     if (method === "POST" && path === STORAGE_MEASURE_PATH) {
       res.setHeader("cache-control", "no-store");
@@ -48,8 +51,9 @@ export function createPerfDiagnosticsRoutes(deps: { text(): string; bots?(): Bot
       const noted = deps.launch ? deps.launch(await readBody(req, LAUNCH_BODY_MAX).catch(() => null)) : null;
       return json(res, noted ? 200 : 404, noted ?? { ok: false, complete: false });
     }
-    if (method !== "GET" || (path !== PERF_DIAGNOSTICS_PATH && path !== BOT_FOOTPRINT_PATH && path !== STORAGE_PATH && path !== MEMORY_PRESSURE_PATH)) return PASS;
+    if (method !== "GET" || (path !== PERF_DIAGNOSTICS_PATH && path !== BOT_FOOTPRINT_PATH && path !== STORAGE_PATH && path !== MEMORY_PRESSURE_PATH && path !== SYSTEM_PATH)) return PASS;
     res.setHeader("cache-control", "no-store");
+    if (path === SYSTEM_PATH) return json(res, 200, systemBody((await deps.system?.()) ?? null));
     if (path === MEMORY_PRESSURE_PATH) return json(res, 200, memoryPressureBody(deps.memoryPressure?.() ?? null));
     if (path === BOT_FOOTPRINT_PATH) return json(res, 200, { bots: deps.bots?.() ?? null });
     if (path === STORAGE_PATH) return json(res, 200, await storageBody(deps));
@@ -61,6 +65,14 @@ async function storageBody(deps: { storage?(): StorageReport | null } & StorageV
   const storage = deps.storage?.() ?? null;
   if (!storage || !deps.storageNow) return { storage };
   return { storage, now: await deps.storageNow().catch(() => null), measureInS: deps.storageMeasureInS?.() ?? null, ...(deps.serverId ? { server: deps.serverId } : {}) };
+}
+
+/** Only the numbers named here, whatever else the reading carries. */
+function systemBody(reading: SystemResources | null) {
+  if (!reading) return null;
+  const { memory, cpu, disk, at } = reading;
+  return { memory: { totalBytes: memory.totalBytes, freeBytes: memory.freeBytes }, cpu: { cores: cpu.cores, usedPercent: cpu.usedPercent },
+    disk: disk && { totalBytes: disk.totalBytes, freeBytes: disk.freeBytes }, at };
 }
 
 /** Only the numbers named here, whatever else the source carries. */

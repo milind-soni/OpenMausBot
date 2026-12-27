@@ -63,13 +63,13 @@ export async function deleteSecret(id: string): Promise<string[]> {
 export function parseEnv(text: string): Array<{ name: string; value: string }> {
   const found = new Map<string, string>();
   for (const line of text.split(/\r?\n/u)) {
-    const match = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*?)\s*$/u.exec(line);
+    const match = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=([\s\S]*)$/u.exec(line);
     if (!match) continue;
     const raw = match[2]!;
     // A backslash escapes only inside double quotes; single quotes and backticks keep it as typed (C:\dir\). Each
     // character is consumed by one alternative only, so an unclosed quote cannot make the matcher backtrack exponentially.
-    const quoted = /^(?:"((?:\\.|[^"\\])*)"|'([^']*)'|`([^`]*)`)\s*(?:#.*)?$/u.exec(raw);
-    const value = quoted ? (quoted[1] !== undefined ? quoted[1].replace(/\\n/gu, "\n").replace(/\\(["\\])/gu, "$1") : (quoted[2] ?? quoted[3])!) : raw.replace(/\s+#.*$/u, "").trim();
+    const quoted = /^(?:"((?:\\.|[^"\\])*)"|'([^']*)'|`([^`]*)`)\s*(?:#.*)?$/u.exec(raw.trimStart());
+    const value = quoted ? (quoted[1] !== undefined ? quoted[1].replace(/\\n/gu, "\n").replace(/\\(["\\])/gu, "$1") : (quoted[2] ?? quoted[3])!) : raw.split(/\s#/u, 1)[0]!.trim();
     if (value) found.set(match[1]!, value);
   }
   return [...found].map(([name, value]) => ({ name, value }));

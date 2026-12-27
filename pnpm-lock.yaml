@@ -128,6 +128,9 @@ importers:
       jose:
         specifier: 6.2.10
         version: 6.2.10
+      jpeg-js:
+        specifier: 0.4.4
+        version: 0.4.4
       katex:
         specifier: ^0.16.47
         version: 0.16.47
@@ -146,9 +149,15 @@ importers:
       mdast-util-from-markdown:
         specifier: ^2.0.3
         version: 2.0.3
+      mdast-util-gfm:
+        specifier: ^3.1.0
+        version: 3.1.0
       mermaid:
         specifier: ^12.1.0
         version: 12.1.0
+      micromark-extension-gfm:
+        specifier: ^3.0.0
+        version: 3.0.0
       nodemailer:
         specifier: 10.3.1
         version: 10.3.1
@@ -194,6 +203,9 @@ importers:
       shiki:
         specifier: ^4.4.3
         version: 4.4.3
+      string-width:
+        specifier: ^8.3.0
+        version: 8.3.0
       sucrase:
         specifier: 3.35.1
         version: 3.35.1
@@ -246,6 +258,9 @@ importers:
       '@types/jmespath':
         specifier: 0.15.2
         version: 0.15.2
+      '@types/mdast':
+        specifier: ^4.0.4
+        version: 4.0.4
       '@types/node':
         specifier: ^26.2.0
         version: 26.2.0
@@ -4325,6 +4340,9 @@ packages:
 
   jose@6.2.10:
     resolution: {integrity: sha512-iiW7J9qRFlGxvCOIBDBDxFePQSn7ZMAnrYGhrrOo6siO/MIqwfyilLR27pkfDgUk+raLuzADS8A3S/KLBisc0g==}
+
+  jpeg-js@0.4.4:
+    resolution: {integrity: sha512-WZzeDOEtTOBK4Mdsar0IqEU5sMr3vSV2RqkAIzUEV2BHnUfKGyswWFPFwK5EeDo93K3FohSHbLAjj0s1Wzd+dg==}
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -9947,6 +9965,8 @@ snapshots:
   jmespath@0.16.0: {}
 
   jose@6.2.10: {}
+
+  jpeg-js@0.4.4: {}
 
   js-tokens@4.0.0: {}
 

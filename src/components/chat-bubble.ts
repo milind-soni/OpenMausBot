@@ -1,7 +1,9 @@
+import { isPinnedSignIn } from "@/lib/pinned-sign-in";
+import { roomActivityVisible } from "@/lib/room-activity";
 import { cn } from "@/lib/cn";
 import { failedTurnCause } from "@/lib/failed-turn";
-import { isStatusActivity } from "@/lib/activity-runs";
-import { isPlanStep } from "@/lib/task-plan";
+import { foldable, groupActivityRuns, isStatusActivity, roomTurnFolds } from "@/lib/activity-runs";
+import { isPlanStep, taskPlans } from "@/lib/task-plan";
 import { automationNote } from "@/lib/automation-note";
 import { peerLine, peerRequest } from "@/lib/peer-message";
 import { localDay } from "@/lib/transcript-derivations";
@@ -63,14 +65,76 @@ export function isBotTextRow(message: Message, botId: string): boolean {
   return bubbleGroup(message, botId) === "bot";
 }
 
-/** A transcript row that draws nothing: a reaction, MausBot's follow-up (drawn under its intro), or a tool step or work
- * summary while tool calls are hidden. A plan step stays: it is the plan card. */
+/** A skill change already answered or expired ("Skill updated · Allowed"): a receipt, shown with the rest of the tool
+ * activity. One the bot applied on its own stays, because Undo and Share are only on its line, and so does one that says
+ * what went wrong. */
+export function settledSkillCard(message: Message): boolean {
+  const card = message.kind === "options" ? message.card : undefined;
+  if (!card || !(card.skillRequest || card.skillBatch) || !(card.answered || card.expired === true)) return false;
+  return !card.autoApplied && !card.held && !card.skillBatch?.items.some((item) => item.status === "failed");
+}
+
+/** A transcript row that draws nothing: a reaction, MausBot's follow-up (drawn under its intro), or a tool step, work
+ * summary or settled skill card while tool calls are hidden. A plan step stays: it is the plan card. */
 export function quietRow(message: Message, showToolCalls: boolean): boolean {
   if (message.reaction || message.helperFollowup) return true;
-  if (message.kind === "digest") return !showToolCalls;
+  if (message.kind === "digest" || settledSkillCard(message)) return !showToolCalls;
   if (message.kind !== "activity" || showToolCalls) return false;
   if (isPlanStep(message) || message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || isStatusActivity(message)) return false;
   return !(message.tool && failedTurnCause(message.tool.name) !== null);
+}
+
+const tailAnchor = (showTools: boolean, room = false) => (message: Message) => {
+  if (message.kind === "subagent" || quietRow(message, showTools)) return false;
+  if (message.kind === "signin") return !!message.signIn && (!room || !!message.from?.botId) && !isPinnedSignIn(message);
+  if (room && message.kind === "activity" && !roomActivityVisible(message, showTools)) return false;
+  if (message.kind === "text" && message.role !== "user" && !message.attachments?.length &&
+      !message.template && !message.publishedPage && (room || !message.media) && isPureLeakedSystemHarnessMessage(message.text)) return false;
+  return !foldable(message) || (!room && isPlanStep(message));
+};
+
+export const transcriptTailAnchor = {
+  withTools: tailAnchor(true), withoutTools: tailAnchor(false),
+  roomWithTools: tailAnchor(true, true), roomWithoutTools: tailAnchor(false, true),
+};
+
+export function roomItems(messages: Message[], showTools: boolean, hidden: ReadonlySet<string>) {
+  return groupActivityRuns(messages.filter(message =>
+    !hidden.has(message.id) && (showTools || !settledSkillCard(message)) &&
+    (message.kind !== "activity" || roomActivityVisible(message, showTools))));
+}
+
+export function roomTailAnchor(messages: Message[], showTools: boolean) {
+  if (!showTools) return transcriptTailAnchor.roomWithoutTools;
+  let standalone: Set<string> | undefined;
+  return (message: Message) => {
+    if (transcriptTailAnchor.roomWithTools(message)) return true;
+    if (!isPlanStep(message) || quietRow(message, true)) return false;
+    if (!standalone) {
+      const items = roomItems(messages, true, roomTurnFolds(messages).hiddenIds);
+      standalone = new Set(items.flatMap(item => item.kind === "message" ? [item.message.id] : []));
+    }
+    return standalone.has(message.id);
+  };
+}
+
+export function chatTailAnchor(messages: readonly Message[], liveTools: ReadonlySet<string>, showTools: boolean) {
+  const independent = showTools ? transcriptTailAnchor.withTools : transcriptTailAnchor.withoutTools;
+  let hidden: Set<string> | undefined;
+  return (message: Message) => {
+    if (!independent(message)) return false;
+    if (!isPlanStep(message) && !isCancelledTranscriptRow(message)) return true;
+    if (!hidden) {
+      hidden = new Set<string>();
+      for (const plan of taskPlans(messages)) {
+        if (plan.steps.length && plan.stopped) hidden.add(plan.stopped.id);
+        if (!plan.steps.length && !liveTools.has(plan.ids.at(-1)!)) {
+          for (const id of plan.ids) hidden.add(id);
+        }
+      }
+    }
+    return !hidden.has(message.id);
+  };
 }
 
 export interface TranscriptSlot {
@@ -151,7 +215,8 @@ export function simpleRowLayout(items: readonly TranscriptItem[], { botId, showT
     const group = isCancelledTranscriptRow(m) || (speaker && m.inbox?.reason === "shared") ? null : bubbleGroup(m, botId);
     const hidden = !group && (quietRow(m, showToolCalls) || (m.role === "bot" && m.kind === "text" && !m.publishedPage && !m.template && !peerRequest(m, botId) && isPureLeakedSystemHarnessMessage(m.text) && !m.attachments?.length));
     const sender = m.role === "bot" && !peerLine(m) && !peerRequest(m, botId) ? botId : null;
-    const person = group !== "user" ? null : speaker ? speaker(m) : m.sender?.id ?? m.sender?.name ?? null;
+    const person = group === "bot" ? m.from?.botId ?? botId
+      : group === "user" ? (speaker ? speaker(m) : m.sender?.id ?? m.sender?.name ?? null) : null;
     return { group, hidden, breakBefore: stamped || i === 0 || Boolean(m.automation) || (Boolean(m.inbox) && Boolean(speaker)), breakAfter: Boolean(m.setupOffer) && !speaker, stamped, sender, person, card: Boolean(m.media) };
   });
   const belowDivider = dividerAt >= 0 && slots[dividerAt]!.hidden ? slots.findIndex((slot, i) => i > dividerAt && !slot.hidden) : -1;

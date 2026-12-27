@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as atomic from "../atomic.ts";
 import type { Notification } from "../../shared/notification.ts";
 import { ADA, key, BEN, CARL, CLEO, session, teamInbox } from "../testing/team-inbox-fixture.ts";
 import { PERSON_INBOX_FILE } from "./person-inbox.ts";
@@ -31,6 +32,16 @@ describe("pending assistant answers", () => {
     };
     return { f, inbox, row, complete };
   };
+
+  it("keeps a pending answer when its source is marked read on archive", async () => {
+    const { f, inbox, complete } = await pending();
+    const ben = key(BEN.email);
+    const ids = f.team.inbox.archiveItems(ben, "cleo-private");
+    expect(ids).toHaveLength(1);
+    f.team.inbox.archiveSeen(ben, "cleo-private", ids);
+    await complete();
+    expect(f.lines(inbox)[0]!.inbox!.answers).toEqual([expect.objectContaining({ by: "assistant", text: "Ben is free tomorrow." })]);
+  });
 
   it.each(['{"answer":"Ben is free tomorrow."}', '{"wait":true}'])("silently drops a result after the person replied (%s)", async (answer) => {
     const { f, inbox, row, complete } = await pending();
@@ -458,4 +469,50 @@ describe("why a line is here", () => {
     expect(row).toMatchObject({ text: "Cleo wrote in “Launch”." });
     expect(row!.reason).toBeUndefined();
   });
+});
+
+it("archives only the reader's original room copies and preserves them on a failed save", () => {
+  const f = fixture();
+  const ben = key(BEN.email), cleo = key(CLEO.email);
+  const post = (person: string, text: string) => f.team.inbox.deliver(person, {
+    kind: "message", from: { name: "Scout", botId: "scout" }, text, title: text, notify: "mention",
+    origin: { botId: "scout", threadId: "room-thread", groupId: "room" },
+  });
+  post(ben, "first");
+  post(cleo, "other reader");
+  const ids = f.team.inbox.archiveItems(ben, "room-thread");
+  expect(ids).toHaveLength(1);
+  post(ben, "later");
+  const apply = () => f.team.inbox.archiveSeen(ben, "room-thread", ids);
+  const file = join(f.dataDir, PERSON_INBOX_FILE);
+  const before = readFileSync(file);
+  const write = vi.spyOn(atomic, "writeFileAtomic").mockImplementationOnce(() => { throw new Error("disk full"); });
+  try {
+    expect(apply).toThrow();
+    expect(f.team.inbox.unseen(ben)).toHaveLength(2);
+    expect(readFileSync(file)).toEqual(before);
+  } finally {
+    write.mockRestore();
+  }
+  apply();
+  f.restart();
+  apply();
+  expect(f.team.inbox.unseen(ben).map((item) => item.text)).toEqual(["later"]);
+  expect(f.team.inbox.unseen(cleo).map((item) => item.text)).toEqual(["other reader"]);
+});
+
+it("keeps a later manual unread across archive recovery", () => {
+  const f = fixture();
+  const ben = key(BEN.email);
+  f.team.inbox.deliver(ben, {
+    kind: "message", from: { name: "Scout", botId: "scout" }, text: "first", title: "first", notify: "mention",
+    origin: { botId: "scout", threadId: "room-thread", groupId: "room" },
+  });
+  const ids = f.team.inbox.archiveItems(ben, "room-thread");
+  const { id } = f.team.inbox.unseen(ben)[0]!;
+  f.team.inbox.markRead(ben, id);
+  f.team.inbox.markRead(ben, id, false);
+  f.restart();
+  f.team.inbox.archiveSeen(ben, "room-thread", ids);
+  expect(f.team.inbox.unseen(ben)).toHaveLength(1);
 });

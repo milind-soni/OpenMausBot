@@ -470,6 +470,10 @@ export class PeopleConnections {
       if (PERSON.test(person)) this.oauth(person).forget(name);
     }
   }
+  /** Ends each person's sign-ins in progress, at shutdown. */
+  dispose(): void {
+    for (const manager of this.managers.values()) manager.dispose();
+  }
   /** Test seam and deletion: everything a person connected here. What they connected in the team's own Composio project
    * is removed there too, at once when Composio answers, else by `finishRemovals`. */
   async forgetPerson(person: string): Promise<void> {

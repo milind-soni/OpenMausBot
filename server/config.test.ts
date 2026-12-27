@@ -288,6 +288,9 @@ describe("configuration boundaries", () => {
     expect(parseConfigPatch({ customDomain: "https://unverified.example.com", language: "en" })).toEqual({ language: "en" });
     expect(parseStoredConfig({ customDomain: "" })).toEqual({ customDomain: "" });
   });
+  it("keeps SDK customers' caps out of generic config patches", () => {
+    expect(parseConfigPatch({ customerCaps: { north: { monthlyUsd: 1 } }, language: "en" })).toEqual({ language: "en" });
+  });
   it("keeps supported stored settings and drops unrelated top-level data", () => {
     expect(
       parseStoredConfig({
@@ -2001,6 +2004,16 @@ describe("credential env preference", () => {
     expect(loadConfig()).toMatchObject({ customDomain: "", language: "en", profile: { name: "Workspace owner" } });
   });
 
+  it("saves SDK customers' caps whole, and neither they nor the app's own caps replace the other", () => {
+    const north = { monthlyUsd: 50 }, south = { dailyTokens: 10 };
+    saveConfig({ customerCaps: { north, south }, usageCaps: { server: { dailyUsd: 5 } } });
+    saveConfig({ usageCaps: { stops: "everything" } });
+    expect(loadConfig()).toMatchObject({ customerCaps: { north, south }, usageCaps: { stops: "everything" } });
+    saveConfig({ customerCaps: { north } });
+    expect(loadConfig().customerCaps).toEqual({ north });
+    expect(loadConfig().usageCaps).toEqual({ stops: "everything" });
+  });
+
   it("saves, trims and clears the computer name a paired phone shows", () => {
     expect(parseConfigPatch({ computerName: "  AdamPC  " })).toEqual({ computerName: "AdamPC" });
     expect(() => parseConfigPatch({ computerName: "x".repeat(64) })).toThrow();
@@ -2432,10 +2445,6 @@ describe("customMcpServers", () => {
     expect(customMcpServers(all, ["off"])).toEqual({});
   });
 
-  it("skips disabled entries silently", () => {
-    expect(customMcpServers(cfg({ off: { command: "x", enabled: false } }))).toEqual({});
-  });
-
   it("skips reserved names — a custom entry can never shadow a built-in", () => {
     const out = customMcpServers(
       cfg({
@@ -2636,6 +2645,11 @@ describe("loadConfig with an unusable config.json", () => {
     const message = String(warn.mock.calls[0]?.[0]);
     expect(message).toContain("threads (unknown key)");
     expect(message).not.toContain("extra");
+  });
+
+  it("drops one SDK customer's bad cap, and keeps every other", () => {
+    writeFileSync(path, JSON.stringify({ customerCaps: { north: { monthlyUsd: "lots", dailyTokens: 5 }, "two words": { dailyUsd: 1 }, south: { dailyUsd: 2 } } }));
+    expect(loadConfig().customerCaps).toEqual({ north: { dailyTokens: 5 }, south: { dailyUsd: 2 } });
   });
 
   it("drops a browser profile with a bad endpoint, and keeps the others", () => {

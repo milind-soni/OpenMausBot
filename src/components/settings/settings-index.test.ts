@@ -3,7 +3,7 @@ import { setLocale, t } from "@/lib/i18n";
 import { en } from "@/locales";
 import type { AppSettingsSection } from "@/state/store";
 import {
-  ADVANCED_PAGES, LEGACY_SETTINGS, SETTINGS_INDEX, SETTINGS_PAGES, fullContext, needsAdvanced, resolveSettingsTarget, searchSettings, teamLayoutPages, visiblePages,
+  ADVANCED_PAGES, LEGACY_SETTINGS, SETTINGS_INDEX, SETTINGS_PAGES, fullContext, needsAdvanced, remoteMacShortcuts, resolveSettingsTarget, searchSettings, teamLayoutPages, visiblePages,
   type SettingsContext,
 } from "./settings-index";
 import { SETTINGS_PAGE_IDS } from "./settings-pages";
@@ -122,6 +122,14 @@ describe("the pages", () => {
     for (const ctx of [...Object.values(PEOPLE), { ...admin, customers: false }, { ...admin, admin: false }, { ...admin, client: true }]) {
       expect(ids(ctx)).not.toContain("customers");
       expect(found(ctx)).toBe(false);
+    }
+  });
+
+  it("shows People and Customers side by side to a team's admin, and neither to its members", () => {
+    for (const advanced of [true, false]) {
+      const both = (who: "a team admin" | "a team member") => ids({ ...PEOPLE[who], customers: true, advanced }).filter((id) => id === "people" || id === "customers");
+      expect(both("a team admin")).toEqual(["people", "customers"]);
+      expect(both("a team member")).toEqual([]);
     }
   });
 
@@ -324,6 +332,14 @@ describe("the simple team layout", () => {
     expect(ids(admin)).toEqual([...own, ...team].map((page) => page.id));
   });
 
+  it("lists every other page of the place that an admin has in Simple mode, but the ones its Team page holds", () => {
+    const everything = { ...admin, customers: true, installations: true, voice: true, plan: true };
+    const listed = ids({ ...everything, teamLayout: false });
+    expect(listed).toEqual(expect.arrayContaining(["customers", "installations"]));
+    expect([...ids(everything), "overview", "people", "usage"].sort()).toEqual([...listed].sort());
+    expect(teamLayoutPages({ ...member, customers: true }).team).toEqual([]);
+  });
+
   it("opens on the first page, also for a page the person has not, and still opens a page it leaves out by its link", () => {
     expect(resolveSettingsTarget("overview", member)).toEqual({ page: "app" });
     expect(resolveSettingsTarget("updates", member)).toEqual({ page: "app" });
@@ -342,4 +358,15 @@ describe("the simple team layout", () => {
     for (const query of ["people", "spending", "domain", "sidebar picture", "roles"]) for (const hit of find(query, admin)) if (!hit.entry.jump) expect(left, query).not.toContain(hit.entry.page);
     for (const query of ["skill burger", "thread tabs", "mausbot mcp", "add a device"]) expect(find(query, admin).map((hit) => hit.entry.id).filter((id) => !id.startsWith("page:")), query).toEqual([]);
   });
+});
+
+it("limits remote shortcut hints to a paired Mac or a connected server in the Mac app", () => {
+  const server = fullContext({ here: false, home: false });
+  expect(remoteMacShortcuts(server, "darwin")).toBe(true);
+  expect(remoteMacShortcuts(fullContext({ client: true }), "darwin")).toBe(true);
+  expect(remoteMacShortcuts(server, "linux")).toBe(false);
+  expect(remoteMacShortcuts(fullContext(), "darwin")).toBe(false);
+  for (const other of [{ cloud: true }, { team: true }, { desktop: false }, { home: true }]) {
+    expect(remoteMacShortcuts({ ...server, ...other }, "darwin")).toBe(false);
+  }
 });

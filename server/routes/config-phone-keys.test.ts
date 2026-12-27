@@ -20,7 +20,7 @@ async function put(from: { auth: RequestAuth; headers: Record<string, string> },
   return replies[0];
 }
 
-const SENTENCE = "From a phone, only API keys, your profile photo, About me, privacy, Hindsight, optional features and the image and video models can be changed. Change other settings on your computer.";
+const SENTENCE = "From a phone, only API keys and the settings your phone shows can be changed. Change other settings on your computer.";
 
 describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("config writes from a paired phone %s", (_name, phone) => {
   it.each<Record<string, unknown>>([
@@ -28,6 +28,8 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { openai: { key: "" } },
     { anthropic: { key: "k", everyClaudeBot: false } },
     { deepseek: { key: "k" } },
+    { minimax: { key: "k" } },
+    { minimax: { key: "" } },
     { opencodeGo: { apiKey: "k" } },
     { opencodeGo: { apiKey: "" } },
     // The phone's custom server: a new key at the saved address, or an https address with the key that goes there.
@@ -54,6 +56,7 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { openai: { key: "k", url: "http://evil.test/v1" } },
     { openai: { key: "k", url: "https://evil.test/v1" } },
     { deepseek: { key: "k", url: "https://evil.test" } },
+    { minimax: { key: "k", url: "https://evil.test" } },
     { opencodeGo: { key: "k" } },
     { opencodeGo: { apiKey: "k", providerKeys: { OPENAI_API_KEY: "x" } } },
     { mistral: { key: "k", everyClaudeBot: true } },
@@ -75,17 +78,16 @@ it("leaves the desktop's own write alone", async () => {
   expect((await put(own, { signIn: { admins: [] } }))?.status).toBe(409);
 });
 
-describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("profile photo and About me writes from a paired phone %s", (_name, phone) => {
-  it.each(["PUT", "PATCH"])("lets the owner's photo and About me past the guard (%s)", async (method) => {
-    for (const profile of [{ avatarUrl: "/api/attachments/photo.png" }, { avatarUrl: "" }, { aboutMe: "I work nights." }, { aboutMe: "" }]) {
+describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("profile writes from a paired phone %s", (_name, phone) => {
+  it.each(["PUT", "PATCH"])("lets the owner's photo, About me, name and email past the guard (%s)", async (method) => {
+    for (const profile of [{ avatarUrl: "/api/attachments/photo.png" }, { avatarUrl: "" }, { aboutMe: "I work nights." }, { aboutMe: "" }, { name: "Omar" }, { aboutMe: "x", email: "omar@example.com" }]) {
       expect((await put(phone, { profile }, method))?.status).toBe(409);
     }
   });
 
   it.each<Record<string, unknown>>([
-    { profile: { avatarUrl: "/api/attachments/photo.png", name: "Someone else" } },
-    { profile: { aboutMe: "x", email: "someone@example.com" } },
-    { profile: { name: "Someone else" } },
+    { profile: { avatarUrl: "/api/attachments/photo.png", title: "Boss" } },
+    { profile: { name: 5 } },
     { profile: {} },
     { profile: { aboutMe: 5 } },
     { profile: { avatarUrl: 5 } },

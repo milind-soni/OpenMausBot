@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 /** JSON with comments and trailing commas, as OpenCode reads its config. */
 export function parseJsonc(text: string): unknown {
   const source = text.startsWith("\uFEFF") ? text.slice(1) : text;
@@ -75,4 +77,27 @@ export function disableOpenCodeAutomations(env: Record<string, string | undefine
   const config = parseOpenCodeConfigContent(env.OPENCODE_CONFIG_CONTENT);
   if (!config) return;
   env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, automations: false });
+}
+
+const SUBAGENT_DENY_RULE = { action: "subagent", resource: "*", effect: "deny" } as const;
+const SUBAGENT_DENY_POLICY = { action: "tool.use", resource: "subagent:*", effect: "deny" } as const;
+
+/** `list` with `entry` once, at its end: in one config text OpenCode's last matching entry wins. */
+const endingWith = (list: unknown, entry: object): unknown[] =>
+  [...(Array.isArray(list) ? list : []).filter((other) => !isDeepStrictEqual(other, entry)), entry];
+
+/** For the turns of OpenCode 2.3.0 and newer, whose own subagents always run in the background and report through a turn
+ * nobody prompted: the driver ends and discards such a turn (opencode-background.ts), so the report never reaches the
+ * chat. Older versions keep them: there the result comes back in the turn. The permission rule takes the tool off the
+ * model's list, also where a policy in the person's own files allows it (for policies the file read first wins, and this
+ * text is read last). The policy refuses the call where an agent of theirs allows the tool, and both hold under Full
+ * access and a saved approval. Bots have MausBot's threads for side work. */
+export function disableOpenCodeSubagents(env: Record<string, string | undefined>): void {
+  const config = parseOpenCodeConfigContent(env.OPENCODE_CONFIG_CONTENT);
+  if (!config) return;
+  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+    ...config,
+    permissions: endingWith(config.permissions, SUBAGENT_DENY_RULE),
+    policies: endingWith(config.policies, SUBAGENT_DENY_POLICY),
+  });
 }

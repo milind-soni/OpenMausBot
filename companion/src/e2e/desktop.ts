@@ -52,6 +52,7 @@ export function desktopSession(
     return attempt;
   }
   return {
+    speechHost: "desktop:" + keyId(remoteStatic).toString("hex"),
     get signal() { return lifetime.signal; },
     async openStream() {
       if (stopped) throw new Error("Desktop pairing closed");

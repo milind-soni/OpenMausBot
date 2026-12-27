@@ -67,7 +67,8 @@ export function inventoryDiffers(identity: string, checked: Record<string, Compa
   });
 }
 
-/** How many times a connection was started or removed here, or seen to have changed, since this process started. */
+/** How many times a connection was started or removed here, or seen to have changed, or another key or user brought its
+ * own connected apps, since this process started. */
 export const connectionChanges = (): number => forgotten;
 /** A connection of this installation's own was started here: its sign-in may still be open. */
 export function connectionStarted(): void { startedAt = Date.now(); }

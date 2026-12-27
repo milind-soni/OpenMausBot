@@ -10,7 +10,6 @@ const {
   PACMAN,
   PLUGIN_ABI_MESSAGE,
   PLUGIN_MODULE,
-  PLUGIN_REQUIRED_MESSAGE,
   hyprlandDropsWindowGetPid,
   isHyprlandSession,
   parseCuaPluginStatus,
@@ -228,12 +227,6 @@ describe("runBounded", () => {
   it("returns a quick command's output", async () => {
     await expect(runBounded(process.execPath, ["-e", "process.stdout.write('ok')"])).resolves.toEqual({ exitCode: 0, stdout: "ok" });
   });
-});
-
-it("tells the person how to turn the plugin on in one sentence with Cua's guide", () => {
-  expect(PLUGIN_REQUIRED_MESSAGE).toMatch(/cua-hyprland-plugin/);
-  expect(PLUGIN_REQUIRED_MESSAGE).toMatch(/https:\/\/cua\.ai\/docs\/cua-sdk\/guides\/omarchy/);
-  expect(PLUGIN_REQUIRED_MESSAGE.split(/\.\s/).length).toBe(1);
 });
 
 it("tells the person not to load a plugin that would crash Hyprland 0.57", () => {

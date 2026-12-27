@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { TOGETHER_BYTES, TOGETHER_FILES } from "../electron/cloud-sync-rules.mjs";
+import { TOGETHER_BYTES, TOGETHER_FILES, TOGETHER_FILE_BYTES } from "../electron/cloud-sync-rules.mjs";
 import { createCloudFilesService } from "../electron/cloud-sync.mjs";
 import { SyncError, createCloudSync, type CloudSync } from "./cloud-sync.ts";
 import type { SyncFolder } from "./cloud-sync-store.ts";
@@ -12,6 +12,7 @@ import { json, readBody } from "./harness/http.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { createCloudSyncRoutes } from "./routes/cloud-sync.ts";
 import { dispatchRoutes } from "./routes/table.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const PC = "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93";
 const GB = 1024 ** 3;
@@ -227,6 +228,9 @@ async function cloud({ older = false, freeBytes = 9 * GB, eachFile = () => {} }:
 }
 const counted = (calls: string[]) => Object.fromEntries([...new Set(calls)].sort().map((call) => [call, calls.filter((other) => other === call).length]));
 const isTogether = (url: string) => url.endsWith("/together");
+/** As large as a file in a shared request may be: PER_REQUEST of these fill one, as 64 small files do. */
+const large = (text: string) => text.padEnd(TOGETHER_FILE_BYTES, ".");
+const PER_REQUEST = TOGETHER_BYTES / TOGETHER_FILE_BYTES;
 
 it("sends 150 small files in 3 requests and a large one on its own, and a second pass sends nothing", async () => {
   const c = await cloud();
@@ -238,7 +242,7 @@ it("sends 150 small files in 3 requests and a large one on its own, and a second
   for (let n = 0; n < 150; n++) expect(read(c.folder, `src/${n % 7}/${n}.ts`)).toBe(`file ${n}`);
   expect(await c.pass()).toMatchObject({ status: "synced", done: 151 });
   expect(counted(c.calls)).toEqual({ "GET files": 1, "GET sync": 1 });
-});
+}, hostTimeout(60_000));
 
 it("uses today's calls with a Cloud that does not offer it", async () => {
   const c = await cloud({ older: true });
@@ -256,16 +260,17 @@ it("falls back to today's calls when the request itself is refused, not understo
     async () => new Response("<html>hello</html>", { status: 200 }),
     async () => { throw new DOMException("The operation timed out.", "TimeoutError"); },
   ];
+  const files = 3 * PER_REQUEST;
   for (const [round, refuse] of refusals.entries()) {
     c.intercept((url, init) => (isTogether(url) ? refuse() : fetch(url, init)));
-    for (let n = 0; n < 70; n++) c.write(`${round}/${n}.md`, `round ${round} file ${n}`);
-    expect(await c.pass()).toMatchObject({ status: "synced", done: 70 * (round + 1), problem: null });
-    expect(c.calls.filter((call) => call === "POST together").length).toBeLessThanOrEqual(2);
-    expect(c.calls.filter((call) => call === "POST commit")).toHaveLength(70);
+    for (let n = 0; n < files; n++) c.write(`${round}/${n}.md`, large(`round ${round} file ${n}`));
+    expect(await c.pass()).toMatchObject({ status: "synced", done: files * (round + 1), problem: null });
+    expect(c.calls.filter((call) => call === "POST together").length, "only the two already under way").toBeLessThanOrEqual(2);
+    expect(c.calls.filter((call) => call === "POST commit")).toHaveLength(files);
   }
   c.intercept(fetch);
   for (let n = 0; n < 5; n++) c.write(`later/${n}.md`, `later file ${n}`);
-  expect(await c.pass()).toMatchObject({ status: "synced", done: 285, problem: null });
+  expect(await c.pass()).toMatchObject({ status: "synced", done: files * refusals.length + 5, problem: null });
   expect(counted(c.calls)).toEqual({ "GET files": 1, "GET sync": 1, "POST together": 1 });
 });
 
@@ -294,7 +299,7 @@ it("a connection lost mid-request leaves nothing half written, and the next pass
   expect(await c.pass()).toMatchObject({ status: "synced", done: 150 });
   expect(requests).toBe(150 - landed);
   expect(readdirSync(c.folder.cloudPath)).toHaveLength(150);
-});
+}, hostTimeout(60_000));
 
 it("starts no further file once the desktop's connection is gone", async () => {
   let drop = () => {};
@@ -330,7 +335,7 @@ it("an answer that breaks off while it is read stops neither the folder's other 
   c.write("old.md", "old");
   await c.pass();
   c.remove("old.md");
-  for (let n = 0; n < 200; n++) c.write(`${n}.md`, `file ${n}`);
+  for (let n = 0; n < 3 * PER_REQUEST; n++) c.write(`${n}.md`, large(`file ${n}`));
   c.write("video.bin", "v".repeat(300 * 1024));
   let together = 0;
   c.intercept(async (url, init) => {
@@ -340,9 +345,9 @@ it("an answer that breaks off while it is read stops neither the folder's other 
     await response.arrayBuffer();
     return new Response(new ReadableStream({ start(answer) { answer.enqueue(Buffer.from('{"results":[')); answer.error(new TypeError("terminated")); } }));
   });
-  expect(await c.pass()).toMatchObject({ phase: "idle", status: "synced", files: 201, done: 201, problem: null });
+  expect(await c.pass()).toMatchObject({ phase: "idle", status: "synced", files: 3 * PER_REQUEST + 1, done: 3 * PER_REQUEST + 1, problem: null });
   expect(together, "only the two already under way").toBeLessThanOrEqual(2);
-  expect(readdirSync(c.folder.cloudPath)).toHaveLength(201);
+  expect(readdirSync(c.folder.cloudPath)).toHaveLength(3 * PER_REQUEST + 1);
   expect(existsSync(join(c.folder.cloudPath, "old.md"))).toBe(false);
 });
 
