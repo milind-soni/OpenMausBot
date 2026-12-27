@@ -39,6 +39,10 @@ describe("a pasted .env file", () => {
     ]);
   });
 
+  it("skips an empty value followed by a comment", () => {
+    expect(parseEnv("EMPTY= # comment")).toEqual([]);
+  });
+
   it("does not treat an unclosed quote with many backslashes as exponential to parse", () => {
     expect(parseEnv(`A="${"\\".repeat(40)}`)).toEqual([{ name: "A", value: `"${"\\".repeat(40)}` }]);
   });
