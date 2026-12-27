@@ -54,7 +54,7 @@ export interface EngineRequest {
   dryRun?: boolean;
   /** Try a new key at its provider before it is saved, and refuse one the provider refuses. */
   check?: boolean;
-  progress?(event: Rec): void;
+  progress?(event: Rec, words?: string): void;
 }
 
 // The server stops a standalone download after 20 minutes; the extra minute covers unpacking and its checks, so the
@@ -110,7 +110,7 @@ export async function applyEngine(client: HeadlessClient, request: EngineRequest
     const state = ((await client.json<Rec>("/api/instances")).instances as Rec[] | undefined)?.find((instance) => instance.instanceId === instanceId)?.snapshot?.state;
     if (state === "available") result.installed = "already";
     else {
-      request.progress?.({ event: "installing", engine: instanceId });
+      request.progress?.({ event: "installing", engine: instanceId }, `Installing the command for ${request.kind}. This can take a few minutes…`);
       const after = await installEngine(client, instanceId);
       result.installed = "now";
       if (after) result.state = after;
@@ -142,7 +142,7 @@ export async function engineVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const result = await applyEngine(client, {
     kind, key, ...(flag(ctx.flags, "base-url") ? { baseUrl: flag(ctx.flags, "base-url")!.trim() } : {}),
     onlyClaudeApi: ctx.flags["only-claude-api"] === true, install: ctx.flags.install === true,
-    rotate: ctx.flags.rotate === true, check: ctx.flags["no-check"] !== true, dryRun: ctx.flags["dry-run"] === true, progress: (event) => ctx.output.progress(event),
+    rotate: ctx.flags.rotate === true, check: ctx.flags["no-check"] !== true, dryRun: ctx.flags["dry-run"] === true, progress: (event, words) => ctx.output.progress(event, words),
   });
   const done = result.changed.length
     ? `${result.dryRun ? "Would set" : "Set"} ${result.changed.join(", ")} for ${kind}`
