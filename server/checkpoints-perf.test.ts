@@ -1086,13 +1086,23 @@ describe("a turn's end with a collection due", () => {
   });
 
   it.skipIf(process.platform === "win32")("is still owed at the next start when the server ends before or during the collection, with the kept version whole", async () => {
-    for (const when of ["killed before", "quit during", "killed during"]) {
+    for (const when of ["killed before", "killed between", "quit during", "killed during"]) {
       const { bot, cwd } = workspace();
       let started = false;
       const before = await turn(bot, cwd, "dispatch-1", (args) => args[0] === "gc" ? ((started = true), { until: new Promise(() => {}) }) : due(args));
       await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" });
       expect(await keep(bot, cwd, "turn-1", before)).toBe(true);
-      if (when !== "killed before") {
+      if (when === "killed between") {
+        let unpin = () => {};
+        hooks.inject = (args) => args[0] === "update-ref" ? { until: new Promise((done) => { unpin = () => done(undefined); }) } : undefined;
+        hooks.calls = [];
+        const released = release(bot, cwd, "dispatch-1");
+        await vi.waitFor(() => expect(subcommands()).toContain("update-ref"));
+        void serialize(shadowOf(bot, cwd), () => new Promise(() => {}));
+        unpin();
+        await released;
+        expect(gcs()).toBe(0);
+      } else if (when !== "killed before") {
         void release(bot, cwd, "dispatch-1");
         await vi.waitFor(() => expect(started).toBe(true));
       }
@@ -1100,10 +1110,12 @@ describe("a turn's end with a collection due", () => {
         stopCollections();
         await drain(bot, cwd);
       }
+      hooks.inject = null;
+      vi.resetModules();
+      expect(await (await import("./checkpoints.ts")).prime(bot, cwd), "a start that only reads ahead").toBe(true);
       vi.resetModules();
       const next = await import("./checkpoints.ts");
       const nextKeep = await import("./checkpoints-keep.ts");
-      hooks.inject = null;
       hooks.calls = [];
       expect(await nextKeep.isKept(bot, "turn-1"), when).toBe(true);
       const after = await next.snapshot(bot, cwd, "next start", undefined, { pin: "dispatch-2" });

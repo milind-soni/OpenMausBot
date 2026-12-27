@@ -273,4 +273,18 @@ describe("a shadow made before it kept exact bytes", () => {
     expect(await keep(bot, cwd, "turn", before!)).toBe(true);
     expect(leftovers()).toEqual([]);
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("is kept and put back also when its leftovers cannot be listed", async () => {
+    const { bot, cwd, shadow } = convertedShadow({ ".gitattributes": "* text=auto\n", "a.txt": CRLF });
+    const before = await snapshot(bot, cwd, "turn");
+    chmodSync(shadow, 0o300);
+    try {
+      expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+      writeFileSync(join(cwd, "a.txt"), "changed since");
+      expect(await putBack(bot, "old", "undo", ["a.txt"])).toEqual({ ok: true });
+      expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe(`one${EOL}two${EOL}`);
+    } finally {
+      chmodSync(shadow, 0o700);
+    }
+  });
 });

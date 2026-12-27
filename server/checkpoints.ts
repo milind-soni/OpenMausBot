@@ -332,23 +332,19 @@ async function clearStaleLocks(shadow: string, staleMs = STALE_LOCK_MS): Promise
   locksCleared.add(shadow);
 }
 
-/** While a collection runs, the second it prunes up to. A collection outlives a server that dies, and what the next
- * server writes must be newer than that second, or the collection would prune it as it is written. */
+/** On disk while a collection is owed: 0, or once one started, the second it prunes up to. It outlives a server that dies,
+ * and what the next server writes must be newer than that second, or it would be pruned as it is written. */
 const COLLECTING = "omb-collecting";
 
 async function outlastCollection(shadow: string): Promise<void> {
   const marker = join(shadow, ".git", COLLECTING);
-  let until: number;
-  try {
-    until = Number(readFileSync(marker, "utf8"));
-  } catch {
-    return;
-  }
+  if (!existsSync(marker)) return;
+  const until = Number(readFileSync(marker, "utf8"));
   const now = () => Math.floor(Date.now() / 1000);
   owedFromLastRun.add(shadow);
   // A second from a clock since set back is not waited for.
   if (Number.isSafeInteger(until) && until - now() <= 2) while (now() <= until) await sleep(100);
-  rmSync(marker, { force: true });
+  writeFileSync(marker, "0", { mode: 0o600 });
 }
 
 /** A shadow is made beside its place and moved there whole, so nothing that stops this process part-way leaves a shadow
@@ -858,7 +854,9 @@ export async function snapshot(botId: string, cwd: string, label: string, signal
       if (!result) return null;
       // Counted behind this snapshot, off the turn's path, and held for the turn's settled diff: GC never eats into the digest's capture window.
       void serialize(shadow, async () => {
-        if (await collectionDue(shadow, result, worktree, env)) pendingCollections.set(shadow, (stop) => collectObsolete(shadow, worktree, env, stop));
+        if (!(await collectionDue(shadow, result, worktree, env))) return;
+        pendingCollections.set(shadow, (stop) => collectObsolete(shadow, worktree, env, stop));
+        if (!existsSync(join(shadow, ".git", COLLECTING))) writeFileSync(join(shadow, ".git", COLLECTING), "0", { mode: 0o600 });
       }).catch(() => {});
       return result.hash;
     });

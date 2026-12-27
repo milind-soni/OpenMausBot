@@ -177,7 +177,11 @@ const CONVERTING = "converting";
 /** Must run inside the shadow's queue. Windows can hold a file git just closed: a folder that stays is unused, and the
  * next kept version or put-back tries again. */
 function dropConverting(shadow: string): void {
-  for (const name of readdirSync(shadow).filter((entry) => entry.startsWith(CONVERTING))) {
+  let names: string[] = [];
+  try {
+    names = readdirSync(shadow);
+  } catch {}
+  for (const name of names.filter((entry) => entry.startsWith(CONVERTING))) {
     try {
       rmSync(join(shadow, name), { recursive: true, force: true });
     } catch {}
