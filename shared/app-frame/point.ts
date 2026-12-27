@@ -57,6 +57,8 @@ export interface PointedElement extends PointedPart {
   rev: number;
   /** What the person wrote about this part; absent when they wrote nothing. */
   note?: string;
+  /** An artboard the person chose to have built: its HTML as they see it. */
+  design?: string;
 }
 
 export type PointSelectionState = "none" | "ready" | "too-long";

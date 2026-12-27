@@ -17,6 +17,7 @@ import { returnFocusToComposer } from "../AskCard";
 import { useCanWriteIn } from "@/lib/cloud-guest";
 import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
 import { useSaveAsApp } from "./SaveAsApp";
+import { usePageCanvas } from "./page-canvas";
 import { PAGE_HEIGHT, PAGE_PREVIEW_HEIGHT, PageFullScreen, PageNotes, PagePaneContext, PageToolbar, usePagePin, usePagePoint, usePageSave, usePageShare, usePageVersion } from "./PageTools";
 
 const WIDTH = "max-w-[760px]";
@@ -131,6 +132,8 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const frame = useRef<AppFrameHandle | null>(null);
   const wide = useRef<AppFrameHandle | null>(null);
   const [fullScreen, setFullScreen] = useState(false);
+  const closer = useRef<(() => void) | null>(null);
+  const shut = () => (closer.current ?? (() => setFullScreen(false)))();
   // A page is a compact card where it has somewhere to open: the chat's page pane, or over the window in a room.
   const paneSlot = useContext(PagePaneContext);
   const pane = page && !room ? paneSlot : null;
@@ -199,6 +202,8 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   }, [arrived, message.id, rev]);
 
   const current = slot.live ? loaded?.doc : undefined;
+  // A card with several designs shows them all side by side; one design is its own preview.
+  const designs = (usePageCanvas(frame, compact && !fullScreen ? current : undefined, true).state?.artboards ?? 0) > 0;
   const pointReady = arrived && current?.rev === rev;
   const point = usePagePoint({
     frame: () => (fullScreen ? wide.current : frame.current)?.iframe, view: fullScreen ? "full" : "inline", frameKey: loaded?.key,
@@ -209,7 +214,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   useEffect(() => {
     if (!paneOpen) return;
     openPage(threadId, { appId: message.id, rev });
-    const off = onPageOpened(() => { if (openPageFor(threadId)?.appId !== message.id) setFullScreen(false); });
+    const off = onPageOpened(() => { if (openPageFor(threadId)?.appId !== message.id) shut(); });
     return () => { off(); closePage(threadId, message.id); };
   }, [paneOpen, threadId, message.id, rev]);
   const draft = (text: string) => {
@@ -222,7 +227,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const save = usePageSave(threadId, message.id, payload.title);
   const pin = usePagePin({ botId, threadId, messageId: message.id }, payload.title);
   const saveApp = useSaveAsApp({ botId, threadId, messageId: message.id }, room || !page || !payload.doc);
-  const tools = { version, point, share, save, room, pin, saveApp, ready: pointReady, fullScreen: { open: fullScreen, pane: Boolean(pane), toggle: () => { point.stop(); setSelection(null); setFullScreen((open) => !open); } } };
+  const tools = { version, point, share, save, room, pin, saveApp, ready: pointReady, fullScreen: { open: fullScreen, pane: Boolean(pane), toggle: () => { point.stop(); setSelection(null); if (fullScreen) shut(); else setFullScreen(true); } } };
 
   const reloadNow = () => {
     setProblem(null);
@@ -290,7 +295,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const titled = compact && opens === false;
   // The compact card clips the page at its natural size, so it reads as a preview of the real thing.
   const previewHeight = height + (titled ? CARD_TITLE_HEIGHT : 0);
-  const boxHeight = compact ? Math.min(previewHeight, PAGE_PREVIEW_HEIGHT) : height;
+  const boxHeight = compact ? (designs ? PAGE_PREVIEW_HEIGHT : Math.min(previewHeight, PAGE_PREVIEW_HEIGHT)) : height;
   const body = collapsed ? null : fullScreen && current ? (
     <div data-app-box className={cn("relative w-full", bordered && !compact && "border-t border-ink/[0.08]")} style={{ height: boxHeight }}>
       {compact
@@ -300,7 +305,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   ) : noPage ? (
     message.text ? <div dir="auto" className={cn("line-clamp-6 whitespace-pre-wrap text-[13px] leading-[18px] text-ink-secondary", compact ? "px-4 pt-3" : bordered ? "px-4 pb-3" : "pb-2")}>{message.text}</div> : null
   ) : (
-    <div data-app-box className={cn("relative w-full", compact && "overflow-hidden", bordered && !compact && "border-t border-ink/[0.08]", point.pointing && "ring-2 ring-inset ring-accent/60")}
+    <div data-app-box className={cn("relative w-full", compact && "overflow-hidden", designs && "flex flex-col [&>[data-app-frame-box]]:min-h-0 [&>[data-app-frame-box]]:flex-1 [&_iframe]:h-full!", bordered && !compact && "border-t border-ink/[0.08]", point.pointing && "ring-2 ring-inset ring-accent/60")}
       // The keyboard must not reach a preview that is covered: by the settling cover, or in a room by the card's opener.
       inert={(compact && Boolean(current) && (Boolean(room) || undecided) && !point.pointing) || undefined}
       style={{ height: boxHeight }}>
@@ -330,7 +335,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
           <AppPlaceholder height={boxHeight} loading />
         </div>
       )}
-      {compact && current && !undecided && previewHeight > PAGE_PREVIEW_HEIGHT && (
+      {compact && current && !undecided && !designs && previewHeight > PAGE_PREVIEW_HEIGHT && (
         <div data-page-fade aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-composer to-transparent" />
       )}
     </div>
@@ -404,7 +409,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       )}
       {page && fullScreen && current && (
         <PageFullScreen {...tools} title={payload.title} doc={current} botId={botId} threadId={threadId} handle={wide} close={() => { point.stop(); setSelection(null); setFullScreen(false); }} pane={pane}
-          {...(canCite ? { onSelection: setSelection } : {})} {...onDraft} />
+          canEdit={canWrite} closer={closer} {...(canCite ? { onSelection: setSelection } : {})} {...onDraft} />
       )}
       {canCite && (
         <PageCitationButton

@@ -1,10 +1,14 @@
 // Artboards: a bot's page can hold several named designs, each an element with `data-artboard="Name"`. In a view large
 // enough to work in, the host asks the page to lay them out side by side on a canvas the person pans and zooms.
 //
-//   host → frame  { jsonrpc: "2.0", method: "mausbot/canvas", params: { zoom?: "in" | "out" | "fit" } }
+//   host → frame  { jsonrpc: "2.0", method: "mausbot/canvas", params: { zoom?: "in" | "out" | "fit", still?: boolean } }
 //   frame → host  { jsonrpc: "2.0", method: "mausbot/canvas-state", params: { artboards: number, zoom: number } }
 //
-// A page with no artboard, and a host that never asks, keep the page exactly as the bot wrote it.
+// A page with no artboard, and a host that never asks, keep the page exactly as the bot wrote it. `still` lays the
+// artboards out as a picture: the wheel and the pointer stay with whatever is around the page.
+// An artboard's own place on the canvas is its --artboard-x and --artboard-y, in px from where the row puts it.
+import { DESIGN_TOOLS_METHOD } from "./design.ts";
+
 export const CANVAS_METHOD = "mausbot/canvas";
 export const CANVAS_STATE_METHOD = "mausbot/canvas-state";
 
@@ -18,8 +22,8 @@ export interface CanvasState {
   zoom: number;
 }
 
-export function canvasMessage(zoom?: CanvasZoom): { jsonrpc: "2.0"; method: string; params: { zoom?: CanvasZoom } } {
-  return { jsonrpc: "2.0", method: CANVAS_METHOD, params: zoom ? { zoom } : {} };
+export function canvasMessage(params: { zoom?: CanvasZoom; still?: true } = {}): { jsonrpc: "2.0"; method: string; params: { zoom?: CanvasZoom; still?: true } } {
+  return { jsonrpc: "2.0", method: CANVAS_METHOD, params };
 }
 
 const whole = (value: unknown, min: number, max: number): value is number =>
@@ -43,6 +47,7 @@ const CANVAS_STYLE = [
   "padding:0!important;border:0!important;overflow:visible!important;transform-origin:0 0!important;transition:none!important}",
   "html[data-mausbot-canvas] [data-mausbot-board]>*{flex:none!important}",
   "html[data-mausbot-canvas] :where([data-artboard]){max-width:1440px}",
+  "html[data-mausbot-canvas] [data-artboard]:not([data-artboard] *){translate:var(--artboard-x,0px) var(--artboard-y,0px)}",
   "[data-mausbot-artboard-name]{position:fixed;z-index:2147483645;pointer-events:none;box-sizing:border-box;padding:0 6px;border-radius:4px;overflow:hidden;",
   "text-overflow:ellipsis;white-space:nowrap;font:500 12px/18px var(--font-sans);color:var(--color-text-secondary);background:var(--color-background-secondary)}",
 ].join("");
@@ -58,6 +63,8 @@ export const APP_CANVAS_SOURCE = `(function () {
   var MAX = ${CANVAS_LIMITS.maxZoom / 100};
   var MARGIN = 40;
   var on = false;
+  var still = false;
+  var tooled = false;
   var board = null;
   var artboards = [];
   var names = [];
@@ -67,6 +74,7 @@ export const APP_CANVAS_SOURCE = `(function () {
   var baseX = 0;
   var baseY = 0;
   var moved = false;
+  var editing = function () { return root.hasAttribute("data-mausbot-editing"); };
   var said = "";
   var later = function (run) {
     var queued = false;
@@ -105,13 +113,29 @@ export const APP_CANVAS_SOURCE = `(function () {
     var origin = board.getBoundingClientRect();
     baseX = origin.left;
     baseY = origin.top;
-    var width = board.offsetWidth || 1;
-    var height = board.offsetHeight || 1;
-    var roomX = Math.max(1, window.innerWidth - 2 * MARGIN);
-    var roomY = Math.max(1, window.innerHeight - 2 * MARGIN);
+    var left = 0;
+    var top = 0;
+    var right = board.offsetWidth || 1;
+    var bottom = board.offsetHeight || 1;
+    artboards.forEach(function (artboard) {
+      var style = getComputedStyle(artboard);
+      var dx = parseFloat(style.getPropertyValue("--artboard-x")) || 0;
+      var dy = parseFloat(style.getPropertyValue("--artboard-y")) || 0;
+      if (!dx && !dy) return;
+      var rect = artboard.getBoundingClientRect();
+      left = Math.min(left, rect.left - baseX);
+      top = Math.min(top, rect.top - baseY);
+      right = Math.max(right, rect.right - baseX);
+      bottom = Math.max(bottom, rect.bottom - baseY);
+    });
+    var width = right - left;
+    var height = bottom - top;
+    var margin = still ? 28 : MARGIN;
+    var roomX = Math.max(1, window.innerWidth - 2 * margin);
+    var roomY = Math.max(1, window.innerHeight - 2 * margin);
     k = Math.min(1, Math.max(MIN, Math.min(roomX / width, roomY / height)));
-    x = Math.max(MARGIN, (window.innerWidth - width * k) / 2);
-    y = Math.max(MARGIN, (window.innerHeight - height * k) / 2);
+    x = Math.max(margin, (window.innerWidth - width * k) / 2) - left * k;
+    y = Math.max(margin, (window.innerHeight - height * k) / 2) - top * k;
     moved = false;
     apply();
   };
@@ -133,7 +157,7 @@ export const APP_CANVAS_SOURCE = `(function () {
     if (way === "fit") fit();
     else zoomAt(way === "in" ? k * 1.25 : k / 1.25, window.innerWidth / 2, window.innerHeight / 2);
   };
-  var sized = typeof ResizeObserver === "function" ? new ResizeObserver(later(function () { if (moved) apply(); else fit(); })) : null;
+  var sized = typeof ResizeObserver === "function" ? new ResizeObserver(later(function () { if (moved || editing()) apply(); else fit(); })) : null;
   var find = function () {
     return Array.prototype.filter.call(document.body.querySelectorAll("[data-artboard]"), function (element) {
       return !element.parentElement.closest("[data-artboard]");
@@ -187,13 +211,13 @@ export const APP_CANVAS_SOURCE = `(function () {
     root.appendChild(style);
     new MutationObserver(later(sync)).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-artboard"] });
     window.addEventListener("resize", later(function () { if (moved) apply(); else fit(); }));
-    document.addEventListener("load", later(function () { if (!moved) fit(); }), true);
+    document.addEventListener("load", later(function () { if (!moved && !editing()) fit(); }), true);
   };
   var inField = function (target) {
     return Boolean(target && target.closest && (target.isContentEditable || target.closest("input, textarea, select")));
   };
   window.addEventListener("wheel", function (event) {
-    if (!board) return;
+    if (!board || still) return;
     event.preventDefault();
     var unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
     var dx = event.deltaX * unit;
@@ -207,9 +231,9 @@ export const APP_CANVAS_SOURCE = `(function () {
   var dragged = false;
   var held = function () { return Object.keys(pointers).map(function (id) { return pointers[id]; }); };
   window.addEventListener("pointerdown", function (event) {
-    if (!board) return;
+    if (!board || still) return;
     var touch = event.pointerType === "touch";
-    var onArtboard = Boolean(event.target.closest && event.target.closest("[data-artboard]"));
+    var onArtboard = !root.hasAttribute("data-mausbot-hand") && Boolean(event.target.closest && event.target.closest("[data-artboard]"));
     if (!touch && event.button !== 1 && (event.button !== 0 || onArtboard)) return;
     if (touch && inField(event.target)) return;
     if (!held().length) dragged = false;
@@ -255,7 +279,7 @@ export const APP_CANVAS_SOURCE = `(function () {
     event.stopPropagation();
   }, true);
   window.addEventListener("keydown", function (event) {
-    if (!board || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || inField(event.target)) return;
+    if (!board || still || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || inField(event.target)) return;
     var ways = { "+": "in", "=": "in", "-": "out", "0": "fit" };
     var steps = { ArrowLeft: [64, 0], ArrowRight: [-64, 0], ArrowUp: [0, 64], ArrowDown: [0, -64] };
     if (ways[event.key]) step(ways[event.key]);
@@ -273,9 +297,19 @@ export const APP_CANVAS_SOURCE = `(function () {
   window.addEventListener("message", function (event) {
     if (event.source !== parent) return;
     var message = event.data;
+    if (message && message.jsonrpc === "2.0" && message.method === "${DESIGN_TOOLS_METHOD}" && message.params && typeof message.params.source === "string") {
+      if (tooled) return;
+      tooled = true;
+      var tools = document.createElement("script");
+      tools.textContent = message.params.source;
+      root.appendChild(tools);
+      tools.remove();
+      return;
+    }
     if (!message || message.jsonrpc !== "2.0" || message.method !== "${CANVAS_METHOD}" || !message.params) return;
     var zoom = message.params.zoom;
     if (zoom === "in" || zoom === "out" || zoom === "fit") { if (board) step(zoom); return; }
+    still = message.params.still === true;
     start();
     said = "";
     sync();

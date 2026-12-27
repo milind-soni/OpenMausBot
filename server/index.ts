@@ -11691,7 +11691,7 @@ ROUTES.push(createSharedComputerRoutes({ enabled: (auth) => lendingEnabled() || 
   cloudHomeLender: CLOUD_HOME ? CLOUD_HOME_LENDER : null, principal: sessionLendingPrincipal, personKey: (session) => lendingPersonKey(session, ownHome.ownServer()), power: () => cloudPower, links: CLOUD_HOME ? deviceLinks : null, upgrades, asks: computerAsks?.asks ?? null, answerer: cardAnswererFor }));
 const uploadSenders = createUploadSenders(DATA_DIR, ATTACHMENTS_DIR); const messageUploads = uploadsFor(createUploadOwners(DATA_DIR), Boolean(CLOUD_TEAM), (auth, name) => uploadSenders.note(name, messageSender(auth)?.id));
 // `routines` is assigned at boot, so it is read per request.
-ROUTES.push(createBotMessageRoutes({ admitSpeech: speechRegistration?.admitSpeech, ownCloudSpeech,
+ROUTES.push(createBotMessageRoutes({ pageContext: (threadId) => chatApps.contextBlock(threadId), admitSpeech: speechRegistration?.admitSpeech, ownCloudSpeech,
   ownsPointUpload: messageUploads.ownsPoint, pointEnabled: () => cfg.features?.pointAndAsk === true, speechAllowed: (auth, botId, threadId) => {
     if (auth.kind === "session" ? !sessions.isLive(auth.session.id) : !auth.companionDevice || !DESKTOP_MANAGED || CLOUD_TEAM) return false;
     const visible = visibleTo(viewerFor(auth));

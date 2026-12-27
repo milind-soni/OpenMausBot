@@ -99,6 +99,15 @@ export interface AppDoneState {
   at: number;
 }
 
+/** What the person changed by hand in a bot's page, kept until their next message tells its bot. */
+export interface AppEditsState {
+  /** The version the edits made. */
+  rev: number;
+  at: number;
+  /** One line for each layer changed, in the page's own words. */
+  changes: string[];
+}
+
 export interface AppMcpRef {
   /** the mount name in config.json mcpServers */
   server: string;
@@ -153,6 +162,8 @@ export interface AppPayload {
   /** The latest ui/update-model-context, delivered with the person's next
    * message in this thread. */
   context?: AppContextState;
+  /** Bot HTML the person edited by hand since the bot last heard from them. */
+  edits?: AppEditsState;
   done?: AppDoneState;
   /** Why the document could not be stored or read when the row was written
    * (`too-large`, or an MCP server that was signed out or unreachable). The

@@ -18,12 +18,15 @@ import { findPinnedPage, MAX_WEB_PANELS, togglePinnedPage, type PinnedChatPage }
 import type { AppDocument, AppPayload } from "../../../shared/app";
 import { marksMessage, POINT_LIMITS, pointMessage, readPointEvent, type PointMark, type PointSelectionState } from "../../../shared/app-frame/point";
 import { CANVAS_LIMITS, type CanvasZoom } from "../../../shared/app-frame/canvas";
+import { designChipText, type DesignBoard } from "../../../shared/app-frame/design";
 import type { PublishedPageCard, PublishedPageVisibility } from "../../../shared/published-page";
 import { canonicalDownloadFilename } from "../AttachmentPreview";
 import { appDownloadPath, publishAppPage, unpublishPage } from "./app-api";
 import { AppFrame, type AppFrameHandle } from "./AppFrame";
 import type { AppSelection } from "./app-frame-host";
 import { usePageCanvas } from "./page-canvas";
+import { usePageDesign } from "./page-design";
+import { DesignActions, DesignPanel, DesignToolbar } from "./PageDesign";
 import { ASK_CHIP, ASK_CHIP_IDLE, ASK_CHIP_PICKED, ASK_PRIMARY_BUTTON } from "../AskCard";
 import { serverFetch } from "@/lib/relay-server";
 import { SaveAsAppButton, type useSaveAsApp } from "./SaveAsApp";
@@ -96,7 +99,7 @@ export function usePageShare(threadId: string, messageId: string, published: Pub
 }
 
 /** On a phone the OS share sheet (Save to Files, Share); elsewhere a download, which Electron turns into its save dialog. */
-async function saveToDevice(file: File): Promise<void> {
+export async function saveToDevice(file: File): Promise<void> {
   if (window.matchMedia?.("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
@@ -391,9 +394,26 @@ export function PageFullScreen(props: PageToolsProps & {
   /** Text the person selected in the page, to cite it. */
   onSelection?(selection: AppSelection | null): void;
   onDraft?(text: string): void;
+  /** Whether the person may change this page and send its bot messages. */
+  canEdit?: boolean;
+  /** Given the way to close that saves the person's edits first, for whatever else can close the page. */
+  closer?: MutableRefObject<(() => void) | null>;
 }) {
-  const { point, close, pane } = props;
-  const canvas = usePageCanvas(props.handle, props.doc);
+  const { point, pane, threadId, title } = props;
+  const leave = props.close;
+  const design = usePageDesign({ handle: props.handle, doc: props.doc, threadId, ended: () => void design.finish() });
+  const canvas = usePageCanvas(props.handle, design.doc);
+  const editing = design.phase === "on";
+  const canEdit = Boolean(props.canEdit && !props.room && props.onDraft);
+  const { finish } = design;
+  // Edits that could not be saved stay on screen, with the reason, rather than going with the page.
+  const close = useCallback(() => void finish().then((saved) => { if (saved) leave(); }), [finish, leave]);
+  const build = (board: DesignBoard) => {
+    const name = designChipText(board.name) || t("design.kind.artboard");
+    const added = addPointedChip(threadId, { appId: design.doc.messageId, rev: props.version.rev, title, tag: "section", role: "region", text: name, selector: `[data-artboard="${board.name.replace(/["\\]/g, "\\$&")}"]`, html: "", design: board.html },
+      POINT_LIMITS.perMessage - browserPicksFor(threadId).length);
+    if (added) props.onDraft?.(t("design.buildDraft", { name }));
+  };
   const closer = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -402,11 +422,18 @@ export function PageFullScreen(props: PageToolsProps & {
       if (pane && typing(event.target)) return;
       event.preventDefault();
       if (point.pointing) point.stop();
+      else if (editing) void finish();
       else close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [point, close, pane]);
+  }, [point, close, pane, editing, finish]);
+  const { closer: shut } = props;
+  useEffect(() => {
+    if (!shut) return;
+    shut.current = close;
+    return () => { shut.current = null; };
+  }, [shut, close]);
   useEffect(() => { closer.current?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus(); }, []);
   return createPortal(
     <div {...(pane ? { role: "region", "data-page-pane": props.doc.messageId } : { role: "dialog", "aria-modal": true })}
@@ -414,19 +441,25 @@ export function PageFullScreen(props: PageToolsProps & {
       className={cn(pane ? "absolute inset-x-0 top-0 z-[1] bottom-[var(--page-pane-bottom,0px)] pt-[var(--glass-top,0px)]" : "fixed inset-0 z-50",
         "flex flex-col bg-panel")}>
       <div ref={closer} className="flex flex-col gap-2 border-b border-hairline/40 px-4 pb-3 pt-3">
-        <div className="flex min-h-7 items-center gap-2">
-          <div className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink" title={props.title}><bdi dir="auto">{props.title}</bdi></div>
-          {canvas.state && <CanvasZoomControls zoom={canvas.state.zoom} onZoom={canvas.zoom} />}
+        <div className="flex min-h-7 flex-wrap items-center justify-end gap-x-3 gap-y-2">
+          <div className="min-w-32 flex-1 truncate text-[15px] font-semibold text-ink" title={props.title}><bdi dir="auto">{props.title}</bdi></div>
+          {canvas.state && <>
+            <DesignActions design={{ ...design, start: () => { point.stop(); return design.start(); } }} count={canvas.state.artboards} title={title} canEdit={canEdit} onBuild={build} onSave={saveToDevice} />
+            <CanvasZoomControls zoom={canvas.state.zoom} onZoom={canvas.zoom} />
+          </>}
         </div>
-        <PageToolbar {...props} />
+        {editing ? <DesignToolbar design={design} onDone={() => void finish()} /> : <PageToolbar {...props} fullScreen={{ ...props.fullScreen, toggle: close }} />}
         <PageNotes version={props.version} point={point} share={props.share} save={props.save} room={props.room} />
       </div>
-      <div className={cn("relative min-h-0 flex-1 bg-app", point.pointing && "ring-2 ring-inset ring-accent/60")}>
-        <AppFrame doc={props.doc} botId={props.botId} threadId={props.threadId} title={props.title} height={600} handle={props.handle}
+      <div className="@container min-h-0 flex-1"><div className="flex h-full flex-col @2xl:flex-row">
+      <div className={cn("relative min-h-0 min-w-0 flex-1 bg-app", point.pointing && "ring-2 ring-inset ring-accent/60")}>
+        <AppFrame doc={design.doc} botId={props.botId} threadId={props.threadId} title={props.title} height={600} handle={props.handle}
           onHeight={() => {}} onProblem={() => {}} onTeardownRequested={close} fill
-          {...(props.onSelection ? { onSelection: props.onSelection } : {})}
+          {...(props.onSelection && !editing ? { onSelection: props.onSelection } : {})}
           {...(props.onDraft ? { onDraft: props.onDraft } : {})} />
       </div>
+      {editing && <DesignPanel design={design} />}
+      </div></div>
     </div>,
     pane ?? document.body,
   );

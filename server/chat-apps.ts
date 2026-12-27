@@ -5,12 +5,14 @@ import {
   type AppCan, type AppConnectorUse, type AppDocument, type AppLiveHeld, type AppPayload, type AppUse,
 } from "../shared/app.ts";
 import { BOT_HTML_NETWORK } from "../shared/app-frame/csp.ts";
+import { DESIGN_LIMITS } from "../shared/app-frame/design.ts";
 import { botHtmlDocument, mcpAppDocument, publishedBotHtml, ROOM_CAN } from "../shared/app-frame/document.ts";
 import { jsxPublishedHtml } from "../shared/app-frame/jsx-page.ts";
 import { APP_DOCS_SWEEP_GRACE_MS, AppDocs, type AppDocData, type AppDocPut } from "./app-docs.ts";
 import { AppStates } from "./app-state.ts";
 import { speakerIn, type AgentCardResult, type AgentCardStore } from "./chat-widgets.ts";
 import { compileJsxPage } from "./jsx-compile.ts";
+import { pageEditsBlock, restorePictures } from "./page-edits.ts";
 import { appDocRefs } from "./message-db.ts";
 import { createPageFiles, type PageFilesViewer } from "./page-files.ts";
 import { quoteInNote } from "./peer-provenance.ts";
@@ -164,7 +166,9 @@ function placePage(
   const existing = appRow(store, threadId, value.appId);
   if (!existing || (existing.from && existing.from.botId !== bot.id)) return { ok: false, status: 404, error: NO_SUCH_PAGE };
   if (existing.app.source !== "html") return { ok: false, status: 409, error: NOT_A_PAGE };
-  const patched = replacePage(store, docs, threadId, existing, made, { frameless: value.frameless, live: value.live });
+  const versions = [existing.app.doc, ...[...(existing.app.history ?? [])].reverse()];
+  const html = restorePictures(page.html, () => versions.flatMap((doc) => docs.read(doc)?.html ?? []));
+  const patched = replacePage(store, docs, threadId, existing, { ...made, page: { ...page, html } }, { frameless: value.frameless, live: value.live });
   if (!patched) return { ok: false, status: 404, error: NO_SUCH_PAGE };
   args.authored?.(patched.id);
   return { ok: true, messageId: patched.id, ...(made.masked ? { masked: true as const } : {}), ...(made.leftOut ? { leftOut: made.leftOut } : {}) };
@@ -189,7 +193,7 @@ function replacePage(
     return store.patchMessage(threadId, existing.id, { app: { ...same, border, ...liveField } });
   }
   // The page reloads: what the old one told the model about itself no longer holds.
-  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, liveHeld: _held, ...kept } = existing.app;
+  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, liveHeld: _held, edits: _edits, ...kept } = existing.app;
   const history = [...(earlier ?? []), ...(existing.app.doc ? [existing.app.doc] : [])].slice(-(APP_PAGE_VERSIONS - 1));
   const payload: AppPayload = {
     ...kept,
@@ -204,6 +208,42 @@ function replacePage(
     ...(stored.ok ? {} : { blocked: "too-large" as const }),
   };
   return store.patchMessage(threadId, existing.id, { text: pageFallback(made.title, page, undefined, existing.from?.botId), app: payload });
+}
+
+/** Saves the person's own edits of a bot's page as its next version. A save that goes on from the last one (`amend`)
+ * takes its place, so a run of small edits stays one version until the bot has been told of it. */
+export function savePageEdits(args: {
+  store: Pick<AgentCardStore, "messagesFor" | "patchMessage">; docs: AppDocs; threadId: string; messageId: string;
+  rev: number; amend?: number; html: string; changes: string[]; now?: number;
+}): { ok: true; rev: number } | ({ ok: false; status: 404 | 409 | 413 } & UserError) {
+  const { store, docs, threadId } = args;
+  const row = appRow(store, threadId, args.messageId);
+  if (!row) return { ok: false, status: 404, ...userError("serverError.page.notHere") };
+  if (row.app.source !== "html") return { ok: false, status: 409, ...userError("serverError.page.fromMcp") };
+  const version = pageVersion(row.app, args.rev) ?? pageVersion(row.app);
+  const stored = version ? docs.read(version.doc) : null;
+  if (!version || !stored) return { ok: false, status: 404, ...userError("serverError.page.versionGone") };
+  const { folder, videos, uses, connectors, files: beside } = stored.data ?? {};
+  const files = Object.keys(beside ?? {}).flatMap((path) => { const data = docs.readFile(version.doc, path); return data ? [{ path, data }] : []; });
+  const page: PageText = { html: scrubbed(args.html, row.app.title, row.from?.botId).html, uses, connectors, ...(folder ? { folder, files } : {}), ...(videos ? { videos } : {}) };
+  const at = args.now ?? Date.now();
+  const rev = row.app.rev ?? 0;
+  if (args.amend !== undefined && args.amend === rev && row.app.edits?.rev === rev) {
+    const again = storePage(docs, page);
+    if (!again.ok) return { ok: false, status: 413, ...userError("serverError.page.noRoom") };
+    const { format: _format, ...kept } = row.app;
+    store.patchMessage(threadId, row.id, { text: pageFallback(row.app.title, page, undefined, row.from?.botId),
+      app: { ...kept, doc: again.doc, bytes: pageBytes(page), edits: { rev, at, changes: args.changes } } });
+    return { ok: true, rev };
+  }
+  if (!storePage(docs, page).ok) return { ok: false, status: 413, ...userError("serverError.page.noRoom") };
+  const saved = replacePage(store, docs, threadId, row, { ok: true, page, title: row.app.title, masked: false });
+  if (!saved?.app) return { ok: false, status: 404, ...userError("serverError.page.notHere") };
+  // Edits the bot has not heard of yet are told together with these.
+  const earlier = row.app.edits?.changes ?? [];
+  const changes = [...new Set([...earlier, ...args.changes])].slice(-DESIGN_LIMITS.changes);
+  store.patchMessage(threadId, saved.id, { app: { ...saved.app, edits: { rev: saved.app.rev, at, changes } } });
+  return { ok: true, rev: saved.app.rev };
 }
 
 export type McpAppAccess = (row: Message & { app: AppPayload }, threadId: string) => { can: AppCan; blocked?: AppDocument["blocked"] };
@@ -370,6 +410,17 @@ function inContextFence(text: string): string {
 export function appContextBlock(
   store: Pick<AgentCardStore, "messagesFor" | "patchMessage">,
   threadId: string,
+  docs?: Pick<AppDocs, "read">,
+): { block: string; deliver(): void } | null {
+  const context = shownContextBlock(store, threadId);
+  const edits = pageEditsBlock(store, threadId, docs);
+  if (!context || !edits) return context ?? edits;
+  return { block: `${context.block}${edits.block}`, deliver() { context.deliver(); edits.deliver(); } };
+}
+
+function shownContextBlock(
+  store: Pick<AgentCardStore, "messagesFor" | "patchMessage">,
+  threadId: string,
 ): { block: string; deliver(): void } | null {
   const rows = store.messagesFor(threadId).filter((message): message is Message & { app: AppPayload } =>
     message.kind === "app" && isRecord(message.app) && Boolean(message.app.context?.text) && message.app.context?.delivered === false);
@@ -394,8 +445,8 @@ export function appContextBlock(
   };
 }
 
-export function withAppContext(store: Pick<AgentCardStore, "messagesFor" | "patchMessage">, text: string, threadId: string): { text: string; deliver(): void } {
-  const context = appContextBlock(store, threadId);
+export function withAppContext(store: Pick<AgentCardStore, "messagesFor" | "patchMessage">, text: string, threadId: string, docs?: Pick<AppDocs, "read">): { text: string; deliver(): void } {
+  const context = appContextBlock(store, threadId, docs);
   return context ? { text: `${context.block}${text}`, deliver: context.deliver } : { text, deliver: () => {} };
 }
 
@@ -488,6 +539,10 @@ export interface ChatApps {
   /** The folder pages' files route, ahead of the sign-in gate: true when the request was its own. */
   serveFile(req: IncomingMessage, res: ServerResponse, path: string, method: string): boolean;
   setAppContext(args: { threadId: string; messageId: string; botId?: string; content?: unknown; structuredContent?: unknown }): AppRouteResult;
+  /** The person's own edits of a bot's page, as its next version. */
+  savePageEdits(args: { threadId: string; messageId: string; rev: number; amend?: number; html: string; changes: string[] }): ReturnType<typeof savePageEdits>;
+  /** What the person's pages show and what they changed in them by hand, for the bot, with their next message. */
+  contextBlock(threadId: string): ReturnType<typeof appContextBlock>;
   withAppContext(text: string, threadId: string): { text: string; deliver(): void };
   mcpAccess?: McpAppAccess;
   recordMcpAppCall?(args: { bot: { id: string; name: string }; threadId: string; input: Record<string, unknown>; authored?(messageId: string): void }): Promise<AgentCardResult>;
@@ -776,7 +831,9 @@ export function createChatApps(deps: {
     showPublishedPage: (args) => showPublishedPage({ ...args, store: deps.store, docs }),
     serveFile: (req, res, path, method) => files.serve(req, res, path, method),
     setAppContext: (args) => setAppContext(deps.store, args),
-    withAppContext: (text, threadId) => withAppContext(deps.store, text, threadId),
+    savePageEdits: (args) => savePageEdits({ ...args, store: deps.store, docs }),
+    contextBlock: (threadId) => appContextBlock(deps.store, threadId, docs),
+    withAppContext: (text, threadId) => withAppContext(deps.store, text, threadId, docs),
     sweep,
     refreshLive,
     settleLive: async () => { await refreshing?.catch(() => {}); await waking; },

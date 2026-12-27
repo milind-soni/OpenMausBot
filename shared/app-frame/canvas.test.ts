@@ -90,13 +90,13 @@ describe("the page's canvas script", () => {
   it("zooms in steps inside its limits and fits again", () => {
     boot(TWO);
     say(canvasMessage());
-    say(canvasMessage("in"));
+    say(canvasMessage({ zoom: "in" }));
     expect(posted.at(-1)?.params.zoom).toBe(63);
-    for (let i = 0; i < 30; i += 1) say(canvasMessage("in"));
+    for (let i = 0; i < 30; i += 1) say(canvasMessage({ zoom: "in" }));
     expect(posted.at(-1)?.params.zoom).toBe(CANVAS_LIMITS.maxZoom);
-    for (let i = 0; i < 60; i += 1) say(canvasMessage("out"));
+    for (let i = 0; i < 60; i += 1) say(canvasMessage({ zoom: "out" }));
     expect(posted.at(-1)?.params.zoom).toBe(CANVAS_LIMITS.minZoom);
-    say(canvasMessage("fit"));
+    say(canvasMessage({ zoom: "fit" }));
     expect(posted.at(-1)?.params.zoom).toBe(50);
     say({ jsonrpc: "2.0", method: CANVAS_METHOD, params: { zoom: "sideways" } });
     expect(posted.at(-1)?.params.zoom).toBe(50);

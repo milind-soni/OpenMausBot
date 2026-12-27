@@ -151,7 +151,7 @@ describe("a bot's page in the chat", () => {
     expect(canvas()?.textContent).toBe("62%");
     for (const [label, to] of [["Zoom in", "in"], ["Zoom out", "out"], ["Zoom 62%: back to fit", "fit"]] as const) {
       await click(label, canvas()!);
-      expect(posted).toHaveBeenLastCalledWith(canvasMessage(to), "*");
+      expect(posted).toHaveBeenLastCalledWith(canvasMessage({ zoom: to }), "*");
     }
     await fromFrame(state(3, CANVAS_LIMITS.minZoom), wideFrame().contentWindow);
     expect(button("Zoom out", canvas()!).disabled).toBe(true);

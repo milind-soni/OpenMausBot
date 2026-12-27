@@ -3,6 +3,7 @@
 import { z } from "zod";
 
 import type { AppPointedRef } from "../shared/app.ts";
+import { DESIGN_LIMITS } from "../shared/app-frame/design.ts";
 import { isPointRange, POINT_LIMITS, pointedLabel, type PointRange } from "../shared/app-frame/point.ts";
 import type { BrowserPick } from "../shared/browser-pick.ts";
 import type { ScreenPick } from "../shared/screen-pick.ts";
@@ -13,7 +14,8 @@ import { browserBlock, browserPickSchema, browserRef } from "./pointed-browser.t
 import { screenBlock, screenPickSchema, screenRef } from "./pointed-screen.ts";
 import { demonstrationBlock, demonstrationPickSchema, demonstrationRef } from "./pointed-demonstration.ts";
 import type { AgentCardStore } from "./chat-widgets.ts";
-import { clean, recordsBlock } from "./records-block.ts";
+import { clean, recordsBlock, recordsText } from "./records-block.ts";
+import { PICTURE_NOTE, withoutPictures } from "./page-edits.ts";
 import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { userError, type UserError } from "./user-errors.ts";
 
@@ -27,6 +29,7 @@ const part = z.object({
   html: z.string().max(POINT_LIMITS.html * 2),
   range: z.custom<PointRange>(isPointRange).optional(),
   note: z.string().max(POINT_LIMITS.note * 2).optional(),
+  design: z.string().min(1).max(DESIGN_LIMITS.pageBytes).optional(),
 }).strict().refine(({ range, text }) => range
   ? Boolean(clean(text, POINT_LIMITS.selection)) && Array.from(text).length <= POINT_LIMITS.selection
   : text.length <= POINT_LIMITS.text * 2);
@@ -91,6 +94,12 @@ function fileRefs(threadId: string, comments: readonly Comment[]): AppPointedRef
 }
 const NOTE = "While writing this message the person pointed at parts of your page. To change them, call show_html with that page's app_id.";
 
+const BUILD = "is the design the person chose to build. Build it for real where their message says, with the project's own components and tokens where it has them, and match its words, sizes and colours; don't redraw the page.";
+
+function chosenDesign(html: string, name: string, number: number): string {
+  return `${number} ${BUILD} ${PICTURE_NOTE}\n${recordsText(`the design "${clean(name, 60)}", its HTML`, withoutPictures(html), DESIGN_LIMITS.html)}`;
+}
+
 const carries = (value: unknown, kind: string): boolean => Array.isArray(value) && value.some((item) => typeof item === "object" && item !== null && (item as { kind?: unknown }).kind === kind);
 
 export function carriesFileComment(value: unknown): boolean {
@@ -132,6 +141,7 @@ export function preparePointed(store: Pick<AgentCardStore, "messagesFor">, threa
     const versions = [...new Set(picks.map(({ pick }) => pick.rev + 1))].map((version) => `version ${version}`).join(" and ");
     const lines = picks.map(({ pick, number }) => {
       const element = `${number}. <${pick.tag}>${pick.role ? ` role ${pick.role}` : ""}`;
+      if (pick.design) return `${element}; the design ${pick.text}, chosen to be built; selector: ${pick.selector}`;
       if (pick.range) return `${element}; selected text: ${pick.text}; selector: ${pick.selector}; text offsets: ${pick.range.start}–${pick.range.end}; version ${pick.rev + 1}`;
       return `${element}; text: ${pick.text || "(none)"}; selector: ${pick.selector}; html: ${pick.html}`;
     });
@@ -141,6 +151,7 @@ export function preparePointed(store: Pick<AgentCardStore, "messagesFor">, threa
       `Page app_id "${appId}" (now version ${current}); the person was looking at ${versions}.`,
       recordsBlock(`the page "${title}", describing what the person pointed at`, lines),
       ...(notes.length ? ["The person's notes on those parts, by number:", ...notes] : []),
+      ...picks.flatMap(({ pick, number }) => (pick.design ? [chosenDesign(pick.design, pick.text, number)] : [])),
     ].join("\n"));
   }
   return {
