@@ -529,6 +529,9 @@
           },
           "app_id": {
             "type": "string"
+          },
+          "add": {
+            "type": "boolean"
           }
         }
       }

@@ -103,7 +103,7 @@ import { routineMessageView } from "@/lib/routine-message";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { useComposerDockPad } from "@/lib/composer-dock";
 import { ChatBackdrop, GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
-import { PagePaneContext } from "./app/PageTools";
+import { PagePaneContext } from "./app/PageTools"; import { PageDraftSlot } from "./PageDraftSlot";
 import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { useAwaitingTurn } from "@/hooks/use-awaiting-turn"; import { staysInView } from "../../shared/person-wait";
 import { useUnreadDivider } from "@/hooks/use-unread-divider"; import { useTabsFrameOnRoot } from "@/hooks/use-tabs-frame-on-root";
 import { NewMessagesDivider } from "./NewMessagesDivider";
@@ -937,7 +937,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               </div>
             </div>
           )}
-          <TurnPresence
+          <PageDraftSlot threadId={bot.threadId} botName={bot.name} pane={pagePane} /><TurnPresence
             avatar={
               <BotAvatar
                 bot={bot}

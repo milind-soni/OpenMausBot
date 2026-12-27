@@ -8,7 +8,8 @@ import type { AppPayload } from "../../../shared/app";
 import { botHtmlDocument } from "../../../shared/app-frame/document";
 import { createAppPool } from "./app-pool";
 import { AppMessage, forgetAppRows } from "./AppMessage";
-import { PAGE_PREVIEW_HEIGHT, PagePaneContext } from "./PageTools";
+import { PAGE_PREVIEW_HEIGHT } from "./AppChrome";
+import { PagePaneContext } from "./PageTools";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

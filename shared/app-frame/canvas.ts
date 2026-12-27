@@ -14,6 +14,7 @@
 // the artboards, and nowhere else. An artboard links to another with href="#its-id" or href="#Its name"; "#back" goes back.
 // Whatever lies on the canvas has its place in --artboard-x and --artboard-y, in px from where the row puts it.
 import { DESIGN_TOOLS_METHOD } from "./design.ts";
+import { CANVAS_REVEAL_EVENT } from "./draw.ts";
 
 export const CANVAS_METHOD = "mausbot/canvas";
 export const CANVAS_STATE_METHOD = "mausbot/canvas-state";
@@ -159,7 +160,10 @@ export const APP_CANVAS_SOURCE = `(function () {
   var whole = false;
   var on = false;
   var still = false;
-  var tooled = false;
+  var tooled = {};
+  var steered = false;
+  var following = false;
+  var sliding = 0;
   var board = null;
   var artboards = [];
   var names = [];
@@ -255,6 +259,8 @@ export const APP_CANVAS_SOURCE = `(function () {
   var fit = function () {
     if (!board) return;
     if (playing >= 0) return stage(true);
+    cancelAnimationFrame(sliding);
+    var was = { x: x, y: y, k: k };
     measure();
     var left = 0;
     var top = 0;
@@ -287,6 +293,8 @@ export const APP_CANVAS_SOURCE = `(function () {
     k = Math.max(k, readable);
     x = Math.max(margin, (window.innerWidth - width * k) / 2) - left * k;
     y = Math.max(head, (window.innerHeight - foot + head - height * k) / 2) - top * k;
+    // Already as small as can be read: another design leaves the canvas where the drawing has got to.
+    if (following && Math.abs(k - was.k) < 0.001 && k === readable) { x = was.x; y = was.y; }
     moved = false;
     apply();
   };
@@ -355,6 +363,35 @@ export const APP_CANVAS_SOURCE = `(function () {
     moved = true;
     apply();
   };
+  /** Brings an artboard into view, a little at a time, unless the person has taken the canvas somewhere themselves. */
+  var reveal = function (element) {
+    if (!board || still || playing >= 0 || steered || away(element)) return;
+    var rect = element.getBoundingClientRect();
+    var low = MARGIN;
+    var gap = function (start, size, room) {
+      if (start >= low && start + size <= room - low) return 0;
+      return size > room - 2 * low ? low - start : start < low ? low - start : room - low - start - size;
+    };
+    var dx = gap(rect.left, rect.width, window.innerWidth);
+    var dy = gap(rect.top, rect.height, window.innerHeight - (labels ? 24 : 0));
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+    cancelAnimationFrame(sliding);
+    following = true;
+    var glide = function (stepX, stepY) { x += stepX; y += stepY; apply(); };
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return glide(dx, dy);
+    var slide = function () {
+      if (steered) return;
+      var last = Math.abs(dx) < 1 && Math.abs(dy) < 1;
+      var stepX = last ? dx : dx * 0.22;
+      var stepY = last ? dy : dy * 0.22;
+      dx -= stepX;
+      dy -= stepY;
+      glide(stepX, stepY);
+      if (!last) sliding = requestAnimationFrame(slide);
+    };
+    slide();
+  };
+  root.addEventListener("${CANVAS_REVEAL_EVENT}", function (event) { if (event.target.nodeType === 1) reveal(event.target); });
   var zoomAt = function (next, atX, atY) {
     if (playing >= 0) return;
     next = Math.min(MAX, Math.max(MIN, next));
@@ -505,6 +542,7 @@ export const APP_CANVAS_SOURCE = `(function () {
     if (!board || still) return;
     if (playing >= 0 && !event.ctrlKey && scrolls(event.target, event.deltaX, event.deltaY)) return;
     event.preventDefault();
+    steered = true;
     var unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
     var dx = event.deltaX * unit;
     var dy = event.deltaY * unit;
@@ -536,7 +574,7 @@ export const APP_CANVAS_SOURCE = `(function () {
     if (!board || !pointer) return;
     if (!dragged && Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) < 4) return;
     if (!dragged) {
-      dragged = true;
+      dragged = steered = true;
       root.style.cursor = "grabbing";
       try { root.setPointerCapture(event.pointerId); } catch (error) { /* the pointer has already gone */ }
     }
@@ -606,8 +644,9 @@ export const APP_CANVAS_SOURCE = `(function () {
     if (event.source !== parent) return;
     var message = event.data;
     if (message && message.jsonrpc === "2.0" && message.method === "${DESIGN_TOOLS_METHOD}" && message.params && typeof message.params.source === "string") {
-      if (tooled) return;
-      tooled = true;
+      var kit = message.params.name === "draw" ? "draw" : "design";
+      if (tooled[kit]) return;
+      tooled[kit] = true;
       var tools = document.createElement("script");
       tools.textContent = message.params.source;
       root.appendChild(tools);
@@ -616,7 +655,7 @@ export const APP_CANVAS_SOURCE = `(function () {
     }
     if (!message || message.jsonrpc !== "2.0" || message.method !== "${CANVAS_METHOD}" || !message.params) return;
     var params = message.params;
-    if (params.zoom === "in" || params.zoom === "out" || params.zoom === "fit") { if (board) step(params.zoom); return; }
+    if (params.zoom === "in" || params.zoom === "out" || params.zoom === "fit") { steered = params.zoom !== "fit"; following = false; if (board) step(params.zoom); return; }
     if (on && board && params.play) {
       if (params.play === "next") show(playing + 1, true);
       else if (params.play === "previous") show(playing - 1, true);

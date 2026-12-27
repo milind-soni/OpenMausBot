@@ -1,7 +1,7 @@
 {
   "id": "design-canvas",
   "name": "Design Canvas",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Draw screens, layouts and brand pieces as designs the person can edit by hand, side by side in the chat.",
   "defaultEnabled": true,
   "triggerTerms": [

@@ -12,6 +12,7 @@ import { APP_DOCS_SWEEP_GRACE_MS, AppDocs, type AppDocData, type AppDocPut } fro
 import { AppStates } from "./app-state.ts";
 import { speakerIn, type AgentCardResult, type AgentCardStore } from "./chat-widgets.ts";
 import { compileJsxPage } from "./jsx-compile.ts";
+import { withAddedBoards } from "./page-boards.ts";
 import { pageEditsBlock, restorePictures, withoutNotes } from "./page-edits.ts";
 import { appDocRefs } from "./message-db.ts";
 import { createPageFiles, type PageFilesViewer } from "./page-files.ts";
@@ -141,7 +142,7 @@ export function createAppCard(args: {
 
 function placePage(
   args: { store: AgentCardStore; docs: AppDocs; bot: { id: string; name: string; color: MausColor }; threadId: string; authored?(messageId: string): void },
-  value: { appId?: string; height?: number; fallbackText?: string; frameless?: boolean; live?: boolean; uses?: AppUse[]; connectors?: AppConnectorUse[] },
+  value: { appId?: string; add?: boolean; height?: number; fallbackText?: string; frameless?: boolean; live?: boolean; uses?: AppUse[]; connectors?: AppConnectorUse[] },
   given: MadePage,
 ): AgentCardResult {
   const { store, docs, bot, threadId } = args;
@@ -173,7 +174,11 @@ function placePage(
     return { ok: false, status: 409, error: `Not shown yet: the person changed this page while you worked. Put your change on top of theirs and call show_html again.\n${unheard.block}` };
   }
   const versions = [existing.app.doc, ...[...(existing.app.history ?? [])].reverse()];
-  const html = restorePictures(page.html, () => versions.flatMap((doc) => docs.read(doc)?.html ?? []));
+  const current = value.add ? docs.read(existing.app.doc) : null;
+  const whole = value.add ? withAddedBoards(current && !current.data?.format && !current.data?.folder ? current.html : "", page.html) : { ok: true as const, html: page.html };
+  if (!whole.ok) return { ok: false, status: 400, error: whole.error };
+  if (value.add && utf8Bytes(whole.html) > APP_LIMITS.htmlBytes) return { ok: false, status: 400, error: `add: the page would pass the ${APP_LIMITS.htmlBytes}-byte limit; show these designs as a new page.` };
+  const html = restorePictures(whole.html, () => versions.flatMap((doc) => docs.read(doc)?.html ?? []));
   const patched = replacePage(store, docs, threadId, existing, { ...made, page: { ...page, html } }, { frameless: value.frameless, live: value.live });
   if (!patched) return { ok: false, status: 404, error: NO_SUCH_PAGE };
   args.authored?.(patched.id);

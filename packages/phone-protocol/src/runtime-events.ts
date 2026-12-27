@@ -4,6 +4,23 @@ import type { AskQuestion } from "./ask-question.ts";
 import type { ServerText, ServerTextParams } from "./server-text.ts";
 import type { LiveStep, TurnProgressFields } from "./turn-progress.ts";
 import type { SubagentEntry, SubagentUsage } from "./subagents.ts";
+/** The page a show_html call is still writing, once it holds a design. Live only: never logged or stored. */
+export interface PageDraftFields {
+  type: "page.draft";
+  /** The call. */
+  itemId: string;
+  /** The page it changes; absent for a new page, or until the call has named it. */
+  appId?: string;
+  title?: string;
+  /** The page holds only the designs that are new or changed. */
+  add?: true;
+  /** `html` is what the page's text holds from this character on, in place of whatever was there. */
+  at: number;
+  html: string;
+  /** The page is written whole; the call that shows it runs next. */
+  done?: true;
+}
+
 export type { SubagentRecord } from "./subagents.ts";
 
 export type DriverKind = string;
@@ -150,6 +167,7 @@ export type RuntimeEvent = RuntimeEventBase &
     /** What the engine is doing right now (a tool call being written or run), for the chat's status line. Live only:
      * the bus coalesces it and never writes it to the event log; nothing stores it. */
     | Omit<TurnProgressFields, "itemId">
+    | Omit<PageDraftFields, "itemId">
     | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string }
     | { type: "item.completed"; itemType: "assistant_text"; text: string }
     /** Provider-generated raster bytes, folded into the private attachment

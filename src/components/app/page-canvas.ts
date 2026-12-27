@@ -14,8 +14,9 @@ export interface PageCanvas {
 
 /** Lays a page's artboards out on a canvas; `state` is null for a page that has none. `still`: as a picture, for a card.
  * `play`: one artboard at a time, from this one. */
-export function usePageCanvas(handle: MutableRefObject<AppFrameHandle | null>, doc: AppDocument | undefined, options: { still?: boolean; play?: number; onAsk?(ask: CanvasAsk): void } = {}): PageCanvas {
+export function usePageCanvas(handle: MutableRefObject<AppFrameHandle | null>, doc: AppDocument | undefined, options: { still?: boolean; play?: number; /** Someone is drawing here: no buttons of its own, and it opens where this view was. */ from?: CanvasState | null; onAsk?(ask: CanvasAsk): void } = {}): PageCanvas {
   const { still = false, play } = options;
+  const from = useRef(options.from);
   const [heard, setHeard] = useState<{ doc: AppDocument; state: CanvasState } | null>(null);
   const onAsk = useRef(options.onAsk);
   onAsk.current = options.onAsk;
@@ -26,9 +27,9 @@ export function usePageCanvas(handle: MutableRefObject<AppFrameHandle | null>, d
     const iframe = handle.current?.iframe;
     if (!page || !doc || !iframe) return;
     const ask = () => {
-      const was = place.current?.messageId === doc.messageId ? place.current : null;
+      const was = place.current?.messageId === doc.messageId ? place.current : from.current ?? null;
       const request: CanvasRequest = still ? { still } : {
-        ...(play === undefined ? { labels: { play: t("design.playFrom"), closer: t("design.closer"), export: t("design.export") } } : { play: { board: play } }),
+        ...(from.current !== undefined ? {} : play === undefined ? { labels: { play: t("design.playFrom"), closer: t("design.closer"), export: t("design.export") } } : { play: { board: play } }),
         ...(was?.view ? { view: was.view } : {}), ...(was?.page ? { page: was.page } : {}),
       };
       iframe.contentWindow?.postMessage(canvasMessage(request), "*");

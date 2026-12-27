@@ -23,7 +23,7 @@ async function callAppTool(name: "show_html" | "update_html", args: Json, contex
   const live = parsed.value.live !== undefined ? { live: parsed.value.live } : {};
   const uses = parsed.value.uses !== undefined ? { uses: appUsesList(parsed.value.uses, parsed.value.connectors) } : {};
   const body = updating
-    ? { tool: name, app_id: args.app_id, ...page, ...(typeof args.title === "string" ? { title: args.title } : {}), ...frameless, ...live, ...uses }
+    ? { tool: name, app_id: args.app_id, ...(args.add === true ? { add: true } : {}), ...page, ...(typeof args.title === "string" ? { title: args.title } : {}), ...frameless, ...live, ...uses }
     : {
         tool: name, ...page, title: args.title,
         ...(typeof args.height === "number" ? { height: args.height } : {}),

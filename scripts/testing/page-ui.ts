@@ -34,6 +34,8 @@ export interface PageUi {
   over(x: number, y: number): Promise<void>;
   drag(from: [number, number], to: [number, number]): Promise<void>;
   percent(): Promise<number>;
+  /** What the bot calls from its next message on. */
+  calls(next: unknown[]): void;
   evidence: string | null;
   shot(name: string): Promise<void>;
   skin(name: "daylight" | "midnight"): Promise<void>;
@@ -45,7 +47,8 @@ export async function withPageUi(page: { title: string; html: string; fixture: s
   let child: ChildProcess | undefined;
   try {
     const calls = join(scratch, "tool-calls.json");
-    writeFileSync(calls, JSON.stringify([{ name: "show_html", server: "agents", input: { title: page.title, html: page.html } }]));
+    const first = [{ name: "show_html", server: "agents", input: { title: page.title, html: page.html } }];
+    writeFileSync(calls, JSON.stringify(first));
     child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "scripts/control-omb.ts"), "ui", "launch"], {
       cwd: ROOT, env: { ...process.env, FAKE_CLAUDE_TOOL_CALLS_FILE: calls }, stdio: ["ignore", "pipe", "pipe"],
     });
@@ -54,9 +57,10 @@ export async function withPageUi(page: { title: string; html: string; fixture: s
     child.stderr!.on("data", (chunk: Buffer) => { stderr += String(chunk); });
     let info: PageUi["info"] | undefined;
     await expect.poll(() => {
-      if (child!.exitCode !== null) throw new Error(`ui launch exited: ${stderr}`);
-      try { info = JSON.parse(stdout.slice(stdout.indexOf("{"))); return Boolean(info?.ui); } catch { return false; }
+      try { info = JSON.parse(stdout.slice(stdout.indexOf("{"))); } catch { /* still starting */ }
+      return Boolean(info?.ui) || child!.exitCode !== null;
     }, { timeout: PAGE_UI_LAUNCH_TIMEOUT, interval: 250 }).toBe(true);
+    if (!info?.ui) throw new Error(`ui launch exited: ${stderr}`);
 
     const ui: PageUi["ui"] = (verb, ...args) => runControlOmb(["ui", verb, "--ui", info!.ui, ...args]) as Promise<Record<string, any>>;
     const evaluate = async (js: string) => (await ui("eval", "--js", js)).result;
@@ -69,6 +73,7 @@ export async function withPageUi(page: { title: string; html: string; fixture: s
     };
     const kit: PageUi = {
       info: info!, ui, evaluate, evidence, over,
+      calls: (next) => writeFileSync(calls, JSON.stringify(next)),
       within: async (frame) => { await evaluate(`window.__page = undefined; window.__frame = ${JSON.stringify(frame === "player" ? "[data-design-player] iframe" : "[data-page-fullscreen] iframe")}; true`); },
       report: () => evaluate("window.__page"),
       settled: async () => {

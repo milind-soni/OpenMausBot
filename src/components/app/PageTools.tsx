@@ -3,7 +3,7 @@ import { cloudEntry } from "@/lib/cloud-entry";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { createContext, useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Download, Globe, Loader2, Lock, Maximize2, Minus, Pin, PinOff, Plus, Share2, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Download, Globe, Loader2, Lock, Maximize2, Pin, PinOff, Share2, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -17,14 +17,18 @@ import { latestWebPanels, setWebPanels, useWebPanels } from "@/lib/web-panel-pre
 import { findPinnedPage, MAX_WEB_PANELS, togglePinnedPage, type PinnedChatPage } from "@/lib/web-panels";
 import type { AppDocument, AppPayload } from "../../../shared/app";
 import { marksMessage, POINT_LIMITS, pointMessage, readPointEvent, type PointedPart, type PointMark, type PointSelectionState } from "../../../shared/app-frame/point";
-import { CANVAS_LIMITS, type CanvasAsk, type CanvasZoom } from "../../../shared/app-frame/canvas";
+import type { CanvasAsk } from "../../../shared/app-frame/canvas";
 import { designChipText, type DesignBoard } from "../../../shared/app-frame/design";
 import type { PublishedPageCard, PublishedPageVisibility } from "../../../shared/published-page";
 import { canonicalDownloadFilename } from "../AttachmentPreview";
 import { appDownloadPath, publishAppPage, unpublishPage } from "./app-api";
+import { TOOL } from "./AppChrome";
 import { AppFrame, type AppFrameHandle } from "./AppFrame";
 import type { AppSelection } from "./app-frame-host";
+import { CanvasZoomControls } from "./CanvasZoom";
 import { usePageCanvas } from "./page-canvas";
+import { DrawingOver, useVisitChanges } from "./PageDrawing";
+import { usePageDraft } from "@/state/page-drafts";
 import { savingWords, usePageDesign } from "./page-design";
 import { DesignActions, DesignPanel } from "./PageDesign";
 import { AskBox, BoardExportMenu, CanvasPages, CanvasTools, ChatPages, PagePlayer, useDesignExport, type AskAbout } from "./PageCanvas";
@@ -36,9 +40,6 @@ import { SaveAsAppButton, type useSaveAsApp } from "./SaveAsApp";
 /** A page starts at this height in the chat and grows to its content up to the cap, then scrolls inside. */
 export const PAGE_HEIGHT = { start: 520, cap: 560 } as const;
 const FLASH_MS = 2_500;
-const TOOL =
-  "flex size-7 shrink-0 items-center justify-center rounded-full text-ink-tertiary transition-colors hover:bg-ink/[0.07] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-40";
-
 /** The oldest version a row's page still keeps, and its current one. */
 export function pageVersions(app: AppPayload): { first: number; last: number } {
   const last = app.rev ?? 0;
@@ -367,24 +368,8 @@ function fullScreenLabel({ open, pane }: PageToolsProps["fullScreen"]): string {
 /** The chat's page pane: the messages area, above the transcript and below the message box. null outside a bot chat. */
 export const PagePaneContext = createContext<HTMLElement | null>(null);
 
-/** How tall the preview on a page's compact card is, at most. */
-export const PAGE_PREVIEW_HEIGHT = 296;
-
 function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
-}
-
-function CanvasZoomControls({ zoom, onZoom }: { zoom: number; onZoom(to: CanvasZoom): void }) {
-  const fit = t("media.zoomReset", { zoom });
-  return (
-    <div data-page-canvas className="flex shrink-0 items-center gap-0.5 text-[13px] text-ink-secondary">
-      <button type="button" className={TOOL} disabled={zoom <= CANVAS_LIMITS.minZoom} onClick={() => onZoom("out")}
-        aria-label={t("canvas.zoomOut")} title={t("canvas.zoomOut")}><Minus size={16} aria-hidden="true" /></button>
-      <button type="button" className={cn(TOOL, "w-12 tabular-nums")} onClick={() => onZoom("fit")} aria-label={fit} title={fit}>{zoom}%</button>
-      <button type="button" className={TOOL} disabled={zoom >= CANVAS_LIMITS.maxZoom} onClick={() => onZoom("in")}
-        aria-label={t("canvas.zoomIn")} title={t("canvas.zoomIn")}><Plus size={16} aria-hidden="true" /></button>
-    </div>
-  );
 }
 
 export function PageFullScreen(props: PageToolsProps & {
@@ -401,6 +386,8 @@ export function PageFullScreen(props: PageToolsProps & {
   onDraft?(text: string): void;
   /** Whether the person may change this page and send its bot messages. */
   canEdit?: boolean;
+  /** The version shown is the person's own. */
+  edited?: boolean;
   /** Given the way to close that saves the person's edits first, for whatever else can close the page. */
   closer?: MutableRefObject<(() => void) | null>;
 }) {
@@ -414,6 +401,9 @@ export function PageFullScreen(props: PageToolsProps & {
   const [exportAt, setExportAt] = useState<CanvasAsk | null>(null);
   const [panel, setPanel] = useState(() => (pane?.parentElement?.clientWidth ?? window.innerWidth) >= 760);
   const canWrite = Boolean(props.canEdit && !props.room && props.onDraft);
+  const [hidden, setHidden] = useState<string | null>(null);
+  const draft = usePageDraft(threadId);
+  const drawing = draft && draft.appId === props.doc.messageId && draft.itemId !== hidden && props.version.latest ? draft : null;
   const canEdit = canWrite && props.version.latest;
   const { finish, start, phase, saving } = design;
   const play = (board: number) => { point.stop(); void design.snapshot().then((doc) => setPlayer({ doc, board })).catch(() => {}); };
@@ -425,6 +415,7 @@ export function PageFullScreen(props: PageToolsProps & {
   } });
   const editing = phase === "on";
   const opened = Boolean(canvas.state);
+  useVisitChanges({ handle: props.handle, doc: props.doc, ready: opened && design.doc === props.doc, threadId, botName, byPerson: props.edited === true });
   const files = useDesignExport(design, title, saveToDevice);
   // Whoever may change the page works on it straight away; there is no mode to enter.
   const waiting = canEdit && opened && phase === "off" && !design.drawn && !design.failed;
@@ -514,13 +505,14 @@ export function PageFullScreen(props: PageToolsProps & {
           onHeight={() => {}} onProblem={() => {}} onTeardownRequested={close} fill
           {...(props.onSelection && !editing ? { onSelection: props.onSelection } : {})}
           {...(props.onDraft ? { onDraft: props.onDraft } : {})} />
-        {opened && canWrite && !player && <CanvasTools design={design} botName={botName} commenting={point.pointing} onComment={point.toggle} onAsk={ask} />}
+        {opened && canWrite && !player && !drawing && <CanvasTools design={design} botName={botName} commenting={point.pointing} onComment={point.toggle} onAsk={ask} />}
         {asking && !player && <AskBox key={JSON.stringify(asking)} about={asking} botName={botName} room={{ width: stage.current?.clientWidth ?? 0, height: stage.current?.clientHeight ?? 0 }}
           onSend={(text) => void send(text, asking.parts)} {...(asking.parts.length === 1 ? { onKeep: (note: string) => keep(asking.parts[0]!, note) } : {})} onClose={() => setAsking(null)} />}
         {exportAt && <BoardExportMenu at={exportAt} name={canvas.state?.boards[exportAt.board]?.name ?? ""} onPick={(kind) => void files.run(kind, exportAt.board)} onClose={() => setExportAt(null)} />}
+        {drawing && <DrawingOver draft={drawing} botName={botName} title={title} doc={props.doc} from={canvas.state} onHide={() => setHidden(drawing.itemId)} />}
         {player && <PagePlayer doc={player.doc} board={player.board} botId={botId} threadId={threadId} title={title} onClose={() => setPlayer(null)} {...(props.onDraft ? { onDraft: props.onDraft } : {})} />}
       </div>
-      {editing && panel && !player && <DesignPanel design={design} />}
+      {editing && panel && !player && !drawing && <DesignPanel design={design} />}
       </div></div>
     </div>,
     pane ?? document.body,

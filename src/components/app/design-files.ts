@@ -43,6 +43,13 @@ export function sameBoards(source: Document, { boards: shown, groups }: Pick<Boa
   });
 }
 
+/** The designs of the page `next` that `was` did not have, or had otherwise, by their place on the canvas. */
+export function changedBoards(was: string, next: string): number[] {
+  const boards = (srcdoc: string) => topPieces(pageOf(srcdoc)).filter((piece) => piece.hasAttribute("data-artboard"));
+  const before = new Set(boards(was).map((board) => board.outerHTML));
+  return boards(next).flatMap((board, index) => (before.has(board.outerHTML) ? [] : [index]));
+}
+
 /** What holds everything that lies on the canvas. */
 function canvasOf(pieces: readonly Element[]): Element {
   let holder = pieces[0]!.parentElement!;

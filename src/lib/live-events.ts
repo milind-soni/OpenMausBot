@@ -5,6 +5,7 @@ import { cloudAsleep, markCloudAsleep, markCloudResumed, onCloudPower, sleepingF
 import { relayEventSource, relayLink, type LiveEventSourceLike } from "./relay-server";
 import { recordBotTextMessage, recordRuntimeEvent } from "./voice-latency-probe";
 import { noteTurnEvent } from "@/state/turn-status";
+import { notePageDraft, notePageShown } from "@/state/page-drafts";
 import { forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage } from "@/state/live-reply";
 
 export const LIVE_EVENTS_PATH = "/api/events";
@@ -185,8 +186,11 @@ function tapLiveFrame(frame: ServerFrame): void {
   if (frame.kind === "runtime") {
     // The chat's status line reads every live runtime frame; none of them is stored.
     noteTurnEvent(frame.event);
+    notePageDraft(frame.event);
     noteLiveReplyEvent(frame.event);
     recordRuntimeEvent(frame.event);
+  } else if (frame.kind === "message" && frame.message?.role === "bot" && frame.message?.kind === "app") {
+    notePageShown(frame.threadId, frame.message.id);
   } else if (frame.kind === "message" && frame.message?.role === "bot" && frame.message?.kind === "text") {
     noteLiveReplyMessage(frame.threadId, frame.message);
     recordBotTextMessage(frame.message, frame.threadId);

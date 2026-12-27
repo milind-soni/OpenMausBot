@@ -8,7 +8,7 @@ import { appBlockedLine, appLiveHeldLine } from "./app-blocked";
 import { APP_FRAME_LIMITS } from "../../../shared/app-frame/bridge";
 import { AppDocumentError, fetchAppDocument, type AppFetchFailure } from "./app-api";
 import { APP_POOL_LIMITS, useAppPoolSlot, type AppPool } from "./app-pool";
-import { AppDone, AppHeader, AppInfo, AppOpenButton, AppPlaceholder, AppStrip, APP_SURFACE, PageCardFooter } from "./AppChrome";
+import { AppDone, AppHeader, AppInfo, AppOpenButton, AppPlaceholder, AppStrip, APP_SURFACE, PAGE_PREVIEW_HEIGHT, PageCardFooter } from "./AppChrome";
 import { AppFrame, type AppFrameHandle, type AppFrameProblem } from "./AppFrame";
 import type { AppSelection } from "./app-frame-host";
 import { PageCitationButton } from "../CitationUI";
@@ -18,7 +18,9 @@ import { useCanWriteIn } from "@/lib/cloud-guest";
 import { closePage, onPageOpened, openPage, openPageFor, takeAskedPage } from "@/lib/open-page";
 import { useSaveAsApp } from "./SaveAsApp";
 import { usePageCanvas } from "./page-canvas";
-import { PAGE_HEIGHT, PAGE_PREVIEW_HEIGHT, PageFullScreen, PageNotes, PagePaneContext, PageToolbar, usePagePin, usePagePoint, usePageSave, usePageShare, usePageVersion } from "./PageTools";
+import { DrawingOver } from "./PageDrawing";
+import { usePageDraft } from "@/state/page-drafts";
+import { PAGE_HEIGHT, PageFullScreen, PageNotes, PagePaneContext, PageToolbar, usePagePin, usePagePoint, usePageSave, usePageShare, usePageVersion } from "./PageTools";
 
 const WIDTH = "max-w-[760px]";
 const CARD_WIDTH = "max-w-[560px]";
@@ -205,6 +207,9 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   // A card with several designs shows them all side by side; one design is its own preview.
   const designs = (usePageCanvas(frame, compact && !fullScreen ? current : undefined, { still: true }).state?.artboards ?? 0) > 0;
   const pointReady = arrived && current?.rev === rev;
+  const writing = usePageDraft(threadId);
+  const redrawn = compact && writing?.appId === message.id && version.latest ? writing : null;
+  const kind = redrawn ? t("design.drawing", { bot: botName }) : t("chat.preview.kind");
   const point = usePagePoint({
     frame: () => (fullScreen ? wide.current : frame.current)?.iframe, view: fullScreen ? "full" : "inline", frameKey: loaded?.key,
     ready: pointReady,
@@ -343,6 +348,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       ) : (
         <AppPlaceholder height={boxHeight - (titled ? CARD_TITLE_HEIGHT : 0)} loading={slot.live} open={slot.live ? undefined : reloadNow} />
       )}
+      {redrawn && current && <DrawingOver draft={redrawn} botName={botName} title={payload.title} doc={current} still />}
       {undecided && (
         <div data-page-settling className="absolute inset-0 bg-composer">
           <AppPlaceholder height={boxHeight} loading />
@@ -359,7 +365,6 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       <AppOpenButton label={t("app.openAgain")} onClick={reloadNow} />
     </div>
   );
-  const kind = t("chat.preview.kind");
 
   return (
     <div
@@ -422,7 +427,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       )}
       {page && fullScreen && current && (
         <PageFullScreen {...tools} title={payload.title} doc={current} botId={botId} threadId={threadId} handle={wide} close={() => { point.stop(); setSelection(null); setFullScreen(false); }} pane={pane}
-          canEdit={canWrite} closer={closer} {...(canCite ? { onSelection: setSelection } : {})} {...onDraft} />
+          canEdit={canWrite} edited={Boolean(payload.edits)} closer={closer} {...(canCite ? { onSelection: setSelection } : {})} {...onDraft} />
       )}
       {canCite && (
         <PageCitationButton

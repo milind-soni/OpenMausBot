@@ -39,7 +39,14 @@ anything by hand, adds notes and drawings, comments on a part, plays the screens
 - **Real words and believable data.** No lorem ipsum, no "Feature one". Say which names and prices you made up.
 - Text contrast of at least 4.5:1, touch targets of at least 44px, and room to breathe.
 
+**The person watches you draw.** Give `title`, `app_id` and `add` before `html`, then the shared `<style>`, then the designs in order.
+
+**Send only what is new or changed.** With `app_id` and `add: true`, `html` holds just those artboards: one with a name the page has takes
+its place, a new one goes after the rest of its section. Use it for every small change.
+
 ## A flow with many screens
+
+- **One section at a time:** show the first section, then `add` each next one, so the person sees screens arrive.
 
 - **Sections:** wrap a row of artboards in `<div data-section="A. Sign in">`. Each section is a row with that heading. Name its screens
   "A1 Welcome", "A2 Enter code".
@@ -76,7 +83,7 @@ them. To explain a decision, leave one yourself: `<aside data-note style="displa
 ## After they edit
 
 Their next message brings what they changed and the page's HTML as it is now. Work from that HTML, keep every edit they made,
-and send the whole page back with `show_html` and its `app_id`. Change only what they asked for. A picture they added reads
+and send it back with `show_html` and its `app_id`. Change only what they asked for. A picture they added reads
 `mausbot-picture:<id>`: leave that text where it is. If `show_html` says the person changed the page while you worked, put your
 change on top of theirs and send it again.
 

@@ -720,19 +720,19 @@
           },
           "height": {
             "type": "number",
-            "description": "Starting pixels, 80 to 720; give it for maps, canvases, games or a full window."
+            "description": "Starting pixels, 80 to 720; for maps, canvases, games or a full window."
           },
           "fallback_text": {
             "type": "string",
-            "description": "Optional plain text for clients without pages."
+            "description": "Plain text for clients without pages."
           },
           "frameless": {
             "type": "boolean",
-            "description": "true drops the card frame; a replacement keeps its frame unless given."
+            "description": "true drops the card frame; a replacement keeps its own."
           },
           "live": {
             "type": "boolean",
-            "description": "With path: true reloads it when its folder changes; keep its data in files beside index.html."
+            "description": "With path: reload when its folder changes; keep data in files beside index.html."
           },
           "uses": {
             "type": "array",
@@ -741,8 +741,11 @@
             }
           },
           "app_id": {
-            "type": "string",
-            "description": "Only to replace a page you showed."
+            "type": "string"
+          },
+          "add": {
+            "type": "boolean",
+            "description": "With app_id: html is only its new or changed designs."
           }
         }
       }

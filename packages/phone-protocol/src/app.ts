@@ -271,6 +271,8 @@ export interface ShowHtmlInput {
 
 export interface UpdateHtmlInput {
   appId: string;
+  /** `html` holds only the designs (data-artboard) that are new or changed. */
+  add?: boolean;
   html?: string;
   jsx?: string;
   path?: string;
@@ -508,6 +510,11 @@ export function parseUpdateHtmlInput(input: unknown): AppInputResult<UpdateHtmlI
   const page = checkPage(input);
   if (!page.ok) return page;
   const out: UpdateHtmlInput = { appId: input.app_id.trim(), ...page.value };
+  if (input.add !== undefined && input.add !== null) {
+    if (typeof input.add !== "boolean") return { ok: false, error: "add: must be true or false." };
+    if (input.add && out.html === undefined) return { ok: false, error: "add: only works with html." };
+    if (input.add) out.add = true;
+  }
   const frameless = checkFrameless(input.frameless);
   if (!frameless.ok) return frameless;
   if (frameless.value !== undefined) out.frameless = frameless.value;

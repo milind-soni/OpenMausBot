@@ -171,7 +171,7 @@ export type DesignAnswer =
   | { what: "failed" };
 
 const message = (method: string, params: Record<string, unknown>) => ({ jsonrpc: "2.0" as const, method, params });
-export const designToolsMessage = (source: string) => message(DESIGN_TOOLS_METHOD, { source });
+export const designToolsMessage = (source: string, name: "design" | "draw" = "design") => message(DESIGN_TOOLS_METHOD, { source, name });
 export const designEditMessage = (on: boolean) => message(DESIGN_EDIT_METHOD, { on });
 export const designDoMessage = (command: DesignCommand) => message(DESIGN_DO_METHOD, { ...command });
 export const designReadMessage = (id: string, read: DesignRead) => message(DESIGN_READ_METHOD, { id, ...read });
