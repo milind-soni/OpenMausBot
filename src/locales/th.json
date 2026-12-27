@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud ตรวจไม่ได้ว่าขีดจำกัด Claude ส่วนตัวของคุณจะรีเซ็ตเมื่อใด โปรดเลือกเวลา",
   "settings.remoteShortcut.unavailable": "Mac เครื่องนี้ไม่สามารถเปลี่ยนปุ่มลัดนี้ผ่านการเชื่อมต่อปัจจุบันได้",
   "native.update.restartDeferred": "พักการเริ่มใหม่ไว้ รอให้แชตเสร็จก่อนเริ่มแอปใหม่เพื่อลองอีกครั้ง",
   "chat.emailDraft.openInGmail": "เปิดใน Gmail",

@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud kan niet zien wanneer je persoonlijke Claude-limiet wordt gereset. Kies een tijdstip.",
   "settings.remoteShortcut.unavailable": "Op deze Mac kun je deze sneltoets niet wijzigen via de huidige verbinding.",
   "native.update.restartDeferred": "Opnieuw starten is uitgesteld. Wacht tot de chats klaar zijn en start de app dan opnieuw om het nog eens te proberen.",
   "settings.externalMemory.group": "Extern geheugen",

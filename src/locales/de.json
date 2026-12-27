@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud erkennt nicht, wann dein persönliches Claude-Limit zurückgesetzt wird. Wähle eine Uhrzeit.",
   "settings.remoteShortcut.unavailable": "Bei dieser Verbindung kannst du das Tastenkürzel auf diesem Mac nicht ändern.",
   "native.update.restartDeferred": "Neustart pausiert. Warte, bis die Chats fertig sind, bevor du die App für einen neuen Versuch neu startest.",
   "serverError.secret.conversationOwnerOnly": "Dieses Konto darf dieses Geheimnis nicht eingeben. Melde dich mit dem Konto an, an das die Anfrage gerichtet ist. Füge niemals Geheimnisse in den Chat ein.",
