@@ -506,16 +506,7 @@ export class PhonePush {
     }
   }
 
-  private async attempt(job: Job, now: number): Promise<PushOutcome> {
-    const device = this.devices.find((candidate) => candidate.key === job.key);
-    if (!device || !this.options.enabled()) return "gone";
-    // The person switched this alert off on the phone while the push waited.
-    if (silenced(device, job)) return "dropped";
-    if (now - job.queuedAt > PUSH_MAX_AGE_MS) return "stale";
-    // The phone connected while this waited: its stream delivers the frame itself.
-    if (this.options.live(job.key)) return "live";
-    // Near the hour's cap a finished reply gives way, so the asks still get through.
-    if (!this.roomFor(job.key, job.push.kind === "done" ? "other" : "ask", now)) return "dropped";
+  private sendNotification(device: StoredDevice, job: Job) {
     const body = {
       v: PHONE_PUSH_WIRE_VERSION,
       token: device.token,
@@ -525,15 +516,28 @@ export class PhonePush {
       notification: job.push,
     };
     const preview = device.platform === "apns" && device.pairing ? job.preview : undefined;
-    let answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview);
+    return this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview);
+  }
+
+  private async attempt(job: Job, now: number): Promise<PushOutcome> {
+    let device = this.devices.find((candidate) => candidate.key === job.key);
+    if (!device || !this.options.enabled()) return "gone";
+    // The person switched this alert off on the phone while the push waited.
+    if (silenced(device, job)) return "dropped";
+    if (now - job.queuedAt > PUSH_MAX_AGE_MS) return "stale";
+    // The phone connected while this waited: its stream delivers the frame itself.
+    if (this.options.live(job.key)) return "live";
+    // Near the hour's cap a finished reply gives way, so the asks still get through.
+    if (!this.roomFor(job.key, job.push.kind === "done" ? "other" : "ask", now)) return "dropped";
+    let answer = await this.sendNotification(device, job);
     if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
       if (registered && registered.status < 300) {
         // The phone may have gone, or switched this alert off, while it registered again.
-        const current = this.devices.find((candidate) => candidate.key === job.key);
-        if (!current) return "gone";
-        if (silenced(current, job)) return "dropped";
-        answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview);
+        device = this.devices.find((candidate) => candidate.key === job.key);
+        if (!device) return "gone";
+        if (silenced(device, job)) return "dropped";
+        answer = await this.sendNotification(device, job);
       }
     }
     if (!answer) return "retry";
@@ -544,7 +548,8 @@ export class PhonePush {
       return "sent";
     }
     if (answer.status === 410 || answer.code === PUSH_RELAY_ERRORS.unregistered) {
-      this.devices = this.devices.filter((candidate) => candidate.token !== device.token);
+      const token = device.token;
+      this.devices = this.devices.filter((candidate) => candidate.token !== token);
       this.persist();
       return "gone";
     }

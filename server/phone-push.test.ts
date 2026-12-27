@@ -656,6 +656,29 @@ it("keeps the reply preview id when a paired iPhone must register again", async 
   ]);
 });
 
+it("omits the pairing and reply preview if the phone unpairs during relay recovery", async () => {
+  const relay = fakeRelay();
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  let updated = false;
+  const { push } = harness({
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const answer = await relay.fetchImpl(input, init);
+      if (!updated && String(input).endsWith("/register") && relay.sends().length === 1) {
+        updated = true;
+        await push.register(PHONE, { platform: "apns", token: APNS });
+      }
+      return answer;
+    }) as typeof fetch,
+  });
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice });
+  push.offer({ notification: notification({ kind: "done", id }), seq: 1 }, everyone);
+  await push.flush();
+  expect(relay.sends().map(call => [call.body.pairing, call.preview])).toEqual([
+    ["pair-tag-0001", id], [undefined, undefined],
+  ]);
+});
+
 it("uses the latest reply preview when a newer reply replaces a queued retry", async () => {
   const { push, relay } = harness();
   const first = "499ef901-cdb0-432a-b032-8db07899d321";
