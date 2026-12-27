@@ -282,6 +282,7 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/desktop-viewer/vps/:": THIS_COMPUTER,
   "/api/desktop-viewer/vps/:/websockify": THIS_COMPUTER,
   "/api/desktop/shared-computer-control": THIS_COMPUTER,
+  "/api/diagnostics/system": THIS_COMPUTER,
   "/api/diagnostics/bots": THIS_COMPUTER,
   "/api/diagnostics/launch": THIS_COMPUTER,
   "/api/diagnostics/memory-pressure": THIS_COMPUTER,

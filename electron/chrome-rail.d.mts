@@ -12,7 +12,7 @@ export declare function readTabsRoom(value: unknown, zoom?: number): TabsRoom | 
 export declare const TABS_ROOM_MIN_WIDTH: number;
 /** Whether a page's room for the tabs is squeezed to nothing: its bar before it heard there are several places. */
 export declare function collapsedTabsRoom(value: unknown, zoom?: number): boolean;
-export type RailAction = "team-map" | "plan" | "announcements" | "shortcuts" | "about";
+export type RailAction = "team-map" | "plan" | "announcements" | "shortcuts" | "about" | "usage";
 export declare const RAIL_ACTIONS: readonly RailAction[];
 /** What the page beside the window's rail knows of it: whether this window has one and whether the person hid it. Never
  * the places on it. */
