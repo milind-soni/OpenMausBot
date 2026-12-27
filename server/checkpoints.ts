@@ -798,14 +798,12 @@ async function collectObsolete(shadow: string, cwd: string, env: NodeJS.ProcessE
         owedCollections.delete(shadow);
         baselineBeforeCollection.delete(shadow);
         forgetLeftCollection(shadow);
+        rmSync(marker, { force: true });
       } catch (e) {
         if (stop.signal.aborted && !pendingCollections.has(shadow)) {
           pendingCollections.set(shadow, (again) => collectObsolete(shadow, cwd, env, again));
         }
         throw e;
-      } finally {
-        // One stopped to make way leaves its marker, so a server that quits before it ran again still owes it at the next start.
-        if (!pendingCollections.has(shadow)) rmSync(marker, { force: true });
       }
     });
   } catch (e) {

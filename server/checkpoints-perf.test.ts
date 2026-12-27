@@ -1085,8 +1085,9 @@ describe("a turn's end with a collection due", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it.skipIf(process.platform === "win32")("is still owed at the next start when the server ends before or during the collection, with the kept version whole", async () => {
-    for (const when of ["killed before", "killed between", "quit during", "killed during"]) {
+  it.skipIf(process.platform === "win32")("is still owed at the next start when the server ends before or during the collection, or after it failed, with the kept version whole", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const when of ["killed before", "killed between", "quit during", "killed during", "failed"]) {
       const { bot, cwd } = workspace();
       let started = false;
       const before = await turn(bot, cwd, "dispatch-1", (args) => args[0] === "gc" ? ((started = true), { until: new Promise(() => {}) }) : due(args));
@@ -1102,6 +1103,10 @@ describe("a turn's end with a collection due", () => {
         unpin();
         await released;
         expect(gcs()).toBe(0);
+      } else if (when === "failed") {
+        hooks.inject = (args) => args[0] === "gc" ? { error: new Error("Command failed: git gc"), stderr: "fatal: fixture" } : undefined;
+        await release(bot, cwd, "dispatch-1");
+        await drain(bot, cwd);
       } else if (when !== "killed before") {
         void release(bot, cwd, "dispatch-1");
         await vi.waitFor(() => expect(started).toBe(true));

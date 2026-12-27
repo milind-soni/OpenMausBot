@@ -252,7 +252,7 @@ describe("a shadow made before it kept exact bytes", () => {
     await putsBothBackAsKept(made);
   });
 
-  it("puts a converted version back beside what an earlier put-back left behind, and drops that later", async () => {
+  it.skipIf(process.getuid?.() === 0)("puts a converted version back beside what an earlier put-back left behind, and drops that later", async () => {
     const made = convertedShadow({ ".gitattributes": "* text=auto\n", "a.txt": CRLF });
     const { bot, cwd, shadow } = made;
     const leftovers = () => readdirSync(shadow).filter((name) => name.startsWith("converting"));
