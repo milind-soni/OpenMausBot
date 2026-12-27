@@ -212,7 +212,8 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
   }
 
   async function saveOne(url: URL, mimetype: string, call: AppFileSaveCall, folder: string, signal: AbortSignal, loopbackOrigin: string | null): Promise<string> {
-    return (await atOnce(signal, async () => {
+    let placing = false;
+    const pending = atOnce(signal, async () => {
       if (signal.aborted) return failedNote(call, "aborted", limits, 0);
       // A disk that cannot be read (statfs, a folder listing) is a file that could not be put in place, not a failed call.
       let room: { done(savedBytes: number): void } | undefined, partial: string;
@@ -229,10 +230,12 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
       try {
         const fetched = await fetchFile(url, partial, { maxBytes: limits.fileBytes, timeoutMs: limits.fileMs, signal, loopbackOrigin });
         if (!fetched.ok) return failedNote(call, fetched.why, limits, 0);
+        if (call.speechDeadline !== undefined && signal.aborted) return failedNote(call, "aborted", limits, 0);
         const app = inboxSenderPart(call.app ?? "", "app");
         const name = `${app}-${randomBytes(4).toString("hex")}${savedExtension(url, mimetype, fetched.contentType)}`;
         let landed: string;
         try {
+          placing = true;
           landed = await placeInInbox({ root: folder, fromPart: APP_FILES_PART, assignmentPart: app }, partial, name);
         } catch {
           return failedNote(call, "not-placed", limits, 0);
@@ -246,10 +249,26 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
         deps.origins?.record(fetched.sha256);
         return savedNote(shown, fetched.bytes);
       } finally {
-        rmSync(partial, { force: true });
-        room?.done(saved);
+        try { rmSync(partial, { force: true }); } finally { room?.done(saved); }
       }
-    })) ?? failedNote(call, "aborted", limits, 0);
+    });
+    const stopped = () => placing
+      ? "Fish Audio returned audio. The local save is still finishing. Check the conversation inbox before retrying. Do not regenerate automatically. Another generation may incur a charge."
+      : failedNote(call, "aborted", limits, 0);
+    if (call.speechDeadline === undefined) return (await pending) ?? stopped();
+
+    // Only the response has a deadline. The gate owns the partial file and disk reservation until cleanup.
+    let abort!: () => void;
+    const cancelled = new Promise<string>(resolve => {
+      abort = () => resolve(stopped());
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
+    });
+    try {
+      return (await Promise.race([pending, cancelled])) ?? stopped();
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
   }
 
   return {

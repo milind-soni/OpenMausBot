@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { answeredFiles, savedExtension } from "./app-file-answer.ts";
 import type { StagedFetchOptions, StagedFetchResult } from "./app-file-fetch.ts";
 import { APP_FILE_LIMITS, createAppFileSaver, fileFetchIn, loopbackServiceOrigin, savesAppFiles, shownPath } from "./app-file-save.ts";
+import * as inbox from "./host/handoff-inbox.ts";
 import type { DiskReading } from "./app-file-space.ts";
 import { FILE_LINK_WITHHELD } from "./connector-file-links.ts";
 
@@ -327,6 +328,40 @@ describe("Fish Audio delivery", () => {
       release({ ok: false, why: "refused" });
       await first;
     }
+  });
+
+  it("returns completed paths while slow placement retains the save slot until cleanup", async () => {
+    const held = setup({ limits: { atOnce: 1 } });
+    const stop = new AbortController();
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const place = inbox.placeInInbox;
+    const spy = vi.spyOn(inbox, "placeInInbox").mockImplementationOnce(place).mockImplementationOnce(async (...args) => {
+      stop.abort();
+      await blocked;
+      return place(...args);
+    });
+    const response = held.saver.save(speech(["first.mp3", "slow.mp3", "last.mp3"]), {
+      ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000, signal: stop.signal,
+    });
+    let next: Promise<Uint8Array> | undefined;
+    try {
+      await new Promise<void>(resolve => stop.signal.addEventListener("abort", () => resolve(), { once: true }));
+      const out = await Promise.race([response.then(text), new Promise<string>(resolve => setImmediate(() => resolve("blocked")))]);
+      expect(savedPaths(out)).toHaveLength(1);
+      expect(out).toContain("still finishing");
+      expect(out).toContain("Do not regenerate");
+      expect(out).not.toContain(CANARY);
+      next = held.saver.save(answer(file()), held.call);
+      expect(held.fetchFile).toHaveBeenCalledTimes(2);
+      expect(readdirSync(held.partialDir)).toHaveLength(1);
+    } finally {
+      release();
+      await Promise.all([response, next]);
+      spy.mockRestore();
+    }
+    expect(held.recorded).toHaveLength(3);
+    expect(readdirSync(held.partialDir)).toHaveLength(0);
   });
 
   it("keeps the first path when a slow download exhausts the batch budget", async () => {
