@@ -3,11 +3,12 @@ import { createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { createTelegram, type TelegramChat } from "./telegram.ts";
 import { telegramApi, telegramChunks } from "./telegram-api.ts";
 import { telegramStore, type TelegramAccount } from "./telegram-store.ts";
 
-// Vitest's fake timers do not reach node:timers/promises.
+// Vitest 4.1's fake timers do not reach node:timers/promises.
 vi.mock("node:timers/promises", () => ({
   setTimeout: (ms: number, value: unknown, options?: { signal?: AbortSignal }) => new Promise((resolve, reject) => {
     const timer = globalThis.setTimeout(() => resolve(value), ms);
@@ -26,7 +27,6 @@ const noName = () => { throw failed("ENOTFOUND", "getaddrinfo"); };
 const cutOff = () => { throw failed("ECONNRESET", "read"); };
 const timedOut = () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); };
 
-type Answer = () => Response | Promise<Response>;
 type Send = { at: number; chat: number; text: string; token: string };
 
 const cleanup: Array<() => void> = [];
@@ -51,9 +51,13 @@ function fixture({ chats = 1, text = "done" } = {}) {
   const sends: Send[] = [];
   const polls: Array<{ at: number; hold: number }> = [];
   let sending = 0;
+  const holds = (body: { timeout: number }, signal: AbortSignal) => new Promise<Response>((resolve, reject) => {
+    const timer = setTimeout(() => resolve(ok([])), body.timeout * 1000);
+    signal.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); }, { once: true });
+  });
   const link = {
     send: (_send: Send): Response | Promise<Response> => ok(true),
-    poll: undefined as Answer | undefined,
+    poll: undefined as ((hold: number) => Response | Promise<Response>) | undefined,
     mostSendingAtOnce: 0,
   };
   const request: typeof fetch = async (url, init) => {
@@ -71,11 +75,7 @@ function fixture({ chats = 1, text = "done" } = {}) {
       }
       case "getUpdates":
         polls.push({ at: Date.now() - began, hold: body.timeout });
-        if (link.poll) return link.poll();
-        return new Promise((resolve, reject) => {
-          const timer = setTimeout(() => resolve(ok([])), body.timeout * 1000);
-          init!.signal!.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); }, { once: true });
-        });
+        return link.poll ? link.poll(body.timeout) : holds(body, init!.signal!);
       default: throw new Error("Unexpected request");
     }
   };
@@ -117,7 +117,7 @@ it("tells a request that never left from one that may have arrived, by the error
   const halfAnswer = await serve(socket => socket.once("data", () => socket.end("HTTP/1.1 200 OK\r\ncontent-length: 50\r\n\r\n{")));
   await expect(sendTo(halfAnswer.port)).rejects.toMatchObject({ issue: "network", noAnswer: undefined });
   await Promise.all([reset, closed, halfAnswer].map(server => server.close()));
-});
+}, hostTimeout(20_000));
 
 it("calls a failure certain only when every address failed to connect, and never shows its cause", async () => {
   const failing = async (error: unknown) => {
@@ -292,6 +292,29 @@ it("looks again within 5 seconds for the first minute without an answer and then
   expect(polls.map(poll => poll.hold).slice(0, 2)).toEqual([0, 30]);
 });
 
+it("still goes quiet when short polls are answered and every held one is cut", async () => {
+  const { telegram, link, polls, at } = fixture();
+  link.poll = hold => hold ? cutOff() : ok([]);
+  telegram.start();
+  await at(600_000);
+  expect(polls.length).toBeLessThan(60);
+  expect(polls.filter(poll => poll.at >= 300_000).length).toBeLessThanOrEqual(12);
+});
+
+it("starts again with short waits when the link drops a second time after a held poll", async () => {
+  const { telegram, polls, at, down, back } = fixture();
+  down();
+  telegram.start();
+  await at(200_000);
+  back();
+  await at(300_000);
+  down();
+  polls.length = 0;
+  await at(400_000);
+  const waits = polls.slice(1).map((poll, i) => poll.at - polls[i]!.at);
+  expect(waits.slice(0, 5)).toEqual([1_000, 2_000, 4_000, 5_000, 5_000]);
+});
+
 it.each([
   ["a timeout", timedOut], ["a 502", () => answered(502)], ["an unreadable body", () => new Response("<html>", { status: 502 })],
 ])("backs off to a minute between polls as before after %s", async (_name, outcome) => {
@@ -358,6 +381,18 @@ it("ends a release that is under way on disconnect", async () => {
   telegram.disconnect();
   await at(120_000);
   expect(sends).toHaveLength(before + 2);
+});
+
+it("lets a waiting answer try a revoked token at most once more", async () => {
+  const { telegram, link, sends, at } = fixture();
+  link.send = refused;
+  link.poll = () => answered(401);
+  telegram.start();
+  await at(500);
+  link.send = () => answered(401);
+  await at(120_000);
+  expect(sends).toHaveLength(2);
+  expect(telegram.status().issue).toBe("token");
 });
 
 it("sends nothing with the old token after another one was connected", async () => {
