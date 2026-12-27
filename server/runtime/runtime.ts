@@ -63,7 +63,7 @@ export const PROGRESS_WRITE_MS = 10_000;
 
 const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() };
 
-/** `interruption`: a resume for a teammate's question while other work is still out; only the teammate restart summary waits for the results resume.
+/** `interruption`: a resume for a teammate's question while other work is still out.
  * `carried`: the settled children whose results the turn's input carried; one that settles later owes the node another resume. */
 interface LiveTurn { controller: AbortController; activeAt: number; interruption: boolean; carried: ReadonlySet<string> }
 
