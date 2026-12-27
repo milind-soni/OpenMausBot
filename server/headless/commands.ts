@@ -1,10 +1,18 @@
 // `--json` prints a tool's result unchanged; plain output is a line per item.
+import { botColour } from "../terminal/faces.ts";
+import { BASE_THEME } from "../terminal/theme.ts";
 import { EXIT, flag, HeadlessError, parseCount, parseDuration, requiredFlag, usageError } from "./args.ts";
+import type { HeadlessClient } from "./client.ts";
+import { closest, didYouMean } from "./closest.ts";
 import { conversationFor, conversationTitle, newSendId, readMessage, resolveTarget, type Target, type VerbContext, type VerbOutcome } from "./context.ts";
 import { ENGINE_KINDS } from "./engine.ts";
+import { rosterView } from "./fleet.ts";
 import { engineState, modelIds, readyInstead } from "./model-names.ts";
 import { oneLine, shortId } from "./output.ts";
 import { stopConversation } from "./run.ts";
+import { changed, startOfId, view } from "./view.ts";
+import { doctorLines, engineLines, modelLines, roomLines, type EngineRow, type RoomRow } from "./views.ts";
+import { readFleet } from "./workspace.ts";
 
 type Rec = Record<string, any>;
 
@@ -50,9 +58,13 @@ async function doctorOnce(ctx: VerbContext): Promise<VerbOutcome> {
   const browser = config?.browserEngine ?? null;
   if (browser && browser.kind !== "engine") warnings.push(`bots have no built-in browser here: ${browser.reason ?? "not installed"}${browser.installable ? " (install it with `openmausbot browser install`)" : ""}`);
   const ok = isOmb && !tooOld && availableCount > 0;
+  const reach = Array.isArray(session?.scopes) && session.scopes.includes("admin") ? "full access" : "chat access";
+  const until = typeof session?.expiresAt === "number" ? `, until ${new Date(session.expiresAt).toISOString().slice(0, 10)}` : "";
   const who = !session ? "unknown" : session.kind === "loopback"
     ? `this computer${session.trust === "service" ? " (as a local service, not the owner)" : " (the owner)"}`
-    : `session "${session.label || "unnamed"}" with ${Array.isArray(session.scopes) && session.scopes.includes("admin") ? "full access" : "chat access"}${typeof session.expiresAt === "number" ? `, until ${new Date(session.expiresAt).toISOString().slice(0, 10)}` : ""}`;
+    : `session "${session.label || "unnamed"}" with ${reach}${until}`;
+  const signedIn = !session ? "You are not signed in" : session.kind === "session" ? `Signed in as "${session.label || "unnamed"}" with ${reach}${until}`
+    : `On this computer, as ${session.trust === "service" ? "a local service" : "its owner"}`;
   return {
     result: {
       ok, health, availableEngines, availableEngineCount: availableCount, instances,
@@ -70,6 +82,12 @@ async function doctorOnce(ctx: VerbContext): Promise<VerbOutcome> {
       ...problems.map((line) => `problem: ${line}`),
       ...warnings.map((line) => `warning: ${line}`),
     ],
+    view: view({
+      server: server ? `${server.label} runs MausBot ${server.version}` : "MausBot", url: client.baseUrl, ready: isOmb && !tooOld, who: signedIn,
+      engines: availableEngines.length ? instances.filter((instance) => availableEngines.includes(instance.instanceId)).map((instance) => instance.displayName ?? instance.instanceId).join(", ")
+        : availableCount ? `${availableCount} engine${availableCount === 1 ? "" : "s"}` : "",
+      browser: browser?.kind === "engine" ? browser.version ? ` (${browser.version})` : "" : null, problems, warnings,
+    }, doctorLines),
   };
 }
 
@@ -96,10 +114,16 @@ export async function doctor(ctx: VerbContext): Promise<VerbOutcome> {
       outcome = { result: { ok: false }, exitCode: EXIT.unreachable, human: [] };
     }
     if (outcome.exitCode === EXIT.done || Date.now() >= deadline) return outcome;
-    ctx.output.progress({ event: "doctor", ready: false, problems: (outcome.result as Rec).problems ?? ["the server did not answer"] });
+    const problems = (outcome.result as Rec).problems ?? ["the server did not answer"];
+    ctx.output.progress({ event: "doctor", ready: false, problems }, `Waiting for MausBot to be ready: ${problems[0]}`);
     await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, Math.max(0, deadline - Date.now()))));
   }
 }
+
+const engineRow = (instance: Rec): EngineRow => ({
+  id: instance.instanceId, name: instance.displayName ?? instance.instanceId, state: engineState(instance), default: instance.models?.default ?? "",
+  models: (instance.models?.options ?? []).map((model: Rec) => ({ id: model.id, label: model.label ?? model.id, older: Boolean(model.older) })),
+});
 
 /** `models ENGINE`: its model names, one a line, ready for --model. */
 function modelsOf(instances: Rec[], wanted: string): VerbOutcome {
@@ -112,13 +136,24 @@ function modelsOf(instances: Rec[], wanted: string): VerbOutcome {
     result: { instances: [instance] }, exitCode: EXIT.done,
     human: ids.length ? ids.map((id) => `${name}/${id}${id === instance.models?.default ? " · default" : ""}`)
       : [`This server has no list of models for ${name}: use a name from the AI provider, as ${name}/MODEL.`],
+    ...(ids.length ? { view: view(engineRow(instance), engineLines) } : {}),
   };
 }
+
+const roomsView = (client: HeadlessClient) => view(async () => {
+  const fleet = await readFleet(client);
+  const bots = new Map<string, Rec>((fleet.bots ?? []).map((bot: Rec) => [bot.id, bot]));
+  return ((fleet.groups ?? []) as Rec[]).filter((room) => !room.dm).map((room): RoomRow => ({
+    id: room.id, name: room.name, team: room.section ?? null, working: Boolean(room.working || room.busyBotId), at: Math.max(0, ...(room.tasks ?? []).map((task: Rec) => Number(task.updatedAt) || 0)) || null,
+    members: (room.memberIds ?? []).flatMap((id: string) => (bots.has(id) ? [{ name: bots.get(id)!.name, colour: botColour(bots.get(id)!) }] : [])),
+  }));
+}, roomLines);
 
 export async function list(ctx: VerbContext): Promise<VerbOutcome> {
   const bots = ctx.verb === "bots" || ctx.verb === "bots list";
   const tool = bots ? "list_bots" : ctx.verb === "channels" ? "list_channels" : "list_available_models";
-  const result = await (await ctx.client()).tool(tool, {});
+  const client = await ctx.client();
+  const result = await client.tool(tool, {});
   const only = ctx.verb === "models" ? ctx.positionals[0]?.trim() : undefined;
   if (only) return modelsOf(result.instances as Rec[], only);
   const human = bots
@@ -126,13 +161,15 @@ export async function list(ctx: VerbContext): Promise<VerbOutcome> {
     : ctx.verb === "channels"
       ? (result.channels as Rec[]).map((room) => `${room.name} · ${room.memberIds?.length ?? 0} members · ${room.working ? "working" : "idle"} · id ${room.id}`)
       : (result.instances as Rec[]).map((instance) => `${instance.instanceId} · ${engineState(instance)}${instance.models?.default ? ` · default ${instance.models.default}` : ""}${Array.isArray(instance.models?.options) ? ` · ${instance.models.options.length} models` : ""}`);
-  return { result, exitCode: EXIT.done, human: human.length ? human : [`No ${ctx.verb === "models" ? "engines" : bots ? "bots" : ctx.verb} yet.`] };
+  return { result, exitCode: EXIT.done, human: human.length ? human : [`No ${ctx.verb === "models" ? "engines" : bots ? "bots" : ctx.verb} yet.`],
+    view: bots ? rosterView(client) : ctx.verb === "channels" ? roomsView(client) : view((result.instances as Rec[]).map(engineRow), modelLines) };
 }
 
 export async function messages(ctx: VerbContext): Promise<VerbOutcome> {
   const target = await resolveTarget(ctx, ctx.positionals[0]);
   const limit = parseCount(flag(ctx.flags, "limit"), "--limit", 30, 200);
-  const result = await (await ctx.client()).tool(target.type === "bot" ? "get_bot_messages" : "get_channel_messages", { ...targetArgs(target), limit });
+  const client = await ctx.client();
+  const result = await client.tool(target.type === "bot" ? "get_bot_messages" : "get_channel_messages", { ...targetArgs(target), limit });
   const human = (result.messages as Rec[] ?? []).map((message) => {
     const who = message.role === "user" ? "you" : message.from?.name ?? target.name ?? "bot";
     const what = message.kind === "text" ? oneLine(message.text ?? "", 400)
@@ -140,7 +177,19 @@ export async function messages(ctx: VerbContext): Promise<VerbOutcome> {
       : message.card ? `[card: ${message.card.title}${message.card.answered ? ` — ${message.card.answered}` : ""}]` : `[${message.kind}]`;
     return `${who}: ${what}`;
   });
-  return { result, exitCode: EXIT.done, human: human.length ? human : ["No messages yet."] };
+  return { result, exitCode: EXIT.done, human: human.length ? human : ["No messages yet."],
+    view: view(async () => ({ messages: result.messages as Rec[] ?? [], speakers: await speakers(client, target), room: target.type === "channel" }), async ({ messages: rows, speakers: who, room }, terminal) => {
+      const { blocksOf, spaced } = await import("./transcript.ts");
+      const blocks = blocksOf(rows, { columns: terminal.columns(), theme: BASE_THEME, room, bot: (id) => who.bots[id ?? ""] ?? who.own });
+      return blocks.length ? spaced(blocks) : [[{ text: " No messages yet." }]];
+    }) };
+}
+
+/** The bots a conversation can show, by id, and the one it is with. */
+async function speakers(client: HeadlessClient, target: Target) {
+  const fleet = await readFleet(client).catch((): Rec => ({}));
+  const bots = Object.fromEntries(((fleet.bots ?? []) as Rec[]).map((bot) => [bot.id, { name: String(bot.name), colour: botColour(bot) }]));
+  return { bots, own: bots[target.id] ?? { name: target.name ?? "Bot", colour: botColour({}) } };
 }
 
 export async function send(ctx: VerbContext): Promise<VerbOutcome> {
@@ -168,6 +217,8 @@ export async function send(ctx: VerbContext): Promise<VerbOutcome> {
     result, exitCode: EXIT.done,
     human: [`Sent to ${target.name ?? target.id} ${title !== undefined ? `in a new conversation, "${title}", ` : ""}(thread ${result.taskId})${result.queued ? "; it waits until the turn running there ends" : ""}.`,
       `Follow it with: openmausbot wait --thread ${result.taskId}${since !== undefined ? ` --since ${since}` : ""}`],
+    view: changed(`Sent to ${target.name ?? target.id}${title !== undefined ? ` in a new conversation, “${title}”` : ""}${result.queued ? ". It waits until the reply being written there is done" : ""}`,
+      [`openmausbot wait --thread ${startOfId(String(result.taskId))}${since !== undefined ? ` --since ${since}` : ""} waits for the answer`]),
   };
 }
 
@@ -182,6 +233,7 @@ export async function interrupt(ctx: VerbContext): Promise<VerbOutcome> {
     result: tree ? { ...result, teammates: stopped } : result, exitCode: EXIT.done,
     human: [`Stopped ${target.name ?? target.id}'s turn in thread ${result.taskId}.`,
       ...(tree ? [stopped.length ? `Also stopped ${stopped.length} teammate task${stopped.length === 1 ? "" : "s"}: ${stopped.map((node) => node.botName).join(", ")}.` : "No teammate was still working on it."] : [])],
+    view: changed(`Stopped ${target.name ?? target.id}${stopped.length ? ` and ${stopped.map((node) => node.botName).join(", ")}` : ""}`),
   };
 }
 
@@ -206,13 +258,25 @@ function modelArgs(ctx: VerbContext, required: boolean): Rec {
   return { instance_id: instanceId, model: modelId, ...(effort ? { effort } : {}) };
 }
 
+/** For a person: that the team they typed is one the workspace did not have, and the one they may have meant. */
+async function newTeam(ctx: VerbContext, client: HeadlessClient, team: string | undefined): Promise<string[]> {
+  if (!team || !ctx.io.screen?.out) return [];
+  const teams: string[] | undefined = (await readFleet(client).catch((): Rec => ({}))).sections;
+  if (!teams || teams.includes(team)) return [];
+  const meant = closest(team, teams);
+  return [`${team} is a new team${meant.length ? `. Did you mean ${meant.join(" or ")}?` : ""}`];
+}
+
 export async function newBot(ctx: VerbContext): Promise<VerbOutcome> {
   const name = (flag(ctx.flags, "name") ?? ctx.positionals[0])?.trim();
   if (!name) throw usageError("--name is required (the new bot's name)");
   const team = (flag(ctx.flags, "team") ?? flag(ctx.flags, "section"))?.trim();
   const title = flag(ctx.flags, "title");
-  const result = await (await ctx.client()).tool("create_bot", { name, ...(title ? { title } : {}), ...(team ? { section: team } : {}), ...modelArgs(ctx, false) });
-  return { result, exitCode: EXIT.done, human: [`Created ${result.bot.name}${team ? ` in team ${team}` : ""} (id ${result.bot.id}).`] };
+  const client = await ctx.client();
+  const isNew = await newTeam(ctx, client, team);
+  const result = await client.tool("create_bot", { name, ...(title ? { title } : {}), ...(team ? { section: team } : {}), ...modelArgs(ctx, false) });
+  return { result, exitCode: EXIT.done, human: [`Created ${result.bot.name}${team ? ` in team ${team}` : ""} (id ${result.bot.id}).`],
+    view: changed(`Made ${result.bot.name}${team ? ` in ${team}` : ""}`, [...isNew, `Give it work with openmausbot run "${result.bot.name}" "…"`]) };
 }
 
 export async function newChannel(ctx: VerbContext): Promise<VerbOutcome> {
@@ -225,12 +289,15 @@ export async function newChannel(ctx: VerbContext): Promise<VerbOutcome> {
   const memberIds = wanted.map((member) => {
     const found = bots.filter((bot) => bot.id === member);
     const byName = found.length ? found : bots.filter((bot) => String(bot.name).trim().toLowerCase() === member.toLowerCase());
-    if (byName.length !== 1) throw usageError(byName.length ? `"${member}" names ${byName.length} bots: use their ids` : `no bot named "${member}"`, "openmausbot bots lists them");
+    if (byName.length > 1) throw usageError(`"${member}" names ${byName.length} bots: use their ids`, "openmausbot bots lists them");
+    if (!byName.length) throw usageError(`no bot named "${member}"`, didYouMean(member, bots.map((bot) => String(bot.name)), "openmausbot bots lists them"));
     return byName[0]!.id as string;
   });
   const team = (flag(ctx.flags, "team") ?? flag(ctx.flags, "section"))?.trim();
+  const isNew = await newTeam(ctx, client, team);
   const result = await client.tool("create_channel", { name, member_ids: memberIds, ...(team ? { section: team } : {}) });
-  return { result, exitCode: EXIT.done, human: [`Created room ${result.channel.name} with ${memberIds.length} members (id ${result.channel.id}).`] };
+  return { result, exitCode: EXIT.done, human: [`Created room ${result.channel.name} with ${memberIds.length} members (id ${result.channel.id}).`],
+    view: changed(`Made the group chat ${result.channel.name}`, [...isNew, `Say something there with openmausbot send "${result.channel.name}" "…"`]) };
 }
 
 export async function setModel(ctx: VerbContext): Promise<VerbOutcome> {
@@ -240,7 +307,8 @@ export async function setModel(ctx: VerbContext): Promise<VerbOutcome> {
   const preview = dryRun(ctx, "set_bot_model", args);
   if (preview) return preview;
   const result = await (await ctx.client()).tool("set_bot_model", args);
-  return { result, exitCode: EXIT.done, human: [`${target.name ?? target.id} now runs on ${selection.instance_id}/${selection.model}${target.taskId ? ` in thread ${shortId(target.taskId)}` : ""}.`] };
+  const now = `${target.name ?? target.id} now runs on ${selection.instance_id}/${selection.model}${target.taskId ? ` in thread ${shortId(target.taskId)}` : ""}`;
+  return { result, exitCode: EXIT.done, human: [`${now}.`], view: changed(now) };
 }
 
 export async function edit(ctx: VerbContext): Promise<VerbOutcome> {
@@ -256,5 +324,6 @@ export async function edit(ctx: VerbContext): Promise<VerbOutcome> {
   const preview = dryRun(ctx, "edit_bot_message", args);
   if (preview) return preview;
   const result = await (await ctx.client()).tool("edit_bot_message", args);
-  return { result, exitCode: EXIT.done, human: [`Edited the message and asked ${resolved.name ?? resolved.id} again.`] };
+  const asked = `Edited the message and asked ${resolved.name ?? resolved.id} again`;
+  return { result, exitCode: EXIT.done, human: [`${asked}.`], view: changed(asked) };
 }

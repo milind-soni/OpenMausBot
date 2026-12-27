@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDownUp, Check, ChevronsDownUp, ChevronsUpDown, Eye, PanelLeft, PanelLeftOpen, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 
 import { setEdgePin } from "@/lib/edge-pull";
@@ -12,6 +12,7 @@ import type { AppState, Bot, Group } from "@/state/store";
 
 import { sidebarBotStatus, sidebarGroupActivityTasks } from "./SidebarBotActivity";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
+import { UpdateIndicator } from "./UpdateIndicator";
 
 type Layout = "comfortable" | "compact" | "icons" | "hidden";
 
@@ -139,13 +140,16 @@ export function SidebarViewNotice({ viewing, empty }: { viewing: SidebarViewing;
 }
 
 /** What stays of a hidden sidebar: the button that brings it back. */
-export function SidebarShowStrip() {
+/** What stays of a hidden sidebar: the way back, and what must be reachable without it (`children`: the live call). */
+export function SidebarShowStrip({ children }: { children?: ReactNode }) {
   return (
-    <div data-sidebar-hidden="" className="hidden flex-col items-center pt-2 md:flex">
+    <div data-sidebar-hidden="" className="hidden flex-col items-center gap-2 pt-2 md:flex">
       <button type="button" aria-label={t("sidebar.view.show")} title={t("sidebar.view.show")} onClick={() => setSidebarView({ hidden: false })}
         className="flex size-8 items-center justify-center rounded-lg text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus">
         <PanelLeftOpen size={16} aria-hidden="true" />
       </button>
+      <UpdateIndicator className="size-9" />
+      {children}
     </div>
   );
 }
