@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChartNoAxesCombined, ChevronRight, Cpu, Eye, EyeOff, Gauge, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
 
+import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { useStorageReport } from "@/lib/use-storage-report";
 import { api } from "@/state/api";
 import type { InstanceInfo } from "@/state/store";
 import { asAdmin } from "@/lib/admin-scope";
@@ -13,7 +16,7 @@ import { limitLine, loadLimits, releaseLimit, reportsUsage, resetTime, usageRows
 import { computerLine, fullest, RESOURCE_LABEL, resourceRows, sizeWords, useSystemResources, type ResourceRow, type SystemResources, type SystemState } from "@/lib/system-resources";
 import type { MeterBand } from "@/lib/usage-meter";
 import { MENU_ENTER } from "./MenuMotion";
-import { returnMenuFocus, useMenuPress } from "./menu-press";
+import { useMenuPress } from "./menu-press";
 import { MENU_SHEET } from "./menu-recipe";
 import { ProviderMark } from "./ProviderIcons";
 import { buttonClass, UsageDial } from "./rail-foot-recipe";
@@ -72,30 +75,34 @@ function Refresh({ busy, onRefresh }: { busy: boolean; onRefresh: () => void }) 
   </button>;
 }
 
+function UsageSheet({ name, onClose, children }: { name: string; onClose: () => void; children: ReactNode }) {
+  const sheet = useRef<HTMLDivElement>(null);
+  useModalDialog(sheet, onClose);
+  return <div ref={sheet} tabIndex={-1} role="dialog" aria-label={name}
+    onBlur={(event) => { if (!event.relatedTarget && event.target.matches(":disabled")) event.currentTarget.focus(); }}
+    className={cn(MENU_SHEET, MENU_ENTER, "absolute bottom-0 left-full z-50 ml-2 max-h-[calc(100dvh-16rem)] w-72 gap-3 overflow-y-auto p-3 outline-none focus-visible:ring-2 focus-visible:ring-focus")}>
+    {children}
+  </div>;
+}
+
 function Ring({ kind, open, onOpen, onClose, label, name, dial, mark, rows, auto }: {
   kind: string; open: boolean; onOpen: () => void; onClose: () => void; label: string; name: string; dial: ReactNode; auto?: boolean;
   mark: ReactNode; rows: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  const sheet = useRef<HTMLDivElement>(null);
-  const keyboard = useRef(false);
-  const press = useMenuPress((how) => {
+  const root = useRef<HTMLDivElement>(null);
+  const press = useMenuPress(() => {
     if (open) onClose();
-    else { keyboard.current = how === "keyboard"; onOpen(); }
-  });
-  const close = () => { onClose(); returnMenuFocus(button.current, press.last.current, sheet.current); };
-  useEffect(() => { if (open && keyboard.current) { keyboard.current = false; sheet.current?.focus(); } }, [open]);
-  const inside = useRef({ contains: (target: unknown) => [button.current, sheet.current].some((node) => node?.contains(target as Node)) });
-  usePopoverDismiss(open, inside, close);
+    else { button.current?.focus(); onOpen(); }
+  }, { focusesMenu: true, open });
+  usePopoverDismiss(open, root, onClose, { layer: false });
   return (
-    <div data-rail-usage={kind} data-open={open ? "" : undefined} className={cn("relative", auto && !open && "invisible group-hover/shortcuts:visible group-focus-within/shortcuts:visible")}>
+    <div ref={root} data-rail-usage={kind} data-open={open ? "" : undefined} className={cn("relative", auto && !open && "invisible group-hover/shortcuts:visible group-focus-within/shortcuts:visible")}>
       <button ref={button} type="button" aria-label={label} title={label} aria-haspopup="dialog" aria-expanded={open} {...press.triggerProps} className={buttonClass(open)}>
         {mark}
         {dial}
       </button>
-      {open && <div ref={sheet} tabIndex={-1} role="dialog" aria-label={name} className={cn(MENU_SHEET, MENU_ENTER, "absolute bottom-0 left-full z-50 ml-2 max-h-[calc(100dvh-16rem)] w-72 gap-3 overflow-y-auto p-3 outline-none focus-visible:ring-2 focus-visible:ring-focus")}>
-        {rows}
-      </div>}
+      {open && <UsageSheet name={name} onClose={onClose}>{rows}</UsageSheet>}
     </div>
   );
 }
@@ -130,6 +137,14 @@ function WindowRow({ row, now, codex, grouped }: { row: UsageRow; now: number; c
 
 function EngineRows({ limit, onUsage }: { limit: EngineLimit; onUsage: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [releaseFailed, setReleaseFailed] = useState(false);
+  const release = async () => {
+    setBusy(true);
+    setReleaseFailed(false);
+    try { await releaseLimit(limit.engine); }
+    catch { setReleaseFailed(true); }
+    finally { setBusy(false); }
+  };
   const now = Date.now();
   const groups = usageRows(limit).reduce<UsageRow[][]>((all, row) => {
     const group = all.find((rows) => (rows[0]!.meter ?? "") === (row.meter ?? ""));
@@ -151,6 +166,7 @@ function EngineRows({ limit, onUsage }: { limit: EngineLimit; onUsage: () => voi
         {rows[0]!.meter && <div className="text-[13px] font-semibold leading-[18px] text-ink">{rows[0]!.meter}</div>}
         {rows.map((row) => <WindowRow key={row.window} row={row} now={now} grouped={Boolean(row.meter)} codex={limit.driver === "codex"} />)}
       </div>)}
+      {limit.held && releaseFailed && <p role="alert" className="text-[12px] text-danger">{t("railUsage.releaseFailed", { engine: limit.name })}</p>}
       {limit.blocked && (
         <div className="flex items-start justify-between gap-3 border-t-[0.5px] border-ink/10 pt-2.5 text-[12px] leading-4">
           <p className="min-w-0 text-ink-tertiary">{t("limits.clearsOnReply", { engine: limit.name })}</p>
@@ -161,7 +177,7 @@ function EngineRows({ limit, onUsage }: { limit: EngineLimit; onUsage: () => voi
               {t("common.checkAgain")}
             </button>
             {limit.held && <button type="button" data-rail-usage-release disabled={busy} aria-busy={busy || undefined}
-              onClick={() => { setBusy(true); void releaseLimit(limit.engine).catch(() => {}).finally(() => setBusy(false)); }}
+              onClick={() => void release()}
               className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary disabled:cursor-wait disabled:opacity-60">
               {t("limits.tryAgainNow")}
             </button>}
@@ -181,7 +197,7 @@ function resourceDetail(row: ResourceRow, answer: SystemResources): string {
     : t("railUsage.diskUnreadable");
 }
 
-function ResourceRow({ row, answer, onStorage }: { row: ResourceRow; answer: SystemResources; onStorage: () => void }) {
+function ResourceRow({ row, answer, onStorage }: { row: ResourceRow; answer: SystemResources; onStorage?: () => void }) {
   const Icon = RESOURCE_ICON[row.kind];
   const band = row.usedPercent === null ? null : storageBand(row.usedPercent);
   return (
@@ -192,7 +208,7 @@ function ResourceRow({ row, answer, onStorage }: { row: ResourceRow; answer: Sys
         <span data-rail-usage-percent={band ?? undefined} className={cn("shrink-0 truncate text-end font-medium tabular-nums", band ? BAND_INK[band] : "invisible")}>
           {row.usedPercent === null ? t("planUsage.used", { used: 0 }) : t("planUsage.used", { used: row.usedPercent })}
         </span>
-        {row.kind === "disk" && <button type="button" aria-label={t("settings.page.storage")} title={t("settings.page.storage")} onClick={onStorage}
+        {row.kind === "disk" && onStorage && <button type="button" aria-label={t("settings.page.storage")} title={t("settings.page.storage")} onClick={onStorage}
           className="text-ink-secondary hover:text-ink after:absolute after:inset-x-0 after:-inset-y-1">
           <ChevronRight size={14} aria-hidden="true" />
         </button>}
@@ -209,6 +225,8 @@ function ComputerRows({ state, again, pinned, onToggle, onStorage }: {
   state: Extract<SystemState, { status: "ready" }>; again: () => Promise<void>; pinned: boolean; onToggle: () => void; onStorage: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const admin = useOwnerOrAdmin();
+  const storage = useStorageReport({ enabled: admin === true && !window.ogb?.remoteClient?.active });
   return (
     <>
       <div className="flex items-center gap-2">
@@ -216,7 +234,7 @@ function ComputerRows({ state, again, pinned, onToggle, onStorage }: {
         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-ink">{t("railUsage.computer")}</span>
         <Refresh busy={busy} onRefresh={() => { setBusy(true); void again().finally(() => setBusy(false)); }} />
       </div>
-      {resourceRows(state.answer).map((row) => <ResourceRow key={row.kind} row={row} answer={state.answer} onStorage={onStorage} />)}
+      {resourceRows(state.answer).map((row) => <ResourceRow key={row.kind} row={row} answer={state.answer} onStorage={storage.status === "ready" ? onStorage : undefined} />)}
       <div className="flex items-center justify-between gap-2 border-t border-hairline/60 pt-3 text-[13px] text-ink">
         {t("railUsage.pin")}
         <Switch compact checked={pinned} aria-label={t("railUsage.pin")} onClick={onToggle} />

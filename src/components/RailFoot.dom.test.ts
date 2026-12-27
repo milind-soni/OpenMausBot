@@ -51,3 +51,28 @@ it("the rail's own page draws its foot once the page beside can open what it ask
   expect(host.querySelector("[data-rail-shortcuts]"), "a page beside that can't open them: the foot goes").toBeNull();
   await act(async () => { root.unmount(); });
 });
+
+it("keeps the rail expanded when Help closes while usage is still open", async () => {
+  setLocale("en");
+  const engines = [{ engine: "claude", name: "Claude", driver: "claude", window: "weekly", usedPercent: 41, resetsAt: Date.now() + 60000, blocked: false }];
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => Response.json(String(url).includes("/api/limit-resets") ? { checkedAt: Date.now(), engines } : {})));
+  vi.stubGlobal("ogb", { rail: { onUnread: (tell: (unread: boolean) => void) => { tell(false); return () => {}; } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host), onMenu = vi.fn();
+  try {
+    await act(async () => { root.render(createElement(RailFoot, { onMenu, thisComputer: true })); });
+    const ring = host.querySelector<HTMLButtonElement>('[data-rail-usage="claude"] button')!;
+    const help = host.querySelector('[data-sidebar-shortcut="help"]')!.closest("button")!;
+    await act(async () => { ring.click(); });
+    expect(onMenu).toHaveBeenLastCalledWith(true);
+    await act(async () => { help.click(); });
+    expect(help.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => { help.click(); });
+    expect(help.getAttribute("aria-expanded")).toBe("false");
+    expect(ring.getAttribute("aria-expanded")).toBe("true");
+    expect(onMenu).toHaveBeenLastCalledWith(true);
+    await act(async () => { ring.click(); });
+    expect(onMenu).toHaveBeenLastCalledWith(false);
+  } finally { await act(async () => { root.unmount(); }); }
+});

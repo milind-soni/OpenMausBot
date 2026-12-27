@@ -1,6 +1,5 @@
-// This computer's memory, CPU and disk for the window rail's ring (src/components/RailUsage.tsx), read from this app's own
-// server: /api/diagnostics/system (server/system-resources.ts). The route is admin scope like every diagnostic, so only an
-// owner or an admin asks; anyone else's page sends nothing and reads "none".
+// Only owners and admins may request system diagnostics.
+import type { SystemResources } from "../../shared/system-resources";
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "@/state/api";
@@ -10,15 +9,7 @@ import { intlLocale, t } from "./i18n";
 
 export const SYSTEM_RESOURCES_PATH = "/api/diagnostics/system";
 
-export interface SystemResources {
-  memory: { totalBytes: number; freeBytes: number };
-  /** Null until the server took two reads a moment apart. */
-  cpu: { cores: number; usedPercent: number | null };
-  /** Null where the volume could not be read. */
-  disk: { totalBytes: number; freeBytes: number } | null;
-  /** Epoch ms of the reading. */
-  at: number;
-}
+export type { SystemResources } from "../../shared/system-resources";
 
 export type SystemState =
   | { status: "unknown" }
@@ -65,8 +56,8 @@ export function computerLine(rows: readonly ResourceRow[]): string {
 
 const isResources = (value: unknown): value is SystemResources => {
   if (typeof value !== "object" || value === null) return false;
-  const { memory, cpu, disk } = value as Partial<SystemResources>;
-  return typeof memory?.totalBytes === "number" && typeof memory.freeBytes === "number" && typeof cpu?.cores === "number"
+  const { memory, cpu, disk, at } = value as Partial<SystemResources>;
+  return typeof at === "number" && typeof memory?.totalBytes === "number" && typeof memory.freeBytes === "number" && typeof cpu?.cores === "number"
     && (cpu.usedPercent === null || typeof cpu.usedPercent === "number")
     && (disk === null || (typeof disk?.totalBytes === "number" && typeof disk.freeBytes === "number"));
 };

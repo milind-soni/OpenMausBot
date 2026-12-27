@@ -34,14 +34,21 @@ export function readHostMemory(read: (path: string) => string = procText): HostM
     ...(!own && host.fullStall10 !== null ? { stallScope: "host" as const } : {}) };
 }
 
-function readMachineMemory(read: (path: string) => string): HostMemory | null {
-  let meminfo: string;
-  try { meminfo = read("/proc/meminfo"); } catch { return null; }
+/** Linux reports the machine's memory in /proc/meminfo even when a cgroup limits this process. */
+export function parseMachineMemory(meminfo: string) {
   const field = (name: string) => { const found = new RegExp(`^${name}:\\s+(\\d+) kB$`, "m").exec(meminfo); return found ? Number(found[1]) * 1024 : null; };
   const totalBytes = field("MemTotal"), availableBytes = field("MemAvailable");
   if (totalBytes === null || availableBytes === null) return null;
+  return { totalBytes, availableBytes, swapFreeBytes: field("SwapFree") ?? 0 };
+}
+
+function readMachineMemory(read: (path: string) => string): HostMemory | null {
+  let meminfo: string;
+  try { meminfo = read("/proc/meminfo"); } catch { return null; }
+  const memory = parseMachineMemory(meminfo);
+  if (!memory) return null;
   const number = (path: string, pattern: RegExp) => { try { const found = pattern.exec(read(path)); return found ? Number(found[1]) : null; } catch { return null; } };
-  return { totalBytes, availableBytes, swapFreeBytes: field("SwapFree") ?? 0, oomKills: number("/proc/vmstat", /^oom_kill (\d+)$/m),
+  return { ...memory, oomKills: number("/proc/vmstat", /^oom_kill (\d+)$/m),
     fullStall10: number("/proc/pressure/memory", /^full avg10=([\d.]+)/m), someStall10: number("/proc/pressure/memory", /^some avg10=([\d.]+)/m) };
 }
 

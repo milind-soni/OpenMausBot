@@ -14890,6 +14890,7 @@
   "devices.reach.do.pairAgain": "Choose Pair again, with a new link from Settings → Devices on {name}.",
   "devices.reach.do.update": "Update {app} on {name}.",
   "rail.reach": "{name}: {state}",
+  "railUsage.releaseFailed": "Couldn't retry {engine}. Try again now or wait for the reset.",
   "railUsage.resetsIn": "Resets in {time}",
   "railUsage.pin": "Always show in the rail",
   "railUsage.showEmail": "Show account email",

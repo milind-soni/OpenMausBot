@@ -23,7 +23,10 @@ interface FootView {
 }
 
 function FootButtons({ view }: { view: FootView }) {
-  const { plan, unread, help } = view;
+  const { plan, unread, help, onMenu } = view;
+  const [usageOpen, setUsageOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  useEffect(() => { onMenu(usageOpen || helpOpen); }, [usageOpen, helpOpen, onMenu]);
   const planLabel = plan?.line ? `${t("settings.page.plan")} · ${plan.line}` : t("settings.page.plan");
   const newsLabel = unread ? `${t("announcements.title")} · ${t("announcements.new")}` : t("announcements.title");
   const helpLabel = t("sidebar.menu.helpShort");
@@ -37,7 +40,7 @@ function FootButtons({ view }: { view: FootView }) {
         <CreditCard size={16} aria-hidden="true" />
         {plan.percent !== null && <UsageDial percent={plan.percent} size={28} />}
       </button>}
-      <RailUsage thisComputer={view.thisComputer} onMenu={view.onMenu} />
+      <RailUsage thisComputer={view.thisComputer} onMenu={setUsageOpen} />
       <button type="button" data-sidebar-shortcut="announcements" aria-label={newsLabel} title={newsLabel} onClick={() => railAct("announcements")} className={buttonClass()}>
         <Megaphone size={16} aria-hidden="true" />
         {unread && <span aria-hidden="true" data-shortcut-dot="" className="absolute end-0.5 top-0.5 size-2 rounded-full bg-danger ring-2 ring-(--rail-surface)" />}
@@ -45,7 +48,7 @@ function FootButtons({ view }: { view: FootView }) {
       <SidebarPopoverMenu
         items={help}
         ariaLabel={helpLabel}
-        onOpenChange={view.onMenu}
+        onOpenChange={setHelpOpen}
         triggerClassName="shrink-0 rounded-lg"
         triggerTitle={helpLabel}
         renderTrigger={({ open }) => (

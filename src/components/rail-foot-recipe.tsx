@@ -6,7 +6,6 @@ export const RAIL_BUTTON = "relative flex size-7 shrink-0 items-center justify-c
 export const buttonClass = (open = false) => cn(RAIL_BUTTON, open && "bg-ink/[0.06] text-ink");
 
 const DIAL_STROKE = 2;
-// Quiet ink while there is room; colour only once what it measures nears its limit.
 const DIAL_INK: Record<MeterBand, string> = { ok: "text-ink-tertiary", near: "text-warning", full: "text-danger" };
 
 /** The ring round a button of the rail's foot: the share used, drawn clockwise from the top. `band` is a caller's own

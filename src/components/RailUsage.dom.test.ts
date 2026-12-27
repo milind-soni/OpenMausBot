@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { storageReport } from "@/lib/storage-report-fixture";
+import { forgetStorageReport, STORAGE_PATH } from "@/lib/use-storage-report";
 import { setLocale } from "@/lib/i18n";
 import { rememberLimits, type EngineLimit } from "@/lib/limit-resets";
 import { SYSTEM_RESOURCES_PATH, type SystemResources } from "@/lib/system-resources";
@@ -16,6 +18,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => { root.unmount(); });
   document.body.innerHTML = "";
   localStorage.removeItem("rail.computer.pinned");
+  forgetStorageReport();
   vi.unstubAllGlobals();
 });
 
@@ -35,7 +38,7 @@ const reading: SystemResources = { memory: { totalBytes: 48 * GB, freeBytes: 4.4
 
 const kinds = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>("[data-rail-usage]")].map((ring) => ring.dataset.railUsage);
 
-async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claude, antigravity, codex]) {
+async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claude, antigravity, codex], withStorage = false) {
   const asked: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://127.0.0.1");
@@ -44,8 +47,13 @@ async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claud
       { instanceId: "claude", snapshot: { authenticated: true, account: { email: "other@example.com" } } },
       { instanceId: "antigravity", snapshot: { authenticated: true, account: { email: "sam@example.com" } } },
     ] });
+    if (url.pathname === STORAGE_PATH) return Response.json({ storage: withStorage ? storageReport() : null });
     if (url.pathname === SYSTEM_RESOURCES_PATH) return Response.json(reading);
-    if (url.pathname === "/api/limit-resets") return Response.json({ checkedAt: NOW, engines: limits });
+    if (url.pathname === "/api/limit-resets/release") {
+      const { engine } = JSON.parse(String(init?.body));
+      limits = limits.map((limit) => limit.engine === engine ? { ...limit, blocked: false, held: false } : limit);
+    }
+    if (url.pathname.startsWith("/api/limit-resets")) return Response.json({ checkedAt: NOW, engines: limits });
     return Response.json({});
   }));
   await act(async () => { rememberLimits({ checkedAt: NOW, engines: limits }); });
@@ -108,6 +116,8 @@ it("at the limit the rows say how it clears, Check again asks the server afresh,
   await press("[data-rail-usage-check]");
   expect(askedLimits(), "the poll on mounting, then the person's own fresh check").toEqual(["GET /api/limit-resets", "GET /api/limit-resets?refresh=1"]);
   await press("[data-rail-usage-release]");
+  expect(kinds(host)).toEqual(["computer", "claude", "antigravity", "codex"]);
+  expect(sheet.querySelector("[data-rail-usage-release]")).toBeNull();
   expect(askedLimits()).toEqual(["GET /api/limit-resets", "GET /api/limit-resets?refresh=1", "POST /api/limit-resets/release"]);
 });
 
@@ -152,8 +162,9 @@ it("matches the fill to the allowance left and reveals only the requested accoun
 it("keeps the computer pin and uses the rail bridge to open Storage and Usage", async () => {
   const send = vi.fn(async () => {});
   vi.stubGlobal("ogb", { rail: { act: send } });
-  const { host, press } = await draw(true);
+  const { host, press, asked } = await draw(true, [claude], true);
   await press('[data-rail-usage="computer"] button');
+  await act(async () => { await vi.waitFor(() => expect(asked).toContain(`GET ${STORAGE_PATH}`)); });
   await press('[role="switch"]');
   expect(localStorage.getItem("rail.computer.pinned")).toBe("yes");
   await press('[aria-label="Storage"]');
@@ -170,4 +181,56 @@ it("releases the expanded window when the open engine disappears", async () => {
   await act(async () => { rememberLimits({ checkedAt: NOW, engines: [codex] }); });
   expect(host.querySelector('[role="dialog"]')).toBeNull();
   expect(onMenu).toHaveBeenLastCalledWith(false);
+});
+
+it("leaves the disk reading visible without a shortcut when Storage has no report", async () => {
+  const { host, press, asked } = await draw(true);
+  await press('[data-rail-usage="computer"] button');
+  await act(async () => { await vi.waitFor(() => expect(asked).toContain(`GET ${STORAGE_PATH}`)); });
+  expect(host.querySelector('[data-rail-usage-resource="disk"]')?.textContent).toContain("98% used");
+  expect(host.querySelector('[aria-label="Storage"]')).toBeNull();
+});
+
+it("wraps focus inside the usage dialog in both directions and gives it back on Escape", async () => {
+  const { host, press } = await draw(true);
+  const trigger = '[data-rail-usage="claude"] button';
+  await press(trigger);
+  const sheet = host.querySelector<HTMLElement>('[role="dialog"]')!;
+  const buttons = sheet.querySelectorAll("button");
+  const key = async (key: string, shiftKey = false) => {
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true })); });
+  };
+  expect(document.activeElement).toBe(sheet);
+  await key("Tab", true);
+  expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+  await key("Tab");
+  expect(document.activeElement).toBe(buttons[0]);
+  await key("Tab", true);
+  expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+  await key("Escape");
+  expect(document.activeElement).toBe(host.querySelector(trigger));
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("moves focus back inside the dialog when a busy button loses focus", async () => {
+  const { host, press } = await draw(true);
+  await press('[data-rail-usage="claude"] button');
+  const refresh = host.querySelector<HTMLButtonElement>("[data-rail-usage-refresh]")!;
+  refresh.focus();
+  refresh.disabled = true;
+  refresh.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  expect(document.activeElement).toBe(host.querySelector('[role="dialog"]'));
+});
+
+it("keeps the retry available after a failed release and clears the error on success", async () => {
+  const { host, press } = await draw(true);
+  await press('[data-rail-usage="codex"] button');
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: "failed" }, { status: 400 }));
+  await press("[data-rail-usage-release]");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't retry Codex");
+  expect(host.querySelector<HTMLButtonElement>("[data-rail-usage-release]")?.disabled).toBe(false);
+  await press("[data-rail-usage-release]");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector("[data-rail-usage-release]")).toBeNull();
+  expect(kinds(host)).toEqual(["computer", "claude", "antigravity", "codex"]);
 });

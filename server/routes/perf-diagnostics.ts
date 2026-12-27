@@ -5,7 +5,7 @@
 // of the launch record (perf/launch-timings.ts), which keeps only checked numbers and fixed codes. GET /api/diagnostics/memory-pressure:
 // turns running and waiting for room, the idle engines kept, and the kernel's memory pressure now and since start, watched
 // in report-only form (memory-pressure.ts), numbers only; null where turns never wait for room. GET /api/diagnostics/system: the machine's memory, CPU and disk
-// (system-resources.ts) for the desktop rail's ring, numbers only. All admin scope (request-auth's default), so on a Cloud home a bot's shell, a service-trust
+// for the desktop rail, numbers only. All admin scope (request-auth's default), so on a Cloud home a bot's shell, a service-trust
 // loopback caller, never reaches them.
 import type { MemoryPressureReport } from "../memory-pressure.ts";
 import type { SystemResources } from "../system-resources.ts";
