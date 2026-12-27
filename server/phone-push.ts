@@ -180,7 +180,8 @@ function pushableOf(value: unknown): PushableNotification | null {
 }
 
 function silenced(device: StoredDevice, job: Pick<Job, "push" | "routine">): boolean {
-  return !device.kinds.includes(job.push.kind) || Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false));
+  if (!device.kinds.some(kind => kind === job.push.kind)) return true;
+  return Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false));
 }
 
 /** The push for one notification, or null when it is not a kind a closed app is woken for or an id is not one the
