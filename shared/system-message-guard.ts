@@ -59,30 +59,47 @@ function isJsonStringLine(line: string): boolean {
 function stripTeammateReports(text: string): string {
   if (!text.includes(REPORT_NOTE) && !text.includes('{"bot":')) return text;
   let fence = "";
-  let afterReport = false;
-  return text.split(/(?<=\n)/).filter(line => {
+  // A report note waiting for its body: it goes only together with a body this filter can remove,
+  // so a reformatted report never loses its "information only" qualifier.
+  let held: string[] | null = null;
+  const out: string[] = [];
+  const release = () => {
+    if (held) out.push(...held);
+    held = null;
+  };
+  for (const line of text.split(/(?<=\n)/)) {
     const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
       if (mark?.startsWith(fence) && line.trim() === mark) fence = "";
-      return true;
+      out.push(line);
+      continue;
     }
     if (mark) {
+      release();
       fence = mark;
-      afterReport = false;
-      return true;
+      out.push(line);
+      continue;
     }
     if (isReportNote(line)) {
-      afterReport = true;
-      return false;
+      release();
+      held = [line];
+      continue;
     }
-    if (afterReport && line.trim() === "") return true;
-    if (afterReport && (isReportEnvelope(line) || isJsonStringLine(line))) {
-      afterReport = false;
-      return false;
+    if (held && line.trim() === "") {
+      held.push(line);
+      continue;
     }
-    afterReport = false;
-    return !isReportEnvelope(line);
-  }).join("");
+    if (held && (isReportEnvelope(line) || isJsonStringLine(line))) {
+      out.push(...held.slice(1));
+      held = null;
+      continue;
+    }
+    release();
+    if (!isReportEnvelope(line)) out.push(line);
+  }
+  // A note with nothing after it qualifies no body.
+  if (held) out.push(...held.slice(1));
+  return out.join("");
 }
 
 /** Strips leaked harness system messages and prompt injection preambles from text. */
