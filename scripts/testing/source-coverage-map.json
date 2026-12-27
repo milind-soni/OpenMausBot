@@ -56,7 +56,6 @@
   "server/host/share.ts",
   "server/host/team-away-host.ts",
   "server/host/team-join-host.ts",
-  "server/host/team-owners.ts",
   "server/host/telegram-host.ts",
   "server/host/thread-waits.ts",
   "server/host/trust-answers.ts",
