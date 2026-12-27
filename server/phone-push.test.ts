@@ -228,6 +228,26 @@ describe("registering a phone", () => {
     expect(await push.remove(PHONE)).toBe(false);
   });
 
+  it("stops queued and future reports for an unpaired phone even when saving fails", async () => {
+    const { push, relay } = harness();
+    await push.register(OTHER, { platform: "apns", token: APNS, kinds: [], reportsWithoutChat: true });
+    const report = notification({ kind: "done", routine: true });
+    relay.answers.push({ status: 503 });
+    push.offer({ notification: report, seq: 1 }, everyone);
+    await push.flush();
+    expect(push.pending()).toBe(1);
+    const saved = join(dataDir, PHONE_PUSH_FILE);
+    renameSync(saved, saved + ".bak");
+    mkdirSync(saved);
+    push.forget(OTHER);
+    expect(push.pending()).toBe(0);
+    expect(push.answer(OTHER).device).toBeNull();
+    push.offer({ notification: report, seq: 2 }, everyone);
+    await advance(push, PUSH_RETRY_MS[0]);
+    expect(relay.sends()).toHaveLength(1);
+    expect(relay.calls.at(-1)).toMatchObject({ path: "/v1/installations/self/push/unregister", body: { token: APNS } });
+  });
+
   it("caps the phones one computer keeps", async () => {
     const { push } = harness();
     for (let index = 0; index < MAX_PUSH_DEVICES; index += 1) {

@@ -255,6 +255,10 @@ export class PhonePush {
   private persist(devices: StoredDevice[]): void {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
     writeFileAtomic(this.file, `${JSON.stringify({ version: 1, devices }, null, 2)}\n`, { mode: 0o600 });
+    this.applyDevices(devices);
+  }
+
+  private applyDevices(devices: StoredDevice[]): void {
     this.devices = devices;
     const revoked = (job: Job) => {
       const device = devices.find((candidate) => candidate.key === job.key);
@@ -398,10 +402,21 @@ export class PhonePush {
   }
 
   /** The phone asked to stop, or was unpaired: drop it here and at the relay. */
-  async remove(key: string): Promise<boolean> {
+  remove(key: string): Promise<boolean> {
+    return this.removeDevice(key, false);
+  }
+
+  private async removeDevice(key: string, revoked: boolean): Promise<boolean> {
     const device = this.devices.find((candidate) => candidate.key === key);
     if (!device) return false;
-    this.persist(this.devices.filter((candidate) => candidate.key !== key));
+    const remaining = this.devices.filter((candidate) => candidate.key !== key);
+    try {
+      this.persist(remaining);
+    } catch (error) {
+      if (!revoked) throw error;
+      this.applyDevices(remaining);
+      this.log("[phone-push] could not save a phone revocation");
+    }
     await this.dropFromRelay(device);
     await this.dropRingFromRelay(device);
     return true;
@@ -409,7 +424,7 @@ export class PhonePush {
 
   /** A paired phone was revoked or its session expired. */
   forget(key: string): void {
-    void this.remove(key).catch((error) => this.log(`[phone-push] could not forget a phone: ${error instanceof Error ? error.message : String(error)}`));
+    void this.removeDevice(key, true).catch((error) => this.log(`[phone-push] could not forget a phone: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   private async dropFromRelay(device: StoredDevice): Promise<void> {
