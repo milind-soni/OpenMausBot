@@ -50,8 +50,8 @@ it("a phone through the standalone companion changes only keys, keeps them in co
     expect(disk().openaiCompat.url).toBe(saved.url);
     expect(await send("PUT", "/api/config", { openaiCompat: { url: "https://127.0.0.1:9/v1", key: "phone-compat-key", model: "m" } })).toBe(200);
     expect(disk().openaiCompat).toMatchObject({ url: "https://127.0.0.1:9/v1", key: "phone-compat-key", model: "m" });
-    expect(await send("PUT", "/api/config", { deepseek: { key: "phone-deepseek" }, opencodeGo: { apiKey: "phone-opencode" } })).toBe(200);
-    expect(disk()).toMatchObject({ deepseek: { key: "phone-deepseek" }, opencodeGo: { apiKey: "phone-opencode" } });
+    expect(await send("PUT", "/api/config", { deepseek: { key: "phone-deepseek" }, minimax: { key: "phone-minimax" }, opencodeGo: { apiKey: "phone-opencode" } })).toBe(200);
+    expect(disk()).toMatchObject({ deepseek: { key: "phone-deepseek" }, minimax: { key: "phone-minimax" }, opencodeGo: { apiKey: "phone-opencode" } });
     expect(await send("PUT", "/api/config", { openaiCompat: { url: saved.url, key: "saved-key" } }, {})).toBe(200);
 
     // The computer itself still tests its saved key against an address it names.

@@ -22,6 +22,16 @@ function mcpStartFailure(message: string, provider: string) {
   return server === "composio" ? noticeFailure("chat.notice.acpMcpAppsFailed", { provider }) : noticeFailure("chat.notice.acpMcpServerFailed", { server, provider });
 }
 
+/** An agent's refusal of the model it was asked to run, as OpenCode 1.19.6 and 2.4.5 answer it. An id that is no plain
+ * word (DeepSeek Harness' JSON pair) is left out of the sentence. */
+const MODEL_NOT_FOUND = /^Invalid params: model not found\b(?:: ([\w.:@+/-]+)(?=\s|$))?/;
+
+function modelRefusal(error: unknown, message: string, provider: string) {
+  const refused = (error as { code?: unknown } | null)?.code === -32602 && MODEL_NOT_FOUND.exec(message);
+  if (!refused) return null;
+  return refused[1] ? noticeFailure("chat.notice.modelNoRoute", { provider, model: refused[1] }) : noticeFailure("chat.notice.modelNoRouteUnnamed", { provider });
+}
+
 /** A failure the agent reported as an ordinary reply, already in the words the person reads. */
 export class AcpReportedFailure extends Error {
   readonly facts: { message: string; text?: ServerText; limitResetsAt?: number };
@@ -66,9 +76,9 @@ export function acpRuntimeFailure(error: unknown, provider: string, account?: { 
   if (account?.message !== undefined) return { message: account.message, text: account.text };
   if (error instanceof AcpReportedFailure) return error.facts;
   const message = error instanceof Error ? error.message : String(error);
-  // Account wording, when given, wins over the MCP rewrite.
-  const mcp = account?.text ? null : mcpStartFailure(message, provider);
-  if (mcp) return mcp;
+  // Account wording, when given, wins over these two.
+  const known = account?.text ? null : mcpStartFailure(message, provider) ?? modelRefusal(error, message, provider);
+  if (known) return known;
   // A refusal that names its wait (omp's `retry-after-ms=…`) resets then: the sentence says so and the hold uses it.
   const resetsAt = refusalResetsAt(message);
   const failure = engineFailure(provider, message, resetsAt ? { resetsAt } : {}) ?? { message };

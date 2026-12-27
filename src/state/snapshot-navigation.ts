@@ -2,6 +2,29 @@ import { branchLeafFrom, branchPath } from "../../shared/conversation-branch";
 import { botShowsUnread } from "@/lib/bot-unread";
 import type { Action, AppState, Bot, Group, Message, Task } from "./store";
 
+/** Opens another chat or page: the person's choice, or a notification they pressed. Not `showChat`, which a page that is
+ * no longer there sends by itself. */
+function opensElsewhere(action: Action): boolean {
+  switch (action.type) {
+    case "botAdded":
+      return !action.preserveSelection;
+    case "select": case "newTask": case "switchTask": case "newGroupTask": case "switchGroupTask":
+    case "showRoutines": case "showTeamMap": case "showFiles": case "showWebPanel":
+    case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showTeam": case "showTeamBots":
+    case "showDirect": case "showAnnouncements":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** The Skills window lies over the chats and pages. One opened behind it counts in `left`, for the window to make way; a
+ * chat that only changed there (deleted elsewhere, say) does not. */
+export function openedBehindSkills(state: AppState, action: Action): AppState {
+  if (!state.skillsFinder || !opensElsewhere(action)) return state;
+  return { ...state, skillsFinder: { ...state.skillsFinder, left: (state.skillsFinder.left ?? 0) + 1 } };
+}
+
 export function advancesSelection(action: Action, state: AppState): boolean {
   switch (action.type) {
     case "toggleComputer":
@@ -15,15 +38,10 @@ export function advancesSelection(action: Action, state: AppState): boolean {
       return action.open ?? (action.botId !== undefined || !state.settingsOpen);
     case "openDataResult": case "openSignIn":
       return action.botId !== undefined && state.bots.some(bot => bot.id === action.botId);
-    case "botAdded":
-      return !action.preserveSelection;
-    case "select": case "newTask": case "switchTask": case "newGroupTask": case "switchGroupTask":
-    case "showChat": case "showRoutines": case "showTeamMap": case "showFiles": case "showWebPanel":
-    case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showTeam": case "showTeamBots":
-    case "showDirect": case "showAnnouncements": case "showSkills": case "openForkPanel":
+    case "showChat": case "showSkills": case "openForkPanel":
       return true;
     default:
-      return false;
+      return opensElsewhere(action);
   }
 }
 

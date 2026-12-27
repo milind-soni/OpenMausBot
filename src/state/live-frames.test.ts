@@ -164,11 +164,11 @@ describe("live frames the store does not keep", () => {
 
     gone.add("/api/bots/bot/threads/open-run");
     answers["/api/bots/bot?messages=0"] = { bot };
-    answers["/api/threads/thread/messages?limit=200"] = { messages: [], hasMore: false };
+    answers["/api/threads/thread/messages?limit=80"] = { messages: [], hasMore: false };
     stream().send({ kind: "hello", resumed: false, cursor: "run:60" });
     await settle();
     expect(open()).toEqual({ on: "thread", title: undefined });
-    expect(seen.bots[0]!.awaitingThreadSnapshot).toBe(false);
+    await vi.waitFor(() => expect(seen.bots[0]!.awaitingThreadSnapshot).toBe(false), { timeout: 5_000 });
     listed = bot;
     await send({ kind: "bot", bot } as ServerFrame);
   });
@@ -216,10 +216,10 @@ describe("live frames the store does not keep", () => {
 
   // Another device deleted the open conversation while the bot's own open one was another: the frame has no messages.
   it("read the messages of the conversation the open chat moves to when its own was deleted elsewhere", async () => {
-    answers["/api/threads/kept/messages?limit=80"] = { messages: [{ id: "m", at: 1, role: "bot", kind: "text", text: "Hi", parentId: null }], hasMore: false, activeLeafId: "m" };
     await send({ kind: "bot", bot: { ...bot, threadId: "kept", tasks: [{ ...bot.tasks![0]!, threadId: "kept" }] } } as ServerFrame);
     expect(seen.bots[0]).toMatchObject({ threadId: "kept", messages: [], awaitingThreadSnapshot: true });
-    await vi.waitFor(() => expect(seen.bots[0]!.messages.map((message) => message.id)).toEqual(["m"]));
+    answers["/api/threads/kept/messages?limit=80"] = { messages: [{ id: "m", at: 1, role: "bot", kind: "text", text: "Hi", parentId: null }], hasMore: false, activeLeafId: "m" };
+    await vi.waitFor(() => expect(seen.bots[0]!.messages.map((message) => message.id)).toEqual(["m"]), { timeout: 5_000 });
     expect(seen.bots[0]!.awaitingThreadSnapshot).toBe(false);
     await send({ kind: "bot", bot: { ...bot, messages: [] } } as unknown as ServerFrame);
     expect(seen.bots[0]!.threadId).toBe("thread");

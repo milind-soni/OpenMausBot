@@ -19,7 +19,7 @@ The SDK has no hosted checkout or invoice service. Fleet management and model pr
 
 ## Onboard a paying customer
 
-1. Create the account in your billing system. After verified payment or an approved pilot, provision a dedicated bot. Use a separate workspace if the customer needs independent operators, storage, recovery or spend limits.
+1. Create the account in your billing system. After verified payment or an approved pilot, provision a dedicated bot. Use a separate workspace if the customer needs independent operators, storage or recovery.
 2. Use `admin.bots.provision` to create and bind in one SDK call. For an existing eligible bot with Bot API enabled, from trusted admin infrastructure call `POST /api/bots/<botId>/bot-api/platform` with `{"action":"enable","tenant":"dealer_41"}`. It answers only on the server's own machine or on the admin origin named by `OMB_PLATFORM_ADMIN_ORIGIN` ([details](platform.md#onboard-a-tenant)). Keep the admin token on trusted infrastructure. The backend SDK token cannot administer installations.
 3. Store the account ID, subscription status, workspace, bot ID, installation ID and endpoint in your private directory. Store backend, worker and monitor keys separately in a secret manager. Show only status and non-secret identifiers in the panel.
 4. Resolve the signed-in user’s tenant on every request. Enforce the plan before issuing sessions or accepting work. Recheck permissions at execution. Monitor queue age, failures and backup freshness with the [read-only health client](platform-operations.md).
@@ -45,7 +45,35 @@ Before you invoice from these figures:
 - **Work on a subscription or a local model** is shown apart, because nobody bills you for it per message.
 - **Days** are UTC in the CSV and the SDK. The app uses the viewer's time zone, so the two can differ at the ends of a period.
 
-To limit what a customer uses, and not only see it, set a [usage cap](usage-caps.md). Caps cover the whole server or one bot, so a customer with one bot is covered by that bot's cap. There is no single cap for a customer with several bots. Once a cap is reached, the chats it covers fail until the day or month is over.
+To limit what a customer uses, and not only see it, read on.
+
+## Limit what a customer uses
+
+On servers after 0.1.219, the operator SDK after 0.2.0-rc.4 gives a customer a limit for all its bots together: for a day, a month or both, in dollars, tokens or both.
+
+```ts
+await admin.usage.setLimits("north", { monthlyUsd: 50, monthlyTokens: 20_000_000 })
+```
+
+[The operator guide](platform-operators.md#limit-what-a-tenant-uses) has the details. The app has no field for it. On an older server, set a [usage cap](usage-caps.md) for each of the customer's bots.
+
+What counts towards the limit:
+
+- **Included** is every turn that the figures above include. So your own messages to the customer's bots in the app count, and so does the work its bots hand to other bots. What the customer used that day or month before you set the limit counts too.
+- **Not included** is everything the figures above leave out or don't link to a customer, such as images, videos, voice and your server.
+- **Dollars** are what the AI costs you, not your sell prices. A turn with no known cost adds nothing to them, so with such a model set a limit in tokens as well.
+- **Tokens** are new input plus output. A turn whose AI didn't say how much it used, for example because it was stopped, adds nothing to tokens or dollars.
+- **Days and months** are UTC.
+
+When the limit is reached:
+
+- **The customer's chats stop with a clear answer.** A message to any of its bots ends at once as `failed` with `usage_limit`. So do messages that were waiting for a free place. Your page can read that and [tell the user](../examples/embedded-chat/README.md).
+- **Its other work stops too:** its bots' automations and webhooks, and new work they hand to your other bots.
+- **What has begun is finished.** That goes for answers being written and work already handed on, so a customer can end up above its limit. How far depends on how many answers [its bots write at once](platform-operations.md#when-a-bot-is-busy), 3 to 16 for each bot unless you set another number, and on how long those answers are.
+- **Everyone else goes on:** other customers, your own bots, and you and your team when you message the customer's bots in the app. Approved actions are carried out too, because your worker does them without the AI.
+- **You are told once,** in the app's notifications, with the customer's tenant ID and the amount. In a [team's plain layout](team-cloud.md#the-team-layout), MausBot tells each Owner and Admin in their chat with it instead, without the amount.
+
+The customer's bots answer again when the day or month is over, or as soon as you raise or remove the limit. Deleting its bots doesn't remove it: under the same tenant ID, the customer still has it.
 
 ## What to charge for
 

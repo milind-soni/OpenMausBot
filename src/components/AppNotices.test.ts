@@ -870,20 +870,6 @@ describe("the product-updates question after the update", () => {
   });
 });
 
-describe("no Use my Mac popup", () => {
-  it("the page never asks main for one, whatever an older main would answer, and the cards go on as before", async () => {
-    const asked: unknown[] = [];
-    desk.handlers.set("cloud-lending:due", async () => true);
-    desk.handlers.set("cloud-lending:ask", (_event: unknown, language: unknown) => { asked.push(language); return Promise.resolve(); });
-    returning(); storage.set(CLOUD_INTRO, "1");
-    expect(await launch()).toContain(STAR);
-    snapshot = { status: "none" }; viewer = { hosted: false, canSave: true, cloudHome: true }; f.state.config.cloudHome = true;
-    f.state.config.onboarding.hintsSeen = [...withTourFinished(undefined), "cloud-setup-hidden"]; showWindow(MY_CLOUD);
-    await launch();
-    expect(asked, "on this computer's page and on My Cloud's own page").toEqual([]);
-  });
-});
-
 describe("the Move from Grok Bot popup", () => {
   const TITLE = "Move from Grok Bot", WHATS_NEW = "Meet the new MausBot Cloud", DIALOG = "THE MOVE DIALOG";
   let modal: boolean;

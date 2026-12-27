@@ -137,7 +137,6 @@ describe("the brief on a non-Claude engine, sorted by the helper models", () => 
     const inbox: EmailHeader[] = [];
     const runs: RoutineRun[] = [];
     const reads: ConnectedReads = {
-      connected: async () => ({ gmail: true, googlecalendar: true }),
       session: () => ({
         address: async () => "me@x.test", events: async () => [], message: async () => null, thread: async () => [],
         emails: async (since) => ({ emails: inbox.filter((one) => one.at >= since), more: false }),
@@ -149,7 +148,7 @@ describe("the brief on a non-Claude engine, sorted by the helper models", () => 
       address: () => "me@x.test", addressOf: () => undefined, failRun: () => undefined, keep: () => undefined, items: () => null,
     });
     const checks = createRoutineChecks({
-      dataDir: dir, reads, now: () => now, mayRead: () => true, fenced: () => fenced, timeZone: () => "UTC", runs: () => runs,
+      dataDir: dir, reads, look: async () => ({ apps: { gmail: true, googlecalendar: true }, accounts: () => ({}) }), now: () => now, mayRead: () => true, fenced: () => fenced, timeZone: () => "UTC", runs: () => runs,
       dismissedFrom: brief.dismissedFrom, report: brief.report,
       ...(helpers ? { inbox: createInboxTriage({ decider: helpers.decider, extractor: helpers.extractor, config: () => HELPERS_ON }) } : {}),
     });

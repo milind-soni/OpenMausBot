@@ -6,7 +6,7 @@ import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } fr
 import { DATA_TABLES, LEGACY_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
 import {
   browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath,
-  canOmitRuntimeLink, canOmitSpecialFile, excludedVmHomeRuntimePath, dataRelativePath, ephemeralWorkspaceTokenPath, examplePaths, excludedWorkspaceAuthPath,
+  canOmitRuntimeLink, canOmitSpecialFile, excludedVmHomeRuntimePath, dataRelativePath, ephemeralWorkspaceTokenPath, examplePaths, excludedWalkPath, excludedWorkspaceAuthPath,
   installedDependencyFolder, managedTaskSkillLink, nestedCacheFolder, pathUnder,
   portableWorkspaceConfig, redownloadedOrgLibraryPath, topLevelLinksOut,
   type FollowedTopLevelLink,
@@ -249,7 +249,7 @@ export async function snapshotCoreChunk(options: {
 
     for (const name of readdirSync(root).sort()) {
       if (excluded(name) || LEGACY_SIDECARS.has(name)) continue;
-      if (excludedWorkspaceAuthPath(name) || ephemeralWorkspaceTokenPath(name) || redownloadedOrgLibraryPath(name) || dataEngineSpillPath(name)) continue;
+      if (excludedWalkPath(name)) continue;
       if (privacy && omittedAsTeamPrivate(name, privacy)) continue;
       if (forbiddenArchivePath(name)) throw new Error("A workspace filename conflicts with a protected authentication or runtime path.");
 
@@ -426,7 +426,7 @@ export function scanNextBatch(options: {
 
       for (const name of names) {
         const path = `${prefix}/${name}`;
-        if (excludedVmHomeRuntimePath(path) || excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path)) continue;
+        if (excludedWalkPath(path)) continue;
         if (privacy && omittedAsTeamPrivate(path, privacy)) continue;
         if (forbiddenArchivePath(path)) throw new Error("A workspace filename conflicts with a protected authentication or runtime path.");
 

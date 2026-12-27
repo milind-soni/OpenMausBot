@@ -1,6 +1,5 @@
 import { ClipboardPaste, Copy, CopyPlus, FilePlus2, FolderOpen, FolderPlus, Link2, Pencil, Scissors, Trash2, Upload } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -56,23 +55,29 @@ export function FinderContextMenu({
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
+  useLayoutEffect(() => {
+    const trigger = document.activeElement;
+    const panel = ref.current;
+    const frame = panel?.offsetParent?.getBoundingClientRect();
+    if (panel && frame) {
+      panel.style.left = Math.max(8, Math.min(menu.x - frame.left, frame.width - panel.offsetWidth - 8)) + "px";
+      panel.style.top = Math.max(8, Math.min(menu.y - frame.top, frame.height - panel.offsetHeight - 8)) + "px";
+    }
+    panel?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    return () => {
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, [menu]);
+
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
     window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
-
-  const left = Math.min(menu.x, typeof window !== "undefined" ? window.innerWidth - 236 : menu.x);
-  const top = Math.min(menu.y, typeof window !== "undefined" ? window.innerHeight - 280 : menu.y);
 
   const row = (label: string, icon: React.ReactNode, action: () => void, options: { shortcut?: string; danger?: boolean; disabled?: boolean } = {}) => (
     <button
@@ -92,13 +97,22 @@ export function FinderContextMenu({
     </button>
   );
 
-  return createPortal(
+  return (
     <div
       ref={ref}
       role="menu"
       data-finder-context-menu
-      style={{ left: Math.max(8, left), top: Math.max(8, top) }}
-      className={cn(MENU_SHEET, "fixed z-[110] min-w-[220px] p-1")}
+      onKeyDown={(event) => {
+        if (event.key === "Tab") return onClose();
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+        const index = items.findIndex((item) => item === document.activeElement);
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + step + items.length) % items.length;
+        items[next]?.focus();
+      }}
+      className={cn(MENU_SHEET, "absolute z-[110] max-h-[calc(100%-16px)] min-w-[220px] overflow-y-auto p-1")}
     >
       {menu.kind === "empty" && (
         <>
@@ -143,7 +157,6 @@ export function FinderContextMenu({
           )}
         </>
       )}
-    </div>,
-    document.body,
+    </div>
   );
 }

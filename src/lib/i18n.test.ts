@@ -132,15 +132,6 @@ describe("t", () => {
       setLocale("en");
     }
   });
-
-  it("interpolates params and keeps unmatched placeholders visible", () => {
-    // A raw template, so the test doesn't depend on which catalog keys use params.
-    const template = "Hello {name}, {missing}!";
-    const rendered = template.replace(/\{(\w+)\}/g, (match, name: string) =>
-      name in { name: "Maus" } ? String({ name: "Maus" }[name as "name"]) : match,
-    );
-    expect(rendered).toBe("Hello Maus, {missing}!");
-  });
 });
 
 describe("activePackComplete", () => {

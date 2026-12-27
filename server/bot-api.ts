@@ -173,7 +173,7 @@ export class BotApiManager {
    * on the bot keeps its history: its credentials go and it waits on hold for an admin's `recover`. */
   revokeMintedBy(person: string): string[] {
     const gone = this.bots.filter((record) => record.mintedBy === person).map((record) => record.botId);
-    const held: StoredBotApi[] = [];
+    const held: StoredBotApi[] = [], keysTaken: StoredBotApi[] = [];
     const previous = this.bots;
     for (const record of previous) {
       const keyTheirs = record.mintedBy === person;
@@ -185,6 +185,7 @@ export class BotApiManager {
         record.keyHash = hashBotApiKey(newKey());
         delete record.actsAsOwner;
         delete record.mintedBy;
+        keysTaken.push(record);
       }
       holdPlatform(record);
       held.push(record);
@@ -194,9 +195,11 @@ export class BotApiManager {
     try {
       this.save();
     } catch (error) {
-      // Keep platform access revoked even when persistence fails, but retain the minter for a retry.
+      // Keep access revoked even when persistence fails, but retain the minter for a retry.
       this.bots = previous;
+      for (const record of previous) if (record.mintedBy === person) record.keyHash = hashBotApiKey(newKey());
       for (const record of held) record.platform!.mintedBy = person;
+      for (const record of keysTaken) record.mintedBy = person;
       throw error;
     }
     for (const record of held) this.onPlatformHeld?.(record.botId, record.platform!.id);

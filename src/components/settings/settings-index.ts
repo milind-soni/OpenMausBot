@@ -57,6 +57,10 @@ export interface SettingsPage {
   when: (ctx: SettingsContext) => boolean;
 }
 
+export function remoteMacShortcuts(ctx: SettingsContext, platform?: string) {
+  return platform === "darwin" && ctx.desktop && !ctx.team && (ctx.client || (!ctx.here && !ctx.home && !ctx.cloud));
+}
+
 const notClient = (ctx: SettingsContext) => !ctx.client;
 const browserAdmin = (ctx: SettingsContext) => !ctx.desktop && ctx.admin;
 /** What only an admin can use: a team's member isn't offered it at all (the installation's AI, desktops, spending, data). */

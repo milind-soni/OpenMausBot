@@ -15,6 +15,8 @@ interface BotUsageDeps {
   openedAt(botId: string, threadId: string): number | undefined;
   canReadCapTotals(threadId: string): boolean;
   caps(): UsageCapsConfig | undefined;
+  /** Whether this bot's SDK customer has a cap of its own: that one is never listed here. */
+  customerCapped(botId: string): boolean;
   onPlan(instanceId: string): boolean;
   env?: NodeJS.ProcessEnv;
   now?(): Date;
@@ -87,7 +89,7 @@ export function createBotUsageRoute(deps: BotUsageDeps) {
       period, thread: thread ?? "visible", timeZone: "UTC",
       totals: { turns, input, output, cachedInput, barTokens, costUsd, unpricedTurns: unpriced, notBilled },
       context: currentReadable && latest ? { contextTokens: latest.contextTokens, contextWindow: latest.contextWindow } : null,
-      caps, capsComplete: exactCaps || states.length === 0, stops: caps.length ? effectiveCaps(config, deps.env).stops : null,
+      caps, capsComplete: (exactCaps || states.length === 0) && !deps.customerCapped(ctx.botId), stops: caps.length ? effectiveCaps(config, deps.env).stops : null,
       note: "Usage covers settled turns visible to this conversation. Dollar amounts are estimates; unpriced turns have no cost estimate. When exact headroom is unavailable, only the cap that would refuse work is shown.",
     }) });
   };

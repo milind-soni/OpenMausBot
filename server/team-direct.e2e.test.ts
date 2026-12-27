@@ -4,7 +4,7 @@ import { launchCloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 it("keeps a direct exchange between the two people across retries, reads and member removal", async () => {
-  const fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-direct-" + randomUUID(), team: { id: "team-direct", name: "Acme" } });
+  const fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-direct-" + randomUUID(), team: { id: "team-direct", name: "Acme", alone: true } });
   try {
     const team = fx.team!;
     const a = "alex@acme.test", b = "ben@acme.test";

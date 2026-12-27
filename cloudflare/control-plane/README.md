@@ -250,6 +250,16 @@ shape.
   content state version 1; all four or none. Same limits and answers as
   `send`.
 
+- `ring` `{ "v": 1, "token", "platform": "apns" | "fcm", "ring": { "id",
+  "botId", "botName", "threadId", "pairing"?, "expiresAt" } }` rings the
+  owner's phone for a Live call with that bot (see **Rings** below). On iPhone
+  it goes only to a token registered with `"purpose": "call"` (the app's
+  PushKit VoIP token), and `send` and `activity` refuse a `call` token; on
+  Android to the FCM token the phone registered. The platform named must be
+  the token's, else `404 push_device_unknown`. Names and ids only: a reason or
+  any other field is `400 invalid_request`, and so is a ring that is already
+  over or would outlive 60 s. Same limits and answers as `send`.
+
 `collapseId` is the identifier the phone gives the notification the live
 stream would have posted (`openmaus.<threadId>.<seq>`), so a push and that
 notification replace each other instead of showing twice. Without one, the
@@ -260,12 +270,13 @@ Worker uses the first 32 hex characters of SHA-256(`kind:threadId`).
 alert`, `apns-priority: 10`, a 24-hour `apns-expiration`, `apns-topic` set to
 the bundle id, and `apns-collapse-id`. The payload is
 `{ "aps": { "alert": { "title" }, "sound": "default", "thread-id", "category",
-"interruption-level" }, "omb": { "v": 1, "kind", "botId", "botName",
+"interruption-level", "mutable-content": 1 }, "omb": { "v": 1, "kind", "botId", "botName",
 "threadId", "roomId"?, "roomName"?, "pairing"? }, "body": <the same as omb> }`.
 `category` is the app's `OPENMAUS_APPROVAL`, `OPENMAUS_QUESTION` or
 `OPENMAUS_UPDATE`, so the notification carries the app's buttons.
 `interruption-level` is `time-sensitive` for `approval`, `question`,
-`sign-in` and `mention`, else `active`. `body` repeats `omb` because the
+`sign-in` and `mention`, else `active`. `mutable-content` lets the phone's notification service extension put the
+sending bot's picture on the alert (it changes nothing else). `body` repeats `omb` because the
 phone's notification library hands the app only `body` as a remote
 notification's data.
 
@@ -291,6 +302,18 @@ names the phone app's Live Activity is registered under (expo-widgets). For an
 FCM token: a data-only message `{ "omb_kind": "activity", "event", "bot_id",
 "bot_name", "kind", "headline", "since", "link", "sent_at" }`, priority
 `HIGH` when the bot needs the person or the activity ends, else `NORMAL`.
+
+**Rings.** On iPhone `POST https://api.push.apple.com/3/device/<token>` with
+`apns-push-type: voip`, `apns-topic: <bundle id>.voip`, `apns-priority: 10`,
+`apns-expiration` = the ring's `expiresAt` (in seconds), no collapse id, and
+`{ "omb": { "v": 1, "kind": "call", "id", "botId", "botName", "threadId",
+"pairing"?, "expiresAt" } }` with no `aps` (PushKit ignores it). Apple makes
+the app report every VoIP push to CallKit as an incoming call or stop getting
+them, so this route is the only one that sends to a `call` token, and only for
+a real ring. The same APNs key signs it; the App ID needs Push Notifications on,
+which it already has. On Android a data message `{ "message": { "token",
+"data": { "type": "call", "body": <omb as JSON> }, "android": { "priority":
+"HIGH", "ttl": <seconds left, at most 30>s } } }`.
 
 **FCM.** An OAuth access token from `https://oauth2.googleapis.com/token`
 (the JWT bearer grant: an RS256 assertion signed with the service account's
@@ -378,7 +401,7 @@ by the home's machine id:
 
 They are deliberately not in `secrets.required`: the Worker is complete
 without them, with phone push off, until the keys exist. Apply
-`migrations/0008`, `0017`, `0018` and `0019` before deploying the Worker that uses them. For
+`migrations/0008`, `0017`, `0018`, `0019` and `0020` before deploying the Worker that uses them. For
 a local trial with `wrangler dev`, `.dev.vars` is read only for declared
 names, so add these names to `secrets.required` in a local, uncommitted copy
 of the config.

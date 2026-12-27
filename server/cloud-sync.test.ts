@@ -32,9 +32,9 @@ afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-it("sums up the synced folders and the disk", () => {
+it("sums up the synced folders and the disk", async () => {
   const { sync, folder } = setup();
-  const summary = sync.summary();
+  const summary = await sync.summary();
   expect(summary.folders).toEqual([folder]);
   expect(summary.disk).toEqual({ totalBytes: 10 * GB, freeBytes: 9 * GB, syncedBytes: 0, botFileBytes: 0, trashBytes: 0, reserveBytes: 2 * GB });
   expect(typeof summary.cursor).toBe("number");
@@ -90,7 +90,7 @@ it("answers 410 when a folder's copy is gone, and can delete a folder's copy to 
   await sync.unregister(folder.id, false);
   expect(existsSync(folder.cloudPath)).toBe(false);
   expect(sync.trash().entries.map((entry) => entry.path)).toEqual(["b.txt"]);
-  expect(sync.summary().folders).toEqual([]);
+  expect((await sync.summary()).folders).toEqual([]);
 });
 
 it("serves a file with its hash", async () => {
@@ -171,14 +171,14 @@ it.skipIf(process.platform === "win32")("answers 503 for a folder part or a file
   try { expect(await status(() => sync.files(folder.id))).toBe(503); } finally { chmodSync(join(folder.cloudPath, "c.txt"), 0o600); }
 });
 
-it("gives a folder whose Cloud copy vanished a new id when it is linked again, so no old record applies", () => {
+it("gives a folder whose Cloud copy vanished a new id when it is linked again, so no old record applies", async () => {
   const { sync, folder } = setup();
   rmSync(folder.cloudPath, { recursive: true });
   const again = sync.register({ computerId: PC, computerName: "Ash-PC", pcPath: "C:\\Users\\Ash\\PA", name: "PA" });
   expect(again.id).not.toBe(folder.id);
   expect(again.cloudPath).toBe(folder.cloudPath);
   expect(existsSync(again.cloudPath)).toBe(true);
-  expect(sync.summary().folders.map((entry) => entry.id)).toEqual([again.id]);
+  expect((await sync.summary()).folders.map((entry) => entry.id)).toEqual([again.id]);
 });
 
 it("restores into a bot folder that emptied, and into a folder no longer synced", async () => {

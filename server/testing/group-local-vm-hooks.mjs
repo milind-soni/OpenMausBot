@@ -114,8 +114,18 @@ registerHooks({
       }
     ` };
     const result = nextLoad(url, context);
-    if (url.endsWith('/computer-control.ts') && process.env.OMB_TEST_LEASE_GRACE_MS) {
-      return { ...result, source: String(result.source).replace('const LEASE_GRACE_MS = 60_000;', `const LEASE_GRACE_MS = ${Number(process.env.OMB_TEST_LEASE_GRACE_MS)};`) };
+    if (url.endsWith('/computer-control.ts') && process.env.OMB_TEST_LEASE_CLOCK) {
+      // A hold's grace runs on the test's clock: <state file>.lease-ms says how much time has passed, .lease-seen the last
+      // of it every grace was held against, .lease-beat when one last began.
+      return { ...result, source: `import { readFileSync as readLease, writeFileSync as writeLease } from 'node:fs';
+        const leaseFile = ${JSON.stringify(state)}, graces = new Set();
+        const leaseMs = () => { try { return Number(readLease(leaseFile + '.lease-ms', 'utf8')); } catch { return 0; } };
+        const startGrace = (end, ms) => { const at = leaseMs(), grace = { end, until: at + ms }; graces.add(grace); writeLease(leaseFile + '.lease-beat', String(at)); return grace; };
+        setInterval(() => {
+          const now = leaseMs();
+          for (const grace of graces) if (grace.until <= now) { graces.delete(grace); grace.end(); }
+          writeLease(leaseFile + '.lease-seen', String(now));
+        }, 40).unref();\n` + String(result.source).replaceAll('clearTimeout(entry.expiry)', 'graces.delete(entry.expiry)').replace('setTimeout(() => this.releaseLease', 'startGrace(() => this.releaseLease') };
     }
     if (url.endsWith('/server/index.ts') && (process.env.OMB_TEST_SCREEN_POLL_MS || process.env.OMB_TEST_STALL_RELEASE_MS)) {
       let source = String(result.source);
@@ -131,6 +141,11 @@ registerHooks({
     if (url.endsWith('/routes/desktop-viewer.ts') && process.env.OMB_TEST_VIEWER_RECHECK_MS) {
       return { ...result, source: String(result.source).replace('const RECHECK_MS = 5_000;', `const RECHECK_MS = ${Number(process.env.OMB_TEST_VIEWER_RECHECK_MS)};`) };
     }
+    if (url.endsWith('/host/computer-call-gate.ts')) return { ...result, source: `import { readFileSync as readVmCallWait } from 'node:fs';\n` +
+      String(result.source).replace('askedAt + COMPUTER_CALL_WAIT_MS;', `askedAt + (JSON.parse(readVmCallWait(${JSON.stringify(state)}, 'utf8')).callWaitMs ?? COMPUTER_CALL_WAIT_MS);`) };
+    // How soon a starting desktop and a waking Boat are looked at again.
+    if (url.endsWith('/local-vm-availability.ts')) return { ...result, source: String(result.source).replace('const DESKTOP_POLL_MS = 2_000;', 'const DESKTOP_POLL_MS = 100;') };
+    if (url.endsWith('/boat-wake.ts')) return { ...result, source: String(result.source).replace('const POLL_MS = 2_500;', 'const POLL_MS = 100;') };
     if (url.endsWith('/computer-idle.ts')) {
       return { ...result, source: `import { readFileSync as readVmIdle } from 'node:fs';\n` +
         String(result.source).replaceAll('checkedIdleMs(idleMs)', `(JSON.parse(readVmIdle(${JSON.stringify(state)}, 'utf8')).idleMs ?? checkedIdleMs(idleMs))`) };

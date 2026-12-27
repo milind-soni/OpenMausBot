@@ -7,23 +7,23 @@ import { api, type Group, type GroupTask } from "@/state/store";
 const SETTLE_MS = 400;
 
 export interface FeedThread {
-  /** Nobody has said anything in it yet: a bot is at work in it, waits for an answer or could not start. */
+  /** It has no first line yet: a bot is at work in it, waits for an answer or could not start, or it is unread. */
   unsaid?: true;
   task: GroupTask;
   summary: RoomThreadSummary & { first: NonNullable<RoomThreadSummary["first"]> };
 }
 
 /** The room's threads that have a first line, oldest first, so the newest sits at the foot of the feed and a thread
- * stays in its place when a reply comes in. Archived ones only when asked for. `spoken`: also those where a bot is at
- * work before anybody said a word. */
+ * stays in its place when a reply comes in. Archived ones only when asked for. Without a first line, an unread one is
+ * listed too, so its mark leads somewhere; `spoken`: those where a bot is at work before anybody said a word. */
 export function feedThreads(tasks: readonly GroupTask[], summaries: readonly RoomThreadSummary[], archived = false, spoken = false): FeedThread[] {
   const byThread = new Map(tasks.filter((task) => archived || task.archivedAt === undefined).map((task) => [task.threadId, task]));
   return summaries.flatMap((summary) => {
     const task = byThread.get(summary.threadId);
     if (!task) return [];
     if (summary.first) return [{ task, summary: summary as FeedThread["summary"] }];
-    const active = Boolean(task.working || task.busyBotId || task.activity === "waiting-on-you" || summary.excuse);
-    return spoken && active ? [{ task, unsaid: true, summary: { ...summary, first: { text: "", at: task.createdAt, speaker: summary.excuse?.speaker ?? { botId: task.busyBotId ?? "" } } } }] : [];
+    const listed = spoken ? task.working || task.busyBotId || task.activity === "waiting-on-you" || summary.excuse : task.unread;
+    return listed ? [{ task, unsaid: true, summary: { ...summary, first: { text: "", at: task.createdAt, speaker: summary.excuse?.speaker ?? { botId: task.busyBotId ?? "" } } } }] : [];
   }).sort((a, b) => a.summary.first.at - b.summary.first.at || a.task.createdAt - b.task.createdAt);
 }
 

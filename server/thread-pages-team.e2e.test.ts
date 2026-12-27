@@ -45,7 +45,7 @@ const run = async (routineId: string, botId: string = scout.id): Promise<string>
 };
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-pages", name: "Acme", env: { OMB_BOT_BOX: "0" } } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-pages", name: "Acme", alone: true, env: { OMB_BOT_BOX: "0" } } });
   team = fx.team!;
   tokens.owner = (await team.pair(OWNER)).token!;
   tokens.ada = (await team.pair(ADA)).token!;

@@ -4,7 +4,7 @@ import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./m
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
 import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
 import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
-import { archiveIndex, matchNotes, noteSnippet, noteTerms, replaces, sameWord } from "./recall-notes.ts";
+import { archiveIndex, matchNotes, noteSnippet, noteTerms, recallSlice, replaces, sameWord } from "./recall-notes.ts";
 import { hasCjk } from "./cjk-search.ts";
 import { join } from "node:path";
 
@@ -60,7 +60,8 @@ export interface RecallResult {
 export function recallQuery(text: string): string | null {
   const trimmed = withoutCitationMarkers(text).trim();
   if (trimmed.length + [...trimmed].filter(hasCjk).length < RECALL_MIN_CHARS) return null;
-  return recallTerms(trimmed.slice(0, RECALL_QUERY_CHARS)).length ? trimmed.slice(0, RECALL_QUERY_CHARS) : null;
+  const query = recallSlice(trimmed, 0, RECALL_QUERY_CHARS);
+  return recallTerms(query).length ? query : null;
 }
 
 /** FTS5 brackets the matched terms in a snippet; overlapping CJK bigrams share one bracket, so those count by term. */
@@ -140,7 +141,7 @@ export function topicPassages(botId: string, query: string): RecallPassage[] {
       if (!terms.some((term) => words.some((word) => sameWord(term, word)))) continue;
       const body = topicBody(withoutSuperseded(withoutExpired(readMemoryTopic(botId, topic.name) ?? "", memoryDate()).text));
       if (!body) continue;
-      out.push({ source: "memory", memoryId: botId, label: `memory/${topic.name}`, snippet: body.length > TOPIC_PASSAGE_CHARS ? `${body.slice(0, TOPIC_PASSAGE_CHARS)}…` : body });
+      out.push({ source: "memory", memoryId: botId, label: `memory/${topic.name}`, snippet: body.length > TOPIC_PASSAGE_CHARS ? `${recallSlice(body, 0, TOPIC_PASSAGE_CHARS)}…` : body });
       if (out.length >= MEMORY_HITS) break;
     }
   } catch {

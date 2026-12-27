@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
+import * as procs from "../../procs.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
@@ -38,6 +39,7 @@ describe("GitHub Copilot ACP driver", () => {
     await instance?.dispose();
     instance = undefined;
     recorder = undefined;
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
     await removeTempDir(scratch);
@@ -174,20 +176,27 @@ describe("GitHub Copilot ACP driver", () => {
   });
 
   it("answers within the wait from the last probe while a hung one runs on, and offers the engine before any answer", async () => {
+    const spawned = vi.spyOn(procs, "spawnCli");
     const slow = probe("slow", { FAKE_ACP_MODE: "auth-required" });
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     expect(await copilotSignedIn(slow.env, { cli: FAKE_CLI }, PROBE_WAIT)).toBe(false);
     await new Promise((resolve) => setImmediate(resolve));
     clock.mockReturnValue(now + 61_000);
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
     // The next probe never gets past initialize, as with a `copilot` on PATH that does not speak ACP.
     const hung = { ...slow.env, FAKE_ACP_MODE: "hang-initialize" };
     expect(await copilotSignedIn(hung, { cli: FAKE_CLI }, 50)).toBe(false);
     expect(await copilotSignedIn(hung, { cli: FAKE_CLI }, 50)).toBe(false);
     const never = probe("never-answered", { FAKE_ACP_MODE: "hang-initialize" });
     expect(await copilotSignedIn(never.env, { cli: FAKE_CLI }, 50)).toBe(true);
-    await Promise.all([copilotSignedIn(hung, { cli: FAKE_CLI }, PROBE_WAIT), copilotSignedIn(never.env, { cli: FAKE_CLI }, PROBE_WAIT)]);
+    const over = Promise.all([copilotSignedIn(hung, { cli: FAKE_CLI }, PROBE_WAIT), copilotSignedIn(never.env, { cli: FAKE_CLI }, PROBE_WAIT)]);
+    await vi.waitFor(() => expect([slow.launches(), never.launches()]).toEqual([2, 1]), PROBE_WAIT);
+    // A probe gives initialize eight seconds, then the agent two to leave.
+    await vi.advanceTimersByTimeAsync(10_000);
+    await over;
     expect([slow.launches(), never.launches()]).toEqual([2, 1]);
+    expect(spawned).toHaveBeenCalledTimes(3);
   }, 60_000);
 
   it("starts nothing when the instance is created, so a `copilot` on PATH costs no launch", async () => {

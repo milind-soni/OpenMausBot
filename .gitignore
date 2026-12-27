@@ -7,6 +7,7 @@ dist-native
 # which package:prepare runs before electron-builder stages it
 dist-companion
 dist-server
+dist-server-tests-*
 *.local
 .DS_Store
 *.tsbuildinfo

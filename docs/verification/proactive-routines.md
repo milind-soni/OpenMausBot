@@ -38,10 +38,8 @@ Expected:
   dismissed sender as records.
 - A Gmail error is a failed check, never "nothing new": the routine shows
   `checkTrouble` and the brief says to reconnect Gmail.
-- A MausBot limited to some Gmail accounts names one of them in every Gmail
-  read. While the service's account list fails after the connected check, the
-  reads name the first allowed account; once it answers again, the next check
-  asks it afresh and reads the allowed account that is active.
+- A MausBot limited to some Gmail accounts names the allowed one that is
+  connected in every Gmail read, from one read of the connected apps list.
 - A routine of the person's own runs as before: at the bot's own level, as a
   line in the chat.
 - In a read-and-draft run, the fake CLI tries to send, post to another app,
@@ -93,6 +91,8 @@ cap, busy bots, and Run now. The others:
 
 - `server/host/routine-checks.test.ts`, `server/host/check-plan.test.ts` and
   `server/host/check-prompts.test.ts`: the checks, planner and prompts;
+- `server/host/connected-list-reads.test.ts`: how often the checks read the list
+  of connected apps, and when the next one must;
 - `server/host/brief.test.ts`, `server/host/proactive.test.ts` and
   `server/host/proactive-mausbot.test.ts`: the brief, the default routine and
   its owner;

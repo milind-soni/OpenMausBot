@@ -13,7 +13,7 @@ import { TOGETHER_BYTES, TOGETHER_FILES, TOGETHER_FILE_BYTES, clashPath, cloudRe
 /** What My Cloud keeps free for itself, for other servers' writes that must leave it free too (app-file-space.ts). */
 export { cloudReserveBytes };
 import { SyncPathError, insideFolder } from "./cloud-sync-paths.ts";
-import { CloudSyncStore, sha256File, walk, type SyncFile, type SyncFolder } from "./cloud-sync-store.ts";
+import { CloudSyncStore, sha256File, type LeavingFolder, type SyncFile, type SyncFolder } from "./cloud-sync-store.ts";
 
 const PART_MAX = 64 * 1024 ** 2;
 const UPLOAD_STALE_MS = 24 * 60 * 60_000;
@@ -81,12 +81,15 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     return run;
   };
 
-  const folderOf = (id: string): SyncFolder => {
-    const folder = store.folder(id);
-    if (!folder) throw new SyncError(404, { error: "no such synced folder" });
+  const inPlace = (folder: SyncFolder): SyncFolder => {
     // A link in its place is as good as missing: following it would sync, or trash, whatever it points at.
     if (!lstatSync(folder.cloudPath, { throwIfNoEntry: false })?.isDirectory()) throw new SyncError(410, { error: "this folder is missing on My Cloud" });
     return folder;
+  };
+  const folderOf = (id: string): SyncFolder => {
+    const folder = store.folder(id);
+    if (!folder) throw new SyncError(404, { error: "no such synced folder" });
+    return inPlace(folder);
   };
   const unreadable = (error: unknown): never => {
     if (error instanceof SyncError) throw error;
@@ -103,9 +106,9 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     if (changes.length > CHANGE_LOG) changes.shift();
     for (const wake of waiters) wake();
   };
-  const disk = () => {
+  const disk = async () => {
+    const { pc, bot } = await store.bytesByKind();
     const { totalBytes, freeBytes } = statfs(store.root);
-    const { pc, bot } = store.bytesByKind();
     return { totalBytes, freeBytes, syncedBytes: pc, botFileBytes: bot, trashBytes: store.trashBytes(), reserveBytes: cloudReserveBytes(totalBytes) };
   };
   const uploadFile = (id: string, ext: "json" | "part") => join(uploadsDir, `${id}.${ext}`);
@@ -137,13 +140,33 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     }
   };
 
+  const leave = async (folder: LeavingFolder) => { try { await store.leave(folder); } catch (error) { unreadable(error); } };
+  let resumed = false;
+  /** Goes on with the stops a restart cut short. Files answers also when they can't be read or tidied up (a full disk): the
+   * next `summary` tries that again. */
+  const resume = () => {
+    if (resumed) return;
+    try {
+      for (const folder of store.leaving()) {
+        void mutate(folder.id, null, () => leave(folder)).catch((error: SyncError) => {
+          console.warn(`[files] a folder that is no longer shared is not in the trash yet, the next start tries again: ${error.body?.code ?? error.message}`);
+        });
+      }
+      resumed = true;
+    } catch (error) { console.warn(`[files] can't look for folders on their way to the trash yet: ${(error as Error).message}`); }
+  };
+  resume();
+
   return {
     store,
     noteChange,
-    summary() {
-      store.sweepTrash();
+    async summary() {
+      resume();
+      await store.sweepTrash();
       for (const upload of uploads()) if (!pendingUploads.has(upload.id) && upload.updatedAt + UPLOAD_STALE_MS < now()) dropUpload(upload.id);
-      return { folders: store.folders(), cursor, disk: disk() };
+      // A change noted while the folders are read is then told again, never missed.
+      const from = cursor;
+      return { folders: await store.folders(), cursor: from, disk: await disk() };
     },
     register(body: unknown): SyncFolder {
       const input = (body ?? {}) as Record<string, unknown>;
@@ -156,22 +179,21 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
       return folder;
     },
     async unregister(id: string, keepCloudCopy: boolean): Promise<void> {
-      return mutate(id, null, () => {
-        const folder = store.unregister(id);
+      return mutate(id, null, async () => {
+        const folder = store.unregister(id, !keepCloudCopy);
         if (!folder) throw new SyncError(404, { error: "no such synced folder" });
-        // Never through a link; synced files go to the trash, and what sync never carried (.git, node_modules) stays.
-        if (!keepCloudCopy && lstatSync(folder.cloudPath, { throwIfNoEntry: false })?.isDirectory()) {
-          let files;
-          try { files = Array.from(walk(folder.cloudPath)); } catch (error) { unreadable(error); }
-          for (const entry of files!) store.toTrash(folder, entry.path, join(folder.cloudPath, ...entry.path.split("/")));
-          pruneEmptyDirectories(folder.cloudPath);
-        }
+        if (!keepCloudCopy) await leave(folder);
         noteChange(id);
       });
     },
     async files(id: string): Promise<SyncFile[]> {
-      const folder = folderOf(id);
-      try { return await store.list(folder); } catch (error) { return unreadable(error); }
+      try {
+        const { folder, look } = await mutate(id, null, async () => {
+          const folder = folderOf(id), look = await store.look(folder);
+          return { folder: inPlace(folder), look };
+        });
+        return await store.list(folder, look);
+      } catch (error) { return unreadable(error); }
     },
     beginUpload(id: string, body: unknown): { uploadId: string; received: number } {
       const folder = folderOf(id);
@@ -345,14 +367,15 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     /** A bot's turn ended: its folder may hold new work for the desktop. */
     noteBotTurn(botId: string, threadId: string) { noteChange(`bot-${botId}-${threadId}`); },
     async changes(since: number, waitMs: number, signal: AbortSignal): Promise<{ cursor: number; folderIds: string[] }> {
-      const pick = () => {
-        const issued = since === cursor || changes.some((change) => change.seq === since) || (changes.length > 0 && since === changes[0]!.seq - 1);
-        if (!issued) return { cursor, folderIds: store.folders().map((folder) => folder.id) };
-        return { cursor, folderIds: [...new Set(changes.filter((change) => change.seq > since).map((change) => change.folderId))] };
+      const pick = async () => {
+        const from = cursor;
+        const issued = since === from || changes.some((change) => change.seq === since) || (changes.length > 0 && since === changes[0]!.seq - 1);
+        if (!issued) return { cursor: from, folderIds: (await store.folders()).map((folder) => folder.id) };
+        return { cursor: from, folderIds: [...new Set(changes.filter((change) => change.seq > since).map((change) => change.folderId))] };
       };
-      const ready = pick();
+      const ready = await pick();
       if (ready.folderIds.length || signal.aborted) return ready;
-      await new Promise<void>((resolve) => {
+      if (ready.cursor === cursor) await new Promise<void>((resolve) => {
         const done = () => { clearTimeout(timer); waiters.delete(done); signal.removeEventListener("abort", done); resolve(); };
         const timer = setTimeout(done, Math.min(Math.max(waitMs, 0), 60_000));
         waiters.add(done);
@@ -368,11 +391,3 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
 }
 
 export type CloudSync = ReturnType<typeof createCloudSync>;
-
-/** Removes directories left empty under (and including) `dir`, bottom up, never through a link. */
-function pruneEmptyDirectories(dir: string): void {
-  let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
-  for (const entry of entries) if (entry.isDirectory()) pruneEmptyDirectories(join(dir, entry.name));
-  try { rmdirSync(dir); } catch {}
-}

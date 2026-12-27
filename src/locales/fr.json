@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Ce Mac ne peut pas modifier ce raccourci avec la connexion actuelle.",
   "native.update.restartDeferred": "Redémarrage en pause. Attendez la fin des discussions avant de redémarrer l’application pour réessayer.",
   "room.topics": "Sujets",
   "room.thread.resize": "Redimensionner le fil",
@@ -505,6 +506,7 @@
   "customers.backup": "Dernière sauvegarde de leur historique : {when}.",
   "customers.noBackup": "Leur historique n'a pas encore de sauvegarde.",
   "customers.locked.run": "Vous pouvez consulter, mais pas modifier. Pour modifier les clients, exécutez ceci sur le serveur et ouvrez son lien dans ce navigateur :",
+  "customers.locked.runApp": "Vous pouvez consulter, mais pas modifier. Pour modifier les clients, exécutez ceci sur le serveur et collez son lien dans ＋ → {action} :",
   "customers.locked.copy": "Copier la commande",
   "customers.locked.origin": "Vous pouvez consulter, mais pas modifier. Faites les modifications sur",
   "customers.locked.originRun": "Pour vous y connecter, exécutez ceci sur le serveur et ouvrez le lien marqué « SDK customers » :",

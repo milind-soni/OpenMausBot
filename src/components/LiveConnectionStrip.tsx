@@ -16,6 +16,7 @@ export const CONNECTION_HELP_AFTER_MS = 20_000;
  * a few words, for a strip that is one line high on a phone too. */
 export function LiveConnectionStrip({ connected, hydrated, brief = false }: { connected: boolean; hydrated: boolean; brief?: boolean }) {
   const [late, setLate] = useState(false);
+  const [lateWithChats, setLateWithChats] = useState(false);
   const [help, setHelp] = useState(false);
   const online = useOnline();
   const [asleep, setAsleep] = useState(cloudAsleep);
@@ -32,11 +33,18 @@ export function LiveConnectionStrip({ connected, hydrated, brief = false }: { co
     const helpTimer = setTimeout(() => { setHelp(true); noteRefusedRequest(); }, CONNECTION_HELP_AFTER_MS);
     return () => { clearTimeout(probe); clearTimeout(timer); clearTimeout(helpTimer); };
   }, [connected, asleep, online]);
+  // Counts again from the first chats: a slow device busy drawing them reads the stream's answer only afterwards.
+  useEffect(() => {
+    setLateWithChats(false);
+    if (connected || asleep || !online || !hydrated) return;
+    const timer = setTimeout(() => setLateWithChats(true), RECONNECTING_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [connected, asleep, online, hydrated]);
   // Asked only once the drop is long enough to say so (or a send got no answer), then less and less often (lib/cloud-work.ts).
   const work = useCloudWork(!connected && !asleep && online, late);
   const now = useNow(Boolean(work));
   if (asleep) return null;
-  const notice = !online ? "offline" : !connected && work ? "working" : !connected && late && (hydrated || help) ? "reconnecting" : null;
+  const notice = !online ? "offline" : !connected && work ? "working" : !connected && (lateWithChats || help) ? "reconnecting" : null;
   if (!notice) return null;
   if (notice === "working" && work) {
     return <div role="status" data-live-connection="working" className="flex flex-wrap items-center justify-center gap-2 border-b border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary">
