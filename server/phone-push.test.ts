@@ -248,6 +248,68 @@ describe("registering a phone", () => {
     expect(relay.calls.at(-1)).toMatchObject({ path: "/v1/installations/self/push/unregister", body: { token: APNS } });
   });
 
+  it("only restores companion registrations still admitted after a restart", async () => {
+    const { push } = harness();
+    const file = join(dataDir, "devices.json");
+    await push.register(OTHER, { platform: "apns", token: APNS, kinds: [], reportsWithoutChat: true });
+    const paired = { id: "device-2", tokenHash: "hash" };
+    writeFileSync(file, JSON.stringify({ devices: [paired] }));
+    const restart = () => harness({ companionDevicesFile: file });
+    expect(restart().push.answer(OTHER).device).not.toBeNull();
+    writeFileSync(file, JSON.stringify({ devices: [] }));
+    const after = restart();
+    after.push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+    await after.push.flush();
+    expect(after.relay.calls).toHaveLength(0);
+    writeFileSync(file, "{");
+    expect(restart().push.answer(OTHER).device).toBeNull();
+  });
+
+  it.each(["remove", "forget", "dead"])("stops an active push on %s despite a failed save", async (reason) => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    const file = join(dataDir, PHONE_PUSH_FILE);
+    renameSync(file, file + ".bak");
+    mkdirSync(file);
+    relay.answers.push({ status: reason === "dead" ? 410 : 503 });
+    push.offer({ notification: notification(), seq: 1 }, everyone);
+    if (reason === "remove") await expect(push.remove(PHONE)).rejects.toThrow();
+    if (reason === "forget") push.forget(PHONE);
+    await push.flush();
+    expect(push.answer(PHONE).device).toBeNull();
+    expect(push.pending()).toBe(0);
+    rmSync(file, { recursive: true });
+    renameSync(file + ".bak", file);
+    if (reason === "remove") {
+      await push.remove(PHONE);
+      expect(harness().push.answer(PHONE).device).toBeNull();
+    }
+  });
+
+  it.each([410, 429])("ignores a stale %s after re-registration", async (status) => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    relay.answers.push({ status });
+    push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+    const token = status === 410 ? APNS : APNS_2;
+    await push.register(PHONE, { platform: "apns", token });
+    push.offer({ notification: notification(), seq: 2 }, everyone);
+    await push.flush();
+    expect(push.answer(PHONE).device).not.toBeNull();
+    expect(relay.sends()).toHaveLength(2);
+    expect(relay.sends()[1]?.body.token).toBe(token);
+  });
+
+  it("keeps other phones delivering when one lost registration cannot recover", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    await push.register(OTHER, { platform: "fcm", token: FCM });
+    relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice }, { status: 503 });
+    push.offer({ notification: notification(), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends().map((call) => call.body.token)).toEqual([APNS, FCM]);
+  });
+
   it("caps the phones one computer keeps", async () => {
     const { push } = harness();
     for (let index = 0; index < MAX_PUSH_DEVICES; index += 1) {

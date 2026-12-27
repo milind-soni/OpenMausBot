@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import { COMPANION_INSTALLATION_CREDENTIAL_FIELD } from "../electron/companion-account-service.mjs";
+import { readPairedDevices } from "../electron/companion-settings.mjs";
 import { normalizeControlPlaneURL } from "../electron/control-plane-client.mjs";
 import {
   APNS_TOKEN,
@@ -126,6 +127,7 @@ export type PushOutcome = "sent" | "dropped" | "stale" | "live" | "gone" | "fail
 export type PushPriority = "ask" | "other";
 
 export interface PhonePushOptions {
+  companionDevicesFile?: string;
   dataDir: string;
   access: () => PhonePushAccess | null;
   enabled: () => boolean;
@@ -248,14 +250,30 @@ export class PhonePush {
       return;
     }
     const parsed = storedFile.safeParse(raw);
-    if (parsed.success) this.devices = parsed.data.devices;
-    else this.log("[phone-push] the saved phone registrations could not be read; phones register again when they connect");
+    if (!parsed.success) {
+      this.log("[phone-push] the saved phone registrations could not be read; phones register again when they connect");
+      return;
+    }
+    // A desktop unpair can outlive a failed write to the push store.
+    const devices = parsed.data.devices;
+    const paired = devices.some(({ key }) => key.startsWith("companion:"))
+      ? readPairedDevices(options.companionDevicesFile) : null;
+    this.devices = devices.filter(({ key }) => !key.startsWith("companion:") ||
+      paired?.some((phone) => typeof phone?.tokenHash === "string" && phone.id === key.slice("companion:".length)));
   }
 
-  private persist(devices: StoredDevice[]): void {
+  private unsavedRemoval = false;
+
+  private save(devices: StoredDevice[]): void {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
     writeFileAtomic(this.file, `${JSON.stringify({ version: 1, devices }, null, 2)}\n`, { mode: 0o600 });
-    this.applyDevices(devices);
+    this.unsavedRemoval = false;
+  }
+
+  private discard(device: StoredDevice): void {
+    this.applyDevices(this.devices.filter((candidate) => candidate !== device));
+    this.unsavedRemoval = true;
+    this.save(this.devices);
   }
 
   private applyDevices(devices: StoredDevice[]): void {
@@ -391,7 +409,9 @@ export class PhonePush {
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
-    this.persist([...others, next]);
+    const devices = [...others, next];
+    this.save(devices);
+    this.applyDevices(devices);
     if (previous && previous.token !== next.token) this.dropFromRelay(previous);
     if (previous?.ringToken && previous.ringToken !== next.ringToken) await this.dropRingFromRelay(previous);
     if (this.status() !== "on") return { ...this.answer(key), relay: "off" };
@@ -402,29 +422,24 @@ export class PhonePush {
   }
 
   /** The phone asked to stop, or was unpaired: drop it here and at the relay. */
-  remove(key: string): Promise<boolean> {
-    return this.removeDevice(key, false);
-  }
-
-  private async removeDevice(key: string, revoked: boolean): Promise<boolean> {
+  async remove(key: string): Promise<boolean> {
     const device = this.devices.find((candidate) => candidate.key === key);
-    if (!device) return false;
-    const remaining = this.devices.filter((candidate) => candidate.key !== key);
-    try {
-      this.persist(remaining);
-    } catch (error) {
-      if (!revoked) throw error;
-      this.applyDevices(remaining);
-      this.log("[phone-push] could not save a phone revocation");
+    if (!device) {
+      if (this.unsavedRemoval) this.save(this.devices);
+      return false;
     }
-    await this.dropFromRelay(device);
-    await this.dropRingFromRelay(device);
+    try {
+      this.discard(device);
+    } finally {
+      await this.dropFromRelay(device);
+      await this.dropRingFromRelay(device);
+    }
     return true;
   }
 
   /** A paired phone was revoked or its session expired. */
   forget(key: string): void {
-    void this.removeDevice(key, true).catch((error) => this.log(`[phone-push] could not forget a phone: ${error instanceof Error ? error.message : String(error)}`));
+    void this.remove(key).catch(() => this.log("[phone-push] could not save a phone revocation"));
   }
 
   private async dropFromRelay(device: StoredDevice): Promise<void> {
@@ -559,9 +574,11 @@ export class PhonePush {
     if (this.options.live(job.key)) return "live";
     // Near the hour's cap a finished reply gives way, so the asks still get through.
     if (!this.roomFor(job.key, job.push.kind === "done" ? "other" : "ask", now)) return "dropped";
-    let answer = await this.sendNotification(device, job);
+    let target = device;
+    let answer = await this.sendNotification(target, job);
     if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
       if (this.active !== job || !job.reaches(job.key)) return "dropped";
+      if (!this.devices.includes(device)) return "retry";
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
       if (registered && registered.status < 300) {
         // The phone may have gone, or switched this alert off, while it registered again.
@@ -570,7 +587,8 @@ export class PhonePush {
         if (this.active !== job || silenced(current, job) || !job.reaches(job.key)) return "dropped";
         if (this.options.live(job.key)) return "live";
         if (current.token !== device.token) return "retry";
-        answer = await this.sendNotification(current, job);
+        target = current;
+        answer = await this.sendNotification(target, job);
       }
     }
     if (!answer) return "retry";
@@ -581,13 +599,14 @@ export class PhonePush {
       return "sent";
     }
     if (answer.status === 410 || answer.code === PUSH_RELAY_ERRORS.unregistered) {
-      const token = device.token;
-      this.persist(this.devices.filter((candidate) => candidate.token !== token));
+      if (this.devices.includes(target)) this.discard(target);
       return "gone";
     }
+    if (answer.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) return "retry";
     if (answer.code === PUSH_RELAY_ERRORS.unavailable || answer.status === 401 || answer.status === 404) return this.pause(RELAY_UNAVAILABLE_PAUSE_MS);
     // Over a limit: only this phone waits. Should the limit be the home's or the fleet's, each phone learns so once.
     if (answer.status === 429) {
+      if (!this.devices.some(({ key, token }) => key === job.key && token === target.token)) return "dropped";
       this.throttle(job.key, answer.retryAfterMs);
       return "throttled";
     }
