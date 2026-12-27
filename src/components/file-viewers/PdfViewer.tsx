@@ -87,7 +87,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     };
   }, [data]);
 
-  const { print, printFrame } = usePrint(data);
+  const { print, printFrame } = usePrint(data, () => setFailed(true));
 
   const width = useRoomWidth(scroller, pdf !== null && sizes !== null);
 
@@ -329,8 +329,9 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
 }
 
 /** Prints through the browser's own PDF viewer, kept out of sight: it prints every page of the file as it is, where the
- * pages here are pictures of the few near the view. Null in a browser without one, such as Chrome on Android. */
-function usePrint(data: Blob): { print: (() => void) | null; printFrame: ReactNode } {
+ * pages here are pictures of the few near the view. Null in a browser without one, such as Chrome on Android.
+ * `onBlocked`: the browser keeps its viewer out of this page's reach. */
+function usePrint(data: Blob, onBlocked: () => void): { print: (() => void) | null; printFrame: ReactNode } {
   const frame = useRef<HTMLIFrameElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => url === null ? undefined : () => URL.revokeObjectURL(url), [url]);
@@ -338,8 +339,7 @@ function usePrint(data: Blob): { print: (() => void) | null; printFrame: ReactNo
     try {
       frame.current?.contentWindow?.print();
     } catch {
-      // Firefox keeps its PDF viewer out of the page's reach; its own print button is one click away in a tab.
-      if (url) window.open(url, "_blank");
+      onBlocked();
     }
   };
   return {

@@ -26,7 +26,7 @@ export async function wronglyTyped(dist: string): Promise<{ files: number; probl
   const files = readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => relative(root, resolve(entry.parentPath, entry.name)).split(sep).join("/"));
-  const server = createServer((req, res) => void serveStatic(res, decodeURIComponent(new URL(req.url!, "http://app").pathname), root, req));
+  const server = createServer((req, res) => void serveStatic(res, new URL(req.url!, "http://app").pathname, root, req));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const { port } = server.address() as AddressInfo;
   const problems: string[] = [];

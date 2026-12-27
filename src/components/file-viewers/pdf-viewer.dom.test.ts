@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const pageCleanup = vi.hoisted(() => vi.fn());
 const file = vi.hoisted(() => ({ pages: 1 }));
@@ -105,6 +105,18 @@ it("prints the whole file through the browser's own viewer, and lets go of its c
   expect(released).toHaveBeenCalledExactlyOnceWith("blob:to-print");
 });
 
+it("hands over to the browser's viewer when that cannot be printed from the page", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:to-print");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  await act(async () => root.render(createElement(PdfViewer, { data: new Blob(["%PDF-1.4"]), fallback: "the browser's viewer" })));
+  await vi.waitFor(() => expect(host.querySelector('button[aria-label="Print"]')).not.toBeNull());
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Print"]')!.click());
+  const frame = host.querySelector("iframe")!;
+  Object.defineProperty(frame, "contentWindow", { value: { print: () => { throw new DOMException("Blocked", "SecurityError"); } } });
+  await act(async () => void frame.dispatchEvent(new Event("load")));
+  expect(host.textContent).toBe("the browser's viewer");
+});
+
 it("offers no printing in a browser without a PDF viewer of its own", async () => {
   vi.stubGlobal("navigator", Object.create(navigator, { pdfViewerEnabled: { value: false } }));
   await act(async () => root.render(createElement(PdfViewer, { data: new Blob(["%PDF-1.4"]) })));
@@ -122,6 +134,8 @@ it("lets go of a page's decoded pictures when the page is taken away", async () 
 });
 
 it("draws none of the pages a fling races past, and the ones where it stops", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  onTestFinished(() => void vi.useRealTimers());
   file.pages = 200;
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
     return this.hasAttribute("data-pdf-viewer") ? 600 : 0;
@@ -133,6 +147,7 @@ it("draws none of the pages a fling races past, and the ones where it stops", as
   });
   await act(async () => root.render(createElement(PdfViewer, { data: new Blob(["%PDF-1.4"]) })));
   await vi.waitFor(() => expect(drawn).toContain(1));
+  vi.advanceTimersByTime(1_000);
   const view = host.querySelector<HTMLElement>("[data-pdf-viewer]")!;
   const shown = () => Number(host.querySelector<HTMLInputElement>('input[aria-label="Page"]')!.value);
   const leap = (top: number) => act(async () => { view.scrollTop = top; view.dispatchEvent(new Event("scroll")); });
@@ -141,9 +156,12 @@ it("draws none of the pages a fling races past, and the ones where it stops", as
   const jumpedTo = shown();
   await vi.waitFor(() => expect(drawn).toContain(jumpedTo));
 
+  vi.advanceTimersByTime(1_000);
+  await leap(10_100);
   drawn.clear();
   const passed: number[] = [];
   for (let top = 20_000; top < 60_000; top += 10_000) {
+    vi.advanceTimersByTime(16);
     await leap(top);
     passed.push(shown());
   }
