@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { sameRequest } from "./same-request.ts";
+import { sameRequest, sameWords } from "./same-request.ts";
 
 describe("whether two requests to one bot ask the same thing", () => {
   it("reads a question passed on twice, in other case, punctuation or spacing, as one", () => {
@@ -43,5 +43,35 @@ describe("whether two requests to one bot ask the same thing", () => {
     const request = (value: string) => `Please calculate the forecast for the next financial year using a value of ${value} in the report.`;
     expect(sameRequest(request(first), request(second))).toBe(false);
     expect(sameRequest(request(first), request(first).toUpperCase())).toBe(true);
+  });
+});
+
+describe("whether two texts have the same words", () => {
+  const MARKS: Array<[string, string, string]> = [["Thai", "ให้ไปหาป้าไหม", "ให้ไปหาป่าไหม"], ["Hindi", "करना", "करनी"]];
+
+  it.each(MARKS)("TEST-13: %s requests that differ only in a combining mark are two requests", (_script, first, second) => {
+    const request = (word: string) => `Please add this line to the shared notes for the next meeting: ${word}`;
+    expect(sameRequest(request(first), request(second))).toBe(false);
+    expect(sameRequest(request(first), request(first))).toBe(true);
+  });
+
+  it.each(MARKS)("TEST-13: short %s texts that differ only in a combining mark differ", (_script, first, second) => {
+    expect(sameWords(first, second)).toBe(false);
+    expect(sameWords(first, ` ${first}? `)).toBe(true);
+  });
+
+  it.each([
+    ["a number", "3 left", "2 left"],
+    ["a sign", "+5 degrees", "-5 degrees"],
+    ["a mark next to a digit", "Deploy by 5?", "Deploy by 5"],
+    ["a word", "Deploy it?", "Deploy them?"],
+  ])("TEST-13: short texts that differ by %s differ", (_what, first, second) => {
+    expect(sameWords(first, second)).toBe(false);
+    expect(sameWords(first, first)).toBe(true);
+  });
+
+  it("TEST-13: case, spacing and ordinary punctuation do not count, and a text without words matches nothing", () => {
+    expect(sameWords("CSV or Excel?", "csv,  or excel")).toBe(true);
+    for (const [first, second] of [["", ""], ["?", "?"], ["...", " "]] as const) expect(sameWords(first, second)).toBe(false);
   });
 });

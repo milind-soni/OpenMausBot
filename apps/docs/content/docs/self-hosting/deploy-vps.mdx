@@ -130,6 +130,7 @@ Run the install command again first. It repairs MausBot, and keeps your data and
 | The page doesn’t open, or the browser warns about its certificate | Check that the domain points at the server, and that ports 80 and 443 are open. Then run the install command again. |
 | Another website on the server uses port 80 or 443 | Move it, or [install MausBot without Docker](#other-ways-to-install) behind it. |
 | A bot says its AI isn’t signed in | Open **Settings** → **AI** and sign in again. |
+| The log says the data “was written by a newer OpenMausBot” | An older version was started on data a newer one had already used. Nothing was changed. Install the version the message names, or [go back after an update](/docs/self-hosting/data-and-backups#going-back-after-an-update). |
 
 To see which AIs are ready, run `sudo /opt/openmausbot/openmausbot doctor`. To read the log:
 

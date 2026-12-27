@@ -1007,9 +1007,9 @@ describe("what it may not", () => {
     ] as const) expect(allowed(method, path), `${method} ${path}`).toBe(false);
   });
 
-  it("allows a paired phone to save a page, but not edit saved apps or publish sites", () => {
+  it("keeps saved apps read-only for a paired device without a personal session", () => {
     expect(ask("POST", "/api/local-apps", false)?.status).toBe(401);
-    expect(allowed("POST", "/api/local-apps")).toBe(true);
+    expect(allowed("POST", "/api/local-apps")).toBe(false);
     expect(allowed("GET", "/api/local-apps")).toBe(true);
     expect(allowed("GET", "/api/local-apps/la_ABCDEFGHijklmn_-/app")).toBe(true);
     expect(allowed("GET", "/api/published-apps")).toBe(true);
@@ -1089,6 +1089,23 @@ describe("what it may not", () => {
     }
     expect(ask("POST", "/api/paused", false)?.status).toBe(401);
     expect(ask("POST", "/api/turns/stop", false)?.status).toBe(401);
+  });
+
+  it("lets a paired phone add and wipe the notifications it shares, and nothing beside them", () => {
+    expect(allowed("POST", "/api/phones/self/notifications")).toBe(true);
+    expect(allowed("DELETE", "/api/phones/self/notifications")).toBe(true);
+    expect(ask("POST", "/api/phones/self/notifications", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["GET", "/api/phones/self/notifications"],
+      ["PUT", "/api/phones/self/notifications"],
+      ["POST", "/api/phones/self/notifications/n1"],
+      ["POST", "/api/phones/other/notifications"],
+      ["DELETE", "/api/phones/self/notifications/../../self"],
+      ["DELETE", "/api/phones/companion%3Ad1"],
+      ["GET", "/api/phones"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
   });
 
   it("adds and removes one saved command permission, and nothing beside it", () => {

@@ -9,6 +9,7 @@ import {
   doubleEnterSteersQueue,
   queuedImageNeedsStop,
   roomSteersQueued,
+  composerSteerSupport,
   steerableQueued,
 } from "./ComposerQueuedMessages";
 import { citationAttachment, createCitationTextSelector, serializeCitation } from "@/lib/citations";
@@ -23,6 +24,19 @@ describe("composerCanSteerQueuedMessages", () => {
     expect(composerCanSteerQueuedMessages(false, false, 1)).toBe(false);
     expect(composerCanSteerQueuedMessages(true, true, 1)).toBe(false);
     expect(composerCanSteerQueuedMessages(true, false, 1, true)).toBe(false);
+  });
+});
+
+describe("composerSteerSupport", () => {
+  it("steers only when the AI account is known and can take a mid-turn message", () => {
+    const instances = [
+      { instanceId: "steer", capabilities: { queueing: true } },
+      { instanceId: "wait", capabilities: { queueing: false } },
+    ];
+    expect(composerSteerSupport(instances, "steer")).toBe("yes");
+    expect(composerSteerSupport(instances, "wait")).toBe("no");
+    expect(composerSteerSupport(instances, "missing")).toBe("unknown");
+    expect(composerSteerSupport(instances, undefined)).toBe("unknown");
   });
 });
 

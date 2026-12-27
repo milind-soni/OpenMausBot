@@ -8,6 +8,9 @@ import type { TelegramAccount, TelegramMember, TelegramRoute, telegramStore } fr
 import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, type telegramVoice } from "./telegram-voice.ts";
 
 const lifetime = 10 * 60_000;
+const LONGEST_POLL_WAIT_MS = 60_000;
+const FRESH_DROP_MS = 60_000;
+const FRESH_DROP_POLL_WAIT_MS = 5_000;
 const challenge = () => ({ nonce: randomBytes(24).toString("base64url"), expiresAt: Date.now() + lifetime });
 type Pair = ReturnType<typeof challenge> & {
   attempts: number; candidate?: { chatId: number; account: string; code: string };
@@ -203,21 +206,29 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
   }
 
   async function listen(s: Session) {
-    let failures = 0;
+    let failures = 0, failingSince = 0, probing = false;
     while (live(s)) {
       try {
         // Telegram can choose a random, smaller update_id after a week without new updates.
         if (Date.now() - s.state.lastUpdate >= 6 * 86400_000) s.state.offset = 0;
-        const updates = await s.api.poll(s.state.offset);
+        const updates = await s.api.poll(s.state.offset, probing ? 0 : 30);
         if (s.issue === "network") s.issue = undefined;
-        failures = 0;
+        if (probing) s.delivery.linkBack();
+        // A proxy or firewall can answer short polls and still cut every held one, so an empty probe proves too little.
+        if (!probing || updates.length) failures = 0;
+        probing = false;
         for (const update of updates) await receive(s, update);
         if (!updates.length) await wait(200, undefined, { signal: s.abort.signal, ref: false });
       } catch (error) {
         if (!live(s)) break;
         s.issue = error instanceof TelegramError ? error.issue : "network";
         if (s.issue === "token" || s.issue === "conflict" || s.issue === "unavailable") break;
-        const delay = error instanceof TelegramError && error.retryMs || Math.min(60_000, 1000 * 2 ** Math.min(failures++, 6));
+        if (!failures) failingSince = performance.now();
+        const fault = error instanceof TelegramError ? error.noAnswer : undefined;
+        const freshDrop = (fault === "neverSent" || fault === "brokeOff") && performance.now() - failingSince < FRESH_DROP_MS;
+        const longest = freshDrop ? FRESH_DROP_POLL_WAIT_MS : LONGEST_POLL_WAIT_MS;
+        const delay = error instanceof TelegramError && error.retryMs || Math.min(longest, 1000 * 2 ** Math.min(failures++, 6));
+        probing = failures > 0;
         await wait(delay, undefined, { signal: s.abort.signal, ref: false }).catch(() => {});
       }
     }

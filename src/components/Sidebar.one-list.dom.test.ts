@@ -29,6 +29,7 @@ const { BotEditorStore, initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
 const { resetPlacesTogetherForTest } = await import("@/lib/places-together");
 const { resetPlaceRowsForTest } = await import("@/lib/place-rows");
+const { DEFAULT_SIDEBAR_VIEW, setSidebarView } = await import("@/lib/sidebar-view");
 
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
   id, name: id[0]!.toUpperCase() + id.slice(1), threadId: `${id}-t`, title: "", description: "", color: "green", unread: false,
@@ -144,6 +145,20 @@ async function htmlWith(ogb: unknown, bots = OWN): Promise<string> {
 // Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
 beforeEach(() => setEdgePin("left", true));
 afterEach(() => closeEdges());
+
+describe("sorted by name", () => {
+  afterEach(() => setSidebarView(DEFAULT_SIDEBAR_VIEW));
+
+  it("orders both places' bots together, not each place's own", async () => {
+    mode.advanced = true;
+    setSidebarView({ sort: "name" });
+    answer = async () => said({ arranged: [{ key: "cloud:scout", section: "", after: null }] });
+    window.ogb = { placesTogether: page } as never;
+    await render();
+    const order = [...host.querySelectorAll<HTMLElement>("[data-sidebar-bot-row]")].map((item) => item.dataset.sidebarBotRow).filter((id) => id !== "mausbot");
+    expect(order).toEqual(["git", "ledger", "cloud:scout", "cloud:tech"]);
+  });
+});
 
 describe("switch off: nothing changes", () => {
   for (const advanced of [false, true]) {

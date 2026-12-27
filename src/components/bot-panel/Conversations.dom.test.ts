@@ -3,7 +3,7 @@ import { PERSON_STOPPED_TURN_NAME } from "../../../shared/client-cancel";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Bot, Message, Task } from "@/state/store";
 import { setAdvancedMode } from "@/lib/interface-mode";
 
@@ -236,6 +236,8 @@ describe("a bot's conversations in its panel", () => {
   });
 
   it("marks an unread reply with a dot and a pinned conversation with a pin before its time, a running one with how long it has worked, and one waiting on the person", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    onTestFinished(() => clock.mockRestore());
     page(research());
     await settle();
     expect(row("launch").querySelector('[aria-label="Unread"]')).not.toBeNull();
@@ -248,7 +250,7 @@ describe("a bot's conversations in its panel", () => {
       expect(markers.nextElementSibling!.hasAttribute("data-thread-status")).toBe(true);
     }
     expect(row("who").querySelector("[data-thread-markers]")!.childElementCount).toBe(0);
-    expect(host.querySelector('[data-thread-group="working"] [data-conversation="pricing"] [data-thread-status]')!.textContent).toMatch(/^Working 1m 1[23]s$/);
+    expect(host.querySelector('[data-thread-group="working"] [data-conversation="pricing"] [data-thread-status]')!.textContent).toBe("Working 1m 12s");
     expect([...host.querySelectorAll("[data-thread-status]")].filter((status) => status.textContent!.startsWith("Working"))).toHaveLength(1);
     expect(row("launch").querySelector("[data-thread-status] time")).not.toBeNull();
     page(research({ tasks: tasks.map((task) => task.threadId === "launch" ? { ...task, activity: "waiting-on-you" as const } : task) }));

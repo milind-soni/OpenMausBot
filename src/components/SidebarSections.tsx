@@ -100,6 +100,13 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
       setCollapsedIds(next);
       saveCollapsedSections(next);
     },
+    /** Folds or opens every section the sidebar draws now. */
+    foldAll: (ids: readonly string[], folded: boolean) => {
+      if (!interactive) return;
+      const next = folded ? [...new Set([...collapsedIds, ...ids])] : collapsedIds.filter((id) => !ids.includes(id));
+      setCollapsedIds(next);
+      saveCollapsedSections(next);
+    },
     /** A department's new name keeps its place and its collapsed state. */
     renamed: (from: string, to: string) => {
       const replace = (ids: string[]) => [...new Set(ids.map((id) => (id === userSectionId(from) ? userSectionId(to) : id)))];

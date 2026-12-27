@@ -106,6 +106,7 @@ export interface RoutinePackageStamp {
 export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetryMark, EventRunFields, ScriptArgsFields {
   id: string;
   routineId: string;
+  routineRevision?: number;
   routineName: string;
   prompt?: string;
   durationMinutes?: number;
@@ -949,6 +950,7 @@ export class RoutineManager {
         for (const routine of marked) {
           const startup = (botId = routine.botId) => Object.assign(this.newRun(routine, now, false, allocations, undefined, botId), { triggerSource: "startup" as const });
           if (!decision.run) { runs.push(recordSkip(this.runs, startup, { behind: decision.behind(routine.id), why: "routines.server.part.restartedSoon" }, now, now).row); continue; }
+          const first = runs.length;
           for (const botId of free.get(routine.id)!) runs.push(startup(botId));
           if (routine.nextRunAt != null && routine.nextRunAt <= now) {
             const plan = planOccurrence(routine, now, this.options.home?.cloud === true);
@@ -957,6 +959,7 @@ export class RoutineManager {
             }
             this.advancePastOccurrence(routine, now, plan.through);
           }
+          for (const run of runs.slice(first)) run.routineRevision = routine.updatedAt;
         }
       }, () => {
         this.startupLaunchId = previousLaunchId;
@@ -1019,6 +1022,7 @@ export class RoutineManager {
               delete routine.wakeAt;
               continue;
             }
+            const first = scheduledRuns.length;
             const plan = planOccurrence(routine, now, this.options.home?.cloud === true, this.passedAt >= routine.nextRunAt!), scheduledFor = plan.scheduledFor, once = runsOnce(routine.schedule); let counted = false, lanes = 0; const capResets: number[] = [];
             for (const botId of routineBots(routine)) { const runs = this.runs.filter((run) => onLane(run, routine, botId)); if (this.ledger.decided(occurrenceRoutineId(routine, routine.id, botId), scheduledFor)) continue; lanes++;
               const blocker = once ? undefined : blockingRun(runs, routine.id), spaced = once ? null : runSpacing(routine, runs);
@@ -1036,6 +1040,7 @@ export class RoutineManager {
                 else if (once) capResets.push(capped.resetsAt); // a once-only run every bot was capped for is not used up: it runs when the caps reset
               }
             } const at = once && capResets.length > 0 && capResets.length === lanes ? Math.max(...capResets) : null; if (at === null) this.advancePastOccurrence(routine, now, plan.through); else { if (routine.schedule.type === "once") routine.schedule = { type: "once", at }; routine.nextRunAt = at; }
+            for (const run of scheduledRuns.slice(first)) if (run.status === "queued") run.routineRevision = routine.updatedAt;
           }
         }, () => this.discardResultsThreads(allocations));
       }
@@ -1397,13 +1402,8 @@ export class RoutineManager {
 
   private advancePastOccurrence(routine: Routine, now: number, occurrence: number) {
     if (routine.schedule.type === "limit_reset" && routine.schedule.repeat === "every_reset") routine.schedule = this.timedSchedule(routine.schedule, routine.id, occurrence);
-    routine.nextRunAt =
-      runsOnce(routine.schedule) ? null : nextOccurrence(routine.schedule, Math.max(now, occurrence));
-    // Not a definition edit: bumping updatedAt here would stale a pending confirmation card.
-    if (runsOnce(routine.schedule)) {
-      routine.enabled = false;
-      routine.updatedAt = Math.max(now, routine.updatedAt + 1);
-    } else if (routine.schedule.type === "interval" && routine.nextRunAt === null) {
+    routine.nextRunAt = runsOnce(routine.schedule) ? null : nextOccurrence(routine.schedule, Math.max(now, occurrence));
+    if (routine.nextRunAt === null && (runsOnce(routine.schedule) || routine.schedule.type === "interval")) {
       routine.enabled = false;
       routine.updatedAt = Math.max(now, routine.updatedAt + 1);
     }

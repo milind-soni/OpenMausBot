@@ -3,7 +3,7 @@
 import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
-import { sseFrames } from "./headless/events.ts";
+import { sseFrames } from "./headless/follow.ts";
 
 const texts = (frames: any[]) => {
   const by: Record<string, string> = {};
