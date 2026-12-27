@@ -116,6 +116,32 @@ export function fakeGrokLinks() {
   };
 }
 
+/** Cloudflare's per-data-center cache, `caches.default`. As the real put(), this one throws for a key that isn't GET, a
+ *  206 and `Vary: *`, and stores nothing, without an error, when the response is marked as not to be kept or shared
+ *  (https://developers.cloudflare.com/workers/runtime-apis/cache/#put). */
+export function fakeEdgeCache() {
+  const stored = new Map<string, { body: string; headers: Headers; expiresAt: number }>();
+  const asRequest = (key: string | URL | Request) => key instanceof Request ? key : new Request(key);
+  return {
+    keys: () => [...stored.keys()],
+    async match(key: string | URL | Request) {
+      const { method, url } = asRequest(key);
+      const entry = method === "GET" ? stored.get(url) : undefined;
+      return entry && Date.now() < entry.expiresAt ? new Response(entry.body, { headers: entry.headers }) : undefined;
+    },
+    async put(key: string | URL | Request, response: Response) {
+      const { method, url } = asRequest(key);
+      const { headers, status } = response;
+      if (method !== "GET" || status === 206 || headers.get("vary")?.includes("*")) throw new TypeError("Cannot cache this request or response.");
+      const control = headers.get("cache-control") ?? "";
+      const maxAge = Number(/\bmax-age=(\d+)/.exec(control)?.[1] ?? 0);
+      if (!maxAge || /\b(no-store|no-cache|private)\b/.test(control) || headers.has("set-cookie")) return;
+      stored.set(url, { body: await response.text(), headers, expiresAt: Date.now() + maxAge * 1_000 });
+    },
+    delete: async (key: string | URL | Request) => stored.delete(asRequest(key).url),
+  };
+}
+
 interface FakeAccount { id: string; user_id: string; toolkit: { slug: string }; status: string }
 interface FakeInstance {
   id: string;

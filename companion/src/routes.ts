@@ -12,6 +12,10 @@ export interface RouteRequest {
   authenticated: boolean;
 }
 
+export function isSpeechRegistration(method: string, path: string): boolean {
+  return method === "POST" && /^\/api\/speech\/devices\/(?:begin|finish|status|challenge|confirm)$/.test(path);
+}
+
 export function isNativeConsentRoute(method: string, path: string): boolean {
   return (method === "POST" && /^\/api\/bots\/[\w-]+\/(?:speech|point-destination)$/.test(path)) ||
     ((method === "GET" || method === "POST") && /^\/api\/groups\/[\w-]+\/speech$/.test(path));
@@ -464,9 +468,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/app(?:\/download)?$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/rpc$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/context$/ },
-  // The server checks conversation access and resolves the stored page. No edits to existing apps or sites.
+  // Device proof has no personal owner. Only a server session may save a page from a phone.
   { method: "GET", path: /^\/api\/local-apps$/ },
-  { method: "POST", path: /^\/api\/local-apps$/ },
   { method: "GET", path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },
   { method: "GET", path: /^\/api\/published-apps$/ },
   // An "Only you" page opened from the phone: a one-time link for that page alone (the server answers it to the owner only).
@@ -521,6 +524,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/phones\/self$/ },
   { method: "GET", path: /^\/api\/phones\/self\/jobs$/ },
   { method: "POST", path: /^\/api\/phones\/self\/jobs\/[\w-]+\/(?:lease|result)$/ },
+  // The notifications an Android phone shares for its owner's bots to search, and wiping them; its own, never another phone's.
+  { method: "POST", path: /^\/api\/phones\/self\/notifications$/ },
+  { method: "DELETE", path: /^\/api\/phones\/self\/notifications$/ },
   // The phone's closed-app alert registration: its own device token, never another phone's.
   { method: "PUT", path: /^\/api\/push\/device$/ },
   { method: "GET", path: /^\/api\/push\/device$/ },
@@ -671,6 +677,7 @@ export function denyReason({ path, method, authenticated }: RouteRequest): Denia
   if (isNativeConsentRoute(method, path)) return null;
   if (ALLOWED.some((route) => route.method === method && route.path.test(path))) return null;
 
+  if (method === "POST" && path === "/api/local-apps") return { status: 403, error: "Saving an app requires a personal session." };
   const explained = EXPLAINED.find((family) => family.path.test(path));
   if (explained) return { status: 403, error: explained.error };
 

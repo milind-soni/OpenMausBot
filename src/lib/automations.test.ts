@@ -26,6 +26,17 @@ const run = (status: RoutineRun["status"], startedAt: number, extra: Partial<Rou
 });
 const automation = (runs: RoutineRun[], overrides: Partial<Routine> = {}): Automation => automationsFrom({ routines: [routine(overrides)], webhooks: [], runs })[0]!;
 
+it("keeps each automation's runs newest first without reordering the store or breaking ties", () => {
+  const early = run("completed", NOW - 1);
+  const hook = run("completed", NOW, { routineId: "hook" });
+  const first = run("completed", NOW);
+  const second = run("queued", NOW, { startedAt: undefined });
+  const runs = [early, hook, first, second];
+  const list = automationsFrom({ routines: [routine(), routine({ id: "empty" })], webhooks: [webhook()], runs });
+  expect(list.map((item) => item.runs)).toEqual([[first, second, early], [], [hook]]);
+  expect(runs).toEqual([early, hook, first, second]);
+});
+
 describe("the plain sentence", () => {
   it("says when, who and what for a schedule, turning the instructions into a short phrase addressed to the person", () => {
     expect(automationSentence(automation([]), "Scout")).toBe("Every weekday at 9 AM, Scout sends you a summary of your inbox");

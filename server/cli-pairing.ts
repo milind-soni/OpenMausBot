@@ -67,15 +67,6 @@ export function pairingBlock(input: {
   return lines.join("\n");
 }
 
-/** The guided start's one sign-in, for the browser it opens on this computer. */
-export function browserSignInLines(localUrl: string, code: string, expiresAt: number): string {
-  return [
-    "Sign in from a browser on this computer with this link (single use, until",
-    `${new Date(expiresAt).toLocaleTimeString()}): ${localUrl}`,
-    `or type the code ${code} on the sign-in page. Later: ${cliCommand("pair")}`,
-  ].join("\n");
-}
-
 export function qrToString(text: string): string {
   let out = "";
   qrcode.generate(text, { small: true }, (rendered: string) => {

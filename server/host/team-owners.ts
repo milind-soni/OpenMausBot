@@ -16,7 +16,7 @@ export type { AskViewer } from "../ask-routing.ts";
 export interface TeamOwnersDeps {
   team: CloudTeam | null;
   dataDir: string;
-  sessions: Pick<SessionRegistry, "list" | "onSessionIssued">;
+  sessions: Pick<SessionRegistry, "list" | "revoke" | "prepareTeamPairing">;
   store(): Pick<Store, "bots" | "bot" | "patchBot">;
   audienceOf(threadId: string): Audience;
   starters: { get(threadId: string): string | undefined; set(threadId: string, person: string): void };
@@ -28,10 +28,12 @@ export function createTeamOwners(deps: TeamOwnersDeps) {
   const team = deps.team;
   const people = team ? createTeamPeople(deps.dataDir) : null;
   if (people) {
-    for (const session of deps.sessions.list()) if (session.email && session.teamRole) people.seen(session.email, session.teamRole);
-    deps.sessions.onSessionIssued((session) => {
-      if (session.membershipAuthority === "team" && session.email && session.teamRole) people.seen(session.email, session.teamRole);
-    });
+    for (const session of deps.sessions.list()) {
+      if (!session.email || !session.teamRole) continue;
+      if (people.gone(session.email)) deps.sessions.revoke(session.id, "team_left");
+      else people.seen(session.email, session.teamRole);
+    }
+    deps.sessions.prepareTeamPairing = member => people.seen(member.email, member.role);
   }
   const routing = createAskRouting({ team: Boolean(team), audienceOf: deps.audienceOf, bot: (botId) => deps.store().bot(botId) ?? undefined, personKeyOf: keyOf,
     gone: (email) => people?.gone(email) ?? false });
