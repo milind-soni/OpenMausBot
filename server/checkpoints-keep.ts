@@ -3,8 +3,9 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, w
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
+import { keptConverted } from "./checkpoints-attributes.ts";
 import {
-  CHECKPOINTS_DIR, COMMIT_HASH, GitTimeoutError, KEPT_REFS, commitAll, disableFolder, excludedAt, gitAvailable, gitEnv, keptConverted, prepare, resumeYieldedCollections, runGit, serialize,
+  CHECKPOINTS_DIR, COMMIT_HASH, GitTimeoutError, KEPT_REFS, commitAll, disableFolder, excludedAt, gitAvailable, gitEnv, prepare, resumeYieldedCollections, runGit, serialize,
   serializeWorktree, usableFolder, yieldCollection,
 } from "./checkpoints.ts";
 import { MAX_FILES, MAX_PATH_BYTES } from "./digest.ts";

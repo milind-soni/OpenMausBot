@@ -16,6 +16,7 @@ import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMessage, insideDirSet, removeStagedExclusions, untrackedExcludes, type ExcludedFile } from "./checkpoints-excludes.ts";
+import { storesExactBytes, writeAttributes } from "./checkpoints-attributes.ts";
 import { DATA_DIR } from "./config.ts";
 import type { DigestFiles } from "../shared/digest.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
@@ -349,35 +350,6 @@ async function outlastCollection(shadow: string): Promise<void> {
   rmSync(marker, { force: true });
 }
 
-/** Git converts line endings, encodings and `$Id$` on the way in and out, and runs filters, as attributes say. Git's
- * info/attributes outranks every .gitattributes and the person's own attributes file, so a shadow stores and returns the
- * bytes a file has. */
-const EXACT_BYTES = "* -text -ident -filter !working-tree-encoding\n";
-
-function attributesFile(env: NodeJS.ProcessEnv): string {
-  return join(env.GIT_DIR!, "info", "attributes");
-}
-
-function readAttributes(env: NodeJS.ProcessEnv): string {
-  try {
-    return readFileSync(attributesFile(env), "utf8");
-  } catch {
-    return "";
-  }
-}
-
-function writeAttributes(env: NodeJS.ProcessEnv, convertedRefs: string): void {
-  const file = attributesFile(env);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(`${file}.new`, EXACT_BYTES + convertedRefs, { mode: 0o600 });
-  renameSync(`${file}.new`, file);
-}
-
-/** Whether a kept version was stored with git's conversions, before its shadow kept exact bytes. */
-export function keptConverted(env: NodeJS.ProcessEnv, ref: string): boolean {
-  return readAttributes(env).split("\n").includes(`# ${ref}`);
-}
-
 /** A shadow is made beside its place and moved there whole, so nothing that stops this process part-way leaves a shadow
  * git cannot open. Takes no stop signal, for the same reason. */
 async function makeShadow(shadow: string, cwd: string): Promise<void> {
@@ -629,7 +601,7 @@ async function indexNeedsRebuild(cwd: string, { staged, ignored }: Prepared): Pr
 const WHOLE_PROJECT = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.bigFileThreshold", GIT_CONFIG_VALUE_0: "1" };
 
 async function stageWorkTree(cwd: string, env: NodeJS.ProcessEnv, prepared: Prepared, signal?: AbortSignal): Promise<void> {
-  const exact = readAttributes(env).startsWith(EXACT_BYTES);
+  const exact = storesExactBytes(env);
   const rebuild = !exact || (await indexNeedsRebuild(cwd, prepared));
   if (rebuild) await runGit(["read-tree", "--empty"], cwd, env, signal);
   // Only once the index is empty: git never reads a file again whose size and times it knows, so a converted entry would stay.
