@@ -2,16 +2,18 @@
 // in resumable parts, serves them back, and keeps what it replaces or removes in the trash. A folder shared from the
 // person's computer is a read-only copy for bots; a bot's own folder goes the other way. A bot's turn ending says its
 // folder changed (`noteBotTurn`), so nothing watches the disk.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statfsSync, writeSync, existsSync } from "node:fs";
 import { dirname, join, posix, sep, win32 } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { Readable } from "node:stream";
 import { writeFileAtomic } from "./atomic.ts";
-import { clashPath, cloudReserveBytes, validWirePath } from "../electron/cloud-sync-rules.mjs";
+import { TOGETHER_BYTES, TOGETHER_FILES, TOGETHER_FILE_BYTES, clashPath, cloudReserveBytes, validWirePath } from "../electron/cloud-sync-rules.mjs";
 
 /** What My Cloud keeps free for itself, for other servers' writes that must leave it free too (app-file-space.ts). */
 export { cloudReserveBytes };
 import { SyncPathError, insideFolder } from "./cloud-sync-paths.ts";
-import { CloudSyncStore, sha256File, walk, type SyncFile, type SyncFolder } from "./cloud-sync-store.ts";
+import { CloudSyncStore, sha256File, type LeavingFolder, type SyncFile, type SyncFolder } from "./cloud-sync-store.ts";
 
 const PART_MAX = 64 * 1024 ** 2;
 const UPLOAD_STALE_MS = 24 * 60 * 60_000;
@@ -32,6 +34,28 @@ export class SyncError extends Error {
 interface Upload { id: string; folderId: string; path: string; size: number; sha256: string; baseSha256: string | null; received: number; updatedAt: number }
 
 const text = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max && !value.includes("\0");
+
+/** One file's entry at its longest: a path of 4,096 characters, each escaped to six bytes in JSON, and its hashes. */
+const TOGETHER_ENTRY_BYTES = 25_000;
+/** The longest list of files one `downloadTogether` may be asked for. */
+export const TOGETHER_LIST_BYTES = TOGETHER_FILES * TOGETHER_ENTRY_BYTES;
+
+async function readTogether(body: AsyncIterable<Buffer>): Promise<{ files: Array<{ size: number }>; content: Buffer }> {
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of body) {
+    length += chunk.length;
+    if (length > TOGETHER_BYTES + TOGETHER_LIST_BYTES) throw new SyncError(413, { error: "too much in one request" });
+    chunks.push(chunk);
+  }
+  const whole = Buffer.concat(chunks), end = whole.indexOf("\n");
+  if (length - end - 1 > TOGETHER_BYTES) throw new SyncError(413, { error: "too much in one request" });
+  let files: unknown;
+  try { files = JSON.parse(whole.toString("utf8", 0, end)); } catch { throw new SyncError(400, { error: "invalid upload" }); }
+  if (!Array.isArray(files) || files.length > TOGETHER_FILES || !files.every((file) => Number.isSafeInteger(file?.size) && file.size >= 0)
+    || files.reduce((sum, file) => sum + file.size, 0) !== length - end - 1) throw new SyncError(400, { error: "invalid upload" });
+  return { files, content: whole.subarray(end + 1) };
+}
 
 export function createCloudSync(options: { dataDir: string; root?: string; now?: () => number; statfs?: (path: string) => { totalBytes: number; freeBytes: number } }) {
   const store = new CloudSyncStore(options);
@@ -57,12 +81,15 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     return run;
   };
 
-  const folderOf = (id: string): SyncFolder => {
-    const folder = store.folder(id);
-    if (!folder) throw new SyncError(404, { error: "no such synced folder" });
+  const inPlace = (folder: SyncFolder): SyncFolder => {
     // A link in its place is as good as missing: following it would sync, or trash, whatever it points at.
     if (!lstatSync(folder.cloudPath, { throwIfNoEntry: false })?.isDirectory()) throw new SyncError(410, { error: "this folder is missing on My Cloud" });
     return folder;
+  };
+  const folderOf = (id: string): SyncFolder => {
+    const folder = store.folder(id);
+    if (!folder) throw new SyncError(404, { error: "no such synced folder" });
+    return inPlace(folder);
   };
   const unreadable = (error: unknown): never => {
     if (error instanceof SyncError) throw error;
@@ -79,9 +106,9 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     if (changes.length > CHANGE_LOG) changes.shift();
     for (const wake of waiters) wake();
   };
-  const disk = () => {
+  const disk = async () => {
+    const { pc, bot } = await store.bytesByKind();
     const { totalBytes, freeBytes } = statfs(store.root);
-    const { pc, bot } = store.bytesByKind();
     return { totalBytes, freeBytes, syncedBytes: pc, botFileBytes: bot, trashBytes: store.trashBytes(), reserveBytes: cloudReserveBytes(totalBytes) };
   };
   const uploadFile = (id: string, ext: "json" | "part") => join(uploadsDir, `${id}.${ext}`);
@@ -113,13 +140,33 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     }
   };
 
+  const leave = async (folder: LeavingFolder) => { try { await store.leave(folder); } catch (error) { unreadable(error); } };
+  let resumed = false;
+  /** Goes on with the stops a restart cut short. Files answers also when they can't be read or tidied up (a full disk): the
+   * next `summary` tries that again. */
+  const resume = () => {
+    if (resumed) return;
+    try {
+      for (const folder of store.leaving()) {
+        void mutate(folder.id, null, () => leave(folder)).catch((error: SyncError) => {
+          console.warn(`[files] a folder that is no longer shared is not in the trash yet, the next start tries again: ${error.body?.code ?? error.message}`);
+        });
+      }
+      resumed = true;
+    } catch (error) { console.warn(`[files] can't look for folders on their way to the trash yet: ${(error as Error).message}`); }
+  };
+  resume();
+
   return {
     store,
     noteChange,
-    summary() {
-      store.sweepTrash();
+    async summary() {
+      resume();
+      await store.sweepTrash();
       for (const upload of uploads()) if (!pendingUploads.has(upload.id) && upload.updatedAt + UPLOAD_STALE_MS < now()) dropUpload(upload.id);
-      return { folders: store.folders(), cursor, disk: disk() };
+      // A change noted while the folders are read is then told again, never missed.
+      const from = cursor;
+      return { folders: await store.folders(), cursor: from, disk: await disk() };
     },
     register(body: unknown): SyncFolder {
       const input = (body ?? {}) as Record<string, unknown>;
@@ -132,22 +179,21 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
       return folder;
     },
     async unregister(id: string, keepCloudCopy: boolean): Promise<void> {
-      return mutate(id, null, () => {
-        const folder = store.unregister(id);
+      return mutate(id, null, async () => {
+        const folder = store.unregister(id, !keepCloudCopy);
         if (!folder) throw new SyncError(404, { error: "no such synced folder" });
-        // Never through a link; synced files go to the trash, and what sync never carried (.git, node_modules) stays.
-        if (!keepCloudCopy && lstatSync(folder.cloudPath, { throwIfNoEntry: false })?.isDirectory()) {
-          let files;
-          try { files = Array.from(walk(folder.cloudPath)); } catch (error) { unreadable(error); }
-          for (const entry of files!) store.toTrash(folder, entry.path, join(folder.cloudPath, ...entry.path.split("/")));
-          pruneEmptyDirectories(folder.cloudPath);
-        }
+        if (!keepCloudCopy) await leave(folder);
         noteChange(id);
       });
     },
     async files(id: string): Promise<SyncFile[]> {
-      const folder = folderOf(id);
-      try { return await store.list(folder); } catch (error) { return unreadable(error); }
+      try {
+        const { folder, look } = await mutate(id, null, async () => {
+          const folder = folderOf(id), look = await store.look(folder);
+          return { folder: inPlace(folder), look };
+        });
+        return await store.list(folder, look);
+      } catch (error) { return unreadable(error); }
     },
     beginUpload(id: string, body: unknown): { uploadId: string; received: number } {
       const folder = folderOf(id);
@@ -214,12 +260,59 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
         });
       });
     },
+    /** Small files in one body: a line of JSON (what `beginUpload` takes, for each), then their content back to back. Each
+     * lands or fails alone and gets the answer its own calls would; null: not decided here, the desktop sends it alone. Once
+     * `gone` (nobody waits for the answers) no further file is started. */
+    async uploadTogether(id: string, body: AsyncIterable<Buffer>, gone: () => boolean = () => false): Promise<{ results: Array<{ status: number; body: unknown } | null> }> {
+      folderOf(id);
+      const { files, content } = await readTogether(body);
+      const results: Array<{ status: number; body: unknown } | null> = [];
+      let start = 0;
+      for (const file of files) {
+        if (gone()) break;
+        const bytes = content.subarray(start, start += file.size);
+        try {
+          const { uploadId, received } = this.beginUpload(id, file);
+          await nextTurn();
+          if (received < file.size) await this.writePart(uploadId, received, Readable.from([bytes.subarray(received)]));
+          results.push({ status: 200, body: await this.commit(uploadId) });
+        } catch (error) {
+          const resumable = error instanceof SyncError && "received" in error.body;
+          results.push(error instanceof SyncError && !resumable ? { status: error.status, body: error.body } : null);
+        }
+      }
+      return { results };
+    },
     async download(id: string, path: unknown): Promise<{ file: string; size: number; sha256: string }> {
       const folder = folderOf(id);
       const file = fileOf(folder, path);
       const current = await store.current(folder, path as string);
       if (!current) throw new SyncError(404, { error: "no such file" });
       return { file, size: current.size, sha256: current.sha256 };
+    },
+    /** Small files in one answer, each exactly as `download` would serve it now and only while it still is what the desktop
+     * asked for (`sha256`); null: not here, the desktop asks for it alone. Once `gone` no further file is read. */
+    async downloadTogether(id: string, body: unknown, gone: () => boolean = () => false): Promise<Array<Buffer | null>> {
+      folderOf(id);
+      const asked = (body as { files?: unknown } | null)?.files;
+      if (!Array.isArray(asked) || asked.length > TOGETHER_FILES) throw new SyncError(400, { error: "invalid download" });
+      const found: Array<Buffer | null> = [];
+      let left = TOGETHER_BYTES;
+      for (const wanted of asked as Array<{ path?: unknown; sha256?: unknown } | null>) {
+        if (gone()) break;
+        let bytes: Buffer | null = null;
+        const most = Math.min(left, TOGETHER_FILE_BYTES);
+        try {
+          const folder = folderOf(id);
+          fileOf(folder, wanted?.path);
+          const found = store.upTo(folder, wanted?.path as string, most);
+          left -= found?.size ?? 0;
+          bytes = await found?.read() ?? null;
+          if (bytes && createHash("sha256").update(bytes).digest("hex") !== wanted?.sha256) bytes = null;
+        } catch {}
+        found.push(bytes);
+      }
+      return found;
     },
     async ops(id: string, body: unknown): Promise<{ results: Array<{ ok: true } | { conflict: true; current: SyncFile | null }> }> {
       const folder = folderOf(id);
@@ -274,14 +367,15 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     /** A bot's turn ended: its folder may hold new work for the desktop. */
     noteBotTurn(botId: string, threadId: string) { noteChange(`bot-${botId}-${threadId}`); },
     async changes(since: number, waitMs: number, signal: AbortSignal): Promise<{ cursor: number; folderIds: string[] }> {
-      const pick = () => {
-        const issued = since === cursor || changes.some((change) => change.seq === since) || (changes.length > 0 && since === changes[0]!.seq - 1);
-        if (!issued) return { cursor, folderIds: store.folders().map((folder) => folder.id) };
-        return { cursor, folderIds: [...new Set(changes.filter((change) => change.seq > since).map((change) => change.folderId))] };
+      const pick = async () => {
+        const from = cursor;
+        const issued = since === from || changes.some((change) => change.seq === since) || (changes.length > 0 && since === changes[0]!.seq - 1);
+        if (!issued) return { cursor: from, folderIds: (await store.folders()).map((folder) => folder.id) };
+        return { cursor: from, folderIds: [...new Set(changes.filter((change) => change.seq > since).map((change) => change.folderId))] };
       };
-      const ready = pick();
+      const ready = await pick();
       if (ready.folderIds.length || signal.aborted) return ready;
-      await new Promise<void>((resolve) => {
+      if (ready.cursor === cursor) await new Promise<void>((resolve) => {
         const done = () => { clearTimeout(timer); waiters.delete(done); signal.removeEventListener("abort", done); resolve(); };
         const timer = setTimeout(done, Math.min(Math.max(waitMs, 0), 60_000));
         waiters.add(done);
@@ -297,11 +391,3 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
 }
 
 export type CloudSync = ReturnType<typeof createCloudSync>;
-
-/** Removes directories left empty under (and including) `dir`, bottom up, never through a link. */
-function pruneEmptyDirectories(dir: string): void {
-  let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
-  for (const entry of entries) if (entry.isDirectory()) pruneEmptyDirectories(join(dir, entry.name));
-  try { rmdirSync(dir); } catch {}
-}

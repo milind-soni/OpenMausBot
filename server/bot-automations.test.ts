@@ -11,7 +11,7 @@ function fixture(bots: string[], owners: { routines?: string[]; runs?: string[];
   };
   const automations = {
     routines: {
-      removeForBot: vi.fn(), listRoutines: () => (owners.routines ?? []).map((botId) => ({ botId })), listRuns: () => (owners.runs ?? []).map((botId) => ({ botId })),
+      removeForBot: vi.fn(), botChanged: vi.fn(), listRoutines: () => (owners.routines ?? []).map((botId) => ({ botId })), listRuns: () => (owners.runs ?? []).map((botId) => ({ botId })),
     },
     webhooks: { removeForBot: vi.fn(), list: () => (owners.webhooks ?? []).map((botId) => ({ botId })) },
     apps: { remove: vi.fn(async (_id: string) => true), list: () => (owners.apps ?? []).map((botId, index) => ({ id: `app-${index}`, botId })) },
@@ -44,6 +44,13 @@ describe("a bot's automations live and die with it", () => {
     expect(automations.webhooks.removeForBot).toHaveBeenCalledWith("scout");
     expect(error).toHaveBeenCalledTimes(1);
     error.mockRestore();
+  });
+
+  it("tells the scheduler of each change to a bot, and of nothing else", () => {
+    const { automations, emit } = fixture(["scout"], {});
+    expect(automations.routines.botChanged).not.toHaveBeenCalled();
+    for (const type of ["bot", "message", "group", "bot"]) emit({ type, botId: "scout" });
+    expect(automations.routines.botChanged).toHaveBeenCalledTimes(2);
   });
 
   it("removes a deleted bot's app events too, at start and on delete, and a failed removal is only logged", async () => {

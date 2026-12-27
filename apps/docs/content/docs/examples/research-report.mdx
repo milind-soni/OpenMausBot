@@ -1,0 +1,37 @@
+---
+title: A report with sources
+description: Turn a question into a short report you can check.
+---
+
+You ask the web one question and get ten pages that disagree. A bot reads them all and hands you one page: the answer, where it came from, and what it couldn’t find out.
+
+<ChatDemo scene="report" />
+
+## Set it up
+
+<Steps>
+<Step>
+Send this to any bot. **Researcher** in [Templates](/docs/bots/create#start-from-a-template) is made for it.
+
+<Prompt to="Scout" face="scout">What do studios within 30 miles of the Old Mill charge for a two-hour beginners’ class, and is £45 right for ours? Give me one page: the answer first, then a table with a link for every price, then what you couldn’t confirm.</Prompt>
+</Step>
+<Step>
+Open two of the links. If they say what the report says, you can trust the rest more.
+</Step>
+</Steps>
+
+<Shot name="example-report" alt="Scout’s report in the chat: £45 is about right, a table of prices with links, and what it couldn’t confirm" />
+
+## Make it yours
+
+<Prompts>
+<Prompt>Where do your sources disagree?</Prompt>
+<Prompt>Use only official sources, nothing older than a year.</Prompt>
+<Prompt>Make it a page I can share with Priya.</Prompt>
+<Prompt>Run this again on the first of every month and tell me what changed.</Prompt>
+</Prompts>
+
+## Good to know
+
+- Say what the answer is for. “Is £45 right for ours?” gets you a decision. “Pottery class prices” gets you a list.
+- It can read your own files too. [Attach them](/docs/bots/files-and-media) and say which ones count.

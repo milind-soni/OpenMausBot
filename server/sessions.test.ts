@@ -302,6 +302,20 @@ describe("pairing codes", () => {
     expect(registry.exchange({ code, label: "phone", source: "a", attemptId: "attempt-0001-abcd" }).ok).toBe(false);
   });
 
+  it("remembers that a session's token was handed over, and never answers a cookie's retry with a token", () => {
+    const open = (cookie?: boolean) => {
+      const { code } = registry.openPairing(), sent = { code, label: "app", source: "a", attemptId: "attempt-cookie-1", ...(cookie === undefined ? {} : { cookie }) };
+      const result = registry.exchange(sent);
+      if (!result.ok) throw new Error(result.error);
+      return { sent, session: registry.record(result.session.id)! };
+    };
+    const window = open(true);
+    expect(window.session.bearer).toBeUndefined();
+    expect(registry.exchange(window.sent).ok).toBe(true);
+    expect(registry.exchange({ ...window.sent, cookie: false }).ok).toBe(false);
+    for (const cookie of [false, undefined]) expect(open(cookie).session.bearer).toBe(true);
+  });
+
   it("forgets a source's failures once its window and lock have passed", () => {
     registry.exchange({ code: "AAAAAAAAAAAA", label: "", source: "flaky" });
     expect(registry.failureSources()).toContain("flaky");

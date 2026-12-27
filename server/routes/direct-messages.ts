@@ -11,6 +11,7 @@ const peer = z.string().trim().min(3).max(254).transform(ownerEmail);
 const send = z.object({ peer, text: z.string().trim().min(1).max(8000), nonce: z.string().uuid() }).strict();
 const read = z.object({ peer, through: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict();
 const PAGE = 60;
+const LINE = 200;
 const key = (email: string) => personKey({ email, id: "" });
 
 function openMessages(dir: string) {
@@ -29,11 +30,13 @@ function openMessages(dir: string) {
   `);
   return {
     list: db.prepare(`
-      SELECT peer, MAX(id) AS latest, MAX(at) AS at, MAX(unread) AS unread FROM (
-        SELECT recipient AS peer, id, at, 0 AS unread FROM messages WHERE sender=?
-        UNION ALL
-        SELECT sender AS peer, id, at, 1-seen AS unread FROM messages WHERE recipient=?
-      ) GROUP BY peer ORDER BY latest DESC`),
+      SELECT chat.peer, last.at, chat.unread, last.sender, substr(last.text, 1, ${LINE}) AS text FROM (
+        SELECT peer, MAX(id) AS latest, MAX(unread) AS unread FROM (
+          SELECT recipient AS peer, id, 0 AS unread FROM messages WHERE sender=?
+          UNION ALL
+          SELECT sender AS peer, id, 1-seen AS unread FROM messages WHERE recipient=?
+        ) GROUP BY peer
+      ) AS chat JOIN messages AS last ON last.id = chat.latest ORDER BY chat.latest DESC`),
     page: db.prepare(`SELECT id, sender, text, at FROM messages
       WHERE ((sender=? AND recipient=?) OR (sender=? AND recipient=?)) AND id < ?
       ORDER BY id DESC LIMIT ?`),
@@ -65,7 +68,7 @@ export function createDirectRoutes(dir: string, people: TeamPeople, changed: (pe
       const roster = new Map(people.list().map(person => [key(person.email), person.email]));
       const chats = db.list.all(me, me).flatMap(row => {
         const email = roster.get(String(row.peer));
-        return email ? [{ email, at: row.at, unread: Boolean(row.unread) }] : [];
+        return email ? [{ email, at: row.at, unread: Boolean(row.unread), last: { text: row.text, mine: row.sender === me } }] : [];
       });
       return json(res, 200, { chats });
     }

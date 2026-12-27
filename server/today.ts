@@ -15,6 +15,7 @@ import { NEEDS_YOU_WINDOW_MS, TODAY_MAX_LINES, TODAY_MAX_WINDOW_MS, type NeedsYo
 import { trialCreditKind } from "../shared/trial-credit.ts";
 import { toolkitName } from "./activity.ts";
 import { classifyError } from "./drivers/retry.ts";
+import { idsByThread } from "./open-card-path.ts";
 import { attentionRows, requestSenders, successfulCallsMentioning, workRows, type AttentionRow, type WorkRow } from "./message-db.ts";
 
 export interface TodayViewer {
@@ -51,7 +52,7 @@ export interface TodaySources {
   routines: { listRoutines(): ReadonlyArray<{ botId: string; groupId?: string }>; listRuns(from?: number): readonly RunRecord[] } | null;
   engines: ReadonlyArray<{ instanceId: string; snapshot?: { state: string; authenticated?: boolean } }>;
   /** Active branch rows for a conversation, used to check whether a question was already replied past. */
-  activePath: (threadId: string) => ReadonlyArray<Parameters<typeof overtakenQuestions>[0][number]>;
+  activePathBackTo: (threadId: string, messageIds: readonly string[]) => ReadonlyArray<Parameters<typeof overtakenQuestions>[0][number]>;
   /** Work parked on a question for the person (a NEEDS INPUT line rather than a card); one its requester decides
    * (`decide`) waits on no person. */
   parked: ReadonlyArray<{ id: string; botId: string; threadId: string; question?: string; decide?: unknown; createdAt: number }>;
@@ -292,9 +293,10 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   };
   const settled = (botId: string, at: number) => (lastTurnByBot.get(botId) ?? -Infinity) > at;
   const passed = new Map<string, Set<string>>();
+  const cardIds = idsByThread(rows.filter((row) => row.kind === "options"));
   const overtaken = (threadId: string) => {
     let set = passed.get(threadId);
-    if (!set) passed.set(threadId, set = overtakenQuestions(sources.activePath(threadId), Boolean(owners.get(threadId)?.groupId)));
+    if (!set) passed.set(threadId, set = overtakenQuestions(sources.activePathBackTo(threadId, cardIds.get(threadId)!), Boolean(owners.get(threadId)?.groupId)));
     return set;
   };
 

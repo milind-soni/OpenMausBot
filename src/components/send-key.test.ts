@@ -149,7 +149,7 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
     flushSync(() => host.querySelector<HTMLButtonElement>('[data-mid="ask"] button[aria-haspopup="menu"]')!.click());
     const edit = [...host.querySelectorAll<HTMLButtonElement>('[data-mid="ask"] [role=menuitem]')].find((item) => (item.textContent ?? "").startsWith("Edit"))!;
     flushSync(() => edit.click());
-    const editor = () => host.querySelector<HTMLTextAreaElement>("textarea:not([aria-label])")!;
+    const editor = () => host.querySelector<HTMLTextAreaElement>("[data-chat-bubble] textarea")!;
     expect(editor().value).toBe("Try the new model");
     expectSendKey(mode, editor, () => sends().length);
     expect(sends()).toEqual([expect.objectContaining({ type: "editMessage", messageId: "ask", text: "Try the new model" })]);

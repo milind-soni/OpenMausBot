@@ -65,13 +65,32 @@ describe("RoomToolChip", () => {
   });
 });
 
-describe("room header", () => {
-  const room: Group = {
-    id: "room", threadId: "room-thread", name: "Launch planning", memberIds: [],
-    defaultResponder: { kind: "member", botId: "atlas" }, bulletin: "", unread: false,
-    createdAt: 1, setupCompletedAt: 1, messages: [],
-  };
+const room: Group = {
+  id: "room", threadId: "room-thread", name: "Launch planning", memberIds: [],
+  defaultResponder: { kind: "member", botId: "atlas" }, bulletin: "", unread: false,
+  createdAt: 1, setupCompletedAt: 1, messages: [],
+};
 
+describe("a room with tool calls hidden", () => {
+  it("leaves an answered skill card out, and keeps one the bot applied on its own", () => {
+    vi.stubGlobal("window", { ogb: undefined });
+    const card = (id: string, name: string, more: object = {}): Message => ({
+      id, role: "bot", kind: "options", at: 1, from: { botId: "atlas", name: "Atlas", color: "green" },
+      card: { title: "Update a skill?", subtitle: name, options: ["Allow", "Deny"], requestId: id, tool: "stage_skill", answered: "allow",
+        skillRequest: { version: 1, requestId: id, botId: "atlas", threadId: "room-thread", stagedId: id, action: "update", name, gist: "", warnings: [], createdAt: 1 }, ...more },
+    });
+    const messages = [card("a", "weekly-report"), card("b", "invoice-check", { autoApplied: true })];
+    try {
+      const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(GroupView, { group: { ...room, messages } })));
+      expect(markup).not.toContain("weekly-report");
+      expect(markup).toContain("invoice-check");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("room header", () => {
   it("wraps into a name line and a control line when the column is narrow in Advanced mode", () => {
     vi.stubGlobal("window", { ogb: undefined });
     mode.advanced = true;

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { QUIET_MS } from "./cloud-sync-rules.mjs";
+import { watchFolder } from "./cloud-sync-scan.mjs";
 import { createCloudFilesService } from "./cloud-sync.mjs";
 import { fakeCloud, sha } from "./fixtures/cloud-sync-fake-cloud.mjs";
 import { COPY_MAX_BYTES, folderKey, lendingForFiles, lentReport, planLentCopies, reconcileLent, sameFolderOn } from "./lent-folders.mjs";
@@ -77,7 +79,7 @@ test("lending for Files lends a folder read only on top of what is lent, and sto
   assert.equal(saved.at(-1).screen, undefined);
 });
 
-function setup(t) {
+function setup(t, { watch = () => () => {} } = {}) {
   // The native real path, as lending stores a lent folder's (see lent-staged.node-test.mjs).
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "omb-lent-folders-")));
   const home = join(dir, "home");
@@ -95,7 +97,7 @@ function setup(t) {
     documentsDir: join(home, "Documents"), localDataDir: join(home, ".openmausbot"), homeDir: home,
     platform: process.platform, hostname: "Ash-MBP", cloudOrigin: () => "https://omb-u-aaaaaaaaaaaa.fly.dev", fetch: async () => { throw new Error("no network in tests"); },
     trashItem: async (file) => { trashed.push(readFileSync(file, "utf8")); rmSync(file); }, markDownloaded: async () => {},
-    createClient: () => cloud.client, watch: () => () => {}, freeBytes: () => 100 * GB, now: () => clock.now, lending, planDisk: () => ({ maxBytes: 20 * GB }),
+    createClient: () => cloud.client, watch, freeBytes: () => 100 * GB, now: () => clock.now, lending, planDisk: () => ({ maxBytes: 20 * GB }),
   });
   t.after(() => { service.close(); rmSync(dir, { recursive: true, force: true }); });
   return { dir, home, notes, cloud, lent, service, trashed, clock };
@@ -247,6 +249,109 @@ test("a lent GitHub repository's copy starts as My Cloud's clone: Files waits fo
   await s.service.pass();
   assert.deepEqual(sent(), [".env"], "only what GitHub doesn't have: the ignored config file");
   assert.equal(s.service.state().shared[0].status, "synced");
+});
+
+test("My Cloud hears of a checkout, a commit, a new origin and a repacked ref with no file changed, and other git work starts no pass", { timeout: 30_000 }, async (t) => {
+  const clock = { now: AT };
+  const s = setup(t, { watch: (root, onChange, options) => watchFolder(root, onChange, { ...options, debounceMs: 50, now: () => (clock.now += QUIET_MS) }) });
+  const { execFileSync } = await import("node:child_process");
+  const git = (...args) => execFileSync("git", ["-C", s.notes, "-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { encoding: "utf8" }).trim();
+  git("init", "--quiet", "--initial-branch", "main");
+  git("add", "plan.md");
+  git("commit", "--quiet", "-m", "plan");
+  const reports = s.cloud.lent.reports;
+  const told = () => reports.at(-1).folders[0].git;
+  const until = async (done) => { while (!done()) { t.signal.throwIfAborted(); await new Promise((resolve) => setTimeout(resolve, 20)); } };
+  const passes = async (act) => {
+    const before = reports.length;
+    act();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return reports.length - before;
+  };
+  await s.service.pass();
+  assert.equal(told(), undefined, "no GitHub origin yet");
+  // macOS starts its event stream after watch() returns and reports nothing from before: write until it is live.
+  const first = reports.length;
+  const probe = setInterval(() => writeFileSync(join(s.notes, "probe.txt"), String(Date.now())), 100);
+  t.after(() => clearInterval(probe));
+  await until(() => reports.length > first);
+  clearInterval(probe);
+  while (await passes(() => {})) { /* until the probe's own passes are over */ }
+
+  const main = git("rev-parse", "HEAD");
+  git("remote", "add", "origin", "https://github.com/ash/notes.git");
+  await until(() => told()?.repo === "ash/notes");
+  assert.deepEqual(told(), { repo: "ash/notes", branch: "main", head: main });
+  git("remote", "set-url", "origin", "https://github.com/ash/journal.git");
+  await until(() => told().repo === "ash/journal");
+  git("checkout", "--quiet", "-b", "draft");
+  await until(() => told().branch === "draft");
+  git("commit", "--quiet", "--allow-empty", "-m", "empty");
+  const draft = git("rev-parse", "HEAD");
+  await until(() => told().head === draft);
+
+  assert.equal(await passes(() => { git("pack-refs", "--all"); git("tag", "v1"); git("branch", "other"); git("add", "plan.md"); git("config", "user.nickname", "t"); }), 0);
+  assert.ok(!existsSync(join(s.notes, ".git", "refs", "heads", "draft")), "its commit is only in packed-refs");
+  const packed = join(s.notes, ".git", "packed-refs");
+  writeFileSync(`${packed}.lock`, readFileSync(packed, "utf8").replace(`${draft} refs/heads/draft`, `${main} refs/heads/draft`));
+  renameSync(`${packed}.lock`, packed);
+  await until(() => told().head === main);
+  assert.equal(await passes(() => {}), 0);
+});
+
+test("a report My Cloud never got is sent again after any git work, and one about to be replaced is not taken as said", async (t) => {
+  let gitMoved;
+  const s = setup(t, { watch: (_root, _onChange, options) => { ({ gitMoved } = options); return () => {}; } });
+  const { execFileSync } = await import("node:child_process");
+  const git = (...args) => execFileSync("git", ["-C", s.notes, "-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { encoding: "utf8" }).trim();
+  git("init", "--quiet", "--initial-branch", "main");
+  git("remote", "add", "origin", "https://github.com/ash/notes.git");
+  const send = s.cloud.client.lent;
+  const whileSending = [];
+  s.cloud.client.lent = async () => { whileSending.push(gitMoved?.()); throw new Error("offline"); };
+  await s.service.pass();
+  await s.service.pass();
+  assert.deepEqual(whileSending, [undefined, true], "nothing is watched before the first pass ends; then it is not known to have arrived");
+  assert.equal(gitMoved(), true, "it never arrived");
+  s.cloud.client.lent = async (report) => { git("checkout", "--quiet", "-b", "later"); return send(report); };
+  await s.service.pass();
+  assert.equal(s.cloud.lent.reports.at(-1).folders[0].git.branch, "main");
+  assert.equal(gitMoved(), true, "the checkout came while it was being sent");
+  s.cloud.client.lent = send;
+  await s.service.pass();
+  assert.equal(s.cloud.lent.reports.at(-1).folders[0].git.branch, "later");
+  assert.equal(gitMoved(), false);
+  const lending = s.lent.now;
+  s.lent.now = null;
+  await s.service.pass();
+  assert.equal(gitMoved(), false, "lending unknown for a moment: what was said still stands");
+  git("checkout", "--quiet", "-b", "latest");
+  assert.equal(gitMoved(), true);
+  s.lent.now = lending;
+  await s.service.pass();
+  assert.equal(gitMoved(), false);
+  s.lent.now = { off: true };
+  await s.service.pass();
+  assert.equal(gitMoved(), false, "no longer lent: nothing to say");
+});
+
+test("a watched folder that becomes lent is still to be told of when the pass that lends it stops early", async (t) => {
+  let gitMoved;
+  const s = setup(t, { watch: (_root, _onChange, options) => { ({ gitMoved } = options); return () => {}; } });
+  const lending = s.lent.now;
+  s.lent.now = { off: true };
+  await s.service.share(s.notes);
+  assert.equal(gitMoved(), false, "shared, not lent");
+  s.lent.now = lending;
+  const { files } = s.cloud.client;
+  s.cloud.client.files = async () => { throw Object.assign(new Error("too slow"), { name: "TimeoutError" }); };
+  await s.service.pass();
+  assert.equal(s.service.state().phase, "offline");
+  assert.equal(s.service.state().shared[0].lent, true);
+  assert.equal(gitMoved(), true);
+  s.cloud.client.files = files;
+  await s.service.pass();
+  assert.equal(gitMoved(), false);
 });
 
 test("on Windows a folder is one folder whatever its slashes, trailing separator or case", () => {

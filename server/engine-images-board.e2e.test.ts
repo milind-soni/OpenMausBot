@@ -13,7 +13,7 @@ it("keeps a Team Board dispatch outside person work when it delegates artwork to
   const fx = await launchCloudSendFixture({
     onePasswordToken: `ops_fake-board-images-${randomBytes(8).toString("hex")}`,
     team: {
-      id: "team-board-images", name: "Artwork", env: { OMB_BOARD_TIME_SCALE: "0.05" },
+      id: "team-board-images", name: "Artwork", alone: true, env: { OMB_BOARD_TIME_SCALE: "0.05" },
       engine: 'process.env.FAKE_CLAUDE_ROOM_PLAN = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/room-plan.json";',
     },
   });

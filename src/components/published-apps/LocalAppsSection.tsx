@@ -6,8 +6,11 @@ import type { LocalApp } from "../../../shared/local-apps";
 import { t } from "@/lib/i18n";
 import { changeLocalApp, hideLocalApp, loadLocalApps, openLocalApp, removeLocalApp, useLocalApps } from "@/lib/local-apps";
 import { addLocalAppToDesktop, installLocalApp, removeLocalAppFromDesktop, uninstallLocalApp, useAppInstall } from "@/lib/local-app-install";
+import { onceLoaded } from "@/state/left-out-runs";
 import type { Action, AppState } from "@/state/store";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useStoreRef } from "@/state/store-ref";
+import type { StoreRef } from "@/state/store-ref-context";
+import { useStoreSelector } from "@/state/store-select";
 import { desktopFailedText, LocalAppCard, type InstallActions } from "./LocalAppCard";
 
 export const REMOVE_UNDO_MS = 6_000;
@@ -33,6 +36,14 @@ export function chatOfApp(app: LocalApp, state: Pick<AppState, "bots">): Action 
   return app.chat && holds ? { type: "switchTask", botId: bot.id, threadId: app.threadId } : { type: "select", id: bot.id };
 }
 
+/** Opens that chat, once it is known whether the bot still has it. */
+export function goToAppChat({ dispatch, state }: StoreRef, app: LocalApp): void {
+  onceLoaded(dispatch, state(), { botId: app.botId, threadId: app.threadId }, () => {
+    const action = chatOfApp(app, state());
+    if (action) dispatch(action);
+  });
+}
+
 export function openAppWindow(id: string): (() => void) | undefined {
   const bridge = window.ogb?.localApps;
   return bridge ? () => void bridge.openWindow(id).catch(() => undefined) : undefined;
@@ -44,7 +55,7 @@ type Line = { kind: "removed"; app: LocalApp; undo(): void } | { kind: "failed";
 /** `alone`: the published list is empty too, so an empty section speaks for the whole page. */
 export function LocalAppsSection({ place, alone = false }: { place: "computer" | "cloud"; alone?: boolean }) {
   const bots = useStoreSelector((state) => state.bots);
-  const dispatch = useStoreDispatch();
+  const store = useStoreRef();
   const { apps, status } = useLocalApps();
   const [line, setLine] = useState<Line | null>(null);
   const pending = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -93,8 +104,7 @@ export function LocalAppsSection({ place, alone = false }: { place: "computer" |
     };
   };
   const goToChat = (app: LocalApp) => {
-    const action = chatOfApp(app, { bots });
-    return action ? () => dispatch(action) : undefined;
+    return chatOfApp(app, { bots }) ? () => goToAppChat(store, app) : undefined;
   };
 
   const title = t(place === "cloud" ? "localApps.section.cloud" : "localApps.section.computer");

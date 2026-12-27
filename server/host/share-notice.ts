@@ -15,6 +15,8 @@ export interface ShareNoticeDeps {
   profileName(email: string): string | undefined;
   store(): Pick<Store, "tasks">;
   inbox(): { deliver(person: string, delivery: Delivery): unknown };
+  /** False while someone's first screen is still ahead of them and names the bots they can use: they are not told twice. */
+  arrived?(email: string): boolean;
 }
 
 /** The members `after` lets use the bot who could not before: named one by one, never through "everyone", and never an
@@ -30,7 +32,7 @@ export function createShareNotice(deps: ShareNoticeDeps) {
     const name = by ? deps.profileName(by)?.trim() || nameFromEmail(by) : "An admin";
     const main = deps.store().tasks(bot.id).filter((task) => !task.routineRunId).sort((a, b) => a.createdAt - b.createdAt)[0];
     for (const email of newlyShared(before, after, deps.people())) {
-      if (email === by) continue;
+      if (email === by || deps.arrived?.(email) === false) continue;
       deps.inbox().deliver(personKey({ id: "", email }), {
         kind: "notice", reason: "shared", from: { name, ...(by ? { email: by } : {}) }, ...(main ? { origin: { botId: bot.id, threadId: main.threadId } } : {}),
         text: `${name} shared ${bot.name} with you.`, title: `${bot.name} is shared with you`, notify: "done",

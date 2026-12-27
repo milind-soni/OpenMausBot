@@ -1060,6 +1060,8 @@ describe("notification routing", () => {
       groups,
       forkPanel: null,
     })).toBeNull();
+    const covered = { activeView: "chat" as const, selectedId: "room-1", bots, groups, skillsFinder: {}, forkPanel: { kind: "group", ownerId: "room-1", threadId: "fork-thread" } as AppState["forkPanel"] };
+    expect([visibleNotificationThread(covered), visibleNotificationThread(covered, "fork-thread")], "both are behind the Skills window").toEqual([null, null]);
   });
 });
 
@@ -2364,6 +2366,18 @@ describe("thread ordering stamps", () => {
     expect(state.bots[0].tasks?.[0]?.lastThreadOrderAt).toBe(expected);
   });
 
+  it.each(["bot", "group"] as const)("leaves an empty %s thread as it was when its first send fails", owner => {
+    const task = { threadId: "first", createdAt: 1, updatedAt: 1 };
+    const bot = { id: "b", threadId: "first", messages: [], tasks: [task] } as never as Bot;
+    const group = { id: "g", threadId: "first", createdAt: 1, messages: [], tasks: [task] } as never as Group;
+    let state = { ...initialState, bots: owner === "bot" ? [bot] : [], groups: owner === "group" ? [group] : [] };
+    state = reducer(state, owner === "bot"
+      ? { type: "send", botId: "b", text: "Pending", sendId: "send" }
+      : { type: "sendGroup", groupId: "g", text: "Pending", sendId: "send" });
+    state = reducer(state, { type: "optimisticMessageRemoved", threadId: "first", sendId: "send" });
+    expect((owner === "bot" ? state.bots[0] : state.groups[0]).tasks?.[0]).toEqual(task);
+  });
+
   it("restores a channel stamp when rollback history is incomplete", () => {
     const group = { id: "g", threadId: "room", createdAt: 1, messages: [], hasMore: true,
       tasks: [{ threadId: "room", createdAt: 1, lastThreadOrderAt: 25 }] } as never as Group;
@@ -2947,6 +2961,15 @@ describe("restoring the open conversation", () => {
 
   it("hydrate falls back to the first bot when the resumed bot is hidden", () => {
     expect(hydrating(initialState, "bot-9", [first, bot("bot-9", { hidden: true })], []).selectedId).toBe("bot-1");
+  });
+
+  it("hydrate falls back to the person's own MausBot where the server names it, and so does deleting what is open", () => {
+    const home = (state: AppState, id: string) => reducer(state, { type: "hydrate", bots: [first, second], groups: [room], computerControl: {}, home: id });
+    const started = home(initialState, "bot-2");
+    expect(started.selectedId).toBe("bot-2");
+    expect(home(initialState, "gone").selectedId).toBe("bot-1");
+    expect(reducer({ ...started, selectedId: "room-1" }, { type: "groupDeleted", groupId: "room-1" }).selectedId).toBe("bot-2");
+    expect(reducer({ ...started, selectedId: "bot-1" }, { type: "deleteBot", botId: "bot-1" }).selectedId).toBe("bot-2");
   });
 
   it("hydrate without a resume id behaves as today", () => {

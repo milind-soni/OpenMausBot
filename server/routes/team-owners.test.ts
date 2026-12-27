@@ -11,6 +11,7 @@ import type { SessionRecord } from "../sessions.ts";
 import type { BotRecord } from "../store.ts";
 import { createTeamPeople } from "../team-people.ts";
 import { PASS } from "./table.ts";
+import { callRoute } from "./call-route.ts";
 import { createTeamOwnerRoutes, TEAM_PEOPLE_PATH } from "./team-owners.ts";
 
 const TEAM = { id: "team-acme-1", name: "Acme" } as never;
@@ -134,6 +135,19 @@ describe("who a bot reports to, in Settings → Activity", () => {
     expect(rows).toEqual([{ auth: admin, row: expect.objectContaining({ category: "bot", action: "owner.update", target: { kind: "bot", id: "ledger", name: "Ledger" }, before: { owner: ADA }, after: { owner: BOB } }) }]);
     await put("/api/team/reports-to", { botIds: ["ledger", "payroll"], email: BOB });
     expect(rows.map((one) => (one.row.target as { id: string }).id)).toEqual(["ledger", "payroll"]);
+  });
+
+  it("keeps the former owner on one bot handed on by itself, and takes them off all their bots handed over at once", async () => {
+    const people = createTeamPeople(mkdtempSync(join(tmpdir(), "omb-team-owner-hand-")));
+    people.seen(ADA, "owner");
+    people.seen(BOB, "member");
+    const bots = ["ledger", "payroll"].map((id) => ({ id, name: id, reportsTo: BOB, access: { everyone: "none", people: {} } })) as unknown as BotRecord[];
+    const store = { bots, bot: (id: string) => bots.find((bot) => bot.id === id), patchBot: (id: string, patch: Partial<BotRecord>) => Object.assign(bots.find((one) => one.id === id)!, patch) };
+    const route = createTeamOwnerRoutes({ team: TEAM, people, store: store as never, sees: () => true, publicBot: (bot) => bot });
+    const auth = asSession(session({ id: "s-ada", email: ADA, teamRole: "owner", scopes: ["admin", "client"] }));
+    expect(await callRoute(route, { method: "PUT", path: "/api/bots/ledger/reports-to", auth, body: { email: ADA } })).toMatchObject({ status: 200 });
+    expect(await callRoute(route, { method: "PUT", path: "/api/team/reports-to", auth, body: { botIds: ["payroll"], email: ADA } })).toMatchObject({ status: 200 });
+    expect(bots.map((bot) => bot.access?.people)).toEqual([{ [BOB]: "edit" }, {}]);
   });
 });
 

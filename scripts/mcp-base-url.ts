@@ -1,5 +1,6 @@
 import { allowedServerOrigin, EXAMPLE_ADDRESS } from "../electron/server-address.mjs";
 import { defaultDataDir } from "../server/data-dir.ts";
+import { tokenInEnv } from "../server/given-token.ts";
 import { readListenUrl } from "../server/listen-url.ts";
 
 /** A server's base URL: https anywhere, http only on loopback or a private network (LAN, Tailscale). */
@@ -45,10 +46,11 @@ export function requestTimeoutMs(): number {
 }
 
 export function requestHeaders(options: RequestInit): NonNullable<RequestInit["headers"]> {
-  const token = process.env.OPENMAUSBOT_TOKEN?.trim();
   const headers = new Headers(options.headers);
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+  const given = headers.has("Authorization") ? undefined : tokenInEnv(process.env);
+  if (given && "problem" in given) throw new Error(given.problem);
+  if (given) headers.set("Authorization", `Bearer ${given.token}`);
   return headers;
 }
 

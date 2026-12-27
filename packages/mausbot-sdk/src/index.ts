@@ -1,3 +1,5 @@
+import { patient } from "./patience.js";
+import { sendable } from "./token.js";
 export * from "./workflow.js";
 export * from "./admin.js";
 
@@ -18,12 +20,12 @@ export type Proposal = {
 export type Status = "starting" | "running" | "operator_required" | "waiting" | "review" |
   "approved" | "executing" | "completed" | "failed" | "rejected" | "expired" | "cancelled";
 /** Why a chat run failed. A newer server may send a code this version does not name: treat it as `internal`. */
-export type RunFailure = "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal" | (string & {});
+export type RunFailure = "busy" | "usage_limit" | "spend_cap" | "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal" | (string & {});
 export type Run = Scope & {
   id: string; createdAt: number; updatedAt: number; status: Status;
   decisionAt?: number; receipt?: string; receipts?: string[];
 } & ({ kind: "message"; parentId?: string; reply?: string; delegation?: { target: string; sourceRunId: string };
-  /** With `status` `failed`, for the backend key only. Absent in a session, on an older server and on runs that failed there. */
+  /** With `status` `failed`, for the backend key; a session reads only `busy` and `usage_limit`. Absent on an older server and on runs that failed there. */
   failure?: RunFailure } | ({ kind: "action" } & Proposal));
 export type PlatformHealth = {
   status: "ok" | "degraded";
@@ -31,6 +33,8 @@ export type PlatformHealth = {
   counts: Partial<Record<Status, number>>;
   total: number;
   pending: number;
+  /** Runs that changed in the last 24 hours. Servers up to 0.1.219 don't say. */
+  lastDay?: number;
   failedLastHour: number;
   oldestApprovedMs: number;
   oldestExecutingMs: number;
@@ -42,16 +46,31 @@ export type Connection = { tenant?: string; endpoint: string; token: string; fet
 export type Options = { signal?: AbortSignal };
 export type Submission = Options & { idempotencyKey: string };
 
+/** What to do about the refusals a first setup meets, one fixed sentence each. Nothing from the server's answer goes in. */
+const WHAT_TO_DO: Readonly<Record<string, string>> = {
+  unauthorized: "the key or session token is wrong, was replaced or has ended, or the bot was deleted or turned off. Check the endpoint and that the bot still exists, then use the current key or open a new session",
+  paused: "this customer is paused on the server. Nothing runs, and nothing is lost, until an admin resumes it",
+  tenant_mismatch: "this key was issued for another tenant. Send the tenant that came with it",
+  unavailable: "the bot can't take calls now. Its AI must be Claude, Codex or one with an API key. If the server has just started, try again in a minute",
+};
+
 export class MausBotError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, detail?: string) {
-    super("MausBot " + status + " (" + code + ")" + (detail ? ": " + detail : ""));
+  /** Seconds until the next try, when the server named them. */
+  readonly retryAfter?: number;
+  constructor(status: number, code: string, detail?: string, retryAfter?: number) {
+    const words = detail ?? (Object.hasOwn(WHAT_TO_DO, code) ? WHAT_TO_DO[code] : undefined);
+    super("MausBot " + status + " (" + code + ")" + (words ? ": " + words : ""));
     this.name = "MausBotError";
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
+
+/** `Retry-After` in seconds. A proxy may send a date instead, which counts as none. */
+const secondsIn = (header: string | null) => header && /^\d{1,9}$/.test(header) ? Number(header) : undefined;
 
 function segment(id: string) {
   if (!/^[\w-]{1,128}$/.test(id)) throw new TypeError("Invalid identifier");
@@ -69,9 +88,10 @@ function transport({ endpoint, tenant, token, fetch: request = globalThis.fetch 
     throw new TypeError("Use an HTTPS platform endpoint or loopback HTTP");
   }
   if (!token || !token.trim()) throw new TypeError("Missing platform token");
+  const authorization = "Bearer " + sendable(token);
   const base = url.href.replace(/\/+$/, "");
   return async function call<T>(path: string, body?: object, options: Options = {}): Promise<T> {
-    const headers = new Headers({ authorization: "Bearer " + token });
+    const headers = new Headers({ authorization });
     if (tenant) headers.set("x-omb-tenant", tenant);
     if (body) headers.set("content-type", "application/json");
     if ("idempotencyKey" in options) {
@@ -89,7 +109,8 @@ function transport({ endpoint, tenant, token, fetch: request = globalThis.fetch 
       throw new MausBotError(404, "platform_missing", "this MausBot server version has no platform: update the server");
     }
     if (!res.ok || !value) throw new MausBotError(res.status,
-      typeof value?.error === "string" && /^[a-z_]{1,64}$/.test(value.error) ? value.error : "invalid_response");
+      typeof value?.error === "string" && /^[a-z_]{1,64}$/.test(value.error) ? value.error : "invalid_response",
+      undefined, secondsIn(res.headers.get("retry-after")));
     return value as T;
   };
 }
@@ -105,9 +126,11 @@ function observe(call: Call) {
     get: (id: string, options?: Options) => call<Run>("/runs/" + segment(id), undefined, options),
     list: (options?: Options) => call<{ runs: Run[] }>("/runs", undefined, options),
     events,
+    /** Goes on by itself when the server has no place for one more, and through an outage of up to two minutes. */
     async *watch(after = 0, options: Options = {}): AsyncGenerator<Change> {
+      const read = patient(options.signal);
       while (!options.signal?.aborted) {
-        const page = await events(after, { ...options, wait: 20 });
+        const page = await read(() => events(after, { ...options, wait: 20 }));
         for (const change of page.events) {
           after = change.cursor;
           yield change;

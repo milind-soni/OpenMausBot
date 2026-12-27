@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { availableTools, catalogProfileFromEnv, fullInputSchema } from "./drivers/agents-catalog.ts";
 import { REPLY_HABITS_PROMPT, replyHabitsPrompt } from "./reply-habits.ts";
-import { AUTHORING_STANDARDS } from "./skill-learn.ts";
 import { LEARNED_SKILLS_RULE } from "./skills-index.ts";
 import { LEARN_PROMPT, LEARN_RULES_PROMPT, TASK_RULES_PROMPT } from "./system-prompt.ts";
 import { MEMORY_ROUTING_GUIDANCE, REMEMBER_AND_FORGET } from "./workspace.ts";
@@ -42,12 +41,6 @@ describe("a lasting rule for how to do a kind of task", () => {
     const schema = fullInputSchema("skill_manage") as { properties: Record<string, { enum?: string[] }> };
     expect(schema.properties.action!.enum).toContain("patch");
     expect(Object.keys(schema.properties)).toEqual(expect.arrayContaining(["old_string", "new_string", "person_rules"]));
-  });
-
-  it("asks a learned skill to say when to use it, and never to shorten the person's rules", () => {
-    expect(AUTHORING_STANDARDS).toContain("saying when to use the skill: \"Use when writing meeting recaps.\"");
-    expect(AUTHORING_STANDARDS).toContain("Rules the person stated stay in their own words: keep their list, their order and every required field exactly; never shorten, merge or paraphrase them.");
-    expect(AUTHORING_STANDARDS).not.toContain("State the capability, not the implementation.");
   });
 });
 

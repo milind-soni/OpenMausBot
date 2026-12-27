@@ -103,4 +103,11 @@ describe("Stop in the store", () => {
     await settle();
     expect(stops().at(-1)).toEqual({ threadId: "thread", turnId: "turn-3" });
   });
+
+  it("asks for the unread steered messages to be sent only for Stop and send", async () => {
+    now += 5_000;
+    dispatch({ type: "interrupt", botId: "bot", threadId: "thread", sendQueued: true });
+    await settle();
+    expect(stops().at(-1)).toEqual({ threadId: "thread", turnId: "turn-3", sendQueued: true });
+  });
 });

@@ -90,10 +90,10 @@ describe("first-conversation spotlights", () => {
     expect(render(false)?.type).toBe(Spotlight);
   });
 
-  it("wait while the welcome is open or the app tour runs from Settings", () => {
-    for (const busy of [{ welcomeOpen: true }, { tourOpen: true }]) {
+  it("wait while the welcome is open, the app tour runs from Settings or the Skills window covers the chat", () => {
+    for (const busy of [{ welcomeOpen: true }, { tourOpen: true }, { skillsFinder: {} }]) {
       fixture.values = [];
-      store.state = { ...store.state, welcomeOpen: false, tourOpen: false, ...busy };
+      store.state = { ...store.state, welcomeOpen: false, tourOpen: false, skillsFinder: undefined, ...busy };
       render(false);
       for (const effect of fixture.effects) effect();
       expect(render(false), JSON.stringify(busy)).toBeNull();

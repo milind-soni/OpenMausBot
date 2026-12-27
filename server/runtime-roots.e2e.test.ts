@@ -11,8 +11,10 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { createControlClient } from "./control-client.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { spareServers } from "./testing/spare-server.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 import { withAnswer } from "./testing/your-computer.ts";
 import { isTitleCall } from "./testing/title-call.ts";
@@ -29,8 +31,6 @@ const INTERRUPTED_OUTWARD = "Interrupted by an OpenMausBot restart after it alre
 const SETTLED = "Your downstream room requests have settled.";
 const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
 
-const jsonl = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 type Row = Record<string, any>;
 interface RuntimeDb {
@@ -118,16 +118,21 @@ async function composioStub() {
   };
 }
 
+// Each test still gets its own server; the next one boots while this one runs.
+const takeServer = spareServers();
+
 async function scenario(test: (f: any) => Promise<void>, options: { env?: Record<string, string>; fake?: Record<string, string>; scripted?: boolean } = {}) {
-  const parentEnv: NodeJS.ProcessEnv = { ...process.env, ...options.fake };
-  const session = await launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: options.scripted !== false });
+  const parentEnv: NodeJS.ProcessEnv = { ...process.env, ...options.fake, ...options.env };
+  const launch = () => launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: options.scripted !== false });
+  // `env` names a stand-in the test started itself, so no other test can use that server.
+  const session = await (options.env ? launch() : takeServer(JSON.stringify(options), launch));
   const url = session.info.url;
   const dataDir = session.info.dataDir;
   let server: ChildProcess = session.child;
   let restarted = false;
-  const restart = async (signal: NodeJS.Signals, extraEnv: Record<string, string> = {}) => {
+  const restart = async (signal: NodeJS.Signals) => {
     await waitForExit(server, { signal });
-    const env = { ...verificationServerEnvironment(parentEnv, dataDir, Number(new URL(url).port)), ...extraEnv };
+    const env = verificationServerEnvironment(parentEnv, dataDir, Number(new URL(url).port));
     const log = openSync(session.info.logPath, "a", 0o600);
     server = spawn(process.execPath, verificationServerArgs(env), { cwd: ROOT, env, stdio: ["ignore", log, log] });
     restarted = true;
@@ -137,8 +142,6 @@ async function scenario(test: (f: any) => Promise<void>, options: { env?: Record
     }, { timeout: 30_000 }).toBe(true);
   };
   try {
-    // The launcher's environment is hermetic: a loopback backend the server must reach is given on a restart.
-    if (options.env) await restart("SIGTERM", options.env);
     const api = async (method: string, path: string, body?: unknown) => {
       const response = await fetch(`${url}${path}`, { method, headers: { "content-type": "application/json", origin: url },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20_000) });
@@ -166,7 +169,7 @@ async function scenario(test: (f: any) => Promise<void>, options: { env?: Record
     const db = () => readRuntimeDb(dataDir);
     const roots = () => db().assignments.filter((row) => !row.parentId);
     const eventsOf = (id: string) => db().events.filter((event) => event.assignmentId === id).map((event) => event.kind);
-    const turns = (botId?: string): any[] => jsonl(`${planPath}.evidence.jsonl`).filter((turn) => !botId || turn.botId === botId);
+    const turns = (botId?: string): any[] => jsonLines(`${planPath}.evidence.jsonl`).filter((turn) => !botId || turn.botId === botId);
     const turn = (key: string) => turns().find((candidate) => candidate.planKey === key);
     const own = (record: any): string => ownTurnText(record?.prompt);
     const body = (record: any): string => own(record).replace(/^\s*Current time when this message was sent:[^\n]*\n+/, "");
@@ -407,7 +410,7 @@ it("ends a step-capped Bot API call after reporting failure to the caller", asyn
     await scenario(async (f) => {
       const bot = (await f.cli("new-bot", "--name", "Worker")).bot;
       const compat = { key: "synthetic-fixture-key", url: model.url, model: "loop-model" };
-      expect((await f.api("PATCH", "/api/config", { openaiCompat: compat })).status).toBe(200);
+      expect((await f.api("PATCH", "/api/config", { openaiCompat: compat, maxTurnToolCalls: 20 })).status).toBe(200);
       await f.cli("set-model", "--bot", bot.id, "--instance", "openaiCompat", "--model", "loop-model");
       model.answer(({ lastUser }) => lastUser.includes(STEP_CAP_CONTINUES) ? { say: "Unexpected continuation" } : { call: true });
       const { url, key } = (await f.api("POST", `/api/bots/${bot.id}/bot-api`, { enabled: true })).body;
@@ -416,7 +419,7 @@ it("ends a step-capped Bot API call after reporting failure to the caller", asyn
         body: JSON.stringify({ message: "API-LIMIT: build an export", wait: 100 }),
       });
       expect(response.status).toBe(502);
-      expect(model.requests.filter(r => r.lastUser.includes("API-LIMIT") && !r.lastUser.includes(STEP_CAP_CONTINUES))).toHaveLength(201);
+      expect(model.requests.filter(r => r.lastUser.includes("API-LIMIT") && !r.lastUser.includes(STEP_CAP_CONTINUES))).toHaveLength(21);
       const root = f.roots().find((row: any) => row.assignee.botId === bot.id);
       expect(f.eventsOf(root.id)).not.toContain("continued");
       expect(root).toMatchObject({ status: "failed", executions: 1 });
@@ -432,7 +435,7 @@ it("T6 continues a person's step-capped turn in place on the same root", async (
     await scenario(async (f) => {
       const eli = (await f.cli("new-bot", "--name", "Eli", "--section", "Engineering")).bot;
       const compat = { key: "synthetic-fixture-key", url: model.url, model: "loop-model" };
-      expect((await f.api("PATCH", "/api/config", { openaiCompat: compat })).status).toBe(200);
+      expect((await f.api("PATCH", "/api/config", { openaiCompat: compat, maxTurnToolCalls: 20 })).status).toBe(200);
       await f.cli("set-model", "--bot", eli.id, "--instance", "openaiCompat", "--model", "loop-model");
       model.answer(({ lastUser }: ModelRequest) => lastUser.includes(STEP_CAP_CONTINUES) ? { say: "T6-DONE: finished the rest." } : { call: true });
       const job = eli.activeTaskId;
@@ -443,7 +446,7 @@ it("T6 continues a person's step-capped turn in place on the same root", async (
       const root = f.roots()[0];
       expect(root).toMatchObject({ status: "completed", outcome: "done", executions: 2, result: "T6-DONE: finished the rest." });
       expect(f.eventsOf(root.id)).toEqual(expect.arrayContaining(["started", "continued", "started", "settled"]));
-      expect(model.requests.filter((sent) => sent.lastUser.includes("T6-JOB") && !sent.lastUser.includes(STEP_CAP_CONTINUES))).toHaveLength(201);
+      expect(model.requests.filter((sent) => sent.lastUser.includes("T6-JOB") && !sent.lastUser.includes(STEP_CAP_CONTINUES))).toHaveLength(21);
       const continued = model.requests.filter((sent) => sent.lastUser.includes(STEP_CAP_CONTINUES));
       expect(continued).toHaveLength(1);
       expect(continued[0]!.lastUser).toMatch(/Every step so far is listed in \S*handoffs\S*; read it before going on\./);
@@ -802,7 +805,7 @@ it("T11 does not rerun a cut turn that already pushed: the root ends with what i
   }
 }, hostTimeout(90_000));
 
-const STALL_CLOCK = { OMB_TEST_STALL_CLOCK: "1" };
+const STALL_CLOCK = { OMB_TEST_STALL_CLOCK: "1", OMB_TEST_STALL_RELEASE_MS: "600" };
 
 type CardState = { status?: string; stopped?: boolean; resumed?: boolean };
 type StallFixture = {

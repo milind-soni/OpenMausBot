@@ -51,13 +51,13 @@ const page = {
 };
 /** This page's store has loaded (its departments are known for sure). */
 let hydrated = false;
-const tree = (bots: Bot[], icons = false) => createElement(BotEditorStore, {
-  value: { state: { ...initialState, connected: true, bots, selectedId: bots[0]!.id, ...(hydrated ? { hydrated: true as const } : {}) }, dispatch,
+const tree = (bots: Bot[], icons = false, sections?: string[]) => createElement(BotEditorStore, {
+  value: { state: { ...initialState, connected: true, bots, ...(sections ? { sections } : {}), selectedId: bots[0]!.id, ...(hydrated ? { hydrated: true as const } : {}) }, dispatch,
     flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
   children: createElement(Sidebar, { open: true, onClose: () => {}, collapseToIcons: icons }),
 });
-async function render(bots = OWN, icons = false) {
-  await act(async () => root.render(tree(bots, icons)));
+async function render(bots = OWN, icons = false, sections?: string[]) {
+  await act(async () => root.render(tree(bots, icons, sections)));
   await act(async () => { await Promise.resolve(); });
 }
 const q = (selector: string) => host.querySelector<HTMLElement>(selector);
@@ -559,5 +559,42 @@ describe("switch on: one list", () => {
     await act(async () => release(said()));
     expect(ids(OWN_BOTS)).toEqual(["git", "ledger"]);
     expect(ids(MY_CLOUD)).toEqual(["cloud:scout", "cloud:tech"]);
+  });
+
+  it("Remove empty departments skips departments with placed other-place bots even when sidebar search hides them", async () => {
+    window.ogb = { placesTogether: page } as never;
+    mode.advanced = true;
+    hydrated = true;
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      requests.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify({ removed: ["TrulyEmpty"], skipped: [], sections: ["CloudDept"] }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    answer = async () => said({
+      arranged: [{ key: "cloud:scout", section: "CloudDept", after: null }],
+      other: { home: "cloud", state: "ready", bots: [row("scout")] },
+    });
+    await render(OWN, false, ["CloudDept", "TrulyEmpty"]);
+
+    const search = q("[data-sidebar-search]") as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "git");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(q('[data-sidebar-bot-row="cloud:scout"]')).toBeNull();
+
+    await act(async () => q('[aria-label="New or share"]')!.click());
+    const item = host.querySelector<HTMLButtonElement>("[data-plus-remove-empty-departments]")!;
+    expect(item).not.toBeNull();
+    expect(item.textContent).toContain("Remove empty departments");
+    expect(item.textContent).toContain("1");
+    await act(async () => { item.click(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(requests.filter((entry) => entry.url === "/api/sidebar-sections/empty")).toEqual([{
+      url: "/api/sidebar-sections/empty",
+      method: "DELETE",
+      body: { sections: ["TrulyEmpty"] },
+    }]);
   });
 });

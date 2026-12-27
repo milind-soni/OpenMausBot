@@ -1,5 +1,6 @@
 import type { Components } from 'react-markdown';
 import ReactMarkdown from 'react-markdown';
+import { gitConfig } from '@/lib/shared';
 
 const RELEASE_REPOSITORIES = [
   'milind-soni/OpenMausBot',
@@ -7,6 +8,8 @@ const RELEASE_REPOSITORIES = [
 ] as const;
 const RELEASES_PER_PAGE = 100;
 const MAX_RELEASE_PAGES = 10;
+/** The newest are written out here; the rest link to GitHub. */
+const IN_FULL = 5;
 const LEGACY_DRAFT_NOTES =
   /^Draft assembled by the release workflow from milind-soni\/OpenMausBot@([0-9a-f]{40})\. Edit these notes, then publish\.\s*$/i;
 
@@ -40,6 +43,10 @@ function displayDate(value: string) {
   }).format(new Date(value));
 }
 
+function shortDate(value: string) {
+  return new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', timeZone: 'UTC', year: 'numeric' }).format(new Date(value));
+}
+
 function parseVersion(tag: string): readonly [number, number, number] | null {
   const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(tag.trim());
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
@@ -56,15 +63,25 @@ function compareVersions(
   return 0;
 }
 
+const CHANGE = /^[*-] (.+?) by @([\w-]+(?:\[bot\])?) in (https:\/\/github\.com\/\S+\/pull\/(\d+))\s*$/;
+const KIND = /^(\w+)(?:\([^)]*\))?!?:\s*/;
+const INSIDE_WORK = new Set(['test', 'tests', 'chore', 'ci', 'build', 'refactor', 'docs', 'style']);
+
+/** GitHub's generated notes as people read them: no tooling comments, no work that changes nothing in the app, short links, thanks beside each change. */
 function releaseNotes(release: GitHubRelease) {
-  const body = release.body?.trim();
-  if (!body) return 'No release notes were provided for this build.';
-
-  const legacyDraft = LEGACY_DRAFT_NOTES.exec(body);
-  if (!legacyDraft) return body;
-
-  const commit = legacyDraft[1];
-  return `This build predates curated release notes. [View its source commit (${commit.slice(0, 7)})](https://github.com/milind-soni/OpenMausBot/commit/${commit}).`;
+  const body = release.body?.replace(/<!--[\s\S]*?-->/g, '').replace(/^#+ New Contributors[\s\S]*/m, '').trim();
+  if (!body || LEGACY_DRAFT_NOTES.test(body)) return '';
+  const lines = body.split(/\r?\n/).flatMap((line) => {
+    if (/^#+ (what's changed|other changes)\s*$/i.test(line) || /^\*\*(Full Changelog\*\*|npm:)/i.test(line)) return [];
+    const change = CHANGE.exec(line);
+    if (!change) return [line];
+    const [, title, author, url, number] = change;
+    if (INSIDE_WORK.has(KIND.exec(title)?.[1].toLowerCase() ?? '')) return [];
+    const words = title.replace(KIND, '');
+    const thanks = author === gitConfig.user || author.endsWith('[bot]') ? '' : ` Thanks, [@${author}](https://github.com/${author}).`;
+    return [`* ${words[0].toUpperCase()}${words.slice(1).replace(/\.$/, '')} ([#${number}](${url})).${thanks}`];
+  });
+  return lines.join('\n').trim();
 }
 
 async function fetchPublishedReleases(repository: string): Promise<GitHubRelease[]> {
@@ -128,32 +145,40 @@ export async function ReleaseChangelog() {
   if (releases.length === 0) {
     return (
       <p>
-        The live release history is temporarily unavailable.{' '}
-        <a href="https://github.com/milind-soni/OpenMausBot/releases">Browse releases on GitHub</a>.
+        The list can’t be loaded right now. <a href="https://github.com/milind-soni/OpenMausBot/releases">See the releases on GitHub</a>.
       </p>
     );
   }
 
+  const newest = releases.slice(0, IN_FULL), earlier = releases.slice(IN_FULL);
   return (
-    <div className="mt-8">
-      {releases.map((release) => {
-        const version = displayVersion(release);
+    <>
+      {newest.map((release) => {
+        const notes = releaseNotes(release);
         return (
-          <article className="mb-12" key={release.tag_name}>
-            <h2>
-              {version} — {displayDate(release.published_at!)}
+          <section key={release.tag_name} className="border-t border-line pt-2 pb-6 first:border-0 first:pt-0">
+            <h2 id={displayVersion(release)} className="mt-6 flex flex-wrap items-baseline gap-x-3">
+              {displayVersion(release)} <span className="text-[0.95rem] font-normal tracking-normal text-ink-3">{displayDate(release.published_at!)}</span>
             </h2>
-            <ReactMarkdown components={markdownComponents}>
-              {releaseNotes(release)}
-            </ReactMarkdown>
-            <p>
-              <a href={release.html_url} rel="noreferrer" target="_blank">
-                Full {version} release notes
-              </a>
-            </p>
-          </article>
+            {notes ? <ReactMarkdown components={markdownComponents}>{notes}</ReactMarkdown> : <p>Small fixes.</p>}
+            <p className="text-[0.88rem]"><a href={release.html_url} rel="noreferrer" target="_blank">Everything in {displayVersion(release)}</a></p>
+          </section>
         );
       })}
-    </div>
+      {earlier.length ? (
+        <>
+          <h2 id="earlier">Earlier releases</h2>
+          <ul className="not-prose mt-4 grid grid-cols-[repeat(auto-fill,minmax(11.5rem,1fr))] gap-x-6 text-[0.88rem]">
+            {earlier.map((release) => (
+              <li key={release.tag_name} className="border-t border-line">
+                <a href={release.html_url} rel="noreferrer" target="_blank" className="flex justify-between gap-3 py-1.5 text-ink-2 transition-colors hover:text-ink">
+                  <span className="font-medium">{displayVersion(release)}</span> <span className="text-ink-3">{shortDate(release.published_at!)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </>
   );
 }

@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { captureAnchor, cardBounds, displayFor, POINT_CARD } from "./point-panels.mjs";
+import { captureAnchor, cardBounds, displayFor, pageToWindowSize, POINT_CARD } from "./point-panels.mjs";
 import { CAPTURE } from "./fixtures/point-capture.mjs";
 import { MAIN, LEFT } from "./fixtures/point-capture.mjs";
+
+test("a zoomed page's reported size is scaled to window points, and a missing factor passes the size through", () => {
+  assert.deepEqual(pageToWindowSize(250, 63, 1.2), { width: 300, height: 75.6 });
+  assert.deepEqual(pageToWindowSize(250, 63, undefined), { width: 250, height: 63 });
+  assert.deepEqual(pageToWindowSize(250, 63, 0), { width: 250, height: 63 });
+});
 
 test("the input opens under what was pointed at, its left edge on it, else above; inside the work area", () => {
   const { inset, gap } = POINT_CARD;

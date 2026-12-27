@@ -24,6 +24,8 @@ on:
       - deploy/docker-compose.yml
       - scripts/server-installer.test.ts
       - .github/workflows/server-installer.yml
+      # .dockerignore keeps these out of the image.
+      - "!server/**/*.test.ts"
   workflow_dispatch:
   # Both Ubuntu versions every night on main; a pull request installs on 24.04 only.
   schedule:

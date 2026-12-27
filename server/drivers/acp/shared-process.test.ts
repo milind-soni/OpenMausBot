@@ -85,6 +85,7 @@ const exited = (child: ChildProcess) => new Promise<void>((resolve) => {
 
 afterEach(async () => {
   for (const instance of instances.splice(0)) await instance.dispose();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   started.clear();
@@ -264,6 +265,9 @@ describe("ACP threads sharing one agent process", () => {
   });
 
   describe("a session that ignores session/cancel", () => {
+    // Real pace until a test moves it past the five seconds a cancel gets.
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] }); });
+
     const promptsSent = async (f: Fixture, count: number) => {
       const sent = () => { try { return f.methods().filter((method) => method === "session/prompt").length; } catch { return 0; } };
       while (sent() < count) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -286,6 +290,7 @@ describe("ACP threads sharing one agent process", () => {
         next = f.instance.adapter.sendTurn({ threadId: "thread-a", text: "fixture", cwd: join(f.scratch, "thread-a"), approvalMode: "full" });
       });
       await f.instance.adapter.interruptTurn("thread-b");
+      await vi.advanceTimersByTimeAsync(5_000);
       expect((await stopped).done).toMatchObject({ ok: true, stopReason: "cancelled" });
       expect(child!.exitCode !== null || child!.signalCode !== null).toBe(true);
       expect((await other).done).toMatchObject({ ok: false });
@@ -302,11 +307,13 @@ describe("ACP threads sharing one agent process", () => {
       await promptsSent(f, 2);
       const [child] = f.spawned;
       await f.instance.adapter.interruptTurn("thread-a");
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await vi.advanceTimersByTimeAsync(200);
       await f.instance.adapter.interruptTurn("thread-b");
+      await vi.advanceTimersByTimeAsync(5_000);
       expect((await second).done).toMatchObject({ ok: true, stopReason: "cancelled" });
       expect(child!.exitCode !== null || child!.signalCode !== null).toBe(true);
       // Its session/close went unanswered when the process ended, so it settles once that request times out.
+      await vi.advanceTimersByTimeAsync(5_000);
       expect(await f.recorder.until((event) => event.type === "turn.completed" && event.threadId === "thread-a", 15_000))
         .toMatchObject({ ok: true, stopReason: "cancelled" });
     });
@@ -317,10 +324,15 @@ describe("ACP threads sharing one agent process", () => {
       const stopped = f.run("thread-b", { text: "HANG" });
       await promptsSent(f, 2);
       const [child] = f.spawned;
+      const writes = vi.spyOn(child!.stdin!, "write");
       const start = Date.now();
       await f.instance.adapter.interruptTurn("thread-b");
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(writes.mock.calls.join()).toContain('"session/cancel"');
+      expect(writes.mock.calls.join()).not.toContain('"session/close"');
+      await vi.advanceTimersByTimeAsync(500);
       expect((await stopped).done).toMatchObject({ ok: true, stopReason: "cancelled" });
-      expect(Date.now() - start).toBeGreaterThanOrEqual(5_500);
+      expect(Date.now() - start, "the agent takes 600 ms to confirm").toBeGreaterThanOrEqual(500);
       expect(child!.exitCode).toBeNull();
       expect((await f.run("thread-a")).done).toMatchObject({ ok: true });
       expect(f.spawned).toHaveLength(1);
@@ -332,6 +344,7 @@ describe("ACP threads sharing one agent process", () => {
       await promptsSent(f, 1);
       const [child] = f.spawned;
       await f.instance.adapter.interruptTurn("thread-a");
+      await vi.advanceTimersByTimeAsync(5_000);
       expect((await stopped).done).toMatchObject({ ok: true, stopReason: "cancelled" });
       expect(child!.exitCode !== null || child!.signalCode !== null).toBe(true);
     });
@@ -349,6 +362,7 @@ describe("ACP threads sharing one agent process", () => {
         return false;
       });
       await f.instance.adapter.interruptTurn("thread-a");
+      await vi.advanceTimersByTimeAsync(5_000);
       const { done, events } = await stopped;
       expect(done).toMatchObject({ ok: false });
       expect(events.some((event) => event.type === "runtime.error" && /could not be ended/.test(event.message))).toBe(true);

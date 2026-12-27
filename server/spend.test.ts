@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { billableFor, priceFor, type PriceList } from "./prices.ts";
-import { assertWithinBudget, monthToDateSpend, noteSpend, resetSpendAlertsForTests, resetSpendCacheForTests, spendAlertText, spendState, takeSpendAlert, type SpendState } from "./spend.ts";
+import { assertWithinBudget, monthToDateSpend, noteSpend, resetSpendAlertsForTests, resetSpendCacheForTests, setBudgetRefusal, spendAlertText, spendState, takeSpendAlert, type SpendState } from "./spend.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { appendUsage, flushUsageLedger } from "./usage-ledger.ts";
 
@@ -124,6 +124,10 @@ describe("spend against a monthly cap", () => {
       expect.objectContaining({ status: 409, code: "spend_cap", message: expect.stringContaining("$8.00"), resetsAt: Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) }),
     );
     expect(() => assertWithinBudget({ budgets: { monthlyUsd: 8 } }, dataDir, now, no)).not.toThrow();
+    setBudgetRefusal((resetsAt) => `again ${new Date(resetsAt).toISOString()}`);
+    try {
+      expect(() => assertWithinBudget({ budgets: { monthlyUsd: 8 } }, dataDir, now, yes)).toThrow(expect.objectContaining({ code: "spend_cap", message: "again 2026-10-01T00:00:00.000Z" }));
+    } finally { setBudgetRefusal(() => null); }
   });
 });
 

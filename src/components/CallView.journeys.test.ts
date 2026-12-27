@@ -37,7 +37,7 @@ const { GroupCallButton } = await import("./GroupCallView");
 const { LiveCallBar } = await import("./LiveCallBar");
 const { BotEditorStore, initialState, reducer } = await import("@/state/store");
 const { callMode, setCallMode } = await import("@/lib/call-mode");
-const { currentCall, endCall } = await import("@/lib/call");
+const { callThread, currentCall, endCall } = await import("@/lib/call");
 const { configureLiveMedia, liveMedia, resetLiveMedia } = await import("@/lib/live-call-media");
 const { cacheDesktopCapabilities, initialDesktopCapabilities } = await import("@/lib/desktop");
 
@@ -54,6 +54,7 @@ let invoked: Array<{ channel: string; args: unknown[] }>;
 let pageMic: "allowed" | "refused" | undefined;
 let liveKey: string;
 let microphone: "allowed" | "refused";
+let meetingStarts: boolean;
 
 function desktopApp(platform: Platform, page: "this-computer" | "my-cloud", roomSpeech = false): { bridge: Bridge; desktop: Desktop } {
   let bridge: Bridge | undefined;
@@ -210,6 +211,7 @@ beforeEach(() => {
   pageMic = undefined;
   liveKey = "";
   microphone = "allowed";
+  meetingStarts = false;
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
@@ -218,6 +220,7 @@ beforeEach(() => {
       if (!liveKey) return new Response(JSON.stringify({ error: KEY_NEEDED, needsKey: true }), { status: 409 });
       return new Promise<Response>(() => {});
     }
+    if (path === "/api/groups/room/meetings" && meetingStarts) return Response.json({ meeting: { id: "meeting-1", threadId: "thread-meeting" } }, { status: 201 });
     return new Response(JSON.stringify({ error: "not here" }), { status: 404 });
   });
   getUserMedia = vi.fn(async (_constraints: MediaStreamConstraints) => {
@@ -380,7 +383,47 @@ describe("calling a bot off the Mac", () => {
     expect(desktopApp("darwin", "this-computer", true).bridge.roomSpeech).toBeUndefined();
   });
 
-  it("shows a room's call button only on this computer's own page, and asks for a Fish Audio key on Linux", () => {
+  it("keeps the call button hidden on Team Cloud even with a Mac room bridge", () => {
+    open(desktopApp("darwin", "my-cloud", true));
+    roomHeader({ ...CLOUD, team: { id: "team", name: "Team" } } as AppState["config"]);
+    expect(callButton()).toBeNull();
+  });
+
+  it("starts a personal My Cloud meeting through the Mac room bridge", async () => {
+    meetingStarts = true;
+    open(desktopApp("darwin", "my-cloud", true));
+    roomHeader(CLOUD);
+    press(callButton());
+    await vi.waitFor(() => expect([currentCall(), callThread()]).toEqual(["room", "thread-meeting"]));
+    expect(pageState.error).toBeNull();
+    endCall();
+    expect(requests.find((request) => request.path === "/api/groups/room/meetings/meeting-1/end")?.body).toMatchObject({ unopened: true });
+  });
+
+  it("asks for a newer Mac app on a personal My Cloud instead of starting a call that would close", async () => {
+    const old = desktopApp("darwin", "my-cloud", true);
+    old.bridge = { ...old.bridge, roomSpeech: { ...old.bridge.roomSpeech!, ownCloud: undefined } };
+    open(old);
+    roomHeader(CLOUD);
+    expect(callButton()?.getAttribute("aria-label")).toBe("Update the Mac app to call here");
+    press(callButton());
+    expect(text()).toContain("Calls on My Cloud need a newer version of the Mac app. Update it, then try again.");
+    expect(requests.filter((request) => request.method !== "GET")).toEqual([]);
+    expect(currentCall()).toBeNull();
+
+    flushSync(() => root.render(null));
+    chat(CLOUD);
+    expect(callButton()?.getAttribute("aria-label")).toBe("Live call with Ada");
+    press(container.querySelector('[aria-label="Call mode"]'));
+    expect(menuItems()[0]?.getAttribute("aria-disabled")).toBe("true");
+    expect(menuItems()[0]?.textContent).toContain("Update the Mac app to call here");
+
+    flushSync(() => root.render(null));
+    roomHeader(SERVER);
+    expect(callButton()?.getAttribute("aria-label"), "another server").toBe("Call Standup");
+  });
+
+  it("hides remote room calls without a speech bridge and asks for a Fish Audio key on Linux", () => {
     roomHeader(CLOUD);
     expect(callButton()).toBeNull();
     for (const platform of ["darwin", "win32", "linux"] as const) {

@@ -8,8 +8,8 @@ export interface FakeHarness {
   port: number;
   /** Appends an event to the log; every open stream gets it. Returns its id. */
   emit(data: unknown): number;
-  /** How long the secret-card `provide` route waits before answering. */
-  provideWaitMs: number;
+  /** Called for each secret-card `provide` request with what answers it; by default it is answered at once. */
+  onProvide: (answer: () => void) => void;
   keepaliveMs: number;
   close(): Promise<void>;
 }
@@ -20,7 +20,7 @@ export const attachmentByte = (index: number) => (index * 7) % 256;
 export async function startFakeHarness(): Promise<FakeHarness> {
   const log: Array<{ id: number; text: string }> = [];
   const streams = new Set<ServerResponse>();
-  const state = { provideWaitMs: 0, keepaliveMs: 200 };
+  const state = { onProvide: (answer: () => void) => answer(), keepaliveMs: 200 };
   const write = (res: ServerResponse, event: { id: number; text: string }) => res.write(`id: ${event.id}\ndata: ${event.text}\n\n`);
 
   const server = createServer((req, res) => {
@@ -80,8 +80,7 @@ export async function startFakeHarness(): Promise<FakeHarness> {
     }
     if (req.method === "POST" && /\/secret-cards\/[\w-]+\/provide$/.test(path)) {
       req.resume();
-      const timer = setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end('{"provided":true}'), state.provideWaitMs);
-      return void res.on("close", () => clearTimeout(timer));
+      return state.onProvide(() => res.writeHead(200, { "content-type": "application/json" }).end('{"provided":true}'));
     }
     res.writeHead(404, { "content-type": "application/json" }).end('{"error":"not found"}');
   });
@@ -95,11 +94,11 @@ export async function startFakeHarness(): Promise<FakeHarness> {
       for (const res of streams) write(res, event);
       return event.id;
     },
-    get provideWaitMs() {
-      return state.provideWaitMs;
+    get onProvide() {
+      return state.onProvide;
     },
-    set provideWaitMs(value: number) {
-      state.provideWaitMs = value;
+    set onProvide(value: FakeHarness["onProvide"]) {
+      state.onProvide = value;
     },
     get keepaliveMs() {
       return state.keepaliveMs;

@@ -192,7 +192,7 @@ describe("phone push relay", () => {
     expect(apns.calls).toHaveLength(1);
   });
 
-  it("enforces both send rate limits in one D1 round trip (4 total for a push send)", async () => {
+  it("enforces both send rate limits in one D1 round trip (3 total for a push send)", async () => {
     const key = await apnsKey();
     const testEnv = await pushEnv(key.privateKeyPem);
     const apns = fakeApns();
@@ -201,7 +201,7 @@ describe("phone push relay", () => {
     expect((await register(worker, testEnv, credential)).status).toBe(200);
     const counted = countD1Trips(testEnv);
     expect((await send(worker, counted.env, credential)).status).toBe(202);
-    expect(counted.getTrips()).toBe(4);
+    expect(counted.getTrips()).toBe(3);
   });
 
   it("signs an ES256 provider token and sends a content-free alert", async () => {
@@ -230,6 +230,7 @@ describe("phone push relay", () => {
         "thread-id": "th_1",
         category: "OPENMAUS_APPROVAL",
         "interruption-level": "time-sensitive",
+        "mutable-content": 1,
       },
       omb: { v: 1, kind: "approval", botId: "bot_1", botName: "Scout", threadId: "th_1", roomId: "grp_1", roomName: "Launch", pairing: "pair-tag-1" },
       body: { v: 1, kind: "approval", botId: "bot_1", botName: "Scout", threadId: "th_1", roomId: "grp_1", roomName: "Launch", pairing: "pair-tag-1" },
@@ -419,7 +420,7 @@ it("only invites a paired phone to fetch an identified completed reply", () => {
   for (const change of [{ pairing: "" }, { notification: { ...request.notification, kind: "approval" } }]) {
     const generic = apnsPayload({ ...request, ...change }, preview);
     expect(generic).not.toHaveProperty("preview");
-    expect(generic.aps).not.toHaveProperty("mutable-content");
+    expect(generic.aps).toHaveProperty("mutable-content", 1);
   }
 });
 

@@ -1,7 +1,10 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { t } from "@/lib/i18n";
+import { useTeamShell } from "@/lib/team-shell";
 import { settingsLinkPage } from "../../shared/settings-link";
+import { ConnectHere } from "./lazy-views";
 import { isSettingsPage } from "./settings/settings-pages";
-import { useStoreDispatch } from "@/state/store-select";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 export { isUseMyComputerUrl } from "../../shared/use-my-computer";
 /** A published page's link in a message opens like its card's Open. */
@@ -28,4 +31,27 @@ export function SettingsLink({ href, children }: { href: string; children?: Reac
 /** A Use my Mac link in an older bot message, as plain text. */
 export function UseMyComputerLink({ children }: { children?: ReactNode }) {
   return <span className="break-words">{children}</span>;
+}
+
+const TEAM_PAGE = /\/team\/[^/?#]+(?:\/apps)?$/;
+export const CONNECT_SPOT = "inline-flex flex-wrap items-center gap-2 align-middle";
+export const CONNECT_PILL = "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-ink/[0.09] px-3 align-middle text-[14px] leading-5 text-ink hover:bg-ink/[0.14] outline-none focus-visible:outline-2 focus-visible:outline-focus touch:h-10 touch:px-4";
+
+/** A message's link; one to the page where a bot sends this person to connect their own account is a Connect button. */
+export const withConnect = (href: string, link: ReactNode, messageId?: string): ReactNode => (TEAM_PAGE.test(href) ? <ConnectLink href={href} messageId={messageId}>{link}</ConnectLink> : link);
+
+/** Until the button's code is here its shape holds the place, and if it never comes the link stays a link. */
+function ConnectLink({ href, messageId, children }: { href: string; messageId?: string; children: ReactNode }) {
+  const shell = useTeamShell();
+  const here = useStoreSelector(({ config }) => {
+    const team = config?.team, page = team?.cloudPage && `${team.cloudPage}/team/${encodeURIComponent(team.id)}`;
+    return Boolean(page) && (href === page || href === `${page}/apps`);
+  });
+  const button = shell && here;
+  const [code, setCode] = useState<"coming" | "here" | "gone">("coming");
+  useEffect(() => {
+    if (button) void ConnectHere.preload().then(() => setCode("here"), () => setCode("gone"));
+  }, [button]);
+  if (!button || code === "gone") return children;
+  return code === "here" ? <ConnectHere messageId={messageId} /> : <span className={CONNECT_SPOT}><span className={CONNECT_PILL}>{t("connectors.action.connect")}</span></span>;
 }

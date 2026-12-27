@@ -115,6 +115,7 @@ export class RoomTurnDeadline {
   observe(e: RuntimeEvent): void {
     const at = this.discountSleep();
     if (ROOM_TURN_PROGRESS.has(e.type)) this.progressed(at);
+    if ((e.type === "request.opened" || e.type === "request.resolved") && e.blocking === false) return;
     if (e.type === "request.opened" || e.type === "turn.wait_started") this.waiting(true, at);
     else if (e.type === "request.resolved" || e.type === "turn.wait_ended") this.waiting(false, at);
     else if ((e.type === "item.started" || e.type === "item.completed") && e.itemType === "tool" && e.itemId) {

@@ -44,7 +44,7 @@ const botsOf = async (who: Who) => (await team.as(tokens[who], "GET", "/api/bots
 const notices = async (who: Who) => (((await team.as(tokens[who], "GET", "/api/inbox")).body.rows ?? []) as Array<{ kind: string; text: string }>).filter((row) => row.kind === "notice").map((row) => row.text);
 
 /** The real renderer on the team's Cloud, signed in as one person, and what they do with it. */
-async function openAs(who: Who, size: readonly [string, string], query = "") {
+async function openAs(who: Who, size: readonly [string, string], query = "", advanced = false) {
   const preview = await mountPreview({ info: { url: team.base } }, { entry: "/scripts/testing/threads-preview.tsx", route: "/__threads.html", title: "Private until shared",
     logLevel: "warn", proxyHeaders: { ...fx.edge, authorization: `Bearer ${tokens[who]}` } });
   // agent-browser 0.37 refuses a socket path over 103 bytes, and it lives under this home.
@@ -55,7 +55,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
   await browser("set", "viewport", ...size);
   const evaluate = async <T>(js: string) => (await browser("eval", js)).result as T;
   await browser("open", new URL("/package.json", preview.previewUrl).href);
-  await evaluate(`(() => { for (const notice of ${JSON.stringify(NOTICES)}) localStorage.setItem(notice, "1"); return true; })()`);
+  await evaluate(`(() => { for (const notice of ${JSON.stringify(NOTICES)}) localStorage.setItem(notice, "1"); localStorage.setItem("omb-advanced-mode", "${advanced ? 1 : 0}"); return true; })()`);
   await browser("open", `${preview.previewUrl}${query}`);
   await evaluate(`(() => { window.__pageErrors = []; window.addEventListener("error", (event) => window.__pageErrors.push(String(event.error?.stack ?? event.message).slice(0, 1500))); return true; })()`);
   const until = (js: string, timeout = 60_000) => expect.poll(() => evaluate<boolean>(`Boolean(${js})`), { timeout, interval: 400 }).toBe(true).catch(async (cause: unknown) => {
@@ -99,7 +99,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
     async openBot(id: string) {
       await evaluate(DISMISS);
       await click(`[data-sidebar-bot-row="${id}"]`);
-      await until(`document.querySelector('textarea[placeholder^="Message"]')`);
+      await until(`document.querySelector('textarea[aria-label^="Message"]')`);
     },
     async openList() {
       await evaluate(DISMISS);
@@ -107,7 +107,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
       await until(`document.querySelector('button[aria-label="Open bot list"][aria-expanded="true"]')`, 30_000);
     },
     async say(text: string) {
-      await evaluate(`(() => { const field = document.querySelector('textarea[placeholder^="Message"]'); field.focus();
+      await evaluate(`(() => { const field = document.querySelector('textarea[aria-label^="Message"]'); field.focus();
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, ${JSON.stringify(text)});
         field.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
       await browser("press", "Enter");
@@ -147,7 +147,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
     team = fx.team!;
     for (const who of Object.keys(PEOPLE) as Who[]) tokens[who] = (await team.pair({ email: address(who), role: PEOPLE[who] })).token!;
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(tokens.olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(tokens.olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     for (const who of Object.keys(PEOPLE) as Who[]) {
       await team.as(tokens[who], "PUT", "/api/me/welcome", { welcomed: true });
       const own = (await botsOf(who)).find((bot) => bot.defaultBot?.person === address(who))!;
@@ -184,7 +184,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
     expect([(quotes as Bot & { createdBy?: string }).createdBy, quotes.yourAccess], "he looks after it").toEqual([address("rui"), "edit"]);
     for (const admin of ["olive", "ada"] as const) expect((await botsOf(admin)).find((bot) => bot.id === quotes.id)?.yourAccess, admin).toBe("edit");
 
-    await rui.until(`document.querySelector('[data-sidebar-bot-row="${quotes.id}"]') && document.querySelector('textarea[placeholder^="Message"]')`);
+    await rui.until(`document.querySelector('[data-sidebar-bot-row="${quotes.id}"]') && document.querySelector('textarea[aria-label^="Message"]')`);
     await expect.poll(rui.audience, { timeout: 30_000 }).toBe("me:Private · only you");
     await expect.poll(rui.sharedWith, { timeout: 30_000 }).toBe("private");
     expect(await rui.faces(), "no face and no mark beside Share").toEqual([]);
@@ -288,15 +288,15 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
     };
     const closeMenu = async () => { await rui.browser("press", "Escape"); await rui.until("!document.querySelector('[data-bot-menu]')"); };
 
-    expect((await menu(quotes.id)).find(([label]) => label === "Delete"), "shared with everyone: shown, with why").toEqual(["Delete", true, "Only an admin can delete a shared bot. Stop sharing it first."]);
+    expect((await menu(quotes.id)).find(([label]) => label === "Delete bot"), "shared with everyone: shown, with why").toEqual(["Delete bot", true, "Only an admin can delete a shared bot. Stop sharing it first."]);
     await rui.shot("17-rui-menu-shared-bot-delete-is-admins-desktop");
     await closeMenu();
-    expect((await menu(scout)).some(([label]) => label === "Delete"), "no Delete on a bot he does not look after").toBe(false);
+    expect((await menu(scout)).some(([label]) => label === "Delete bot"), "no Delete on a bot he does not look after").toBe(false);
     await closeMenu();
 
-    expect((await menu(scratch)).find(([label]) => label === "Delete")?.slice(0, 2)).toEqual(["Delete", false]);
+    expect((await menu(scratch)).find(([label]) => label === "Delete bot")?.slice(0, 2)).toEqual(["Delete bot", false]);
     await rui.shot("18-rui-menu-own-bot-delete-desktop");
-    await rui.evaluate(`[...document.querySelectorAll('[data-bot-menu] button')].find((item) => item.textContent.trim() === "Delete").click(); true`);
+    await rui.evaluate(`[...document.querySelectorAll('[data-bot-menu] button')].find((item) => item.textContent.trim() === "Delete bot").click(); true`);
     await rui.until(`document.querySelector('[role="alertdialog"]')`);
     await rui.shot("19-rui-delete-confirm-desktop");
     await rui.evaluate(`[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => /delete/i.test(button.textContent)).click(); true`);
@@ -313,7 +313,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
     await rui.ready();
     await rui.openList();
     await rui.click(`[data-sidebar-bot-row="${quotes.id}"]`);
-    await rui.until("document.querySelector('textarea[placeholder^=\"Message\"]') && document.querySelector('[data-header-share]')");
+    await rui.until("document.querySelector('textarea[aria-label^=\"Message\"]') && document.querySelector('[data-header-share]')");
     await expect.poll(rui.sharedWith, { timeout: 30_000 }).toBe("people");
     expect(await rui.faces(), "one count for the two people").toEqual(["more:Marta, Ben"]);
     expect(await rui.fits("[data-header-share]"), "who it is shared with and Share are on screen").toBe(true);
@@ -340,7 +340,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
   }, hostTimeout(420_000));
 
   it("an admin's Templates form says who can use the new bot, preset to Just me; choosing Everyone in Acme shares it from the start", async () => {
-    const rui = await openAs("ada", DESKTOP);
+    const rui = await openAs("ada", DESKTOP, "", true); // Templates is in the + menu in Advanced mode only
     await rui.ready();
     const addFromTemplates = async (everyone: boolean) => {
       const before = new Set((await botsOf("ada")).map((bot) => bot.id));

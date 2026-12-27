@@ -276,10 +276,17 @@ function companionRequest(target, options, session, onResponse) {
       );
     },
   }, onResponse);
-  const deadline = AbortSignal.timeout(30_000);
-  const expire = () => upstream.destroy(new Error("The remote computer did not answer"));
-  const clear = () => deadline.removeEventListener("abort", expire);
-  deadline.addEventListener("abort", expire, { once: true });
+  // Counted from the last bytes that left: a large upload on a slow line lasts as long as it needs. Up to 2 MiB of it are
+  // still on their way when the last ones leave. A line that is gone ends sooner, with its session.
+  const upload = Number(options.headers?.["content-length"]) > 256 * 1024;
+  const deadline = setTimeout(() => upstream.destroy(new Error("The remote computer did not answer")), upload ? 120_000 : 30_000);
+  deadline.unref();
+  const moved = () => deadline.refresh();
+  const clear = () => {
+    upstream.off("drain", moved).off("finish", moved);
+    clearTimeout(deadline);
+  };
+  upstream.on("drain", moved).on("finish", moved);
   upstream.once("response", clear);
   upstream.once("upgrade", clear);
   upstream.once("close", clear);

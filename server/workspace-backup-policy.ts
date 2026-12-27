@@ -1,5 +1,6 @@
 import { cpSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { ATOMIC_TEMP } from "./atomic.ts";
 import { parseStoredConfig } from "./config.ts";
 import { inSecretFolder } from "./secret-folder.ts";
 
@@ -135,9 +136,10 @@ export function backupScopeExcluded(path: string, coreOnly?: boolean): boolean {
   return Boolean(coreOnly) && /^(?:task-workspaces|vm-home|vm-homes)(?:\/|$)/i.test(path);
 }
 
-/** True when a walk path (archive-relative or physical source-relative) is excluded from export. */
+/** True when a walk path (archive-relative or physical source-relative) is excluded from export. The server keeps saving
+ * small files of its own while an export runs: a save's temp file is gone a moment after the walk lists it. */
 export function excludedWalkPath(path: string, coreOnly?: boolean): boolean {
-  return excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) ||
+  return ATOMIC_TEMP.test(path) || excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) ||
     backupScopeExcluded(path, coreOnly) || ephemeralWorkspaceTokenPath(path) ||
     redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path);
 }
@@ -300,7 +302,7 @@ export function topLevelLinksOut(root: string): FollowedTopLevelLink[] {
   const links: FollowedTopLevelLink[] = [];
   for (const name of readdirSync(root)) {
     const source = join(root, name);
-    if (!lstatSync(source).isSymbolicLink()) continue;
+    if (!lstatSync(source, { throwIfNoEntry: false })?.isSymbolicLink()) continue;
     let target: string;
     try { target = realpathSync(source); } catch { continue; }
     if (pathUnder(root, target) === undefined && pathUnder(target, root) === undefined) links.push({ name, target });

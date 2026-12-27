@@ -484,18 +484,29 @@ export class McpOAuthManager {
     return this.renewable(name, record) ? null : record.tokens.expiresAt;
   }
 
+  /** When the person signed in, for a sign-in that holds `access` and can be renewed (0: signed in before this was kept):
+   * the same through every renewal, another once they sign in again. Null for any other. */
+  renewableSince(name: string, url: string, access: string): number | null {
+    [name, url] = this.keyOf(name, url);
+    const record = this.store.get(name, url);
+    if (record?.state !== "signed-in" || record.tokens?.access !== access || !this.renewable(name, record)) return null;
+    return record.signedInAt ?? 0;
+  }
+
   /** The server refused this sign-in's token on a real call (HTTP 401): it is refreshed now, or, when nothing can refresh
-   * it, the sign-in has ended. A token refused again right after a refresh is left as it is. */
-  async tokenRefused(name: string, url: string): Promise<McpTokenRefusal> {
+   * it, the sign-in has ended. A token refused again right after a refresh is left as it is. `refused`: the token that
+   * call carried; when the sign-in holds another by now, that one is as good as a refresh. */
+  async tokenRefused(name: string, url: string, refused?: string): Promise<McpTokenRefusal> {
     // Per entry, not per sign-in: one Google service refusing says nothing yet about the others that share it.
     const entry = JSON.stringify([name, url]);
     [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
     if (!record || record.state !== "signed-in" || !record.tokens) return record?.state === "needs-sign-in" ? "ended" : "unknown";
+    if (refused !== undefined && refused !== record.tokens.access) return "refreshed";
     const renewed = this.renewedAfterRefusal.get(entry);
     if (renewed !== undefined && Date.now() - renewed < REFUSED_RENEW_MS) return "again";
-    this.renewedAfterRefusal.set(entry, Date.now());
     const { outcome } = await this.renew(name, record, true);
+    if (outcome === "refreshed") this.renewedAfterRefusal.set(entry, Date.now());
     return outcome === "refreshed" ? "refreshed" : outcome === "rejected" || outcome === "expired" ? "ended" : "unknown";
   }
 
@@ -916,6 +927,7 @@ export class McpOAuthManager {
         tokenEndpoint: flow.meta.tokenEndpoint,
         ...(flow.meta.revocationEndpoint ? { revocationEndpoint: flow.meta.revocationEndpoint } : {}),
         tokens,
+        signedInAt: Date.now(),
         ...(google?.account ? { account: google.account } : {}),
       });
       return null;
@@ -949,6 +961,11 @@ export function withoutPendingSignIn(
     !isUrlServer(server) || manager.authState(name, server.url) !== "needs-sign-in"));
 }
 
+/** A server's saved headers with the sign-in's token as their Authorization. */
+export const signedInHeaders = (headers: Record<string, string>, token: string): Record<string, string> => ({
+  ...Object.fromEntries(Object.entries(headers).filter(([key]) => key.toLowerCase() !== "authorization")), Authorization: `Bearer ${token}`,
+});
+
 export async function withMcpSignIn(
   servers: Record<string, McpServerSpec>,
   manager: McpOAuthManager,
@@ -958,8 +975,7 @@ export async function withMcpSignIn(
       if (!isUrlServer(server) || manager.authState(name, server.url) !== "signed-in") return [name, server];
       const token = await manager.accessToken(name, server.url);
       if (!token) return null;
-      const headers = Object.fromEntries(Object.entries(server.headers).filter(([key]) => key.toLowerCase() !== "authorization"));
-      return [name, { ...server, headers: { ...headers, Authorization: `Bearer ${token}` } }];
+      return [name, { ...server, headers: signedInHeaders(server.headers, token) }];
     },
   ));
   const out: Record<string, McpServerSpec> = {};

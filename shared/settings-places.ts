@@ -1,42 +1,47 @@
 // Written by scripts/gen-settings-places.ts from Settings' own index and the English catalog; edit those, then run it.
 
 /** A real place in Settings, as the person reads it in English. `advanced`: only Advanced mode shows it; `simplePath`:
- * where Simple mode shows it instead. `only`: the one kind of place or app it shows on. `note`: what it is and the state
- * it depends on, said with the path. */
+ * where Simple mode shows it instead. `teamPath`: where a team's simple layout has it, when that is another place;
+ * `teamAdvanced`: that layout has it only in Advanced mode. `only`: the one kind of place or app it shows on. `note`: what
+ * it is and the state it depends on, said with the path. */
 export interface SettingsPlace {
   id: string;
   path: string;
   words: string[];
   advanced?: true;
   simplePath?: string;
+  teamPath?: string;
+  teamAdvanced?: true;
   only?: string;
   note?: string;
 }
 
 export const SETTINGS_HOW_TO_OPEN = "Settings opens from the menu under the person's name at the bottom of the sidebar (or Cmd+, on a Mac, Ctrl+, elsewhere). Its first entry is named after the place (This computer, My Cloud, or the server's name).";
+export const SETTINGS_HOW_TO_OPEN_TEAM = "Settings opens from the menu under the person's name at the foot of the list (or Cmd+, on a Mac, Ctrl+, elsewhere).";
 
 export const SETTINGS_PLACES = [
-  {"id":"page:overview","path":"Settings → (the place's own name, at the top)","words":["overview","place","status","version","domain","address","sidebar"]},
+  {"id":"page:overview","path":"Settings → (the place's own name, at the top)","words":["overview","place","status","version","domain","address","sidebar"],"teamAdvanced":true},
   {"id":"page:devices","path":"Settings → Devices","words":["devices","device","my devices","all devices","device map","map","computers","laptops","servers","mac mini","vps","cloud","private network","tailnet","add a device","add device","phone","phones","phone & devices","pair","pairing","qr","code","iphone","android","mobile","tablet","wifi","wi-fi","anywhere","relay","remote","companion","tailscale","connect your phone","get the phone app","pair a device","this server","remote access","office network","on-prem","on premises","network connector","connector","intranet","internal sites"]},
   {"id":"page:ai","path":"Settings → AI","words":["ai","models","model providers","providers","engines","api keys","keys","key","claude","codex","openai","anthropic","ollama","lm studio","local model"]},
   {"id":"page:bots","path":"Settings → You and your bots","words":["all bots","bots","about you","about me","profile","new bots","defaults","effort","limits","rules"],"advanced":true},
   {"id":"page:desktops","path":"Settings → Desktops & browser","words":["bot desktops","computer","desktop","desktops","browser","built-in browser","proxy","socks5","private desktop","sandbox","docker","podman","container","vps","own server","cloud desktops"],"advanced":true},
   {"id":"page:vault","path":"Settings → Vault","words":["vault","password","passwords","login","logins","secrets","1password","2fa"]},
-  {"id":"page:usage","path":"Settings → Spending","words":["spending","usage","cost","costs","tokens","money","runs","export csv"]},
+  {"id":"page:usage","path":"Settings → Spending","words":["spending","usage","cost","costs","tokens","money","runs","export csv"],"teamPath":"the Team page (the menu under the person's name → Team, for admins), under Spending"},
   {"id":"page:transfer","path":"Settings → Import & export","words":["import","export","backup","backups","restore","grok","grok bot","move from","bring"]},
   {"id":"page:storage","path":"Settings → Storage","words":["storage","disk","disk space","space","full","free space","volume","what uses space","cache","downloads"],"only":"a MausBot Cloud's Settings, for its owner or admins"},
   {"id":"page:data","path":"Settings → Data","words":["data","storage","attachments","activity","audit"],"advanced":true},
-  {"id":"page:people","path":"Settings → People","words":["people","members","invite","roles","bot access","sharing","team"],"only":"a team's or a self-hosted server's Settings, for admins"},
+  {"id":"page:people","path":"Settings → People","words":["people","members","invite","roles","bot access","sharing","team"],"teamPath":"the Team page (the menu under the person's name → Team, for admins)","only":"a team's or a self-hosted server's Settings, for admins"},
+  {"id":"page:customers","path":"Settings → Customers","words":["customers","customer","tenants","tenant","sdk","keys","platform","stop access"],"only":"a server that runs bots for customers through the SDK, for its admins"},
   {"id":"page:installations","path":"Settings → Installations","words":["installations","fleet","clients","tenants"],"only":"a server that manages installations"},
   {"id":"page:features","path":"Settings → Features","words":["features","turn off","turn on","hide","skill burger","skill burgers","tabs","thread tabs"]},
   {"id":"page:account","path":"Settings → Your account","words":["account","sign in","log in","log out","sign out","email","organization","mausbot cloud"]},
   {"id":"page:plan","path":"Settings → Plan & billing","words":["plan","billing","subscription","invoice","receipt","payment","card","upgrade","trial","cancel","refund","usage & billing","mausbot cloud","weekly","limits"]},
-  {"id":"page:app","path":"Settings → This app","words":["this app","updates","update","version","help","about","servers","your computers","environments","diagnostics","logs","tour"]},
+  {"id":"page:app","path":"Settings → This app","words":["this app","updates","update","version","help","about","servers","your computers","environments","diagnostics","logs","tour"],"teamPath":"Settings → General"},
   {"id":"page:general","path":"Settings → General","words":["general","language","typing","send","enter","notifications","sounds","startup","login","talk"],"advanced":true},
   {"id":"page:voice","path":"Settings → Voice","words":["voice","speech","speech to text","transcription","dictation","mic","microphone","whisper","parakeet","local model","offline","show and tell"],"only":"the Mac app on Apple silicon, on this computer's own page"},
   {"id":"page:appearance","path":"Settings → Appearance","words":["appearance","theme","skin","looks","dark mode","light mode","font","chat width","layout","threads","pins"]},
   {"id":"page:privacy","path":"Settings → Privacy","words":["privacy","off the grid","stealth","analytics","usage analytics","usage data","telemetry","tracking","@devs","check-in"]},
-  {"id":"add-device","path":"Settings → Devices → Add a device","words":["add a device","add device","new device","add a computer","add a server","add a phone","connect a device"]},
+  {"id":"add-device","path":"Settings → Devices → Add a device","words":["add a device","add device","new device","add a computer","add a server","add a phone","connect a device"],"teamAdvanced":true},
   {"id":"office-network","path":"Settings → Devices → Office network","words":["office network","connector","office","intranet","internal sites"],"only":"a team's or a self-hosted server's Settings, for admins"},
   {"id":"private-network","path":"Settings → Devices → Private network","words":["tailscale","tailnet","private network","vpn"],"only":"the desktop app, on this computer's own page"},
   {"id":"pair","path":"Settings → Devices → Phones and tablets → Add a phone","words":["phone","pair","pairing","qr","iphone","android","this server","pair a device","connect your phone","code","mobile","tablet","companion","get the phone app"]},
@@ -44,26 +49,26 @@ export const SETTINGS_PLACES = [
   {"id":"wifi","path":"Settings → Devices → How your phone reaches this computer → Same Wi-Fi","words":["wifi","wi-fi","lan","local network"],"only":"the desktop app, on this computer's own page"},
   {"id":"relay","path":"Settings → Devices → How your phone reaches this computer → Anywhere, through MausBot","words":["anywhere","relay","away"],"only":"the desktop app, on this computer's own page"},
   {"id":"keep-awake","path":"Settings → Devices → How your phone reaches this computer → Keep this computer awake","words":["sleep","awake","overnight","scheduled"],"only":"the desktop app, on this computer's own page"},
-  {"id":"wake-automations","path":"Automations, in the sidebar","words":["keep this computer awake for scheduled automations","awake"]},
+  {"id":"wake-automations","path":"Automations, in the sidebar","teamPath":"Automations (the menu under the person's name)","words":["keep this computer awake while bots work and for scheduled automations","awake"]},
   {"id":"always-on","path":"Settings → Devices → Always-on home → Use this computer as an always-on home","words":["always on","always-on","home server","spare computer","mac mini","mini","server at home","run all day","24/7","open at login","awake"],"only":"the desktop app, on this computer's own page"},
   {"id":"add-always-on","path":"Settings → Devices → Always-on home → Add a Mac mini or other always-on computer","words":["add a mac mini","add mac mini","add a computer","add always-on computer","mac mini","mini","home server","spare computer","move my bots"],"only":"the desktop app, on this computer's own page"},
   {"id":"other-computers","path":"Settings → Devices → Private network → Let my other computers connect","words":["tailscale","other computers","another computer","other computer","my other computer","your other computers","computer","computers","laptop","desktop","mac","pc","share","tailnet","connect to another computer","connect to a server"],"only":"the desktop app, on this computer's own page"},
   {"id":"https-address","path":"Settings → Devices → How your phone reaches this computer → HTTPS address","words":["https","web address","https address"],"advanced":true,"only":"the desktop app, on this computer's own page"},
-  {"id":"domain","path":"Settings → (the place's own name, at the top) → Address","words":["domain","dns","https","custom domain"],"advanced":true,"only":"a Cloud's or server's own page"},
-  {"id":"sidebar-color","path":"Settings → (the place's own name, at the top) → In the sidebar → Icon color","words":["color","colour","tint","cloud color"]},
-  {"id":"sidebar-picture","path":"Settings → (the place's own name, at the top) → In the sidebar → Sidebar picture","words":["wallpaper","background","sidebar image","picture","banner","image"]},
-  {"id":"show-helper","path":"Settings → (the place's own name, at the top) → In the sidebar → Show the helper in the sidebar","words":["helper","starter","default bot"]},
+  {"id":"domain","path":"Settings → (the place's own name, at the top) → Address","words":["domain","dns","https","custom domain"],"advanced":true,"teamAdvanced":true,"only":"a Cloud's or server's own page"},
+  {"id":"sidebar-color","path":"Settings → (the place's own name, at the top) → In the sidebar → Icon color","words":["color","colour","tint","cloud color"],"teamAdvanced":true},
+  {"id":"sidebar-picture","path":"Settings → (the place's own name, at the top) → In the sidebar → Sidebar picture","words":["wallpaper","background","sidebar image","picture","banner","image"],"teamAdvanced":true},
+  {"id":"show-helper","path":"Settings → (the place's own name, at the top) → In the sidebar → Show the helper in the sidebar","words":["helper","starter","default bot"],"teamAdvanced":true},
   {"id":"providers","path":"Settings → AI → Providers","words":["ollama","lm studio","local model","model providers","models","engines","claude","codex","sign in","subscription","cli","kimi","cursor","hidden providers","unhide"]},
   {"id":"keys","path":"Settings → AI → Other services","words":["api keys","api key","keys","key","openai","anthropic","xai","openrouter","router","base url","mistral","minimax","groq","cerebras","deepseek","opencode","composio","elevenlabs","default voice","read aloud voice","live call voice","voice for all bots"]},
   {"id":"external-memory","path":"Settings → Features → External memory","words":["hindsight","memory","long-term memory","remember","recall","memory provider","partner"]},
   {"id":"backup-model","path":"Settings → AI → Backup model → Automatic recovery","words":["backup model","fallback","recovery"],"advanced":true},
   {"id":"continue-after-limit","path":"Settings → AI → When a usage limit is reached → Continue by itself when the limit resets","words":["usage limit","limit reset","continue","resume","quota"],"advanced":true},
   {"id":"routing","path":"Settings → AI → Routing and extraction","words":["decision and extraction","decision","extraction","routing","who answers","jev","typesafe","cloudflare","workers ai"],"advanced":true},
-  {"id":"meeting-decisions","path":"Settings → AI → Routing and extraction → Who answers in meetings","words":["meeting","voice meeting","jev"],"advanced":true,"only":"the desktop app"},
+  {"id":"meeting-decisions","path":"Settings → AI → Routing and extraction → Who answers in meetings","words":["meeting","voice meeting","jev"],"advanced":true},
   {"id":"images","path":"Settings → AI → Images","words":["image generation","images","generate","picture"],"advanced":true},
   {"id":"videos","path":"Settings → AI → Video generation","words":["video generation","videos","video","clip","clips"],"advanced":true},
-  {"id":"about-you","path":"Settings → You and your bots → About you","words":["name","my name","photo","avatar","picture","profile","profile picture","about me","rules","rules for every bot"],"advanced":true},
-  {"id":"away-emails","path":"Settings → You and your bots → About you → Email me when I'm away","words":["away","emails","email me"],"advanced":true},
+  {"id":"about-you","path":"Settings → You and your bots → About you","words":["name","my name","photo","avatar","picture","profile","profile picture","about me","rules","rules for every bot"],"advanced":true,"teamPath":"Settings → Your account → About you"},
+  {"id":"away-emails","path":"Settings → You and your bots → About you → Email me when I'm away","words":["away","emails","email me"],"advanced":true,"teamPath":"Settings → Your account → Email me when I'm away"},
   {"id":"new-bots","path":"Settings → You and your bots → New bots","words":["defaults","effort","reasoning","preset","share as preset"],"advanced":true},
   {"id":"remote-teammates","path":"Settings → You and your bots → Teammates on other servers","words":["other servers","remote","another server","bot api key","teammates"],"advanced":true},
   {"id":"limits","path":"Settings → You and your bots → Limits","words":["group turns","timeout","tool time limit","parallel threads","concurrency","keep warm"],"advanced":true},
@@ -78,10 +83,10 @@ export const SETTINGS_PLACES = [
   {"id":"saved-steps","path":"Settings → Desktops & browser → Repeat computer tasks without AI","words":["repeat","saved steps","without ai"],"advanced":true},
   {"id":"vault","path":"Settings → Vault","words":["password","passwords","login","logins","secrets","1password","2fa","totp"]},
   {"id":"masked-words","path":"Settings → Vault → Masked words","words":["masked","mask","masked words","hidden words","••••••","redact","scrub","unmask","reveal"]},
-  {"id":"spending","path":"Settings → Spending","words":["spending","cost","costs","tokens","money","usage"]},
-  {"id":"mausbot-mcp","path":"Settings → Import & export → MCP → MausBot MCP","words":["mcp","mausbot mcp","claude code","agent","connector","agents","codex","cursor","chatgpt","grok bot","mcp link","mcp server","hand off","tasks from"],"note":"The link comes from the desktop app, on this computer's own page. On any other page the row says to open This computer's Settings there."},
+  {"id":"spending","path":"Settings → Spending","words":["spending","cost","costs","tokens","money","usage"],"teamPath":"the Team page (the menu under the person's name → Team, for admins), under Spending"},
+  {"id":"mausbot-mcp","path":"Settings → Import & export → MCP → MausBot MCP","words":["mcp","mausbot mcp","claude code","agent","connector","agents","codex","cursor","chatgpt","grok bot","mcp link","mcp server","hand off","tasks from"],"teamAdvanced":true,"note":"The link comes from the desktop app, on this computer's own page. On any other page the row says to open This computer's Settings there."},
   {"id":"grok-move","path":"Settings → Import & export → Bring things in → Move from Grok Bot","words":["grok","grok bot","move from","import","bring","another app"]},
-  {"id":"ai-apps","path":"Settings → Import & export → Bring things in → From your AI apps","words":["import","bring","skills","mcp","claude code","codex","cursor","gemini","hermes","openclaw"]},
+  {"id":"ai-apps","path":"Settings → Import & export → Bring things in → From your AI apps","words":["import","bring","skills","mcp","claude code","codex","cursor","gemini","hermes","openclaw"],"teamAdvanced":true},
   {"id":"backup-import","path":"Settings → Import & export → Bring things in → Import backup","words":["restore","import","bring","backup","backups","bring back"]},
   {"id":"bring-in","path":"Settings → Import & export → Bring things in","words":["import","move from","bring"]},
   {"id":"backup-export","path":"Settings → Import & export → Take things out → Export full backup","words":["backup","backups","export","full backup","download"]},
@@ -90,17 +95,17 @@ export const SETTINGS_PLACES = [
   {"id":"move","path":"Settings → Import & export → Move to My Cloud","words":["keep here","move back","bring back","move to cloud"],"only":"the desktop app, on this computer's own page","note":"it is the switch \"Keep this computer's bots on this computer\", shown only with a My Cloud of the person's own; off, this computer's bots move there. A Team plan's Cloud is a team, not My Cloud: there is no one-step move into it, and this computer's bots stay and keep working here. To bring bots from another app into the team, switch to the team's Cloud and use its Settings → Import & export → Bring things in (Move from Grok Bot, or From your AI apps). Never suggest Import backup on a team's Cloud: it replaces everything there"},
   {"id":"storage","path":"Settings → Data → Storage","words":["attachments","clear attachments","event log","cleanup","retention"],"advanced":true},
   {"id":"activity","path":"Settings → Data → Activity","words":["activity","audit","audit log","history","who did what"],"advanced":true,"only":"MausBot in a browser"},
-  {"id":"members","path":"Settings → People → Members","words":["invite","roles","admins"],"only":"a team's or a self-hosted server's Settings, for admins"},
-  {"id":"bot-access","path":"Settings → People → Bot access","words":["who can","share","permissions"],"only":"a team's or a self-hosted server's Settings, for admins"},
+  {"id":"members","path":"Settings → People → Members","words":["invite","roles","admins"],"teamPath":"the Team page (the menu under the person's name → Team, for admins)","only":"a team's or a self-hosted server's Settings, for admins"},
+  {"id":"bot-access","path":"Settings → People → Bot access","words":["who can","share","permissions"],"teamPath":"Share, at the top of the bot's chat","only":"a team's or a self-hosted server's Settings, for admins"},
   {"id":"account","path":"Settings → Your account","words":["sign in","log in","log out","sign out","email","account","mausbot cloud"]},
   {"id":"organization","path":"Settings → Your account → Organization","words":["company","organisation","managed"],"only":"a company's managed MausBot"},
   {"id":"emails","path":"Settings → Your account → Emails from MausBot","words":["newsletter","product updates","email updates"],"only":"the desktop app"},
   {"id":"plan","path":"Settings → Plan & billing","words":["billing","subscription","invoice","receipt","payment","card","upgrade","plan","trial","cancel","cancel plan","cancel subscription","cancel trial","unsubscribe","refund","usage & billing","manage subscription"]},
   {"id":"together","path":"Settings → Plan & billing → This computer and My Cloud together","words":["together","one list","both places","cloud bots","sidebar"]},
   {"id":"this-week","path":"Settings → Plan & billing → This week","words":["usage","weekly","limits","cloud desktop hours","voice replies"]},
-  {"id":"updates","path":"Settings → This app → Updates","words":["update","version","check for updates","release","automatic updates","auto update","turn off updates","stop updates"],"only":"the desktop app"},
-  {"id":"your-computers","path":"Settings → This app → Your computers","words":["servers","connect to another computer","connect to a server","environments","switch"],"only":"the desktop app"},
-  {"id":"help","path":"Settings → This app → Help","words":["help center","feedback","diagnostics","logs","tour","welcome tour"]},
+  {"id":"updates","path":"Settings → This app → Updates","words":["update","version","check for updates","release","automatic updates","auto update","turn off updates","stop updates"],"teamPath":"Settings → General → Updates","only":"the desktop app"},
+  {"id":"your-computers","path":"Settings → This app → Your computers","words":["servers","connect to another computer","connect to a server","environments","switch"],"teamPath":"Settings → General → Your computers","only":"the desktop app"},
+  {"id":"help","path":"Settings → This app → Help","words":["help center","feedback","diagnostics","logs","tour","welcome tour"],"teamPath":"Settings → General → Help"},
   {"id":"language","path":"Settings → General → Language","words":["language","translate"],"advanced":true,"simplePath":"Settings → This app → Language"},
   {"id":"voice-model","path":"Settings → Voice → Voice model","words":["voice model","speech model","whisper","parakeet","install a model","delete a model","on this mac","offline dictation","transcribe"],"only":"the Mac app on Apple silicon, on this computer's own page"},
   {"id":"send-key","path":"Settings → General → Send messages with","words":["enter","return","shift+enter","new line","keyboard"],"advanced":true},
@@ -117,15 +122,16 @@ export const SETTINGS_PLACES = [
   {"id":"bubbles","path":"Settings → Appearance → Use the bot's color for my messages","words":["message color","my messages","bubbles"]},
   {"id":"tool-calls","path":"Settings → Appearance → Chat","words":["tool calls","this run","chat width","font","typeface","text size","font size","larger text"]},
   {"id":"layout","path":"Settings → Appearance → Layout","words":["show your computers","rail","window frame","title bar","threads","tools layout","pinned","circles","universal pins","pinned panels"],"advanced":true},
-  {"id":"skill-burger-switch","path":"Settings → Features → Skill Burger","words":["skill burger","skill burgers","burger","saved runs","workflows"]},
-  {"id":"thread-tabs","path":"Settings → Features → Thread tabs","words":["tabs","threads"]},
+  {"id":"skill-burger-switch","path":"Settings → Features → Skill Burger","words":["skill burger","skill burgers","burger","saved runs","workflows"],"teamAdvanced":true},
+  {"id":"thread-tabs","path":"Settings → Features → Thread tabs","words":["tabs","threads"],"teamAdvanced":true},
+  {"id":"team-layout","path":"Settings → Features → Simple team layout","words":["team layout","sidebar","earlier layout"],"only":"a team's or a self-hosted server's Settings, for admins"},
   {"id":"suggested-replies","path":"Settings → Features → Suggested replies","words":["suggestions","autocomplete","next reply","tab"]},
-  {"id":"promotions","path":"Settings → Features → Promotional messages","words":["ads","offers","upgrade messages","sponsor"]},
-  {"id":"apps","path":"the Apps panel (Connect apps, at the bottom of the sidebar)","words":["apps","gmail","slack","calendar","notion","connect app","integrations"]},
-  {"id":"bot-settings","path":"a bot's own Settings (click the bot's name at the top of its chat)","words":["a bot's own settings","approvals","safety","routines","memory","bot's notifications"]},
-  {"id":"shortcuts","path":"the keyboard shortcut list (the menu under the person's name → Keyboard shortcuts)","words":["keyboard shortcuts","hotkeys","cheat sheet"]},
-  {"id":"advanced-mode","path":"Settings → Advanced mode (the switch at the bottom of the list of pages)","words":["advanced","simple","advanced mode","simple mode","more settings"]},
-  {"id":"sidebar","path":"the sidebar","words":["sidebar","order","pin","group","archive"]},
+  {"id":"promotions","path":"Settings → Features → Promotional messages","words":["ads","offers","upgrade messages","sponsor"],"teamAdvanced":true},
+  {"id":"apps","path":"the Apps panel (Connect apps, at the bottom of the sidebar)","teamPath":"Apps (the round button beside the person's name, at the foot of the list)","words":["apps","gmail","slack","calendar","notion","connect app","integrations"]},
+  {"id":"bot-settings","path":"a bot's own Settings (click the bot's name at the top of its chat)","teamPath":"a bot's own settings (click the bot's name at the top of its chat, then Bot settings)","words":["a bot's own settings","approvals","safety","routines","memory","bot's notifications"]},
+  {"id":"shortcuts","path":"the keyboard shortcut list (the menu under the person's name → Keyboard shortcuts)","teamPath":"the keyboard shortcut list (the menu under the person's name → Help → Keyboard shortcuts)","words":["keyboard shortcuts","hotkeys","cheat sheet"]},
+  {"id":"advanced-mode","path":"Settings → Advanced mode (the switch at the bottom of the list of pages)","teamPath":"Settings → General → Advanced mode","words":["advanced","simple","advanced mode","simple mode","more settings"]},
+  {"id":"sidebar","path":"the sidebar","teamPath":"the list at the start of the window (a right click on a row opens its menu)","words":["sidebar","order","pin","group","archive"]},
 ] as const satisfies readonly SettingsPlace[];
 
 export type SettingsPlaceId = (typeof SETTINGS_PLACES)[number]["id"];

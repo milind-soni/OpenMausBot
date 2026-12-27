@@ -1,0 +1,58 @@
+---
+title: Usage and spending
+description: See what each bot uses, and set a limit.
+---
+
+**Settings** → **Spending** shows what your bots used, what it cost, and what is left of your plans. Or ask any bot:
+
+<Prompt>How much of my Claude limit is left, and when does it reset?</Prompt>
+
+<Shot name="spending" alt="Spending over the last 30 days: the total, the estimated value on plans, and the daily chart" />
+
+## Read the numbers
+
+- **On plan** means you aren’t billed for it. The amount is what the same work would cost with an API key.
+- **Tokens** are the small pieces of text an AI reads and writes. Switch to them to compare bots fairly.
+- **Breakdown** shows which bot, model, person or automation used the most.
+- **Runs** lists each task. Open one to see every step and its cost.
+- **Export CSV** gives you a spreadsheet of the period you chose.
+
+## See what’s left of your plan
+
+**AI plan limits**, on the same page, shows your 5-hour and weekly limits and when they reset. It covers Claude, ChatGPT, Google Gemini, Grok (SuperGrok) and OpenCode Go.
+
+Two can’t be read here. If you connected with **Continue with ChatGPT**, look at [ChatGPT’s usage page](https://chatgpt.com/#settings/Usage). For Grok Build, use [Cursor’s dashboard](https://cursor.com/dashboard).
+
+## When you reach a limit
+
+The chat tells you, with the time it resets and a button to continue then. If the bot has [a backup AI](/docs/providers#keep-working-when-you-reach-a-limit), that takes over instead.
+
+## Set a cap
+
+A cap stops bots before they use more than you planned. None is set at first.
+
+<Steps>
+<Step>
+On the **Spending** page, find **Usage caps**.
+</Step>
+<Step>
+Under **What a reached cap stops**, choose unattended work only, such as automations, or everything, your own messages too.
+</Step>
+<Step>
+Enter an amount per day or per month, for all bots together. **Add a cap for a bot** limits one bot. Then press **Save**.
+</Step>
+</Steps>
+
+A bot always finishes what it’s doing. Work starts again when the day or month ends, at midnight UTC. If you use a plan, set the cap in tokens: dollars are only an estimate there.
+
+## Use less
+
+- Start a new conversation for a new subject. An AI reads the whole conversation again with every message.
+- Give simple jobs a smaller model, and leave **Thinking** on **Auto**.
+- Let automations run less often. Once a day uses far less than every hour.
+- Switch off [MCP servers](/docs/connected-apps/mcp#choose-who-uses-it) a bot doesn’t need. More tools make every message longer.
+- [**Check before done**](/docs/bots/approvals#have-answers-checked) and **Suggested replies** use some of your plan too.
+
+<Prompt to="MausBot" face="mausbot">List my automations and how often each one runs. Which could run less often?</Prompt>
+
+[MausBot Cloud](/docs/cloud) has allowances of its own, such as hours on a cloud desktop. A team can also set [a monthly spend limit](/docs/teams/admin).

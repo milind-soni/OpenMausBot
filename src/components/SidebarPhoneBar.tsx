@@ -15,7 +15,7 @@ import { UpdateIndicator } from "./UpdateIndicator";
 
 /** The phone's bottom bar: a round button for the tools that are rows in the desktop sidebar, and a search pill. */
 export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
-  const { activeView, pluginsOpen } = useStoreSelector((state) => ({ activeView: state.activeView, pluginsOpen: state.pluginsOpen }), sameFields);
+  const { activeView, finderOpen, pluginsOpen } = useStoreSelector((state) => ({ activeView: state.activeView, finderOpen: Boolean(state.skillsFinder), pluginsOpen: state.pluginsOpen }), sameFields);
   const dispatch = useStoreDispatch();
   const input = useRef<HTMLInputElement>(null);
   const automationsNeedYou = useAutomationsNeedYou();
@@ -34,7 +34,7 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
       key: "skills",
       label: t("sidebar.nav.skills"),
       icon: <Sparkles size={18} />,
-      active: activeView === "skills",
+      active: finderOpen,
       onSelect: () => dispatch({ type: "showSkills" }),
     },
     {

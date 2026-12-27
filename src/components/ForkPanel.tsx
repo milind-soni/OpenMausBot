@@ -11,9 +11,13 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 import { t } from "@/lib/i18n";
 import { ChatView } from "./ChatView";
 import { GroupView } from "./GroupView";
+import { QuickActionsInMenuContext } from "./message-menu";
 import { openInboxWork } from "@/state/inbox";
 import { RoomTopicsDrawer } from "./room-feed/RoomTopicsDrawer";
 import { ThreadPanelHeading } from "./room-feed/ThreadPanelHeading";
+import { useTeamShell } from "@/lib/team-shell";
+import { ROUND_BUTTON } from "./team/look";
+import { TeamHeader } from "./team/TeamHeader";
 import { useRoomFeedHere } from "./room-feed/use-room-feed";
 import { useThreadTurnStart } from "./room-feed/thread-turn-start";
 import { useRoomWorkStatuses } from "./room-feed/use-room-work";
@@ -48,7 +52,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
   }, sameFields);
   const asideRef = useRef<HTMLElement>(null);
   const focusedLoad = useRef<string | undefined>(undefined);
-  const beside = useRoomFeedHere();
+  const beside = useRoomFeedHere(), shell = useTeamShell();
   const inboxOpen = useInboxPanel().open;
   // Beside the Inbox the thread starts narrower, so the chat keeps the 440 it has beside any other side panel, and a
   // width dragged there is kept apart from the one without the Inbox.
@@ -90,7 +94,8 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     working: groupTask.working ?? false, busyBotId: groupTask.busyBotId ?? null,
     turnStartedAt, pinnedCwd: groupTask.pinnedCwd, pinnedMessageId: groupTask.pinnedMessageId } : null;
   const fork = !beside || Boolean(task?.origin);
-  const label = fork ? t("chat.forkPanel") : t("room.thread.panel");
+  const replies = shell && !fork && Boolean(group);
+  const label = replies ? t("room.feed.replies") : fork ? t("chat.forkPanel") : t("room.thread.panel");
   const close = () => {
     if (feedRoomId) rememberRoomThread(viewer, feedRoomId, null);
     dispatch({ type: "closeForkPanel" });
@@ -129,7 +134,11 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
         onPointerCancel={resize.onResizeEnd}
         className="absolute inset-y-0 start-0 z-30 w-1.5 cursor-col-resize hover:bg-accent/40 focus-visible:bg-accent/60"
       />}
-      {beside ? (
+      {replies ? (
+        <TeamHeader end={<button type="button" data-thread-close="" aria-label={t("room.replies.close")} title={t("room.replies.close")} className={ROUND_BUTTON} onClick={close}><X size={16} aria-hidden="true" /></button>}>
+          <h2 data-replies-heading="" className="truncate text-[15px] leading-5 text-ink">{label}</h2>
+        </TeamHeader>
+      ) : beside ? (
         <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
           {inPlace && group && <button type="button" aria-label={t("room.thread.backToFeed", { name: groupDisplayName(group) })} title={t("room.thread.backToFeed", { name: groupDisplayName(group) })}
             data-thread-back="" className="ui-icon-button shrink-0" onClick={close}><ArrowLeft size={16} aria-hidden="true" /></button>}
@@ -165,9 +174,11 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
               {t("chat.retry")}
             </button>
           </div>
-          : openedBot ? <ChatView key={panel.threadId} bot={openedBot} inForkPanel />
-            : openedGroup ? <GroupView key={panel.threadId} group={openedGroup} inForkPanel bare={beside} />
-              : <p className="p-4 text-sm text-ink-secondary">{t("chat.forkUnavailable")}</p>}
+          : <QuickActionsInMenuContext value={!inPlace}>
+            {openedBot ? <ChatView key={panel.threadId} bot={openedBot} inForkPanel />
+              : openedGroup ? <GroupView key={panel.threadId} group={openedGroup} inForkPanel bare={beside} />
+                : <p className="p-4 text-sm text-ink-secondary">{t("chat.forkUnavailable")}</p>}
+          </QuickActionsInMenuContext>}
       </div>
       {topicsOpen && group && <RoomTopicsDrawer group={group} work={works} selected={panel.threadId} trigger={topicsRef} onPick={pickTopic} onClose={closeTopics} />}
     </aside>

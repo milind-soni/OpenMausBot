@@ -241,7 +241,7 @@ describe("reviewed Chief team setup", () => {
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { model: "gpt" } }]))
       .toThrow(/^operations\.0\.fields: Unrecognized key: "model"\. It takes chiefOfStaff, name, title, description, soul, soulAppend, cwd, section, modelSelection, fallback, mcpServers\.$/);
     expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { reason: "Requested", operations: [{ action: "update", botId: h.peer.id, fields: { title: "Lead" } }], teams: [] } }))
-      .toThrow(/^Unrecognized key: "teams"\. It takes reason, newTeams, operations\.$/);
+      .toThrow(/^Unrecognized key: "teams"\. It takes reason, newTeams, renameTeams, deleteEmptyTeams, sectionOrder, operations\.$/);
   });
   it("names where a wrong action or a missing fields object is, for a model shown a shortened schema", () => {
     const h = harness();
@@ -252,7 +252,9 @@ describe("reviewed Chief team setup", () => {
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { modelSelection: { instanceId: "codex" } } }]))
       .toThrow(/^operations\.0\.fields\.modelSelection\.model: .+\. It takes instanceId, model, effort, variant\.$/);
     expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { operations: [{ action: "update", botId: h.peer.id, fields: { title: "Lead" } }] } }))
-      .toThrow(/^reason: .+\. It takes reason, newTeams, operations\.$/);
+      .toThrow(/^reason: .+\. It takes reason, newTeams, renameTeams, deleteEmptyTeams, sectionOrder, operations\.$/);
+    expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { reason: "Rename", renameTeams: [{ old: "Work", to: "Ops" }] } }))
+      .toThrow(/It takes from, to\.$/);
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { section: "x".repeat(61) } }])).toThrow(/^operations\.0\.fields\.section: [^.]+$/);
   });
   it("rejects unknown models, foreign teams, missing specialists and duplicate names", () => {
@@ -897,5 +899,22 @@ describe("a Chief making bots, whatever the plan", () => {
   it("still holds the workspace's own ceiling", () => {
     const app = full(97);
     expect(() => app.propose([specialist("Scout"), specialist("Writer")])).toThrow(expect.objectContaining({ status: 409, message: "This setup exceeds the workspace bot limit" }));
+  });
+});
+
+describe("a setup whoever is behind it may not have done", () => {
+  it("is refused before a card or a bot is made, whatever the bot may do on its own", async () => {
+    for (const grant of [null, "level"] as const) {
+      const h = harness();
+      h.autoApply.mockReturnValue(grant as DirectApply | null);
+      const args = { botId: h.chief.id, threadId: h.chief.threadId, plan: { reason: "Requested specialist setup", operations: [specialist("Scout", "Work")], newTeams: [] } };
+      const seen: string[] = [];
+      await expect(h.service.submit({ ...args, refusal: (request) => { seen.push(...request.operations.map((one) => one.action)); return "Only admins of Acme can make bots."; } }))
+        .rejects.toMatchObject({ status: 403, message: "Only admins of Acme can make bots." });
+      expect(seen).toEqual(["create"]);
+      expect(h.apply).not.toHaveBeenCalled();
+      expect(h.messages).toEqual([]);
+      expect(await h.service.submit({ ...args, refusal: () => null })).toMatchObject({ applied: grant !== null });
+    }
   });
 });

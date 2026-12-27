@@ -163,4 +163,30 @@ describe("room thread summaries", () => {
     expect(summary.latest?.[0]).toEqual({ text: `${"x".repeat(199)}\u{1F600}`, speaker: { botId: "kiwi" }, at: expect.any(Number) });
     expect(summary.latest?.[1]).toMatchObject({ text: "x".repeat(200), clipped: true });
   });
+
+  it("leaves out what the server wrote in a person's place when only what was said is asked for", () => {
+    add("p", person("Work on this board item now. Give a clear result", { sender: { name: "Handoff" } }));
+    const done = add("p", answer("kiwi", "z".repeat(900), { attachments: [{ kind: "file", path: "/a", mime: "text/csv", name: "a.csv" }] }));
+    add("q", person("Every Friday: post the numbers", { origin: "routine" } as Partial<Message>));
+    add("r", person("From a customer", { sender: { name: "Ivy" }, via: "api" }));
+    add("r", person("Mine", { sender: { id: "ada", name: "Ada" } }));
+    const [p, q, r] = roomThreadSummaries(["p", "q", "r"], true);
+    expect(p).toMatchObject({ first: { speaker: { botId: "kiwi" }, at: done.at, attached: true }, replies: 0 });
+    expect(q.first).toBeNull();
+    expect(r).toMatchObject({ first: { text: "From a customer" }, replies: 1 });
+    expect(roomThreadSummaries(["p"])[0], "other modes count as before").toMatchObject({ first: { speaker: { person: { name: "Handoff" } } }, replies: 1 });
+  });
+
+  it("carries a long answer to the longer limit, and what stands in place of one", () => {
+    add("s", person("Start"));
+    add("s", answer("kiwi", "w".repeat(1_200)));
+    add("t", person("Start"));
+    const refused = add("t", { role: "bot", kind: "activity", from: { botId: "kiwi", name: "Kiwi", color: "blue" }, tool: { name: "The limit is reached", ok: false } });
+    add("u", person("Start"));
+    add("u", { role: "bot", kind: "activity", tool: { name: "Bash", ok: false, itemId: "call-1" } });
+    const [s, t, u] = roomThreadSummaries(["s", "t", "u"], true);
+    expect(s.latest?.[0]).toMatchObject({ clipped: true, text: "w".repeat(1_000) });
+    expect(t).toMatchObject({ replies: 0, excuse: { speaker: { botId: "kiwi" }, at: refused.at, tool: { name: "The limit is reached" } } });
+    expect(u, "a step that failed is no answer").not.toHaveProperty("excuse");
+  });
 });

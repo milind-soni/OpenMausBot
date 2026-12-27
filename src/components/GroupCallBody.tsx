@@ -215,7 +215,7 @@ function ActiveGroupCall({ group, members }: GroupCallProps) {
 
   const endpointMs = useRef(micOptions.endpointMs);
   endpointMs.current = micOptions.endpointMs;
-  useRoomSpeech(nativeRoom, group.id, group.threadId, phase === "listening" && !muted, endpointMs, setNote, false, meeting?.id);
+  useRoomSpeech(nativeRoom, group.id, group.threadId, phase === "listening" && !muted, endpointMs, setNote, dispatch, false, meeting?.id);
 
   const hush = useCallback(() => {
     finishPartial();

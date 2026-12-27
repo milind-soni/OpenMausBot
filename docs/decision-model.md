@@ -131,14 +131,19 @@ message.
   became Auto, or else its first member. That is what a lead-mode room does
   today.
 
-**Who answers in meetings.** In a voice meeting on This computer, Jev picks
+**Who answers in meetings.** In a voice meeting on This computer or My Cloud, Jev picks
 the speaker for a line that names nobody when the meeting's own AI can't. It
 has its own switch, `decider.jobs.meetingRouting`, and only Jev decides here:
 your own Jev key first, else a signed-in, paid Cloud Pro or Max plan, which
 needs no key. With your own key the switch follows **Who answers in rooms**
 until you set it. With a plan it stays off until you turn it on, and it does
 not wait on the master switch. A plan's access on This computer covers
-meetings only; typed rooms there still need your own key.
+meetings only. Typed rooms there still need your own key. On My Cloud,
+the same switch asks the included relay with the `meetingRouting` seam, which
+Cloud answers for paid Pro and Max plans only. Any refusal (402 for another
+plan or a trial, 400 from a Cloud service that doesn't know the seam yet) counts
+as no answer, and the meeting's own AI chooses. The Cloud's page isn't told its
+plan, so the setting names the plans.
 
 @mentions, `@everyone`, team goals and the other responder modes never ask
 the decision model. The message is appended and the send returns straight away; the answer

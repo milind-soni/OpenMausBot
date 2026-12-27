@@ -40,12 +40,12 @@ export function usageExportHref(range: { from: string; to: string }): string {
   return `/api/usage.csv?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`;
 }
 
-export function fetchTraces(range: { from: string; to: string }, offset = 0): Promise<TraceList> {
-  return api(`/api/usage/traces?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&offset=${offset}&limit=50`);
+export function fetchTraces(range: { from: string; to: string }, offset = 0, signal?: AbortSignal): Promise<TraceList> {
+  return api(`/api/usage/traces?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&offset=${offset}&limit=50`, { signal });
 }
 
-export function fetchTrace(id: string, at?: number): Promise<TraceDetail> {
-  return api(`/api/usage/traces/${encodeURIComponent(id)}${at ? `?at=${Math.round(at)}` : ""}`);
+export function fetchTrace(id: string, at?: number, signal?: AbortSignal): Promise<TraceDetail> {
+  return api(`/api/usage/traces/${encodeURIComponent(id)}${at ? `?at=${Math.round(at)}` : ""}`, { signal });
 }
 
 type TimeUnit = "millisecond" | "second" | "minute" | "hour";

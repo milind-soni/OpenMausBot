@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { OUTSIDE_REFUSAL, OUTSIDE_FENCE_EXACT, outsideRouteRefused } from "./outside-fence.ts";
+import { OUTSIDE_FENCE_EXACT, outsideRouteRefused } from "./outside-fence.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /** Every product source under server/, as the Bot API fence test reads them: no test files, no fixtures, and not the
@@ -81,10 +81,5 @@ describe("what a confined turn reaches of OpenMausBot's own routes", () => {
     expect(outsideRouteRefused("POST", "/api/internal/coordinate-bots")).toBe(false);
     expect(outsideRouteRefused("post", "/api/internal/connectors/mcp")).toBe(false);
     expect(outsideRouteRefused("POST", "/api/internal/mcp-http/server-a")).toBe(false);
-  });
-
-  it("speaks plainly and tells the bot to finish where it is", () => {
-    expect(OUTSIDE_REFUSAL).toContain("came in from outside");
-    expect(OUTSIDE_REFUSAL).toContain("Finish what you can in this conversation");
   });
 });

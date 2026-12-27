@@ -150,6 +150,7 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
       env: {
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
         HOME: home, USERPROFILE: home, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
         // The admins this server starts with, so a patch that asks for a different list is refused by the environment.
         OMB_SIGNIN_EMAILS: [BOSS, RAY].join(","),

@@ -4,7 +4,7 @@ import { userErrorThrown } from "../user-errors.ts";
 // A goal in a one-on-one chat, run as a room of one: the bot leads and does the work itself, one turn at a time.
 import { randomUUID } from "node:crypto";
 
-import { failedTurnTool } from "../../shared/failed-turn.ts";
+import { failedTurnRow as failedTurnTool } from "../limit-lines.ts";
 import type { HandoffView, HostTurnResult } from "../coordinator.ts";
 import { GROUP_GOAL_WAIT_MAX_MS, parseGroupGoalDecision, runGoalRun, type GoalRunEnd, type GoalStepOutcome, type GoalStepResult } from "../group-goal-run.ts";
 import { OUTSIDE, workOrigin, type WorkOrigin } from "../peer-provenance.ts";

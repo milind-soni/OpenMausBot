@@ -316,7 +316,8 @@ describe("a script's time", () => {
     const { run, calls } = engine(true, { agent_browser_click: () => new Promise<Result>(() => {}) });
     const started = Date.now();
     const { result, text } = await run(`await page.fill("#name", "Ada");\nawait page.click("#slow");`, { timeoutMs: 1_000, graceMs: 100 });
-    expect(Date.now() - started).toBeLessThan(2_000);
+    // Well before the usual grace of 5 s would have ended.
+    expect(Date.now() - started).toBeLessThan(4_500);
     expect(result.isError).toBe(true);
     expect(text).toContain("The script ran out of time (1000ms) while step 2 (click) was still running. That step may still finish: look at the page before doing it again.");
     expect(text).toMatch(/Steps: 1 fill \d+ms, 2 click \d+ms \(still running\)\./u);

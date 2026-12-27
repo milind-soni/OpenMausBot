@@ -179,6 +179,8 @@ export type RuntimeEvent = RuntimeEventBase &
     | {
         type: "request.opened";
         requestType: "permission" | "question";
+        /** The engine keeps working while this is open, so the turn does not wait on the person. */
+        blocking?: false;
         tool: string;
         summary: string;
         /** Fixed `chat.notice.*` summary words beside their English fallback; absent for provider-authored text. */
@@ -225,6 +227,8 @@ export type RuntimeEvent = RuntimeEventBase &
     | {
         type: "request.resolved";
         behavior: "allow" | "deny" | "answer";
+        /** As on the request it settles. */
+        blocking?: false;
         /** who decided: a person, auto mode, the ask's own timeout, the
          * harness (turn ended / settings changed), or nobody — the answerer
          * was already gone and the action never ran */

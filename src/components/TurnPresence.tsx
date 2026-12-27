@@ -101,6 +101,7 @@ export function TurnPresence({
   cardLabel,
   className,
   reserve = false,
+  close = false,
 }: {
   avatar: ReactNode;
   visible: boolean;
@@ -127,6 +128,8 @@ export function TurnPresence({
   /** Keeps the line's room while it is gone, so the rows above it rest where it will push them and nothing moves when
    * it comes or goes. */
   reserve?: boolean;
+  /** The team layout's line: as high as the face, at the bubbles' own edge. */
+  close?: boolean;
 }) {
   const [mounted, setMounted] = useState(visible);
   const [presencePhase, setPhase] = useState<"think" | "answer" | "out">(answering ? "answer" : "think");
@@ -183,8 +186,9 @@ export function TurnPresence({
   const now = phrases && phrases.length > 0 ? phrases : null;
   // Shown in the commit that makes it visible, not a frame later: the rows above it take their places once.
   const shown = mounted || visible;
+  const rowHeight = close ? "h-7" : PRESENCE_ROW_HEIGHT;
   const { current, previous } = useRotatingPhrase(now ?? NOTHING, phase ?? now?.[0] ?? "", seed, shown && showWorking && now !== null);
-  if (!shown) return reserve ? <div aria-hidden="true" data-turn-tail="" className={cn(PRESENCE_ROW_HEIGHT, className)} /> : null;
+  if (!shown) return reserve ? <div aria-hidden="true" data-turn-tail="" className={cn(rowHeight, className)} /> : null;
   const status = showWorking && simple ? (
     <span id={statusId} className="flex min-w-0 items-baseline gap-x-1.5 text-[14px] leading-[22px] text-ink-tertiary" data-turn-status>
       <span className="turn-phrase turn-phrase-quiet relative grid min-w-0" title={hover} data-turn-now={now ? "" : undefined}>
@@ -239,7 +243,7 @@ export function TurnPresence({
       <div
         title={simple && showWorking ? [lead, since !== null ? formatElapsed(Date.now() - since) : null, detail ?? (now ? current : null), size].filter(Boolean).join(" · ") : undefined}
         className={cn(
-          simple ? cn("flex min-w-0 max-w-full items-center gap-2 ps-2", PRESENCE_ROW_HEIGHT) : "flex min-w-0 max-w-full items-center gap-2",
+          simple ? cn("flex min-w-0 max-w-full items-center gap-2", !close && "ps-2", rowHeight) : "flex min-w-0 max-w-full items-center gap-2",
           phaseNow === "think" && "turn-mascot-in",
           phaseNow === "out" && "turn-mascot-out",
         )}

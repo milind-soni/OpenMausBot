@@ -18,7 +18,7 @@ import { askToUseYourComputer, resolveYourComputerAsk, YourComputerDeclined } fr
 import { liveDenialMessage } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { acceptedSendMatch, directSendKey, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
-import { _queuedCount, cancelSteeredMessage, drainSteeredMessages, queuedSteeredMessage, queuedSteerSnapshot, queueSteeredMessage } from "../steer-queue.ts";
+import { _queuedCount, cancelSteeredMessage, drainSteeredMessages, queuedSteeredMessage, queuedSteerSnapshot, queueSteeredMessage, STEER_HOLD_MS } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { sendingSession } from "../sending-sessions.ts";
 import { ownersLine, ownWindowLine, settingsSessionLine } from "../own-window-sends.ts";
@@ -295,6 +295,79 @@ describe("steering the held bot queue", () => {
   });
 });
 
+describe("steering beside a queued command", () => {
+  it.each(["refused", "steered"] as const)("keeps the order they were sent in when the turn ends while the steer is on its way (%s)", async (outcome) => {
+    const ran: string[] = [];
+    const drain = () => drainSteeredMessages(f.store, (_botId, threadId, prompt) => {
+      ran.push(prompt);
+      f.store.setTaskActivity(f.bot.id, threadId, "working");
+    });
+    const f: Awaited<ReturnType<typeof fixture>> = await fixture({
+      liveTurn: () => "turn",
+      pendingComputerSelection: () => false,
+      engineSteersImages: () => false,
+      handoffs: { current: () => undefined, steered: vi.fn() },
+      clearUnattended: vi.fn(),
+      drainQueuedSends: () => drain(),
+      runningTurnInstance: () => ({ instanceId: "claude", adapter: { capabilities: { queueing: true, agentsMcp: true }, steer: async () => {
+        f.store.setTaskActivity(f.bot.id, f.threadId, "idle");
+        drain();
+        return outcome;
+      } } }),
+    });
+    f.store.setTaskActivity(f.bot.id, f.threadId, "working");
+    const ordinary = queueSteeredMessage(f.bot.id, f.threadId, "use euros");
+    const command = queueSteeredMessage(f.bot.id, f.threadId, "/swarm two shops");
+    try {
+      await f.steerQueued(ordinary.id);
+      expect(ran).toEqual([outcome === "refused" ? "use euros" : "/swarm two shops"]);
+      expect(_queuedCount(f.threadId)).toBe(outcome === "refused" ? 1 : 0);
+    } finally {
+      cancelSteeredMessage(f.bot.id, command.id, f.threadId);
+    }
+  });
+
+  it("runs the command that waits when the engine never answers the steer", async () => {
+    const ran: string[] = [];
+    let answer!: (outcome: "steered") => void, sent!: () => void;
+    const steering = new Promise<void>((resolve) => { sent = resolve; });
+    const drain = () => drainSteeredMessages(f.store, (_botId, threadId, prompt) => {
+      ran.push(prompt);
+      f.store.setTaskActivity(f.bot.id, threadId, "working");
+    });
+    const f: Awaited<ReturnType<typeof fixture>> = await fixture({
+      liveTurn: () => "turn",
+      pendingComputerSelection: () => false,
+      engineSteersImages: () => false,
+      handoffs: { current: () => undefined, steered: vi.fn() },
+      clearUnattended: vi.fn(),
+      drainQueuedSends: () => drain(),
+      runningTurnInstance: () => ({ instanceId: "claude", adapter: { capabilities: { queueing: true, agentsMcp: true }, steer: () => {
+        sent();
+        return new Promise((resolve) => { answer = resolve; });
+      } } }),
+    });
+    f.store.setTaskActivity(f.bot.id, f.threadId, "working");
+    const ordinary = queueSteeredMessage(f.bot.id, f.threadId, "use euros");
+    const command = queueSteeredMessage(f.bot.id, f.threadId, "/swarm two shops");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const reply = f.steerQueued(ordinary.id);
+      await steering;
+      f.store.setTaskActivity(f.bot.id, f.threadId, "idle");
+      drain();
+      expect(ran).toEqual([]);
+      vi.advanceTimersByTime(STEER_HOLD_MS);
+      expect(ran).toEqual(["/swarm two shops"]);
+      answer("steered");
+      await reply;
+    } finally {
+      vi.useRealTimers();
+      cancelSteeredMessage(f.bot.id, command.id, f.threadId);
+    }
+  });
+});
+
 describe("POST /api/threads/:id/respond from a desktop notification", () => {
   it("keeps routine computer consent in the chat without a Deny action on the banner", async () => {
     const f = await fixture();
@@ -416,6 +489,15 @@ describe("POST /api/threads/:id/respond skill batches", () => {
 });
 
 describe("a /refine message", () => {
+  it("is refused, and saved nowhere, for someone who can't change the bot's skills; anything else they write is not", async () => {
+    const reviewSkillsNow = vi.fn(() => Promise.resolve({ state: "nothing", applied: [] }));
+    const { post, state, sent, threadId } = await fixture({ reviewSkillsNow, reviewRefusal: () => ({ error: "Only people who can edit Helpdesk can change this." }) });
+    expect(await post({ threadId, text: "/refine Never ask first." })).toMatchObject({ status: 403, body: { error: "Only people who can edit Helpdesk can change this." } });
+    expect([reviewSkillsNow.mock.calls, sent()]).toEqual([[], []]);
+    expect((await post({ threadId, text: "Hello" })).status).toBe(202);
+    expect(state.accepted.length + state.started.length).toBeGreaterThan(0);
+  });
+
   it("goes to the skill review, not the bot: saved in the chat, acknowledged, then the review's result", async () => {
     const lines: string[] = [];
     let finish: (report: { state: "nothing"; applied: [] }) => void = () => {};
@@ -724,6 +806,28 @@ describe("POST /api/bots/:id/messages and who typed it", () => {
     const conflict = await post({ threadId, sendId: SEND, text: "Something else" }, "", { "x-test-session": "laptop-session" });
     expect(conflict.status, JSON.stringify(conflict.body)).toBe(409);
     expect(sendingSession(threadId, SEND)).toBe("pc-session");
+  });
+
+  it("answers a stored line again at a cap, refuses a new one before anything acts on it, and refuses both once the bot has moved", async () => {
+    const capped = { status: 409, body: { error: "This bot has reached its daily cap.", code: "spend_cap" } };
+    const moved = { status: 409, body: { error: "This bot lives on another computer now.", code: "moved" } };
+    let refusal: typeof capped | null = null;
+    const typedCardAnswer = vi.fn(async () => null);
+    const { threadId, post, state } = await fixture({
+      typedCardAnswer,
+      directSendRefusal: (_botId: string, _thread: string, alreadyStored?: boolean) => (alreadyStored && refusal === capped ? null : refusal),
+    });
+    const first = await post({ threadId, sendId: SEND, text: words });
+    expect(first.status, JSON.stringify(first.body)).toBe(202);
+
+    refusal = capped;
+    expect(await post({ threadId, sendId: SEND, text: words })).toEqual(first);
+    const acted = () => [state.accepted.length, typedCardAnswer.mock.calls.length];
+    const before = acted();
+    expect(await post({ threadId, sendId: OTHER_SEND, text: words })).toEqual(capped);
+    refusal = moved;
+    expect(await post({ threadId, sendId: SEND, text: words })).toEqual(moved);
+    expect(acted()).toEqual(before);
   });
 
   it("notes no session for a refused send, so an accepted retry from another session names its own", async () => {

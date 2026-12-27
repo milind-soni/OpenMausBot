@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { STEERED_CONTINUATION_GRACE_MS } from "./claude.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
 import * as procs from "../procs.ts";
@@ -409,6 +410,37 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await expect(fx.instance.adapter.steer!("t-steer", "late")).resolves.toBe("refused");
   });
 
+  it("steers messages sent while the turn's process is still being prepared into that turn, in their order", async () => {
+    const finishGate = join(fx.scratch, "early-steer-finish.gate");
+    const steers = join(fx.scratch, "early-steers.jsonl");
+    await fx.create("slow", { FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate, FAKE_CLAUDE_STEER_LOG: steers });
+    const started = fx.instance.adapter.sendTurn({ threadId: "t-early-steer", text: "first" });
+    const early = ["second", "third"].map((text) => fx.instance.adapter.steer!("t-early-steer", text));
+    await expect(Promise.all(early)).resolves.toEqual(["steered", "steered"]);
+    await expect.poll(() => existsSync(steers) ? readFileSync(steers, "utf8").trim().split("\n") : []).toEqual([JSON.stringify("second"), JSON.stringify("third")]);
+    writeFileSync(finishGate, "finish");
+    expect(await fx.recorder.until((e) => e.type === "turn.completed")).toMatchObject({ turnId: (await started).turnId, ok: true });
+  });
+
+  it("ends a turn that is stopped before it has its process, and leaves the messages sent into it for the next one", async () => {
+    await fx.create("hang");
+    const started = fx.instance.adapter.sendTurn({ threadId: "t-early-stop", text: "first" });
+    const sentBefore = fx.instance.adapter.steer!("t-early-stop", "second");
+    await fx.instance.adapter.interruptTurn("t-early-stop");
+    const sentAfter = fx.instance.adapter.steer!("t-early-stop", "third");
+    const { turnId } = await started;
+    await expect(Promise.all([sentBefore, sentAfter])).resolves.toEqual(["refused", "refused"]);
+    expect(await fx.recorder.until((e) => e.type === "turn.completed")).toMatchObject({ turnId, ok: false, stopReason: "interrupted" });
+  });
+
+  it("refuses a message sent into a turn that then could not start", async () => {
+    await fx.create();
+    const started = fx.instance.adapter.sendTurn({ threadId: "t-no-start", text: "first", images: [{ path: join(fx.scratch, "gone.png"), mime: "image/png", bytes: 1 }] });
+    const early = fx.instance.adapter.steer!("t-no-start", "second");
+    await expect(started).rejects.toThrow();
+    await expect(early).resolves.toBe("refused");
+  });
+
   it("steers images into the running turn as native blocks, and refuses a picture it cannot read", async () => {
     const finishGate = join(fx.scratch, "steer-images-finish.gate");
     const received = join(fx.scratch, "steer-images-received");
@@ -440,6 +472,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(reply.text).not.toContain("gone");
     expect(fx.recorder.events.every((e) => e.turnId === turnId)).toBe(true);
 
+    await flushNativeLog("t-steer-images");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-steer-images.ndjson"), "utf8");
     expect(nativeLog).not.toContain(png.toString("base64"));
     const steer = nativeLog
@@ -615,6 +648,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const completed = await fx.recorder.until((e) => e.type === "turn.completed");
     expect(completed).toMatchObject({ turnId, ok: true });
     expect(fx.recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+    await flushNativeLog(threadId);
     const nativeLog = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8");
     expect(nativeLog).toContain('"isReplay":true');
     expect(nativeLog).not.toContain('"hold"');
@@ -644,6 +678,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(fx.recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
     expect(fx.recorder.events.filter((e) => e.type === "session.started")).toHaveLength(1);
     expect(JSON.parse(readFileSync(dump, "utf8")).argv).not.toContain("--replay-user-messages");
+    await flushNativeLog(threadId);
     expect(readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")).toContain('"hold"');
   });
 

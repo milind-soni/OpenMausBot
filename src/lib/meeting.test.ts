@@ -13,7 +13,7 @@ vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => track(...args
 vi.mock("./room-feed", () => ({ openRoomThreadThen: (...args: unknown[]) => openRoomThreadThen(...args) }));
 
 import { callThread, currentCall, endCall } from "./call";
-import { answerMeetingBlocker, endedMeetingThread, meetingHearing, meetingTitle, openMeeting, spokenReply, startMeeting } from "./meeting";
+import { answerMeetingBlocker, endedMeetingThread, meetingHeard, meetingHearing, meetingTitle, openMeeting, spokenReply, startMeeting } from "./meeting";
 
 const store = { dispatch: vi.fn(), state: () => ({ config: null, groups: [] }) as never };
 const posts = (action: string) => api.mock.calls.filter(([path]) => String(path).endsWith(`/${action}`));
@@ -94,6 +94,28 @@ describe("a room meeting from this window", () => {
     api.mockRejectedValueOnce(new ApiError("This meeting has ended.", 409, { code: "meeting_over" }));
     await vi.advanceTimersByTimeAsync(20_000);
     expect(currentCall()).toBeNull();
+    expect(store.dispatch).toHaveBeenLastCalledWith({ type: "error", message: "The call ended by itself. Call again to keep talking." });
+  });
+
+  it("asks for no thread to be left when the Mac app's microphone never opened, and closes the one it opened", async () => {
+    vi.stubGlobal("window", { ogb: { speechStop: vi.fn(async () => {}), roomSpeech: {} } });
+    const beside = { dispatch: vi.fn(), state: () => ({ config: null, groups: [], forkPanel: { threadId: "thread-m" } }) as never };
+    const sent = () => JSON.parse(posts("end").at(-1)![1].body);
+    api.mockResolvedValueOnce({ meeting: { id: "meeting-1", threadId: "thread-m" } });
+    await startMeeting({ id: "room-1" }, beside);
+    api.mockResolvedValueOnce({ discarded: true });
+    endCall("room-1");
+    expect(sent()).toMatchObject({ unopened: true });
+    expect(endedMeetingThread()).toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(beside.dispatch).toHaveBeenLastCalledWith({ type: "closeForkPanel" });
+
+    api.mockResolvedValueOnce({ meeting: { id: "meeting-2", threadId: "thread-2" } });
+    await startMeeting({ id: "room-1" }, beside);
+    meetingHeard("meeting-2");
+    endCall("room-1");
+    expect(sent()).not.toHaveProperty("unopened");
+    expect(endedMeetingThread()).toBe("thread-2");
   });
 
   it("immediately signals a new breath even during the previous one's throttle window", async () => {

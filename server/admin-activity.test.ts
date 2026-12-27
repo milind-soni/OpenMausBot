@@ -62,10 +62,12 @@ describe("what a row records", () => {
       {
         signIn: { admins: ["boss@example.test"], members: ["ada@example.test"] },
         budgets: { monthlyUsd: 250 },
+        customerCaps: { north: { monthlyTokens: 9 } },
         mcpServers: { github: { url: "https://mcp.example.test", headers: { Authorization: "Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789" }, env: { TEAM: "ops" } } },
       },
     );
     expect(rows.map((row) => row.category).sort()).toEqual(["budget", "mcp", "people"]);
+    expect(auditValues(rows.find((row) => row.category === "budget")!.after!)).toEqual({ "budgets.monthlyUsd": 250, "customerCaps.north.monthlyTokens": 9 });
     const people = rows.find((row) => row.category === "people")!;
     expect(people.changed).toEqual(["signIn.members"]);
     expect(auditValues(people.after!)).toEqual({ "signIn.members": ["ada@example.test"] });
