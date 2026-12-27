@@ -5212,6 +5212,7 @@ const routineReviewGate = createRoutineReviewGate({ statePath: join(DATA_DIR, "s
     if (!owned || outsideLineage.confinedWork(threadId)) return null;
     return { messages: store.activePath(threadId), room: Boolean(owned.group) };
   },
+  roomFeeds: (botId, threadId) => { const room = store.groupByThread(threadId), bot = store.bot(botId); return !room || !bot || roomFeedsBot(room, bot); },
   skills: (botId) => skillsHost.reviewSkills(botId, listSkills(botId).map((skill) => ({
     name: skill.name,
     description: skill.description,
