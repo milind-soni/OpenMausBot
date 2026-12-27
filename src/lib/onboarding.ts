@@ -135,6 +135,21 @@ export function welcomeFinishedThisLaunch(): boolean {
   }
 }
 
+export const GOAL_DEFERRED = "first-goal-later";
+export const GOAL_FINISHED = "first-goal-done";
+
+const GOAL_STARTED_KEY = "omb.onboarding.goalStarted";
+let startedGoal = false;
+
+export function markGoalStarted(): void {
+  startedGoal = true;
+  try { sessionStorage.setItem(GOAL_STARTED_KEY, "1"); } catch {}
+}
+
+export function goalStartedThisLaunch(): boolean {
+  try { return sessionStorage.getItem(GOAL_STARTED_KEY) === "1"; } catch { return startedGoal; }
+}
+
 export const DEFAULT_ADMIN_ORIGIN = "https://admin.openmausbot.com";
 
 export function organisationSignIn<Bridge>(
