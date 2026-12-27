@@ -91,8 +91,8 @@ const botChannelsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_BOT_CHANNE
 const mutedBotsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_MUTED_BOTS_MAX);
 
 export const registrationSchema = z.discriminatedUnion("platform", [
-  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), ringToken: z.string().trim().toLowerCase().regex(APNS_TOKEN).optional() }).strict(),
-  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional() }).strict(),
+  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), reportsWithoutChat: z.boolean().optional(), ringToken: z.string().trim().toLowerCase().regex(APNS_TOKEN).optional() }).strict(),
+  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), reportsWithoutChat: z.boolean().optional() }).strict(),
 ]);
 
 const storedDevice = z.object({
@@ -105,6 +105,7 @@ const storedDevice = z.object({
   botChannels: botChannelsSchema.optional(),
   mutedBots: mutedBotsSchema.optional(),
   routineReports: z.literal(false).optional(),
+  reportsWithoutChat: z.literal(true).optional(),
   /** iPhone: the PushKit VoIP token, kept only while `call` is in `kinds` (Let bots call me). */
   ringToken: z.string().regex(APNS_TOKEN).optional(),
   createdAt: z.number(),
@@ -180,8 +181,12 @@ function pushableOf(value: unknown): PushableNotification | null {
 }
 
 function silenced(device: StoredDevice, job: Pick<Job, "push" | "routine">): boolean {
-  if (!device.kinds.some(kind => kind === job.push.kind)) return true;
-  return Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false));
+  if (device.mutedBots?.includes(job.push.botId)) return true;
+  if (job.routine) {
+    if (device.routineReports === false) return true;
+    if (device.reportsWithoutChat) return false;
+  }
+  return !device.kinds.some(kind => kind === job.push.kind);
 }
 
 /** The push for one notification, or null when it is not a kind a closed app is woken for or an id is not one the
@@ -263,7 +268,7 @@ export class PhonePush {
   private publicDevice(key: string): PublicPushDevice | null {
     const device = this.devices.find((candidate) => candidate.key === key);
     if (!device) return null;
-    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], routineReports: device.routineReports !== false, ring: this.canRing(device), updatedAt: device.updatedAt };
+    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], routineReports: device.routineReports !== false, reportsWithoutChat: device.reportsWithoutChat === true, ring: this.canRing(device), updatedAt: device.updatedAt };
   }
 
   /** Whether a bot can ring this phone now: it listed `call`, an iPhone gave its VoIP token, and the relay is the control
@@ -367,6 +372,7 @@ export class PhonePush {
       ...(input.platform === "fcm" && input.botChannels?.length ? { botChannels: [...new Set(input.botChannels)] } : {}),
       ...(input.mutedBots?.length ? { mutedBots: [...new Set(input.mutedBots)] } : {}),
       ...(input.routineReports === false ? { routineReports: false as const } : {}),
+      ...(input.reportsWithoutChat && input.routineReports !== false ? { reportsWithoutChat: true as const } : {}),
       // A ring token only beside `call`: a phone that said no is never sent a VoIP push it would have to show.
       ...(input.platform === "apns" && input.ringToken && input.kinds?.includes("call") ? { ringToken: input.ringToken } : {}),
       createdAt: previous?.createdAt ?? now,

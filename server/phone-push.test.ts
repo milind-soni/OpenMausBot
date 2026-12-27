@@ -192,7 +192,7 @@ describe("registering a phone", () => {
   it("keeps the token on this computer only (0600), registers it at the relay and never echoes it", async () => {
     const { push, relay } = harness();
     const answer = await push.register(PHONE, { platform: "apns", token: APNS, environment: "sandbox", pairing: "pair-tag-0001" });
-    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], routineReports: true, ring: false, updatedAt: clock } });
+    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], routineReports: true, reportsWithoutChat: false, ring: false, updatedAt: clock } });
     expect(JSON.stringify(answer)).not.toContain(APNS);
     expect(relay.calls).toEqual([{ path: "/v1/installations/self/push/register", body: { v: 1, platform: "apns", token: APNS, environment: "sandbox" }, authorization: `Bearer ${CREDENTIAL}` }]);
     const file = join(dataDir, PHONE_PUSH_FILE);
@@ -299,6 +299,41 @@ describe("offering a notify frame", () => {
     routineReport("th_routine_2", 3);
     await push.flush();
     expect(sent().slice(3)).toEqual([[FCM, "th_routine_2"], [APNS, "th_routine_2"]]);
+  });
+
+  it("wakes a chat-muted phone only for explicitly enabled reports from unmuted bots", async () => {
+    const { push, relay } = harness();
+    const phone = { platform: "apns" as const, token: APNS, kinds: [], routineReports: true };
+    await push.register(OTHER, { platform: "fcm", token: FCM, kinds: [], routineReports: true });
+    await push.register(PHONE, { ...phone, reportsWithoutChat: true, mutedBots: ["bot_2"] });
+    const offer = (seq: number, routine: boolean, botId = "bot_1") =>
+      push.offer({ notification: notification({ kind: "done", routine, botId, threadId: `th_${seq}` }), seq }, everyone);
+    offer(1, false);
+    offer(2, true, "bot_2");
+    offer(3, true);
+    await push.flush();
+    expect(relay.sends().map(({ body }) => [body.token, (body.notification as { threadId: string }).threadId])).toEqual([[APNS, "th_3"]]);
+    relay.answers.push("unreachable");
+    offer(4, true);
+    await push.flush();
+    expect(push.pending()).toBe(1);
+    await push.register(PHONE, phone);
+    expect(push.pending()).toBe(0);
+    offer(5, true);
+    await push.flush();
+    expect(relay.sends()).toHaveLength(2);
+  });
+
+  it("negotiates reports without chat on both platforms and respects an explicit report mute", async () => {
+    const { push, relay } = harness();
+    for (const [platform, token] of [["apns", APNS], ["fcm", FCM]] as const) {
+      const input = registrationSchema.parse({ platform, token, kinds: [], reportsWithoutChat: true });
+      expect((await push.register(PHONE, input)).device?.reportsWithoutChat).toBe(true);
+      expect((await push.register(PHONE, { ...input, routineReports: false })).device?.reportsWithoutChat).toBe(false);
+    }
+    push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends()).toHaveLength(0);
   });
 
   it("drops a routine report still waiting for a retry once the phone turns routine reports off", async () => {
