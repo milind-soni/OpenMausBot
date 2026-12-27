@@ -241,7 +241,7 @@ describe("reviewed Chief team setup", () => {
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { model: "gpt" } }]))
       .toThrow(/^operations\.0\.fields: Unrecognized key: "model"\. It takes chiefOfStaff, name, title, description, soul, soulAppend, cwd, section, modelSelection, fallback, mcpServers\.$/);
     expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { reason: "Requested", operations: [{ action: "update", botId: h.peer.id, fields: { title: "Lead" } }], teams: [] } }))
-      .toThrow(/^Unrecognized key: "teams"\. It takes reason, newTeams, operations\.$/);
+      .toThrow(/^Unrecognized key: "teams"\. It takes reason, newTeams, renameTeams, deleteEmptyTeams, sectionOrder, operations\.$/);
   });
   it("names where a wrong action or a missing fields object is, for a model shown a shortened schema", () => {
     const h = harness();
@@ -252,7 +252,9 @@ describe("reviewed Chief team setup", () => {
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { modelSelection: { instanceId: "codex" } } }]))
       .toThrow(/^operations\.0\.fields\.modelSelection\.model: .+\. It takes instanceId, model, effort, variant\.$/);
     expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { operations: [{ action: "update", botId: h.peer.id, fields: { title: "Lead" } }] } }))
-      .toThrow(/^reason: .+\. It takes reason, newTeams, operations\.$/);
+      .toThrow(/^reason: .+\. It takes reason, newTeams, renameTeams, deleteEmptyTeams, sectionOrder, operations\.$/);
+    expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { reason: "Rename", renameTeams: [{ old: "Work", to: "Ops" }] } }))
+      .toThrow(/It takes from, to\.$/);
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { section: "x".repeat(61) } }])).toThrow(/^operations\.0\.fields\.section: [^.]+$/);
   });
   it("rejects unknown models, foreign teams, missing specialists and duplicate names", () => {

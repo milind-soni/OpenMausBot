@@ -198,6 +198,7 @@ export const VITEST_SUBSETS = {
       "server/self-hosted-member-profile.e2e.test.ts",
       "server/shared-computers.e2e.test.ts",
       "server/shared-computers.gate.test.ts",
+      "server/team-archive-read.e2e.test.ts",
       "server/team-direct.e2e.test.ts",
       "server/team-move.e2e.test.ts",
       "server/team-welcome.e2e.test.ts",
@@ -288,7 +289,7 @@ export const VITEST_SUBSETS = {
   },
   "docs-tests": {
     part: "docs tests",
-    files: ["scripts/testing/analytics-docs.test.ts", "server/model-providers-docs.test.ts", "src/locales/vocabulary.test.ts"],
+    files: ["scripts/testing/analytics-docs.test.ts", "scripts/testing/rollback-docs.test.ts", "server/model-providers-docs.test.ts", "src/locales/vocabulary.test.ts"],
     shards: 1,
     nodeTests: false,
   },

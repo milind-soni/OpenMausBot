@@ -309,4 +309,64 @@ describe("settings after teammate reports", () => {
     lines.push(other);
     expect(phones.ownerAfterPeer(TURN)).toBe(false);
   });
+
+  it("allows verified single-owner signed-in sessions on a service-trust server (clean 1:1 and after teammate reports) while keeping phone tools off", () => {
+    const adminSession = { id: "owner-browser", label: "Owner Chrome", scopes: ["admin", "client"] } as unknown as SessionRecord;
+    const ownerId = personKey(adminSession);
+    const sessions = { list: () => [adminSession], isLive: () => true, onSessionRevoked: () => () => {} };
+
+    // Clean 1:1 conversation (no earlier peer lines) on a single-owner service-trust server.
+    const cleanReq = { generation: TURN.generation, kind: "person", personLine: true as const, messageId: "line-1" };
+    const clean = world({
+      loopbackTrust: "service", ownServer: () => ({ admin: null }), sessions,
+      request: () => cleanReq,
+    });
+    const cleanSendId = crypto.randomUUID();
+    clean.send(cleanSendId, { origin: { kind: "user" } }, ownerId);
+    Object.assign(clean.lines[0]!, { kind: "text", text: "set team avatars" });
+    expect(clean.phones.ownerAfterPeer(TURN), "unverified send is rejected").toBe(false);
+    settingsSendStarting(THREAD, cleanSendId, "set team avatars", ownerId)(true);
+    expect(clean.phones.ownerAfterPeer(TURN)).toBe(true);
+    expect(clean.phones.turnOwner(TURN), "phone tools remain off on service-trust").toBeNull();
+    expect(clean.phones.integration(chief, TURN)).toBeNull();
+
+    // Ongoing 1:1 Chief of Staff conversation after earlier teammate reports, plus sole listed admin email.
+    const emailSession = { id: "email-s1", email: "owner@example.test", label: "Owner", scopes: ["admin", "client"] } as unknown as SessionRecord;
+    const emailKey = personKey({ id: "", email: "owner@example.test" });
+    const afterPeers = setup({
+      loopbackTrust: "service", ownServer: () => ({ admin: "owner@example.test" }),
+      sessions: { list: () => [emailSession], isLive: () => true, onSessionRevoked: () => () => {} },
+    });
+    afterPeers.lines[1]!.sender = { id: emailKey };
+    settingsSendStarting(THREAD, afterPeers.sendId, "change language", emailKey)(true);
+    expect(afterPeers.phones.ownerAfterPeer(TURN)).toBe(true);
+
+    // Unsigned loopback, script tokens, chat-only sessions, wrong email, and multi-owner/shared servers stay denied.
+    const loopbackService = world({ loopbackTrust: "service", ownServer: () => ({ admin: null }), sessions, request: () => cleanReq });
+    const loopSendId = crypto.randomUUID();
+    loopbackService.send(loopSendId, { origin: { kind: "user" } });
+    Object.assign(loopbackService.lines[0]!, { kind: "text", text: "set team avatars" });
+    ownWindowSendStarting(THREAD, loopSendId, "set team avatars")(true);
+    expect(loopbackService.phones.ownerAfterPeer(TURN)).toBe(false);
+    expect(loopbackService.phones.turnOwnerRefusalWords(TURN)).toBe("not-owner");
+
+    const tokenSession = { id: "cli-tok", label: "CLI", scopes: ["admin", "client"], token: true } as unknown as SessionRecord;
+    const tokenKey = personKey(tokenSession);
+    const scripted = world({
+      loopbackTrust: "service", ownServer: () => ({ admin: null }),
+      sessions: { list: () => [tokenSession], isLive: () => true, onSessionRevoked: () => () => {} },
+      request: () => cleanReq,
+    });
+    const tokSendId = crypto.randomUUID();
+    scripted.send(tokSendId, { origin: { kind: "user" } }, tokenKey);
+    Object.assign(scripted.lines[0]!, { kind: "text", text: "set team avatars" });
+    settingsSendStarting(THREAD, tokSendId, "set team avatars", tokenKey)(true);
+    expect(scripted.phones.ownerAfterPeer(TURN)).toBe(false);
+
+    const sharedService = world({ loopbackTrust: "service", ownServer: () => null, sessions, request: () => cleanReq });
+    sharedService.send(cleanSendId, { origin: { kind: "user" } }, ownerId);
+    Object.assign(sharedService.lines[0]!, { kind: "text", text: "set team avatars" });
+    expect(sharedService.phones.ownerAfterPeer(TURN)).toBe(false);
+    expect(sharedService.phones.turnOwnerRefusalWords(TURN)).toBe("service");
+  });
 });

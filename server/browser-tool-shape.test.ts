@@ -3,7 +3,7 @@ import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "./browser-engine.ts";
 import { SANDBOX_STEPS_URL } from "./browser/chrome/host-setup.ts";
 import { SCRIPT_TOOL } from "./browser/script-tool.ts";
 import { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL } from "./browser-runtime.ts";
-import { aroundBrowserRefusal, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, FLOWS_UNAVAILABLE, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, withoutLifecycle } from "./browser-tool-shape.ts";
+import { aroundBrowserRefusal, daemonSocketTimeout, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, FLOWS_UNAVAILABLE, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, withoutLifecycle } from "./browser-tool-shape.ts";
 
 const snapshotTool = {
   name: "agent_browser_snapshot",
@@ -251,4 +251,12 @@ describe("held secrets in browser results", () => {
     const blob = { type: "resource", resource: { uri: "file:///x", blob: secret } };
     expect(scrubBrowserResult({ content: [image, blob] }, scrub)).toEqual({ content: [image, blob] });
   });
+});
+
+it.each([
+  ["Failed to read: timed out. (os error 10060)", true],
+  ["Failed to read: timed out. (os error 10060) (after 5 retries - daemon may be busy)", true],
+  ["Navigation failed: example.test (os error 10060)", false],
+])("tells a lost Windows daemon socket from a page's own error: %s", (error, lost) => {
+  expect(daemonSocketTimeout({ isError: true, structuredContent: { response: { success: false, error } } })).toBe(lost);
 });

@@ -6,7 +6,7 @@ import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
 import { MAUS_COLOR_NAMES } from "../../shared/wire.ts";
-import { readDepartmentCoordination, readDepartmentMeta, writeDepartmentColor, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
+import { readDepartmentCoordination, readDepartmentMembers, readDepartmentMeta, readSectionContext, writeDepartmentColor, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
 import type { RuleRefusal } from "../team-rules.ts";
@@ -17,6 +17,10 @@ const STORE_REFUSALS: readonly UserErrorKey[] = ["serverError.department.notFoun
   "serverError.department.duplicate", "serverError.department.renameBusy", "serverError.department.emptyFirst", "serverError.department.deleteBusy", "serverError.department.generalChief"];
 
 const ORDER_INVALID = "sections must be a non-empty array of distinct department names";
+
+const deleteEmptySectionsBodySchema = z.object({
+  sections: z.array(z.string().trim().min(1).max(60)).min(1).max(200),
+}).strict();
 
 const personSchema = z.object({
   id: z.string().min(1).max(200).optional(),
@@ -171,6 +175,66 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       const sections = store.reorderSections(parsed.data.sections, parsed.data.first);
       if (!sections) return json(res, 400, { error: ORDER_INVALID });
       return json(res, 200, { sections: visible.sections(sections) });
+    }
+    if (path === "/api/sidebar-sections/empty" && method === "DELETE") {
+      const parsed = deleteEmptySectionsBodySchema.safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "sections must be a non-empty list of department names" });
+      if (store.botsUnreadable || store.groupsUnreadable) {
+        return json(res, 503, { error: "Bots or group chats could not be read; cannot safely remove empty departments" });
+      }
+      const targetSet = new Set(parsed.data.sections);
+      const computerSections = new Set(teamComputers.list().flatMap((entry) => entry.section ? [entry.section] : []));
+      const removed: string[] = [];
+      const skipped: Array<{ section: string; reason: "has-bots" | "has-archived-bots" | "has-rooms" | "has-people" | "has-instructions" | "has-computer" | "error"; error?: string }> = [];
+      try {
+        for (const section of store.sections.slice()) {
+          if (!targetSet.has(section)) continue;
+          if (computerSections.has(section)) {
+            skipped.push({ section, reason: "has-computer" });
+            continue;
+          }
+          const members = store.bots.filter((bot) => departmentSectionKey(bot.section) === section);
+          if (members.some((bot) => !bot.hidden)) {
+            skipped.push({ section, reason: "has-bots" });
+            continue;
+          }
+          if (members.length > 0) {
+            skipped.push({ section, reason: "has-archived-bots" });
+            continue;
+          }
+          if (store.groups.some((group) => departmentSectionKey(group.section) === section)) {
+            skipped.push({ section, reason: "has-rooms" });
+            continue;
+          }
+          if (readDepartmentMembers(section).length > 0) {
+            skipped.push({ section, reason: "has-people" });
+            continue;
+          }
+          if (readSectionContext(section)?.text.trim()) {
+            skipped.push({ section, reason: "has-instructions" });
+            continue;
+          }
+          let error: string | undefined;
+          try {
+            error = store.changeEmptySection(section, null);
+          } catch (cause) {
+            error = cause instanceof Error ? cause.message : String(cause);
+          }
+          if (error) {
+            skipped.push({ section, reason: "error", error });
+            continue;
+          }
+          removed.push(section);
+          try {
+            deps.renamed?.(section, null);
+          } catch (cause) {
+            console.warn("[departments] could not tidy up after removing a department", cause);
+          }
+        }
+      } finally {
+        if (removed.length > 0) deps.broadcastDepartmentMeta?.();
+      }
+      return json(res, 200, { removed, skipped, sections: store.sections });
     }
     if (path === "/api/sidebar-sections" && (method === "PATCH" || method === "DELETE")) {
       const section = url.searchParams.get("section")?.trim();

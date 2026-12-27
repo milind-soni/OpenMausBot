@@ -90,6 +90,26 @@ describe("the functions moved from wire.ts", () => {
     expect(wire.orderedThreadList).toBe(orderedThreadList);
   });
 
+  it("keeps input order on ties without moving or copying the conversations", () => {
+    const first = t("z", { createdAt: OLD, lastThreadOrderAt: RECENT });
+    const second = t("a");
+    const pinned = t("pin", { pinned: true, createdAt: OLD });
+    const tasks = Object.freeze([first, second, pinned]);
+    const sorted = orderedThreadList(tasks);
+    expect(ids(sorted)).toEqual(["pin", "z", "a"]);
+    expect(sorted[1]).toBe(first);
+    expect(sorted[2]).toBe(second);
+  });
+
+  it("falls back to a hidden thread before an archived one even when the archived one is pinned", () => {
+    const archived = t("archived", { archivedAt: NOW, pinned: true });
+    const hidden = t("hidden", { snoozedUntil: 0 });
+    const shown = t("shown", { createdAt: OLD });
+    expect(nextOpenThread([archived, hidden, shown], NOW)).toBe(shown);
+    expect(nextOpenThread([archived, hidden], NOW)).toBe(hidden);
+    expect(nextOpenThread([archived, t("run", { routineRunId: "r" })], NOW)).toBe(archived);
+  });
+
   it("nextOpenThread picks as before: time does not settle anything for it", () => {
     expect(nextOpenThread([t("closed", { closedBy: {} }), t("idle", { createdAt: OLD }), t("by-bot", { openedBy: {} })], NOW)?.threadId).toBe("idle");
     expect(nextOpenThread([t("closed", { closedBy: {} }), t("run", { routineRunId: "r" })], NOW)?.threadId).toBe("closed");

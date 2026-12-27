@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { RESULTS_JUST_ME } from "../../shared/routines.ts";
+import { createCloudRoutineAuthors } from "../cloud-lending.ts";
 import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "../cloud-sharing.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -27,7 +31,7 @@ function fixture(team = true) {
     task: (_botId, threadId) => tasks.find((task) => task.threadId === threadId),
     ownBot: (botId) => (botId === "bobs-mausbot" ? bob : null),
     routines: () => ({ listRoutines: () => listed }) as never,
-    authors: { forget: () => {}, wrote: (id, person) => { writers.set(id, person); }, writer: (id) => writers.get(id), remove: () => {} },
+    authors: { forget: () => {}, wrote: (id, person) => { writers.set(id, person); }, writer: (id) => writers.get(id), remove: () => {}, persist: () => {} },
     withWriter: (_writer, work) => work(),
     tasks: () => tasks,
     openChat: (botId, title, person) => { opened.push([botId, title, person]); starters.set("new-chat", person); return "new-chat"; },
@@ -113,4 +117,22 @@ describe("createTeamRoutines", () => {
       withWriter: (_writer, work) => work(), tasks: () => [], openChat: () => undefined, threadRefusal: () => null });
     expect(host.justMe(session(BOB), { botId: "scout", name: "Kumquat" })).toMatchObject({ resultsThreadId: RESULTS_JUST_ME });
   });
+});
+
+it("keeps a shared routine handed over while that can't be saved, and saves it when the leave is asked again", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-handover-")), file = join(dir, "authors.json"), authors = createCloudRoutineAuthors(file);
+  const host = createTeamRoutines({ team: true, privateTo: () => null, task: () => undefined, routines: () => ({ listRoutines: () => [routine({})] }) as never, authors,
+    withWriter: (_writer, work) => work(), tasks: () => [], openChat: () => undefined, threadRefusal: () => null });
+  const leaving = () => host.leaving.routines().filter((one) => one.writer === bob).map((one) => one.id);
+  authors.wrote("r1", bob);
+  const saved = readFileSync(file);
+  rmSync(file);
+  mkdirSync(file);
+  expect(() => host.leaving.handRoutine("r1", bob)).toThrow();
+  expect([authors.writer("r1"), leaving()]).toEqual([CLOUD_NOBODY_KEY, ["r1"]]);
+  rmSync(file, { recursive: true });
+  writeFileSync(file, saved);
+  host.leaving.handRoutine("r1", bob);
+  expect([leaving(), createCloudRoutineAuthors(file).writer("r1")]).toEqual([[], CLOUD_NOBODY_KEY]);
+  rmSync(dir, { recursive: true, force: true });
 });

@@ -21,6 +21,8 @@ export type DesktopTurn = Omit<CloudLendingTurn, "thread"> & { thread: readonly 
 export interface DesktopOwnerDeps {
   /** Person keys of the live admin sessions: the owner's own paired devices. */
   adminPersons(): ReadonlySet<string>;
+  /** Whether a line or card answer with no signed-in person is the desktop owner's (loopbackTrust === "owner"). Default true. */
+  unnamedIsOwner?: boolean;
   /** The harness's record says this turn's work came from the user, not handed on from a webhook or another outside run. */
   originIsUser(): boolean;
   /** The owner wrote this routine (at this machine or from an admin session) and nobody else has changed it since. */
@@ -57,7 +59,8 @@ const routineOf = (line: DesktopLine): string | undefined =>
 
 export function desktopLendingTurn(base: DesktopTurn, deps: DesktopOwnerDeps): CloudLendingTurn {
   let admins: ReadonlySet<string> | undefined;
-  const ownerPerson = (person: string | undefined) => person === undefined || (admins ??= deps.adminPersons()).has(person);
+  const unnamed = deps.unnamedIsOwner !== false;
+  const ownerPerson = (person: string | undefined) => (person === undefined ? unnamed : (admins ??= deps.adminPersons()).has(person));
   // A bot's ask names no person, so only the work's origin can vouch for it, and only for this turn's own request: an
   // earlier ask in the conversation may have carried another chain's work, which nothing recorded.
   const vouched = deps.originIsUser() ? base.request?.messageId : undefined;
@@ -71,7 +74,7 @@ export function desktopLendingTurn(base: DesktopTurn, deps: DesktopOwnerDeps): C
     cardAnswerer: (card) => {
       const by = card.answeredBy;
       if (!by) return base.cardAnswerer(card);
-      if (by.kind === "loopback") return undefined;
+      if (by.kind === "loopback") return unnamed ? undefined : NOT_THE_OWNER;
       return by.kind === "session" && by.person ? by.person : NOT_THE_OWNER;
     },
     // Off a Cloud the work a conversation was opened with is vouched for by its origin, as a bot's ask is, not by who opened it.

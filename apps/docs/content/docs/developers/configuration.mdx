@@ -194,6 +194,7 @@ All of these need a restart.
 | `browserEngine.egress.localNetwork` | Whether bots’ browsers may open sites on your local network | desktop `true`, server `false` |
 | `browserEngine.egress.allow` | On a server, up to 64 local addresses they may open | none |
 | `browserEngine.attachCdpUrl` | The DevTools port or address of a running Chrome, for profiles that use your own Chrome | none |
+| `browserEngine.browser` | `auto`, or `brave` for the Brave installed where MausBot runs | `auto` |
 | `browserEngine.engine` <Tag>Early</Tag> | `agent-browser`, or `chrome` for MausBot’s own driver | `agent-browser` |
 | `browserEngine.surface` <Tag>Early</Tag> | With `chrome`: `pane` puts the real page in the desktop app, `stream` shows a picture of it | `stream` |
 | `browserEngine.paneIdentity` | The user agent of that pane: `native` or `cleaned` | `native` |
@@ -478,6 +479,7 @@ Times are in milliseconds unless the name says otherwise.
 | Variable | What it does | Default |
 |---|---|---|
 | `OMB_CHROME_PATH`, `OMB_AGENT_BROWSER_PATH` | Your own Chrome, or browser engine | found or downloaded |
+| `OMB_BOT_BROWSER` | `brave` starts bots on Brave, until you choose in Settings | Chrome |
 | `OMB_BROWSER_MAX_RUNNING` | Browsers that run at once | by memory |
 | `OMB_BROWSER_LANG`, `OMB_BROWSER_TIMEZONE`, `OMB_BROWSER_SCREEN` | What sites see: a language, a time zone, a size such as `1920x1080` | the server’s |
 | `OMB_BROWSER_HOLD_IDLE_MS` | How long a browser you took over stays yours without use, from 1 to 60 minutes | 5 minutes |

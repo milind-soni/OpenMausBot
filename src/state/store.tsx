@@ -25,6 +25,7 @@ import { botOpensTo, prepareThreadSwitch, threadReveal, closeTrayUnlessShown, cl
 import { patchGroupTask, pinGroupMessage, pinGroupMessagePath } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
+import { applyDirectSendReceipt, applySteerQueuedReceipt } from "./send-receipt";
 import { applyRoomSnapshot, patchedGroups, roomAnswers, type GroupSnapshotAction } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
 import { advancesSelection, homeSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, openedBehindSkills, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
@@ -313,7 +314,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   speakReplies?: boolean;
   replyStyle?: import("../../shared/wire").WireBot["replyStyle"];
   voice?: string; liveVoice?: string; // liveVoice: the bot's own Live call voice; "" or absent: the app's
-  voiceNotes?: boolean; xResearch?: boolean; teamFilesEdit?: boolean; toolsOff?: import("../../shared/tool-groups").ToolGroup[]; voiceNoteEveryReply?: boolean | null; // null or absent: follows the Voice setting
+  voiceNotes?: boolean; mayCallPhone?: boolean; xResearch?: boolean; teamFilesEdit?: boolean; toolsOff?: import("../../shared/tool-groups").ToolGroup[]; voiceNoteEveryReply?: boolean | null; // null or absent: follows the Voice setting
   memoryEnabled?: boolean;
   pinned?: boolean;
   hidden?: boolean;
@@ -2256,16 +2257,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "steerQueued":
           void api(`/api/bots/${action.botId}/queue/${action.queueId}/steer`, { method: "POST", body: JSON.stringify({ threadId: action.threadId }) })
             .then((body) => {
-              if (body?.steered === true && Array.isArray(body.messages) && typeof body.threadId === "string") {
-                for (const message of body.messages) {
-                  rawDispatch({ type: "messageAdded", threadId: body.threadId, message });
-                }
-                for (const queueId of body.queueIds ?? []) {
-                  rawDispatch({ type: "consumePendingQueued", threadId: body.threadId, queueId });
-                }
-              } else if (body?.queued === true && body.blockedBy === "images") {
-                wrapped({ type: "notice", notice: { kind: "steer-images", botName: null, threadId: body.threadId } });
-              }
+              applySteerQueuedReceipt({
+                body, held: t("composer.queued.steerHeld"), dispatch: rawDispatch as never, notice: wrapped as never,
+                missing: () => { showError(new Error(t("composer.error.sendMissing"))); action.onError?.(); },
+              });
               action.onSettled?.();
             })
             .catch((error) => {
@@ -2296,22 +2291,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }), arrived))
             .then((sent) => {
               if (!("body" in sent)) return;
-              const body = sent.body;
-              if (body?.message && typeof body.threadId === "string") {
-                rawDispatch({ type: "messageAdded", threadId: body.threadId, message: body.message });
-                rawDispatch({ type: "forkPanelMessage", threadId: body.threadId, message: body.message });
-              }
-              if (body?.queued && typeof body.threadId === "string" && typeof body.queueId === "string") {
-                rawDispatch({ type: "optimisticMessageRemoved", threadId: body.threadId, sendId });
-                rawDispatch({
-                  type: "pendingQueued",
-                  threadId: body.threadId,
-                  queueId: body.queueId,
-                  text: action.text,
-                  reason: body.reason === "capacity" || body.reason === "group-turn" ? body.reason : undefined,
-                });
-                if (body.blockedBy === "images") wrapped({ type: "notice", notice: { kind: "steer-images", botName: null, threadId: body.threadId } });
-              }
+              applyDirectSendReceipt({
+                body: sent.body, sendId, text: action.text, followUp: action.followUp, held: t("composer.queued.steerHeld"), arrived,
+                dispatch: rawDispatch as never, notice: wrapped as never,
+                missing: () => {
+                  if (threadId) rawDispatch({ type: "optimisticMessageRemoved", threadId, sendId });
+                  showError(new Error(t("composer.error.sendMissing")));
+                  action.onError?.();
+                },
+              });
             })
             .catch((error) => {
               if (threadId) {

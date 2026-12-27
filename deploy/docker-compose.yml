@@ -19,6 +19,7 @@ services:
       context: ..
       args:
         ENGINES: ${ENGINES:-}
+        BOT_BROWSER: ${BOT_BROWSER:-}
     # update.sh pins OMB_IMAGE in .env to the stable version's digest. Without it: `latest`, prebuilt on every main
     # push; `docker compose up --build` builds from source instead.
     image: ${OMB_IMAGE:-ghcr.io/milind-soni/openmausbot:latest}

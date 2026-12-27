@@ -5,7 +5,7 @@ import { copyText } from "@/lib/copy-text";
 import { downloadMarkdownTranscript, formatReplyMarkdown, replyFilename } from "@/lib/export-transcript";
 import { t } from "@/lib/i18n";
 import { isLiveReply } from "@/state/live-reply";
-import { useContext } from "react";
+import { createContext, useContext } from "react";
 import type { ConfigStatus, Group, Message, useStore } from "@/state/store";
 import { ACTION_ICON, type MessageMenuItem } from "@/components/MessageActions";
 import { useSpeakAction } from "@/components/SpeakButton";
@@ -23,6 +23,8 @@ export function shareWorkItems(team: boolean, text: string, groupId?: string): M
   return team && text.trim() ? [{ key: "team-work", icon: <Icon {...ACTION_ICON} />, label: t(assigns ? "home.assign" : "home.share"),
     onSelect: () => openInboxWork({ text, groupId }) }] : [];
 }
+
+export const QuickActionsInMenuContext = createContext(false);
 
 export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem[] {
   return [

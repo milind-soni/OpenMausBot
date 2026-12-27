@@ -84,7 +84,7 @@ const jump = vi.hoisted(() => ({ stayed: () => {} }));
 vi.mock("@/lib/focus-message", () => ({ useFocusMessage: (_thread: string, _ready: boolean, _root: unknown, onStayed: () => void) => { jump.stayed = onStayed; } }));
 
 import { useTranscriptViewport } from "./use-transcript-viewport";
-import { TRANSCRIPT_WINDOW_MAX, TRANSCRIPT_WINDOW_STEP } from "@/lib/transcript-window";
+import { TRANSCRIPT_WINDOW_MAX, TRANSCRIPT_WINDOW_SIZE, TRANSCRIPT_WINDOW_STEP } from "@/lib/transcript-window";
 import { forgetTranscriptPositions } from "@/lib/transcript-follow";
 import { noteLiveReplyEvent, resetLiveReplies } from "@/state/live-reply";
 import { keepReadingPlaceFor } from "@/lib/drafts";
@@ -1144,6 +1144,29 @@ describe("long tool turns whose steps draw nothing", () => {
   beforeEach(() => {
     scroller.clientHeight = 900;
     heightOf = (row) => ({ question: 60, answer: 150, note: 20 })[row.id.split("-")[0]!] ?? 0;
+  });
+
+  it.each([121, 321, 12_350])("keeps the last answer above %i hidden steps on open and return to the end", (steps) => {
+    const history = turn(0, 0);
+    const messages = [...history, ...turn(1, steps).slice(1, -1)];
+    view = mount({ messages, tailAnchor: (row) => heightOf(row) > 0 });
+    expect(view.current.windowedMessages).toContain(history[1]);
+    expect(view.current.windowedMessages).toHaveLength(TRANSCRIPT_WINDOW_SIZE + 1);
+    letGoOfTheEnd();
+    topInView();
+    view.act(() => view.current.jumpToLatest());
+    expect(view.current.windowedMessages).toContain(history[1]);
+    view.rerender({ messages: [...messages, { id: "answer-1", role: "bot" }] });
+    expect(view.current.windowedMessages).toHaveLength(TRANSCRIPT_WINDOW_SIZE);
+  });
+
+  it("keeps an unanswered card and the last answer without mounting the intervening steps", () => {
+    const messages = [{ id: "note-card" }, ...turn(0, 0), ...turn(1, 1500).slice(1, -1)];
+    view = mount({ messages, rests: (row) => row.id === "note-card", tailAnchor: (row) => heightOf(row) > 0 });
+    letGoOfTheEnd();
+    topInView();
+    expect(view.current.windowedMessages.slice(0, 2)).toEqual([messages[0], messages[2]]);
+    expect(view.current.windowedMessages.length).toBeLessThan(TRANSCRIPT_WINDOW_MAX);
   });
 
   it.each([160, 250])("takes a reader at the top to the first question past %i steps a turn, and then rests", (steps) => {

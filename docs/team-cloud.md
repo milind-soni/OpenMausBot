@@ -538,6 +538,20 @@ profile. Nothing of it is handed to an admin. Each conversation keeps its starte
 record that still names it (a usage trace, an activity row) stays theirs and no admin reads it there. An export of their
 own chats before they go is not built.
 
+A conversation shared between them and one other person is handed to the other first, and the request can be sent again
+after any failure: a share ends only once its conversation is saved as the other person's. When
+`conversation-shares.json` can't be read, every such request answers 500 and deletes no conversation, bot or file of
+theirs. Their sessions and the Bot API keys they made have ended by then, they are off every bot's sharing and
+ownership, what they wrote for a shared place is handed over (below), and the routines in their private chats are
+paused. So are those in a chat they shared with one teammate, and they have to be turned on again afterwards. The file
+is kept, as `conversation-shares.json.unreadable` once something new is shared, and one that breaks after it as
+`conversation-shares.json.unreadable-<id>`. Stop the server, repair or restore each of these files under the name it
+then has, and start it again: what was shared since is kept, and the next request finishes once none is left.
+
+When the disk can't be written either, those two are not final until a further request saves them: a key is refused at
+once but works again after a restart, and a routine stays on (the log names it). Once the disk can be written again,
+check that a request has answered `ok`: only then have the keys ended for good.
+
 What they did for the team stays, without them. A routine they wrote for a shared place (a bot, a group chat) keeps
 running as nobody's (`routinesHandedOver`): its asks go to the Admins, and it changes no bot's setup, until somebody who
 may edit it saves it as theirs. It never becomes another person's by itself, as its words would then run with what that
