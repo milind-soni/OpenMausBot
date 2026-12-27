@@ -390,3 +390,22 @@ describe("runtime store: evidence fields and the loop guard", () => {
     expect(() => store.get("bad-outward")).toThrow(/does not match the record schema/);
   });
 });
+
+describe("runtime store: a repeated question", () => {
+  it("TEST-14: round-trips the count, loads a row without it, and refuses the wrong shapes", () => {
+    const store = open();
+    const counted = assignment("counted", { asks: { question: "CSV or Excel?\nDefault: CSV", count: 2 } });
+    store.insert(counted, { kind: "enqueued", at: 1_000 });
+    expect(store.get("counted")).toEqual(counted);
+    const earlier = assignment("earlier", { status: "needs_input", question: "CSV or Excel?", decide: {} });
+    store.insert(earlier, { kind: "enqueued", at: 2_000 });
+    expect(store.get("earlier")).toEqual(earlier);
+    expect("asks" in store.get("earlier")!).toBe(false);
+    const wrong: Array<[string, unknown]> = [["zero", { question: "x", count: 0 }], ["negative", { question: "x", count: -1 }],
+      ["fraction", { question: "x", count: 1.5 }], ["text", { question: "x", count: "2" }], ["wordless", { count: 1 }], ["bare", "x"]];
+    for (const [id, asks] of wrong) {
+      store.insert(assignment(id, { asks: asks as Assignment["asks"] }), { kind: "enqueued", at: 3_000 });
+      expect(() => store.get(id), id).toThrow(/does not match the record schema/);
+    }
+  });
+});
