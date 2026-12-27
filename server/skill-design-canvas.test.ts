@@ -24,6 +24,7 @@ describe("design-canvas skill guide", () => {
     expect(example).toContain('data-artboard="Calm"');
     const tweaks = JSON.parse(/<script type="application\/json" data-tweaks>([\s\S]*?)<\/script>/.exec(guide)![1]!) as Array<{ var: string }>;
     for (const { var: name } of tweaks) expect(guide).toContain(`${name}: `);
+    expect(guide).toContain("A new page has no `app_id`");
     expect(guide.split("\n").length).toBeLessThanOrEqual(110);
   });
 });

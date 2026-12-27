@@ -716,15 +716,15 @@
           },
           "title": {
             "type": "string",
-            "description": "One line, at most 80 characters; a new page needs one."
+            "description": "At most 80 characters; a new page needs one."
           },
           "height": {
             "type": "number",
-            "description": "Starting pixels, 80 to 720; for maps, canvases, games or a full window."
+            "description": "Starting pixels, 80 to 720, for maps, games or a full window."
           },
           "fallback_text": {
             "type": "string",
-            "description": "Plain text for clients without pages."
+            "description": "For plain-text clients."
           },
           "frameless": {
             "type": "boolean",
@@ -732,7 +732,7 @@
           },
           "live": {
             "type": "boolean",
-            "description": "With path: reload when its folder changes; keep data in files beside index.html."
+            "description": "With path: reload when its folder changes; keep data in files beside it."
           },
           "uses": {
             "type": "array",
@@ -741,11 +741,12 @@
             }
           },
           "app_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Only of a page you showed."
           },
           "add": {
             "type": "boolean",
-            "description": "With app_id: html is only its new or changed designs."
+            "description": "html is only that page's new or changed designs."
           }
         }
       }

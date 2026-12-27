@@ -39,7 +39,8 @@ anything by hand, adds notes and drawings, comments on a part, plays the screens
 - **Real words and believable data.** No lorem ipsum, no "Feature one". Say which names and prices you made up.
 - Text contrast of at least 4.5:1, touch targets of at least 44px, and room to breathe.
 
-**The person watches you draw.** Give `title`, `app_id` and `add` before `html`, then the shared `<style>`, then the designs in order.
+**The person watches you draw.** Give `title` before `html`; in `html`, the shared `<style>` first, then the designs in order.
+A new page has no `app_id`: `show_html` answers with it. To change that page, give its `app_id`, and `add`, before `html`.
 
 **Send only what is new or changed.** With `app_id` and `add: true`, `html` holds just those artboards: one with a name the page has takes
 its place, a new one goes after the rest of its section. Use it for every small change.
