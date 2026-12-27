@@ -404,6 +404,82 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(taskPatches).toEqual([]);
   });
 
+  describe("a replacement the server applied at creation", () => {
+    const high = { instanceId: "claude", model: "opus", effort: "high" } as const;
+    const low = { ...high, effort: "low" } as const;
+    const pick = (selection: typeof high | typeof low | { instanceId: string; model: string }, resetApprovalToAsk?: true) =>
+      flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection, ...(resetApprovalToAsk ? { resetApprovalToAsk } : {}) }));
+    const patch = (fields: Extract<Action, { type: "updateTask" }>["patch"]) =>
+      flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: fields }));
+    const applied = () => json({ bot: bot("made", ["a", "made"]), task: { threadId: "made" }, replacementApplied: true }, 201);
+
+    it("stays the conversation's model when an approval pick separates it from an earlier model", async () => {
+      createAnswer = Promise.resolve(applied());
+      openBlank();
+      pick(high);
+      patch({ approvalMode: "edits" });
+      pick(low);
+      send("Go");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+      expect(creates[0]).toMatchObject({ replacementModelSelection: low });
+      expect(taskPatchBodies).toEqual([{ approvalMode: "edits" }]);
+    });
+
+    it("drops an approval pick that a later confirmed Ask reset replaced, and keeps the other settings", async () => {
+      createAnswer = Promise.resolve(applied());
+      openBlank();
+      pick(high);
+      patch({ approvalMode: "edits", surface: "browser" });
+      pick({ instanceId: "codex", model: "gpt-5.6" }, true);
+      send("Go");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+      expect(taskPatchBodies).toEqual([{ surface: "browser" }]);
+    });
+
+    it("keeps an approval picked after the confirmed Ask reset", async () => {
+      createAnswer = Promise.resolve(applied());
+      openBlank();
+      pick(high, true);
+      patch({ approvalMode: "auto" });
+      pick(low);
+      send("Go");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+      expect(taskPatchBodies).toEqual([{ approvalMode: "auto" }]);
+    });
+
+    it("gives way to choices made while the conversation was being made", async () => {
+      let answer!: () => void;
+      createAnswer = new Promise((resolve) => { answer = () => resolve(applied()); });
+      openBlank();
+      pick(high);
+      send("Go");
+      await vi.waitFor(() => expect(creates).toHaveLength(1));
+      patch({ approvalMode: "edits" });
+      pick(low);
+      answer();
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+      expect(taskPatchBodies).toEqual([{ approvalMode: "edits" }, { modelSelection: low }]);
+    });
+
+    it("is replaced when another model was picked before a retry the server did not acknowledge", async () => {
+      createAnswer = Promise.reject(new TypeError("connection lost"));
+      openBlank();
+      pick(high);
+      send("Go");
+      await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+      pick(low);
+      createAnswer = Promise.resolve(json({ bot: bot("made", ["a", "made"]), task: { threadId: "made" } }));
+      flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+      expect(taskPatchBodies).toEqual([{ modelSelection: low }]);
+    });
+  });
+
   it("gives the first message back when the bot limit refuses its conversation, as before", async () => {
     createAnswer = Promise.resolve(json({ error: "no room", code: BOT_LIMIT_CODE }, 409));
     const failed = vi.fn();

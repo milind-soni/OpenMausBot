@@ -13,6 +13,23 @@ export type NewChatPending = { message: Message; failed?: string };
 export type NewChat = { session: number; botId: string; projectId?: string; held: HeldAction[]; pending?: NewChatPending };
 type HeldAction = Extract<Action, { type: "setModel" } | { type: "updateTask" }>;
 const heldModel = (action: HeldAction) => action.type === "setModel" ? action.selection : action.patch.modelSelection;
+const resetsApproval = (action: HeldAction) => action.type === "setModel" ? action.resetApprovalToAsk : action.patch.resetApprovalToAsk;
+
+/** The choices a conversation still needs when it was created on the model the last of `held` picked:
+ * no model, and no approval level that a later Ask reset replaced. */
+function settingsBesideReplacement(held: HeldAction[]): HeldAction[] {
+  const lastReset = held.findLastIndex(resetsApproval);
+  return held.flatMap((action, index) => {
+    if (action.type === "setModel") return [];
+    const { modelSelection: _applied, resetApprovalToAsk: _reset, ...patch } = action.patch;
+    if (index <= lastReset) {
+      delete patch.approvalMode;
+      delete patch.autoApprove;
+      delete patch.acknowledgeLocalAuto;
+    }
+    return Object.keys(patch).length ? [{ ...action, patch }] : [];
+  });
+}
 /** Makes the conversation a bot's blank chat stands for, as its first send would, and answers with its thread. */
 export type MakeNewChatAction = { type: "makeNewChat"; botId: string; threadId: string; onMade: (threadId: string) => void; onError?: () => void };
 /** `prepareNewChat`: the person is typing in the bot's blank chat, so its conversation may be made and its engine started
@@ -127,7 +144,9 @@ export function createNewChat(effects: Effects) {
       if (team) rememberOwnChat(team, bot.threadId);
       const now = effects.state().newChat;
       if (now?.session === open.session && now.botId === open.botId) effects.dispatch({ type: "taskSwitched", bot });
-      const held = heldWhileMaking.get(open.session) ?? open.held;
+      const all = heldWhileMaking.get(open.session) ?? open.held;
+      const applied = replacementApplied && submitted ? all.indexOf(submitted) + 1 : 0;
+      const held = [...settingsBesideReplacement(all.slice(0, applied)), ...all.slice(applied)];
       let reset: ReturnType<typeof heldModel>;
       held.forEach((action, index) => {
         const selection = heldModel(action);
@@ -137,9 +156,9 @@ export function createNewChat(effects: Effects) {
           return;
         }
         if (reset?.instanceId !== selection.instanceId || reset?.model !== selection.model) reset = undefined;
-        if (action.type === "setModel" ? action.resetApprovalToAsk : action.patch.resetApprovalToAsk) reset = selection;
+        if (resetsApproval(action)) reset = selection;
         const next = held[index + 1];
-        if ((!next || !heldModel(next)) && !(replacementApplied && action === submitted)) {
+        if (!next || !heldModel(next)) {
           effects.dispatch({ ...action, threadId: bot.threadId,
             ...(reset ? action.type === "setModel" ? { resetApprovalToAsk: true } : { patch: { ...action.patch, resetApprovalToAsk: true } } : {}) });
         } else if (action.type === "updateTask") {
