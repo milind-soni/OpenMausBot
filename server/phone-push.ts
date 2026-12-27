@@ -179,8 +179,8 @@ function pushableOf(value: unknown): PushableNotification | null {
   return { kind, botId, botName, threadId, ...(typeof groupId === "string" ? { groupId } : {}), ...(routine === true ? { routine: true } : {}), ...(typeof pushLine === "string" ? { pushLine } : {}) };
 }
 
-function silenced(device: StoredDevice, job: { push: { botId: string }; routine?: true }): boolean {
-  return Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false));
+function silenced(device: StoredDevice, job: Pick<Job, "push" | "routine">): boolean {
+  return !device.kinds.includes(job.push.kind) || Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false));
 }
 
 /** The push for one notification, or null when it is not a kind a closed app is woken for or an id is not one the
@@ -442,7 +442,7 @@ export class PhonePush {
       const routine = push.kind === "done" && notification.routine ? { routine: true as const } : {};
       const now = this.now();
       for (const device of this.devices) {
-        if (!device.kinds.includes(notification.kind) || silenced(device, { push, ...routine }) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
+        if (silenced(device, { push, ...routine }) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
@@ -520,7 +520,7 @@ export class PhonePush {
   }
 
   private async attempt(job: Job, now: number): Promise<PushOutcome> {
-    let device = this.devices.find((candidate) => candidate.key === job.key);
+    const device = this.devices.find((candidate) => candidate.key === job.key);
     if (!device || !this.options.enabled()) return "gone";
     // The person switched this alert off on the phone while the push waited.
     if (silenced(device, job)) return "dropped";
@@ -534,10 +534,12 @@ export class PhonePush {
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
       if (registered && registered.status < 300) {
         // The phone may have gone, or switched this alert off, while it registered again.
-        device = this.devices.find((candidate) => candidate.key === job.key);
-        if (!device) return "gone";
-        if (silenced(device, job)) return "dropped";
-        answer = await this.sendNotification(device, job);
+        const current = this.devices.find((candidate) => candidate.key === job.key);
+        if (!current || !this.options.enabled()) return "gone";
+        if (silenced(current, job)) return "dropped";
+        if (this.options.live(job.key)) return "live";
+        if (current.token !== device.token) return "retry";
+        answer = await this.sendNotification(current, job);
       }
     }
     if (!answer) return "retry";

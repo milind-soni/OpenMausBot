@@ -695,3 +695,42 @@ it("uses the latest reply preview when a newer reply replaces a queued retry", a
     ["openmaus.th_1.1", first], ["openmaus.th_1.2", latest],
   ]);
 });
+
+it.each(["token", "kind", "live"] as const)("rechecks %s changes during relay recovery", async (change) => {
+  const relay = fakeRelay();
+  const liveKeys = new Set<string>();
+  let updated = false;
+  const { push } = harness({
+    liveKeys,
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const answer = await relay.fetchImpl(input, init);
+      if (!updated && String(input).endsWith("/register") && relay.sends().length === 1) {
+        updated = true;
+        if (change === "live") liveKeys.add(PHONE);
+        else if (change === "kind") await push.register(PHONE, { platform: "apns", token: APNS, kinds: [] });
+        else await push.register(PHONE, { platform: "apns", token: APNS_2 });
+      }
+      return answer;
+    }) as typeof fetch,
+  });
+  await push.register(PHONE, { platform: "apns", token: APNS });
+  relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice });
+  push.offer({ notification: notification({ kind: "done" }), seq: 1 }, everyone);
+  await push.flush();
+  expect(updated).toBe(true);
+  expect(relay.sends().map(call => call.body.token)).toEqual([APNS]);
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends().map(call => call.body.token)).toEqual(change === "token" ? [APNS, APNS_2] : [APNS]);
+});
+
+it("drops a queued retry when the phone disables that kind", async () => {
+  const { push, relay } = harness();
+  await push.register(PHONE, { platform: "apns", token: APNS });
+  relay.answers.push("unreachable");
+  push.offer({ notification: notification({ kind: "done" }), seq: 1 }, everyone);
+  await push.flush();
+  expect(push.pending()).toBe(1);
+  await push.register(PHONE, { platform: "apns", token: APNS, kinds: [] });
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends()).toHaveLength(1);
+});
