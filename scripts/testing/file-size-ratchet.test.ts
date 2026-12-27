@@ -18,9 +18,9 @@ const LISTED_FROM = 1000;
 const LINES: Record<string, number> = {
   "server/index.ts": 14306,
   "src/state/store.tsx": 3168,
-  "electron/main.mjs": 2999,
+  "electron/main.mjs": 2998,
   "electron/home-window.node-test.mjs": 1013,
-  "server/store.ts": 2222,
+  "server/store.ts": 2220,
   "src/components/Sidebar.tsx": 1579,
   "server/drivers/claude.ts": 1771,
   "server/drivers/acp/core.ts": 1511,
