@@ -265,11 +265,16 @@ function faultLine(faults: readonly ResumeFault[], person: string): string {
 export interface ResumeLimit { who: string; resetsAt?: string; wakes?: boolean }
 
 function limitLine(limits: readonly ResumeLimit[], person: string): string {
-  const who = [...new Set(limits.map(l => `@${label(l.who, "a teammate")}${l.resetsAt ? ` (resets ${l.resetsAt})` : ""}`))];
-  const meanwhile = limits.some(l => l.wakes)
+  return [...new Set(limits.map(limit => limitLineForOne(limit, person)))].join(" ");
+}
+
+function limitLineForOne(l: ResumeLimit, person: string): string {
+  const who = `@${label(l.who, "a teammate")}${l.resetsAt ? ` (resets ${l.resetsAt})` : ""}`;
+  if (l.wakes === false) return `Work that stopped on a teammate's AI usage limit, not on the work: ${who}. No automatic pickup was scheduled for this work. If another AI can do it, hand them the rest with coordinate_bots. Otherwise tell ${person} to choose a time to continue.`;
+  const meanwhile = l.wakes
     ? `otherwise this conversation picks it up again by itself once that limit resets, so tell ${person} plainly that it waits until then`
     : `otherwise tell ${person} plainly that it waits for that reset`;
-  return `Work that stopped on a teammate's AI usage limit, not on the work: ${who.join(", ")}. Sent to that teammate again before its limit resets, it is refused the same way. If a teammate on another AI can do it, hand them the rest with coordinate_bots and say what is already done; ${meanwhile}.`;
+  return `Work that stopped on a teammate's AI usage limit, not on the work: ${who}. Sent to that teammate again before its limit resets, it is refused the same way. If a teammate on another AI can do it, hand them the rest with coordinate_bots and say what is already done; ${meanwhile}.`;
 }
 
 /** `faults`: the settled work that failed for a reason outside the work itself; `limits`: the settled work a teammate's
