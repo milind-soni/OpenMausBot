@@ -58,10 +58,23 @@ describe("OpenMaus-managed Boat inventory", () => {
 
       if (url.pathname === "/api/v1/sandboxes" && req.method === "GET") {
         const page = pageResponses?.get(url.searchParams.get("cursor") ?? "");
-        res.writeHead(listStatus).end(JSON.stringify(listBody ?? {
-          ok: listStatus < 400,
-          sandboxes: page?.sandboxes ?? boats,
-          ...(page ? { pageInfo: { nextCursor: page.nextCursor } } : {}),
+        if (page || listBody || listStatus >= 400) {
+          res.writeHead(listStatus).end(JSON.stringify(listBody ?? {
+            ok: listStatus < 400,
+            sandboxes: page?.sandboxes ?? boats,
+            ...(page ? { pageInfo: { nextCursor: page.nextCursor } } : {}),
+          }));
+          return;
+        }
+        const prefix = url.searchParams.get("namePrefix") ?? "";
+        const listed = boats.filter((row) => String(row.name ?? "").startsWith(prefix));
+        const limit = Number(url.searchParams.get("limit") ?? 100);
+        const at = Number(url.searchParams.get("cursor") ?? 0) || 0;
+        const next = at + limit < listed.length ? String(at + limit) : null;
+        res.writeHead(200).end(JSON.stringify({
+          ok: true,
+          sandboxes: listed.slice(at, at + limit),
+          pageInfo: { nextCursor: next },
         }));
         return;
       }
@@ -197,7 +210,7 @@ describe("OpenMaus-managed Boat inventory", () => {
     expect(requests).toEqual([expect.objectContaining({
       method: "GET",
       path: "/api/v1/sandboxes",
-      search: "?limit=200",
+      search: "?limit=200&namePrefix=ogb-",
     })]);
   });
 
@@ -349,7 +362,7 @@ describe("OpenMaus-managed Boat inventory", () => {
 
     boats = [
       { id: "bx_456789ab", name: currentName, state: "ready" },
-      { id: "bx_456789ab", name: "provider-duplicate", state: "ready" },
+      { id: "bx_456789ab", name: "ogb-duplicate-abcdef", state: "ready" },
     ];
     const conflicting = await boat.listManagedBoats(cfg, [{ botId, name: "Invalid", inUse: false }]);
     expect(conflicting).toMatchObject({ configured: true, available: false, instances: [] });
@@ -427,8 +440,8 @@ describe("OpenMaus-managed Boat inventory", () => {
       expect.objectContaining({ boxId: "bx_mnpqrstu", ownerBotId: botId, state: "idle" }),
     ]);
     expect(requests.map((request) => request.search)).toEqual([
-      "?limit=200",
-      "?limit=200&cursor=page%20two%2F%3F%3D",
+      "?limit=200&namePrefix=ogb-",
+      "?limit=200&namePrefix=ogb-&cursor=page%20two%2F%3F%3D",
     ]);
 
     requests.length = 0;
@@ -527,7 +540,7 @@ describe("OpenMaus-managed Boat inventory", () => {
     expect(requests[0]).toMatchObject({
       method: "GET",
       path: "/api/v1/sandboxes",
-      search: "?limit=200",
+      search: "?limit=200&namePrefix=ogb-",
     });
   });
 
@@ -744,6 +757,21 @@ describe("OpenMaus-managed Boat inventory", () => {
     }
   }, 10_000);
 
+  it("finds a managed boat when other sandboxes fill more than the inventory page cap", async () => {
+    const botId = "crowded-account-owner";
+    const alphabet = "23456789abcdefghjkmnpqrstuvwxyz";
+    const boxId = (n: number) => `bx_${Array.from({ length: 8 }, (_, i) => alphabet[Math.floor(n / 31 ** i) % 31]).join("")}`;
+    boats = [
+      ...Array.from({ length: 2_001 }, (_, i) => ({ id: boxId(i + 1), name: `ci-job-${i}`, state: "archived" })),
+      { id: "bx_npqrstuv", name: legacyNameFor(botId), state: "ready" },
+    ];
+
+    await expect(boat.findBoat(cfg, botId)).resolves.toMatchObject({ id: "bx_npqrstuv" });
+    expect(requests.filter((request) => request.path === "/api/v1/sandboxes").map((request) => request.search)).toEqual([
+      "?limit=200&namePrefix=ogb-",
+    ]);
+  });
+
   it("finds an existing boat on a later page and fails closed when listing is unavailable", async () => {
     const secondPageBot = "existing-second-page";
     pageResponses = new Map([
@@ -756,8 +784,8 @@ describe("OpenMaus-managed Boat inventory", () => {
 
     await expect(boat.findBoat(cfg, secondPageBot)).resolves.toMatchObject({ id: "bx_npqrstuv" });
     expect(requests.map((request) => request.search)).toEqual([
-      "?limit=200",
-      "?limit=200&cursor=next",
+      "?limit=200&namePrefix=ogb-",
+      "?limit=200&namePrefix=ogb-&cursor=next",
     ]);
     expect(requests.some((request) => request.method === "POST" && request.path.endsWith("/sandboxes"))).toBe(false);
 
