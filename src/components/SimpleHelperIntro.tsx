@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { useCanWriteIn } from "@/lib/cloud-guest";
 import { cn } from "@/lib/cn";
 import { introChips, introStaged, stageIntro, useWelcomingBot } from "@/lib/default-bot";
 import { promotionsEnabled } from "@/lib/feature-flags";
@@ -16,6 +17,7 @@ import { BotAvatar } from "./Avatar";
 import { joinedCorners, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX } from "./chat-bubble";
 import { loadAppCards } from "./bot-settings/useBotApps";
 import { engineReady } from "./EngineLibrary";
+import { WelcomeJobs } from "./WelcomeJobs";
 import { IntroChips } from "./HelperSetup";
 import { usePrefersReducedMotion } from "./mascot-clock";
 import { preloadConnectedApps } from "@/lib/connected-apps";
@@ -123,6 +125,7 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
   const welcoming = useWelcomingBot();
   const hidden = welcoming === botId;
   const bot = state.bots.find((candidate) => candidate.id === botId);
+  const writable = useCanWriteIn(threadId, bot?.yourAccess);
   const team = bot?.defaultBot?.person ? state.config?.team?.name : undefined;
   const person = greetingName(state.config?.profile?.name) || undefined;
   const lines = introLines({ name: bot?.name ?? "MausBot", chief: Boolean(bot?.chiefOfStaff), person, team });
@@ -197,6 +200,11 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
         <div role="status" data-helper-typing="" className="mt-1.5 flex items-center gap-2">
           <BotAvatar bot={bot} size={32} state="thinking" />
           <span className="text-[14px] leading-5 text-ink-tertiary">{t("helperIntro.typing")}</span>
+        </div>
+      )}
+      {!answered && shown === ALL && !state.config?.team && bot?.threadId === threadId && writable !== false && (
+        <div className="mt-2 w-full max-w-[35rem]">
+          <WelcomeJobs bot={bot} intro />
         </div>
       )}
       <IntroChips chips={chips} />
