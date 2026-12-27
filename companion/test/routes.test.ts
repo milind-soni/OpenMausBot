@@ -1007,9 +1007,9 @@ describe("what it may not", () => {
     ] as const) expect(allowed(method, path), `${method} ${path}`).toBe(false);
   });
 
-  it("allows a paired phone to save a page, but not edit saved apps or publish sites", () => {
+  it("keeps saved apps read-only for a paired device without a personal session", () => {
     expect(ask("POST", "/api/local-apps", false)?.status).toBe(401);
-    expect(allowed("POST", "/api/local-apps")).toBe(true);
+    expect(allowed("POST", "/api/local-apps")).toBe(false);
     expect(allowed("GET", "/api/local-apps")).toBe(true);
     expect(allowed("GET", "/api/local-apps/la_ABCDEFGHijklmn_-/app")).toBe(true);
     expect(allowed("GET", "/api/published-apps")).toBe(true);
