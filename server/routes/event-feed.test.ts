@@ -183,7 +183,7 @@ async function replaying(missed: object[], everyMs = 60_000) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   return {
-    live, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    live, server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async close() {
       for (const writer of live) writer.close();
       upgrades.close();
@@ -252,9 +252,8 @@ it("delivers covered CLI replay even above the app snapshot threshold", async ()
   } finally { await feed.close(); }
 });
 
-// On Windows the server never sees these bytes waiting in the socket, so there is no cut-off to come back from.
-it.skipIf(process.platform === "win32")("ends a slow socket's round of being cut off by one frame on every return", async () => {
-  const large = 32 * 1024 * 1024, feed = await replaying([big(large)], 50);
+it("ends a slow socket's round of being cut off by one frame on every return", async () => {
+  const large = SSE_MAX_BUFFERED_BYTES + 1, feed = await replaying([big(large)], 50);
   const connect = async (since: number) => {
     const ws = new WebSocket(`${feed.url}/api/events?replay=merged&since=${since}`, { origin: feed.url });
     let closed = false;
@@ -266,10 +265,11 @@ it.skipIf(process.platform === "win32")("ends a slow socket's round of being cut
     return { ws, frames, closed: () => closed };
   };
   try {
-    // Live, the frame waits in the socket until the next ping finds it there and cuts the connection.
+    const accepted = once(feed.server, "connection");
     const slow = await connect(2);
+    const [socket] = await accepted;
     await expect.poll(() => feed.live.size).toBe(1);
-    slow.ws.pause();
+    socket.cork();
     for (const writer of feed.live) writer.send("bot", JSON.stringify(big(large)), "s:2");
     await expect.poll(() => feed.live.size, { timeout: 10_000 }).toBe(0);
     slow.ws.terminate();

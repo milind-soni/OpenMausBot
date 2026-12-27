@@ -18,7 +18,7 @@ export function ChangeAlerts({ bot, enabled, children }: { bot: Bot; enabled: bo
   const open = useCallback((sources: string[]) => setEditor({ threadId: bot.threadId, sources }), [bot.threadId]);
   const [toast, showToast] = useUndoToast();
   const task = bot.tasks?.find((candidate) => candidate.threadId === bot.threadId);
-  const available = enabled && !isPlaceId(bot.id) && !task?.routineRunId && !task?.archivedAt && !task?.closedBy && schedulableBots([bot], team).length > 0;
+  const available = enabled && Boolean(bot.threadId) && !isPlaceId(bot.id) && !task?.routineRunId && !task?.archivedAt && !task?.closedBy && schedulableBots([bot], team).length > 0;
   return <ChangeAlertContext value={available ? open : null}>
     {children}
     {available && editor && editor.threadId === bot.threadId && createPortal(

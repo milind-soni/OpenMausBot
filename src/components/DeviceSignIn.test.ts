@@ -136,6 +136,16 @@ describe("ChatGPT plan browser sign-in", () => {
   });
 });
 
+describe("GitHub Copilot sign-in", () => {
+  it("ends a sign-in to an account without a Copilot plan saying so, in Copilot's words", () => {
+    const auth: DeviceSignInStatus = { phase: "failed", flowId: null, authorizationUrl: null, expiresAt: null, reason: "plan_required", message: "This GitHub account cannot use GitHub Copilot." };
+    const html = renderToStaticMarkup(createElement(DeviceSignInProgress, { auth, provider: "copilot" }));
+    expect(html).toContain("This GitHub account has no GitHub Copilot plan.");
+    expect(html).toContain('href="https://github.com/features/copilot"');
+    expect(html).not.toContain("Grok Build");
+  });
+});
+
 describe("Grok Build sign-in, which shows only a link", () => {
   const link = "https://cursor.com/loginDeepControl?challenge=Jx1fQ3-Vq8kP0Yb_5rT2aWm7nC4dE6gH9iL0oS1uZ2y&uuid=3f2b8c1d-4e5a-4b6c-8d7e-9f0a1b2c3d4e&mode=login&redirectTarget=sdk";
   const grokBuild: DeviceSignInStatus = { phase: "waiting", flowId: "fixture-flow", authorizationUrl: link, expiresAt: "2030-01-01T12:00:00.000Z" };

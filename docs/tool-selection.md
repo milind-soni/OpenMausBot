@@ -81,7 +81,7 @@ checked against what it does.
 | --- | --- |
 | Pi, Grok API, Grok Build, OpenAI compatible, Mistral, MiniMax | Native and app-supplied MCP tools |
 | Claude | App-supplied MCP tools and native exclusions by name; keep `native:*` in Allow and do not exclude `native:*` |
-| Codex, Gemini, Kimi, Droid, OpenCode Go, Qwen, Hermes, Custom ACP, Antigravity | App-supplied MCP tools; keep `native:*` in Allow and do not exclude native tools |
+| Codex, GitHub Copilot, Gemini, Kimi, Droid, OpenCode Go, Qwen, Hermes, Custom ACP, Antigravity | App-supplied MCP tools; keep `native:*` in Allow and do not exclude native tools |
 | Boat native | Meaningful tool restrictions are unsupported |
 
 Grok Build names its built-in tools as Cursor does (`native:read`, `native:edit`,
