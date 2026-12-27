@@ -47,12 +47,16 @@ describe("limit-reset routines", () => {
     const h = harness(engine => personal && engine === "claude" ? "Choose a time" : undefined);
     h.reset("claude", START + HOUR);
     const old = h.create("every_reset");
+    expect(h.manager.nextDueAt()).toBe(old.nextRunAt);
+    expect(h.manager.holdsSummary("scout", old.nextRunAt!, HOUR)).toBe(true);
     personal = true;
     expect(() => h.create()).toThrow("Choose a time");
     const blocked = { warning: "Choose a time", nextRunAt: null, schedule: { at: null } };
     expect(h.manager.routineById(old.id)).toMatchObject(blocked);
     expect(h.manager.listRoutines()[0]).toMatchObject(blocked);
     h.at(old.nextRunAt!);
+    expect(h.manager.nextDueAt()).toBeNull();
+    expect(h.manager.holdsSummary("scout", old.nextRunAt!, HOUR)).toBe(false);
     await h.manager.tick();
     expect(h.manager.listRuns()).toEqual([]);
     expect(h.manager.update(old.id, { enabled: false })?.enabled).toBe(false);
