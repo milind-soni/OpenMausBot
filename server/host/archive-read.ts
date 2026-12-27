@@ -15,7 +15,7 @@ interface ArchiveReadDeps {
   teamViewer(person: string, threadId: string): boolean;
   shared(threadId: string): boolean;
   store: Pick<Store, "activePath" | "newestMessageId" | "groupByThread" | "groupTaskByThread" | "markGroupThreadUnread" | "botByThread" | "taskByThread" | "patchTask">;
-  personRooms: Pick<ReturnType<typeof createPersonRooms>, "personMarkRoom" | "personMarkThread" | "reads">;
+  personRooms: Pick<ReturnType<typeof createPersonRooms>, "broadcastRead" | "personMarkRoom" | "personMarkThread" | "reads">;
   team: boolean;
   live(id: string): boolean;
   soleViewer(auth: RequestAuth): boolean;
@@ -23,7 +23,7 @@ interface ArchiveReadDeps {
   pending(threadId: string): boolean;
   inbox: Pick<PersonInbox, "archiveItems" | "archiveSeen">;
   archiveRecipient(auth: RequestAuth): string | undefined;
-  place: Pick<PlaceInbox, "archiveItems" | "archiveSeen"> | null | undefined;
+  place: Pick<PlaceInbox, "archiveItems" | "archiveSeen" | "ownerArchiveItems"> | null | undefined;
 }
 
 export function createArchiveRead(deps: ArchiveReadDeps) {
@@ -72,6 +72,7 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
       if (!auth) {
         if (!personRooms.reads) throw new Error("Team read storage unavailable");
         personRooms.reads.markRead(room?.id, viewer.person, threadId, saved.cursor);
+        personRooms.broadcastRead(viewer.person, threadId, room ?? undefined);
       } else if (room) {
         if (!personRooms.personMarkRoom?.(auth, room, false, threadId, "archive")) return;
       } else if (!personRooms.personMarkThread?.(auth, threadId, false, "archive")) return;
@@ -94,6 +95,20 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     const items = deps.team
       ? (recipient ? deps.inbox.archiveItems(recipient, threadId) : [])
       : deps.place?.archiveItems(auth, threadId) ?? [];
+    return prepare(threadId, person, recipient, items, auth);
+  }
+
+  function prepareAutomationRead(person: string, threadId: string, closeLine?: string): ArchiveCommit | undefined {
+    if (deps.pending(threadId)) return;
+    if (deps.team) {
+      if (!deps.teamViewer(person, threadId)) return;
+      return prepare(threadId, person, person, deps.inbox.archiveItems(person, threadId), undefined, closeLine);
+    }
+    if (!deps.recoverOwner(person, threadId)) return;
+    return prepare(threadId, person, undefined, deps.place?.ownerArchiveItems(threadId) ?? [], undefined, closeLine);
+  }
+
+  function prepare(threadId: string, person: string | undefined, recipient: string | undefined, items: string[], auth?: RequestAuth, closeLine?: string): ArchiveCommit | undefined {
     let saved: ArchiveSnapshot | undefined;
     try {
       saved = snapshot(threadId, person, recipient, items);
@@ -104,7 +119,7 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
       }
       throw error;
     }
-    if (!saved) return;
+    if (!saved || (closeLine !== undefined && saved.newest !== closeLine)) return;
     const archiveReadId = deps.journal.prepare(saved);
     return Object.assign(() => {
       try {
@@ -116,7 +131,7 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     }, { archiveReadId });
   }
 
-  return { readCursor, prepareArchiveRead, recover: () => deps.journal.recover(apply) };
+  return { readCursor, prepareArchiveRead, prepareAutomationRead, recover: () => deps.journal.recover(apply) };
 }
 
 export function createArchiveHost({
