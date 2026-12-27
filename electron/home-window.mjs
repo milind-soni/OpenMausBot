@@ -12,7 +12,7 @@ import { REFRESH_MS } from "./cloud-cadence.mjs";
 import { cloudHomeConnectUrl, cloudSetupOf, cloudUnreachableCause, cloudUnreachableText, machineSetup, readyCloudOrigin } from "./cloud-home.mjs";
 import { cloudMachine, cloudState, myCloudOf, otherOwnClouds, ownCloud } from "./cloud-list.mjs";
 import { cloudOperationAt, createOperationOutages, OPERATION_FRESH_MS, OPERATION_REFRESH_MS } from "./cloud-operation.mjs";
-import { asleepAnswer, BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS } from "./cloud-power.mjs"; import { createHomeAsk } from "./home-ask.mjs"; import { createPagePower } from "./home-page-power.mjs";
+import { BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS } from "./cloud-power.mjs"; import { createHomeAsk, homeProbes } from "./home-ask.mjs"; import { createPagePower } from "./home-page-power.mjs";
 import nativeText from "./native-text.cjs";
 import { createPairWait, nameNotFound } from "./home-pairing.mjs";
 import { awayIn, parseJournal, sameCloud } from "./one-home.mjs";
@@ -209,6 +209,7 @@ export function routeOf(url, origin) {
  *   ensureWindow(): void,
  *   localOrigin(): string,
  *   cookieFetch: typeof fetch,
+ *   recent?(origin: string): boolean,
  *   power: { asleep(): boolean, hold(): void, woke(): void },
  *   go(url: string, origin: string | null, place: { kind: "cloud", origin: string } | { kind: "team" | "own", id: string, name: string, role: string | null, origin: string } | null): Promise<unknown>,
  *   showLocal(leaving: boolean): unknown,
@@ -365,8 +366,9 @@ export function createHomeWindow(deps) {
   /** The person's own server that this computer's frozen copy moved to doesn't answer: `here` while this app can open the
    * copy here again instead. */
   const parkedScreen = (parkedAt) => ({ screen: "offline", name: parkedAt.place, reason: `Your bots are on ${parkedAt.place}.`, ...(useHere ? { here: true } : {}) });
+  let probe = null;
   /** Whatever was being opened for an earlier click stops; the window still shows what it showed. */
-  function stopOpening() { opens++; recovering = null; clearRetry(); screen = null; status = null; }
+  function stopOpening() { opens++; probe?.abort(); recovering = null; clearRetry(); screen = null; status = null; }
 
   function goScreen() {
     tell();
@@ -462,27 +464,7 @@ export function createHomeWindow(deps) {
   /** The session says My Cloud isn't running (its screen says so, or it was removed from the list): never looked up then. */
   const notRunning = () => Boolean(myCloudScreen()) || (state()?.status === "connected" && PLAN_PROBLEMS.has(state().machine?.status));
 
-  /** `background`: nobody asked just now, so main's session sends it only to a Cloud known awake; a person's own look goes at
-   * once (`wakes`, cloud-quiet-fetch.mjs). Either way it never counts as someone using the Cloud. */
-  async function answers(origin, background = true) {
-    try {
-      const response = await cookieFetch(`${origin}/api/health`, { credentials: "include", cache: "no-store", redirect: "manual",
-        signal: AbortSignal.timeout(LOOK_MS), headers: { accept: "application/json", ...BACKGROUND_HEADERS }, ...(background ? {} : { wakes: true }) });
-      await response.body?.cancel?.().catch(() => {});
-      if (asleepAnswer(response)) return "asleep";
-      // A 5xx is an answer: this computer reached it, and something there is failing (a restart, an update).
-      return response.type === "opaqueredirect" || response.status < 500 ? "yes" : "failing";
-    } catch { return "no"; }
-  }
-  /** The window's own session there: `{ expiresAt }` (null when the server names no end), or null when it has none. */
-  async function sessionAt(origin, timeoutMs) {
-    try {
-      const response = await cookieFetch(`${origin}/api/auth/session`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
-      const body = response.ok ? await response.json() : null;
-      return body?.kind === "session" ? { expiresAt: Number.isSafeInteger(body.expiresAt) ? body.expiresAt : null } : null;
-    } catch { return null; }
-  }
-  const signedInAt = async (origin, timeoutMs) => Boolean(await sessionAt(origin, timeoutMs));
+  const { answers, sessionAt, signedInAt } = homeProbes(cookieFetch, LOOK_MS);
   /** A one-time code redeemed into the window's own cookie, as lending does for My Cloud: the page doesn't move. */
   async function redeem(origin, grant) {
     try {
@@ -550,12 +532,24 @@ export function createHomeWindow(deps) {
     let asleep = place.kind === "cloud" && power.asleep();
     // Nobody asked just now, or this ask's wake already failed (only another ask tries again): it stays asleep, and says so.
     if (asleep && (background || ask.tried())) return leftAsleep(token);
+    const request = new AbortController();
+    probe = request;
     say(asleep ? "waking" : "opening");
     const handoff = blank ? timers.set(() => { if (wanted(token) && status) goScreen(); }, SPLASH_HANDOFF_MS) : null;
     try {
+      let early;
       if (!asleep) {
         if (naming) await forgetNames();
-        const look = await answers(origin, background);
+        if (!wanted(token)) return;
+        const lookAt = answers(origin, background, request.signal);
+        let overlap;
+        if (!background && !asleepAt(origin) && deps.recent?.(origin)) {
+          overlap = new AbortController();
+          early = sessionAt(origin, SIGNED_IN_MS, AbortSignal.any([request.signal, overlap.signal]));
+        }
+        const look = await lookAt;
+        if (look !== "yes") overlap?.abort();
+        if (!wanted(token)) return;
         waits.looked(origin, look);
         if (look === "yes") outages.clear(origin);
         if (look === "no" || look === "failing") return unreachable(place, token);
@@ -564,16 +558,20 @@ export function createHomeWindow(deps) {
         if (look === "asleep") { power.hold(); asleep = true; if (wanted(token)) say("waking"); }
       }
       let session = null;
+      if (asleep) request.signal.addEventListener("abort", () => client?.setWaking(false), { once: true });
       const signedIn = asleep
-        ? await openSleepingCloud({ power: client?.power() ?? { state: "asleep" }, wake: () => ask.wake(), waking: (on) => client?.setWaking(on), signedIn: (ms) => signedInAt(origin, ms) })
-        : Boolean(session = await sessionAt(origin, SIGNED_IN_MS));
+        ? await openSleepingCloud({ power: client?.power() ?? { state: "asleep" }, wake: () => ask.wake(), waking: (on) => {
+          if (!request.signal.aborted) client?.setWaking(on);
+        }, signedIn: (ms) => signedInAt(origin, ms, request.signal) })
+        : Boolean(session = await (early ?? sessionAt(origin, SIGNED_IN_MS, request.signal)));
       if (!wanted(token)) return;
       let grant = null;
       if (!signedIn) {
         if (waits.held(origin)) return signInNeeded() ? toScreen({ screen: "signin" }) : offline(token, null, origin);
         waits.asking(origin);
         try { grant = await pair(place); } catch (error) {
-          if (error?.gone && wanted(token)) return gone(place);
+          if (!wanted(token)) return;
+          if (error?.gone) return gone(place);
           waits.hold(origin, { error });
           log(`home: no sign-in code for ${otherPlace(place) ? place.name : "My Cloud"} (${error?.message ?? error})`);
         }
@@ -591,6 +589,7 @@ export function createHomeWindow(deps) {
       const loaded = await Promise.race([Promise.resolve(go(cloudHomeConnectUrl({ origin, grant }, now(), open === "phone" ? "phone" : null), origin, place)).then(() => true, () => true),
         new Promise((done) => { slow = timers.set(() => done(false), OPEN_MS); })]);
       timers.clear(slow);
+      if (!wanted(token)) return;
       if (!loaded) { log(`home: ${otherPlace(place) ? place.name : "My Cloud"} didn't load in ${OPEN_MS / 1000} s`); return offline(token); }
       outages.clear(origin);
       if (place.kind === "cloud") { clearRenewal(); power.woke(); }
@@ -598,6 +597,7 @@ export function createHomeWindow(deps) {
       else clearRenewal();
       tell();
     } finally {
+      if (probe === request) probe = null;
       if (handoff) timers.clear(handoff);
     }
   }
@@ -608,6 +608,7 @@ export function createHomeWindow(deps) {
   async function show({ open = null, place = null, background = false, again = false } = {}) {
     if (recovering) { if (!open && !place) return; recovering = null; }
     const token = ++opens;
+    probe?.abort();
     quietOpen = background; if (!background && !again) ask.asked();
     if (open || place) profileShown = null;
     const current = await refresh();
@@ -968,7 +969,7 @@ export function createHomeWindow(deps) {
     stopOpening,
     /** The person chose the place on screen again before the one they'd asked for opened: it stays as it is. */
     stay() { stopOpening(); profileShown = null; },
-    close() { opens++; clearRetry(); clearRenewal(); timers.clear(watcher); },
+    close() { opens++; probe?.abort(); clearRetry(); clearRenewal(); timers.clear(watcher); },
   };
 }
 
