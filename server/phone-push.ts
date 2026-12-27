@@ -214,7 +214,11 @@ export function phonePushNotification(notification: PushableNotification, room?:
 }
 
 export class PhonePush {
+  private registrations: StoredDevice[] = [];
+  private readonly unverified = new WeakSet<StoredDevice>();
+
   private devices: StoredDevice[] = [];
+
   private readonly file: string;
   private readonly now: () => number;
   private readonly fetchImpl: typeof fetch;
@@ -258,8 +262,16 @@ export class PhonePush {
     const devices = parsed.data.devices;
     const paired = devices.some(({ key }) => key.startsWith("companion:"))
       ? readPairedDevices(options.companionDevicesFile) : null;
-    this.devices = devices.filter(({ key }) => !key.startsWith("companion:") ||
-      paired?.some((phone) => typeof phone?.tokenHash === "string" && phone.id === key.slice("companion:".length)));
+    const registrations = devices.filter((device) => {
+      if (!device.key.startsWith("companion:")) return true;
+      if (paired === null) {
+        // Preserve the record across unrelated writes without admitting it for delivery.
+        this.unverified.add(device);
+        return true;
+      }
+      return paired.some((phone) => typeof phone?.tokenHash === "string" && phone.id === device.key.slice("companion:".length));
+    });
+    this.applyDevices(registrations);
   }
 
   private unsavedRemoval = false;
@@ -271,15 +283,16 @@ export class PhonePush {
   }
 
   private discard(device: StoredDevice): void {
-    this.applyDevices(this.devices.filter((candidate) => candidate !== device));
+    this.applyDevices(this.registrations.filter((candidate) => candidate !== device));
     this.unsavedRemoval = true;
-    this.save(this.devices);
+    this.save(this.registrations);
   }
 
-  private applyDevices(devices: StoredDevice[]): void {
-    this.devices = devices;
+  private applyDevices(registrations: StoredDevice[]): void {
+    this.registrations = registrations;
+    this.devices = registrations.filter((device) => !this.unverified.has(device));
     const revoked = (job: Job) => {
-      const device = devices.find((candidate) => candidate.key === job.key);
+      const device = this.devices.find((candidate) => candidate.key === job.key);
       return !device || silenced(device, job);
     };
     for (const [slot, job] of this.outbox) if (revoked(job)) this.outbox.delete(slot);
@@ -388,8 +401,8 @@ export class PhonePush {
     if (!PUSH_DEVICE_KEY.test(key)) throw new Error("not a phone");
     if (!this.options.enabled()) return { ...this.answer(key), relay: "off" };
     const now = this.now();
-    const previous = this.devices.find((device) => device.key === key);
-    const others = this.devices.filter((device) => device.key !== key && device.token !== input.token);
+    const previous = this.registrations.find((device) => device.key === key);
+    const others = this.registrations.filter((device) => device.key !== key && device.token !== input.token);
     if (!previous && others.length >= MAX_PUSH_DEVICES) {
       throw Object.assign(new Error(`At most ${MAX_PUSH_DEVICES} phones can get alerts from this computer.`), { status: 409 });
     }
@@ -423,9 +436,9 @@ export class PhonePush {
 
   /** The phone asked to stop, or was unpaired: drop it here and at the relay. */
   async remove(key: string): Promise<boolean> {
-    const device = this.devices.find((candidate) => candidate.key === key);
+    const device = this.registrations.find((candidate) => candidate.key === key);
     if (!device) {
-      if (this.unsavedRemoval) this.save(this.devices);
+      if (this.unsavedRemoval) this.save(this.registrations);
       return false;
     }
     try {
@@ -443,12 +456,12 @@ export class PhonePush {
   }
 
   private async dropFromRelay(device: StoredDevice): Promise<void> {
-    if (this.devices.some((other) => other.token === device.token)) return;
+    if (this.registrations.some((other) => other.token === device.token)) return;
     await this.relay(PHONE_PUSH_RELAY_PATHS.unregister, { v: PHONE_PUSH_WIRE_VERSION, platform: device.platform, token: device.token });
   }
 
   private async dropRingFromRelay(device: StoredDevice): Promise<void> {
-    if (!device.ringToken || this.devices.some((other) => other.ringToken === device.ringToken)) return;
+    if (!device.ringToken || this.registrations.some((other) => other.ringToken === device.ringToken)) return;
     await this.relay(PHONE_PUSH_RELAY_PATHS.unregister, { v: PHONE_PUSH_WIRE_VERSION, platform: "apns", token: device.ringToken });
   }
 

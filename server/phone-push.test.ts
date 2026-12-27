@@ -262,7 +262,15 @@ describe("registering a phone", () => {
     await after.push.flush();
     expect(after.relay.calls).toHaveLength(0);
     writeFileSync(file, "{");
-    expect(restart().push.answer(OTHER).device).toBeNull();
+    const unavailable = restart();
+    expect(unavailable.push.answer(OTHER).device).toBeNull();
+    expect(unavailable.push.deviceOf(OTHER)).toBeUndefined();
+    await unavailable.push.register(PHONE, { platform: "apns", token: APNS_2 });
+    unavailable.push.offer({ notification: notification({ kind: "done", routine: true }), seq: 2 }, key => key === OTHER);
+    await unavailable.push.flush();
+    expect(unavailable.relay.calls).toHaveLength(1);
+    writeFileSync(file, JSON.stringify({ devices: [paired] }));
+    expect(restart().push.answer(OTHER).device?.reportsWithoutChat).toBe(true);
   });
 
   it.each(["remove", "forget", "dead"])("stops an active push on %s despite a failed save", async (reason) => {
