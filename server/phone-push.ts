@@ -156,7 +156,7 @@ interface Job {
   routine?: true;
   collapseId?: string;
   preview?: string;
-  directPairing?: string;
+  directRegistration?: symbol;
   queuedAt: number;
   notBefore: number;
   attempts: number;
@@ -215,6 +215,7 @@ export class PhonePush {
   private readonly timers: NonNullable<PhonePushOptions["timers"]>;
   private readonly sent = new Map<string, number[]>();
   private readonly lastBySlot = new Map<string, number>();
+  private readonly registrations = new WeakMap<StoredDevice, symbol>();
   private readonly outbox = new Map<string, Job>();
   private pausedUntil = 0;
   /** Phones the relay said were over a limit, until when. Other phones go on. */
@@ -373,6 +374,8 @@ export class PhonePush {
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
+    const registration = previous && this.registrations.get(previous);
+    if (registration && previous?.pairing === next.pairing) this.registrations.set(next, registration);
     this.devices = [...others, next];
     this.persist();
     for (const [slot, job] of this.outbox) if (job.key === key && silenced(next, job)) this.outbox.delete(slot);
@@ -450,7 +453,12 @@ export class PhonePush {
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
-        this.outbox.set(slot, { key: device.key, slot, push, preview: reply, directPairing: directReply ? device.pairing : undefined, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
+        let directRegistration: symbol | undefined;
+        if (directReply && device.pairing) {
+          directRegistration = this.registrations.get(device) ?? Symbol();
+          this.registrations.set(device, directRegistration);
+        }
+        this.outbox.set(slot, { key: device.key, slot, push, preview: reply, directRegistration, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
       }
       this.kick();
     } catch (error) {
@@ -520,7 +528,7 @@ export class PhonePush {
       notification: job.push,
     };
     const preview = device.platform === "apns" && device.pairing ? job.preview : undefined;
-    return this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview, !!device.pairing && job.directPairing === device.pairing);
+    return this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview, !!job.directRegistration && job.directRegistration === this.registrations.get(device));
   }
 
   private async attempt(job: Job, now: number): Promise<PushOutcome> {

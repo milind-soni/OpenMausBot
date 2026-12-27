@@ -748,3 +748,25 @@ it("drops a queued retry when the phone disables that kind", async () => {
   await advance(push, PUSH_RETRY_MS[0]);
   expect(relay.sends()).toHaveLength(1);
 });
+
+it.each([true, false])("ties a direct reply retry to the original registration (removed: %s)", async (removed) => {
+  const relay = fakeRelay();
+  const registration = { platform: "apns", token: APNS, pairing: "pair-tag-0001" } as const;
+  const { push } = harness({
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const answer = await relay.fetchImpl(input, init);
+      if (String(input).endsWith("/send") && answer.status === 503) {
+        if (removed) await push.remove(PHONE);
+        await push.register(PHONE, registration);
+      }
+      return answer;
+    }) as typeof fetch,
+  });
+  await push.register(PHONE, registration);
+  relay.answers.push({ status: 503 });
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  push.offer({ notification: notification({ kind: "done", id }), seq: 1, directReply: true }, everyone);
+  await push.flush();
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends().map(call => call.direct)).toEqual(["1", removed ? undefined : "1"]);
+});
