@@ -512,7 +512,8 @@ describe("Runtime: one tree, one lane", () => {
     second.runtime.tick();
     const [rootAsked, rootResume] = second.runner.runs.filter(r => r.a.id === root.id);
     expect(rootAsked!.input.asked?.map(s => s.id)).toEqual([asker.id]);
-    expect(rootAsked!.input.restartNote).toBe("");
+    expect(rootAsked!.input.restartNote).toContain("Do not repeat");
+    expect(rootAsked!.input.restartNote).not.toContain("A restart cut these teammates");
     expect(rootResume!.input.resumed).toBe(true);
     expect(rootResume!.input.asked).toBeUndefined();
     expect(rootResume!.input.settled?.map(s => s.id)).toEqual([solo.id, lead.id, asker.id]);

@@ -63,7 +63,7 @@ export const PROGRESS_WRITE_MS = 10_000;
 
 const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() };
 
-/** `interruption`: a resume for a teammate's question while other work is still out; the node's restart note waits for its real resume.
+/** `interruption`: a resume for a teammate's question while other work is still out; only the teammate restart summary waits for the results resume.
  * `carried`: the settled children whose results the turn's input carried; one that settles later owes the node another resume. */
 interface LiveTurn { controller: AbortController; activeAt: number; interruption: boolean; carried: ReadonlySet<string> }
 
@@ -474,7 +474,7 @@ export class Runtime {
       input = {
         turn,
         resumed: turn !== "first",
-        restartNote: interruption ? "" : restartNote(n, children, child => this.names(child, n).assignee),
+        restartNote: restartNote(n, interruption ? [] : children, child => this.names(child, n).assignee),
         envelope: composeEnvelope(n, names, parent),
         ...(n.answer !== undefined ? { answer: n.answer } : {}),
         ...(n.continuation ? { continuation: { note: n.continuation.note, ...(n.continuation.handoffPath ? { handoffPath: n.continuation.handoffPath } : {}) } } : {}),
