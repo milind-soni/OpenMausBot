@@ -456,11 +456,14 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     if (!strip || !navRef.current) return;
     const nav = navRef.current;
     const align = () => { nav.style.left = viewPoints() > strip.height + 1 ? `${strip.x}px` : "0px"; };
-    align();
+    nav.style.left = covering ? `${strip.x}px` : "0px";
     window.addEventListener("resize", align);
     return () => window.removeEventListener("resize", align);
-  }, [strip, state.places.length]);
-  useLayoutEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
+  }, [covering, strip, state.places.length]);
+  useLayoutEffect(() => {
+    if (!chrome) return;
+    void window.ogb?.rail?.expand?.(covering)?.catch(() => {});
+  }, [chrome, covering]);
   if (!state.places.length) return null;
   const bridge = window.ogb?.workspaces;
   const open = (place: RailPlace) => {

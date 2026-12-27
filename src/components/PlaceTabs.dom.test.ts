@@ -219,3 +219,14 @@ it("a late list from an earlier switch cannot put the busy mark back", async () 
   expect(tab("home")!.getAttribute("aria-current")).toBe("page");
   expect(tab("home")!.getAttribute("aria-busy")).not.toBe("true");
 });
+
+it("keeps the hit targets aligned as the native view shrinks, before its next resize event", async () => {
+  let finish!: () => void;
+  workspaces.open.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  await mount();
+  const nav = host.querySelector<HTMLElement>("[data-rail-tabs]")!;
+  await act(async () => tab("home")!.click());
+  expect(nav.style.left).toBe("80px");
+  await act(async () => finish());
+  expect(nav.style.left).toBe("0px");
+});

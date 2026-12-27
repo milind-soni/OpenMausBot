@@ -31,6 +31,7 @@
 // older release with no such button, so the rail hides only beside a document that offered one; a new document has a
 // few seconds to offer it, and the rail comes back beside one that doesn't, or that stops responding.
 
+import { warmWorkspaces } from "./warm-workspaces.mjs";
 import { PAGE_SETTLE_MS } from "./place-switch.mjs";
 import { fromPageOf, pageOf } from "./place-page.mjs";
 import { isKnownSkin } from "./skin-overlay.cjs";
@@ -225,6 +226,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
   };
   /** The page beside the rail asks: the window's place page, in its main frame (never a frame inside it). */
   const pageBeside = (event) => Boolean(page()) && fromPageOf(event, win);
+  const warm = warmWorkspaces();
   let paintTicket = 0, finishPaint = null;
   function pageSettled() {
     finishPaint?.();
@@ -276,6 +278,8 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
   };
   const rail = {
     pageSettled,
+    accountChanged: warm.accountChanged,
+    recent: warm.recent,
     /** The window the rail stands beside: its size moves the rail, and each of its documents gets the room again. */
     attach(next) {
       win = next;
@@ -303,6 +307,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
       contents.on("unresponsive", () => { hung = true; rail.refresh(); });
       contents.on("responsive", () => { hung = false; rail.refresh(); });
       win.once("closed", () => {
+        warm.clear();
         finishPaint?.();
         if (view && !view.webContents.isDestroyed()) view.webContents.close?.({ waitForBeforeUnload: false });
         stopGrace(); stopTabsGrace(); clearTimeout(frameGrace); frameGrace = null;
@@ -354,6 +359,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     /** The rail's page asks for the whole window while a sheet of its own is open, and gives it back after. The page
      * beside it offers the button that hides and shows it; asking is the offer, made again by each document. */
     install(ipcMain) {
+      warm.install(ipcMain, pageBeside);
       ipcMain.on("rail:painted", (event, ticket) => {
         if (ticket === paintTicket && pageBeside(event)) finishPaint?.();
       });

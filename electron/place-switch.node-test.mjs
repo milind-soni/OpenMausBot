@@ -153,3 +153,28 @@ for (const waitFor of ["/api/health", "/api/auth/session"]) {
     w.home.close();
   });
 }
+
+test("a recent team's session starts alongside health, and a failed look still prevents pairing", async () => {
+  const health = gate(), session = gate();
+  const w = world({ state: { ...connected(), teams: [ACME] }, deps: { recent: () => true },
+    team: { signedIn: false, health: 503, probe: path => path === "/api/health" ? health.shut : session.shut } });
+  const opening = w.home.show({ place: { team: ACME.id } });
+  await tick();
+  assert.deepEqual(w.fetched.map(([path]) => path), ["team:/api/health", "team:/api/auth/session"]);
+  session.open();
+  await tick();
+  assert.deepEqual(w.went, []);
+  health.open();
+  await opening;
+  assert.deepEqual(w.teamPairs, []);
+  assert.equal(w.home.view().screen, "offline");
+  w.home.close();
+});
+
+test("a warm snapshot never starts a background session against sleeping My Cloud", async () => {
+  const w = world({ state: connected(), power: { state: "asleep", since: 1, sleeps: true }, deps: { recent: () => true } });
+  await w.home.show({ background: true });
+  assert.deepEqual(w.fetched, []);
+  assert.equal(w.wakes, 0);
+  w.home.close();
+});

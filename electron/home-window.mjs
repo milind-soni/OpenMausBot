@@ -209,6 +209,7 @@ export function routeOf(url, origin) {
  *   ensureWindow(): void,
  *   localOrigin(): string,
  *   cookieFetch: typeof fetch,
+ *   recent?(origin: string): boolean,
  *   power: { asleep(): boolean, hold(): void, woke(): void },
  *   go(url: string, origin: string | null, place: { kind: "cloud", origin: string } | { kind: "team" | "own", id: string, name: string, role: string | null, origin: string } | null): Promise<unknown>,
  *   showLocal(leaving: boolean): unknown,
@@ -536,10 +537,18 @@ export function createHomeWindow(deps) {
     say(asleep ? "waking" : "opening");
     const handoff = blank ? timers.set(() => { if (wanted(token) && status) goScreen(); }, SPLASH_HANDOFF_MS) : null;
     try {
+      let early;
       if (!asleep) {
         if (naming) await forgetNames();
         if (!wanted(token)) return;
-        const look = await answers(origin, background, request.signal);
+        const lookAt = answers(origin, background, request.signal);
+        let overlap;
+        if (!background && !asleepAt(origin) && deps.recent?.(origin)) {
+          overlap = new AbortController();
+          early = sessionAt(origin, SIGNED_IN_MS, AbortSignal.any([request.signal, overlap.signal]));
+        }
+        const look = await lookAt;
+        if (look !== "yes") overlap?.abort();
         if (!wanted(token)) return;
         waits.looked(origin, look);
         if (look === "yes") outages.clear(origin);
@@ -554,7 +563,7 @@ export function createHomeWindow(deps) {
         ? await openSleepingCloud({ power: client?.power() ?? { state: "asleep" }, wake: () => ask.wake(), waking: (on) => {
           if (!request.signal.aborted) client?.setWaking(on);
         }, signedIn: (ms) => signedInAt(origin, ms, request.signal) })
-        : Boolean(session = await sessionAt(origin, SIGNED_IN_MS, request.signal));
+        : Boolean(session = await (early ?? sessionAt(origin, SIGNED_IN_MS, request.signal)));
       if (!wanted(token)) return;
       let grant = null;
       if (!signedIn) {

@@ -1,3 +1,5 @@
+import { offerWarmSnapshot } from "../harness/warm-snapshot.ts";
+import { WARM_HEADER } from "../../shared/warm-snapshot.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
 import { basename, join } from "node:path";
 import { buffer as readWhole } from "node:stream/consumers";
@@ -189,6 +191,9 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const home = onOwnChat() && member ? shownBots.find((bot) => defaultBotPerson(bot) === member.trim().toLowerCase())?.id : undefined;
       const queued = publicBotQueuedMessages();
       const cursor = deps.streamCursor?.();
+      if (cursor && (auth.kind === "session" || auth.desktopViewer)) {
+        offerWarmSnapshot(res, req.headers[WARM_HEADER], auth.kind === "session" ? "session:" + auth.session.id : "desktop");
+      }
       return json(res, 200, {
         ...(cursor === undefined ? {} : { cursor }), ...(home ? { home } : {}),
         bots: shownBots.map((bot) => {

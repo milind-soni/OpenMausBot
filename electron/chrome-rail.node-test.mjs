@@ -835,3 +835,13 @@ test("preload waits for content and a paint opportunity, dropping superseded che
   assert.deepEqual(replies(), [["rail:painted", 2]]);
   assert.equal(frames.size, 0);
 });
+
+test("the window discards its recent snapshots when closed, even if a new window opens the same origin", () => {
+  const w = world();
+  w.attach();
+  w.page.mainFrame.url = "https://team.example/";
+  w.ask("workspaces:warm", "save", "a".repeat(64), "text");
+  assert.equal(w.rail.recent("https://team.example"), true);
+  w.win.emit("closed");
+  assert.equal(w.rail.recent("https://team.example"), false);
+});

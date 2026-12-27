@@ -61,6 +61,8 @@ export interface ChromeRailBridge {
   onUnread?(callback: (unread: boolean | null) => void): () => void;
 }
 export interface ChromeRail {
+  recent(origin: string): boolean;
+  accountChanged(id: string | null): void;
   pageSettled(): Promise<void> | undefined;
   attach(window: unknown): void;
   refresh(): void;
