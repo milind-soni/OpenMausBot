@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -322,6 +322,53 @@ describe("offering a notify frame", () => {
     offer(5, true);
     await push.flush();
     expect(relay.sends()).toHaveLength(2);
+  });
+
+  it.each([{ status: 503 }, { status: 404, error: PUSH_RELAY_ERRORS.unknownDevice }])(
+    "discards an in-flight report on withdrawal even if the phone opts back in after $status",
+    async (answer) => {
+      const { push, relay } = harness();
+      const phone = { platform: "apns" as const, token: APNS, kinds: [] };
+      const optedIn = { ...phone, reportsWithoutChat: true };
+      await push.register(PHONE, optedIn);
+      relay.answers.push(answer);
+      push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+      expect(relay.sends()).toHaveLength(1);
+      await push.register(PHONE, phone);
+      await push.flush();
+      await push.register(PHONE, optedIn);
+      await advance(push, PUSH_RETRY_MS[0]);
+      expect(relay.sends()).toHaveLength(1);
+    },
+  );
+
+  it("checks current bot access again before retrying a report", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS, kinds: [], reportsWithoutChat: true });
+    let allowed = true;
+    relay.answers.push({ status: 503 });
+    push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, () => allowed);
+    await push.flush();
+    expect(push.pending()).toBe(1);
+    allowed = false;
+    await advance(push, PUSH_RETRY_MS[0]);
+    expect(relay.sends()).toHaveLength(1);
+    expect(push.pending()).toBe(0);
+  });
+
+  it("keeps report consent consistent with disk when a withdrawal cannot be saved", async () => {
+    const { push } = harness();
+    const phone = { platform: "apns" as const, token: APNS, kinds: [] };
+    await push.register(PHONE, { ...phone, reportsWithoutChat: true });
+    const saved = join(dataDir, PHONE_PUSH_FILE);
+    renameSync(saved, saved + ".bak");
+    mkdirSync(saved);
+    await expect(push.register(PHONE, phone)).rejects.toThrow();
+    rmSync(saved, { recursive: true });
+    renameSync(saved + ".bak", saved);
+    expect(push.answer(PHONE).device?.reportsWithoutChat).toBe(true);
+    await push.register(PHONE, phone);
+    expect(harness().push.answer(PHONE).device?.reportsWithoutChat).toBe(false);
   });
 
   it("negotiates reports without chat on both platforms and respects an explicit report mute", async () => {

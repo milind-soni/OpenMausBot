@@ -151,6 +151,7 @@ export interface PushableNotification {
 }
 
 interface Job {
+  reaches: (key: string) => boolean;
   key: string;
   slot: string;
   push: PhonePushNotification;
@@ -219,6 +220,7 @@ export class PhonePush {
   private readonly timers: NonNullable<PhonePushOptions["timers"]>;
   private readonly sent = new Map<string, number[]>();
   private readonly lastBySlot = new Map<string, number>();
+  private active?: Job;
   private readonly outbox = new Map<string, Job>();
   private pausedUntil = 0;
   /** Phones the relay said were over a limit, until when. Other phones go on. */
@@ -250,9 +252,16 @@ export class PhonePush {
     else this.log("[phone-push] the saved phone registrations could not be read; phones register again when they connect");
   }
 
-  private persist(): void {
+  private persist(devices: StoredDevice[]): void {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    writeFileAtomic(this.file, `${JSON.stringify({ version: 1, devices: this.devices }, null, 2)}\n`, { mode: 0o600 });
+    writeFileAtomic(this.file, `${JSON.stringify({ version: 1, devices }, null, 2)}\n`, { mode: 0o600 });
+    this.devices = devices;
+    const revoked = (job: Job) => {
+      const device = devices.find((candidate) => candidate.key === job.key);
+      return !device || silenced(device, job);
+    };
+    for (const [slot, job] of this.outbox) if (revoked(job)) this.outbox.delete(slot);
+    if (this.active && revoked(this.active)) this.active = undefined;
   }
 
   status(): PhonePushState {
@@ -378,9 +387,7 @@ export class PhonePush {
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
-    this.devices = [...others, next];
-    this.persist();
-    for (const [slot, job] of this.outbox) if (job.key === key && silenced(next, job)) this.outbox.delete(slot);
+    this.persist([...others, next]);
     if (previous && previous.token !== next.token) this.dropFromRelay(previous);
     if (previous?.ringToken && previous.ringToken !== next.ringToken) await this.dropRingFromRelay(previous);
     if (this.status() !== "on") return { ...this.answer(key), relay: "off" };
@@ -394,9 +401,7 @@ export class PhonePush {
   async remove(key: string): Promise<boolean> {
     const device = this.devices.find((candidate) => candidate.key === key);
     if (!device) return false;
-    this.devices = this.devices.filter((candidate) => candidate.key !== key);
-    this.persist();
-    for (const [slot, job] of this.outbox) if (job.key === key) this.outbox.delete(slot);
+    this.persist(this.devices.filter((candidate) => candidate.key !== key));
     await this.dropFromRelay(device);
     await this.dropRingFromRelay(device);
     return true;
@@ -453,7 +458,7 @@ export class PhonePush {
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
-        this.outbox.set(slot, { key: device.key, slot, push, preview: reply, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
+        this.outbox.set(slot, { reaches, key: device.key, slot, push, preview: reply, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
       }
       this.kick();
     } catch (error) {
@@ -501,11 +506,14 @@ export class PhonePush {
       const job = [...this.outbox.values()].find((candidate) => candidate.notBefore <= now);
       if (!job) return;
       this.outbox.delete(job.slot);
+      this.active = job;
       const outcome = await this.attempt(job, now).catch((error: unknown) => {
         this.log(`[phone-push] could not push: ${error instanceof Error ? error.message : String(error)}`);
         return "failed" as const;
       });
-      if (outcome === "retry") {
+      const revoked = this.active !== job;
+      this.active = undefined;
+      if (!revoked && outcome === "retry") {
         const wait = PUSH_RETRY_MS[job.attempts];
         if (wait !== undefined && !this.outbox.has(job.slot)) this.outbox.set(job.slot, { ...job, attempts: job.attempts + 1, notBefore: this.now() + wait });
       }
@@ -530,7 +538,7 @@ export class PhonePush {
     const device = this.devices.find((candidate) => candidate.key === job.key);
     if (!device || !this.options.enabled()) return "gone";
     // The person switched this alert off on the phone while the push waited.
-    if (silenced(device, job)) return "dropped";
+    if (silenced(device, job) || !job.reaches(job.key)) return "dropped";
     if (now - job.queuedAt > PUSH_MAX_AGE_MS) return "stale";
     // The phone connected while this waited: its stream delivers the frame itself.
     if (this.options.live(job.key)) return "live";
@@ -538,12 +546,13 @@ export class PhonePush {
     if (!this.roomFor(job.key, job.push.kind === "done" ? "other" : "ask", now)) return "dropped";
     let answer = await this.sendNotification(device, job);
     if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
+      if (this.active !== job || !job.reaches(job.key)) return "dropped";
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
       if (registered && registered.status < 300) {
         // The phone may have gone, or switched this alert off, while it registered again.
         const current = this.devices.find((candidate) => candidate.key === job.key);
         if (!current || !this.options.enabled()) return "gone";
-        if (silenced(current, job)) return "dropped";
+        if (this.active !== job || silenced(current, job) || !job.reaches(job.key)) return "dropped";
         if (this.options.live(job.key)) return "live";
         if (current.token !== device.token) return "retry";
         answer = await this.sendNotification(current, job);
@@ -558,8 +567,7 @@ export class PhonePush {
     }
     if (answer.status === 410 || answer.code === PUSH_RELAY_ERRORS.unregistered) {
       const token = device.token;
-      this.devices = this.devices.filter((candidate) => candidate.token !== token);
-      this.persist();
+      this.persist(this.devices.filter((candidate) => candidate.token !== token));
       return "gone";
     }
     if (answer.code === PUSH_RELAY_ERRORS.unavailable || answer.status === 401 || answer.status === 404) return this.pause(RELAY_UNAVAILABLE_PAUSE_MS);
