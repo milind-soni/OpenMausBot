@@ -110,6 +110,7 @@ test("a click ends what the last one had under way in the window: a Cloud being 
   wake.open();
   await opening;
   assert.deepEqual(w.went, [], "the Cloud it asked for never opens");
+  assert.deepEqual(w.fetched, [], "a late wake does not start another session request");
 });
 
 test("going back to the place on screen before the other one opened: it stops there, and that place is still the one shown", async () => {
@@ -131,3 +132,24 @@ test("clicking this computer switches while a remote place is on screen", () => 
   assert.equal(samePlaceAlreadyShown({ sameId: true, asking: true, local: false, onThisComputer: false }), false);
   assert.equal(samePlaceAlreadyShown({ sameId: false, asking: false, local: true, onThisComputer: true }), false);
 });
+
+for (const waitFor of ["/api/health", "/api/auth/session"]) {
+  test(`switching back during a team's ${waitFor} stops its probe without pairing or overwriting the Cloud`, async () => {
+    const started = Promise.withResolvers();
+    const w = world({ state: { ...connected(), teams: [ACME] }, team: { signedIn: false,
+      probe(path, signal) {
+        if (path !== waitFor) return;
+        started.resolve(signal);
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      } } });
+    const team = w.home.show({ place: { team: ACME.id } });
+    const signal = await started.promise;
+    w.home.stopOpening();
+    assert.equal(signal.aborted, true);
+    await Promise.all([team, w.home.show({ place: "cloud" })]);
+    assert.deepEqual(w.teamPairs, []);
+    assert.deepEqual(w.went, [[CLOUD, CLOUD]]);
+    assert.equal(w.fetched.filter(([path]) => path.startsWith("team:")).length, waitFor === "/api/health" ? 1 : 2);
+    w.home.close();
+  });
+}

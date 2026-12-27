@@ -53,6 +53,10 @@ Nothing here needs a real MausBot Cloud account, a payment or the Electron app.
   spot, even one back to the place on screen. Main ends what the earlier click
   had under way; a server restart that can't stop leaves the window on the place
   the person chose last, and the rail stays up through it.
+- Delay the first render of a team after its document finishes loading. The
+  shell should stay visible until the team renders. While My Cloud wakes,
+  check that elapsed time and Back appear after a second. Go back or select
+  another team and let the first wake finish. The latest choice must stick.
 - Buying another Cloud sends the plan, a name and a swatch to the Admin, which
   answers with a checkout this app opens in the browser; the sheet then follows
   the payment and the setup. An Admin that sells one Cloud per account (no

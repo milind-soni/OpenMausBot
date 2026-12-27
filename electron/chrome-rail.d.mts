@@ -61,6 +61,7 @@ export interface ChromeRailBridge {
   onUnread?(callback: (unread: boolean | null) => void): () => void;
 }
 export interface ChromeRail {
+  pageSettled(): Promise<void> | undefined;
   attach(window: unknown): void;
   refresh(): void;
   holdOpen(on: boolean): void;
