@@ -31,14 +31,14 @@ const FCM = `fcmInstance_1:APA91b${"x".repeat(140)}`;
 const PHONE = "session:phone-1";
 const OTHER = "companion:device-2";
 
-interface RelayCall { preview?: string; path: string; body: Record<string, unknown>; authorization: string | null }
+interface RelayCall { direct?: string; preview?: string; path: string; body: Record<string, unknown>; authorization: string | null }
 
 function fakeRelay() {
   const calls: RelayCall[] = [];
   const answers: Array<{ status: number; error?: string; retryAfter?: number } | "unreachable"> = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
-    calls.push({ preview: new Headers(init?.headers).get("x-omb-reply-preview") ?? undefined, path: url.pathname, body: JSON.parse(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
+    calls.push({ direct: new Headers(init?.headers).get("x-omb-direct-reply") ?? undefined, preview: new Headers(init?.headers).get("x-omb-reply-preview") ?? undefined, path: url.pathname, body: JSON.parse(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
     const answer = answers.shift();
     if (answer === "unreachable") throw new TypeError("fetch failed");
     const status = answer?.status ?? (url.pathname.endsWith("/send") ? 202 : url.pathname.endsWith("/unregister") ? 204 : 200);
@@ -631,6 +631,20 @@ describe("where the relay credential comes from", () => {
   });
 });
 
+it("marks only confirmed direct replies for a paired iPhone", async () => {
+  const { push, relay } = harness({ room: n => n.threadId === "room" ? { id: "grp", name: "" } : undefined });
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  await push.register(OTHER, { platform: "fcm", token: FCM, pairing: "pair-tag-0002" });
+  for (const [seq, threadId] of ["direct", "notice", "room", "scheduled", "group"].entries()) {
+    const item = notification({ kind: "done", id: crypto.randomUUID(), threadId,
+      routine: threadId === "scheduled", groupId: threadId === "group" ? "grp" : undefined });
+    push.offer({ notification: item, seq: seq + 1, directReply: threadId !== "notice" }, everyone);
+    await push.flush();
+  }
+  expect(relay.sends().filter(call => call.direct === "1").map(call => call.body.pairing)).toEqual(["pair-tag-0001"]);
+  expect(relay.sends().find(call => call.direct)?.body.notification).toMatchObject({ threadId: "direct" });
+});
+
 it("identifies an ordinary completed iPhone reply without relaying text", async () => {
   const { push, relay } = harness();
   const id = "499ef901-cdb0-432a-b032-8db07899d321";
@@ -656,7 +670,7 @@ it("keeps the reply preview id when a paired iPhone must register again", async 
   ]);
 });
 
-it("omits the pairing and reply preview if the phone unpairs during relay recovery", async () => {
+it.each([undefined, "pair-tag-0002"])("does not transfer direct reply eligibility during relay recovery to %s", async (pairing) => {
   const relay = fakeRelay();
   const id = "499ef901-cdb0-432a-b032-8db07899d321";
   let updated = false;
@@ -665,17 +679,17 @@ it("omits the pairing and reply preview if the phone unpairs during relay recove
       const answer = await relay.fetchImpl(input, init);
       if (!updated && String(input).endsWith("/register") && relay.sends().length === 1) {
         updated = true;
-        await push.register(PHONE, { platform: "apns", token: APNS });
+        await push.register(PHONE, { platform: "apns", token: APNS, ...(pairing ? { pairing } : {}) });
       }
       return answer;
     }) as typeof fetch,
   });
   await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
   relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice });
-  push.offer({ notification: notification({ kind: "done", id }), seq: 1 }, everyone);
+  push.offer({ notification: notification({ kind: "done", id }), seq: 1, directReply: true }, everyone);
   await push.flush();
-  expect(relay.sends().map(call => [call.body.pairing, call.preview])).toEqual([
-    ["pair-tag-0001", id], [undefined, undefined],
+  expect(relay.sends().map(call => [call.body.pairing, call.preview, call.direct])).toEqual([
+    ["pair-tag-0001", id, "1"], [pairing, pairing ? id : undefined, undefined],
   ]);
 });
 
