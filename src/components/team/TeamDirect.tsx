@@ -16,6 +16,7 @@ import { DaySeparator } from "../DaySeparator";
 import { ChatBackdrop, GlassBar, GlassScrollFrame } from "../GlassScrollFrame";
 import { shareWorkItems } from "../message-menu";
 import { ThreadRefText } from "../ThreadRefs";
+import { DirectFile } from "./DirectFile";
 import { PersonHeader } from "./PeopleHeader";
 import { TEAM_REST_PX, TeamLine } from "./TeamLine";
 import { useDirectThread, type DirectDraft } from "./use-direct-thread";
@@ -63,7 +64,7 @@ export function TeamDirect({ person, draft, update }: { person: TeamPerson; draf
               return <div key={message.id} className="contents">
                 {stamped(above, message) && <DaySeparator at={message.at} today={today} simple />}
                 <TeamLine mine={message.mine} by={name} at={message.at} join={{ above: joins(above, message), below: joins(message, page.messages[i + 1]) }} className="chat-text whitespace-pre-wrap"
-                  menu={[{ key: "copy", icon: <Copy size={16} aria-hidden="true" />, label: t("chat.copyMessage"), onSelect: () => copyText(message.text) }, ...shareWorkItems(true, message.text)]}><ThreadRefText text={message.text} /></TeamLine>
+                  menu={[{ key: "copy", icon: <Copy size={16} aria-hidden="true" />, label: t("chat.copyMessage"), onSelect: () => copyText(message.text) }, ...shareWorkItems(true, message.text)]}>{(!message.attachment || message.text !== "📎 " + message.attachment.name) && <ThreadRefText text={message.text} />}<DirectFile peer={peer} message={message} /></TeamLine>
               </div>;
             })}
           </div>
