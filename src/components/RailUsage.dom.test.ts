@@ -3,8 +3,6 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { storageReport } from "@/lib/storage-report-fixture";
-import { forgetStorageReport, STORAGE_PATH } from "@/lib/use-storage-report";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { setLocale } from "@/lib/i18n";
 import { rememberLimits, type EngineLimit } from "@/lib/limit-resets";
@@ -19,7 +17,6 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => { root.unmount(); });
   document.body.innerHTML = "";
   localStorage.removeItem("rail.computer.pinned");
-  forgetStorageReport();
   vi.unstubAllGlobals();
 });
 
@@ -39,7 +36,7 @@ const reading: SystemResources = { memory: { totalBytes: 48 * GB, freeBytes: 4.4
 
 const kinds = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>("[data-rail-usage]")].map((ring) => ring.dataset.railUsage);
 
-async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claude, antigravity, codex], withStorage = false, advanced = true) {
+async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claude, antigravity, codex], advanced = true) {
   setAdvancedMode(advanced);
   const asked: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -49,7 +46,6 @@ async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claud
       { instanceId: "claude", snapshot: { authenticated: true, account: { email: "other@example.com" } } },
       { instanceId: "antigravity", snapshot: { authenticated: true, account: { email: "sam@example.com" } } },
     ] });
-    if (url.pathname === STORAGE_PATH) return Response.json({ storage: withStorage ? storageReport() : null });
     if (url.pathname === SYSTEM_RESOURCES_PATH) return Response.json(reading);
     if (url.pathname === "/api/limit-resets/release") {
       const { engine } = JSON.parse(String(init?.body));
@@ -167,17 +163,15 @@ it("matches the fill to the allowance left and reveals only the requested accoun
   expect(host.textContent).not.toContain("@example.com");
 });
 
-it("keeps the computer pin and uses the rail bridge to open Storage and Usage", async () => {
+it("keeps the computer pin and uses the rail bridge to open Usage", async () => {
   const send = vi.fn(async () => {});
   vi.stubGlobal("ogb", { rail: { act: send } });
-  const { host, press, asked } = await draw(true, [claude], true);
+  const { host, press } = await draw(true);
   await press('[data-rail-usage="computer"] button');
-  await act(async () => { await vi.waitFor(() => expect(asked).toContain(`GET ${STORAGE_PATH}`)); });
   await press('[role="switch"]');
   expect(localStorage.getItem("rail.computer.pinned")).toBe("yes");
-  await press('[aria-label="Storage"]');
-  expect(host.querySelector('[role="dialog"]')).toBeNull();
-  expect(send).toHaveBeenLastCalledWith("storage");
+  expect(host.querySelector('[aria-label="Storage"]')).toBeNull();
+  await press('[data-rail-usage="computer"] button');
   await press('[data-rail-usage="claude"] button');
   await press('[aria-label="Usage"]');
   expect(send).toHaveBeenLastCalledWith("usage");
@@ -190,14 +184,6 @@ it("releases the expanded window when the open engine disappears", async () => {
   await press("[data-rail-usage-refresh]");
   expect(host.querySelector('[role="dialog"]')).toBeNull();
   expect(onMenu).toHaveBeenLastCalledWith(false);
-});
-
-it("leaves the disk reading visible without a shortcut when Storage has no report", async () => {
-  const { host, press, asked } = await draw(true);
-  await press('[data-rail-usage="computer"] button');
-  await act(async () => { await vi.waitFor(() => expect(asked).toContain(`GET ${STORAGE_PATH}`)); });
-  expect(host.querySelector('[data-rail-usage-resource="disk"]')?.textContent).toContain("98% used");
-  expect(host.querySelector('[aria-label="Storage"]')).toBeNull();
 });
 
 it("wraps focus inside the usage dialog in both directions and gives it back on Escape", async () => {
@@ -245,7 +231,7 @@ it("keeps the retry available after a failed release and clears the error on suc
 });
 
 it("keeps the computer gauge in Simple mode without reading provider limits and closes details on a mode change", async () => {
-  const { host, onMenu, press, askedLimits } = await draw(true, [codex], false, false);
+  const { host, onMenu, press, askedLimits } = await draw(true, [codex], false);
   expect(kinds(host)).toEqual(["computer"]);
   expect(askedLimits()).toEqual([]);
   await act(async () => { setAdvancedMode(true); });

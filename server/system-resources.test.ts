@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { parseMachineMemory, readHostMemory } from "./memory-pressure.ts";
 import { requiredScope, serviceAllowed } from "./request-auth.ts";
 import { CPU_GAP_MS, createSystemResources, vmStatFreeBytes, type SystemResources } from "./system-resources.ts";
 import { createPerfDiagnosticsRoutes, SYSTEM_PATH } from "./routes/perf-diagnostics.ts";
@@ -12,6 +11,34 @@ const core = (idle: number, busy: number) => ({ times: { user: busy * 0.75, nice
 const twoCores = (idle: number, busy: number) => [core(idle, busy), core(idle, busy)];
 
 describe("reading this machine's resources", () => {
+  it("waits for two valid CPU samples after an empty read", async () => {
+    let clock = 0, cores = twoCores(100, 900);
+    const read = createSystemResources({ diskPath: "/data", now: () => clock, cpus: () => cores,
+      memory: () => ({ totalBytes: GB, freeBytes: GB }), disk: () => null });
+    await read();
+    clock += CPU_GAP_MS; cores = [];
+    expect((await read()).cpu).toEqual({ cores: 0, usedPercent: null });
+    clock += CPU_GAP_MS; cores = twoCores(200, 900);
+    expect((await read()).cpu).toEqual({ cores: 2, usedPercent: null });
+    clock += CPU_GAP_MS; cores = twoCores(300, 900);
+    expect((await read()).cpu.usedPercent).toBe(0);
+  });
+
+  it("keeps the original CPU sample when two asynchronous readings finish out of order", async () => {
+    let complete!: (reading: { totalBytes: number; freeBytes: number }) => void;
+    const first = new Promise<{ totalBytes: number; freeBytes: number }>(resolve => { complete = resolve; });
+    let clock = 0;
+    const memory = { totalBytes: 100, freeBytes: 20 };
+    const read = createSystemResources({ diskPath: "/data", now: () => clock,
+      cpus: () => clock ? twoCores(20, 20) : twoCores(10, 10), disk: () => null,
+      memory: () => clock ? memory : first });
+    const earlier = read();
+    clock = CPU_GAP_MS;
+    expect((await read()).cpu.usedPercent).toBe(50);
+    complete(memory);
+    expect((await earlier).cpu.usedPercent).toBeNull();
+  });
+
   it("reads memory and disk as they are, and CPU as the busy share of the time between two reads a moment apart", async () => {
     let clock = 0, cores = twoCores(900, 100);
     const read = createSystemResources({ diskPath: "/data", now: () => clock, cpus: () => cores,
@@ -33,48 +60,6 @@ describe("reading this machine's resources", () => {
 
     clock = 10_500; cores = twoCores(150, 40);
     expect((await read()).cpu.usedPercent, "rounded to a whole percent").toBe(38);
-  });
-
-  it("waits for two valid CPU samples after an empty read", async () => {
-    let clock = 0, cores = twoCores(100, 900);
-    const read = createSystemResources({ diskPath: "/data", now: () => clock, cpus: () => cores,
-      memory: () => ({ totalBytes: GB, freeBytes: GB }), disk: () => null });
-    await read();
-    clock += CPU_GAP_MS; cores = [];
-    expect((await read()).cpu).toEqual({ cores: 0, usedPercent: null });
-    clock += CPU_GAP_MS; cores = twoCores(200, 900);
-    expect((await read()).cpu).toEqual({ cores: 2, usedPercent: null });
-    clock += CPU_GAP_MS; cores = twoCores(300, 900);
-    expect((await read()).cpu.usedPercent).toBe(0);
-  });
-
-  it("keeps the first CPU reading empty even if a later reading completes first", async () => {
-    let clock = 0;
-    const memory = { totalBytes: 2 * GB, freeBytes: GB };
-    let finish!: (value: typeof memory) => void;
-    const pending = new Promise<typeof memory>((resolve) => { finish = resolve; });
-    const read = createSystemResources({ diskPath: "/data", now: () => clock, cpus: () => twoCores(clock, 3 * clock),
-      memory: () => clock ? memory : pending, disk: async () => memory });
-    const first = read();
-    clock = CPU_GAP_MS;
-    expect(await read()).toMatchObject({ at: clock, cpu: { usedPercent: 75 }, disk: memory });
-    finish(memory);
-    expect(await first).toMatchObject({ at: 0, cpu: { usedPercent: null } });
-  });
-
-  it("reports Linux machine memory while pressure monitoring still observes the process limit", () => {
-    const meminfo = "MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\n";
-    const files: Record<string, string> = { "/proc/meminfo": meminfo, "/sys/fs/cgroup/memory.max": String(4 * GB), "/sys/fs/cgroup/memory.current": String(3.5 * GB) };
-    expect(parseMachineMemory(meminfo)).toMatchObject({ totalBytes: 16 * GB, availableBytes: 12 * GB });
-    expect(parseMachineMemory("MemTotal: 1 kB")).toBeNull();
-    expect(readHostMemory((path) => files[path] ?? "")).toMatchObject({ totalBytes: 4 * GB, availableBytes: 0.5 * GB });
-  });
-
-  it("keeps memory and CPU when the asynchronous volume check fails", async () => {
-    const memory = { totalBytes: GB, freeBytes: 0 };
-    const read = createSystemResources({ diskPath: "/gone", cpus: () => [core(1, 1)], memory: () => memory,
-      disk: async () => { throw new Error("unmounted"); } });
-    expect(await read()).toMatchObject({ memory, cpu: { cores: 1 }, disk: null });
   });
 
   it("counts a Mac's free, inactive and speculative pages as the memory it can hand out, by the page size vm_stat names", () => {

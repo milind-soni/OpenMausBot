@@ -60,7 +60,7 @@ export interface CheckWorkDeps {
   /** The conversation is still one of the bot's. */
   exists(place: Place): boolean;
   /** The conversation's checking state changed, for its "teammates working" status and Stop. */
-  changed(botId: string): void;
+  changed(botId: string, threadId: string): void;
   /** Checks under way, kept so one the app's restart cut short still ends with a line. */
   saved: { read(): Array<Place & { answer: string }>; write(list: Array<Place & { answer: string }>): void };
   /** Where a bot's thread keeps files passed to it. */
@@ -175,7 +175,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
     flow.cancelTimer();
     if (flows.get(flow.threadId) === flow) flows.delete(flow.threadId);
     persist();
-    deps.changed(flow.botId);
+    deps.changed(flow.botId, flow.threadId);
     const running = flow.running;
     if (!running) return finalize(flow);
     void Promise.resolve(deps.interrupt(running.place.botId, running.place.threadId)).catch((error) => deps.log?.(`check before done: ${reasonOf(error)}`));
@@ -351,7 +351,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
       };
       flows.set(threadId, flow);
       persist();
-      deps.changed(bot.id);
+      deps.changed(bot.id, threadId);
       flow.cancelTimer = deps.timer(() => notChecked(flow, deps.line(threadId, "server.checkWork.timedOut", { minutes: Math.round(CHECK_WORK_MAX_MS / 60_000) })), CHECK_WORK_MAX_MS);
       // After the turn's own settling, so the conversation is free when a fix starts.
       deps.timer(() => void check(flow).catch((error) => {

@@ -67,7 +67,7 @@ export function readTabsRoom(value, zoom = 1) {
   return { x: Math.round(x * scale), width: Math.round(width * scale), height: Math.round(height * scale) };
 }
 /** What the rail's foot asks the page beside it to open: Plan & billing, Announcements, the keyboard shortcuts, About. */
-export const RAIL_ACTIONS = Object.freeze(["team-map", "plan", "announcements", "shortcuts", "about", "usage", "storage"]);
+export const RAIL_ACTIONS = Object.freeze(["team-map", "plan", "announcements", "shortcuts", "about", "usage"]);
 /** How long a rail the person hid stays hidden, and a framed window stays framed, for the page's next document. */
 export const RAIL_OFFER_GRACE_MS = 5_000;
 /** The most of those few seconds a document still loading gets, in all, to say where its tabs go and that it draws the

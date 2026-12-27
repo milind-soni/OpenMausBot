@@ -156,7 +156,10 @@ export function ConnectAi({ hosted = false, tested, onChoose }: { hosted?: boole
             />
           )}
           {showModelgo && <ModelgoOption open={open === "modelgo"} onToggle={() => {
-            if (open !== "modelgo") step("chosen", { driverKind: "modelgo" });
+            if (open !== "modelgo") {
+              step("chosen", { driverKind: "modelgo" });
+              if (modelgo) onChoose?.(modelgo.instanceId);
+            }
             setOpen(open === "modelgo" ? null : "modelgo");
           }}>
             {modelgo && <EngineSetup instance={modelgo} {...setupFor(modelgo)} className="mx-4 mb-3.5 border-0 bg-inset" />}
@@ -164,7 +167,10 @@ export function ConnectAi({ hosted = false, tested, onChoose }: { hosted?: boole
           {otherRows.map((instance) => (
             <OtherWay key={instance.instanceId} instance={instance} open={open === instance.instanceId}
               onToggle={() => {
-                if (open !== instance.instanceId) step("chosen", { driverKind: instance.driverKind });
+                if (open !== instance.instanceId) {
+                  step("chosen", { driverKind: instance.driverKind });
+                  onChoose?.(instance.instanceId);
+                }
                 setOpen(open === instance.instanceId ? null : instance.instanceId);
               }} />
           ))}

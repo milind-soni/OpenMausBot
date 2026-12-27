@@ -133,7 +133,7 @@ ipcRenderer.on("rail:check-paint", (_event, ticket) => {
     observer.observe(root, { childList: true });
   } else ready();
 });
-const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about", "usage", "storage"]);
+const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about", "usage"]);
 const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
 ipcRenderer.on("rail:beside", (_event, width, framed) => {
   railBeside = Math.max(0, Math.min(200, Number(width) || 0));

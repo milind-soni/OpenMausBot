@@ -128,23 +128,20 @@ type Computer = { id: string; name: string; section: string | null; state: strin
     await expect.poll(snapshot).toContain("Unassign Engineering desktop from Engineering before moving");
     expect((await record(machine.id))?.section).toBe("Engineering");
 
-    // Exercise the native select's change handler; popup keyboard behavior
-    // varies by OS, while confirmation still uses real accessible controls.
-    const selectTeam = async (value: string) => {
+    const selectTeam = async (name: string) => {
       await expect.poll(() => evaluate(`document.getElementById('computer-team-${machine.id}')?.disabled`)).toBe(false);
-      await expect.poll(() => evaluate(`[...document.getElementById('computer-team-${machine.id}').options].some(option => option.value === ${JSON.stringify(value)})`)).toBe(true);
-      await evaluate(`(() => { const select = document.getElementById('computer-team-${machine.id}');
-        select.focus(); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return select.value; })()`);
+      await click("Department for Engineering desktop", "combobox");
+      await click(name, "option");
     };
-    await selectTeam("unassigned");
+    await selectTeam("Not assigned");
     await expect.poll(snapshot).toContain('alertdialog "Unassign Engineering desktop?"');
     await click("Unassign desktop");
     await expect.poll(async () => (await record(machine.id))?.section).toBeNull();
-    await selectTeam("team:Research");
+    await selectTeam("Research");
     await expect.poll(snapshot).toContain('alertdialog "Assign Engineering desktop to Research?"');
     await click("Assign desktop");
     await expect.poll(async () => (await record(machine.id))?.section).toBe("Research");
-    expect((await api("GET", "/api/bots?messages=10")).bots).toEqual(before);
+    expect((await api("GET", "/api/bots?messages=10")).bots).toEqual(before.map((bot: object) => ({ ...bot, asOf: expect.any(String) })));
     expect(JSON.parse(readFileSync(join(fixture.dataDir, "team-computers.json"), "utf8")).computers)
       .toContainEqual(expect.objectContaining({ id: machine.id, section: "Research", name: machine.name }));
     // Wait for each destination before operating controls from the next view.

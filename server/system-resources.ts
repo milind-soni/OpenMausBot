@@ -1,16 +1,26 @@
-// On macOS os.freemem() omits inactive and speculative pages that can be reclaimed.
-// Linux MemAvailable includes reclaimable cache, unlike MemFree.
+// This machine's memory, CPU and disk for the window rail's ring (src/components/RailUsage.tsx): the whole machine's, never a
+// cgroup's, because it is the computer the person is looking at. Memory counts as used what the OS cannot hand out at once:
+// on macOS `os.freemem()` is only the pages nobody holds, a few hundred MB on any busy Mac, so `vm_stat`'s inactive and
+// speculative pages count as free there, and Linux reads MemAvailable. CPU is the share of all cores' time that was busy between
+// two reads at least CPU_GAP_MS apart, so the figure is an average since the last read far enough back, no timer runs while
+// nobody looks, and it is null until there was a second read. The disk is the volume that holds `diskPath`.
 import { execFile } from "node:child_process";
-import { readFile, statfs } from "node:fs/promises";
+import { statfs } from "node:fs/promises";
 import { cpus, freemem, totalmem } from "node:os";
 
-import type { SystemResources } from "../shared/system-resources.ts";
-import { parseMachineMemory } from "./memory-pressure.ts";
+import { readMachineMemory } from "./memory-pressure.ts";
 
 /** Two reads closer together than this say nothing about the time between them: the second keeps the first's figure. */
 export const CPU_GAP_MS = 250;
 
-export type { SystemResources } from "../shared/system-resources.ts";
+export interface SystemResources {
+  memory: { totalBytes: number; freeBytes: number };
+  cpu: { cores: number; usedPercent: number | null };
+  /** Null where the volume could not be read. */
+  disk: { totalBytes: number; freeBytes: number } | null;
+  /** Epoch ms of the reading. */
+  at: number;
+}
 
 export interface SystemResourcesDeps {
   diskPath: string;
@@ -38,25 +48,24 @@ async function machineMemory(): Promise<{ totalBytes: number; freeBytes: number 
     const free = vmStatFreeBytes((await commandOutput("/usr/bin/vm_stat")) ?? "");
     return free === null ? plain() : { totalBytes: totalmem(), freeBytes: free };
   }
-  if (process.platform === "linux") {
-    const host = parseMachineMemory(await readFile("/proc/meminfo", "utf8").catch(() => ""));
-    if (host) return { totalBytes: host.totalBytes, freeBytes: host.availableBytes };
-  }
-  return plain();
+  // Linux's MemFree leaves out the file cache the OS drops when an app asks; MemAvailable is what an app can get.
+  const host = readMachineMemory();
+  return host ? { totalBytes: host.totalBytes, freeBytes: host.availableBytes } : plain();
 }
 
-async function volume(path: string): Promise<SystemResources["disk"]> {
-  const stats = await statfs(path);
-  return { totalBytes: stats.blocks * stats.bsize, freeBytes: stats.bavail * stats.bsize };
-}
+const volume = async (path: string): Promise<SystemResources["disk"]> => {
+  try {
+    const stats = await statfs(path);
+    return { totalBytes: Number(stats.blocks) * Number(stats.bsize), freeBytes: Number(stats.bavail) * Number(stats.bsize) };
+  } catch {
+    return null;
+  }
+};
 
 export function createSystemResources(deps: SystemResourcesDeps): () => Promise<SystemResources> {
   const readMemory = deps.memory ?? machineMemory, readCpus = deps.cpus ?? cpus, disk = deps.disk ?? volume, now = deps.now ?? Date.now;
   let previous: { at: number; busy: number; total: number } | null = null;
   let usedPercent: number | null = null;
-  const readDisk = async () => {
-    try { return await disk(deps.diskPath); } catch { return null; }
-  };
   return async () => {
     const at = now();
     const cores = readCpus();
@@ -74,7 +83,7 @@ export function createSystemResources(deps: SystemResourcesDeps): () => Promise<
       previous = sample;
     }
     const cpu = { cores: cores.length, usedPercent };
-    const [memory, diskReading] = await Promise.all([readMemory(), readDisk()]);
-    return { memory, cpu, disk: diskReading, at };
+    const [memory, storage] = await Promise.all([readMemory(), disk(deps.diskPath)]);
+    return { memory, cpu, disk: storage, at };
   };
 }

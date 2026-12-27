@@ -10,7 +10,6 @@
 //  &q=<words> (with open=search) &usage=none|fine|near|out (what the foot's rings read: each AI's limits and this computer's resources)
 import { StrictMode, useReducer } from "react";
 import { createRoot } from "react-dom/client";
-import { storageReport } from "@/lib/storage-report-fixture";
 import type { EngineLimit } from "@/lib/limit-resets";
 import type { RailPlace, RailState } from "@/lib/places";
 import type { SystemResources } from "@/lib/system-resources";
@@ -140,7 +139,6 @@ window.fetch = async (input, init) => {
   if (usage !== "none" && path === "/api/instances") return Response.json({ instances: USAGE[usage].engines.map(({ engine }) => ({
     instanceId: engine, snapshot: { authenticated: true, account: { email: "sam@example.com" } },
   })) });
-  if (usage !== "none" && path === "/api/diagnostics/storage") return Response.json({ storage: storageReport() });
   if (usage !== "none" && path === "/api/limit-resets/release" && init?.method === "POST") {
     const { engine } = JSON.parse(String(init.body));
     const sample = USAGE[usage];

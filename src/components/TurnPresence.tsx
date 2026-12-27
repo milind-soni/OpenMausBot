@@ -97,6 +97,8 @@ export function TurnPresence({
   quiet,
   threadId,
   stepCount,
+  milestones,
+  voice,
   card,
   cardLabel,
   className,
@@ -122,6 +124,8 @@ export function TurnPresence({
   threadId?: string;
   /** Tool calls started in the current turn, shown beside the timer while the bot is working. */
   stepCount?: number;
+  milestones?: string;
+  voice?: ReactNode;
   card?: ReactNode;
   cardLabel?: string;
   className?: string;
@@ -198,6 +202,7 @@ export function TurnPresence({
           <span>{label ?? t("chat.typing")}</span>
         )}
       </span>
+      {milestones && !quiet && <><Dot /><span data-turn-milestones="" className="max-w-[58%] shrink-0 truncate text-[12px] tabular-nums">{milestones}</span></>}
       {now && quiet && <QuietPart quiet={quiet} />}
     </span>
   ) : showWorking ? (
@@ -264,6 +269,7 @@ export function TurnPresence({
             <ChevronDown aria-hidden="true" size={12} strokeWidth={2} className={cn("turn-now-chevron", open && "rotate-180")} />
           </button>
         ) : status}
+        {showWorking && voice}
       </div>
       {expandable && open && (
         <div id={cardId} role="region" aria-label={cardLabel} className="turn-now-card">

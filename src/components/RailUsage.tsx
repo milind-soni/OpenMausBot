@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChartNoAxesCombined, ChevronRight, Cpu, Eye, EyeOff, Gauge, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
+import { ChartNoAxesCombined, Cpu, Eye, EyeOff, Gauge, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
 
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useRailLimits } from "@/lib/use-rail-limits";
-import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import { useStorageReport } from "@/lib/use-storage-report";
 import { api } from "@/state/api";
 import type { InstanceInfo } from "@/state/store";
 import { asAdmin } from "@/lib/admin-scope";
@@ -31,7 +29,7 @@ const BAND_INK: Record<MeterBand, string> = { ok: "text-ink", near: "text-warnin
 const BAND_TRACK: Record<MeterBand, string> = { ok: "bg-ink-tertiary", near: "bg-warning", full: "bg-danger" };
 const RESOURCE_ICON = { memory: MemoryStick, cpu: Cpu, disk: HardDrive } as const;
 
-const COMPUTER_READ_MS = 15_000, COMPUTER_OPEN_READ_MS = 2_000;
+const COMPUTER_READ_MS = 60_000, COMPUTER_OPEN_READ_MS = 5_000;
 const MOST_RINGS = 4;
 const COMPUTER = Symbol("computer");
 const PIN_KEY = "rail.computer.pinned";
@@ -202,7 +200,7 @@ function resourceDetail(row: ResourceRow, answer: SystemResources): string {
     : t("railUsage.diskUnreadable");
 }
 
-function ResourceRow({ row, answer, onStorage }: { row: ResourceRow; answer: SystemResources; onStorage?: () => void }) {
+function ResourceRow({ row, answer }: { row: ResourceRow; answer: SystemResources }) {
   const Icon = RESOURCE_ICON[row.kind];
   const band = row.usedPercent === null ? null : storageBand(row.usedPercent);
   return (
@@ -213,10 +211,6 @@ function ResourceRow({ row, answer, onStorage }: { row: ResourceRow; answer: Sys
         <span data-rail-usage-percent={band ?? undefined} className={cn("shrink-0 truncate text-end font-medium tabular-nums", band ? BAND_INK[band] : "invisible")}>
           {row.usedPercent === null ? t("planUsage.used", { used: 0 }) : t("planUsage.used", { used: row.usedPercent })}
         </span>
-        {row.kind === "disk" && onStorage && <button type="button" aria-label={t("settings.page.storage")} title={t("settings.page.storage")} onClick={onStorage}
-          className="text-ink-secondary hover:text-ink after:absolute after:inset-x-0 after:-inset-y-1">
-          <ChevronRight size={14} aria-hidden="true" />
-        </button>}
       </div>
       <div className="flex flex-col gap-1">
         <Track percent={row.usedPercent ?? 0} fill={band ? BAND_TRACK[band] : "bg-ink-tertiary"} />
@@ -226,12 +220,10 @@ function ResourceRow({ row, answer, onStorage }: { row: ResourceRow; answer: Sys
   );
 }
 
-function ComputerRows({ state, again, pinned, onToggle, onStorage }: {
-  state: Extract<SystemState, { status: "ready" }>; again: () => Promise<void>; pinned: boolean; onToggle: () => void; onStorage: () => void;
+function ComputerRows({ state, again, pinned, onToggle }: {
+  state: Extract<SystemState, { status: "ready" }>; again: () => Promise<void>; pinned: boolean; onToggle: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const admin = useOwnerOrAdmin();
-  const storage = useStorageReport({ enabled: admin === true && !window.ogb?.remoteClient?.active });
   return (
     <>
       <div className="flex items-center gap-2">
@@ -239,7 +231,7 @@ function ComputerRows({ state, again, pinned, onToggle, onStorage }: {
         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-ink">{t("railUsage.computer")}</span>
         <Refresh busy={busy} onRefresh={() => { setBusy(true); void again().finally(() => setBusy(false)); }} />
       </div>
-      {resourceRows(state.answer).map((row) => <ResourceRow key={row.kind} row={row} answer={state.answer} onStorage={storage.status === "ready" ? onStorage : undefined} />)}
+      {resourceRows(state.answer).map((row) => <ResourceRow key={row.kind} row={row} answer={state.answer} />)}
       <div className="flex items-center justify-between gap-2 border-t border-hairline/60 pt-3 text-[13px] text-ink">
         {t("railUsage.pin")}
         <Switch compact checked={pinned} aria-label={t("railUsage.pin")} onClick={onToggle} />
@@ -285,7 +277,7 @@ function LocalUsage({ advanced, onMenu }: { advanced: boolean; onMenu: (open: bo
   }, [visible, onMenu]);
   if (most === null && !rings.length) return null;
   const close = () => setOpen(null);
-  const settings = (section: "usage" | "storage") => {
+  const settings = (section: "usage") => {
     close();
     void window.ogb?.rail?.act?.(section)?.catch(() => {});
   };
@@ -299,7 +291,7 @@ function LocalUsage({ advanced, onMenu }: { advanced: boolean; onMenu: (open: bo
       {most !== null && computer.state.status === "ready" && <Ring kind="computer" open={open === COMPUTER} onOpen={() => setOpen(COMPUTER)} onClose={close}
         label={computerLine(rows)} name={t("railUsage.computer")} auto={!pinned && storageBand(most) === "ok"}
         dial={<UsageDial size={28} percent={most} band={storageBand(most)} />} mark={<Gauge size={16} aria-hidden="true" />}
-        rows={<ComputerRows state={computer.state} again={computer.again} pinned={pinned} onToggle={toggle} onStorage={() => settings("storage")} />} />}
+        rows={<ComputerRows state={computer.state} again={computer.again} pinned={pinned} onToggle={toggle} />} />}
       {report && rings.map((limit) => <Ring key={ringId(limit)} kind={limit.engine} open={open === ringId(limit)} onOpen={() => setOpen(ringId(limit))} onClose={close}
         label={limitLine(limit, now, ", ")} name={t("limits.cardTitle", { engine: limit.name })} dial={<EngineDial limit={limit} />}
         mark={<ProviderMark driverKind={MARK[limit.driver]} size={14} />} rows={<EngineRows limit={limit} run={report.workspaceRun} onUsage={() => settings("usage")}

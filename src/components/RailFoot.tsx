@@ -26,7 +26,8 @@ function FootButtons({ view }: { view: FootView }) {
   const { plan, unread, help, onMenu } = view;
   const [usageOpen, setUsageOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  useEffect(() => { onMenu(usageOpen || helpOpen); }, [usageOpen, helpOpen, onMenu]);
+  const expanded = usageOpen || helpOpen;
+  useEffect(() => { onMenu(expanded); }, [expanded, onMenu]);
   const planLabel = plan?.line ? `${t("settings.page.plan")} · ${plan.line}` : t("settings.page.plan");
   const newsLabel = unread ? `${t("announcements.title")} · ${t("announcements.new")}` : t("announcements.title");
   const helpLabel = t("sidebar.menu.helpShort");
@@ -104,7 +105,7 @@ export function RailFootRelay() {
   useEffect(() => window.ogb?.rail?.onAct?.((action) => {
     if (action === "usage" && !readAdvancedMode()) return;
     if (action === "team-map") dispatch({ type: "showTeamMap" });
-    else if (action === "plan" || action === "usage" || action === "storage") dispatch({ type: "toggleAppSettings", open: true, section: action });
+    else if (action === "plan" || action === "usage") dispatch({ type: "toggleAppSettings", open: true, section: action });
     else if (action === "announcements") dispatch({ type: "showAnnouncements" });
     else if (action === "shortcuts") dispatch({ type: "toggleShortcuts", open: true });
     else setAbout(true);
