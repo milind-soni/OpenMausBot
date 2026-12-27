@@ -231,7 +231,7 @@ describe("CLI startup lifecycle", () => {
       vi.mocked(child.kill).mockImplementation(() => { queueMicrotask(() => child.emit("exit", code, signal)); return true; });
       return child;
     });
-    const log = vi.fn((line: string) => { if (line.includes("Keep this terminal open")) interrupt(); });
+    const log = vi.fn((line: string) => { if (line.includes("Keep this window open")) interrupt(); });
     // serveUntilStopped starts it again on 70 and 75.
     expect(await runServe(options, log)).toBe(0);
     expect(children[0]!.kill).toHaveBeenCalledWith("SIGTERM");

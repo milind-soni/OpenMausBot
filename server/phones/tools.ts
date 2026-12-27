@@ -8,7 +8,8 @@ const ID = { type: "string", minLength: 1, maxLength: 256, description: "An id f
 const TEXT = (maxLength: number, description?: string) => ({ type: "string", maxLength, ...(description ? { description } : {}) });
 const DATE = (what: string) => TEXT(64, `${what}, ISO 8601 with offset, e.g. 2026-10-24T12:00:00+05:30.`);
 const LIST = (description: string) => ({ type: "array", maxItems: 20, description, items: { type: "string", minLength: 1, maxLength: 320 } });
-const PHONE = TEXT(100, "Which phone, by name, when more than one is paired. Default: the one used most recently.");
+/** Every tool repeats it, so it states no length: the name is only compared with the paired phones' names. */
+const PHONE = { type: "string", description: "Which phone, by name, when more than one is paired. Default: the one used most recently." };
 
 interface PhoneTool {
   name: PhoneToolName;
