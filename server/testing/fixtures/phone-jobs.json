@@ -240,7 +240,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -265,7 +264,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -299,7 +297,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -358,7 +355,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -423,7 +419,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -447,7 +442,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -479,7 +473,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -517,7 +510,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -553,7 +545,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -592,7 +583,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -616,7 +606,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -640,7 +629,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -663,7 +651,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -687,7 +674,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -745,7 +731,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -809,7 +794,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -827,7 +811,6 @@
           "properties": {
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -854,7 +837,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -872,7 +854,6 @@
           "properties": {
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -907,7 +888,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -933,7 +913,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -961,7 +940,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -990,7 +968,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -1009,7 +986,6 @@
           "properties": {
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -1058,7 +1034,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -1082,7 +1057,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -1100,7 +1074,6 @@
           "properties": {
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -1127,7 +1100,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
@@ -1171,7 +1143,6 @@
             },
             "phone": {
               "type": "string",
-              "maxLength": 100,
               "description": "Which phone, by name, when more than one is paired. Default: the one used most recently."
             }
           },
