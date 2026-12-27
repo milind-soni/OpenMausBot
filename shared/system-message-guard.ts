@@ -27,6 +27,11 @@ function stripDigests(text: string): string {
 }
 
 const REPORT_NOTE = " (bot) · report · ";
+const ENVELOPE_START = /\{\s*"bot"\s*:/;
+
+function pushAll(out: string[], lines: string[]): void {
+  for (const line of lines) out.push(line);
+}
 
 function isReportNote(line: string): boolean {
   const trimmed = line.trimEnd();
@@ -57,14 +62,14 @@ function isJsonStringLine(line: string): boolean {
 }
 
 function stripTeammateReports(text: string): string {
-  if (!text.includes(REPORT_NOTE) && !text.includes('{"bot":')) return text;
+  if (!text.includes(REPORT_NOTE) && !ENVELOPE_START.test(text)) return text;
   let fence = "";
   // A report note waiting for its body: it goes only together with a body this filter can remove,
   // so a reformatted report never loses its "information only" qualifier.
   let held: string[] | null = null;
   const out: string[] = [];
   const release = () => {
-    if (held) out.push(...held);
+    if (held) pushAll(out, held);
     held = null;
   };
   for (const line of text.split(/(?<=\n)/)) {
@@ -90,7 +95,7 @@ function stripTeammateReports(text: string): string {
       continue;
     }
     if (held && (isReportEnvelope(line) || isJsonStringLine(line))) {
-      out.push(...held.slice(1));
+      pushAll(out, held.slice(1));
       held = null;
       continue;
     }
@@ -98,7 +103,7 @@ function stripTeammateReports(text: string): string {
     if (!isReportEnvelope(line)) out.push(line);
   }
   // A note with nothing after it qualifies no body.
-  if (held) out.push(...held.slice(1));
+  if (held) pushAll(out, held.slice(1));
   return out.join("");
 }
 
@@ -117,7 +122,7 @@ export function stripLeakedSystemHarnessMessages(text: string | null | undefined
 /** Returns true if the message text consists entirely of leaked system harness messages. */
 export function isPureLeakedSystemHarnessMessage(text: string | null | undefined): boolean {
   if (!text || typeof text !== "string") return false;
-  const hasMarkers = /<SYSTEM_(?:MESSAGE|NOTIFICATION)>/i.test(text) || /The following is a <SYSTEM_/i.test(text) || text.includes("[What ") || text.includes(REPORT_NOTE) || text.includes('{"bot":');
+  const hasMarkers = /<SYSTEM_(?:MESSAGE|NOTIFICATION)>/i.test(text) || /The following is a <SYSTEM_/i.test(text) || text.includes("[What ") || text.includes(REPORT_NOTE) || ENVELOPE_START.test(text);
   if (!hasMarkers) return false;
   return stripLeakedSystemHarnessMessages(text).length === 0;
 }
