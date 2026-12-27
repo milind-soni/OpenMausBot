@@ -59,6 +59,7 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/bots/:/browser/hold": UNREVIEWED,
   "/api/bots/:/browser/stream": UNREVIEWED,
   "/api/bots/:/browser/upload": UNREVIEWED,
+  "/api/bots/:/bulk-model": NOT_YET,
   "/api/bots/:/computer": UNREVIEWED,
   "/api/bots/:/computer/:": UNREVIEWED,
   "/api/bots/:/computer/exec": UNREVIEWED,
