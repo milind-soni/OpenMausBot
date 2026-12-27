@@ -585,7 +585,7 @@
   "slack": 0
  },
  "stream.small.server.databaseStatements": {
-  "today": 63,
+  "today": 67,
   "kind": "count",
   "slack": 0
  }
