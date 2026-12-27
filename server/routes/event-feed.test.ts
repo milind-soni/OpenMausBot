@@ -269,7 +269,9 @@ it("ends a slow socket's round of being cut off by one frame on every return", a
     const slow = await connect(2);
     await expect.poll(() => feed.live.size).toBe(1);
     slow.ws.pause();
-    for (const writer of feed.live) writer.send("bot", JSON.stringify(big(large)), "s:2");
+    // Windows takes one send of any size off the socket's hands at once, so there only a second one waits.
+    const sends = process.platform === "win32" ? 2 : 1;
+    for (const writer of feed.live) for (let sent = 0; sent < sends; sent++) writer.send("bot", JSON.stringify(big(large)), "s:2");
     await expect.poll(() => feed.live.size, { timeout: 10_000 }).toBe(0);
     slow.ws.terminate();
     const back = await connect(1);
