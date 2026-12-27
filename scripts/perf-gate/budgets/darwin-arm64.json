@@ -1,0 +1,592 @@
+{
+ "stream.small.wallMs": {
+  "today": 10434.5,
+  "kind": "clock",
+  "slack": 87
+ },
+ "stream.small.serverFrames": {
+  "today": 212,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKb": {
+  "today": 117.6,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.runtime.n": {
+  "today": 189,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.runtime.kb": {
+  "today": 80.2,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.bot.n": {
+  "today": 14,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.bot.kb": {
+  "today": 16.6,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.message.patch.n": {
+  "today": 4,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.message.patch.kb": {
+  "today": 12.9,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.message.n": {
+  "today": 3,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.message.kb": {
+  "today": 7.4,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.notify.n": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.notify.kb": {
+  "today": 0.4,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.notifications.read.n": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.serverFrameKinds.notifications.read.kb": {
+  "today": 0.1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.reactCommits": {
+  "today": 544,
+  "kind": "count",
+  "slack": 99
+ },
+ "stream.small.commitsPerSec": {
+  "today": 52.15,
+  "kind": "clock",
+  "slack": 9.3
+ },
+ "stream.small.renderMsTotal": {
+  "today": 357,
+  "kind": "clock",
+  "slack": 171
+ },
+ "stream.small.componentsRendered": {
+  "today": 15794.5,
+  "kind": "count",
+  "slack": 3513
+ },
+ "stream.small.componentsRenderedPerCommit": {
+  "today": 29.299999999999997,
+  "kind": "clock",
+  "slack": 2.7
+ },
+ "stream.small.maxComponentsInOneCommit": {
+  "today": 340,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.groups.sidebar.renders": {
+  "today": 278,
+  "kind": "count",
+  "slack": 42
+ },
+ "stream.small.groups.sidebar.selfMs": {
+  "today": 7,
+  "kind": "clock",
+  "slack": 6
+ },
+ "stream.small.groups.composer.renders": {
+  "today": 1336,
+  "kind": "count",
+  "slack": 384
+ },
+ "stream.small.groups.composer.selfMs": {
+  "today": 65,
+  "kind": "clock",
+  "slack": 84
+ },
+ "stream.small.groups.transcript.renders": {
+  "today": 727,
+  "kind": "count",
+  "slack": 90
+ },
+ "stream.small.groups.transcript.selfMs": {
+  "today": 80.5,
+  "kind": "clock",
+  "slack": 42
+ },
+ "stream.small.groups.markdown.renders": {
+  "today": 652,
+  "kind": "count",
+  "slack": 6
+ },
+ "stream.small.groups.markdown.selfMs": {
+  "today": 70.5,
+  "kind": "clock",
+  "slack": 24
+ },
+ "stream.small.groups.avatars.renders": {
+  "today": 366,
+  "kind": "count",
+  "slack": 96
+ },
+ "stream.small.groups.avatars.selfMs": {
+  "today": 5,
+  "kind": "clock",
+  "slack": 6
+ },
+ "stream.small.mounts": {
+  "today": 363,
+  "kind": "count",
+  "slack": 12
+ },
+ "stream.small.animationFramesPerSec": {
+  "today": 175.7,
+  "kind": "clock",
+  "slack": 3
+ },
+ "stream.small.timerFires.raf": {
+  "today": 1833,
+  "kind": "clock",
+  "slack": 36
+ },
+ "stream.small.timerFires.timeout:300ms": {
+  "today": 2,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.timerFires.timeout:1s": {
+  "today": 2,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.timerFires.timeout:5s": {
+  "today": 2,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.timerFires.interval:10s": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.timerFires.timeout:400ms": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.timerFires.timeout:500ms": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.frames": {
+  "today": 654,
+  "kind": "clock",
+  "slack": 9
+ },
+ "stream.small.perFrame.callbacks": {
+  "today": 2.8,
+  "kind": "count",
+  "slack": 0.14
+ },
+ "stream.small.perFrame.styles": {
+  "today": 1.6150000000000002,
+  "kind": "count",
+  "slack": 0.08
+ },
+ "stream.small.perFrame.layouts": {
+  "today": 0.47,
+  "kind": "count",
+  "slack": 0.03
+ },
+ "stream.small.mainThreadMs": {
+  "today": 2592,
+  "kind": "clock",
+  "slack": 1005
+ },
+ "stream.small.mainThreadMsPerServerFrame": {
+  "today": 12.23,
+  "kind": "clock",
+  "slack": 4.74
+ },
+ "stream.small.taskMs": {
+  "today": 2614,
+  "kind": "clock",
+  "slack": 1011
+ },
+ "stream.small.scriptMs": {
+  "today": 916.5,
+  "kind": "clock",
+  "slack": 372
+ },
+ "stream.small.layoutMs": {
+  "today": 47,
+  "kind": "clock",
+  "slack": 15
+ },
+ "stream.small.recalcStyleMs": {
+  "today": 1230.5,
+  "kind": "clock",
+  "slack": 516
+ },
+ "stream.small.layoutCount": {
+  "today": 308,
+  "kind": "clock",
+  "slack": 18
+ },
+ "stream.small.recalcStyleCount": {
+  "today": 1055.5,
+  "kind": "clock",
+  "slack": 30
+ },
+ "stream.small.longTasks": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.longTaskMs": {
+  "today": 54,
+  "kind": "clock",
+  "slack": 12
+ },
+ "stream.small.longestTaskMs": {
+  "today": 54,
+  "kind": "clock",
+  "slack": 12
+ },
+ "stream.small.chromeCpuMs.browser": {
+  "today": 760,
+  "kind": "clock",
+  "slack": 291
+ },
+ "stream.small.chromeCpuMs.renderer": {
+  "today": 3706,
+  "kind": "clock",
+  "slack": 1746
+ },
+ "stream.small.chromeCpuMs.GPU": {
+  "today": 1543.5,
+  "kind": "clock",
+  "slack": 558
+ },
+ "stream.small.chromeCpuMs.network.mojom.NetworkService": {
+  "today": 34.5,
+  "kind": "clock",
+  "slack": 12
+ },
+ "stream.small.chromeCpuMs.storage.mojom.StorageService": {
+  "today": 0,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.cpuMs": {
+  "today": 440.2,
+  "kind": "clock",
+  "slack": 474.9
+ },
+ "stream.small.server.timerCallbacks": {
+  "today": 301,
+  "kind": "clock",
+  "slack": 3
+ },
+ "stream.small.server.fired.timeout:50": {
+  "today": 186,
+  "kind": "clock",
+  "slack": 3
+ },
+ "stream.small.server.fired.timeout:250": {
+  "today": 43,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.interval:500:server/perf/stall-watch.ts": {
+  "today": 22,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.interval:500:server/event-loop-stalls.ts": {
+  "today": 22,
+  "kind": "clock",
+  "slack": 3
+ },
+ "stream.small.server.fired.interval:2000:server/routes/jobs.ts": {
+  "today": 8,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.timeout:0": {
+  "today": 4,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.timeout:150": {
+  "today": 3,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.interval:5000:server/browser/extension/links.ts": {
+  "today": 2,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.interval:5000:server/event-loop-stalls.ts": {
+  "today": 2,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.timeout:1s:server/engine-prestart-saved.ts": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.timeout:10s:server/drivers/muse-code.ts": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.interval:10000:server/network-connectors.ts": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.timeout:15s:server/drivers/pi-models.ts": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.timeout:15s:server/index.ts": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.interval:15000:server/pages/service.ts": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.interval:15000:server/index.ts": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.interval:15000:server/lan-share.ts": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.fired.interval:15000:server/meeting-host.ts": {
+  "today": 1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.writtenKb": {
+  "today": 153.1,
+  "kind": "clock",
+  "slack": 0
+ },
+ "stream.small.server.writes.events/<id>.ndjson.kb": {
+  "today": 73.6,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.events/<id>.ndjson.calls": {
+  "today": 187,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.engine-launches.json.kb": {
+  "today": 53.2,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.engine-launches.json.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.native/<id>.ndjson.kb": {
+  "today": 9.8,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.native/<id>.ndjson.calls": {
+  "today": 3,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.bots.json.kb": {
+  "today": 8.4,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.bots.json.calls": {
+  "today": 5,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.perf-timings.json.kb": {
+  "today": 2.3,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.perf-timings.json.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.mcp.json.kb": {
+  "today": 1.5,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.mcp.json.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.settings.json.kb": {
+  "today": 1.2,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.settings.json.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.<date>.jsonl.kb": {
+  "today": 1.3,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.<date>.jsonl.calls": {
+  "today": 3,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.memory-journal/<id>.ndjson.kb": {
+  "today": 0.8,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.memory-journal/<id>.ndjson.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.<date>.md.kb": {
+  "today": 0.3,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.<date>.md.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.MEMORY.md.kb": {
+  "today": 0.2,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.MEMORY.md.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.setting-nudges.json.kb": {
+  "today": 0.1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.setting-nudges.json.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.<pid>.json.kb": {
+  "today": 0.30000000000000004,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.<pid>.json.calls": {
+  "today": 3,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.claude-cost-history.json.kb": {
+  "today": 0.1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.claude-cost-history.json.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.task-links/<id>.json.kb": {
+  "today": 0,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.task-links/<id>.json.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.managed-links.json.kb": {
+  "today": 0,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.managed-links.json.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.token.kb": {
+  "today": 0,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.writes.token.calls": {
+  "today": 1,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.fsyncs": {
+  "today": 10,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.renames": {
+  "today": 14,
+  "kind": "count",
+  "slack": 0
+ },
+ "stream.small.server.databaseStatements": {
+  "today": 63,
+  "kind": "count",
+  "slack": 0
+ }
+}
