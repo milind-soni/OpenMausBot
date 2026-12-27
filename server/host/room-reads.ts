@@ -271,7 +271,16 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     const { lastReadMessageId: _shared, heldUnread: _held, ...rest } = task;
     return { ...rest, unread, ...(readUpTo ? { lastReadMessageId: readUpTo } : {}), ...(heldUnread !== undefined ? { heldUnread } : {}) } as T;
   }
+  function broadcastRead(person: string, threadId: string, room?: GroupRecord) {
+    if (room) {
+      deps.broadcast({ kind: "group", group: deps.publicGroupState(room) }, { person });
+      return;
+    }
+    const bot = deps.store().botByThread(threadId), frame = bot ? deps.wireBot(bot.id) : null;
+    if (frame) deps.broadcast({ kind: "bot", bot: frame }, { person });
+  }
   return {
+    broadcastRead,
     reads,
     groupForPerson,
     taskForPerson,
@@ -349,8 +358,7 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
         reads.forget(threadHoldKey(threadId), person);
         if (newest) reads.read(key, person, newest);
       }
-      const bot = deps.store().botByThread(threadId), frame = bot ? deps.wireBot(bot.id) : null;
-      if (frame) deps.broadcast({ kind: "bot", bot: frame }, { person });
+      broadcastRead(person, threadId);
       return true;
     },
     /** Whether this person's mark on a bot's shared conversation still holds; null for a private chat, which keeps the

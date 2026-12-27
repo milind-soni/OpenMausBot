@@ -452,7 +452,8 @@ the Mac app to 0.1.217 or later.
 
 `npx openmausbot start` (or plain `npx openmausbot`) is the guided start. It
 asks for AI access, an account or API key, and the default model, then opens
-the workspace in this machine's browser. `setup` only configures, and `serve`
+the workspace in this machine's browser, and runs until Ctrl-C or until its
+window closes or its SSH connection ends. `setup` only configures, and `serve`
 starts without questions from the saved configuration and the flags you give
 it (for services and scripts). The [setup guide](cli-onboarding.md) explains
 the choices. The npm package does not include engine CLIs (`claude`,
@@ -2313,6 +2314,14 @@ engine credentials, browser state, and external workspaces. For Docker, the
 whole `/data` volume includes the CLI homes. See the
 [backup and restore instructions](deploy-vps.md#back-up) for the exact scope
 and stop/start commands.
+
+The supported way back after an update is that copy, together with the old
+version: `update.sh --rollback` on Docker and Podman, or restore the copy and
+start the old version. Do not start the older version on data the newer one
+has already written. An older version may not read it. If the server refuses
+and says the data "was written by a newer OpenMausBot", nothing was changed:
+install the version the message names, or restore the copy from before the
+update.
 
 ### The doctor: checking and repairing the data
 

@@ -260,3 +260,9 @@ it.each([
 ])("tells a lost Windows daemon socket from a page's own error: %s", (error, lost) => {
   expect(daemonSocketTimeout({ isError: true, structuredContent: { response: { success: false, error } } })).toBe(lost);
 });
+
+it("tells a call whose outcome the engine does not know by its code", () => {
+  const reply = (code: string) => ({ isError: true, structuredContent: { response: { success: false, code, error: "The daemon closed the connection" } } });
+  expect(daemonSocketTimeout(reply("outcome_unknown"))).toBe(true);
+  expect(daemonSocketTimeout(reply("invalid_input"))).toBe(false);
+});

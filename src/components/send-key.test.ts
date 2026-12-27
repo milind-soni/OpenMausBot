@@ -390,6 +390,16 @@ describe("a message sent while a one-to-one bot works", () => {
     expect(sends().at(-1)).toMatchObject({ type: "send", text: "start again with this", followUp: "restart" });
   });
 
+  it("queues while the AI account is still unknown, instead of offering Steer or Stop and send", () => {
+    fixture.instances = [];
+    render(createElement(Composer, { bot: working }));
+    expect(textarea().placeholder).toBe("Pepper is working. Sends when this turn finishes");
+    type(textarea(), "later");
+    press(textarea());
+    expect(followUps()).toEqual(["queue"]);
+    expect(host.textContent).not.toContain("Stop and send");
+  });
+
   it("always queues for a bot whose turn cannot be steered, and still offers restart", () => {
     fixture.instances = [cannotSteer];
     render(createElement(Composer, { bot: working }));

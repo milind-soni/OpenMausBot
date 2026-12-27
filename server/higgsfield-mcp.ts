@@ -2,7 +2,7 @@ import { IMAGE_MAX_BYTES } from "./attachments.ts";
 import type { RemoteMcpSpec } from "./contracts.ts";
 import { sniffRaster, type DecodedGeneratedImage } from "./generated-image.ts";
 import { McpHttpError, McpRpcError, RemoteMcpClient } from "./mcp-http.ts";
-import { withMcpSignIn, type McpOAuthManager } from "./mcp-oauth.ts";
+import { signInTokenOf, withMcpSignIn, type McpOAuthManager } from "./mcp-oauth.ts";
 import { isRemoteMcpServer, parseStoredMcpServer } from "./mcp-registry.ts";
 
 const HIGGSFIELD_MCP_ORIGIN = "https://mcp.higgsfield.ai";
@@ -38,7 +38,7 @@ export class HiggsfieldError extends Error {
 export interface HiggsfieldBackend {
   ready(): boolean;
   spec(): Promise<RemoteMcpSpec | null>;
-  refused?(): Promise<"refreshed" | "ended" | "again" | "unknown">;
+  refused?(sent: RemoteMcpSpec): Promise<"refreshed" | "ended" | "again" | "unknown">;
   fetchImpl?: typeof fetch;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -86,9 +86,9 @@ export function createHiggsfieldBackend(deps: { servers: () => Record<string, un
       const spec = signedIn[found.name];
       return spec && isRemoteMcpServer(spec) ? spec : null;
     },
-    refused: async () => {
+    refused: async (sent) => {
       const found = connection();
-      return found ? deps.oauth.tokenRefused(found.name, found.server.url) : "unknown";
+      return found ? deps.oauth.tokenRefused(found.name, found.server.url, signInTokenOf(sent.headers)) : "unknown";
     },
   };
 }
@@ -235,7 +235,7 @@ export async function generateHiggsfieldImage(request: HiggsfieldImageRequest, o
       await client.close().catch(() => {});
       if (signal.aborted) return stopped();
       if (error instanceof McpHttpError && error.status === 401) {
-        if (!refreshed && host.refused && (await host.refused()) === "refreshed") return open(true);
+        if (!refreshed && host.refused && (await host.refused(spec)) === "refreshed") return open(true);
         throw signInAgain();
       }
       throw new HiggsfieldError("Could not reach Higgsfield", 502, true);

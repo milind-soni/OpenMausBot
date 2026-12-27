@@ -41,6 +41,17 @@ export function roomSteersQueued(busyEngineCanSteer: boolean, busyBotId: string 
   return busyEngineCanSteer || !busyBotId;
 }
 
+/** Whether this chat can steer now. A missing AI account is unknown, so a busy send queues instead of guessing. */
+export function composerSteerSupport(
+  instances: ReadonlyArray<{ instanceId: string; capabilities?: { queueing?: boolean } }>,
+  instanceId: string | undefined,
+): "yes" | "no" | "unknown" {
+  if (!instanceId) return "unknown";
+  const instance = instances.find((candidate) => candidate.instanceId === instanceId);
+  if (!instance) return "unknown";
+  return instance.capabilities?.queueing === true ? "yes" : "no";
+}
+
 export const DOUBLE_ENTER_STEER_WINDOW_MS = 1_500;
 
 export function doubleEnterSteerWindowExpiresAt(

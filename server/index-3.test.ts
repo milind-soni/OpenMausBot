@@ -298,7 +298,7 @@ describe("harness HTTP API", () => {
       boatRouteCalls.length = 0;
       const passiveStatus = await api("GET", `/api/bots/${bot.id}/computer`);
       expect(passiveStatus).toMatchObject({ status: 200, body: { backend: "box", configured: true } });
-      expect(boatRouteCalls).toEqual([{ method: "GET", path: "/sandboxes?limit=200" }]);
+      expect(boatRouteCalls).toEqual([{ method: "GET", path: "/sandboxes?limit=200&namePrefix=ogb-" }]);
 
       const before = [...boatRouteCalls];
       for (const action of ["provision", "join", "sleep", "exec", "screenshot", "remove"]) {

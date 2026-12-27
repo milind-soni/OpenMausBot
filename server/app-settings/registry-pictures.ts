@@ -42,6 +42,10 @@ export function pictureEntries(deps: Pick<RegistryDeps, "bots" | "patchBot" | "c
         return one && { botId, avatarUrl: one.avatarUrl ?? "", avatarCrop: one.avatarCrop ?? "mascot", avatarZoom: one.avatarZoom ?? AVATAR_ZOOM_MIN,
           avatarFocusX: one.avatarFocusX ?? AVATAR_FOCUS_CENTER, avatarFocusY: one.avatarFocusY ?? AVATAR_FOCUS_CENTER };
       },
+      undoTag: (before: unknown) => {
+        const target = before && typeof before === "object" && "botId" in before ? bot(String((before as BotPicture).botId)) : undefined;
+        return target ? JSON.stringify([target.id, pictureShown(target) ? target.avatarUrl : "mascot", target.avatarCrop ?? "mascot", target.avatarZoom ?? AVATAR_ZOOM_MIN, target.avatarFocusX ?? AVATAR_FOCUS_CENTER, target.avatarFocusY ?? AVATAR_FOCUS_CENTER]) : "";
+      },
       write: async (value: BotPicture) => {
         const one = bot(value.botId);
         if (!one) return missing(value.botId);

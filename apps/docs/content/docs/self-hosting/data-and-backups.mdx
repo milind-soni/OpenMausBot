@@ -125,7 +125,23 @@ An export holds up to 50 GB. If yours is larger, tick **Core state only (exclude
 
 ## Before an update
 
-You don’t need a backup of your own. [The update](/docs/self-hosting/deploy-vps#update) copies the data first and puts it back if the new version fails. That copy stays on the same server until the next update, so keep your daily backups too.
+You don’t need a backup of your own. [The update](/docs/self-hosting/deploy-vps#update) copies the data first and puts it back if the new version fails. That copy stays on the same server until the next update, so keep your daily backups too. If you need to go back after the new version has started, see [Going back after an update](#going-back-after-an-update).
+
+## Going back after an update
+
+The supported way back is the copy from before the update, together with the old version.
+
+On a server from the installer:
+
+```sh
+sudo /opt/openmausbot/update.sh --rollback
+```
+
+That puts back the version and the data from before the last update. Everything made since then is lost. For Podman, run `~/.local/share/openmausbot/update.sh --rollback` as your user. For Docker by hand, run `./update.sh --rollback` in `OpenMausBot/deploy`.
+
+Do not start the older version on the folder the newer one has already used. Restore the copy from before the update. An older version may not read what a newer one wrote. If the log says the data “was written by a newer OpenMausBot”, nothing was changed: install the version it names, or restore that copy.
+
+A copy of the data folder is a backup only when MausBot is stopped first, so the databases are consistent. On a server from the installer, copy `data` and `.env` together, as [Back up every day](#back-up-every-day) does. For [other kinds of install](#other-kinds-of-install), stop MausBot and copy the data folder. That folder alone is not always everything: a service also needs the sign-ins of your AIs and of the bots’ browser, and any workspaces outside that folder.
 
 ## Other kinds of install
 

@@ -252,7 +252,7 @@ describe("scopes", () => {
   it("lets a Team Cloud member reach only their own connections; who connects what stays an admin's", () => {
     for (const [method, path] of [
       ["GET", "/api/team/my-connections"], ["POST", "/api/team/my-connections/apps/gmail/connect"], ["DELETE", "/api/team/my-connections/apps/gmail"],
-      ["POST", "/api/team/my-connections/mcp/mail/sign-in"], ["PUT", "/api/team/my-connections/mcp/mail/key"], ["DELETE", "/api/team/my-connections/mcp/mail"],
+      ["POST", "/api/team/my-connections/mcp/mail/sign-in"], ["PUT", "/api/team/my-connections/mcp/mail/key"], ["PUT", "/api/team/my-connections/mcp/mail/bound-key"], ["DELETE", "/api/team/my-connections/mcp/mail"],
       ["GET", "/api/vault"], ["DELETE", "/api/vault/secrets/s1"],
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("client");
     for (const [method, path] of [
@@ -420,6 +420,21 @@ describe("resolveRequestAuth", () => {
     expect(check("", "test-relay")).toBeNull();
   });
 
+  it.each(["begin", "finish", "status", "challenge", "confirm"])("requires an email session and trusted device identity for %s", step => {
+    sessions = new SessionRegistry({ file: join(dir, "sessions.json"), emailScopes: () => ["client"] });
+    const { token } = sessions.issue({ label: "paired", email: "person@example.test", scopes: ["client"] });
+    const host = "desktop:" + "ab".repeat(16);
+    const check = (identity: string, proof = "test-relay", bearer = token) => resolveRequestAuth(request({
+      host: "companion-relay.invalid", authorization: "Bearer " + bearer, "x-openmausbot-companion-device": "mac-one",
+      "x-openmausbot-companion-auth": proof, "x-openmausbot-speech-host": identity,
+    }, "POST"), { sessions, cookieName, streamPath: "/api/events",
+      url: new URL("https://companion-relay.invalid/api/speech/devices/" + step), companionMutationToken: "test-relay" }).auth;
+    expect(check(host)).toMatchObject({ kind: "session", speechDevice: "mac-one", speechHost: host });
+    expect(check(host, "wrong")).toBeNull();
+    expect(check("http://server.ts.net")).toBeNull();
+    expect(check(host, "test-relay", sessions.issue({ label: "paired", scopes: ["client"] }).token)).toBeNull();
+  });
+
   it("accepts authenticated relay mutations without exposing the desktop owner capability", () => {
     const headers = {
       host: "127.0.0.1:8799",
@@ -442,6 +457,7 @@ describe("resolveRequestAuth", () => {
       ["GET", "/api/groups/g/threads/summary"],
     ]) expect(check(method, path).auth?.kind, path).toBe("loopback");
     expect(check("GET", "/api/phones/self/jobs").auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
+    expect(check("POST", "/api/local-apps").auth).toBeNull();
     expect(check("GET", "/api/bots/b/skills").auth?.kind).toBe("loopback");
     expect(check("POST", "/api/bots/b/skills").auth?.kind).toBe("loopback");
     expect(check("GET", "/api/bots/b/skills/research").auth).toBeNull();

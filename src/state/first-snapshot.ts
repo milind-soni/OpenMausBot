@@ -1,6 +1,7 @@
 import { readAdvancedMode } from "../lib/interface-mode";
 import { readLastConversation } from "../lib/last-conversation";
-import { serverFetch } from "../lib/relay-server";
+import { WARM_CURSOR, WARM_DIGEST, WARM_HEADER, WARM_ID, WARM_MAX_BYTES, WARM_PREFIX } from "../../shared/warm-snapshot";
+import { relayLink, serverFetch } from "../lib/relay-server";
 
 export const MESSAGE_PAGE_SIZE = 200;
 
@@ -27,13 +28,13 @@ export const FIRST_SNAPSHOT_MAX_MS = 180_000;
 const LEADING_CURSOR = /^\{"cursor":"([^"\\]+)"/;
 const LEADING_CURSOR_MAX_CHARS = 200;
 
-async function readJson(body: ReadableStream<Uint8Array>, onPart: (part: string) => void): Promise<unknown> {
+async function readJson(body: ReadableStream<Uint8Array>, onPart: (part: string) => void): Promise<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let text = "";
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return JSON.parse(text + decoder.decode());
+    if (done) return text + decoder.decode();
     const part = decoder.decode(value, { stream: true });
     onPart(part);
     text += part;
@@ -58,21 +59,45 @@ export function startFirstSnapshot(): void {
   const limit = setTimeout(() => controller.abort(), FIRST_SNAPSHOT_MAX_MS);
   let foundCursor!: (cursor: string | null) => void;
   const cursor = new Promise<string | null>((resolve) => { foundCursor = resolve; });
-  const response = serverFetch(path, { headers: { "content-type": "application/json" }, signal: controller.signal })
-    .then(async (res) => {
-      if (!res.ok || !res.body || controller.signal.aborted) return null;
+  const warm = typeof window !== "undefined" && !relayLink() ? window.ogb?.workspaces?.warm : undefined;
+  const get = (validator?: string) => serverFetch(path, {
+    headers: { "content-type": "application/json", ...(validator ? { [WARM_HEADER]: validator } : {}) },
+    signal: controller.signal,
+  });
+  async function fetchSnapshot() {
+    const validator = warm && await warm("validator").catch(() => null);
+    if (controller.signal.aborted) return null;
+    let res = await get(warm ? validator || "v1" : undefined);
+    if (res.status === 204 && warm) {
+      const key = res.headers.get(WARM_HEADER), digest = res.headers.get(WARM_DIGEST), cursor = res.headers.get(WARM_CURSOR);
+      if (validator && key && digest && cursor && WARM_ID.test(key) && WARM_ID.test(digest)) {
+        const tail = await warm("read", key, digest).catch(() => null);
+        if (tail && !controller.signal.aborted) return JSON.parse('{"cursor":' + JSON.stringify(cursor) + ',' + tail) as Body;
+      }
+      if (controller.signal.aborted) return null;
+      res = await get();
+    }
+    if (res.status === 401 || res.status === 403) void warm?.("drop").catch(() => {});
+    if (!res.ok || !res.body || controller.signal.aborted) return null;
+    restartTimer();
+    let head = "";
+    const text = await readJson(res.body, (part) => {
       restartTimer();
-      let head = "";
-      const parsed = await readJson(res.body, (part) => {
-        restartTimer();
-        if (head.length >= LEADING_CURSOR_MAX_CHARS) return;
-        head += part;
-        const leading = LEADING_CURSOR.exec(head)?.[1];
-        if (leading) foundCursor(leading);
-      });
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Body : null;
-    })
-    .catch(() => null);
+      if (head.length >= LEADING_CURSOR_MAX_CHARS) return;
+      head += part;
+      const leading = LEADING_CURSOR.exec(head)?.[1];
+      if (leading) foundCursor(leading);
+    });
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const key = res.headers.get(WARM_HEADER);
+    if (warm && key && WARM_ID.test(key) && !controller.signal.aborted && text.length <= WARM_MAX_BYTES) {
+      const prefix = WARM_PREFIX.exec(text);
+      if (prefix) void warm("save", key, text.slice(prefix[0].length)).catch(() => {});
+    }
+    return parsed as Body;
+  }
+  const response = fetchSnapshot().catch(() => null);
   const body = Promise.race([response, timeout]).finally(() => {
     clearTimeout(timer);
     clearTimeout(limit);
