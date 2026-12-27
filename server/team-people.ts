@@ -45,13 +45,15 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
     }
   };
   let byKey: Map<string, TeamPerson> | null = null;
-  const save = () => {
+  const save = (next: TeamPerson[], required = false) => {
     byKey = null;
     try {
-      writeFileAtomic(file, `${JSON.stringify({ version: 1, people })}\n`, { mode: 0o600 });
+      writeFileAtomic(file, `${JSON.stringify({ version: 1, people: next })}\n`, { mode: 0o600 });
     } catch (error) {
+      if (required) throw error;
       console.warn(`team people: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
+    people = next;
   };
   return {
     /** The Admin vouched for this member just now. */
@@ -61,11 +63,10 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       const known = people.find((person) => person.email === address);
       if (known?.leftAt !== undefined) for (const remove of cleanup) remove(address);
       if (known && known.role === role && known.leftAt === undefined && at - known.lastSeenAt < 60_000) return;
-      people = [
+      save([
         { email: address, role, firstSeenAt: known && known.leftAt === undefined ? known.firstSeenAt : at, lastSeenAt: at },
         ...people.filter((person) => person.email !== address),
-      ].slice(0, MAX_PEOPLE);
-      save();
+      ].slice(0, MAX_PEOPLE), known?.leftAt !== undefined);
       if (!known || known.leftAt !== undefined) changed(address, "joined");
       else if (known.role !== role) changed(address, "role");
     },
@@ -76,9 +77,12 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       const known = people.find((person) => person.email === address);
       people = [{ email: address, role: known?.role ?? "member", firstSeenAt: known?.firstSeenAt ?? at, lastSeenAt: known?.lastSeenAt ?? at, leftAt: at },
         ...people.filter((person) => person.email !== address)].slice(0, MAX_PEOPLE);
-      save();
-      if (known?.leftAt === undefined) changed(address, "left");
-      for (const remove of cleanup) remove(address);
+      try {
+        save(people, true);
+      } finally {
+        if (known?.leftAt === undefined) changed(address, "left");
+        for (const remove of cleanup) remove(address);
+      }
     },
     /** Required, idempotent erasure. A failed removal must finish before the member can rejoin. */
     onRemoval(remove: (email: string) => void): () => void {

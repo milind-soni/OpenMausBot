@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as atomic from "./atomic.ts";
 import { personKey } from "./person-key.ts";
 import { createTeamPeople } from "./team-people.ts";
 
@@ -31,6 +32,23 @@ describe("the people a Team Cloud bot can report to", () => {
     restarted.seen(email, "member");
     expect(erased).toEqual([email]);
     expect(restarted.has(email)).toBe(true);
+  });
+
+  it("keeps the member departed if the roster cannot commit their return", () => {
+    const at = dir();
+    const email = "ada@acme.test";
+    const people = createTeamPeople(at);
+    people.left(email);
+    const save = vi.spyOn(atomic, "writeFileAtomic").mockImplementationOnce(() => { throw new Error("storage full"); });
+    try {
+      expect(() => people.seen(email, "member")).toThrow("storage full");
+      expect(people.gone(email)).toBe(true);
+      expect(createTeamPeople(at).gone(email)).toBe(true);
+    } finally {
+      save.mockRestore();
+    }
+    people.seen(email, "member");
+    expect(createTeamPeople(at).has(email)).toBe(true);
   });
 
   it("are everyone the Admin paired, kept across a restart, by address", () => {

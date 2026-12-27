@@ -263,6 +263,7 @@ export class SessionRegistry {
   private codeFailures: Failures = new Map();
   private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; cookie: boolean | "guarded"; result: ExchangeResult; expiresAt: number }> = [];
   private readonly onRevoked = new Set<(sessionId: string, reason: SessionEndReason) => void>();
+  prepareTeamPairing?: (member: TeamMember) => void;
   private readonly onIssued = new Set<(session: IssuedSession) => void>();
   private lastSeenWrites = new Map<string, number>();
   private readonly now: () => number;
@@ -585,13 +586,17 @@ export class SessionRegistry {
       else this.recordFailure(this.codeFailures, PAIRING_LOCKOUT, input.source);
       return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
     }
-    const [pairing] = this.pairings.splice(index, 1);
+    const pairing = this.pairings[index]!;
     this.codeFailures.delete(input.source);
-    if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    if (this.personal(pairing.scopes)) {
+      this.pairings.splice(index, 1);
+      return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    }
     // Security: only a code made for a copy of MausBot, or a pasted one redeemed from MausBot's own origin, makes a MausBot
     // session (an ordinary device never claims a copy's ID), and redeeming never lifts a removal (openPairing's `restore` does).
     const installation = pairing.installation ?? (input.fromExtension === true && !browser && isInstallation(input.installation) ? input.installation : undefined);
     if (installation && this.removals.removed(installation, pairing.member?.email ?? pairing.account?.email)) {
+      this.pairings.splice(index, 1);
       return { ok: false, status: 403, code: "installation_removed", ...userError("serverError.auth.installationRemoved") };
     }
     const token = `omb_sess_${randomBytes(32).toString("base64url")}`;
@@ -623,6 +628,8 @@ export class SessionRegistry {
         && pairing.tokenTtlMs === undefined && pairing.audience !== "guest" ? { madeOnServer: true as const } : {}),
       ...(pairing.account ? { email: pairing.account.email, ...(pairing.account.userId ? { userId: pairing.account.userId } : {}) } : {}),
     };
+    if (pairing.member) this.prepareTeamPairing?.(pairing.member);
+    this.pairings.splice(index, 1);
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);

@@ -48,7 +48,8 @@ function setup() {
 
 it("binds a phone key to the displayed server, including a private path change on the same host", async () => {
   const { route, auth, save, cfg, people, access } = setup();
-  cfg.mcpServers!.mail = { type: "http", url: URL_A.replace("https:", "HTTPS:"), headers: { Authorization: "" } };
+  const configured = URL_A.replace("https:", "HTTPS:");
+  cfg.mcpServers!.mail = { type: "http", url: configured, headers: { Authorization: "" } };
   const path = "/api/team/my-connections";
   let response: unknown;
   await route({
@@ -57,7 +58,7 @@ it("binds a phone key to the displayed server, including a private path change o
   });
   const target = (response as { mcp: { keyTarget: string }[] }).mcp[0]!.keyTarget;
   expect(target).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  expect(JSON.stringify(response)).not.toContain(URL_A);
+  expect(JSON.stringify(response)).not.toContain(configured);
   expect((await save({ value: KEY }, undefined, true)).status).toBe(409);
   const body = { value: KEY, keyTarget: target };
   expect((await save(body, () => { access.active = false; })).status).toBe(403);
@@ -69,11 +70,12 @@ it("binds a phone key to the displayed server, including a private path change o
   if (auth.kind !== "session") throw new Error("Missing session");
   auth.session.email = "ben@acme.test";
   expect((await save(body)).status).toBe(409);
-  expect(people.key(personKey({ id: "", email: auth.session.email }), "mail", URL_A)).toBeNull();
+  expect(people.key(personKey({ id: "", email: auth.session.email }), "mail", configured)).toBeNull();
   auth.session.email = EMAIL;
-  expect(people.key(PERSON, "mail", URL_A)).toBeNull();
+  expect(people.key(PERSON, "mail", configured)).toBeNull();
   expect((await save(body)).status).toBe(200);
-  const moved = URL_A + "/different";
+  expect(people.key(PERSON, "mail", configured)?.value).toBe(KEY);
+  const moved = configured + "/different";
   const result = await save({ value: "another-value", keyTarget: target }, () => {
     cfg.mcpServers!.mail = { type: "http", url: moved, headers: { Authorization: "" } };
   });
