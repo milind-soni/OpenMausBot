@@ -64,6 +64,7 @@
   "server/internal-turns.ts",
   "server/lending-memory.worker.ts",
   "server/local-computer-proxy.ts",
+  "server/mcp-env-launcher.ts",
   "server/mcp-gate.ts",
   "server/mcp-remote-proxy.ts",
   "server/meeting-host.ts",

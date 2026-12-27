@@ -1,5 +1,7 @@
-import type { McpServerSpec, StdioMcpSpec } from "../contracts.ts";
+import type { StdioMcpSpec } from "../contracts.ts";
 import { BOX_NO_PROXY_ENV, BOX_PROXY_ENV, botBox } from "../bot-box/box.ts";
+import { boxEnvironmentAllows } from "../bot-box/env.ts";
+import { withOwnEnvNames } from "../mcp-server-env.ts";
 import { tomlInlineTable } from "./codex-process.ts";
 import { ownMcpHttpEnabled, withLoopbackNoProxy } from "./own-mcp-http.ts";
 import { ownMcpOverHttp } from "./turn-mcp.ts";
@@ -19,28 +21,34 @@ function configSetter(target: McpConfigTarget): (key: string, value: string | re
   return (key, value) => target.push("-c", `${key}=${typeof value === "object" && !Array.isArray(value) ? tomlInlineTable(value as Record<string, string>) : JSON.stringify(value)}`);
 }
 
+/** Codex starts every MCP server from its one environment and has no setting that renames a variable (codex-cli 0.180.0). */
 export function mountMcpServer(
   target: McpConfigTarget,
   env: Record<string, string | undefined>,
   name: string,
-  server: StdioMcpSpec,
+  mounted: StdioMcpSpec,
   approval: McpApprovalMode = "auto",
   /** Written into the mount's own `env` table: its process gets them, Codex's command shell does not. */
   literalEnv: Record<string, string> = {},
   written: Set<string> = new Set(),
   /** More names Codex hands the server from its own environment; a name it does not have is skipped. */
   forward: readonly string[] = [],
+  /** A person's own command server: its variables may have any name, so none reaches Codex's environment under it. */
+  personal = false,
 ): void {
   const prefix = `mcp_servers.${name}`;
   const set = configSetter(target);
-  if (mountOwnOverHttp(set, env, prefix, server, approval, written)) return;
+  if (mountOwnOverHttp(set, env, prefix, mounted, approval, written)) return;
+  const alone = (personal && Object.keys(mounted.env).length > 0) || Object.entries(mounted.env).some(([key, value]) => env[key] !== undefined && env[key] !== value);
+  const server = alone ? withOwnEnvNames(name, personal ? withinBox(mounted, forward) : mounted) : mounted;
   Object.assign(env, server.env);
   for (const name of Object.keys(server.env)) written.add(name);
   set(`${prefix}.command`, server.command);
   set(`${prefix}.args`, server.args);
   // Names only, so credentials never appear in process listings or the thread's config.
   set(`${prefix}.env_vars`, [...new Set([...Object.keys(server.env), ...forward])]);
-  if (Object.keys(literalEnv).length) set(`${prefix}.env`, literalEnv);
+  const literal = alone ? { ...literalEnv, ELECTRON_RUN_AS_NODE: "1" } : literalEnv;
+  if (Object.keys(literal).length) set(`${prefix}.env`, literal);
   if (approval !== "prompt") set(`${prefix}.default_tools_approval_mode`, approval);
 }
 
@@ -55,20 +63,10 @@ export function codexInSeccompBox(): boolean {
   return botBox.enabled() && botBox.seccomp() !== null;
 }
 
-/** A person's own stdio server mounted as configured gets its env only through Codex's own environment (env_vars),
- * which the bot box would otherwise cut down to its allow-list: the app-server spawn lets those names through. */
-export function customServerEnvBox(
-  custom: Record<string, McpServerSpec> | undefined,
-  mounted: ReadonlyMap<string, StdioMcpSpec>,
-): { box?: { allowEnv: string[] } } {
-  const configured = new Set<McpServerSpec>(Object.values(custom ?? {}));
-  const names = [...new Set([...mounted.values()].filter((server) => configured.has(server)).flatMap((server) => Object.keys(server.env)))];
-  return names.length ? { box: { allowEnv: names } } : {};
-}
-
-/** The custom env names the box admits into Codex: none with the box off, where its shell keeps what it inherited anyway. */
-export function boxAdmittedEnv(custom: { box?: { allowEnv: string[] } }): Set<string> {
-  return new Set(botBox.enabled() ? custom.box?.allowEnv : []);
+/** Security: in the bot box a person's server never sets the names no box may have, nor the proxy it is handed (`forward`). */
+function withinBox(server: StdioMcpSpec, forward: readonly string[], boxed: boolean = botBox.enabled()): StdioMcpSpec {
+  if (!boxed) return server;
+  return { ...server, env: Object.fromEntries(Object.entries(server.env).filter(([name]) => !forward.includes(name) && boxEnvironmentAllows(name, new Set(), new Set([name])))) };
 }
 
 /** One of OpenMausBot's own stdio proxies as Codex's streamable HTTP server, where that setting is on (own-mcp-http.ts):
