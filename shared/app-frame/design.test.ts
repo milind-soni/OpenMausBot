@@ -32,11 +32,19 @@ describe("what the page's editor says", () => {
     expect(heard.selection!.text).toHaveLength(DESIGN_LIMITS.text);
   });
 
+  it("takes a tweak only for a CSS variable, with what it offers clipped", () => {
+    const tweak = { name: "--accent", label: "Accent", type: "color", value: "#fff", options: [{ label: "Red", value: "#f00" }, { value: 4 }], min: 0, max: 1, step: 1, unit: "px" };
+    const heard = readDesignState(said(DESIGN_STATE_METHOD, { ...state, tweaks: [tweak, { ...tweak, name: "color:red" }, { ...tweak, label: "" }, { ...tweak, type: "script", value: "x".repeat(900) }] }), frame)!;
+    expect(heard.tweaks).toHaveLength(2);
+    expect(heard.tweaks[0]).toEqual({ ...tweak, options: [{ label: "Red", value: "#f00" }] });
+    expect(heard.tweaks[1]).toMatchObject({ type: "choice", value: "x".repeat(120) });
+  });
+
   it("takes an answer only for the read it was asked, and a picture only as a PNG or JPEG", () => {
     const answer = (params: object) => readDesignAnswer(said(DESIGN_ANSWER_METHOD, { id: "r1", ...params }), frame, "r1");
     expect(readDesignAnswer(said(DESIGN_ANSWER_METHOD, { id: "r2", what: "failed" }), frame, "r1")).toBeNull();
     expect(answer({ what: "boards", boards: [{ name: "Calm", from: 0, html: "<b></b>" }, { name: "New", from: -1, html: 4 }], changes: ["a", 2], revision: 5 }))
-      .toEqual({ what: "boards", boards: [{ name: "Calm", from: 0, html: "<b></b>" }, { name: "New", from: null, html: "" }], changes: ["a"], revision: 5 });
+      .toEqual({ what: "boards", boards: [{ kind: "artboard", in: null, name: "Calm", from: 0, html: "<b></b>" }, { kind: "artboard", in: null, name: "New", from: null, html: "" }], groups: [], tweaks: "", changes: ["a"], revision: 5 });
     expect(answer({ what: "picture", url: "data:image/png;base64,AAAA", width: 10, height: 20, pixels: { width: 20, height: 40 } })).toMatchObject({ what: "picture", width: 10, pixels: { height: 40 } });
     for (const url of ["data:text/html;base64,AAAA", "https://example.com/a.png", "data:image/svg+xml;base64,AAAA"]) expect(answer({ what: "picture", url })).toEqual({ what: "failed" });
   });

@@ -25,6 +25,10 @@
   let clipboard = [];
   let undone = [];
   let done = [];
+  let guides = false;
+  let groupsBefore = [];
+  let tweaksBefore = new Map();
+  let families = { at: -1, names: [] };
   let revision = 0;
   let boardsBefore = [];
   let sayQueued = false;
@@ -32,13 +36,22 @@
   // ---- what there is -------------------------------------------------------------------------------------------
 
   const SKIP = /^(script|style|link|meta|template|noscript|br|wbr|source|track|option|optgroup)$/i;
-  const boards = () => Array.from(document.querySelectorAll("[data-artboard]")).filter((element) => !element.parentElement.closest("[data-artboard]"));
+  /** What lies on the canvas itself: the artboards, and the notes and drawings beside them. */
+  const PIECE = "[data-artboard],[data-note],[data-drawing]";
+  const pieces = () => Array.from(document.querySelectorAll(PIECE)).filter((element) => !element.parentElement.closest(PIECE));
+  const boards = () => pieces().filter((element) => element.hasAttribute("data-artboard"));
+  const shown = (element) => !element.closest("[data-mausbot-away]");
+  const groups = () => Array.from(document.querySelectorAll("[data-page],[data-section]")).filter((element) => !element.closest("[data-artboard]"));
   const boardOf = (element) => {
     let board = null;
-    for (let node = element; isElement(node); node = node.parentElement) if (node.hasAttribute("data-artboard")) board = node;
+    for (let node = element; isElement(node); node = node.parentElement) if (node.matches(PIECE)) board = node;
     return board;
   };
   const isBoard = (element) => isElement(element) && boardOf(element) === element;
+  const pieceKind = (element) => (element.hasAttribute("data-artboard") ? "artboard" : element.hasAttribute("data-note") ? "note" : "drawing");
+  const isArtboard = (element) => isBoard(element) && pieceKind(element) === "artboard";
+  /** Where a note, a drawing or a new artboard goes: the page of the canvas on screen. */
+  const ground = () => Array.from(document.querySelectorAll("[data-page]")).find(shown) || document.querySelector("[data-mausbot-board]");
   /** The layer a point in the page belongs to: an svg is one layer, and nothing outside an artboard is any. */
   const layerAt = (target) => {
     let node = isElement(target) ? target : target && target.parentElement;
@@ -59,9 +72,9 @@
     && Array.from(element.querySelectorAll("*")).every((node) => INLINE.test(node.tagName) && css(node).display.startsWith("inline"));
   const onlyText = (element) => holdsWords(element) && element.children.length === 0;
   const isFree = (element) => !isBoard(element) && /^(absolute|fixed)$/.test(css(element).position);
-  const kindOf = (element) => (isBoard(element) ? "artboard" : isImage(element) ? "image" : holdsWords(element) ? "text" : "box");
-  const scaleOf = (element) => {
-    const board = boardOf(element) || boards()[0];
+  const kindOf = (element) => (isBoard(element) ? pieceKind(element) : isImage(element) ? "image" : holdsWords(element) ? "text" : "box");
+  const scaleOf = () => {
+    const board = boards()[0];
     return board && board.offsetWidth ? board.getBoundingClientRect().width / board.offsetWidth : 1;
   };
   const clip = (text, limit) => {
@@ -69,13 +82,34 @@
     return flat.length > limit ? `${flat.slice(0, limit - 1)}\u2026` : flat;
   };
   const nameOf = (element) => {
-    if (isBoard(element)) return element.getAttribute("data-artboard") || "Artboard";
+    if (isArtboard(element)) return element.getAttribute("data-artboard") || "Artboard";
+    if (isBoard(element) && pieceKind(element) === "drawing") return element.getAttribute("data-name") || "Drawing";
     const given = element.getAttribute("data-name") || element.getAttribute("aria-label") || element.getAttribute("alt");
     return clip(given || (holdsWords(element) ? element.textContent : "") || element.tagName.toLowerCase(), 40);
   };
+  /** The artboard a note or a drawing lies on or beside. */
+  const nearTo = (element) => {
+    const own = element.getBoundingClientRect();
+    const x = (own.left + own.right) / 2, y = (own.top + own.bottom) / 2;
+    let nearest = null;
+    const page = element.closest("[data-page]");
+    for (const board of boards().filter((each) => each.closest("[data-page]") === page)) {
+      const rect = board.getBoundingClientRect();
+      // A note is written beside its screen: one in the same row counts as nearer than one above.
+      const distance = Math.max(rect.left - x, 0, x - rect.right) + 3 * Math.max(rect.top - y, 0, y - rect.bottom);
+      if (!nearest || distance < nearest.distance) nearest = { board, distance };
+    }
+    if (!nearest) return "";
+    if (nearest.distance) return ` beside "${nameOf(nearest.board)}"`;
+    const under = document.elementsFromPoint(x, y).map(layerAt).find((found) => found && nearest.board.contains(found) && found !== nearest.board);
+    return ` on "${nameOf(nearest.board)}"${under ? ` over <${under.tagName.toLowerCase()}> "${clip(under.textContent, 40)}"` : ""}`;
+  };
   /** How the change list names a layer, so the bot can find it in the page's source. */
   const described = (element) => {
-    if (isBoard(element)) return `artboard "${nameOf(element)}"`;
+    if (isBoard(element)) return isArtboard(element) ? `artboard "${nameOf(element)}"` : `${pieceKind(element)}${pieceKind(element) === "note" ? ` "${clip(element.textContent, 160)}"` : ""}${nearTo(element)}`;
+    if (element.hasAttribute("data-page")) return `page "${element.getAttribute("data-page")}"`;
+    if (element.hasAttribute("data-section")) return `section "${element.getAttribute("data-section")}"`;
+    if (element.hasAttribute("data-mausbot-board")) return "the canvas";
     const words = clip(element.textContent, 40);
     const id = element.id ? `#${element.id}` : "";
     const classes = typeof element.className === "string" && element.className.trim() ? `.${clip(element.className, 60).split(" ").slice(0, 3).join(".")}` : "";
@@ -238,18 +272,21 @@
       }
     }
     const lines = [];
+    for (const tweak of tweaks()) if (tweaksBefore.has(tweak.name) && tweaksBefore.get(tweak.name) !== tweak.value) lines.push(`tweak "${tweak.label}": ${tweak.name} ${tweaksBefore.get(tweak.name)} \u2192 ${tweak.value}`);
     for (const [element, about] of touched) {
+      if (element.tagName === "STYLE") continue;
       const added = about.first === null;
       if (!element.isConnected) {
         if (!added && about.first) lines.push(`removed <${element.tagName.toLowerCase()}> "${clip(element.textContent, 60)}"`);
         continue;
       }
       if (added) {
-        if (!element.parentElement || !touched.get(element.parentElement) || touched.get(element.parentElement).first !== null) lines.push(`added ${described(element)}`);
+        if (isBoard(element) || !element.parentElement || !touched.get(element.parentElement) || touched.get(element.parentElement).first !== null) lines.push(`added ${described(element)}`);
         continue;
       }
       const parts = [];
-      if (about.first) parts.push(`moved into ${described(element.parentElement)}`);
+      // A canvas that gets its first page moves everything onto it, which changes nothing the person sees.
+      if (about.first && !(isBoard(element) && element.closest("[data-page]")) && !element.hasAttribute("data-section")) parts.push(`moved into ${described(element.parentElement)}`);
       if (about.words && about.words.before !== about.words.after) parts.push(`text "${about.words.before}" \u2192 "${about.words.after}"`);
       for (const [name, value] of about.attributes) if (value.before !== value.after) parts.push(`${name} "${clip(value.before, 40)}" \u2192 "${clip(value.after, 40)}"`);
       for (const [name, value] of about.styles) {
@@ -276,20 +313,40 @@
   const layerList = () => {
     byId.clear();
     const list = [];
+    const open = new Set(selection.map(boardOf));
     const walk = (element, depth) => {
       if (list.length >= LAYERS) return;
       list.push({ id: idOf(element), depth, name: nameOf(element), kind: kindOf(element), selected: selection.includes(element) });
+      if (isBoard(element) && !open.has(element)) return;
       if (!holdsWords(element)) for (const child of childLayers(element)) walk(child, depth + 1);
     };
-    for (const board of boards()) walk(board, 0);
+    for (const piece of pieces().filter(shown)) walk(piece, 0);
     return list;
   };
   const firstFamily = (family) => family.split(",")[0].replace(/["']/g, "").trim();
   const familiesUsed = () => {
+    if (families.at === revision) return families.names;
     const found = new Set();
-    for (const board of boards()) for (const element of [board, ...board.querySelectorAll("*")].slice(0, 600)) found.add(firstFamily(css(element).fontFamily));
+    for (const board of boards().slice(0, 40)) for (const element of [board, ...board.querySelectorAll("*")].slice(0, 80)) found.add(firstFamily(css(element).fontFamily));
     for (const face of document.fonts || []) found.add(face.family.replace(/["']/g, ""));
-    return Array.from(found).filter(Boolean).slice(0, 24);
+    families = { at: revision, names: Array.from(found).filter(Boolean).slice(0, 24) };
+    return families.names;
+  };
+
+  // ---- tweaks: controls the bot declared, each a CSS variable ----
+  const SAFE = /^[^;{}<>\\]{1,120}$/;
+  const tweakSheet = () => document.querySelector("style[data-tweaks]");
+  const tweaks = () => {
+    const declared = document.querySelector("script[type='application/json'][data-tweaks]");
+    let list = [];
+    try { list = JSON.parse(declared ? declared.textContent : "[]"); } catch { /* a list the bot wrote wrongly is none */ }
+    const now = css(root);
+    return (Array.isArray(list) ? list : []).filter((each) => each && typeof each === "object" && /^--[a-zA-Z][\w-]{0,60}$/.test(each.var)).slice(0, 24).map((each) => {
+      const raw = now.getPropertyValue(each.var).trim();
+      const type = ["color", "range", "switch"].includes(each.type) ? each.type : "choice";
+      const options = (Array.isArray(each.options) ? each.options : []).map((option) => (option && typeof option === "object" ? { label: String(option.label || option.value), value: String(option.value) } : { label: String(option), value: String(option) }));
+      return { name: each.var, label: String(each.label || each.var), type, options, value: type === "color" ? hex(raw) || raw : raw, min: num(each.min), max: num(each.max) || 100, step: num(each.step) || 1, unit: typeof each.unit === "string" ? each.unit : "" };
+    });
   };
   const facts = (element) => {
     const style = css(element);
@@ -317,7 +374,7 @@
     requestAnimationFrame(() => {
       sayQueued = false;
       if (!on) return;
-      post("mausbot/design-state", { tool, layers: layerList(), count: selection.length, selection: selection.length ? facts(selection[selection.length - 1]) : null,
+      post("mausbot/design-state", { tool, guides, tweaks: tweaks(), layers: layerList(), count: selection.length, selection: selection.length ? facts(selection[selection.length - 1]) : null,
         fonts: familiesUsed(), undo: done.length > 0, redo: undone.length > 0, revision });
     });
   };
@@ -341,6 +398,24 @@
     box.style.cssText = `position:absolute;box-sizing:border-box;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;${look}`;
     layer.appendChild(box);
     return box;
+  };
+  const INK = "#ef4444";
+  const svg = (name, attributes) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+    return element;
+  };
+  /** The rows, columns and grids of the artboard at hand, each with its padding and the boxes it lays out. */
+  const drawGuides = () => {
+    const board = selection[0] && isArtboard(boardOf(selection[0])) ? boardOf(selection[0]) : null;
+    for (const each of board ? [board] : boards().filter(shown).slice(0, 12)) {
+      for (const box of [each, ...each.querySelectorAll("*")].filter((element) => /flex|grid/.test(css(element).display)).slice(0, 120)) {
+        const rect = box.getBoundingClientRect(), style = css(box), k = scaleOf();
+        const [top, right, bottom, left] = ["top", "right", "bottom", "left"].map((side) => num(style.getPropertyValue(`padding-${side}`)) * k);
+        boxAt({ left: rect.left + left, top: rect.top + top, width: Math.max(0, rect.width - left - right), height: Math.max(0, rect.height - top - bottom) }, "border:1px dashed #ec4899;opacity:.8");
+        for (const child of childLayers(box).slice(0, 40)) boxAt(child.getBoundingClientRect(), "border:1px solid rgba(236,72,153,.35)");
+      }
+    }
   };
   const sidesOf = (element) => (isBoard(element) || !isFree(element) ? ["e", "s", "se"] : ["n", "s", "e", "w", "nw", "ne", "sw", "se"]);
   const draw = () => {
@@ -367,7 +442,12 @@
       label.style.cssText = `display:inline-block;font:500 11px/16px system-ui,sans-serif;color:#fff;background:${BLUE};padding:0 5px;border-radius:4px`;
       size.appendChild(label);
     }
-    if (drag && drag.box) boxAt(drag.box, `border:1px solid ${BLUE};background:rgba(59,130,246,.1)`);
+    if (guides) drawGuides();
+    if (drag && drag.points) {
+      const trace = svg("svg", { style: "position:absolute;inset:0;width:100%;height:100%;overflow:visible" });
+      trace.appendChild(svg("polyline", { points: drag.points.map(([x, y]) => `${x},${y}`).join(" "), fill: "none", stroke: INK, "stroke-width": String(3 * scaleOf()), "stroke-linecap": "round", "stroke-linejoin": "round" }));
+      layer.appendChild(trace);
+    } else if (drag && drag.box) boxAt(drag.box, `border:1px solid ${BLUE};background:rgba(59,130,246,.1)`);
     if (drag && drag.line) boxAt(drag.line, `background:${BLUE};border-radius:2px`);
     for (const guide of (drag && drag.guides) || []) boxAt(guide, "background:#ec4899");
     say();
@@ -424,7 +504,7 @@
       element.replaceChildren(...before);
       return draw();
     }
-    if (!element.textContent.trim() && !isBoard(element)) return change(() => { setNodes(element, before, after); take(element); });
+    if (!element.textContent.trim() && !isArtboard(element)) return change(() => { setNodes(element, before, after); take(element); });
     change(() => setNodes(element, before, after));
   }
 
@@ -474,7 +554,7 @@
     return copy;
   };
   const freshName = (wanted) => {
-    const taken = new Set(boards().map((board) => board.getAttribute("data-artboard")));
+    const taken = new Set([...boards().map((board) => board.getAttribute("data-artboard")), ...groups().map((group) => group.getAttribute("data-page"))]);
     if (!taken.has(wanted)) return wanted;
     const stem = wanted.replace(/ \d+$/, "");
     let index = 2;
@@ -485,11 +565,15 @@
     if (copy.hasAttribute("data-artboard")) {
       copy.setAttribute("data-artboard", freshName(copy.getAttribute("data-artboard")));
       copy.setAttribute("aria-label", copy.getAttribute("data-artboard"));
-      const last = beside && isBoard(beside) ? beside : boards().pop();
+      const last = beside && isArtboard(boardOf(beside)) ? boardOf(beside) : boards().filter(shown).pop() || boards().pop();
       return putAt(copy, last.parentNode, last.nextSibling);
     }
+    if (copy.matches(PIECE)) {
+      putAt(copy, ground(), null);
+      return moveBy(copy, startOf(copy), 24, 24);
+    }
     const shift = (element) => { if (isFree(element)) setStyle(element, { left: px(num(css(element).left) + 16), top: px(num(css(element).top) + 16) }); };
-    if (!beside || isBoard(beside)) putAt(copy, beside || boards()[0], null);
+    if (!beside || isBoard(beside)) putAt(copy, beside && isArtboard(beside) ? beside : boards().find(shown), null);
     else putAt(copy, beside.parentNode, beside.nextSibling);
     shift(copy);
   };
@@ -500,7 +584,7 @@
   };
   const remove = () => {
     let left = boards().length;
-    const gone = selection.filter((element) => !isBoard(element) || left-- > 1);
+    const gone = selection.filter((element) => !isArtboard(element) || left-- > 1);
     const next = gone.length ? parentLayer(gone[0]) : null;
     change(() => { for (const element of gone) take(element); });
     select(next ? [next] : []);
@@ -646,7 +730,7 @@
   const rename = (value) => {
     const board = selection[0];
     const name = clip(value, 60);
-    if (!isBoard(board) || !name) return;
+    if (!isBoard(board) || !isArtboard(board) || !name) return;
     change(() => { setAttribute(board, "data-artboard", name); setAttribute(board, "aria-label", name); }, `name:${idOf(board)}`);
   };
   const setPlace = (x, y) => change(() => {
@@ -670,16 +754,115 @@
     select([element]);
     return element;
   };
-  const addArtboard = () => {
-    const last = boards().pop();
+  const blankLike = (last, width, height) => {
     const board = document.createElement("section");
     const like = css(last);
     const name = freshName("Artboard");
     board.setAttribute("data-artboard", name);
     board.setAttribute("aria-label", name);
-    board.style.cssText = `position:relative;box-sizing:border-box;width:${px(last.offsetWidth)};min-height:${px(Math.min(900, last.offsetHeight))};background-color:${rgba(like.backgroundColor)[3] ? like.backgroundColor : "#ffffff"};color:${like.color};overflow:hidden`;
-    change(() => putAt(board, last.parentNode, last.nextSibling));
+    board.style.cssText = `position:relative;box-sizing:border-box;width:${px(width || last.offsetWidth)};min-height:${px(height || Math.min(900, last.offsetHeight))};background-color:${rgba(like.backgroundColor)[3] ? like.backgroundColor : "#ffffff"};color:${like.color};overflow:hidden`;
+    return board;
+  };
+  /** Beside the artboard at hand, or where `box` was drawn. */
+  const addArtboard = (box) => {
+    const chosen = selection.length ? boardOf(selection[selection.length - 1]) : null;
+    const last = chosen && isArtboard(chosen) ? chosen : boards().filter(shown).pop() || boards().pop();
+    const k = scaleOf();
+    const board = blankLike(last, box && box.width / k, box && box.height / k);
+    change(() => {
+      putAt(board, last.parentNode, last.nextSibling);
+      if (!box) return;
+      const rect = board.getBoundingClientRect();
+      moveBy(board, { x: 0, y: 0 }, (box.left - rect.left) / k, (box.top - rect.top) / k);
+    });
     select([board]);
+  };
+  const onGround = (clientX, clientY) => {
+    const rect = document.querySelector("[data-mausbot-board]").getBoundingClientRect();
+    const k = scaleOf();
+    return { x: (clientX - rect.left) / k, y: (clientY - rect.top) / k };
+  };
+  /** Out of sight wherever the page is shown without its canvas, such as a published link. */
+  const lying = (at) => `display:none;--artboard-x:${px(at.x)};--artboard-y:${px(at.y)}`;
+  const addNote = (clientX, clientY) => {
+    const note = document.createElement("aside");
+    note.setAttribute("data-note", "");
+    note.textContent = "Note";
+    note.style.cssText = `${lying(onGround(clientX, clientY))};width:220px`;
+    change(() => putAt(note, ground(), null));
+    startTyping(note);
+  };
+  /** A pencil's trace, a line or an arrow: on an artboard a layer of it, elsewhere a drawing on the canvas. */
+  const addStroke = (kind, trace, board) => {
+    const points = trace.map(([x, y]) => (board ? inBoard(board, x, y) : onGround(x, y)));
+    const pad = kind === "arrow" ? 14 : 4;
+    const left = Math.min(...points.map((point) => point.x)) - pad, top = Math.min(...points.map((point) => point.y)) - pad;
+    const width = Math.max(...points.map((point) => point.x)) + pad - left, height = Math.max(...points.map((point) => point.y)) + pad - top;
+    const at = points.map((point) => [Math.round((point.x - left) * 10) / 10, Math.round((point.y - top) * 10) / 10]);
+    const [start, end] = [at[0], at[at.length - 1]];
+    let path = `M${start.join(" ")}`;
+    if (kind === "pencil") {
+      for (let index = 1; index < at.length - 1; index += 1) path += `Q${at[index].join(" ")} ${(at[index][0] + at[index + 1][0]) / 2} ${(at[index][1] + at[index + 1][1]) / 2}`;
+      path += `L${end.join(" ")}`;
+    } else {
+      path += `L${end.join(" ")}`;
+      const turn = Math.atan2(end[1] - start[1], end[0] - start[0]);
+      const wing = (by) => `${Math.round((end[0] - 12 * Math.cos(turn + by)) * 10) / 10} ${Math.round((end[1] - 12 * Math.sin(turn + by)) * 10) / 10}`;
+      if (kind === "arrow") path += `M${wing(0.5)}L${end.join(" ")}L${wing(-0.5)}`;
+    }
+    const drawing = svg("svg", { viewBox: `0 0 ${Math.round(width)} ${Math.round(height)}`, "data-name": { pencil: "Drawing", line: "Line", arrow: "Arrow" }[kind], fill: "none", stroke: "currentColor", "stroke-width": "3", "stroke-linecap": "round", "stroke-linejoin": "round" });
+    drawing.appendChild(svg("path", { d: path, "pointer-events": "stroke" }));
+    // A line this thin is hard to take hold of: a wide one nobody sees lies over it.
+    drawing.appendChild(svg("path", { d: path, stroke: "transparent", "stroke-width": "16", "pointer-events": "stroke" }));
+    const size = `width:${px(width)};height:${px(height)}`;
+    drawing.style.cssText = board ? `position:absolute;left:${px(left)};top:${px(top)};${size};overflow:visible;pointer-events:none;color:${css(board).color}` : `${lying({ x: left, y: top })};${size};color:${INK}`;
+    if (!board) drawing.setAttribute("data-drawing", "");
+    change(() => { if (board) hold(board); putAt(drawing, board || ground(), null); });
+    if (kind === "pencil") return;
+    select([drawing]);
+  };
+  const newPage = () => {
+    const canvas = document.querySelector("[data-mausbot-board]");
+    const last = boards().filter(shown).pop() || boards().pop();
+    const page = (name) => {
+      const element = document.createElement("div");
+      element.setAttribute("data-page", name);
+      return element;
+    };
+    select([]);
+    change(() => {
+      if (!document.querySelector("[data-page]")) {
+        const first = page("Page 1");
+        const inside = Array.from(canvas.children).filter((child) => !SKIP.test(child.tagName));
+        putAt(first, canvas, inside[0]);
+        for (const child of inside) putAt(child, first, null);
+      }
+      const next = page(freshName(`Page ${document.querySelectorAll("[data-page]").length + 1}`));
+      next.appendChild(blankLike(last));
+      putAt(next, canvas, null);
+    });
+  };
+  const removePage = () => {
+    const all = Array.from(document.querySelectorAll("[data-page]"));
+    if (all.length < 2) return;
+    select([]);
+    change(() => take(all.find(shown)));
+  };
+  const tweak = (name, value) => {
+    if (typeof value !== "string" || !SAFE.test(value) || !tweaks().some((each) => each.name === name)) return;
+    change(() => {
+      let sheet = tweakSheet();
+      if (!sheet) {
+        sheet = document.createElement("style");
+        sheet.setAttribute("data-tweaks", "");
+        putAt(sheet, document.head, null);
+      }
+      const before = Array.from(sheet.childNodes);
+      const own = new RegExp(`(${name}\\s*:\\s*)[^;}]+`);
+      const rules = sheet.textContent;
+      sheet.textContent = own.test(rules) ? rules.replace(own, (_, start) => start + value) : `${rules}:root:root{${name}:${value}}`;
+      setNodes(sheet, before, Array.from(sheet.childNodes));
+    }, `tweak:${name}`);
   };
   const addImage = (src, width, height) => {
     if (typeof src !== "string" || !/^data:image\/(?:png|jpeg|webp|gif);base64,/.test(src)) return;
@@ -696,11 +879,12 @@
     change(() => { hold(board); putAt(image, board, null); });
     select([image]);
   };
+  const toggleGuides = () => { guides = !guides; draw(); };
   const setTool = (next) => {
     finishTyping();
-    if (next === "artboard") { addArtboard(); next = "select"; }
-    tool = ["text", "rectangle", "ellipse"].includes(next) ? next : "select";
-    root.toggleAttribute("data-mausbot-drawing", tool !== "select");
+    tool = ["hand", "text", "artboard", "note", "pencil", "rectangle", "ellipse", "line", "arrow"].includes(next) ? next : "select";
+    root.toggleAttribute("data-mausbot-hand", tool === "hand");
+    root.toggleAttribute("data-mausbot-drawing", tool !== "select" && tool !== "hand");
     draw();
   };
 
@@ -712,7 +896,7 @@
 
   const snapTargets = (moving) => {
     const container = moving[0].offsetParent;
-    if (!container || moving.some(isBoard)) return boards().filter((board) => !moving.includes(board)).map((board) => board.getBoundingClientRect());
+    if (!container || moving.some(isBoard)) return pieces().filter((board) => shown(board) && !moving.includes(board)).map((board) => board.getBoundingClientRect());
     return [container, ...childLayers(container).filter((child) => !moving.includes(child))].map((element) => element.getBoundingClientRect()).filter((rect) => rect.width && rect.height);
   };
   /** How far to shift a box so that an edge or its middle meets another's, and the lines that say so. */
@@ -774,8 +958,9 @@
     return { x: (clientX - rect.left) / k - board.clientLeft, y: (clientY - rect.top) / k - board.clientTop };
   };
 
+  const ownTool = (event) => Boolean(event.target.closest && event.target.closest("[data-mausbot-tool]"));
   const down = (event) => {
-    if (!on) return;
+    if (!on || ownTool(event)) return;
     letThrough = panning(event);
     if (letThrough) return finishTyping();
     if (typing && typing.contains(event.target)) return stop(event);
@@ -791,11 +976,13 @@
     }
     if (tool !== "select") {
       const found = layerAt(event.target);
-      drag = { kind: "draw", start, board: found ? boardOf(found) : null };
+      const board = found ? boardOf(found) : null;
+      drag = { kind: "draw", start, board: board && isArtboard(board) ? board : null, points: ["pencil", "line", "arrow"].includes(tool) ? [[event.clientX, event.clientY]] : null };
       return;
     }
     const names = Array.from(document.querySelectorAll("[data-mausbot-artboard-name]"));
-    const found = names.includes(event.target) ? boards()[names.indexOf(event.target)] : layerAt(event.target);
+    const label = event.target.closest && event.target.closest("[data-mausbot-artboard-name]");
+    const found = label ? boards()[names.indexOf(label)] : layerAt(event.target);
     if (!found) {
       if (!event.shiftKey) select([]);
       drag = { kind: "marquee", start, had: selection.slice() };
@@ -807,14 +994,14 @@
       return;
     }
     if (!inside || isBoard(inside)) select([found]);
-    drag = { kind: "ready", start, found, click: inside && inside !== found && !isBoard(inside) ? found : null, onName: names.includes(event.target) };
+    drag = { kind: "ready", start, found, click: inside && inside !== found && !isBoard(inside) ? found : null, onName: Boolean(label) };
   };
 
   const begin = () => {
     const moving = selection.slice();
     if (moving.length && moving.every((element) => isFree(element) || isBoard(element))) {
       // An artboard is moved by its name; dragging its empty ground marks out layers instead.
-      if (isBoard(moving[0]) && !drag.onName) return { ...drag, kind: "marquee", had: [], within: moving[0] };
+      if (isArtboard(moving[0]) && !drag.onName) return { ...drag, kind: "marquee", had: [], within: moving[0] };
       const rects = moving.map((element) => element.getBoundingClientRect());
       return { ...drag, kind: "move", moving, from: moving.map(startOf), styles: moving.map((element) => element.getAttribute("style")), k: scaleOf(moving[0]), targets: snapTargets(moving),
         around: { left: Math.min(...rects.map((rect) => rect.left)), right: Math.max(...rects.map((rect) => rect.right)), top: Math.min(...rects.map((rect) => rect.top)), bottom: Math.max(...rects.map((rect) => rect.bottom)) } };
@@ -845,7 +1032,7 @@
   const restore = (element, style) => (style === null ? element.removeAttribute("style") : element.setAttribute("style", style));
 
   const move = (event) => {
-    if (!on || letThrough) return;
+    if (!on || letThrough || (!drag && ownTool(event))) return;
     if (typing && !drag) return stop(event);
     stop(event);
     if (!drag) {
@@ -878,13 +1065,21 @@
       drag.spot = landing(drag.element, event.clientX, event.clientY);
       drag.line = drag.spot && drag.spot.line;
     } else if (drag.kind === "marquee" || drag.kind === "draw") {
+      if (drag.points) {
+        const last = drag.points[drag.points.length - 1];
+        if (tool !== "pencil") {
+          let [x, y] = [event.clientX, event.clientY];
+          if (event.shiftKey) { if (Math.abs(x - drag.start.x) > Math.abs(y - drag.start.y)) y = drag.start.y; else x = drag.start.x; }
+          drag.points = [drag.points[0], [x, y]];
+        } else if (drag.points.length < 2000 && Math.hypot(event.clientX - last[0], event.clientY - last[1]) > 2) drag.points.push([event.clientX, event.clientY]);
+      }
       drag.box = { left: Math.min(event.clientX, drag.start.x), top: Math.min(event.clientY, drag.start.y), width: Math.abs(event.clientX - drag.start.x), height: Math.abs(event.clientY - drag.start.y) };
     }
     drawSoon();
   };
 
   const up = (event) => {
-    if (!on || letThrough) return;
+    if (!on || letThrough || (!drag && ownTool(event))) return;
     stop(event);
     if (!drag || event.pointerId !== drag.start.id) return;
     const ended = drag;
@@ -914,12 +1109,23 @@
         const rect = element.getBoundingClientRect();
         return rect.left < left + width && rect.right > left && rect.top < top + height && rect.bottom > top;
       };
-      const boardsHit = ended.within ? [ended.within] : boards().filter(touches);
-      const found = !ended.within && boardsHit.length > 1 ? boardsHit : boardsHit.flatMap((board) => childLayers(board).filter(touches));
+      const boardsHit = ended.within ? [ended.within] : pieces().filter((piece) => shown(piece) && touches(piece));
+      const found = !ended.within && boardsHit.length > 1 ? boardsHit : boardsHit.flatMap((board) => (isArtboard(board) ? childLayers(board).filter(touches) : [board]));
       select([...ended.had, ...found]);
     } else if (ended.kind === "draw") {
       const kind = tool;
-      const board = ended.board || boards().find((each) => {
+      if (ended.points) {
+        if (kind !== "pencil") setTool("select");
+        if (ended.points.length > 1) addStroke(kind, ended.points, kind === "pencil" ? null : ended.board);
+        return draw();
+      }
+      if (kind === "note" || kind === "artboard") {
+        setTool("select");
+        if (kind === "note") addNote(ended.start.x, ended.start.y);
+        else addArtboard(ended.box && ended.box.width > 24 && ended.box.height > 24 ? ended.box : null);
+        return draw();
+      }
+      const board = ended.board || boards().filter(shown).find((each) => {
         const rect = each.getBoundingClientRect();
         return ended.box && rect.left < ended.box.left + ended.box.width && rect.right > ended.box.left && rect.top < ended.box.top + ended.box.height && rect.bottom > ended.box.top;
       });
@@ -940,7 +1146,7 @@
   window.addEventListener("pointerup", up, true);
   window.addEventListener("pointercancel", up, true);
   window.addEventListener("mousedown", (event) => {
-    if (!on || letThrough) return;
+    if (!on || letThrough || ownTool(event)) return;
     stop(event);
     if (typing && typing.contains(event.target)) return;
     event.preventDefault();
@@ -948,13 +1154,13 @@
   }, true);
   for (const type of ["mouseup", "click", "auxclick", "submit", "dragstart", "touchstart", "touchend", "contextmenu"]) {
     window.addEventListener(type, (event) => {
-      if (!on || (letThrough && type !== "click" && type !== "submit")) return;
+      if (!on || ownTool(event) || (letThrough && type !== "click" && type !== "submit")) return;
       stop(event);
       if (!(typing && typing.contains(event.target) && /^(mouseup|touch)/.test(type))) event.preventDefault();
     }, { capture: true, passive: false });
   }
   window.addEventListener("dblclick", (event) => {
-    if (!on || letThrough) return;
+    if (!on || letThrough || ownTool(event)) return;
     stop(event);
     if (typing) return;
     event.preventDefault();
@@ -980,7 +1186,7 @@
     if (key === "y") return redo;
     if (key === "d") return duplicate;
     if (key === "g") return event.shiftKey ? ungroup : group;
-    if (key === "a") return () => select(selection[0] ? childLayers(boardOf(selection[0])) : boards());
+    if (key === "a") return () => select(selection[0] && isArtboard(boardOf(selection[0])) ? childLayers(boardOf(selection[0])) : pieces().filter(shown));
     if (key === "c" || key === "x") return () => {
       if (!selection.length) return;
       clipboard = selection.map(plainCopy);
@@ -998,6 +1204,7 @@
       else if (event.key === " " && typing.closest("button, summary")) { event.preventDefault(); document.execCommand("insertText", false, " "); }
       return;
     }
+    if (ownTool(event)) return;
     if (event.metaKey || event.ctrlKey) {
       const run = shortcut(event);
       if (!run) return;
@@ -1006,8 +1213,14 @@
       return run();
     }
     const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const letters = { v: "select", h: "hand", t: "text", a: "artboard", n: "note", p: "pencil", r: "rectangle", o: "ellipse", l: "line" };
+    const letter = event.altKey ? "" : event.key.toLowerCase();
     let run = null;
-    if (event.key === " ") run = () => root.setAttribute("data-mausbot-hand", "");
+    if (event.shiftKey && letter === "g") run = toggleGuides;
+    else if (event.shiftKey && letter === "l") run = () => setTool("arrow");
+    else if (!event.shiftKey && letters[letter]) run = () => setTool(letters[letter]);
+    else if (!event.shiftKey && letter === "c") run = () => post("mausbot/canvas-ask", { what: "comment", board: 0, x: 0, y: 0 });
+    else if (event.key === " ") run = () => root.setAttribute("data-mausbot-hand", "");
     else if (event.key === "Escape") run = () => {
       if (drag) { up({ type: "pointercancel", pointerId: drag.start.id, stopPropagation() {}, stopImmediatePropagation() {} }); return; }
       if (tool !== "select") return setTool("select");
@@ -1036,11 +1249,11 @@
     run();
   }, true);
   window.addEventListener("keyup", (event) => {
-    if (!on) return;
-    if (event.key === " ") root.removeAttribute("data-mausbot-hand");
+    if (!on || ownTool(event)) return;
+    if (event.key === " " && tool !== "hand") root.removeAttribute("data-mausbot-hand");
     stop(event);
   }, true);
-  window.addEventListener("blur", () => root.removeAttribute("data-mausbot-hand"));
+  window.addEventListener("blur", () => { if (tool !== "hand") root.removeAttribute("data-mausbot-hand"); });
   window.addEventListener("paste", (event) => {
     if (!on) return;
     stop(event);
@@ -1057,20 +1270,35 @@
   const cleaned = (element) => {
     const copy = element.cloneNode(true);
     for (const node of [copy, ...copy.querySelectorAll("*")]) {
+      if (node.hasAttribute("data-mausbot-away")) node.removeAttribute("inert");
       for (const name of node.getAttributeNames()) if (name.startsWith("data-mausbot")) node.removeAttribute(name);
       node.removeAttribute("contenteditable");
       if (node.getAttribute("style") === "") node.removeAttribute("style");
     }
     return copy;
   };
-  const boardsNow = () => boards().map((board) => {
-    const from = boardsBefore.indexOf(board);
-    return { name: nameOf(board), from: from < 0 ? null : from, html: cleaned(board).outerHTML };
+  const orNull = (index) => (index < 0 ? null : index);
+  const boardsNow = () => {
+    const all = groups();
+    return {
+      boards: pieces().map((piece) => ({ kind: pieceKind(piece), name: nameOf(piece), from: orNull(boardsBefore.indexOf(piece)), in: orNull(all.indexOf(piece.parentElement.closest("[data-page],[data-section]"))), html: cleaned(piece).outerHTML })),
+      groups: all.map((group) => ({ kind: group.hasAttribute("data-page") ? "page" : "section", name: group.getAttribute("data-page") || group.getAttribute("data-section") || "", from: orNull(groupsBefore.indexOf(group)),
+        in: orNull(all.indexOf(group.parentElement.closest("[data-page],[data-section]"))) })),
+      tweaks: tweakSheet() ? tweakSheet().textContent : "",
+    };
+  };
+  /** The selected layers as Point describes a part, so the bot can find each in the page. */
+  const partsNow = () => selection.slice(0, 12).map((element) => {
+    const steps = [];
+    const piece = boardOf(element);
+    for (let node = element; node !== piece; node = node.parentElement) steps.unshift(`${node.tagName.toLowerCase()}:nth-of-type(${Array.from(node.parentElement.children).filter((each) => each.tagName === node.tagName).indexOf(node) + 1})`);
+    const top = isArtboard(piece) ? `[data-artboard="${piece.getAttribute("data-artboard").replace(/["\\]/g, "\\$&")}"]` : `[data-${pieceKind(piece)}]`;
+    return { tag: element.tagName.toLowerCase(), role: "", text: clip(isArtboard(element) ? nameOf(element) : element.textContent, 200), selector: clip([top, ...steps].join(" > "), 300), html: clip(cleaned(element).outerHTML, 600) };
   });
   /** The whole page as it stands, for one whose scripts drew its artboards: they would draw over the edits again. */
   const pageNow = () => {
     const page = root.cloneNode(true);
-    page.querySelectorAll("script, [data-mausbot-design], [data-mausbot-artboard-name], [data-mausbot-point], meta[http-equiv], base").forEach((node) => node.remove());
+    page.querySelectorAll("script:not([type='application/json']), [data-mausbot-design], [data-mausbot-artboard-name], [data-mausbot-section-name], [data-mausbot-point], meta[http-equiv], base").forEach((node) => node.remove());
     page.querySelectorAll("style").forEach((node) => { if (node.textContent.includes("data-mausbot-canvas")) node.remove(); });
     const copy = cleaned(page);
     copy.querySelectorAll("[data-artboard]").forEach((board) => board.parentElement && board.parentElement.style.removeProperty("transform"));
@@ -1194,8 +1422,9 @@
 
   const read = async (params) => {
     finishTyping();
-    if (params.what === "boards") return { what: "boards", boards: boardsNow(), changes: changesMade(), revision, ...(params.whole ? { page: pageNow() } : {}) };
+    if (params.what === "boards") return { what: "boards", ...boardsNow(), changes: changesMade(), revision, ...(params.whole ? { page: pageNow() } : {}) };
     if (params.what === "fonts") return { what: "fonts", ...fontsUsed() };
+    if (params.what === "parts") return { what: "parts", parts: partsNow() };
     const board = boards()[params.board];
     if (params.what !== "picture" || !board) return { what: "failed" };
     return { what: "picture", ...(await picture(board, params.type === "image/jpeg" ? "image/jpeg" : "image/png", typeof params.fontCss === "string" ? params.fontCss : "")) };
@@ -1206,7 +1435,10 @@
   const edit = (next) => {
     if (next === on) return;
     if (next) {
-      boardsBefore = boards();
+      boardsBefore = pieces();
+      groupsBefore = groups();
+      tweaksBefore = new Map(tweaks().map((each) => [each.name, each.value]));
+      families = { at: -1, names: [] };
       done = [];
       undone = [];
       revision = 0;
@@ -1226,7 +1458,8 @@
     for (const name of ["data-mausbot-editing", "data-mausbot-hand", "data-mausbot-drawing"]) root.removeAttribute(name);
   };
   const COMMANDS = {
-    undo, redo, duplicate, remove, group, ungroup,
+    undo, redo, duplicate, remove, group, ungroup, newPage, removePage, guides: toggleGuides,
+    tweak: (command) => tweak(command.name, command.value),
     style: (command) => command.props && typeof command.props === "object" && style(command.props),
     text: (command) => setText(command.value),
     name: (command) => rename(command.value),

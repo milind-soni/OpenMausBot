@@ -1,6 +1,6 @@
 // A bot's page in the chat, artifact-style: its version stepper, Point, Share, Open in new tab and Full screen.
 import { cloudEntry } from "@/lib/cloud-entry";
-import { useStoreDispatch } from "@/state/store-select";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { createContext, useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Download, Globe, Loader2, Lock, Maximize2, Minus, Pin, PinOff, Plus, Share2, Trash2, X } from "lucide-react";
@@ -16,8 +16,8 @@ import { browserPicksFor } from "@/lib/browser-picks";
 import { latestWebPanels, setWebPanels, useWebPanels } from "@/lib/web-panel-preferences";
 import { findPinnedPage, MAX_WEB_PANELS, togglePinnedPage, type PinnedChatPage } from "@/lib/web-panels";
 import type { AppDocument, AppPayload } from "../../../shared/app";
-import { marksMessage, POINT_LIMITS, pointMessage, readPointEvent, type PointMark, type PointSelectionState } from "../../../shared/app-frame/point";
-import { CANVAS_LIMITS, type CanvasZoom } from "../../../shared/app-frame/canvas";
+import { marksMessage, POINT_LIMITS, pointMessage, readPointEvent, type PointedPart, type PointMark, type PointSelectionState } from "../../../shared/app-frame/point";
+import { CANVAS_LIMITS, type CanvasAsk, type CanvasZoom } from "../../../shared/app-frame/canvas";
 import { designChipText, type DesignBoard } from "../../../shared/app-frame/design";
 import type { PublishedPageCard, PublishedPageVisibility } from "../../../shared/published-page";
 import { canonicalDownloadFilename } from "../AttachmentPreview";
@@ -25,8 +25,10 @@ import { appDownloadPath, publishAppPage, unpublishPage } from "./app-api";
 import { AppFrame, type AppFrameHandle } from "./AppFrame";
 import type { AppSelection } from "./app-frame-host";
 import { usePageCanvas } from "./page-canvas";
-import { usePageDesign } from "./page-design";
-import { DesignActions, DesignPanel, DesignToolbar } from "./PageDesign";
+import { savingWords, usePageDesign } from "./page-design";
+import { DesignActions, DesignPanel } from "./PageDesign";
+import { AskBox, BoardExportMenu, CanvasPages, CanvasTools, ChatPages, PagePlayer, useDesignExport, type AskAbout } from "./PageCanvas";
+import { randomUuid } from "@/lib/random-uuid";
 import { ASK_CHIP, ASK_CHIP_IDLE, ASK_CHIP_PICKED, ASK_PRIMARY_BUTTON } from "../AskCard";
 import { serverFetch } from "@/lib/relay-server";
 import { SaveAsAppButton, type useSaveAsApp } from "./SaveAsApp";
@@ -153,6 +155,8 @@ export function usePagePoint(args: { frame(): HTMLIFrameElement | null | undefin
   const on = useRef(false);
   on.current = pointing;
   const pickedAny = useRef(false);
+  /** Set by an open canvas: a pick goes there, with where it was made, rather than straight to the message box. */
+  const take = useRef<((part: PointedPart, at: { x: number; y: number } | undefined) => void) | null>(null);
   const latest = useRef(args);
   latest.current = args;
   const say = useCallback((next: boolean) => latest.current.frame()?.contentWindow?.postMessage(pointMessage(next), "*"), []);
@@ -175,6 +179,7 @@ export function usePagePoint(args: { frame(): HTMLIFrameElement | null | undefin
       const { threadId, appId, rev, title, ready } = latest.current;
       if (!ready) return;
       if (heard.kind === "selection") return setSelection(heard.state);
+      if (take.current) return take.current(heard.part, heard.at);
       if (addPointedChip(threadId, { appId, rev, title, ...heard.part }, POINT_LIMITS.perMessage - browserPicksFor(threadId).length)) pickedAny.current = true;
       else set(false);
     };
@@ -210,7 +215,7 @@ export function usePagePoint(args: { frame(): HTMLIFrameElement | null | undefin
     return () => iframe?.removeEventListener("load", loaded);
   }, [marks, pointing, args.view, args.frameKey, say]);
   return {
-    pointing, selection: args.ready ? selection : "none" as const,
+    take, pointing, selection: args.ready ? selection : "none" as const,
     toggle: () => set(!on.current), stop: () => { if (on.current) set(false); },
   };
 }
@@ -242,7 +247,7 @@ export interface PageToolsProps {
 }
 
 /** The card's toolbar: ‹ v2 › and Updated on the left; Point, Share, Open in new tab and Full screen on the right. */
-export function PageToolbar({ version, point, share, save, ready, fullScreen, room, pin, saveApp, className }: PageToolsProps & { className?: string }) {
+export function PageToolbar({ version, point, share, save, ready, fullScreen, room, pin, saveApp, canvas, className }: PageToolsProps & { /** An open canvas has a comment tool of its own. */ canvas?: boolean; className?: string }) {
   const openPage = usePageOpener();
   const label = version.latest ? t("chat.preview.version", { n: version.rev + 1 }) : t("chat.preview.versionOf", { n: version.rev + 1, count: version.last + 1 });
   const busy = share.share.kind === "busy", owner = share.visibility === "owner";
@@ -258,10 +263,10 @@ export function PageToolbar({ version, point, share, save, ready, fullScreen, ro
         {version.flash && <span role="status" data-page-updated className="ms-1 rounded-full bg-accent/15 px-2 py-px font-medium text-accent-text">{t("chat.preview.updated")}</span>}
       </div>
       <div className="ms-auto flex flex-wrap items-center gap-1">
-        <button type="button" aria-pressed={point.pointing} onClick={point.toggle} disabled={!ready} title={t("chat.preview.pointHint")}
+        {!canvas && <button type="button" aria-pressed={point.pointing} onClick={point.toggle} disabled={!ready} title={t("chat.preview.pointHint")}
           className={cn(ASK_CHIP, point.pointing ? ASK_CHIP_PICKED : ASK_CHIP_IDLE)}>
           <Crosshair size={14} />{t("chat.preview.point")}
-        </button>
+        </button>}
         {!room && <>
           {!share.url && (
             <button type="button" data-page-visibility aria-pressed={owner} onClick={share.toggleVisibility} disabled={busy}
@@ -399,13 +404,56 @@ export function PageFullScreen(props: PageToolsProps & {
   /** Given the way to close that saves the person's edits first, for whatever else can close the page. */
   closer?: MutableRefObject<(() => void) | null>;
 }) {
-  const { point, pane, threadId, title } = props;
+  const { point, pane, threadId, title, botId } = props;
   const leave = props.close;
-  const design = usePageDesign({ handle: props.handle, doc: props.doc, threadId, ended: () => void design.finish() });
-  const canvas = usePageCanvas(props.handle, design.doc);
-  const editing = design.phase === "on";
-  const canEdit = Boolean(props.canEdit && !props.room && props.onDraft);
-  const { finish } = design;
+  const dispatch = useStoreDispatch();
+  const botName = useStoreSelector((state) => state?.bots?.find((each) => each.id === botId)?.name) ?? "";
+  const design = usePageDesign({ handle: props.handle, doc: props.doc, threadId, ended: () => close() });
+  const [player, setPlayer] = useState<{ doc: AppDocument; board: number } | null>(null);
+  const [asking, setAsking] = useState<AskAbout | null>(null);
+  const [exportAt, setExportAt] = useState<CanvasAsk | null>(null);
+  const [panel, setPanel] = useState(() => (pane?.parentElement?.clientWidth ?? window.innerWidth) >= 760);
+  const canWrite = Boolean(props.canEdit && !props.room && props.onDraft);
+  const canEdit = canWrite && props.version.latest;
+  const { finish, start, phase, saving } = design;
+  const play = (board: number) => { point.stop(); void design.snapshot().then((doc) => setPlayer({ doc, board })).catch(() => {}); };
+  const canvas = usePageCanvas(props.handle, design.doc, { onAsk: (ask) => {
+    if (ask.what === "play") play(ask.board);
+    else if (ask.what === "export") setExportAt(ask);
+    else if (ask.what === "panel") setPanel((open) => !open);
+    else if (ask.what === "comment" && canWrite) point.toggle();
+  } });
+  const editing = phase === "on";
+  const opened = Boolean(canvas.state);
+  const files = useDesignExport(design, title, saveToDevice);
+  // Whoever may change the page works on it straight away; there is no mode to enter.
+  const waiting = canEdit && opened && phase === "off" && !design.drawn && !design.failed;
+  useEffect(() => { if (waiting) void start(); }, [waiting, start]);
+  const { run } = design;
+  useEffect(() => { if (editing && window.matchMedia?.("(pointer: coarse)").matches) run({ do: "tool", tool: "hand" }); }, [editing, run]);
+  const { take, pointing } = point;
+  useEffect(() => {
+    if (!opened || !canWrite) return;
+    take.current = (part, at) => setAsking({ at: at ?? null, parts: [part] });
+    return () => { take.current = null; };
+  }, [opened, canWrite, take]);
+  useEffect(() => { if (!pointing) setAsking((now) => (now?.at ? null : now)); }, [pointing]);
+  const pointed = (part: PointedPart) => ({ appId: design.doc.messageId, rev: props.version.rev, ...part });
+  const send = async (text: string, parts: PointedPart[]) => {
+    setAsking(null);
+    point.stop();
+    if (!(await design.flush())) return props.onDraft?.(text);
+    dispatch({ type: "send", botId, threadId, text, sendId: randomUuid(), openPage: { appId: design.doc.messageId, rev: props.version.rev }, ...(parts.length ? { pointed: parts.map(pointed) } : {}), onError: () => props.onDraft?.(text) });
+  };
+  const keep = (part: PointedPart, note: string) => {
+    if (addPointedChip(threadId, { title, ...pointed(part), ...(note ? { note } : {}) }, POINT_LIMITS.perMessage - browserPicksFor(threadId).length)) setAsking(null);
+  };
+  const ask = () => {
+    if (asking) return setAsking(null);
+    point.stop();
+    void (editing ? design.read({ what: "parts" }).then(({ parts }) => parts).catch(() => []) : Promise.resolve([])).then((parts) => setAsking({ at: null, parts }));
+  };
+  const stage = useRef<HTMLDivElement | null>(null);
   // Edits that could not be saved stay on screen, with the reason, rather than going with the page.
   const close = useCallback(() => void finish().then((saved) => { if (saved) leave(); }), [finish, leave]);
   const build = (board: DesignBoard) => {
@@ -421,13 +469,13 @@ export function PageFullScreen(props: PageToolsProps & {
       // Beside the message box, Esc while typing belongs to the box (it clears a reply), not to the page.
       if (pane && typing(event.target)) return;
       event.preventDefault();
-      if (point.pointing) point.stop();
-      else if (editing) void finish();
+      if (player) setPlayer(null);
+      else if (point.pointing) point.stop();
       else close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [point, close, pane, editing, finish]);
+  }, [point, close, pane, player]);
   const { closer: shut } = props;
   useEffect(() => {
     if (!shut) return;
@@ -443,22 +491,36 @@ export function PageFullScreen(props: PageToolsProps & {
       <div ref={closer} className="flex flex-col gap-2 border-b border-hairline/40 px-4 pb-3 pt-3">
         <div className="flex min-h-7 flex-wrap items-center justify-end gap-x-3 gap-y-2">
           <div className="min-w-32 flex-1 truncate text-[15px] font-semibold text-ink" title={props.title}><bdi dir="auto">{props.title}</bdi></div>
+          {!props.room && <ChatPages botId={botId} threadId={threadId} appId={props.doc.messageId} />}
           {canvas.state && <>
-            <DesignActions design={{ ...design, start: () => { point.stop(); return design.start(); } }} count={canvas.state.artboards} title={title} canEdit={canEdit} onBuild={build} onSave={saveToDevice} />
+            <CanvasPages canvas={canvas.state} design={design} turnTo={canvas.turnTo} />
             <CanvasZoomControls zoom={canvas.state.zoom} onZoom={canvas.zoom} />
+            <DesignActions design={design} names={canvas.state.boards.map((board) => board.name)} canEdit={canEdit} exporting={files} panel={editing ? panel : null}
+              onPlay={() => play(Math.max(0, canvas.state!.boards.findIndex((board) => board.page === canvas.state!.page)))} onPanel={() => setPanel(!panel)} onBuild={build} onExport={(kind, board) => void files.run(kind, board)} />
           </>}
         </div>
-        {editing ? <DesignToolbar design={design} onDone={() => void finish()} /> : <PageToolbar {...props} fullScreen={{ ...props.fullScreen, toggle: close }} />}
-        <PageNotes version={props.version} point={point} share={props.share} save={props.save} room={props.room} />
+        <PageToolbar {...props} canvas={opened && canWrite} fullScreen={{ ...props.fullScreen, toggle: close }} />
+        {editing && (saving.state === "failed" ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-[12px] leading-4 text-danger">
+            <span dir="auto">{saving.stale ? t("design.stale", { bot: botName }) : t("design.saveFailed", { reason: saving.reason })}</span>
+            <button type="button" className={cn(ASK_CHIP, ASK_CHIP_IDLE)} onClick={saving.stale ? design.release : design.retry}>{t(saving.stale ? "design.showNewer" : "design.retry")}</button>
+          </div>
+        ) : <span role="status" data-design-saving className="sr-only">{savingWords(saving)}</span>)}
+        <PageNotes version={props.version} point={{ ...point, pointing: point.pointing && !opened }} share={props.share} save={props.save} room={props.room} />
       </div>
       <div className="@container min-h-0 flex-1"><div className="flex h-full flex-col @2xl:flex-row">
-      <div className={cn("relative min-h-0 min-w-0 flex-1 bg-app", point.pointing && "ring-2 ring-inset ring-accent/60")}>
+      <div ref={stage} className={cn("relative min-h-0 min-w-0 flex-1 bg-app", point.pointing && "ring-2 ring-inset ring-accent/60")}>
         <AppFrame doc={design.doc} botId={props.botId} threadId={props.threadId} title={props.title} height={600} handle={props.handle}
           onHeight={() => {}} onProblem={() => {}} onTeardownRequested={close} fill
           {...(props.onSelection && !editing ? { onSelection: props.onSelection } : {})}
           {...(props.onDraft ? { onDraft: props.onDraft } : {})} />
+        {opened && canWrite && !player && <CanvasTools design={design} botName={botName} commenting={point.pointing} onComment={point.toggle} onAsk={ask} />}
+        {asking && !player && <AskBox key={JSON.stringify(asking)} about={asking} botName={botName} room={{ width: stage.current?.clientWidth ?? 0, height: stage.current?.clientHeight ?? 0 }}
+          onSend={(text) => void send(text, asking.parts)} {...(asking.parts.length === 1 ? { onKeep: (note: string) => keep(asking.parts[0]!, note) } : {})} onClose={() => setAsking(null)} />}
+        {exportAt && <BoardExportMenu at={exportAt} name={canvas.state?.boards[exportAt.board]?.name ?? ""} onPick={(kind) => void files.run(kind, exportAt.board)} onClose={() => setExportAt(null)} />}
+        {player && <PagePlayer doc={player.doc} board={player.board} botId={botId} threadId={threadId} title={title} onClose={() => setPlayer(null)} {...(props.onDraft ? { onDraft: props.onDraft } : {})} />}
       </div>
-      {editing && <DesignPanel design={design} />}
+      {editing && panel && !player && <DesignPanel design={design} />}
       </div></div>
     </div>,
     pane ?? document.body,

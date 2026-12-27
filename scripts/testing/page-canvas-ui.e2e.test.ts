@@ -26,7 +26,7 @@ type Rect = { left: number; top: number; width: number; height: number };
 type Report = { boards: Rect[]; button: Rect; names: Array<Rect & { text: string }>; outline: Rect | null; presses: number; width: number; height: number };
 
 (pageUiEnabled ? it : it.skip)("lays a page's artboards out on a canvas to pan, zoom, use and point at", async () => {
-  await withPageUi({ title: "Plan picker, three ways", html: PAGE, fixture: "canvas" }, async ({ ui, evaluate, mouse, viewport, over, percent, evidence, shot, skin, report: read }) => {
+  await withPageUi({ title: "Plan picker, three ways", html: PAGE, fixture: "canvas" }, async ({ ui, evaluate, mouse, viewport, over, percent, evidence, shot, skin, within, report: read }) => {
     const report = () => read<Report>();
     const inView = ({ boards, width, height }: Report) => boards.length === 3 && boards.every((box) => box.left >= 0 && box.top >= 0 && box.left + box.width <= width && box.top + box.height <= height);
     await expect.poll(async () => inView(await report()), { timeout: 10_000 }).toBe(true);
@@ -47,6 +47,7 @@ type Report = { boards: Rect[]; button: Rect; names: Array<Rect & { text: string
     await expect.poll(percent).toBeGreaterThan(fittedPercent);
     await expect.poll(async () => (await report()).boards[0]!.width).toBeGreaterThan(fitted.boards[0]!.width * 1.2);
 
+    await ui("click", "--name", "Hand");
     const before = await report();
     await over(before.width / 2, 8);
     await mouse("down");
@@ -69,12 +70,16 @@ type Report = { boards: Rect[]; button: Rect; names: Array<Rect & { text: string
       await over(button.left + button.width / 2, button.top + button.height / 2);
       return button.width;
     };
-    await overButton();
-    await press();
-    await expect.poll(async () => (await report()).presses, { timeout: 10_000 }).toBe(1);
+    // On the canvas a press is for editing; in the player it is the page's own.
+    await ui("click", "--name", "Play");
+    await within("player");
+    await expect.poll(async () => Boolean((await report())?.button.width), { timeout: 15_000 }).toBe(true);
+    await expect.poll(async () => { await overButton(); await press(); return (await report()).presses; }, { timeout: 10_000 }).toBeGreaterThan(0);
+    await ui("click", "--name", "Stop playing");
+    await within("canvas");
+    await expect.poll(async () => (await report())?.presses, { timeout: 10_000 }).toBe(0);
 
-    await ui("click", "--name", "Point");
-    // The hint under the toolbar makes the page shorter, so the canvas fits again and the button moves.
+    await ui("click", "--name", "Comment");
     await expect.poll(async () => Math.round((await report()).outline?.width ?? 0) - Math.round(await overButton()), { timeout: 10_000 }).toBe(0);
     const still = await report();
     await mouse("wheel", "40");
@@ -84,9 +89,11 @@ type Report = { boards: Rect[]; button: Rect; names: Array<Rect & { text: string
     }, { timeout: 10_000 }).toEqual([-40, -40]);
     await overButton();
     await press();
+    await expect.poll(() => evaluate(`document.querySelector('[data-design-askbox]')?.textContent`), { timeout: 10_000 }).toContain("Continue");
+    await shot("canvas-comment");
+    await ui("click", "--name", "Add to message");
     await expect.poll(() => evaluate(`document.querySelector('[data-pointed-chip]')?.textContent`), { timeout: 10_000 }).toContain("Continue");
-    expect((await report()).presses).toBe(1);
-    await shot("canvas-point");
+    expect((await report()).presses).toBe(0);
 
     await ui("click", "--name", `Zoom ${await percent()}%: back to fit`);
     await viewport(900, 700);

@@ -12,7 +12,7 @@ import { APP_DOCS_SWEEP_GRACE_MS, AppDocs, type AppDocData, type AppDocPut } fro
 import { AppStates } from "./app-state.ts";
 import { speakerIn, type AgentCardResult, type AgentCardStore } from "./chat-widgets.ts";
 import { compileJsxPage } from "./jsx-compile.ts";
-import { pageEditsBlock, restorePictures } from "./page-edits.ts";
+import { pageEditsBlock, restorePictures, withoutNotes } from "./page-edits.ts";
 import { appDocRefs } from "./message-db.ts";
 import { createPageFiles, type PageFilesViewer } from "./page-files.ts";
 import { quoteInNote } from "./peer-provenance.ts";
@@ -166,6 +166,12 @@ function placePage(
   const existing = appRow(store, threadId, value.appId);
   if (!existing || (existing.from && existing.from.botId !== bot.id)) return { ok: false, status: 404, error: NO_SUCH_PAGE };
   if (existing.app.source !== "html") return { ok: false, status: 409, error: NOT_A_PAGE };
+  // The person changed the page while the bot was writing: the bot hears of it before its version takes theirs off the screen.
+  const unheard = existing.app.edits ? pageEditsBlock({ messagesFor: () => [existing], patchMessage: store.patchMessage.bind(store) }, threadId, docs) : null;
+  if (unheard) {
+    unheard.deliver();
+    return { ok: false, status: 409, error: `Not shown yet: the person changed this page while you worked. Put your change on top of theirs and call show_html again.\n${unheard.block}` };
+  }
   const versions = [existing.app.doc, ...[...(existing.app.history ?? [])].reverse()];
   const html = restorePictures(page.html, () => versions.flatMap((doc) => docs.read(doc)?.html ?? []));
   const patched = replacePage(store, docs, threadId, existing, { ...made, page: { ...page, html } }, { frameless: value.frameless, live: value.live });
@@ -228,7 +234,8 @@ export function savePageEdits(args: {
   const page: PageText = { html: scrubbed(args.html, row.app.title, row.from?.botId).html, uses, connectors, ...(folder ? { folder, files } : {}), ...(videos ? { videos } : {}) };
   const at = args.now ?? Date.now();
   const rev = row.app.rev ?? 0;
-  if (args.amend !== undefined && args.amend === rev && row.app.edits?.rev === rev) {
+  if (rev !== (args.amend ?? args.rev)) return { ok: false, status: 409, ...userError("serverError.page.changedMeanwhile") };
+  if (args.amend !== undefined && row.app.edits?.rev === rev) {
     const again = storePage(docs, page);
     if (!again.ok) return { ok: false, status: 413, ...userError("serverError.page.noRoom") };
     const { format: _format, ...kept } = row.app;
@@ -322,7 +329,7 @@ export function publishablePage(args: { store: Pick<AgentCardStore, "messagesFor
     if (!compiled.ok) return { ok: false, status: 422, error: compiled.error };
     return { ok: true, title, files: [index(jsxPublishedHtml({ title, compiled: compiled.code }))], rev: version.rev };
   }
-  const files = [index(publishedBotHtml(stored.html))];
+  const files = [index(publishedBotHtml(withoutNotes(stored.html)))];
   for (const path of Object.keys(stored.data?.files ?? {})) {
     const data = args.docs.readFile(version.doc, path);
     if (!data) return { ok: false, status: 404, ...userError("serverError.page.versionGone") };

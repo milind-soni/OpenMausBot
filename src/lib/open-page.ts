@@ -14,6 +14,21 @@ export function openPage(threadId: string, page: OpenPage): void {
   for (const listener of listeners) listener();
 }
 
+let asked: { threadId: string; appId: string } | null = null;
+
+/** Asks a page's card to open it; a card that is not on screen yet opens it when it is. */
+export function askForPage(threadId: string, appId: string): void {
+  asked = { threadId, appId };
+  for (const listener of listeners) listener();
+}
+
+/** Whether this card is the one asked for; the ask is then over. */
+export function takeAskedPage(threadId: string, appId: string): boolean {
+  if (asked?.threadId !== threadId || asked.appId !== appId) return false;
+  asked = null;
+  return true;
+}
+
 export function onPageOpened(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

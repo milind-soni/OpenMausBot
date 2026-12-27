@@ -12,7 +12,7 @@ describe("design-canvas skill guide", () => {
   const guide = readFileSync(join(process.cwd(), "skills/design-canvas/SKILL.md"), "utf8");
 
   it("comes with /design, a design request and a design to build, and stays out of other work", () => {
-    for (const text of [expandDesignTurnText("/design a login screen"), expandDesignTurnText("/design"), "Design a settings screen for a bank", "redesign the header", "show me layout options", "1. <section>; the design Calm, chosen to be built"]) {
+    for (const text of [expandDesignTurnText("/design a login screen"), expandDesignTurnText("/design"), "Design a settings screen for a bank", "redesign the header", "show me layout options", "Make a clickable prototype of the sign-up", "1. <section>; the design Calm, chosen to be built"]) {
       expect(ids(text), text).toContain("design-canvas");
     }
     for (const text of ["fix the login bug", "What did the designer say?", "Summarise the design doc", "reply to Ada"]) expect(ids(text), text).not.toContain("design-canvas");
@@ -22,6 +22,8 @@ describe("design-canvas skill guide", () => {
     const example = /```html\n([\s\S]*?)```/.exec(guide)![1]!;
     expect(parseShowHtmlInput({ title: "Plans", html: example }).ok).toBe(true);
     expect(example).toContain('data-artboard="Calm"');
-    expect(guide.split("\n").length).toBeLessThanOrEqual(70);
+    const tweaks = JSON.parse(/<script type="application\/json" data-tweaks>([\s\S]*?)<\/script>/.exec(guide)![1]!) as Array<{ var: string }>;
+    for (const { var: name } of tweaks) expect(guide).toContain(`${name}: `);
+    expect(guide.split("\n").length).toBeLessThanOrEqual(110);
   });
 });

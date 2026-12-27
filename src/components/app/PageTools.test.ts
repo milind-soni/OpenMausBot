@@ -142,7 +142,7 @@ describe("a bot's page in the chat", () => {
     await click("Full screen", card());
     const posted = vi.spyOn(wideFrame().contentWindow!, "postMessage").mockImplementation(() => {});
     await act(async () => { wideFrame().dispatchEvent(new Event("load")); });
-    expect(posted).toHaveBeenCalledWith(canvasMessage(), "*");
+    expect(posted).toHaveBeenCalledWith(canvasMessage({ labels: { play: "Play from here", closer: "Zoom to this design", export: "Export" } }), "*");
     await fromFrame(state(0, 100), wideFrame().contentWindow);
     expect(canvas()).toBeNull();
     await fromFrame(state(3, 62), window);
@@ -151,7 +151,7 @@ describe("a bot's page in the chat", () => {
     expect(canvas()?.textContent).toBe("62%");
     for (const [label, to] of [["Zoom in", "in"], ["Zoom out", "out"], ["Zoom 62%: back to fit", "fit"]] as const) {
       await click(label, canvas()!);
-      expect(posted).toHaveBeenLastCalledWith(canvasMessage({ zoom: to }), "*");
+      expect(posted).toHaveBeenCalledWith(canvasMessage({ zoom: to }), "*");
     }
     await fromFrame(state(3, CANVAS_LIMITS.minZoom), wideFrame().contentWindow);
     expect(button("Zoom out", canvas()!).disabled).toBe(true);

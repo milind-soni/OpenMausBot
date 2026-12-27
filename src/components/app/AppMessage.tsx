@@ -15,7 +15,7 @@ import { PageCitationButton } from "../CitationUI";
 import { addCitationToDraft, appendComposerDraft } from "@/lib/drafts";
 import { returnFocusToComposer } from "../AskCard";
 import { useCanWriteIn } from "@/lib/cloud-guest";
-import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
+import { closePage, onPageOpened, openPage, openPageFor, takeAskedPage } from "@/lib/open-page";
 import { useSaveAsApp } from "./SaveAsApp";
 import { usePageCanvas } from "./page-canvas";
 import { PAGE_HEIGHT, PAGE_PREVIEW_HEIGHT, PageFullScreen, PageNotes, PagePaneContext, PageToolbar, usePagePin, usePagePoint, usePageSave, usePageShare, usePageVersion } from "./PageTools";
@@ -203,7 +203,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
 
   const current = slot.live ? loaded?.doc : undefined;
   // A card with several designs shows them all side by side; one design is its own preview.
-  const designs = (usePageCanvas(frame, compact && !fullScreen ? current : undefined, true).state?.artboards ?? 0) > 0;
+  const designs = (usePageCanvas(frame, compact && !fullScreen ? current : undefined, { still: true }).state?.artboards ?? 0) > 0;
   const pointReady = arrived && current?.rev === rev;
   const point = usePagePoint({
     frame: () => (fullScreen ? wide.current : frame.current)?.iframe, view: fullScreen ? "full" : "inline", frameKey: loaded?.key,
@@ -217,6 +217,19 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
     const off = onPageOpened(() => { if (openPageFor(threadId)?.appId !== message.id) shut(); });
     return () => { off(); closePage(threadId, message.id); };
   }, [paneOpen, threadId, message.id, rev]);
+  // Another page of this chat, or the bot's library, asked for this one.
+  const openSlot = slot.open;
+  useEffect(() => {
+    if (!pane || !docKey) return;
+    const answer = () => {
+      if (!takeAskedPage(threadId, message.id)) return;
+      setCollapsed(false);
+      openSlot();
+      setFullScreen(true);
+    };
+    answer();
+    return onPageOpened(answer);
+  }, [pane, docKey, threadId, message.id, openSlot]);
   const draft = (text: string) => {
     appendComposerDraft(`bot:${botId}:${threadId}`, text);
     if (!pane) { point.stop(); setFullScreen(false); }

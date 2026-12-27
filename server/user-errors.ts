@@ -124,6 +124,7 @@ export const USER_ERROR = {
   "serverError.page.versionGone": "That version of the page is no longer kept.",
   "serverError.page.notStored": "This app's page is not stored on this computer.",
   "serverError.page.noRoom": "There's no room left to keep this version of the page. Delete an older conversation with pages, then try again.",
+  "serverError.page.changedMeanwhile": "The bot sent a newer version of this page meanwhile.",
   "serverError.page.editsTooLarge": "This page is over 2 MB with your edits. Use smaller pictures, then try again.",
   "serverError.page.downloadHasFiles": "This page has files beside it, so it can't be saved as one file. Share it for a link instead.",
   "serverError.department.notFound": "No such department",

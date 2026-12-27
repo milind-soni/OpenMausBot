@@ -1,9 +1,15 @@
 // What the design editor makes: the page's next version from its edited artboards, and the files an export saves.
+import { serverFetch } from "@/lib/relay-server";
 import { APP_THEME_STYLE } from "../../../shared/app-frame/helper";
 import { BOT_HTML_CDNS } from "../../../shared/app-frame/csp";
-import type { DesignAnswer, DesignBoard } from "../../../shared/app-frame/design";
+import type { DesignAnswer } from "../../../shared/app-frame/design";
 
-const topBoards = (root: ParentNode): Element[] => Array.from(root.querySelectorAll("[data-artboard]")).filter((board) => !board.parentElement?.closest("[data-artboard]"));
+const PIECE = "[data-artboard],[data-note],[data-drawing]";
+const GROUP = "[data-page],[data-section]";
+/** What lies on the canvas: the artboards, the notes and the drawings. */
+const topPieces = (root: ParentNode): Element[] => Array.from(root.querySelectorAll(PIECE)).filter((piece) => !piece.parentElement?.closest(PIECE));
+const groupsOf = (root: ParentNode): Element[] => Array.from(root.querySelectorAll(GROUP)).filter((group) => !group.closest("[data-artboard]"));
+type Boards = Pick<Extract<DesignAnswer, { what: "boards" }>, "boards" | "groups" | "tweaks">;
 const parsed = (html: string): Document => new DOMParser().parseFromString(html, "text/html");
 
 /** The helper, Point and the canvas, in the order buildSrcdoc writes them. */
@@ -29,29 +35,72 @@ function shape(element: Element): string {
 }
 
 /** Whether the artboards on screen are the ones in the page's source, so edits can go back into it, scripts and all. */
-export function sameBoards(source: Document, shown: readonly DesignBoard[]): boolean {
-  const written = topBoards(source);
-  return written.length > 0 && written.length === shown.length && shown.every((board, index) => {
+export function sameBoards(source: Document, { boards: shown, groups }: Pick<Boards, "boards" | "groups">): boolean {
+  const written = topPieces(source);
+  return written.length > 0 && written.length === shown.length && groupsOf(source).length === groups.length && shown.every((board, index) => {
     const element = parsed(board.html).body.firstElementChild;
     return Boolean(element) && shape(element!) === shape(written[index]!);
   });
 }
 
-/** The page's source with its artboards as they are now: changed in place, gone, or added after the one before. */
-export function withBoards(source: Document, boards: readonly DesignBoard[]): string {
+/** What holds everything that lies on the canvas. */
+function canvasOf(pieces: readonly Element[]): Element {
+  let holder = pieces[0]!.parentElement!;
+  while (holder.parentElement && (holder.matches(GROUP) || !pieces.every((piece) => holder.contains(piece)))) holder = holder.parentElement;
+  return holder;
+}
+
+/** The page's source with its canvas as it is now: what lies on it changed in place, gone, or added after the one
+ * before, on the page and in the section it is in, and the tweaks as they are set. */
+export function withBoards(source: Document, { boards, groups, tweaks }: Boards): string {
   const page = source.cloneNode(true) as Document;
-  const written = topBoards(page);
+  const written = topPieces(page), rows = groupsOf(page), canvas = canvasOf(written);
+  const homes = groups.map((group) => {
+    const element = (group.from === null ? null : rows[group.from]) ?? page.createElement(group.kind === "page" ? "div" : "section");
+    element.setAttribute(`data-${group.kind}`, group.name);
+    return element;
+  });
+  const homeOf = (element: Element): Element => element.parentElement?.closest(GROUP) ?? canvas;
+  groups.forEach((group, index) => {
+    const home = (group.in === null ? null : homes[group.in]) ?? canvas;
+    if (group.from === null || homeOf(homes[index]!) !== home) home.append(homes[index]!);
+  });
   const kept = new Set(boards.map((board) => board.from));
   let before: Element | null = null;
   for (const board of boards) {
     const element = page.importNode(parsed(board.html).body.firstElementChild!, true);
+    const home = (board.in === null ? null : homes[board.in]) ?? canvas;
     const old = board.from === null ? null : written[board.from];
-    if (old) old.replaceWith(element);
-    else if (before) before.after(element);
-    else written[0]!.before(element);
+    if (old && homeOf(old) === home) old.replaceWith(element);
+    else {
+      old?.remove();
+      if (before && homeOf(before) === home) before.after(element);
+      else if (home === canvas && !before && written[0]!.parentElement) written[0]!.before(element);
+      else home.append(element);
+    }
     before = element;
   }
   written.forEach((element, index) => { if (!kept.has(index)) element.remove(); });
+  rows.forEach((element) => { if (!homes.includes(element)) element.remove(); });
+  if (tweaks) {
+    const sheet = page.querySelector("style[data-tweaks]") ?? page.head.appendChild(page.createElement("style"));
+    sheet.setAttribute("data-tweaks", "");
+    sheet.textContent = tweaks;
+  }
+  return `<!DOCTYPE html>${page.documentElement.outerHTML}`;
+}
+
+/** The frame's document with the canvas as it is now, to be tried out as it stands. */
+export const playable = (srcdoc: string, boards: Boards): string => withBoards(parsed(srcdoc), boards);
+
+/** One artboard as a page of its own: the page's styles and scripts, and nothing else that lies on the canvas. */
+export function oneBoard(html: string, index: number): string {
+  const page = parsed(html);
+  const pieces = topPieces(page);
+  const board = pieces.filter((piece) => piece.hasAttribute("data-artboard"))[index];
+  for (const piece of pieces) if (piece !== board) piece.remove();
+  for (const each of page.querySelectorAll("script[data-tweaks]")) each.remove();
+  if (board instanceof HTMLElement) for (const name of ["--artboard-x", "--artboard-y"]) board.style.removeProperty(name);
   return `<!DOCTYPE html>${page.documentElement.outerHTML}`;
 }
 
@@ -83,7 +132,7 @@ async function base64(response: Response): Promise<string> {
 
 /** The web fonts a page has loaded, as rules that carry their own files: a picture may fetch nothing.
  * Security: the addresses are the page's word, so only the hosts its own policy lets it load from are asked. */
-export async function fontRules({ sheets, faces }: Extract<DesignAnswer, { what: "fonts" }>, get: typeof fetch = (...args) => fetch(...args)): Promise<string> {
+export async function fontRules({ sheets, faces }: Extract<DesignAnswer, { what: "fonts" }>, get: typeof serverFetch = serverFetch): Promise<string> {
   const wanted = new Set(faces.map((face) => `${face.family}|${face.style}|${rangeKey(face.range || "U+0-10FFFF")}`));
   if (!wanted.size) return "";
   const rules: string[] = [];
@@ -148,6 +197,42 @@ export function picturesPdf(pictures: readonly PdfPicture[]): Uint8Array<ArrayBu
   let at = 0;
   for (const chunk of chunks) { out.set(chunk, at); at += chunk.length; }
   return out;
+}
+
+const CRC = Uint32Array.from({ length: 256 }, (_, start) => {
+  let value = start;
+  for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  return value >>> 0;
+});
+const crc32 = (bytes: Uint8Array): number => {
+  let value = 0xffffffff;
+  for (const byte of bytes) value = CRC[(value ^ byte) & 0xff]! ^ (value >>> 8);
+  return (value ^ 0xffffffff) >>> 0;
+};
+
+/** Files in one .zip, stored as they are: pictures are compressed already. Two of one name get a number. */
+export function zipOf(files: ReadonlyArray<{ name: string; data: Uint8Array }>): Blob {
+  const taken = new Set<string>();
+  const parts: BlobPart[] = [], central: BlobPart[] = [];
+  const header = (size: number, fields: ReadonlyArray<[at: number, value: number, bytes: 2 | 4]>) => {
+    const view = new DataView(new ArrayBuffer(size));
+    for (const [at, value, bytes] of fields) if (bytes === 2) view.setUint16(at, value, true); else view.setUint32(at, value, true);
+    return view.buffer;
+  };
+  let at = 0, listed = 0;
+  for (const file of files) {
+    let title = file.name;
+    for (let copy = 2; taken.has(title); copy += 1) title = file.name.replace(/(\.[^.]*)?$/, (end) => ` ${copy}${end}`);
+    taken.add(title);
+    const name = new TextEncoder().encode(title), data = Uint8Array.from(file.data), sum = crc32(data);
+    // 0x800: names are UTF-8. 0x21 is the first date the format can hold.
+    const shared = (from: number): Array<[number, number, 2 | 4]> => [[from, 20, 2], [from + 2, 0x800, 2], [from + 8, 0x21, 2], [from + 10, sum, 4], [from + 14, data.length, 4], [from + 18, data.length, 4], [from + 22, name.length, 2]];
+    parts.push(header(30, [[0, 0x04034b50, 4], ...shared(4)]), name, data);
+    central.push(header(46, [[0, 0x02014b50, 4], [4, 20, 2], ...shared(6), [42, at, 4]]), name);
+    at += 30 + name.length + data.length;
+    listed += 46 + name.length;
+  }
+  return new Blob([...parts, ...central, header(22, [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, listed, 4], [16, at, 4]])], { type: "application/zip" });
 }
 
 /** A design's name as a file's: no path or reserved characters. */

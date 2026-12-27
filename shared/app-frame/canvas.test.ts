@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { APP_CANVAS_SOURCE, CANVAS_LIMITS, CANVAS_METHOD, CANVAS_STATE_METHOD, canvasMessage, readCanvasState } from "./canvas.ts";
+import { APP_CANVAS_SOURCE, CANVAS_ASK_METHOD, CANVAS_LIMITS, CANVAS_METHOD, CANVAS_STATE_METHOD, canvasMessage, readCanvasAsk, readCanvasState } from "./canvas.ts";
 
 const frame = { name: "the page's window" };
 const said = (params: unknown) => ({ jsonrpc: "2.0", method: CANVAS_STATE_METHOD, params });
@@ -9,9 +9,17 @@ const said = (params: unknown) => ({ jsonrpc: "2.0", method: CANVAS_STATE_METHOD
 describe("readCanvasState", () => {
   it("takes two bounded numbers from the frame's own window only", () => {
     const data = said({ artboards: 3, zoom: 62, extra: "ignored" });
-    expect(readCanvasState({ source: frame, data }, frame)).toEqual({ artboards: 3, zoom: 62 });
+    expect(readCanvasState({ source: frame, data }, frame)).toEqual({ artboards: 3, zoom: 62, view: null, pages: [], page: 0, boards: [], play: null });
     expect(readCanvasState({ source: { name: "another window" }, data }, frame)).toBeNull();
     expect(readCanvasState({ source: null, data }, null)).toBeNull();
+  });
+
+  it("bounds everything else a forged state or button could say", () => {
+    const heard = readCanvasState({ source: frame, data: said({ artboards: 2, zoom: 50, view: { x: 1e30, y: "4", k: 90 }, pages: ["One\n two", 4], page: 9, boards: [{ name: "x".repeat(900), page: 7, live: 1 }, 3], play: { board: 8 } }) }, frame);
+    expect(heard).toEqual({ artboards: 2, zoom: 50, view: { x: 1e7, y: 0, k: 4 }, pages: ["One two", ""], page: 0, boards: [{ name: "x".repeat(CANVAS_LIMITS.name), page: 0, live: false }], play: null });
+    const asked = (params: unknown) => readCanvasAsk({ source: frame, data: { jsonrpc: "2.0", method: CANVAS_ASK_METHOD, params } }, frame);
+    expect(asked({ what: "export", board: 1, x: 5, y: 1e9 })).toEqual({ what: "export", board: 1, x: 5, y: 20_000 });
+    expect(asked({ what: "save", board: 1 })).toBeNull();
   });
 
   it("drops anything malformed or out of range", () => {
@@ -84,7 +92,7 @@ describe("the page's canvas script", () => {
     expect(document.querySelector("section")).toBe(first);
     expect(names()).toEqual(["Calm", "Bold"]);
     expect(Array.from(document.querySelectorAll("section"), (section) => section.getAttribute("aria-label"))).toEqual(["Calm", "Mine"]);
-    expect(posted.at(-1)?.params).toEqual({ artboards: 2, zoom: 50 });
+    expect(posted.at(-1)?.params).toMatchObject({ artboards: 2, zoom: 50, boards: [{ name: "Calm", live: false }, { name: "Bold", live: false }] });
   });
 
   it("zooms in steps inside its limits and fits again", () => {

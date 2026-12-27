@@ -32,7 +32,7 @@ type Report = { heading: string; headingAt: Rect; size: string; plans: string[];
 const middle = (rect: Rect): [number, number] => [rect.left + rect.width / 2, rect.top + rect.height / 2];
 
 (pageUiEnabled ? it : it.skip)("edits a design by hand, saves it as one version, tells the bot, builds and exports", async () => {
-  await withPageUi({ title: "Plan picker", html: PAGE, fixture: "design" }, async ({ info, ui, evaluate, report: read, settled, mouse, key, over, drag, viewport, evidence, shot, skin }) => {
+  await withPageUi({ title: "Plan picker", html: PAGE, fixture: "design" }, async ({ info, ui, evaluate, report: read, settled, mouse, key, over, drag, viewport, evidence, shot, skin, within }) => {
     const report = () => read<Report>();
     const now = <T>(pick: (page: Report) => T) => expect.poll(async () => pick(await report()), { timeout: 10_000 });
     const press = async (at: [number, number]) => { await over(...at); await mouse("down"); await mouse("up"); };
@@ -52,7 +52,7 @@ const middle = (rect: Rect): [number, number] => [rect.left + rect.width / 2, re
       return { rev: doc.rev, html: doc.srcdoc.slice(doc.srcdoc.lastIndexOf('<main>'), doc.srcdoc.lastIndexOf('</main>')) };
     })()`) as Promise<{ rev: number; html: string }>;
 
-    await ui("click", "--name", "Edit");
+    const turnToChat = () => evaluate(`document.querySelector('[data-tour="composer"] textarea').focus(); true`);
     await expect.poll(panel, { timeout: 15_000 }).toContain("Select something to change it");
 
     // Typing in place.
@@ -113,36 +113,46 @@ const middle = (rect: Rect): [number, number] => [rect.left + rect.width / 2, re
     await viewport(1440, 900);
     await expect.poll(() => evaluate(`document.querySelector('[data-design-panel]').getBoundingClientRect().height > 400`), { timeout: 10_000 }).toBe(true);
 
-    // What was typed but not yet settled is saved by Done, into the same version.
+    // What was typed but not yet settled is saved as the person turns to the chat, into the same version.
     await press(middle((await settled<Report>()).headingAt));
     await key("Enter");
     await now((page) => page.typing).toBe(true);
     await key("G"); await key("o");
-    await ui("click", "--name", "Done");
+    await turnToChat();
     await expect.poll(async () => (await app()).html, { timeout: 15_000 }).toContain(">Go</h1>");
     expect((await app()).rev).toBe(1);
-    await expect.poll(() => evaluate(`Boolean(document.querySelector('[data-design-panel]'))`)).toBe(false);
 
-    // The page is still the bot's own: its script runs in the version the person made.
-    await now((page) => [page.heading, page.presses]).toEqual(["Go", 0]);
+    // The page is still the bot's own: its script runs in what the person made of it.
+    await ui("click", "--name", "Play");
+    await within("player");
+    await expect.poll(async () => (await report())?.heading, { timeout: 15_000 }).toBe("Go");
     await expect.poll(async () => { await press(middle((await report()).button)); return (await report()).presses; }, { timeout: 10_000 }).toBeGreaterThan(0);
+    await ui("click", "--name", "Stop playing");
+    await within("canvas");
 
     // Export.
     await evaluate(`(() => { const real = URL.createObjectURL; URL.createObjectURL = (blob) => { window.__blob = blob; return real.call(URL, blob); }; return true; })()`);
-    const exported = async (item: string) => {
+    const exported = async (...path: string[]) => {
       await evaluate("window.__blob = null; true");
       await ui("click", "--name", "Export");
-      await expect.poll(() => evaluate(`Array.from(document.querySelectorAll('[role^=menuitem]'), (each) => each.textContent)`)).toContain(item);
-      await evaluate(`Array.from(document.querySelectorAll('[role^=menuitem]')).find((each) => each.textContent === ${JSON.stringify(item)}).click(); true`);
+      for (const item of path) {
+        await expect.poll(() => evaluate(`Array.from(document.querySelectorAll('[role^=menuitem]'), (each) => each.textContent)`)).toContain(item);
+        await evaluate(`Array.from(document.querySelectorAll('[role^=menuitem]')).find((each) => each.textContent === ${JSON.stringify(item)}).click(); true`);
+      }
+      const item = path.at(-1)!;
       await expect.poll(() => evaluate("Boolean(window.__blob)"), { timeout: 30_000 }).toBe(true);
       const bytes = Buffer.from(await evaluate(`window.__blob.arrayBuffer().then((all) => { let out = ''; for (const byte of new Uint8Array(all)) out += String.fromCharCode(byte); return btoa(out); })`), "base64");
-      if (evidence) writeFileSync(join(evidence, `export.${item.endsWith("PNG") ? "png" : "pdf"}`), bytes);
+      if (evidence) writeFileSync(join(evidence, `export.${item.replace(/\W/g, "")}`), bytes);
       return bytes;
     };
-    const png = await exported("Calm · PNG");
+    const png = await exported("Calm", "PNG");
     expect(png.subarray(1, 4).toString()).toBe("PNG");
     expect(png.readUInt32BE(16)).toBe(780);
     expect((await exported("All designs (PDF)")).toString("latin1").match(/\/Type\/Page\//g)).toHaveLength(3);
+    const alone = (await exported("Bold", "HTML")).toString();
+    expect(alone.match(/data-artboard=/g)).toHaveLength(1);
+    expect(alone).toContain("Change or cancel at any time.");
+    expect((await exported("All designs (PNG)")).toString("latin1").split("PK\u0003\u0004")).toHaveLength(4);
 
     // Build this: a chip and a draft in the message box, and the bot hears of the design and of the edits.
     await ui("click", "--name", "Build this");
@@ -179,7 +189,9 @@ type Drawn = { board: Spot; a: Spot; b: Spot; c: Spot; cell: Spot; cellPosition:
     const now = <T>(pick: (page: Drawn) => T) => expect.poll(async () => pick(await report()), { timeout: 10_000 });
     const press = async (at: [number, number]) => { await over(...at); await mouse("down"); await mouse("up"); };
     const many = (count: number) => expect.poll(() => evaluate(`document.querySelector('[data-design-panel] h2:not([class*=tertiary])')?.textContent`), { timeout: 10_000 }).toBe(`${count} selected`);
-    await ui("click", "--name", "Edit");
+    // Editing a page its scripts drew costs it the scripts, so that is asked for, not assumed.
+    expect(await evaluate(`Boolean(document.querySelector('[data-design-panel]'))`)).toBe(false);
+    await ui("click", "--name", "Edit a still copy");
     await expect.poll(() => evaluate(`Boolean(document.querySelector('[data-design-panel]'))`), { timeout: 15_000 }).toBe(true);
 
     // A drag over empty ground marks out the layers it touches.
@@ -225,14 +237,16 @@ type Drawn = { board: Spot; a: Spot; b: Spot; c: Spot; cell: Spot; cellPosition:
     await now((page) => Math.round((page.image?.width ?? 0) / page.scale)).toBe(300);
 
     // The page's script would draw its designs over the edits, so what is saved stands without it.
-    await ui("click", "--name", "Done");
-    await expect.poll(() => evaluate(`Boolean(document.querySelector('[data-design-panel]'))`), { timeout: 15_000 }).toBe(false);
-    const html = await evaluate(`(async () => {
+    await evaluate(`document.querySelector('[data-tour="composer"] textarea').focus(); true`);
+    await expect.poll(() => evaluate(`document.querySelector('[data-design-saving]')?.textContent`), { timeout: 15_000 }).toBe("Saved");
+    const stored = async () => await evaluate(`(async () => {
       const row = document.querySelector('[data-app]').dataset.app;
       const bot = (await (await fetch('/api/bots')).json()).bots.find((each) => each.id === ${JSON.stringify(info.botId)});
       const doc = await (await fetch('/api/threads/' + bot.threadId + '/messages/' + row + '/app')).json();
       return doc.srcdoc.slice(doc.srcdoc.lastIndexOf('</script>'));
     })()`) as string;
+    await expect.poll(stored, { timeout: 15_000 }).toContain("data:image/");
+    const html = await stored();
     expect(html).not.toContain("insertAdjacentHTML");
     expect(html).not.toContain("data-mausbot-");
     expect(html.match(/data-artboard="/g)).toHaveLength(2);

@@ -25,6 +25,13 @@ export function restorePictures(html: string, versions: () => readonly string[])
   return html.replace(TOKEN, (token, id: string) => pictures.get(id) ?? token);
 }
 
+const NOTES = /<(aside)\b[^>]*\bdata-note\b[^>]*>[\s\S]*?<\/aside>|<(svg)\b[^>]*\bdata-drawing\b[^>]*>[\s\S]*?<\/svg>/gi;
+
+/** Security: what people wrote and drew beside the designs is theirs, so a copy that leaves this app goes without it. */
+export function withoutNotes(html: string): string {
+  return html.replace(NOTES, "");
+}
+
 export const PICTURE_NOTE = "A picture shows as mausbot-picture:<id>; keep that text where the picture stays and show_html puts it back.";
 
 type EditedRow = Message & { app: AppPayload & { edits: NonNullable<AppPayload["edits"]> } };

@@ -7,7 +7,7 @@ import { DESIGN_LIMITS } from "../shared/app-frame/design.ts";
 import { AppDocs } from "./app-docs.ts";
 import { appContextBlock, createAppCard, savePageEdits } from "./chat-apps.ts";
 import type { AgentCardStore } from "./chat-widgets.ts";
-import { restorePictures, withoutPictures } from "./page-edits.ts";
+import { restorePictures, withoutNotes, withoutPictures } from "./page-edits.ts";
 import { preparePointed } from "./pointed.ts";
 import type { Message } from "./store.ts";
 
@@ -64,9 +64,12 @@ describe("a page the person edited by hand", () => {
     save(page("Pick"));
     appContextBlock(store, THREAD, docs)!.deliver();
     expect(save(page("Pick two"), { amend: 1 })).toEqual({ ok: true, rev: 2 });
+    appContextBlock(store, THREAD, docs)!.deliver();
     show({ app_id: id, html: page("The bot's own") });
     expect(app().edits).toBeUndefined();
-    expect(save(page("Pick three"), { amend: 2 })).toEqual({ ok: true, rev: 4 });
+    expect(save(page("Pick three"), { amend: 2 })).toMatchObject({ ok: false, status: 409 });
+    expect(html()).toContain("The bot's own");
+    expect(save(page("Pick three"), { rev: 3 })).toEqual({ ok: true, rev: 4 });
     expect(app().history).toHaveLength(4);
     expect(html()).toContain("Pick three");
   });
@@ -87,6 +90,7 @@ describe("a page the person edited by hand", () => {
     const block = appContextBlock(store, THREAD, docs)!.block;
     const token = /mausbot-picture:[0-9a-f]{16}/.exec(block)![0];
     expect(block).not.toContain(PICTURE);
+    appContextBlock(store, THREAD, docs)!.deliver();
     show({ app_id: id, html: page(`Bigger</h1><img src="${token}"><h1>`) });
     expect(html()).toContain("Bigger");
     expect(html()).toContain(PICTURE);
@@ -101,6 +105,24 @@ describe("a page the person edited by hand", () => {
     const { block } = appContextBlock(store, THREAD, docs)!;
     expect(block).toContain("too long to include");
     expect(block.length).toBeLessThan(2_000);
+  });
+
+  it("holds back the bot's version when the person changed the page while it was being written, and says what they changed", () => {
+    const { store, docs, id, save, show, html, app } = setup();
+    save(page("Pick"));
+    const again = () => createAppCard({ store, docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", title: "Plans", app_id: id, html: page("The bot's own") } });
+    const held = again() as { ok: false; status: number; error: string };
+    expect(held).toMatchObject({ ok: false, status: 409 });
+    expect(held.error).toContain('text "Choose" → "Pick"');
+    expect(held.error).toContain("<h1>Pick</h1>");
+    expect([html().includes("Pick"), app().edits]).toEqual([true, undefined]);
+    show({ app_id: id, html: page("Both") });
+    expect(html()).toContain("Both");
+  });
+
+  it("keeps notes and drawings out of a copy that leaves the app", () => {
+    const note = '<aside class="x" data-note="" style="display:none">Ask <b>Ada</b>\nabout this</aside>', drawing = '<svg viewBox="0 0 1 1" data-drawing=""><path d="M0 0"/></svg>';
+    expect(withoutNotes(`<main><aside>Kept</aside>${note}<svg><path/></svg>${drawing}</main>`)).toBe("<main><aside>Kept</aside><svg><path/></svg></main>");
   });
 
   it("refuses a page that is gone", () => {

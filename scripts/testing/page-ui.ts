@@ -28,6 +28,8 @@ export interface PageUi {
   mouse(...args: string[]): Promise<unknown>;
   key(keys: string): Promise<unknown>;
   viewport(width: number, height: number): Promise<unknown>;
+  /** Which open frame the pointer and the reports are about: the canvas, or the player over it. */
+  within(frame: "canvas" | "player"): Promise<void>;
   /** Moves the pointer to a point of the page. */
   over(x: number, y: number): Promise<void>;
   drag(from: [number, number], to: [number, number]): Promise<void>;
@@ -62,11 +64,12 @@ export async function withPageUi(page: { title: string; html: string; fixture: s
     const agent = (...args: string[]) => agentBrowser(browser.binary, sessionEnv(browser), args);
     const evidence = process.env.OMB_CANVAS_EVIDENCE_DIR ? resolve(ROOT, process.env.OMB_CANVAS_EVIDENCE_DIR) : null;
     const over: PageUi["over"] = async (x, y) => {
-      const box = await evaluate(`(() => { const r = document.querySelector('[data-page-fullscreen] iframe').getBoundingClientRect(); return { left: r.left, top: r.top }; })()`);
+      const box = await evaluate(`(() => { const r = document.querySelector(window.__frame).getBoundingClientRect(); return { left: r.left, top: r.top }; })()`);
       await agent("mouse", "move", String(Math.round(box.left + x)), String(Math.round(box.top + y)));
     };
     const kit: PageUi = {
       info: info!, ui, evaluate, evidence, over,
+      within: async (frame) => { await evaluate(`window.__page = undefined; window.__frame = ${JSON.stringify(frame === "player" ? "[data-design-player] iframe" : "[data-page-fullscreen] iframe")}; true`); },
       report: () => evaluate("window.__page"),
       settled: async () => {
         let last = "", same = 0;
@@ -96,9 +99,10 @@ export async function withPageUi(page: { title: string; html: string; fixture: s
       },
     };
     await kit.viewport(1440, 900);
+    await kit.within("canvas");
     await evaluate(`(() => {
       window.addEventListener('message', function (event) {
-        var frame = document.querySelector('[data-page-fullscreen] iframe');
+        var frame = document.querySelector(window.__frame);
         if (frame && event.source === frame.contentWindow && event.data?.fixture === ${JSON.stringify(page.fixture)}) window.__page = event.data;
       });
       return true;
