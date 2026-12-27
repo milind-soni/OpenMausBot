@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { quotaResend } from "./host/quota-switch.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
 import { createCoordinator, type Coordinator, type HostTurnResult } from "./coordinator.ts";
@@ -130,7 +131,7 @@ describe("quota switch", () => {
     store = new Store(defaultSelection);
     bot = store.patchBot(store.createBot().id, { name: "Wren", modelSelection: defaultSelection() })!;
     engines = [engine("claude", "claudeAgent", "Claude"), engine("codex", "codex", "Codex"), engine("kimi", "kimiAgent", "Kimi")];
-    resend = vi.fn<QuotaSwitchDeps["resend"]>(async () => undefined);
+    resend = vi.fn<QuotaSwitchDeps["resend"]>(async () => ({ dispatched: Promise.resolve(true) }));
     gate = vi.fn<QuotaSwitchDeps["gate"]>((_thread, selection) => switchRefusal ? { ok: false, error: switchRefusal } : { ok: true, selection });
     switchRefusal = undefined;
     enabled = true;
@@ -201,6 +202,21 @@ describe("quota switch", () => {
       coordinator.endTurn(turn.id, { ok: false, text: why });
       return ranOut(turn, why);
     };
+
+    it("keeps the reset warning when the backup accepts the message but fails during dispatch", async () => {
+      resend.mockImplementationOnce(quotaResend(async ({ threadId, onDispatch }) => {
+        queueMicrotask(() => onDispatch!(false));
+        return { threadId };
+      }));
+      expect(await limited({ messageId: said("please continue") })).toBeNull();
+      expect(resend).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts a queued backup without waiting for a provider to start", async () => {
+      resend.mockImplementationOnce(quotaResend(async ({ threadId }) => ({ threadId, queued: true })));
+      const messageId = said("please continue");
+      expect(await limited({ messageId })).toMatchObject({ id: messageId });
+    });
 
     it("does not report a continuation when resending on the backup fails", async () => {
       resend.mockRejectedValueOnce(new Error("busy"));
