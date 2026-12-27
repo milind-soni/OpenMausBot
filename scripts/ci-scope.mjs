@@ -57,7 +57,7 @@ export const AREA_CHECKS = {
 /** Tests outside src/, scripts/ and electron/ that load a renderer file (beyond SRC_OUTSIDE_RENDERER) or read one by its
  * path; with them in "web-tests", a renderer change runs every test that can see it. */
 export const RENDERER_TESTS_ELSEWHERE = [
-  "server/app-settings/places.test.ts",
+  "server/app-settings/places.test.ts", "server/bot-change-frames.e2e.test.ts",
   "server/browser/chrome/host-setup.test.ts",
   "server/built-in-instances.test.ts",
   "server/cancelled-turn.e2e.test.ts",

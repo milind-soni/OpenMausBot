@@ -295,7 +295,7 @@ type BotRecord = {
     await expect.poll(() => cardOrder("Delivery")).toEqual(originalOrder);
     await ui("press", "--keys", "Alt+ArrowDown");
     await expect.poll(() => cardOrder("Delivery")).toEqual(reordered);
-    expect(await bots()).toEqual(beforeReorder);
+    expect(await bots()).toEqual(beforeReorder.map((bot) => ({ ...bot, asOf: expect.any(String) })));
     expect(await messages(ben.id)).toEqual(transcript);
     receipts.order = await cardOrder("Delivery");
     const beforeArrange = await teamPosition("Delivery");

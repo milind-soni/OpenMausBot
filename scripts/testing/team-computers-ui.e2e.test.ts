@@ -144,7 +144,7 @@ type Computer = { id: string; name: string; section: string | null; state: strin
     await expect.poll(snapshot).toContain('alertdialog "Assign Engineering desktop to Research?"');
     await click("Assign desktop");
     await expect.poll(async () => (await record(machine.id))?.section).toBe("Research");
-    expect((await api("GET", "/api/bots?messages=10")).bots).toEqual(before);
+    expect((await api("GET", "/api/bots?messages=10")).bots).toEqual(before.map((bot: object) => ({ ...bot, asOf: expect.any(String) })));
     expect(JSON.parse(readFileSync(join(fixture.dataDir, "team-computers.json"), "utf8")).computers)
       .toContainEqual(expect.objectContaining({ id: machine.id, section: "Research", name: machine.name }));
     // Wait for each destination before operating controls from the next view.
