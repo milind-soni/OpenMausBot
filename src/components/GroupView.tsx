@@ -148,6 +148,7 @@ export const Transcript = memo(function Transcript({
   emergingId,
   unreadDividerId = null,
   unreadDividerFading = false,
+  timestampBelow = false,
   onReply,
 }: {
   group: Group;
@@ -159,6 +160,7 @@ export const Transcript = memo(function Transcript({
   emergingId?: string | null;
   unreadDividerId?: string | null;
   unreadDividerFading?: boolean;
+  timestampBelow?: boolean;
   onReply: (message: Message) => void;
 }) {
   const dispatch = useStoreDispatch(), store = useStoreRef(), config = useStoreSelector((s) => s.config), focus = useStoreSelector((s) => s.focusMessage);
@@ -208,7 +210,7 @@ export const Transcript = memo(function Transcript({
       message={message} members={members} replyTarget={message.replyToId ? byId.get(message.replyToId) : undefined} joinAbove={join.above} joinBelow={join.below}
       emerging={emerging} eager={eager} onReply={onReply} canReact={canReact} phone={phone} locale={locale} localVoice={localVoice} />
   ) : (
-    <RoomTextMessage groupId={group.id} threadId={group.threadId} dm={Boolean(group.dm)} pinned={group.pinnedMessageId === message.id} working={roomBusy}
+    <RoomTextMessage groupId={group.id} threadId={group.threadId} dm={Boolean(group.dm)} pinned={group.pinnedMessageId === message.id} working={roomBusy} timestampBelow={timestampBelow}
       message={message} members={members} replyTarget={message.replyToId ? byId.get(message.replyToId) : undefined}
       emerging={emerging} eager={eager} onReply={onReply} canReact={canReact} phone={phone} locale={locale} localVoice={localVoice} />
   );
@@ -582,6 +584,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
               emergingId={popping?.id}
               unreadDividerId={unreadDivider.messageId}
               unreadDividerFading={unreadDivider.fading}
+              timestampBelow={inForkPanel}
               onReply={selectReply}
             />
           </TranscriptImageQueueProvider>
