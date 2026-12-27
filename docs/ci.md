@@ -163,6 +163,8 @@ So that files side by side never share a port, each worker picks from its own
 (`server/testing/worker-port.ts`); a test that picks a port some other way can
 meet another file's. Files share the runner's CPU, so test and hook
 timeouts double there, as on Windows (`server/testing/host-timeout.ts`).
+The static job's CI checks and source guards also run four files at a time,
+because every other job waits for that job.
 
 **One server bundle.** More than 500 test files start a real server, and
 loading its thousand source files was half the processor time of each start, on
