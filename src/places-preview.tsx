@@ -44,7 +44,7 @@ const USAGE: Record<typeof usage, { engines: EngineLimit[]; system: SystemResour
   none: { engines: [], system: { memory: { totalBytes: 0, freeBytes: 0 }, cpu: { cores: 0, usedPercent: null }, disk: null, at: 0 } },
   fine: { engines: [
     ai("claude", "Claude", "claude", [{ window: "5-hour", usedPercent: 4, resetsAt: NOW + 2 * HOUR }, { window: "weekly", usedPercent: 12, resetsAt: NOW + 60 * HOUR }]),
-    ai("codex", "Codex", "codex", [{ window: "5-hour", usedPercent: 0, resetsAt: NOW + 4 * HOUR }, { window: "weekly", usedPercent: 4, resetsAt: NOW + 148 * HOUR }]),
+    ai("codex", "Codex", "codex", [{ window: "weekly", usedPercent: 4, resetsAt: NOW + 148 * HOUR }]),
     ai("antigravity", "Antigravity", "antigravity", [{ window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Gemini Models" }, { window: "weekly", usedPercent: 1, resetsAt: NOW + 116 * HOUR, meter: "Gemini Models" },
       { window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Claude and GPT models" }, { window: "weekly", usedPercent: 38, resetsAt: NOW + 53 * HOUR, meter: "Claude and GPT models" }]),
   ], system: { memory: { totalBytes: 48 * GB, freeBytes: 27.4 * GB }, cpu: { cores: 18, usedPercent: 7 }, disk: { totalBytes: 994.6 * GB, freeBytes: 387.9 * GB }, at: NOW } },
@@ -59,7 +59,7 @@ const USAGE: Record<typeof usage, { engines: EngineLimit[]; system: SystemResour
     { ...ai("codex", "Codex", "codex", [{ window: "5-hour", usedPercent: 100, resetsAt: NOW + 40 * 60_000 }, { window: "weekly", usedPercent: 100, resetsAt: NOW + 53 * HOUR }]), blocked: true, held: true },
     ai("antigravity", "Antigravity", "antigravity", [{ window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Gemini Models" }, { window: "weekly", usedPercent: 99, resetsAt: NOW + 116 * HOUR, meter: "Gemini Models" },
       { window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Claude and GPT models" }, { window: "weekly", usedPercent: 38, resetsAt: NOW + 53 * HOUR, meter: "Claude and GPT models" }]),
-  ], system: { memory: { totalBytes: 48 * GB, freeBytes: 4.4 * GB }, cpu: { cores: 18, usedPercent: 86 }, disk: { totalBytes: 994.6 * GB, freeBytes: 0.3 * GB }, at: NOW } },
+  ], system: { memory: { totalBytes: 48 * GB, freeBytes: 4.4 * GB }, cpu: { cores: 18, usedPercent: 5 }, disk: { totalBytes: 994.6 * GB, freeBytes: 12.9 * GB }, at: NOW } },
 };
 const said = (id: string, minutes: number, text: string): Message => ({ id, at: AT + minutes * 60_000, role: "bot", kind: "text", text }) as Message;
 const bot = (id: string, name: string, color: string, title: string, line: string, over: Partial<Bot> = {}): Bot => ({
@@ -125,7 +125,7 @@ Object.assign(window, { ogb: {
   },
   workspaces: { places: async () => (covered ? { places: [], add: rail.add } : rail), state: async () => ({ local: true, name: "This computer" }), menu: async () => { log("server menu"); }, open: async () => {}, add: async () => {},
     together: async (on: boolean) => on, recolor: async () => "saved", rename: async () => true, onChanged: () => () => {} },
-  rail: { expand: async () => {}, onSkin: () => () => {}, state: async () => ({ available: !covered, hidden: false }), onState: () => () => {}, setHidden: async (hidden: boolean) => ({ available: !covered, hidden }),
+  rail: { act: async (action: string) => log("settings", action), expand: async () => {}, onSkin: () => () => {}, state: async () => ({ available: !covered, hidden: false }), onState: () => () => {}, setHidden: async (hidden: boolean) => ({ available: !covered, hidden }),
     onUnread: (callback: (unread: boolean | null) => void) => { callback(false); return () => {}; } },
 } });
 
@@ -136,6 +136,9 @@ window.fetch = async (input, init) => {
   if (!path.startsWith("/api/")) return realFetch(input, init);
   if (making && path === `/api/places/${MINI}/bots`) { log("made", init?.body); madeOnMini(); return Response.json({ bot: nova }, { status: 201 }); }
   if (making && path === `/api/bots/${encodeURIComponent(nova.id)}`) return Response.json({ bot: nova });
+  if (usage !== "none" && path === "/api/instances") return Response.json({ instances: USAGE[usage].engines.map(({ engine }) => ({
+    instanceId: engine, snapshot: { authenticated: true, account: { email: "sam@example.com" } },
+  })) });
   if (usage !== "none" && path === "/api/limit-resets") return Response.json({ checkedAt: NOW, engines: USAGE[usage].engines });
   if (usage !== "none" && path === "/api/diagnostics/system") return Response.json(USAGE[usage].system);
   return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });

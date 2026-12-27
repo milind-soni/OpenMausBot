@@ -29,7 +29,7 @@ function FootButtons({ view }: { view: FootView }) {
   const helpLabel = t("sidebar.menu.helpShort");
   const mapLabel = t("sidebar.nav.teamMap");
   return (
-    <div data-rail-shortcuts="" className="flex shrink-0 flex-col items-center gap-2">
+    <div data-rail-shortcuts="" className="group/shortcuts flex shrink-0 flex-col items-center gap-2">
       <button type="button" data-sidebar-shortcut="team-map" aria-label={mapLabel} title={mapLabel} onClick={() => railAct("team-map")} className={buttonClass()}>
         <UsersRound size={16} aria-hidden="true" />
       </button>
@@ -59,7 +59,7 @@ function FootButtons({ view }: { view: FootView }) {
 }
 
 /** What the foot asks the page beside it to open; main accepts only these (RAIL_ACTIONS, electron/chrome-rail.mjs). */
-type RailAction = "team-map" | "plan" | "announcements" | "shortcuts" | "about";
+type RailAction = import("../../electron/chrome-rail.mjs").RailAction;
 const railAct = (action: RailAction) => void window.ogb?.rail?.act?.(action)?.catch(() => {});
 
 /** The window rail's foot, on the rail's own page: what it opens, it asks the page beside it to open (RailFootRelay), and
@@ -96,7 +96,7 @@ export function RailFootRelay() {
   const [about, setAbout] = useState(false);
   useEffect(() => window.ogb?.rail?.onAct?.((action) => {
     if (action === "team-map") dispatch({ type: "showTeamMap" });
-    else if (action === "plan") dispatch({ type: "toggleAppSettings", open: true, section: "plan" });
+    else if (action === "plan" || action === "usage" || action === "storage") dispatch({ type: "toggleAppSettings", open: true, section: action });
     else if (action === "announcements") dispatch({ type: "showAnnouncements" });
     else if (action === "shortcuts") dispatch({ type: "toggleShortcuts", open: true });
     else setAbout(true);

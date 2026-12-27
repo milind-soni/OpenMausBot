@@ -18,10 +18,10 @@ const reading: SystemResources = { memory: { totalBytes: 48 * GB, freeBytes: 4.4
 
 it("lists memory, CPU and disk as whole percents used, and keeps a part with no reading as null", () => {
   const rows = resourceRows(reading);
-  expect(rows.map((row) => [row.kind, row.usedPercent])).toEqual([["memory", 91], ["cpu", 5], ["disk", 99]]);
-  expect(fullest(rows)).toBe(99);
-  expect(resourceRows({ ...reading, cpu: { cores: 18, usedPercent: null }, disk: null }).map((row) => row.usedPercent), "CPU before two reads, a disk that could not be read").toEqual([91, null, null]);
-  expect(fullest(resourceRows({ ...reading, cpu: { cores: 18, usedPercent: null }, disk: null }))).toBe(91);
+  expect(rows.map((row) => [row.kind, row.usedPercent])).toEqual([["memory", 90], ["cpu", 5], ["disk", 98]]);
+  expect(fullest(rows)).toBe(98);
+  expect(resourceRows({ ...reading, cpu: { cores: 18, usedPercent: null }, disk: null }).map((row) => row.usedPercent), "CPU before two reads, a disk that could not be read").toEqual([90, null, null]);
+  expect(fullest(resourceRows({ ...reading, cpu: { cores: 18, usedPercent: null }, disk: null }))).toBe(90);
   expect(fullest([{ usedPercent: null }, { usedPercent: null }])).toBeNull();
   expect(resourceRows({ ...reading, disk: { totalBytes: GB, freeBytes: 0 } })[2]!.usedPercent, "a disk that is full").toBe(100);
 });
@@ -32,8 +32,8 @@ it("says the bytes to one decimal and terabytes past 1024 GB, and a line for a s
   expect(sizeWords(48 * GB)).toBe("48.0 GB");
   expect(sizeWords(2.5 * 1024 ** 4)).toBe("2.50 TB");
   const rows = resourceRows(reading);
-  expect(computerLine(rows)).toBe("This computer, Memory 91% used, CPU 5% used, Disk 99% used");
-  expect(computerLine([{ kind: "memory", usedPercent: 91 }, { kind: "cpu", usedPercent: null }, { kind: "disk", usedPercent: null }])).toBe("This computer, Memory 91% used");
+  expect(computerLine(rows)).toBe("This computer, Memory 90% used, CPU 5% used, Disk 98% used");
+  expect(computerLine([{ kind: "memory", usedPercent: 90 }, { kind: "cpu", usedPercent: null }, { kind: "disk", usedPercent: null }])).toBe("This computer, Memory 90% used");
 });
 
 it("reads now and again while enabled and the page is in sight, and stops asking at an answer that says there is nothing to read", async () => {

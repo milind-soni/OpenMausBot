@@ -15,6 +15,7 @@ const roots: Root[] = [];
 afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => { root.unmount(); });
   document.body.innerHTML = "";
+  localStorage.removeItem("rail.computer.pinned");
   vi.unstubAllGlobals();
 });
 
@@ -39,6 +40,10 @@ async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claud
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://127.0.0.1");
     asked.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
+    if (url.pathname === "/api/instances") return Response.json({ instances: [
+      { instanceId: "claude", snapshot: { authenticated: true, account: { email: "other@example.com" } } },
+      { instanceId: "antigravity", snapshot: { authenticated: true, account: { email: "sam@example.com" } } },
+    ] });
     if (url.pathname === SYSTEM_RESOURCES_PATH) return Response.json(reading);
     if (url.pathname === "/api/limit-resets") return Response.json({ checkedAt: NOW, engines: limits });
     return Response.json({});
@@ -53,15 +58,15 @@ async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claud
   return { host, root, onMenu, asked, press, askedLimits: () => asked.filter((line) => line.includes("/api/limit-resets")) };
 }
 
-it("draws one ring per AI that reports its limits, then one for this computer, each filled with the fullest share used", async () => {
+it("draws a computer ring for the busiest resource and rings for each AI with a reported allowance", async () => {
   const { host } = await draw(true);
-  expect(kinds(host), "in the report's order; an AI that reports no usage has none").toEqual(["claude", "antigravity", "codex", "computer"]);
+  expect(kinds(host), "in the report's order; an AI that reports no usage has none").toEqual(["computer", "claude", "antigravity", "codex"]);
   const dial = (kind: string) => host.querySelector(`[data-rail-usage="${kind}"] [data-usage-dial]`)!.getAttribute("data-usage-dial");
   expect(dial("claude"), "quiet while there is room").toBe("ok");
   expect(dial("codex"), "at its limit").toBe("full");
-  expect(dial("computer"), "its disk is near full").toBe("near");
+  expect(dial("computer"), "its disk is at least 90%").toBe("full");
   expect(host.querySelector<HTMLButtonElement>('[data-rail-usage="claude"] button')!.getAttribute("aria-label")).toMatch(/^Claude: 41% used, resets /);
-  expect(host.querySelector<HTMLButtonElement>('[data-rail-usage="computer"] button')!.getAttribute("aria-label")).toBe("This computer, Memory 91% used, CPU 5% used, Disk 99% used");
+  expect(host.querySelector<HTMLButtonElement>('[data-rail-usage="computer"] button')!.getAttribute("aria-label")).toBe("This computer, Memory 90% used, CPU 5% used, Disk 98% used");
   expect(host.querySelector('[data-rail-usage="claude"] button')!.getAttribute("title")).toBe(host.querySelector('[data-rail-usage="claude"] button')!.getAttribute("aria-label"));
 });
 
@@ -111,11 +116,11 @@ it("the computer's rows say what is used of its memory, its cores and its disk",
   await press('[data-rail-usage="computer"] button');
   const sheet = host.querySelector<HTMLElement>("[role='dialog'][aria-label='This computer']")!;
   expect([...sheet.querySelectorAll("[data-rail-usage-resource]")].map((row) => [row.getAttribute("data-rail-usage-resource"), row.querySelector("[data-rail-usage-percent]")?.getAttribute("data-rail-usage-percent") ?? null]))
-    .toEqual([["memory", "near"], ["cpu", "ok"], ["disk", "near"]]);
+    .toEqual([["memory", "full"], ["cpu", "ok"], ["disk", "full"]]);
   const words = [...sheet.querySelectorAll("[data-rail-usage-resource]")].map((row) => row.textContent);
-  expect(words[0]).toContain("Memory91% used43.6 GB of 48.0 GB");
+  expect(words[0]).toContain("Memory90% used43.6 GB of 48.0 GB");
   expect(words[1]).toContain("CPU5% used18 cores");
-  expect(words[2]).toContain("Disk99% used981.7 GB of 994.6 GB · 12.9 GB free");
+  expect(words[2]).toContain("Disk98% used981.7 GB of 994.6 GB · 12.9 GB free");
 });
 
 it("another place on screen: no ring, and nothing read", async () => {
@@ -127,5 +132,42 @@ it("another place on screen: no ring, and nothing read", async () => {
 it("past four AIs the fullest four keep the rings, fullest first", async () => {
   const engine = (id: string, usedPercent: number): EngineLimit => ({ ...claude, engine: id, name: id.toUpperCase(), usedPercent, windows: [usage("weekly", usedPercent, NOW + 60 * HOUR)] });
   const { host } = await draw(true, [engine("a", 10), engine("b", 95), engine("c", 20), engine("d", 30), engine("e", 40)]);
-  expect(kinds(host)).toEqual(["b", "e", "d", "c", "computer"]);
+  expect(kinds(host)).toEqual(["computer", "b", "e", "d", "c"]);
+});
+
+it("matches the fill to the allowance left and reveals only the requested account on a press", async () => {
+  const { host, asked, press } = await draw(true);
+  await press('[data-rail-usage="antigravity"] button');
+  const tracks = host.querySelectorAll<HTMLElement>("[data-rail-usage-track]");
+  expect([...tracks].map((track) => track.style.width)).toEqual(["100%", "99%", "100%", "38%"]);
+  expect(host.querySelectorAll('[data-rail-usage="antigravity"] [data-usage-dial]')).toHaveLength(2);
+  expect(asked).not.toContain("GET /api/instances");
+  await press('[aria-label="Show account email"]');
+  expect(host.textContent).toContain("sam@example.com");
+  expect(host.textContent).not.toContain("other@example.com");
+  await press('[aria-label="Hide account email"]');
+  expect(host.textContent).not.toContain("@example.com");
+});
+
+it("keeps the computer pin and uses the rail bridge to open Storage and Usage", async () => {
+  const send = vi.fn(async () => {});
+  vi.stubGlobal("ogb", { rail: { act: send } });
+  const { host, press } = await draw(true);
+  await press('[data-rail-usage="computer"] button');
+  await press('[role="switch"]');
+  expect(localStorage.getItem("rail.computer.pinned")).toBe("yes");
+  await press('[aria-label="Storage"]');
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(send).toHaveBeenLastCalledWith("storage");
+  await press('[data-rail-usage="claude"] button');
+  await press('[aria-label="Usage"]');
+  expect(send).toHaveBeenLastCalledWith("usage");
+});
+
+it("releases the expanded window when the open engine disappears", async () => {
+  const { host, onMenu, press } = await draw(true);
+  await press('[data-rail-usage="claude"] button');
+  await act(async () => { rememberLimits({ checkedAt: NOW, engines: [codex] }); });
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(onMenu).toHaveBeenLastCalledWith(false);
 });

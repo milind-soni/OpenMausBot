@@ -32,7 +32,7 @@ export interface ResourceRow {
   usedPercent: number | null;
 }
 
-const percent = (part: number, whole: number): number | null => (whole > 0 ? Math.round(Math.min(100, Math.max(0, (100 * part) / whole))) : null);
+const percent = (part: number, whole: number): number | null => (whole > 0 ? Math.floor(Math.min(100, Math.max(0, (100 * part) / whole))) : null);
 
 /** Memory, CPU and disk, in the order the sheet lists them. */
 export function resourceRows(answer: SystemResources): ResourceRow[] {
@@ -67,6 +67,7 @@ const isResources = (value: unknown): value is SystemResources => {
   if (typeof value !== "object" || value === null) return false;
   const { memory, cpu, disk } = value as Partial<SystemResources>;
   return typeof memory?.totalBytes === "number" && typeof memory.freeBytes === "number" && typeof cpu?.cores === "number"
+    && (cpu.usedPercent === null || typeof cpu.usedPercent === "number")
     && (disk === null || (typeof disk?.totalBytes === "number" && typeof disk.freeBytes === "number"));
 };
 
@@ -90,16 +91,17 @@ export function useSystemResources({ enabled, everyMs }: SystemReadOptions): { s
   useEffect(() => {
     if (!enabled) return;
     let active = true, nothing = false;
+    let pending: Promise<void> | undefined;
     const ask = () => {
       if (nothing) return Promise.resolve();
-      return asAdmin(SYSTEM_RESOURCES_PATH, () => api<unknown>(SYSTEM_RESOURCES_PATH, { background: true }), null)
+      return pending ??= asAdmin(SYSTEM_RESOURCES_PATH, () => api<unknown>(SYSTEM_RESOURCES_PATH, { background: true }), null)
         .then((answer) => {
           if (!active) return;
           if (isResources(answer)) setState({ status: "ready", answer });
           else { nothing = true; setState((last) => (last.status === "none" ? last : { status: "none" })); }
         }, (cause: unknown) => {
           if (active && nothingToRead(cause)) { nothing = true; setState((last) => (last.status === "none" ? last : { status: "none" })); }
-        });
+        }).finally(() => { pending = undefined; });
     };
     read.current = ask;
     void ask();

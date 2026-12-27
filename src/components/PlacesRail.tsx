@@ -559,7 +559,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
       </button>}
     </div>
     {chrome && <div data-rail-foot className="mt-auto flex flex-col items-center pb-3 pt-2" style={noDrag}>
-      <RailFoot onMenu={setFootMenu} thisComputer={places.some((place) => place.active && place.kind === "computer")} />
+      <RailFoot onMenu={setFootMenu} thisComputer={!openingId && state.places.some((place) => place.active && place.kind === "computer")} />
     </div>}
     {sheets}
     {veil && <div role="status" data-rail-veil style={drag} className="absolute inset-y-0 left-full z-40 flex w-[calc(100vw-2.25rem)] flex-col items-center justify-center gap-3 bg-panel text-[13px] text-ink-secondary">
