@@ -535,7 +535,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET", "POST", "DELETE"], path: /^\/api\/telegram$/ },
   { methods: ["GET"], path: /^\/api\/team\/(?:my-connections|rules)$/ },
   { methods: ["POST"], path: /^\/api\/team\/my-connections\/(?:apps\/[\w-]{1,64}\/connect|mcp\/[a-z][a-z0-9_-]{0,31}\/sign-in)$/ },
-  { methods: ["PUT"], path: /^\/api\/team\/my-connections\/mcp\/[a-z][a-z0-9_-]{0,31}\/key$/ },
+  { methods: ["PUT"], path: /^\/api\/team\/my-connections\/mcp\/[a-z][a-z0-9_-]{0,31}\/(?:key|bound-key)$/ },
   { methods: ["DELETE"], path: /^\/api\/team\/my-connections\/(?:apps\/[\w-]{1,64}|mcp\/[a-z][a-z0-9_-]{0,31})$/ },
   // a Team Cloud member's own saved secrets, by name only: the handler lists and deletes the session's own alone (routes/vault.ts)
   { methods: ["GET"], path: /^\/api\/vault$/ },
