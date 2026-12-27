@@ -53,6 +53,33 @@ describe("limit-reset routines", () => {
     expect(h.manager.hasActiveRuns()).toBe(true);
   });
 
+  it("stops preparing a queued startup run while its reset clock is blocked", async () => {
+    let blocked = false;
+    const h = harness(() => blocked ? "Choose a time" : undefined);
+    h.create("every_reset", { runOnStartup: true });
+    const signals: AbortSignal[] = [];
+    const manager = new RoutineManager({ ...h.options, prepareRun: (_run, signal) => {
+      signals.push(signal);
+      return new Promise<null>(() => {});
+    } });
+    manager.start();
+    try {
+      await manager.tick();
+      expect(signals).toHaveLength(1);
+      blocked = true;
+      await manager.tick();
+      expect(signals[0]!.aborted).toBe(true);
+      expect(manager.nextDueAt()).toBeNull();
+      expect(manager.wakeHold().hold).toBe(false);
+      expect(signals).toHaveLength(1);
+      blocked = false;
+      await manager.tick();
+      expect(signals).toHaveLength(2);
+    } finally {
+      manager.stop();
+    }
+  });
+
   it("holds a scheduled retry until the reset clock is supported again", async () => {
     let blocked = false;
     const h = harness(() => blocked ? "Choose a time" : undefined);

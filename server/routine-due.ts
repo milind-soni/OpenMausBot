@@ -6,7 +6,7 @@ import { codeFirst } from "./routine-check-pacing.ts";
 
 export function schedulableRuns(routines: readonly Routine[], runs: readonly RoutineRun[], warning: (schedule: Routine["schedule"]) => string | undefined) {
   const blocked = new Set(routines.filter(routine => warning(routine.schedule)).map(routine => routine.id));
-  return blocked.size ? runs.filter(run => run.status !== "queued" || (run.triggerSource ?? (run.manual ? "manual" : "schedule")) !== "schedule" || !blocked.has(run.routineId)) : runs;
+  return blocked.size ? runs.filter(run => run.status !== "queued" || (run.triggerSource ?? (run.manual ? "manual" : "schedule")) === "manual" || !blocked.has(run.routineId)) : runs;
 }
 
 type Due = Pick<Routine, "enabled" | "nextRunAt" | "checks" | "wakeAt" | "checkedAt"> & Partial<Pick<Routine, "id" | "createdAt" | "script" | "scriptRun">>;
