@@ -181,7 +181,11 @@ async function withConversions<T>(shadow: string, env: NodeJS.ProcessEnv, work: 
     copyFileSync(join(env.GIT_DIR!, "config"), join(dir, "config"));
     return await work({ ...env, GIT_DIR: dir, GIT_OBJECT_DIRECTORY: join(env.GIT_DIR!, "objects") });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Windows can hold a file git just closed; the next use removes the folder, and the files are already back.
+    }
   }
 }
 
