@@ -18,7 +18,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMessage, insideDirSet, removeStagedExclusions, untrackedExcludes, type ExcludedFile } from "./checkpoints-excludes.ts";
 import { DATA_DIR } from "./config.ts";
 import type { DigestFiles } from "../shared/digest.ts";
-import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
+import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, forgetLeftCollection, isQuiescing, leaveCollection, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 export { STALE_PACK_TEMP_MS, serializeWorktree } from "./checkpoints-worktree.ts";
 import { execFileInGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
@@ -344,6 +344,7 @@ async function outlastCollection(shadow: string): Promise<void> {
     return;
   }
   const now = () => Math.floor(Date.now() / 1000);
+  owedFromLastRun.add(shadow);
   // A second from a clock since set back is not waited for.
   if (Number.isSafeInteger(until) && until - now() <= 2) while (now() <= until) await sleep(100);
   rmSync(marker, { force: true });
@@ -366,11 +367,11 @@ async function makeShadow(shadow: string, cwd: string): Promise<void> {
 }
 
 // Pins outlive a crashed process, so the first use of a shadow in this process drops every leftover pin.
-const droppedPins = new Set<string>();
+const owedFromLastRun = new Set<string>();
 async function sweepLiveRefs(cwd: string, env: NodeJS.ProcessEnv, shadow: string): Promise<void> {
   const stale = (await runGit(["for-each-ref", "--format=%(refname)", LIVE_REFS], cwd, env)).split("\n").filter(Boolean);
   for (const ref of stale) await runGit(["update-ref", "-d", ref], cwd, env);
-  if (stale.length > 0) droppedPins.add(shadow);
+  if (stale.length > 0) owedFromLastRun.add(shadow);
 }
 
 /** A shadow's first use in this process, whole or not at all: nothing here is stopped part-way by a turn's or a
@@ -698,7 +699,7 @@ const owedCollections = new Map<string, number>();
 /** The pack baseline a due collection set aside, put back when that collection fails. */
 const baselineBeforeCollection = new Map<string, number | undefined>();
 
-/** Held until that turn's settled diff is queued or its pin is released, whichever comes first. */
+/** Held until a turn's pin is released, or its settled diff is done when that diff does not leave it to the release. */
 const pendingCollections = new Map<string, (stop: AbortController) => Promise<void>>();
 
 /** A collection waiting its turn in the folder's queue or running; a snapshot or a settled diff stops it. */
@@ -744,7 +745,7 @@ function resumeYieldedCollections(worktree: string): void {
 }
 
 async function collectionDue(shadow: string, result: CommitResult, cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const freed = droppedPins.delete(shadow) || result.compacted;
+  const freed = owedFromLastRun.delete(shadow) || result.compacted;
   if (!result.advanced && !freed) return false;
   const commits = (commitsSinceGc.get(shadow) ?? 0) + (result.advanced ? 1 : 0);
   commitsSinceGc.set(shadow, commits);
@@ -795,13 +796,15 @@ async function collectObsolete(shadow: string, cwd: string, env: NodeJS.ProcessE
         });
         owedCollections.delete(shadow);
         baselineBeforeCollection.delete(shadow);
+        forgetLeftCollection(shadow);
       } catch (e) {
         if (stop.signal.aborted && !pendingCollections.has(shadow)) {
           pendingCollections.set(shadow, (again) => collectObsolete(shadow, cwd, env, again));
         }
         throw e;
       } finally {
-        rmSync(marker, { force: true });
+        // One stopped to make way leaves its marker, so a server that quits before it ran again still owes it at the next start.
+        if (!pendingCollections.has(shadow)) rmSync(marker, { force: true });
       }
     });
   } catch (e) {
@@ -923,15 +926,14 @@ export async function release(botId: string, cwd: string, pin: string): Promise<
     if (!existsSync(join(shadow, ".git", "HEAD"))) return;
     const env = gitEnv(shadow, worktree);
     const held = heldPins.get(shadow)?.delete(pin) ?? false;
+    // The collection this turn's snapshot held runs now, also when its pin could not be dropped.
     await serialize(shadow, async () => {
       const unpin = () => runGit(["update-ref", "-d", liveRef(pin)], worktree, env);
       await unpin().catch(async () => {
         await clearStaleLocks(shadow, 0);
         await unpin();
       });
-    });
-    // A turn that ended without a settled diff: the collection its snapshot held runs now.
-    if (held) releaseCollection(shadow, worktree);
+    }).finally(() => { if (held) releaseCollection(shadow, worktree); });
   } catch (e) {
     console.warn(`checkpoint pin not released for bot ${botId}: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -939,7 +941,8 @@ export async function release(botId: string, cwd: string, pin: string): Promise<
 
 export type CheckpointDiff = Pick<DigestFiles, "changed" | "added" | "deleted" | "truncated">;
 
-export async function diffWorkingTree(botId: string, cwd: string, fromHash: string, signal?: AbortSignal): Promise<CheckpointDiff | null> {
+/** With `pin`, a due collection is left to release(pin), so the caller can keep `fromHash` before any collection runs. */
+export async function diffWorkingTree(botId: string, cwd: string, fromHash: string, signal?: AbortSignal, opts?: { pin?: string }): Promise<CheckpointDiff | null> {
   if (signal?.aborted || !COMMIT_HASH.test(fromHash)) return null;
   if (!(await gitAvailable())) return null;
   const folder = usableFolder(botId, cwd);
@@ -983,7 +986,8 @@ export async function diffWorkingTree(botId: string, cwd: string, fromHash: stri
   } finally {
     resumeYieldedCollections(worktree);
     // The collection this turn's snapshot left pending runs behind this diff once foreground holds clear.
-    releaseCollection(shadow, worktree);
+    const left = opts?.pin !== undefined && heldPins.get(shadow)?.has(opts.pin) && pendingCollections.has(shadow) && leaveCollection(shadow, GC_EVERY_COMMITS);
+    if (!left) releaseCollection(shadow, worktree);
   }
 }
 
