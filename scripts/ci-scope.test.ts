@@ -22,7 +22,7 @@ const ALL = ["macos-latest", "ubuntu-latest", "windows-latest"];
 const PR = ["ubuntu-latest", "windows-latest"];
 const LINUX = ["ubuntu-latest"];
 const MAIN = ["ubuntu-latest", "windows-latest"];
-const SERVER_JOBS = ["build", "vitest", "packaged-server", "electron-smokes", "foss", "browser-identity", "browser-driver"];
+const SERVER_JOBS = ["build", "vitest", "packaged-server", "electron-smokes", "foss", "browser-identity", "browser-driver", "perf-counters"];
 /** Every vitest entry leaves out what static runs, and a Windows one outside the full lane the tests that read nothing of
  * the machine. */
 const GUARDS = SOURCE_GUARD_SKIP.join(" ");
@@ -95,6 +95,8 @@ describe("vitest matrix", () => {
     expect([count("ubuntu-latest"), count("windows-latest"), count("macos-latest")]).toEqual([8, 4, 5]);
     expect(include.find((entry) => entry.os === "windows-latest" && entry.shard === 4))
       .toEqual({ os: "windows-latest", part: "shard 4/4", shard: 4, shards: 4, files: "", skip: `${GUARDS} ${ANY_MACHINE}`, e2e: "host", node_tests: false, workers: 4 });
+    expect(include.find((entry) => entry.os === "macos-latest" && entry.shard === 5))
+      .toEqual({ os: "macos-latest", part: "shard 5/5", shard: 5, shards: 5, files: "", skip: GUARDS, e2e: "host", node_tests: false, workers: 2 });
     expect(include.filter((entry) => entry.node_tests).map((entry) => [entry.os, entry.shard]))
       .toEqual([["macos-latest", 1], ["ubuntu-latest", 1], ["windows-latest", 1]]);
     expect(include.filter((entry) => entry.e2e === "all").every((entry) => entry.os === "ubuntu-latest")).toBe(true);
@@ -307,12 +309,12 @@ describe("CI path scope", () => {
 
   it("runs the build, the renderer's tests on two shards and the renderer smoke for a renderer change", () => {
     expect(selectCiScope(["src/App.tsx", "public/icon.svg", "cloud-buy-preview.html", "docs/guide.md"]))
-      .toEqual({ areas: ["docs", "web"], checks: ["build", "docs-tests", "ui-smoke", "web-tests"] });
+      .toEqual({ areas: ["docs", "web"], checks: ["build", "docs-tests", "perf-counters", "ui-smoke", "web-tests"] });
   });
 
   it.each(WEB_SHARED.map((file) => [file]))("runs every Linux shard for %s, which tests outside the renderer load", (file) => {
-    expect(selectCiScope([file])).toEqual({ areas: ["web-shared"], checks: ["build", "linux-tests", "ui-smoke"] });
-    expect(selectCiScope(["src/App.tsx", file]).checks).toEqual(["build", "linux-tests", "ui-smoke", "web-tests"]);
+    expect(selectCiScope([file])).toEqual({ areas: ["web-shared"], checks: ["build", "linux-tests", "perf-counters", "ui-smoke"] });
+    expect(selectCiScope(["src/App.tsx", file]).checks).toEqual(["build", "linux-tests", "perf-counters", "ui-smoke", "web-tests"]);
   });
 
   it("runs the locale tests alone for translations, their tests and their hashes", () => {
@@ -368,7 +370,7 @@ describe("CI path scope", () => {
 
   it("selects every area's checks for a change across areas, and the Linux shards for the renderer's and the locale tests together", () => {
     expect(selectCiScope(["src/App.tsx", "src/locales/de.json", "cloudflare/control-plane/src/index.ts"]))
-      .toEqual({ areas: ["control-plane", "locales", "web"], checks: ["build", "control-plane", "linux-tests", "ui-smoke"] });
+      .toEqual({ areas: ["control-plane", "locales", "web"], checks: ["build", "control-plane", "linux-tests", "perf-counters", "ui-smoke"] });
   });
 
   it.each([["scripts/ci-scope.mjs"], ["scripts/ci-import-graph.mjs"]])(
@@ -408,7 +410,7 @@ describe("CI path scope", () => {
 describe("CI outputs", () => {
   it("runs a renderer change's tests on two Linux shards, with the Electron node tests", () => {
     const out = ciOutputs(selectCiScope(["src/App.tsx"]), PR);
-    expect(out).toMatchObject({ jobs: ["build", "vitest", "ui-smoke"], vitest_os: PR, packaged_server_os: PR });
+    expect(out).toMatchObject({ jobs: ["build", "vitest", "ui-smoke", "perf-counters"], vitest_os: PR, packaged_server_os: PR });
     expect(out.vitest_matrix.include).toEqual([1, 2].map((shard) => ({
       os: "ubuntu-latest", part: `renderer tests ${shard}/2`, shard, shards: 2,
       files: VITEST_SUBSETS["web-tests"].files.join(" "), skip: GUARDS, e2e: "all", node_tests: shard === 1, workers: 4,
@@ -1054,8 +1056,8 @@ describe("CI scope CLI", () => {
   });
 
   it("runs a renderer pull request's tests on Linux, and a translation pull request's locale tests", () => {
-    for (const [source, jobs, oses] of [["src/App.tsx", ["build", "vitest", "ui-smoke"], []], ["src/locales/de.json", ["build", "vitest"], []],
-      ["src/locales/en.json", ["build", "vitest", "ui-smoke"], []]] as const) {
+    for (const [source, jobs, oses] of [["src/App.tsx", ["build", "vitest", "ui-smoke", "perf-counters"], []], ["src/locales/de.json", ["build", "vitest"], []],
+      ["src/locales/en.json", ["build", "vitest", "ui-smoke", "perf-counters"], []]] as const) {
       const { directory, git, base } = fixture(source);
       writeFileSync(join(directory, source), "changed\n");
       git("commit", "--quiet", "-am", "change");

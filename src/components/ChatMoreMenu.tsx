@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Check, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, Pin, PinOff, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Check, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, Pin, PinOff, RotateCcw, Search, Smartphone, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, visibleMessages, type Bot } from "@/state/store";
 import { currentInbox, doneInboxRow, useInboxView } from "@/state/inbox";
 import { wordsAsk } from "./inbox/inbox-view";
@@ -192,6 +192,12 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       label: t(openTask.pinned === true ? "chat.unpinThread" : "chat.pinThread"),
       icon: openTask.pinned === true ? <PinOff size={16} /> : <Pin size={16} />,
       onSelect: () => threadRowActions(profile.id, dispatch).onPin(openTask, openTask.pinned !== true),
+    } satisfies SidebarMenuItem] : []),
+    ...(!placed && !remoteClient && !phoneHeader && hasMessages && !bot.switchingTo ? [{
+      key: "phone-handoff",
+      label: t("result.phone"),
+      icon: <Smartphone size={16} />,
+      onSelect: () => openConversationDialog({ kind: "phone", botId: profile.id, threadId: bot.threadId }),
     } satisfies SidebarMenuItem] : []),
     ...shareItems,
     {

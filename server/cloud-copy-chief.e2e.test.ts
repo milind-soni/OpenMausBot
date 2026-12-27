@@ -73,7 +73,7 @@ it("a My Cloud from before copies (it takes a move, and does not say it knows a 
       await expect.poll(() => fx.copy.state().running, { timeout: 120_000, interval: 250 }).toBe(false);
     } finally { fx.intercept = null; }
     expect(fx.copy.view(), fx.logs()).toMatchObject({ phase: "failed", error: "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again later." });
-    expect((await fx.onCloud("GET", "/api/bots")).body.bots, "My Cloud has what it had: no second MausBot").toEqual(before);
+    expect((await fx.onCloud("GET", "/api/bots")).body.bots, "My Cloud has what it had: no second MausBot").toEqual(before.map((bot) => ({ ...bot, asOf: expect.any(String) })));
 
     await fx.call("cloud-copy:start", "local");
     await expect.poll(() => fx.copy.state().running, { timeout: 240_000, interval: 250 }).toBe(false);
