@@ -350,6 +350,39 @@ describe("managed Companion loopback gateway", () => {
     expect(rebound.port).toBe(address.port);
   });
 
+  it("refuses an Expect nobody knows and closes that connection, and 100-continue still works", async () => {
+    const allocated = endpoint();
+    const target = createHttpServer((request, response) => {
+      let bytes = 0;
+      request.on("data", (chunk) => (bytes += chunk.length)).on("end", () => response.end(`got ${bytes}`));
+    });
+    servers.push(target);
+    await listen(target, allocated.socketPath);
+    const gateway = createCompanionOriginGateway({
+      target: { pid: process.pid, socketPath: allocated.socketPath },
+      originPort: 0,
+    });
+    const { port } = await gateway.start();
+    // After the first answer the body comes a byte at a time. That holds on to a connection the answer didn't close.
+    const send = async (headers) => {
+      const socket = createConnection({ host: "127.0.0.1", port });
+      sockets.push(socket);
+      let reply = "";
+      let timer;
+      socket.on("data", (chunk) => (reply += chunk)).on("error", () => {});
+      socket.once("data", () => (timer = setInterval(() => socket.write("x"), 100)));
+      socket.write(`POST / HTTP/1.1\r\nHost: x\r\n${headers}\r\n\r\n`);
+      await new Promise((resolve) => socket.on("close", resolve));
+      clearInterval(timer);
+      return reply;
+    };
+    expect(await send("Content-Length: 1000\r\nExpect: something-else")).toMatch(/^HTTP\/1\.1 417 /);
+    const upload = await send("Content-Length: 1\r\nExpect: 100-continue\r\nConnection: close");
+    expect(upload).toMatch(/^HTTP\/1\.1 100 Continue\r\n\r\nHTTP\/1\.1 200 /);
+    expect(upload).toContain("got 1");
+    await gateway.close();
+  });
+
   it("ends downstream traffic when the private origin closes mid-response", async () => {
     const allocated = endpoint();
     const target = createHttpServer((_request, response) => {

@@ -13,6 +13,8 @@ export interface GroupRouteDeps {
   visibleFor(auth: RequestAuth): VisibleSet;
   actorKey(auth: RequestAuth & { kind: "session" }): string;
   threadStarters: Pick<ThreadStarters, "set">;
+  /** A Team Cloud: records who made a group, which is then theirs to manage. */
+  groupMade?(auth: RequestAuth, group: GroupRecord): void;
   createChannel(value: unknown, signedIn: boolean): GroupRecord;
   publicGroupState(record: GroupRecord): WireGroup;
   /** A room as this person has read it (a Team Cloud); the room itself anywhere else. */
@@ -59,6 +61,7 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
       const group = createChannel(body, auth.kind === "session" && Boolean(auth.session.email));
       // On a Cloud home whoever opens a room names it (cloudThreadRefusal).
       if (CLOUD_HOME && auth.kind === "session") threadStarters.set(group.threadId, actorKey(auth));
+      deps.groupMade?.(auth, group);
       return json(res, 201, { group: { ...own(publicGroupState(group)), messages: [] } } satisfies RoomCreateResponse);
     }
     if (method === "POST" && path === "/api/groups/default" && deps.ensureDefaultGroup) {
@@ -114,6 +117,7 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
       });
       if ("error" in result) return json(res, result.status, { error: result.error });
       if (CLOUD_HOME && auth.kind === "session") threadStarters.set(result.group.threadId, actorKey(auth));
+      deps.groupMade?.(auth, result.group);
       return json(res, 201, { group: { ...own(publicGroupState(result.group)), messages: [] } } satisfies RoomCreateResponse);
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/setup$/);

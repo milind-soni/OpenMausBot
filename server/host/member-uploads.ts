@@ -29,19 +29,22 @@ export function memberUploads(dataDir: string, person: string): string[] {
 
 /** `member`: the uploader's person key when they are a Team Cloud member, so their uploads are remembered past a restart. */
 export function createUploadOwners(dataDir: string) {
-  const recent = new Map<string, string>();
+  const recent = new Map<string, { uploader: string; pointOwner?: string }>();
   return {
-    note(uploader: string, name: string, member?: string): void {
+    note(uploader: string, name: string, member?: string, pointOwner?: string): void {
       recent.delete(name);
-      recent.set(name, uploader);
+      recent.set(name, { uploader, pointOwner });
       if (recent.size > MAX_RECENT) recent.delete(recent.keys().next().value!);
       if (!member) return;
       const names = memberUploads(dataDir, member).filter((known) => known !== name);
       mkdirSync(join(dataDir, "people", member), { recursive: true, mode: 0o700 });
       writeFileAtomic(uploadsFile(dataDir, member), JSON.stringify([...names, name].slice(-MAX_UPLOADS)), { mode: 0o600 });
     },
+    ownsPoint(owner: string | undefined, name: string): boolean {
+      return !!owner && recent.get(name)?.pointOwner === owner;
+    },
     owns(uploader: string, name: string, member?: string): boolean {
-      return recent.get(name) === uploader || Boolean(member && memberUploads(dataDir, member).includes(name));
+      return recent.get(name)?.uploader === uploader || Boolean(member && memberUploads(dataDir, member).includes(name));
     },
   };
 }
@@ -99,9 +102,14 @@ export function createUploadSenders(dataDir: string, storeDir: string) {
 export function uploadsFor(owners: ReturnType<typeof createUploadOwners>, team: boolean, noted?: (auth: RequestAuth, name: string) => void) {
   const uploaderOf = (auth: RequestAuth) => auth.kind === "session" ? personKey(auth.session)
     : auth.companionDevice ? `companion:${auth.companionDevice}` : "local";
+  const pointOwnerOf = (auth: RequestAuth) => {
+    if (auth.kind === "session") return auth.session.id ? personKey({ id: auth.session.id }) : undefined;
+    return auth.companionDevice ? uploaderOf(auth) : undefined;
+  };
   const teamMemberOf = (auth: RequestAuth) => team && auth.kind === "session" && auth.session.membershipAuthority === "team" ? personKey(auth.session) : undefined;
   return {
-    note: (auth: RequestAuth, name: string) => { owners.note(uploaderOf(auth), name, teamMemberOf(auth)); noted?.(auth, name); },
+    note: (auth: RequestAuth, name: string) => { owners.note(uploaderOf(auth), name, teamMemberOf(auth), pointOwnerOf(auth)); noted?.(auth, name); },
     owns: (auth: RequestAuth, name: string) => owners.owns(uploaderOf(auth), name, teamMemberOf(auth)),
+    ownsPoint: (auth: RequestAuth, name: string) => owners.ownsPoint(pointOwnerOf(auth), name),
   };
 }

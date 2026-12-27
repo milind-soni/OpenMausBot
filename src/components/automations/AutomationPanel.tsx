@@ -182,12 +182,12 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
         {actions.error && <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-[12px] text-danger">{actions.error}</p>}
       </div>
 
-      <div className="grid grid-cols-2 gap-2 border-t border-hairline/40 px-5 py-3.5">
+      {!automation.readOnly && <div className="grid grid-cols-2 gap-2 border-t border-hairline/40 px-5 py-3.5">
         <button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => void actions.runNow(automation)} className={cn(BUTTON, "bg-accent text-accent-ink hover:brightness-110")}><Play size={14} />{actions.busy === `run:${automation.id}` ? t("automations.starting") : t("automations.runNow")}</button>
         {status.state !== "done" && <button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => void actions.toggle(automation)} className={cn(BUTTON, "border border-hairline/50 bg-control text-ink hover:bg-raised-hover")}>{automation.enabled ? <Pause size={14} /> : <Play size={14} />}{automation.enabled ? t("automations.pause") : t("automations.resume")}</button>}
         <button type="button" onClick={onEdit} className={cn(BUTTON, "text-ink hover:bg-raised")}><Pencil size={14} />{t("automations.edit")}</button>
         <button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => void actions.remove(automation, t("automations.deleteConfirm", { sentence })).then((gone) => { if (gone) onDeleted(); })} className={cn(BUTTON, "text-danger hover:bg-danger/10")}><Trash2 size={14} />{t("automations.delete")}</button>
-      </div>
+      </div>}
     </aside>
   );
 }

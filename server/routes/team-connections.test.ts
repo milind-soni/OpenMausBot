@@ -97,11 +97,13 @@ it.each(["", "-x", "Bad Slug", "a/b", "__proto__", "Uppercase", "a".repeat(65)])
 it("keeps an admin's choice of the whole team, so it is never made each person's unasked", async () => {
   const scopes = new ConnectionScopes(join(mkdtempSync(join(tmpdir(), "omb-scope-route-")), "team-connection-scopes.json"));
   const recorded: unknown[] = [];
+  const brought = new Set<string>();
   const route = createTeamConnectionRoutes({
     cfg: () => ({ mcpServers: { mail: { type: "http", url: URL_A, headers: {} } } }) as unknown as AppConfig,
     host: { team: { id: "team-acme-1", name: "Acme" }, scopes } as TeamConnectionsHost,
     composio: {} as TeamConnectionRouteDeps["composio"], publicOrigin: null,
-    record: (_auth, row) => { recorded.push(row.changed); },
+    brought: (slug) => brought.has(slug),
+    record: (_auth, row) => { recorded.push([row.action, ...row.changed ?? []]); },
   });
   const put = async (body: Record<string, unknown>) => {
     const answers: Array<{ status: number; body: unknown }> = [];
@@ -122,7 +124,13 @@ it("keeps an admin's choice of the whole team, so it is never made each person's
 
   expect(await put({ kind: "app", id: "slack", scope: "person" })).toEqual({ status: 200, body: { scopes: { apps: ["slack"], mcp: [] } } });
   expect(await put({ kind: "app", id: "slack", scope: "team" })).toEqual({ status: 200, body: { scopes: { apps: [], mcp: [] } } });
-  expect(recorded).toEqual([["each person connects their own"], ["connected for the whole team"]]);
+  expect(recorded).toEqual([["app.update", "each person connects their own"], ["app.update", "connected for the whole team"]]);
   expect(scopes.claimNew("app", "slack"), "switched back by an admin").toBe(false);
   expect(scopes.claimNew("app", "figma"), "what nobody chose is still new").toBe(true);
+
+  recorded.length = 0;
+  brought.add("github");
+  await put({ kind: "app", id: "notion", scope: "person" });
+  await put({ kind: "app", id: "github", scope: "person" });
+  expect(recorded, "an app nobody had is added; one the team used already only changes hands").toEqual([["app.add", "each person connects their own"], ["app.update", "each person connects their own"]]);
 });

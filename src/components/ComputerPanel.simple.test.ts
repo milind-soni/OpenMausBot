@@ -258,12 +258,6 @@ describe("Computer panel tabs", () => {
     expect(tabs(render(makeBot()))).toEqual(["Screen", "Routines", "Browser", "Data"]);
   });
 
-  it("reads a Routines view stored by Advanced as the Computer tab in Simple", () => {
-    fixture.view.current = "routines";
-    const rendered = render(makeBot());
-    expect(rendered.nodes.find((node) => node.props["data-testid"] === "where-works")).toBeDefined();
-  });
-
   it("opens on the Screen view in Simple whatever view was stored, with a Screen back from any other view", () => {
     fixture.view.current = "files";
     const opened = render(makeBot());

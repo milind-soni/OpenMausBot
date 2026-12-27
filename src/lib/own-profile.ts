@@ -11,8 +11,9 @@ export function saveTeamProfile(patch: Partial<Pick<OwnProfile, "name" | "aboutM
 }
 
 /** On a Team Cloud, whose words a person's line is when they are not the viewer's: their name over the line. Null on the
- * viewer's own lines, and wherever one person uses the server (`viewer` null). */
+ * viewer's own lines, and wherever one person uses the server (`viewer` null). A named line with no `id` was written by
+ * the server or an app, so it is nobody's own. */
 export function otherSpeaker(message: { role: string; sender?: { name: string; id?: string } }, viewer: string | null): string | null {
-  if (!viewer || message.role !== "user" || !message.sender?.id || message.sender.id === viewer) return null;
+  if (!viewer || message.role !== "user" || !message.sender || message.sender.id === viewer) return null;
   return message.sender.name.trim() || null;
 }

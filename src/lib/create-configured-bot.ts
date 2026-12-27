@@ -1,17 +1,15 @@
 import { api, desktopApprovalBridge, persistBotUpdate, persistTaskApproval, type Bot } from "@/state/store";
 import type { Routine } from "./routines";
 import type { BotCreationDraft } from "./bot-creation-draft";
-import { imageAttachmentFromFile } from "./composer-attachments";
+import { uploadAvatarPicture } from "./avatar-picture";
 import type { BotVisibility } from "../../shared/wire";
-import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar";
 import { t } from "@/lib/i18n";
 
 export async function preparedBotTemplate(draft: BotCreationDraft) {
   const template = draft.export();
   if (template.profile.avatarUrl?.startsWith("blob:")) {
     if (!draft.avatarFile) throw new Error(t("newBot.avatar.chooseAgain"));
-    const uploaded = await imageAttachmentFromFile(draft.avatarFile);
-    const avatarUrl = uploaded && botAvatarUrlFromStoredPath(uploaded.path);
+    const avatarUrl = await uploadAvatarPicture(draft.avatarFile);
     if (!avatarUrl) throw new Error(t("newBot.avatar.storeFailed"));
     template.profile.avatarUrl = avatarUrl;
   }

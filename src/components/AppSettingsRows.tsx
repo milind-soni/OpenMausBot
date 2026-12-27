@@ -62,7 +62,7 @@ export function UpdatesRow({ title = t("settings.updates.title") }: { title?: st
         }
         className="ui-button"
       >
-        {s.retryable === false
+        {s.retryable === false && s.messageKey !== "native.update.restartDeferred"
           ? t("settings.updates.quitReopen")
           : s.status === "downloaded"
             ? s.installMode === "handoff"

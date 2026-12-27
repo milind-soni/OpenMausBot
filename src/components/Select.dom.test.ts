@@ -44,6 +44,7 @@ describe("Select with a mouse or trackpad", () => {
     await mount(createElement("div", { style: { overflow: "hidden" } }, createElement(Controlled, { initial: "banana" })));
     const button = trigger();
     expect(button.textContent).toBe("Banana");
+    expect(button.getAttribute("role"), "a labelled button is read without its text; a combobox's text is its value").toBe("combobox");
     expect(button.getAttribute("aria-haspopup")).toBe("listbox");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(selectBehind(button)!.getAttribute("aria-hidden")).toBe("true");

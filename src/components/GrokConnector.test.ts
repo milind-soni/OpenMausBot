@@ -82,6 +82,17 @@ describe("Settings → Import & export: MausBot MCP", () => {
     expect(calls[0]).toBe(`GET /api/setup-import/grok/connector?after=${Number.MAX_SAFE_INTEGER}`);
   });
 
+  it("asks once for the person, then keeps asking in the background", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => root.render(createElement(SettingsLook.Provider, { value: true }, createElement(GrokConnectorPart))));
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(f.api.mock.calls.map(([, init]) => (init as { background?: boolean }).background ?? false)).toEqual([false, true, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lists the last tasks handed off by title and state, and a click opens that chat", async () => {
     await render();
     const rows = [...host.querySelectorAll<HTMLButtonElement>("[data-grok-handoff]")];

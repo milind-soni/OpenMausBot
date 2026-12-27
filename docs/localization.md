@@ -11,7 +11,14 @@ are partial overlays that fall back to English for missing keys.
 2. Keep every key identical to an English key and preserve placeholders such
    as `{name}` exactly, including repeated placeholders.
 3. Register a new pack in `src/locales/index.ts`.
-4. Run `pnpm i18n:check` and test the language from **Settings → General**.
+4. Add the language's word lists: `FINAL_ACTIONS` and `SECRET_FIELDS` in
+   `server/saved-steps/screen-words.ts`, and a `WORDS` entry in
+   `electron/lending-words.mjs` with every `lending.activity.*` and
+   `lending.action.*` key, copying the pack's value or the English one from
+   `en.json` where the partial pack leaves it out.
+5. Run `pnpm i18n:check`, `pnpm vitest run src/locales/` and
+   `node --test electron/lend-automatically.node-test.mjs`, and test the
+   language from **Settings → General**.
 
 Follow the language's style guide and glossary when one exists: [Brazilian Portuguese](localization-pt-br.md), [Italian](localization-it.md).
 

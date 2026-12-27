@@ -850,18 +850,23 @@ describe("MCP relay Session reuse", () => {
     expect((await relay.mcp("mcp-1")).calls).toEqual(["GET /tool_router/session/trs_unauthorized", "MCP trs_unauthorized"]);
   });
 
-  it("writes last_seen_at at most once per ten minutes", async () => {
-    const recent = relayHarness("trs_seen_recently", Date.now() - 60_000);
+  it("writes last_seen_at at most once per hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const lastSeen = Date.parse("2026-12-01T12:00:00Z");
+
+    vi.setSystemTime(new Date("2026-12-01T12:59:59Z"));
+    const recent = relayHarness("trs_seen_recently", lastSeen);
     await recent.mcp();
     await recent.mcp("mcp-1");
     await recent.send("/v1/connectors/connected");
     expect(recent.lastSeenWrites).toEqual([]);
 
-    const idle = relayHarness("trs_seen_long_ago", Date.now() - 11 * 60_000);
+    vi.setSystemTime(new Date("2026-12-01T13:00:01Z"));
+    const idle = relayHarness("trs_seen_long_ago", lastSeen);
     await idle.mcp();
     await idle.mcp("mcp-1");
     await idle.send("/v1/connectors/connected");
-    expect(idle.lastSeenWrites).toHaveLength(1);
+    expect(idle.lastSeenWrites).toEqual([Date.now()]);
   });
 
   const MANAGEMENT_ROUTES = [

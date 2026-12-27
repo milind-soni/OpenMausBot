@@ -1,22 +1,26 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { afterAll, expect, it } from "vitest";
+import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 
 const primary = { instanceId: "opencodeGo", model: "fixture/recovery" };
 const backup = { instanceId: "claude", model: "claude-sonnet-5" };
 const transient = { code: -32603, message: "Internal error", data: { details: "Upstream connection timed out" } };
-const jsonLines = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 // At boot OpenCode lists its models by opening one ACP session in this
 // folder. Those calls are catalog discovery, not the turns under test.
 const CATALOG_PROBE_FOLDER = ["", "providers", "opencode", "discovery"].join(sep);
 const turnCalls = (path: string) => jsonLines(path).filter((call) => !String(call.cwd ?? "").endsWith(CATALOG_PROBE_FOLDER));
 
+/** The tests whose engines behave alike share one server; each has bots, recovery settings and an armed failure of its own. */
+const servers = new Map<string, VerificationServer>();
+afterAll(() => Promise.all([...servers.values()].map((server) => server.close())));
+let tests = 0;
+
 async function withRecoveryFixture(
-  options: { enabled?: boolean; method?: string; error?: unknown; afterOutput?: boolean; backupFails?: boolean; gated?: boolean; scripted?: boolean; codexBackup?: boolean },
+  { enabled = true, error = transient, ...options }: { enabled?: boolean; method?: string; error?: unknown; afterOutput?: boolean; backupFails?: boolean; gated?: boolean; scripted?: boolean; codexBackup?: boolean },
   check: (fixture: {
     api: (method: string, path: string, body?: unknown, expectedStatus?: number) => Promise<any>;
     control: (...args: string[]) => Promise<any>;
@@ -26,8 +30,9 @@ async function withRecoveryFixture(
     dataDir: string; failureFile: string; gateFile: string; evidence: unknown[]; serverLog: () => string;
   }) => Promise<void>,
 ) {
+  const alike = JSON.stringify(options), running = servers.get(alike);
   // The engines under test are in config.json before the server's one start.
-  const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined,
+  const fixture = running ?? await launchVerificationServer({}, undefined, undefined, undefined, undefined,
     options.scripted ? { scripted: true } : undefined, [], undefined, undefined, (config, dataDir) => {
       const cli = fileURLToPath(new URL("./testing/fake-acp-cli.ts", import.meta.url));
       config.instances.history = {
@@ -52,14 +57,15 @@ async function withRecoveryFixture(
         FAKE_CLAUDE_PROMPTS: join(dataDir, "backup-prompts.jsonl"), FAKE_CLAUDE_TOOL_CALLS: "[]",
         FAKE_CLAUDE_MODE: options.backupFails ? "not-logged-in" : "happy",
       };
-      config.automaticRecovery = { enabled: options.enabled !== false, backup };
     });
+  servers.set(alike, fixture);
   const { dataDir, url, logPath } = fixture.info;
   const failureFile = join(dataDir, "startup-failure.json");
   const gateFile = join(dataDir, "startup-release");
   const rpcFile = join(dataDir, "primary-rpc.jsonl");
   const backupFile = join(dataDir, "backup-prompts.jsonl");
-  const evidence: unknown[] = [{ url, options }];
+  const [callsBefore, promptsBefore, logBefore] = [turnCalls(rpcFile).length, jsonLines(backupFile).length, readFileSync(logPath, "utf8").length];
+  const evidence: unknown[] = [{ url, enabled, error, options }];
   const api = async (method: string, path: string, body?: unknown, expectedStatus?: number) => {
     const response = await fetch(url + path, {
       method, headers: { "content-type": "application/json", origin: url },
@@ -76,6 +82,7 @@ async function withRecoveryFixture(
     evidence.push({ command: args, result });
     return result;
   };
+  let passed = false;
   try {
     // A later start listens before Codex lists its models (startup-model-catalog.ts), and a recovery backup must be
     // a model the engine offers.
@@ -85,26 +92,37 @@ async function withRecoveryFixture(
     }, { timeout: 20_000 }).toBe(true);
     // Chief first makes the starter its team's Chief, which answers a teammate's failed run with a Problems to look at turn
     // of its own on Claude: the backup engine, whose prompts these tests count. Stepped down, only the runs under test run.
-    const { bots } = await api("GET", "/api/bots") as { bots: Array<{ id: string; chiefOfStaff?: boolean }> };
-    const starter = bots.find((bot) => bot.chiefOfStaff)!;
-    await api("PATCH", `/api/bots/${starter.id}`, { chiefOfStaff: false });
+    if (!running) {
+      const { bots } = await api("GET", "/api/bots") as { bots: Array<{ id: string; chiefOfStaff?: boolean }> };
+      const starter = bots.find((bot) => bot.chiefOfStaff)!;
+      await api("PATCH", `/api/bots/${starter.id}`, { chiefOfStaff: false });
+    }
+    await api("PUT", "/api/config", { automaticRecovery: { enabled, backup } });
     // Armed once the server is up: the failure is the turns' to meet, not the
     // model discovery the server runs while it starts.
-    writeFileSync(failureFile, JSON.stringify(options.error ?? transient));
+    rmSync(gateFile, { force: true });
+    writeFileSync(failureFile, JSON.stringify(error));
     await check({
-      api, control, calls: () => turnCalls(rpcFile), backupPrompts: () => jsonLines(backupFile),
+      api, control, calls: () => turnCalls(rpcFile).slice(callsBefore), backupPrompts: () => jsonLines(backupFile).slice(promptsBefore),
       backupReceipt: () => {
         const { argv, prompt, systemPrompt } = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
         return { argv, prompt, systemPrompt };
       },
-      dataDir, failureFile, gateFile, evidence, serverLog: () => readFileSync(logPath, "utf8"),
+      dataDir, failureFile, gateFile, evidence, serverLog: () => readFileSync(logPath, "utf8").slice(logBefore),
     });
+    passed = true;
   } finally {
     evidence.push({ calls: jsonLines(rpcFile), backupPrompts: jsonLines(backupFile) });
-    const evidencePath = `${logPath}.automatic-recovery.json`;
+    const evidencePath = `${logPath}.automatic-recovery-${++tests}.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
-    await fixture.close();
-    console.info(JSON.stringify({ logPath, evidencePath, fixtureRemoved: !existsSync(dataDir) }));
+    rmSync(failureFile, { force: true });
+    // No later test, nor a retry, may meet an AI this server remembers as signed out or at its limit, the working
+    // process a gated test ends with, or what a failed test left running.
+    if (!passed || options.backupFails || options.gated || error !== transient) {
+      servers.delete(alike);
+      await fixture.close();
+    }
+    console.info(JSON.stringify({ logPath, evidencePath }));
   }
 }
 

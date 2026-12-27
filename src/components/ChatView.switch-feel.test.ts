@@ -21,7 +21,7 @@ vi.mock("@/lib/after-paint", () => ({ afterPaint: (callback: () => void) => {
   };
 } }));
 vi.mock("@/lib/cloud-guest", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/cloud-guest")>(), useReactor: () => "user" }));
-vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
+vi.mock("@/lib/interface-mode", () => ({ readAdvancedMode: () => false, useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
 
 class FixtureEventSource {
   static opened: FixtureEventSource[] = [];

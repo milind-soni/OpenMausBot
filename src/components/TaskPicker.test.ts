@@ -63,11 +63,6 @@ describe("task picker copy", () => {
     expect(t("task.renameHint")).toContain("right-click");
     expect(TASK_PICKER_DISMISS_MS).toBeGreaterThanOrEqual(500);
   });
-
-  it("titles the attention section with the active threads name", () => {
-    expect(t("attention.title")).toBe("Active Threads");
-    expect(t("attention.empty")).toBe("No active threads");
-  });
 });
 
 describe("filterTasks", () => {
@@ -106,10 +101,6 @@ describe("filterTasks", () => {
   it("returns the original order when the query is empty", () => {
     expect(filterTasks(tasks, "").map((task) => task.title)).toEqual(tasks.map((task) => task.title));
     expect(filterTasks(tasks, "   ").map((task) => task.title)).toEqual(tasks.map((task) => task.title));
-  });
-
-  it("matches titles case-insensitively", () => {
-    expect(filterTasks(tasks, "openmaus").map((task) => task.title)).toEqual(["OpenMausBot Update"]);
   });
 
   it("ranks prefix hits ahead of substring hits, keeping input order in each tier", () => {

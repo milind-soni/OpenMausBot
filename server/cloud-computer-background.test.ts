@@ -15,6 +15,7 @@ const processes = new Map<string, Process>();
 const calls: Array<{ method: string; path: string; query: string; body: any; authorization?: string }> = [];
 let nextProcessId = 41;
 let hold = false;
+let postHeld: (() => void) | undefined;
 let holdStatusAfterFirst = false;
 let statusHeld: (() => void) | undefined;
 let syncReply: Record<string, unknown> = { exitCode: 0, stdout: "done", stderr: "" };
@@ -27,12 +28,13 @@ beforeAll(async () => {
     for await (const part of req) raw += part;
     const url = new URL(req.url ?? "/", "http://boat.test");
     calls.push({ method: req.method ?? "GET", path: url.pathname, query: url.search, body: raw ? JSON.parse(raw) : null, authorization: req.headers.authorization });
-    const send = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    // Each answer ends its connection: a test that holds a call drops them all, and the next call must not go out on one of those.
+    const send = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json", connection: "close" }); res.end(JSON.stringify(body)); };
     const route = /^(?:\/boat\/api\/v1\/sandboxes|\/relay\/api\/box\/v1\/boxes)\/(bx_[a-z0-9]{8})\/commands(?:\/(\d+))?$/.exec(url.pathname);
     if (!route) return send(404, { ok: false, code: "not_found", message: `unexpected ${req.method} ${url.pathname}` });
     const [, box, pid] = route;
     if (req.method === "POST" && !pid) {
-      if (hold) return;
+      if (hold) return postHeld?.();
       if (startReply && JSON.parse(raw).detached) return send(startReply.status, startReply.body);
       if (!JSON.parse(raw).detached) return send(200, syncReply);
       const processId = nextProcessId++;
@@ -177,7 +179,7 @@ describe("background status deadlines", () => {
 });
 afterAll(async () => { vi.unstubAllEnvs(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
 beforeEach(() => {
-  calls.length = 0; processes.clear(); hold = false; holdStatusAfterFirst = false; statusHeld = undefined; startReply = undefined; statusReply = undefined;
+  calls.length = 0; processes.clear(); hold = false; postHeld = undefined; holdStatusAfterFirst = false; statusHeld = undefined; startReply = undefined; statusReply = undefined;
   syncReply = { exitCode: 0, stdout: "done", stderr: "" };
 });
 
@@ -260,10 +262,15 @@ describe.each([
     processes.get(`${BOX}:${processId.split("-")[1]}`)!.stdout = "partial output";
     holdStatusAfterFirst = true;
     const reads = vi.spyOn(globalThis, "fetch");
+    let now = 0;
+    const limits: number[] = [], limit = new AbortController();
+    const clock = { now: () => now, sleep: async (ms: number) => { now += ms; }, timeout: (ms: number) => { limits.push(ms); return limit.signal; } };
+    statusHeld = () => limit.abort();
     try {
-      const result = await call("exec_status", { process_id: processId, wait_seconds: 3 }).done;
+      const result = await background.backgroundStatus(cfg, BOX, { process_id: processId, wait_seconds: 3 }, new AbortController().signal, clock);
       expect(result.isError).not.toBe(true);
       expect(json(result)).toMatchObject({ status: "running", stdout: "partial output", observedAt: expect.any(String), note: expect.stringContaining("may have changed") });
+      expect(limits).toEqual([1_000]);
       expect(reads).toHaveBeenCalledTimes(2);
       const [url, init] = reads.mock.calls[1]!;
       expect(new URL(String(url)).pathname).toBe(`${root}/${BOX}/commands/${processId.split("-")[1]}`);
@@ -410,7 +417,13 @@ describe.each([
 
   it("tells the bot a plain exec that ran out of time may still be running, and not to repeat it blindly", async () => {
     hold = true;
-    const late = await call("exec", { command: "sleep 600" }, BOX, 400).done;
+    // The call's own time is up as soon as the computer has the command, and not before.
+    const time = new AbortController();
+    postHeld = () => time.abort();
+    const limits = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(time.signal);
+    const late = await call("exec", { command: "sleep 600" }, BOX, 60_000).done;
+    expect(limits.mock.calls[0]![0]).toBeLessThanOrEqual(60_000);
+    limits.mockRestore();
     expect(late).toEqual({ isError: true, content: [{ type: "text", text: background.EXEC_LATE }] });
     expect(background.EXEC_LATE).toMatch(/may still be running.*do not run it again blindly.*background: true.*exec_status/s);
     server.closeAllConnections();

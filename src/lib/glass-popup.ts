@@ -9,6 +9,12 @@ export function glassPopupTopInset(windowChrome = initialDesktopCapabilities().w
   return windowChrome === "mac-inset" || windowChrome === "win-caption" ? GLASS_POPUP_CHROME_TOP : GLASS_POPUP_GUTTER;
 }
 
+/** The height of the bar those buttons and the places' tabs sit in, along the window's top: a pop-up that fills the
+ * window starts under it. */
+export function windowBarHeight(): number {
+  return initialDesktopCapabilities().windowChrome === "native" ? 0 : 40;
+}
+
 export function glassPopupFrameStyle(): CSSProperties {
   // SAFETY: React passes custom properties through; CSSProperties just does not list them.
   return { "--glass-popup-top": `${glassPopupTopInset()}px` } as CSSProperties;

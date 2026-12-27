@@ -43,3 +43,25 @@ it("uploads only the area around the selection when that is chosen, and says whi
   const message = JSON.parse(request.mock.calls.find(([path]) => path.endsWith("/messages"))![1].body);
   expect(message.pointed[0].pictureRect).toEqual({ x: 260, y: 250, width: 200, height: 200 });
 });
+
+it.each([true, false])("paired capture never uses the renderer's upload or send route (approved %s)", async approved => {
+  const thread = { botId: "ada", threadId: "task" };
+  const send = vi.fn(async () => approved);
+  const cancel = vi.fn();
+  const result = sendPoint(thread, "ask", [capture], pointDelivery(), null, { scope: "device-a", send, cancel });
+  if (approved) await result;
+  else await expect(result).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ ...thread, text: "ask", pictures: [capture.picture!.bytes],
+    pointed: [{ ...capture.pick, picture: "Notes-1.jpg" }] }));
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+it("revokes a paired draft when the recipient disappears during confirmation", async () => {
+  const delivery = pointDelivery();
+  const cancel = vi.fn();
+  const send = async () => { delivery.abort.abort(); return true; };
+  await expect(sendPoint({ botId: "ada", threadId: "task" }, "ask", [capture], delivery, null, { scope: "device-a", send, cancel })).rejects.toThrow();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(request).not.toHaveBeenCalled();
+});

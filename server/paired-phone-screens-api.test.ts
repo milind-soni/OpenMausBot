@@ -88,7 +88,7 @@ describe("phone screens on a desktop pairing", () => {
     expect((await owner("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
     expect((await phone("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
     expect(saved.body.profile.aboutMe).toBe("I work nights.");
-    expect((await phone("PUT", "/api/config", { profile: { aboutMe: "x", name: "Someone else" } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { profile: { aboutMe: "x", avatarUrl: "", name: "Someone else", title: "x" } })).status).toBe(403);
     expect((await phone("POST", "/api/profile/learned/fact_gone/remove")).status).toBe(404);
   });
 
@@ -100,7 +100,97 @@ describe("phone screens on a desktop pairing", () => {
     expect(feature.status, feature.text).toBe(200);
     expect((await owner("GET", "/api/config")).body.features.suggestedReplies).toBe(false);
     expect((await phone("PUT", "/api/config", { features: { phonePush: false } })).status).toBe(403);
-    expect((await phone("PUT", "/api/config", { rooms: { turnTimeoutMinutes: 9 } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { features: { suggestedReplies: true }, rooms: { turnTimeoutMinutes: 9 } })).status).toBe(403);
+  });
+
+  it("changes a bot's access and permissions, copies its app access to another bot, and never This computer", async () => {
+    const lead = (await owner("POST", "/api/bots", { name: "Lead" })).body.bot;
+    const helper = (await owner("POST", "/api/bots", { name: "Helper" })).body.bot;
+    const changed = await phone("PATCH", `/api/bots/${lead.id}`, { toolsOff: ["pages"], outbound: { policy: "allow" }, chiefOfStaff: true, teamFilesEdit: false, autoStartVps: true, connectorTools: { github: { tools: "*" } } });
+    expect(changed.status, changed.text).toBe(200);
+    expect(changed.body.bot).toMatchObject({ toolsOff: ["pages"], outbound: { policy: "allow" }, chiefOfStaff: true, connectorTools: { github: { tools: "*" } } });
+    expect((await phone("GET", `/api/bots/${lead.id}/tool-budget`)).body).toEqual({ budget: null });
+    const copied = await phone("POST", "/api/bots/access/bulk-apply", { sourceBotId: lead.id, targetBotIds: [helper.id], confirmWiden: true });
+    expect(copied.status, copied.text).toBe(200);
+    expect(copied.body.bots[0].connectorTools).toEqual({ github: { tools: "*" } });
+    expect((await phone("POST", "/api/bots/access/bulk-undo", { token: copied.body.undoToken })).status).toBe(200);
+    expect((await phone("PATCH", `/api/bots/${lead.id}`, { toolsOff: ["nope"] })).status).toBe(400);
+    expect((await phone("PATCH", `/api/bots/${lead.id}`, { computer: "local" })).status).toBe(403);
+    expect((await phone("PATCH", `/api/bots/${lead.id}`, { chiefOfStaff: false })).body.bot.chiefOfStaff).toBeFalsy();
+  });
+
+  it("changes a bot's memory upkeep and the learned-skill switches, and no other feature", async () => {
+    const bot = (await owner("POST", "/api/bots", { name: "Keeper" })).body.bot;
+    const upkeep = await phone("PATCH", `/api/bots/${bot.id}`, { memoryUpkeep: false, memoryLearnAboutMe: false });
+    expect(upkeep.status, upkeep.text).toBe(200);
+    expect(upkeep.body.bot).toMatchObject({ memoryUpkeep: false, memoryLearnAboutMe: false });
+    expect((await phone("PATCH", `/api/bots/${bot.id}`, { memoryUpkeep: "off" })).status).toBe(403);
+    const skills = await phone("PUT", "/api/config", { features: { skillsLibrary: true, skillAuthoring: true, skillReview: true, shareLearnedSkills: "ask", roomMemoryCapture: true } });
+    expect(skills.status, skills.text).toBe(200);
+    expect((await owner("GET", "/api/config")).body.features).toMatchObject({ skillAuthoring: true, skillReview: true, shareLearnedSkills: "ask", roomMemoryCapture: true });
+    expect((await phone("PUT", "/api/config", { features: { shareLearnedSkills: "always" } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { features: { autoRecall: false } })).status).toBe(403);
+    expect((await phone("POST", `/api/bots/${bot.id}/skills/not-a-skill/all-bots`)).status).toBe(404);
+  });
+
+  it("duplicates a bot with its look, model and restrictions, archives a Chief of Staff, and never makes a copy on This computer", async () => {
+    const source = (await owner("POST", "/api/bots", { name: "Ledger", title: "Books", visibility: "admins" })).body.bot;
+    expect((await owner("PATCH", `/api/bots/${source.id}`, { soul: "Keeps the books.", computer: "local", notifications: false, chiefOfStaff: true })).status).toBe(200);
+    const copied = await phone("POST", `/api/bots/${source.id}/duplicate`);
+    expect(copied.status, copied.text).toBe(201);
+    expect(copied.body.bot).toMatchObject({ name: "Ledger copy", title: "Books", soul: "Keeps the books.", visibility: "admins", notifications: false, modelSelection: source.modelSelection });
+    expect(copied.body.bot.id).not.toBe(source.id);
+    expect(copied.body.bot.computer).not.toBe("local");
+    expect(copied.body.bot.chiefOfStaff).toBeFalsy();
+    expect((await owner("POST", `/api/bots/${source.id}/duplicate`)).body.bot.computer).toBe("local");
+    expect((await phone("POST", "/api/bots/no-such-bot/duplicate")).status).toBe(404);
+    const archived = await phone("PATCH", `/api/bots/${source.id}`, { chiefOfStaff: false });
+    expect(archived.status, archived.text).toBe(200);
+    expect(archived.body.bot.chiefOfStaff).toBeFalsy();
+  });
+
+  it("changes Settings › Bots: your name, rules for every bot, New bot defaults and the limits, never This computer", async () => {
+    const named = await phone("PUT", "/api/config", { profile: { name: "Omar", email: "omar@example.com" } });
+    expect(named.status, named.text).toBe(200);
+    expect(named.body.profile).toMatchObject({ name: "Omar", email: "omar@example.com" });
+    const rules = await phone("PUT", "/api/config", { everyBotRules: "Answer in British English." });
+    expect(rules.status, rules.text).toBe(200);
+    expect((await owner("GET", "/api/config")).body.everyBotRules).toBe("Answer in British English.");
+    const limits = await phone("PUT", "/api/config", { rooms: { turnTimeoutMinutes: 9 }, mcp: { callTimeoutMinutes: 5 }, threads: { maxConcurrentPerBot: 2 }, cacheKeepWarm: { enabled: true, windowMinutes: 120 }, teammateSkills: "ask", newBots: { effort: "high" } });
+    expect(limits.status, limits.text).toBe(200);
+    expect(limits.body).toMatchObject({ rooms: { turnTimeoutMinutes: 9 }, mcp: { callTimeoutMinutes: 5 }, threads: { maxConcurrentPerBot: 2 }, cacheKeepWarm: { enabled: true, windowMinutes: 120 }, teammateSkills: "ask", newBots: { effort: "high" } });
+    expect((await phone("PUT", "/api/config", { rooms: { turnTimeoutMinutes: 0 } })).status).toBe(400);
+    const defaults = (await phone("GET", "/api/bot-defaults")).body.defaults;
+    const saved = await phone("PUT", "/api/config", { newBotDefaults: { ...defaults, profile: { ...defaults.profile, approvalMode: "ask", computer: "vm" } } });
+    expect(saved.status, saved.text).toBe(200);
+    expect((await phone("GET", "/api/bot-defaults")).body.defaults.profile).toMatchObject({ approvalMode: "ask", computer: "vm" });
+    expect((await phone("PUT", "/api/config", { newBotDefaults: { ...defaults, profile: { computer: "local" } } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { everyBotRules: "x", privacy: { usageData: false } })).status).toBe(403);
+    expect((await phone("DELETE", "/api/bot-presets/preset_gone")).status).toBe(404);
+  });
+
+  it("gives a bot any browser profile but one that works in the person's own Chrome", async () => {
+    const profiles = [{ id: "clients", name: "Clients" }, { id: "mine", name: "Mine", browser: "chrome" }];
+    const set = await owner("PUT", "/api/config", { browserProfiles: profiles });
+    expect(set.status, set.text).toBe(200);
+    const bot = (await owner("POST", "/api/bots", { name: "Browser bot" })).body.bot;
+    const patch = `/api/bots/${bot.id}`;
+    expect((await phone("PATCH", patch, { browserProfile: "clients" })).body.bot.browserProfile).toBe("clients");
+    const refused = await phone("PATCH", patch, { browserProfile: "mine" });
+    expect(refused).toMatchObject({ status: 403, body: { error: "Choose your own Chrome for a bot on your computer." } });
+
+    const { defaults } = (await phone("GET", "/api/bot-defaults")).body;
+    const start = (browserProfile: string | null) => ({ newBotDefaults: { ...defaults, profile: { ...defaults.profile, computer: null, browserProfile } } });
+    expect((await phone("PUT", "/api/config", start("mine"))).body.error).toBe(refused.body.error);
+    expect((await phone("PUT", "/api/config", start("clients"))).status).toBe(200);
+
+    // What the computer already chose may be sent back unchanged, and a phone may always take a bot off it.
+    expect((await owner("PATCH", patch, { browserProfile: "mine" })).status).toBe(200);
+    expect((await owner("PUT", "/api/config", start("mine"))).status).toBe(200);
+    expect((await phone("PATCH", patch, { browserProfile: "mine" })).status).toBe(200);
+    expect((await phone("PUT", "/api/config", start("mine"))).status).toBe(200);
+    expect((await phone("PATCH", patch, { browserProfile: null })).status).toBe(200);
+    expect((await phone("PUT", "/api/config", start(null))).status).toBe(200);
   });
 
   it("adds a server reached by URL and switches it, never one that runs a program, and reads no command or key", async () => {

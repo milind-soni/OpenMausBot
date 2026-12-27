@@ -16,6 +16,8 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
   let server = fixture.child;
   const start = async () => {
     const env = verificationServerEnvironment({}, dataDir, port);
+    // This server exits by itself, and Node then first writes its compile cache, a file for each of thousands of modules.
+    delete env.NODE_COMPILE_CACHE;
     const log = openSync(logPath, "a", 0o600);
     // Windows child.kill("SIGTERM") terminates immediately without running Node's signal handlers.
     const bootstrap = `process.on('message', message => { if (message === 'stop') process.emit('SIGTERM'); });
@@ -26,7 +28,7 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
     closeSync(log);
     await expect.poll(async () => {
       try { return (await fetch(`${url}/api/health`)).ok; } catch { return false; }
-    }, { timeout: 30_000 }).toBe(true);
+    }, { timeout: hostTimeout(30_000) }).toBe(true);
   };
   const stop = async () => {
     if (server.connected) {
@@ -54,7 +56,7 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
         return readFileSync(join(dataDir, "events", `${bot.activeTaskId}.ndjson`), "utf8")
           .includes('"delta":"half an answer, then silence"');
       } catch { return false; }
-    }, { timeout: 15_000 }).toBe(true);
+    }, { timeout: hostTimeout(15_000) }).toBe(true);
 
     await stop();
     expect(server.exitCode).toBe(0);

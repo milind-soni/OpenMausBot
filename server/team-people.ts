@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ownerEmail } from "../shared/bot-owner.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import type { TeamRole } from "./cloud-team.ts";
+import { personKey } from "./person-key.ts";
 
 export const TEAM_PEOPLE_FILE = "team-people.json";
 const MAX_PEOPLE = 500;
@@ -15,6 +16,7 @@ const MAX_PEOPLE = 500;
 const personSchema = z.object({
   email: z.string().min(3).max(254),
   role: z.enum(["owner", "admin", "member"]),
+  /** When they joined, the last time they did. */
   firstSeenAt: z.number().finite().nonnegative(),
   lastSeenAt: z.number().finite().nonnegative(),
   leftAt: z.number().finite().nonnegative().optional(),
@@ -41,7 +43,9 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       try { listener(email, change); } catch (error) { console.warn(`team people: ${error instanceof Error ? error.message : String(error)}`); }
     }
   };
+  let byKey: Map<string, TeamPerson> | null = null;
   const save = () => {
+    byKey = null;
     try {
       writeFileAtomic(file, `${JSON.stringify({ version: 1, people })}\n`, { mode: 0o600 });
     } catch (error) {
@@ -56,7 +60,7 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       const known = people.find((person) => person.email === address);
       if (known && known.role === role && known.leftAt === undefined && at - known.lastSeenAt < 60_000) return;
       people = [
-        { email: address, role, firstSeenAt: known?.firstSeenAt ?? at, lastSeenAt: at },
+        { email: address, role, firstSeenAt: known && known.leftAt === undefined ? known.firstSeenAt : at, lastSeenAt: at },
         ...people.filter((person) => person.email !== address),
       ].slice(0, MAX_PEOPLE);
       save();
@@ -84,6 +88,11 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
     has(email: string): boolean {
       const address = ownerEmail(email);
       return people.some((person) => person.email === address && person.leftAt === undefined);
+    },
+    /** The member with this person key; undefined for anyone who is not on the team now. */
+    member(person: string | null | undefined): TeamPerson | undefined {
+      byKey ??= new Map(people.filter((one) => one.leftAt === undefined).map((one) => [personKey({ id: "", email: one.email }), one]));
+      return person ? byKey.get(person) : undefined;
     },
     list(): TeamPerson[] {
       return people.filter((person) => person.leftAt === undefined).sort((a, b) => a.email.localeCompare(b.email));

@@ -32,10 +32,15 @@ export interface AccessRequestDeps {
     deliver(person: string, delivery: Delivery): { threadId: string } | null;
     personOf(threadId: string): string | null;
     home(person: string): { threadId: string } | null | undefined;
+    /** What this inbox lists has changed. */
+    touch(threadId: string): void;
+    accessAsked(botId: string, person: string): string[];
   };
   visibleTo(viewer: Viewer): VisibleSet;
   levelOf(auth: RequestAuth, botId: string): BotAccessLevel;
   writeAccess(bot: BotRecord, access: ReturnType<typeof accessOf>): BotRecord | null;
+  /** Someone asked for this bot, or was answered: their copy of it says so. */
+  changed(bot: BotRecord): void;
   /** Settings → Activity, as the person who answered from their inbox. */
   record?(row: Omit<AdminActionRow, "at" | "actor">, by: string): void;
 }
@@ -55,10 +60,22 @@ export function createAccessRequests(deps: AccessRequestDeps) {
     return theirs ? [theirs] : people.filter((person) => person.role !== "member");
   }
 
+  /** Whose answer counts: each admin, and the bot's owner. */
+  function mayAnswer(bot: BotRecord) {
+    const owner = botOwner(bot);
+    return deps.people().filter((person) => person.role !== "member" || person.email === owner);
+  }
+
+  /** The names of who `person` asked for this bot, while nobody answered. */
+  function waitingOn(botId: string, person: string): string[] {
+    const asked = new Set(deps.inbox().accessAsked(botId, person));
+    const bot = asked.size ? deps.store().bot(botId) : undefined;
+    return bot ? mayAnswer(bot).filter((one) => asked.has(personKeyOf(one.email))).map((one) => nameOf(one.email)) : [];
+  }
+
   /** The open asks for this bot from this person, in the inbox of each admin and of the bot's owner. */
   function openAsks(bot: BotRecord, email: string) {
-    const owner = botOwner(bot);
-    return deps.people().filter((person) => person.role !== "member" || person.email === owner).flatMap((person) => {
+    return mayAnswer(bot).flatMap((person) => {
       const home = deps.inbox().home(personKeyOf(person.email));
       const line = home ? deps.store().messagesFor(home.threadId).find((message) =>
         message.card?.accessRequest?.botId === bot.id && message.card.accessRequest.email === email && !message.card.answered && !message.card.dismissed) : undefined;
@@ -86,6 +103,7 @@ export function createAccessRequests(deps: AccessRequestDeps) {
       kind: "ask", from: { name, email }, text: card.subtitle, title: card.title, notify: "question", card: { ...card, requestId: `access-${randomUUID()}` },
     }));
     if (!reached.length) return json(res, 409, { error: `Nobody who can let you in has an inbox here yet. Ask an admin of ${deps.team.name}.` });
+    deps.changed(bot);
     return json(res, 201, { asked: reached.map((person) => ({ email: person.email, name: nameOf(person.email) })) });
   };
 
@@ -115,9 +133,11 @@ export function createAccessRequests(deps: AccessRequestDeps) {
     if (!allow && bot && person) deps.record?.({ category: "visibility", action: "access.decline", target: { kind: "bot", id: bot.id, name: bot.name }, after: { asked: ask.email } }, person.email);
     for (const open of [{ threadId, line }, ...(bot ? openAsks(bot, ask.email).filter((other) => other.threadId !== threadId) : [])]) {
       deps.store().patchMessage(open.threadId, open.line.id, { card: { ...open.line.card!, answered: "answer", answeredText: allow ? ACCESS_REQUEST_OPTIONS[0] : ACCESS_REQUEST_OPTIONS[1] } });
+      deps.inbox().touch(open.threadId);
     }
+    if (bot) deps.changed(bot);
     return { status: 200, body: { ok: true, outcome: allow ? "allowed" : "declined" } };
   }
 
-  return { routes, resolve };
+  return { routes, resolve, waitingOn };
 }

@@ -10,7 +10,10 @@ import type { LocaleKey } from "@/locales";
 import type { Bot, Message, Task } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
 import { canRedoFiles, RedoStep } from "../DigestChip";
+import { ThreadRenameField } from "../room-feed/ThreadRenameField";
 import { useMayAct } from "../SharedQueueLine";
+import { canRenameBotThread } from "../thread-rename";
+import { useThreadRenameMenu } from "../ThreadContextMenu";
 import { ListHeading } from "./rows";
 
 type Thread = Task & { queued?: boolean };
@@ -64,9 +67,9 @@ function JobActions({ bot, task, lines, select }: {
 export function UnfinishedJobs({ bot, tasks, recent, select }: {
   bot: Bot; tasks: Thread[]; recent: (threadId: string) => Message[] | undefined; select: (task: Task) => void;
 }) {
-  if (bot.switchingTo) return null;
+  const dispatch = useStoreDispatch();
   const originals = new Map(bot.tasks?.map((task) => [task.threadId, task]));
-  const jobs = tasks.flatMap((row) => {
+  const jobs = bot.switchingTo ? [] : tasks.flatMap((row) => {
     const own = originals.get(row.threadId);
     if (own?.closedBy || own?.archivedAt !== undefined) return [];
     const task = own ? { ...own, queued: row.queued } : row;
@@ -74,21 +77,38 @@ export function UnfinishedJobs({ bot, tasks, recent, select }: {
     const state = status(task, lines);
     return state ? [{ task, lines, state }] : [];
   });
+  const list = useThreadRenameMenu(jobs, {
+    keyOf: ({ task }) => task.threadId,
+    titleOf: ({ task }) => localizedTaskTitle(task.title),
+    canRename: ({ task }) => canRenameBotThread(bot, task),
+  });
   if (!jobs.length) return null;
   const title = t("botPanel.jobs.title");
   return (
     <section data-panel-card="jobs" aria-label={title}>
       <ListHeading>{title}</ListHeading>
-      {jobs.map(({ task, lines, state }) => (
-        <div key={task.threadId} className="pb-2">
-          <button type="button" onClick={() => select(task)} className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-start text-[13px] text-ink hover:bg-menu-hover">
-            <span className="min-w-0 flex-1 truncate" dir="auto">{localizedTaskTitle(task.title)}</span>
-            <span className="text-[12px] text-ink-secondary">{t(state)}</span>
-          </button>
-          {(state === "chat.turnStopped" || state === "subagents.failed") &&
-            <JobActions bot={bot} task={task} lines={lines} select={select} />}
-        </div>
-      ))}
+      {jobs.map((job) => {
+        const { task, lines, state } = job;
+        return (
+          <div key={task.threadId} className="pb-2">
+            {list.renamingKey === task.threadId ? (
+              <div className="flex min-h-10 items-center px-3">
+                <ThreadRenameField title={task.title} className="w-full"
+                  onDone={(next, refocus) => list.finishRename(job, next, refocus, (title) => dispatch({ type: "renameTask", botId: bot.id, threadId: task.threadId, title }))} />
+              </div>
+            ) : (
+              <button {...list.rowProps(job)} type="button" data-job-thread={task.threadId} onClick={() => select(task)}
+                className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-start text-[13px] text-ink hover:bg-menu-hover">
+                <span className="min-w-0 flex-1 truncate" dir="auto">{localizedTaskTitle(task.title)}</span>
+                <span className="text-[12px] text-ink-secondary">{t(state)}</span>
+              </button>
+            )}
+            {(state === "chat.turnStopped" || state === "subagents.failed") &&
+              <JobActions bot={bot} task={task} lines={lines} select={select} />}
+          </div>
+        );
+      })}
+      {list.menu}
     </section>
   );
 }

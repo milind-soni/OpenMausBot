@@ -28,6 +28,7 @@ import { copiedBots } from "./cloud-send-lineage.ts";
 import { watchAsMade } from "./host/default-watch.ts";
 import { IMPORTED_SKILLS_DIR, readImportedSkills, storeImportedSkills, type ImportedSkillInput } from "./imported-skills.ts";
 import type { RequestAuth } from "./request-auth.ts";
+import { CHECK_RUN_LEDGER_MAX, mergeCheckUsage } from "./routine-check-pacing.ts";
 import { routineBots } from "./routine-lanes.ts";
 import { withCheckFields } from "./routine-load.ts";
 import { routineOf, runsByRoutine } from "./routine-list.ts";
@@ -46,7 +47,7 @@ const FINISHED = new Set(["completed", "failed", "cancelled", "missed"]);
 const KIND_BODY_MAX = 8 * 1024 * 1024;
 // A routine's `accounts` name connected accounts of this computer's own, so a move leaves them out: on My Cloud its checks
 // pick an account there by themselves.
-const ROUTINE_FIELDS = ["name", "prompt", "target", "botId", "botIds", "groupId", "runOn", "schedule", "durationMinutes", "timeoutMinutes", "attachments", "continuity", "sameConversation", "modelSelection",
+const ROUTINE_FIELDS = ["name", "prompt", "target", "botId", "botIds", "groupId", "runOn", "schedule", "durationMinutes", "timeoutMinutes", "maxAiRunsPerDay", "attachments", "continuity", "sameConversation", "modelSelection",
   "overlap", "runOnStartup", "pushLine", "sourceThreadId", "resultsThreadId", "createdAt", "checks", "access", "deliver"] as const;
 const CALL_FIELDS = ["name", "description", "botIds", "schedule", "durationMinutes", "attachments", "roomId", "createdAt"] as const;
 const WEBHOOK_FIELDS = ["name", "prompt", "botId", "runOn", "delivery", "groupId", "eventTypes", "payloadFilter", "maxPendingRuns", "sameConversation", "resultsThreadId", "createdAt"] as const;
@@ -234,7 +235,7 @@ export function kindRecord(deps: MoveKindsDeps, kind: Kind, id: string): { recor
     const routines = deps.routines();
     const routine = routineOf(routines, id);
     // Its switch goes along for the switch that turns on there what was on here; My Cloud takes it switched off.
-    return routine ? { record: { id, ...pick(routine, ROUTINE_FIELDS), enabled: routine.enabled }, runs: finishedRuns(routines!, id), changedAt: routine.updatedAt } : null;
+    return routine ? { record: { id, ...pick(routine, ROUTINE_FIELDS), ...(routine.checkRunTimes?.length ? { checkRunTimes: routine.checkRunTimes } : {}), enabled: routine.enabled }, runs: finishedRuns(routines!, id), changedAt: routine.updatedAt } : null;
   }
   if (kind === "call") { const call = deps.calls()?.list().find((candidate) => candidate.id === id); return call ? { record: call } : null; }
   if (kind === "webhook") { const webhook = deps.webhooks()?.list().find((candidate) => candidate.id === id); return webhook ? { record: webhook } : null; }
@@ -252,7 +253,10 @@ class Refused extends Error {
 }
 const refuse = (status: number, message: string, final = false): never => { throw new Refused(status, message, final); };
 
-const routineSchema = z.object({ id: z.string().regex(/^[\w-]{1,128}$/u), name: z.string().max(200), prompt: z.string().max(100_000), target: z.enum(["bot", "room-goal", "room-message"]),
+const routineSchema = z.object({
+  maxAiRunsPerDay: z.number().int().min(1).max(CHECK_RUN_LEDGER_MAX).optional(),
+  checkRunTimes: z.array(z.number().int().nonnegative()).max(CHECK_RUN_LEDGER_MAX).optional(),
+  id: z.string().regex(/^[\w-]{1,128}$/u), name: z.string().max(200), prompt: z.string().max(100_000), target: z.enum(["bot", "room-goal", "room-message"]),
   botId: z.string().min(1).max(128), botIds: z.array(z.string().min(1).max(128)).max(10).optional(), groupId: z.string().max(128).optional(), runOn: z.enum(["maus", "cloud"]),
   schedule: z.record(z.string(), z.unknown()), durationMinutes: z.number().finite(), createdAt: z.number().finite() }).passthrough();
 const runSchema = z.object({ id: z.string().min(1).max(200), routineId: z.string(), status: z.string(), botId: z.string(), scheduledFor: z.number().finite(),
@@ -395,6 +399,8 @@ function adoptRoutine(deps: MoveKindsDeps, raw: unknown, runs: unknown, from: st
     const at = held.routines.findIndex((candidate) => candidate.id === routine.id);
     const kept = at < 0 ? null : held.routines[at]!;
     adopted = { ...routine, enabled: kept?.enabled ?? false, nextRunAt: kept?.nextRunAt ?? null, updatedAt: Date.now() } as Routine;
+    const times = mergeCheckUsage({ id: routine.id, checkRunTimes: parsed.data!.checkRunTimes }, arriving, kept, held.runs, Date.now());
+    if (times) adopted.checkRunTimes = times;
     if (kept) held.routines[at] = adopted; else held.routines.unshift(adopted);
     const have = new Set(held.runs.map((run) => run.id));
     held.runs.push(...arriving.filter((run) => !have.has(run.id)));
@@ -466,7 +472,7 @@ function holds(deps: MoveKindsDeps, kind: Kind, id: string): boolean {
   return false;
 }
 
-const putSchema = z.object({ v: z.literal(1), key: z.string().max(200), dataDir: z.string().min(1).max(4096), record: z.unknown(), runs: z.array(z.unknown()).max(2_000).optional(),
+const putSchema = z.object({ v: z.union([z.literal(1), z.literal(2)]), key: z.string().max(200), dataDir: z.string().min(1).max(4096), record: z.unknown(), runs: z.array(z.unknown()).max(2_000).optional(),
   absent: z.boolean().optional(), computer: z.string().max(120).optional(), sourceDefault: z.boolean().optional(), copy: z.boolean().optional(), first: z.boolean().optional(),
   bringing: z.array(z.string().regex(/^[\w-]{1,128}$/u)).max(10_000).optional(), owned: z.boolean().optional() });
 
@@ -498,10 +504,10 @@ export async function moveKindsRoute(deps: MoveKindsDeps, context: RouteContext)
       if (!owner) { json(res, 403, { error: "Only My Cloud's owner can move things into it." }); return true; }
       const body = putSchema.safeParse(await readBody(req, KIND_BODY_MAX));
       const key = body.success ? parseKey(body.data.key) : null;
-      if (!body.success || !key) { json(res, 400, { error: "send { v: 1, key, dataDir, record }" }); return true; }
+      if (!body.success || !key || (body.data.v === 2 && key.kind !== "routine")) { json(res, 400, { error: "send { v: 1, key, dataDir, record }" }); return true; }
       if (body.data.absent && holds(deps, key.kind, key.id)) { json(res, 409, { error: "My Cloud has its own of this already.", held: true }); return true; }
       await adopt(deps, key.kind, key.id, body.data.record, body.data.runs, body.data.dataDir, owner, { computer: body.data.computer, defaultBot: body.data.sourceDefault, copy: body.data.copy, first: body.data.first, bringing: body.data.bringing, owns: body.data.owned === true });
-      json(res, 200, { v: 1, ok: true });
+      json(res, 200, { v: body.data.v, ok: true });
       return true;
     }
     if (method === "DELETE") {

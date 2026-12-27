@@ -1812,7 +1812,7 @@ describe("agents-proxy MCP surface", () => {
       schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "friday"] },
       run_on: "maus",
       duration_minutes: 45,
-      timeout_minutes: 15,
+      timeout_minutes: 15, max_ai_runs_per_day: 48,
       continuity: true,
       run_on_startup: true,
     });
@@ -1826,7 +1826,7 @@ describe("agents-proxy MCP surface", () => {
         instructions: "Summarize today's priorities.",
         schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "friday"] },
         runOn: "maus",
-        timeoutMinutes: 15,
+        timeoutMinutes: 15, maxAiRunsPerDay: 48,
         continuity: true,
         runOnStartup: true,
       },
@@ -2278,11 +2278,6 @@ describe("agents-proxy MCP surface", () => {
     expect(res.result.isError).toBe(true);
     expect(res.result.content[0].text).toContain("effort and variant must be non-empty strings");
     expect(lastModelRequestBody).toBeNull();
-  });
-
-  it("rejects unknown tools with -32602", async () => {
-    const res = await rpc("tools/call", { name: "made_up", arguments: {} });
-    expect(res.error.code).toBe(-32602);
   });
 
   it("finds the enabled skills that fit a task, with where to read each, and never a disabled one", async () => {

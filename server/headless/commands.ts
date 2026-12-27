@@ -1,6 +1,8 @@
 // `--json` prints a tool's result unchanged; plain output is a line per item.
-import { EXIT, flag, parseCount, parseDuration, requiredFlag, usageError } from "./args.ts";
+import { EXIT, flag, HeadlessError, parseCount, parseDuration, requiredFlag, usageError } from "./args.ts";
 import { conversationFor, conversationTitle, newSendId, readMessage, resolveTarget, type Target, type VerbContext, type VerbOutcome } from "./context.ts";
+import { ENGINE_KINDS } from "./engine.ts";
+import { engineState, modelIds, readyInstead } from "./model-names.ts";
 import { oneLine, shortId } from "./output.ts";
 import { stopConversation } from "./run.ts";
 
@@ -99,15 +101,31 @@ export async function doctor(ctx: VerbContext): Promise<VerbOutcome> {
   }
 }
 
+/** `models ENGINE`: its model names, one a line, ready for --model. */
+function modelsOf(instances: Rec[], wanted: string): VerbOutcome {
+  const kind = ENGINE_KINDS[wanted];
+  const name = readyInstead(instances, kind?.instance ?? wanted) ?? kind?.instance ?? wanted;
+  const instance = instances.find((item) => item.instanceId === name);
+  if (!instance) throw new HeadlessError(`this server has no engine named ${wanted}`, EXIT.notFound, "openmausbot models lists them");
+  const ids = modelIds(instance);
+  return {
+    result: { instances: [instance] }, exitCode: EXIT.done,
+    human: ids.length ? ids.map((id) => `${name}/${id}${id === instance.models?.default ? " · default" : ""}`)
+      : [`This server has no list of models for ${name}: use a name from the AI provider, as ${name}/MODEL.`],
+  };
+}
+
 export async function list(ctx: VerbContext): Promise<VerbOutcome> {
   const bots = ctx.verb === "bots" || ctx.verb === "bots list";
   const tool = bots ? "list_bots" : ctx.verb === "channels" ? "list_channels" : "list_available_models";
   const result = await (await ctx.client()).tool(tool, {});
+  const only = ctx.verb === "models" ? ctx.positionals[0]?.trim() : undefined;
+  if (only) return modelsOf(result.instances as Rec[], only);
   const human = bots
     ? (result.bots as Rec[]).map((bot) => `${bot.name}${bot.title ? ` — ${bot.title}` : ""} · ${bot.section ? `team ${bot.section}` : "no team"}${bot.chiefOfStaff ? " · Chief of Staff" : ""} · ${bot.activity === "waiting-on-you" ? "waiting on you" : bot.busy ? "working" : bot.waitingForTeammates ? "waiting on teammates" : "idle"} · id ${bot.id}`)
     : ctx.verb === "channels"
       ? (result.channels as Rec[]).map((room) => `${room.name} · ${room.memberIds?.length ?? 0} members · ${room.working ? "working" : "idle"} · id ${room.id}`)
-      : (result.instances as Rec[]).map((instance) => `${instance.instanceId} · ${instance.snapshot?.state ?? "unknown"}${instance.models?.default ? ` · default ${instance.models.default}` : ""}${Array.isArray(instance.models?.options) ? ` · ${instance.models.options.length} models` : ""}`);
+      : (result.instances as Rec[]).map((instance) => `${instance.instanceId} · ${engineState(instance)}${instance.models?.default ? ` · default ${instance.models.default}` : ""}${Array.isArray(instance.models?.options) ? ` · ${instance.models.options.length} models` : ""}`);
   return { result, exitCode: EXIT.done, human: human.length ? human : [`No ${ctx.verb === "models" ? "engines" : bots ? "bots" : ctx.verb} yet.`] };
 }
 

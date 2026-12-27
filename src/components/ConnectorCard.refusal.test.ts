@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import { ApiError } from "@/state/api";
 import type { Message } from "@/state/store";
+import { inStore } from "@/testing/in-store";
 
 const fixture = vi.hoisted(() => ({ api: vi.fn(), openExternal: vi.fn(async (_url: string) => {}) }));
 vi.mock("@/state/store", async () => ({
@@ -21,7 +22,7 @@ const AUTH_URL = "https://mcp.linear.app/authorize?client_id=maus&state=s3cr3t";
 
 let host: HTMLDivElement;
 let root: Root;
-const render = (connector: Partial<NonNullable<Message["connector"]>>) => flushSync(() => root.render(createElement(ConnectorCard, {
+const render = (connector: Partial<NonNullable<Message["connector"]>>) => flushSync(() => root.render(inStore(createElement(ConnectorCard, {
   botId: "atlas",
   threadId: "thread",
   message: {
@@ -31,7 +32,7 @@ const render = (connector: Partial<NonNullable<Message["connector"]>>) => flushS
     at: 1,
     connector: { slug: "linear", label: "Linear", description: "Read issues", status: "required", resumeKey: "resume1", ...connector },
   },
-})));
+}))));
 const press = (label: string) => {
   const button = [...host.querySelectorAll("button")].find((each) => each.textContent === label);
   if (!button) throw new Error(`no ${label} button`);

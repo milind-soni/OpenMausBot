@@ -272,6 +272,18 @@ describe("BotBox", () => {
     expect(off.sandboxStatus()).toEqual({ state: "off", reason: "switched-off", required: false, checks: null });
   });
 
+  it("a server run without the image says in its log what no sandbox means, unless its owner switched it off", async () => {
+    const said = async (env: Record<string, string>) => {
+      const box = new BotBox(), lines: string[] = [];
+      boxes.push(box);
+      await box.start({ dataDir: temp(), home: temp(), port: 8799, denyEnv: new Set(), env, selfHosted: true, log: (line) => lines.push(line) });
+      expect(box.sandboxStatus()).toBeNull();
+      return lines;
+    };
+    expect(await said({})).toEqual(["bot box: off (not-cloud): bots run beside the server, able to read its settings and keys. On Linux with bubblewrap, OMB_BOT_BOX=required turns the sandbox on."]);
+    expect(await said({ OMB_BOT_BOX: "0" })).toEqual(["bot box: off (switched-off)"]);
+  });
+
   it.skipIf(process.platform === "win32")("required and running: a self-check that fails a must-pass check, or gives no answer, refuses every spawn; a warning never does", async () => {
     const started = async (env: Record<string, string>) => {
       const box = new BotBox();

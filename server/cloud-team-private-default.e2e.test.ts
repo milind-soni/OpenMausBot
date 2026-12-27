@@ -71,7 +71,10 @@ beforeAll(async () => {
     expect(paired.status, JSON.stringify(paired.body)).toBe(200);
     token[who] = paired.token!;
   }
-  for (const who of ["rui", "marta"]) await as(who, "GET", "/api/inbox");
+  for (const who of ["rui", "marta"]) {
+    await as(who, "GET", "/api/inbox");
+    expect((await as(who, "PUT", "/api/me/welcome", { welcomed: true })).status).toBe(200);
+  }
 }, hostTimeout(240_000));
 
 afterAll(async () => { await fx?.close(); }, hostTimeout(60_000));

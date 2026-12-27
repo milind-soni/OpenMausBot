@@ -125,10 +125,9 @@ function pemEdits(text: string, openEnd: boolean): Edit[] {
 function applyEdits(text: string, edits: Edit[]): string {
   const pem = edits.filter((e) => e.replacement !== undefined);
   // Ordered block intervals + binary search: cutting a span only visits blocks
-  // that can actually overlap it instead of scanning every PEM interval, and
-  // the kept-span overlap test is two neighbor probes on the sorted list. Both
-  // loops were O(spans * blocks) before, which showed up server-wide on TTS
-  // requests carrying many complete blocks and many disjoint matches.
+  // that can actually overlap it instead of scanning every PEM interval, which
+  // was O(spans * blocks) and showed up server-wide on TTS requests carrying
+  // many complete blocks and many disjoint matches.
   const blockStarts = pem.map((p) => p.start);
   const blockEnds = pem.map((p) => p.end);
   const firstBlockAt = (end: number): number => {
@@ -148,28 +147,12 @@ function applyEdits(text: string, edits: Edit[]): string {
     if (at < end) parts.push([at, end]);
     return parts;
   };
-  const kept: Array<[number, number]> = [];
-  const keptStarts: number[] = [];
-  const lowerBound = (arr: number[], v: number): number => {
-    let lo = 0, hi = arr.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < v) lo = mid + 1; else hi = mid; }
-    return lo;
-  };
-  for (const e of edits) {
-    if (e.replacement !== undefined) continue;
-    for (let [start, end] of cut([e.start, e.end])) {
-      let first = lowerBound(keptStarts, start);
-      if (first > 0 && kept[first - 1][1] > start) first -= 1;
-      let last = first;
-      while (last < kept.length && kept[last][0] < end) last += 1;
-      if (last > first) { start = Math.min(start, kept[first][0]); end = Math.max(end, kept[last - 1][1]); }
-      kept.splice(first, last - first, [start, end]);
-      keptStarts.splice(first, last - first, start);
-    }
-  }
-  kept.sort((a, b) => a[0] - b[0]);
+  // Sorted once, then merged in one pass: keeping the list sorted while adding
+  // to it moved every later span for each span added.
+  const spans = edits.flatMap((e) => (e.replacement === undefined ? cut([e.start, e.end]) : []));
+  spans.sort((a, b) => a[0] - b[0]);
   const merged: Array<[number, number]> = [];
-  for (const [start, end] of kept) {
+  for (const [start, end] of spans) {
     const last = merged[merged.length - 1];
     if (last && start <= last[1]) last[1] = Math.max(last[1], end);
     else merged.push([start, end]);

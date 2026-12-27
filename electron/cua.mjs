@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import localOriginModule from "./local-origin.cjs";
 import { createLocalComputerGrant } from "./local-computer-grant.mjs";
 import { driverFailure } from "./cua-failure.mjs";
-import { createHelperRestarts, followLinuxConnection } from "./cua-restart.mjs";
+import { createHelperRestarts, followLinuxConnection, linuxRestartResult } from "./cua-restart.mjs";
 import { watchDriver } from "./cua-watch.mjs";
 import { missingPermissions } from "./lent-screen-failures.mjs";
 
@@ -77,7 +77,7 @@ const localComputerGrant = createLocalComputerGrant({
 });
 const helperRestarts = createHelperRestarts({
   restart: async () => {
-    if (process.platform === "linux") return (await (await ensureLinuxRuntime()).retry())?.status === "ready";
+    if (process.platform === "linux") return linuxRestartResult(await (await ensureLinuxRuntime()).retry());
     const connection = await startCua({ attempt: RETRY_AFTER_MS.length });
     if (connection?.mode === "embedded" || connection?.mode === "standalone") return true;
     return driverBlocked(connection?.reason) || missingPermissions(connection?.reason).length > 0 ? "needs-person" : false;

@@ -933,6 +933,21 @@ describe("room sessions: a native compaction", () => {
     expect(r.dispatch("editor").result.mode).toBe("resume");
   });
 
+  it.each([
+    [159_999, 200_000, "resume"],
+    [160_000, 200_000, "start"],
+    [180_000, 200_000, "start"],
+    [180_000, 1_000_000, "resume"],
+    [180_000, undefined, "resume"],
+    [800_000, undefined, "start"],
+  ] as const)("at %i tokens with window %s and a 1M native limit, chooses %s", (tokens, window, mode) => {
+    const r = ready();
+    const turn = r.dispatch("editor", { context: () => ({ tokens, window, compactAt: 1_000_000 }) });
+    expect(turn.result.mode).toBe(mode);
+    if (mode === "start") expect(turn.result.text).toBe(r.full(turn));
+    else expect(turn.result.text).not.toContain("Cut the intro.");
+  });
+
   it("starts instead of resuming a session that is close to the engine's own compaction", () => {
     // 80% of the threshold the engine compacts at (Claude's --autocompact window).
     const near = ready();

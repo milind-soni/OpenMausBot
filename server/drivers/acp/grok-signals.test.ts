@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs } from "../../config.ts";
 import type { ProviderInstance, RuntimeEvent } from "../../contracts.ts";
@@ -16,7 +16,7 @@ import { recordEvents } from "../../testing/events.ts";
 import { CustomAcpDriver } from "./custom.ts";
 import { AcpReportedFailure, acpRuntimeFailure } from "./failure-words.ts";
 import { GrokAgentDriver } from "./grok.ts";
-import { grokReportedFailure } from "./grok-signals.ts";
+import { GROK_PROMPT_COMPLETION, grokReportedFailure } from "./grok-signals.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
 const TOKIO = "grok: failed to start tokio runtime: blocking pool pre-warm stalled after 14 of 16 threads";
@@ -27,6 +27,8 @@ const scratches: string[] = [];
 const instances: ProviderInstance[] = [];
 afterEach(async () => {
   for (const instance of instances.splice(0)) await instance.dispose();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const dir of scratches.splice(0)) await removeTempDir(dir);
 });
 
@@ -77,11 +79,22 @@ describe("Grok's prompt_complete", () => {
   });
 
   it("ends the turn once when the prompt's reply comes after the notification already ended it, and the thread goes on", async () => {
-    const { ask, calls, recorder } = await start({ FAKE_ACP_MODE: "grok-complete", FAKE_ACP_COMPLETE_REPLY: "late-bare", FAKE_ACP_COMPLETE_REPLY_MS: "3000" });
-    const [firstEnd] = of(await ask(), "turn.completed");
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    const read = vi.spyOn(GROK_PROMPT_COMPLETION, "read");
+    /** Once `count` notifications ended a prompt, moves the clock over the two seconds the prompt's own reply gets. */
+    const passGrace = async (count: number) => {
+      await vi.waitFor(() => expect(read.mock.results.filter((result) => result.value)).toHaveLength(count), 10_000);
+      await vi.advanceTimersByTimeAsync(2_000);
+    };
+    const { ask, calls, recorder } = await start({ FAKE_ACP_MODE: "grok-complete", FAKE_ACP_COMPLETE_REPLY: "late-bare" });
+    const first = ask();
+    await passGrace(1);
+    const [firstEnd] = of(await first, "turn.completed");
     expect(firstEnd).toMatchObject({ ok: true });
-    // The second turn starts as the first ends and itself waits out the notification's grace, past the first reply's arrival.
-    const second = await ask("and now?");
+    // The first reply arrives as the second turn starts, which itself waits out the notification's grace.
+    const next = ask("and now?");
+    await passGrace(2);
+    const second = await next;
     expect(of(second, "turn.completed")).toEqual([expect.objectContaining({ ok: true })]);
     expect(replyText(second)).toBe("answered");
     expect(of(recorder.events, "turn.completed").map((event) => event.turnId)).toEqual([firstEnd!.turnId, second[0]!.turnId]);

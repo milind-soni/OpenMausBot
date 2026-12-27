@@ -834,3 +834,24 @@ describe("askToolName", () => {
     expect(askToolName(null, claude)).toBeUndefined();
   });
 });
+
+describe("questions in the Chief's chat", () => {
+  it("links the original parked request without creating a second card", () => {
+    const w = world();
+    w.store.bot("scout")!.chiefOfStaff = true;
+    w.cards.park(w.node(), QUESTION);
+    expect(w.rows("inbox")[0]?.threadRef).toMatchObject({ questionRequestId: "needs-input-as_1-1" });
+    expect(w.rows("inbox")[0]?.card).toBeUndefined();
+  });
+
+  it("links live questions only for the Chief, outside private handoffs, never approvals", () => {
+    for (const chief of [true, false]) for (const hidden of [true, false]) {
+      const w = world({ privateThreads: hidden ? ["work"] : [] });
+      w.store.bot("scout")!.chiefOfStaff = chief;
+      const asker = w.store.bot("ledger")!;
+      w.cards.showWaitingOnPersonChip("work", "req", asker, "answer");
+      w.cards.showWaitingOnPersonChip("work", "other", asker, "approval");
+      expect(w.rows("inbox").map(row => row.threadRef?.questionRequestId)).toEqual([chief && !hidden ? "req" : undefined, undefined]);
+    }
+  });
+});

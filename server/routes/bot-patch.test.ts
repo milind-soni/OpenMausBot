@@ -57,7 +57,7 @@ function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
     activeVpsThreads,
     wireBot: (record: BotRecord) => record as unknown as WireBot,
     broadcast: () => {},
-    audienceChanged: () => {},
+    sharingChange: () => () => {},
     assertTeamComputerChangeIdle: () => {},
     routines: () => null,
     // A member's session may chat with this bot: the level that still can't move it or change what it may do.
@@ -278,19 +278,19 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
     expect(moved.body.notice).toContain(`docker -H ssh://production-vps rm -f ${vps.vpsContainerName(bot.id)}`);
   });
 
-  it("never lets a member's session or a paired phone choose a bot's server", async () => {
+  it("never lets a member's session choose a bot's server; the owner's paired phone may", async () => {
     const { store, bot, patch } = fixture();
     const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Laptop", scopes: ["client"] } } as unknown as RequestAuth;
 
     const fromMember = await patch(bot.id, { vpsAlias: "gamma-vps" }, { auth: member });
-    const fromPhone = await patch(bot.id, { vpsAlias: "gamma-vps" }, { headers: { "x-openmausbot-companion": "1" } });
 
     expect(fromMember.status).toBe(403);
     expect(fromMember.body.error).toMatch(/not "vpsAlias"/);
-    expect(fromPhone.status).toBe(403);
-    expect(fromPhone.body.error).toBe("Set on the computer: a bot's \"vpsAlias\".");
     expect(scan).not.toHaveBeenCalled();
     expect(store.bot(bot.id)?.vpsAlias).toBeUndefined();
+
+    const fromPhone = await patch(bot.id, { vpsAlias: "gamma-vps" }, { headers: { "x-openmausbot-companion": "1" } });
+    expect(fromPhone.body.error ?? "").not.toMatch(/^Set on the computer: /);
   });
 
   it("still refuses the move while the bot's computer lives on the old server", async () => {
@@ -611,15 +611,15 @@ describe("PATCH /api/bots/:id phoneApps", () => {
     expect(store.bot(bot.id)?.mainThreadChoice).toBeUndefined();
   });
 
-  it("refuses a client session and a paired device", async () => {
+  it("refuses a client session; the owner's paired phone may", async () => {
     const { store, bot, patch } = fixture();
 
     const client = await patch(bot.id, { phoneApps: { calendar: "write" } }, { auth: { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s-member", email: "member@example.com", label: "Front desk" } } as unknown as RequestAuth });
     const paired = await patch(bot.id, { phoneApps: { calendar: "write" } }, { headers: { "x-openmausbot-companion": "1" } });
 
     expect(client.status).toBe(403);
-    expect(paired.status).toBe(403);
-    expect(store.bot(bot.id)?.phoneApps).toBeUndefined();
+    expect(paired.status).toBe(200);
+    expect(store.bot(bot.id)?.phoneApps).toEqual({ calendar: "write" });
   });
 });
 
@@ -757,13 +757,18 @@ describe("PATCH /api/bots/:id mainThreadChoice", () => {
     expect(store.bot(bot.id)?.mainThreadChoice).toBeUndefined();
   });
 
-  it("refuses a client session and a paired device", async () => {
+  it("refuses a client session and a member's paired device; the owner's paired phone sets it", async () => {
     const { store, bot, patch } = fixture();
-    const client = await patch(bot.id, { mainThreadChoice: bot.threadId }, { auth: { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s-member", email: "member@example.com", label: "Front desk" } } as unknown as RequestAuth });
-    const paired = await patch(bot.id, { mainThreadChoice: bot.threadId }, { headers: { "x-openmausbot-companion": "1" } });
+    const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s-member", email: "member@example.com", label: "Front desk" } } as unknown as RequestAuth;
+    const client = await patch(bot.id, { mainThreadChoice: bot.threadId }, { auth: member });
+    const memberPhone = await patch(bot.id, { mainThreadChoice: bot.threadId }, { auth: member, headers: { "x-openmausbot-companion": "1" } });
     expect(client.status).toBe(403);
-    expect(paired.status).toBe(403);
+    expect(memberPhone.status).toBe(403);
     expect(store.bot(bot.id)?.mainThreadChoice).toBeUndefined();
+
+    const ownerPhone = await patch(bot.id, { mainThreadChoice: bot.threadId }, { headers: { "x-openmausbot-companion": "1" } });
+    expect(ownerPhone.status).toBe(200);
+    expect(store.bot(bot.id)?.mainThreadChoice).toBe(bot.threadId);
   });
 });
 
@@ -774,7 +779,7 @@ describe("PATCH /api/bots/:id unread", () => {
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Thanks.", at: 1 });
     store.insertMessageAfter(bot.threadId, first.id, { role: "bot", kind: "text", text: "A late note under the first answer." });
     expect((await patch(bot.id, { unread: true })).status).toBe(200);
-    const held = () => stillHeldUnread(store.activePath(bot.threadId), store.taskByThread(bot.id, bot.threadId)?.heldUnread, store.messagesFor(bot.threadId));
+    const held = () => stillHeldUnread(store.branchEnd(bot.threadId), store.taskByThread(bot.id, bot.threadId)?.heldUnread);
     expect(held(), "the inserted reply was there when the person marked").toBe(true);
     store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "A new answer.", at: 0 });
     expect(store.taskByThread(bot.id, bot.threadId)?.heldUnread, "a reply written after it ends it, whatever its clock").toBeUndefined();
@@ -1039,16 +1044,13 @@ describe("PATCH /api/bots/:id from the owner's paired phone", () => {
 
   it.each<Record<string, unknown>>([
     { computer: "local" },
-    { toolsOff: ["browser"] },
     { toolScope: "all" },
     { reportsTo: "bot_other" },
-    { chiefOfStaff: true },
+    { chiefOfStaff: "yes" },
     { alwaysAllow: ["Bash(rm -rf /)"] },
     { approvalMode: "full", computer: "local" },
-    { phoneApps: { calendar: "write" } },
-    { teamFilesEdit: true },
     { localVm: { keepDesktopRunning: true } },
-  ])("keeps This computer, its tools and chain of command on the host: %j", async (body) => {
+  ])("keeps This computer, its tool scope and chain of command on the host: %j", async (body) => {
     const { store, bot, patch } = setup();
     const refused = await patch(bot.id, body, phone);
     expect(refused.status).toBe(403);

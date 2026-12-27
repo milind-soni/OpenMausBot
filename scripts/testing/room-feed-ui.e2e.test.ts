@@ -313,11 +313,11 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     const browse = (...args: string[]) => agentBrowser(browser.binary, sessionEnv(browser), args);
     const shot = async (name: string) => {
       for (const skin of ["midnight", "daylight"]) {
-        await evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(skin)}); return true; })`);
+        await evaluate(`__ombApplySkin(${JSON.stringify(skin)}); true`);
         await new Promise((done) => setTimeout(done, 400));
         await ui("screenshot", "--out", join(evidenceDir, `${name}-${skin}.png`));
       }
-      await evaluate("import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin('midnight'); return true; })");
+      await evaluate("__ombApplySkin('midnight'); true");
     };
     await browse("set", "viewport", "1440", "900");
     const idle = () => until(async () => ((await api("GET", "/api/bots")).bots as Array<{ busy?: boolean }>).every((bot) => !bot.busy), "the bots to settle");

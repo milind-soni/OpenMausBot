@@ -8,9 +8,9 @@ import type { Bot, Group, GroupTask } from "@/state/store";
 import type { FeedThread } from "./use-room-threads";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const fixture = vi.hoisted(() => ({ threads: [] as FeedThread[], state: { bots: [], groups: [], forkPanel: null, error: null, notice: null, config: { profile: { name: "Sam" } } } }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), threads: [] as FeedThread[], state: { bots: [] as Bot[], groups: [], forkPanel: null, error: null, notice: null, config: { profile: { name: "Sam" } } } }));
 vi.mock("@/state/api", async (original) => ({ ...(await original<typeof import("@/state/api")>()), api: vi.fn(() => new Promise(() => {})) }));
-vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => vi.fn(), useStoreSelector: (select: (s: typeof fixture.state) => unknown) => select(fixture.state) }));
+vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => fixture.dispatch, useStoreSelector: (select: (s: typeof fixture.state) => unknown) => select(fixture.state) }));
 vi.mock("./use-room-threads", () => ({ useRoomThreads: () => ({ threads: fixture.threads, failed: false, retry: vi.fn() }) }));
 const { RoomTopicsDrawer } = await import("./RoomTopicsDrawer");
 
@@ -108,5 +108,28 @@ describe("the Topics drawer inside a room thread", () => {
     expect(fold.textContent).toBe("1 closed thread");
     act(() => fold.click());
     expect(rows()).toEqual(["live", "open-shut", "shut"]);
+  });
+
+  it("renames a topic from its right-click menu without closing the drawer or showing a hover menu button", () => {
+    fixture.dispatch.mockClear();
+    const { onClose } = render([thread("a"), thread("b", {}, 5)], { selected: "a" });
+    expect(document.querySelector('#room-topics-drawer button[aria-expanded]')).toBeNull();
+    const rowButton = document.querySelector<HTMLButtonElement>('[data-feed-thread="b"] > button')!;
+    const ctx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 120 });
+    act(() => { rowButton.dispatchEvent(ctx); });
+    expect(ctx.defaultPrevented).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    const rename = document.querySelector<HTMLButtonElement>('[data-thread-context-menu] [role="menuitem"]')!;
+    expect(rename.textContent).toBe("Rename");
+    act(() => { rename.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => { rename.click(); });
+    const input = document.querySelector<HTMLInputElement>('#room-topics-drawer input[aria-label="Rename thread"]')!;
+    expect(input.value).toBe("b");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Budget review");
+    act(() => { input.dispatchEvent(new Event("input", { bubbles: true })); });
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "renameGroupTask", groupId: "room", threadId: "b", title: "Budget review" });
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

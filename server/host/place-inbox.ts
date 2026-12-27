@@ -16,6 +16,7 @@ import { overtakenQuestions, personWait, type PersonWait } from "../../shared/pe
 import type { OptionCardData } from "../../shared/wire.ts";
 import { ASK_NOTIFICATIONS } from "../ask-routing.ts";
 import { writeFileAtomic } from "../atomic.ts";
+import { idsByThread } from "../open-card-path.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { Message, Store, StoreChange } from "../store.ts";
@@ -38,7 +39,7 @@ const lineSchema = z.object({
   from: z.string().max(200), workingFor: z.object({ botId: id, name: z.string().max(200) }).optional(),
   /** The guest whose conversation this is: it is theirs, not the owner's. */
   guest: id.optional(),
-  text: z.string().max(NOTICE_TEXT_MAX), at: z.number(), seen: z.boolean().optional(), done: z.boolean().optional(),
+  text: z.string().max(NOTICE_TEXT_MAX), at: z.number(), seen: z.boolean().optional(), unreadRevision: z.string().optional(), done: z.boolean().optional(),
   /** The conversation this result is news for: its next unread result replaces this line, so one job keeps one row. */
   job: id.optional(),
   /** A message posted in a room: only a reply to it (or Done) answers it, not the person's other talk there. */
@@ -46,6 +47,7 @@ const lineSchema = z.object({
 });
 const fileSchema = z.object({ version: z.literal(1), lines: z.array(lineSchema).max(MAX_LINES), seenAsks: z.array(id).max(MAX_SEEN_ASKS) });
 type Line = z.infer<typeof lineSchema>;
+const archiveKey = (line: Line) => JSON.stringify([line.id, line.unreadRevision]);
 
 /** An open card as the messages table holds it; `copyOf` names the original card when this one is an automation's copy of
  * it in the run's Results chat. */
@@ -67,7 +69,7 @@ export function placeInboxViewer(auth: RequestAuth, cloud: { personal: boolean; 
 
 export interface PlaceInboxDeps {
   dataDir: string;
-  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "groupByThread" | "groupTaskByThread" | "appendMessage" | "patchMessage" | "patchTask" | "patchGroup" | "messagesFor" | "newestMessageId" | "activePath" | "onChange">;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "groupByThread" | "groupTaskByThread" | "appendMessage" | "patchMessage" | "patchTask" | "patchGroup" | "message" | "messagesFor" | "newestMessageId" | "activePathBackTo" | "onChange">;
   openCards(): OpenCardRow[];
   /** A running turn waits on this card's answer. */
   live(threadId: string, requestId: string): boolean;
@@ -104,11 +106,12 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`place inbox: ${file} is unreadable; starting fresh`);
   }
-  const save = () => {
+  const save = (strict = false) => {
     lines = lines.filter((line) => now() - line.at < KEEP_MS).slice(-MAX_LINES);
     try {
       writeFileAtomic(file, `${JSON.stringify({ version: 1, lines, seenAsks: [...seenAsks].slice(-MAX_SEEN_ASKS) })}\n`, { mode: 0o600 });
     } catch (error) {
+      if (strict) throw error;
       console.warn(`place inbox: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
@@ -146,12 +149,14 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     if (deps.viewer(auth).kind === "nobody") return [];
     const rows = new Map<string, AskRow>();
     const passed = new Map<string, Set<string>>();
+    const openCards = deps.openCards();
+    const cardIds = idsByThread(openCards);
     const overtaken = (threadId: string, messageId: string): boolean => {
       let questions = passed.get(threadId);
-      if (!questions) passed.set(threadId, questions = overtakenQuestions(store.activePath(threadId), Boolean(store.groupByThread(threadId))));
+      if (!questions) passed.set(threadId, questions = overtakenQuestions(store.activePathBackTo(threadId, cardIds.get(threadId)!), Boolean(store.groupByThread(threadId))));
       return questions.has(messageId);
     };
-    for (const row of deps.openCards()) {
+    for (const row of openCards) {
       let card: OptionCardData | null = null;
       try { card = row.card ? JSON.parse(row.card) as OptionCardData : null; } catch { continue; }
       if (!card || !personWait({ id: row.id, at: row.at, kind: "options", card }) || !deps.sees(auth, row.threadId) || !deps.mayAnswer(auth, row.threadId, card.requestId!)) continue;
@@ -177,7 +182,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       if (listed.has(wait.messageId) || !deps.sees(auth, wait.threadId)) continue;
       const guest = deps.guestOf(wait.threadId);
       if (viewer.kind === "guest" ? guest !== viewer.key : guest !== null) continue;
-      const said = store.messagesFor(wait.threadId).find((one) => one.id === wait.messageId);
+      const said = store.message(wait.threadId, wait.messageId);
       const bot = (wait.botId ? store.bot(wait.botId) : undefined) ?? store.botByThread(wait.threadId);
       if (!said || !bot) continue;
       const card = said.kind === "options" ? said.card : undefined;
@@ -288,7 +293,11 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     markRead(auth: RequestAuth, lineId: string, read = true): boolean {
       const line = lines.find((one) => one.id === lineId && lineFor(auth, one));
       if (line) {
-        if (Boolean(line.seen) !== read) { line.seen = read; save(); }
+        if (Boolean(line.seen) !== read) {
+          line.seen = read;
+          if (!read) line.unreadRevision = crypto.randomUUID();
+          save();
+        }
         return true;
       }
       if (!askRows(auth).some((row) => row.id === lineId)) return false;
@@ -318,6 +327,24 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       const { needsYou: _settled, ...automation } = said.automation;
       store.patchMessage(threadId, said.id, { automation });
       return "done";
+    },
+    archiveItems(auth: RequestAuth, threadId: string): string[] {
+      return lines.filter(line => line.threadId === threadId && line.guest === undefined && !line.seen && lineFor(auth, line)).map(archiveKey);
+    },
+    archiveSeen(threadId: string, ids: readonly string[]): void {
+      const selected = new Set(ids);
+      const previous = lines;
+      let changed = false;
+      lines = lines.map(line => {
+        if (line.threadId !== threadId || line.guest !== undefined || line.seen || !selected.has(archiveKey(line))) return line;
+        changed = true;
+        return { ...line, seen: true };
+      });
+      if (!changed) return;
+      try { save(true); } catch (error) {
+        lines = previous;
+        throw error;
+      }
     },
     /** The person opened this conversation: what waited there for them is read. */
     seen(auth: RequestAuth, threadId: string): void {

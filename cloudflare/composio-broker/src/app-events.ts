@@ -557,7 +557,7 @@ async function expireEvents(env: Env, now: number) {
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO event_drops (installation_id, composio_trigger_id, reason, dropped, last_dropped_at)
-       SELECT installation_id, composio_trigger_id, 'expired', COUNT(*), ?2 FROM events
+       SELECT installation_id, composio_trigger_id, 'expired', COUNT(*), ?2 FROM events INDEXED BY events_received_idx
        WHERE received_at < ?1 AND acked_at IS NULL AND composio_trigger_id IS NOT NULL AND kind IN ('message', 'test')
        GROUP BY installation_id, composio_trigger_id
        ON CONFLICT (installation_id, composio_trigger_id, reason) DO UPDATE SET
@@ -565,7 +565,7 @@ async function expireEvents(env: Env, now: number) {
     ).bind(cutoff, now),
     env.DB.prepare(
       `INSERT INTO app_event_days (day, installation_id, expired)
-       SELECT ?2, installation_id, COUNT(*) FROM events
+       SELECT ?2, installation_id, COUNT(*) FROM events INDEXED BY events_received_idx
        WHERE received_at < ?1 AND acked_at IS NULL AND kind IN ('message', 'test')
        GROUP BY installation_id
        ON CONFLICT (day, installation_id) DO UPDATE SET expired = expired + excluded.expired`,

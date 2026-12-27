@@ -1,0 +1,28 @@
+---
+title: Build with MausBot
+description: Drive bots from a script, another agent, or your own app.
+---
+
+Give your bots work from a terminal, another agent or your own product. The quickest way, with MausBot open:
+
+```sh
+npm install -g openmausbot
+openmausbot login
+openmausbot run Vera "Check this: the workshop is on 14 March and costs £40."
+```
+
+## Choose a way in
+
+| You want to | Use | Where the key comes from |
+|---|---|---|
+| Run bots from a script or CI, or keep a whole team in a file | [Command line](/docs/developers/cli) | `openmausbot login`, or `openmausbot token create` for CI |
+| Ask one bot from your website or app, and get its answer | [Bot API](/docs/developers/bot-api) | The bot’s settings → **Connect** |
+| Start a bot when something happens, without waiting for an answer | [A webhook](/docs/automations/triggers) | Its address, in **Automations** |
+| Let Claude Code, Codex or Cursor give your bots work | [MCP server](/docs/developers/mcp-server) | `openmausbot token create` |
+| Put bots in your own product, for your own customers | [SDK](/docs/developers/sdk) | `openmausbot platform provision` |
+| Give your bots a tool you made | [MCP servers](/docs/connected-apps/mcp) | Your own server |
+| Run your own agent as a bot’s AI | [Bring your own agent](/docs/developers/custom-ai) | None |
+| Set what the app doesn’t show | [Configuration](/docs/developers/configuration) | None |
+| Change MausBot itself | [Contribute](/docs/developers/contributing) | None |
+
+Treat every key like a password. Whoever has one can use your bots.

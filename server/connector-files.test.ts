@@ -224,8 +224,9 @@ describe("which files a bot may send", () => {
   describe("files the person attached in chat", () => {
     /** One conversation, "here", as the relay scopes it; `referencing` is message-db's answer to who names a stored file. */
     type Said = Omit<Parameters<typeof connectorFileScope>[0]["messages"][number], "at"> & { at?: number };
+    // Said a second from now: on Windows a file written just before can carry a time a moment ahead of Date.now().
     const chat = (store: string, messages: readonly Said[], over: Partial<Parameters<typeof connectorFileScope>[0]> = {}) =>
-      connectorFileScope({ roots: [], attachmentStore: store, messages: messages.map((message) => ({ at: Date.now(), ...message })), appData: [], guestRoot: "/workspace", threadId: "here", threadsReferencing: () => ["here"], ownUpload: () => true, ...over });
+      connectorFileScope({ roots: [], attachmentStore: store, messages: messages.map((message) => ({ at: Date.now() + 1_000, ...message })), appData: [], guestRoot: "/workspace", threadId: "here", threadsReferencing: () => ["here"], ownUpload: () => true, ...over });
     const tag = (path: string) => `look at this\n\n<attached-file path="${path}" name="Q3 report.pdf" />`;
     const open = (path: string, turn: BotFileScope) => openBotFile(path, { ...turn, home: dir() });
 

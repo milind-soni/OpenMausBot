@@ -30,7 +30,6 @@ function world({ room = false, busy = false, owners = true, stopped = false, at 
       bot: () => ({ id: "b1", name: "Postmeister", color: "red", threadId: "t1" }),
       botByThread: () => ({ id: "b1" }),
       groupByThread: () => (room ? { id: "g1", name: "Room" } : undefined),
-      projectBotForTask: () => ({ busy: false, activity: "working" }),
       setTaskActivity: () => {},
       taskByThread: () => ({ threadId: "t1" }),
     } as never,
@@ -320,7 +319,7 @@ describe("Allow on the card, in a conversation whose waiting state follows its o
 
   function conversation({ stopped = false, rejects = false } = {}) {
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-    createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [] });
+    createPersonWaits({ store, notify: () => {}, cardsSince: () => new Map() });
     const bot = store.createBot({ name: "Postmeister" });
     const thread = bot.threadId;
     const request = store.appendMessage(thread, { role: "user", kind: "text", text: "Save it into my folder" });
@@ -348,7 +347,7 @@ describe("Allow on the card, in a conversation whose waiting state follows its o
     };
     const allow = () => lifts.resolve(thread, store.messagesFor(thread).find((line) => line.card?.lendingLift)!.card!.requestId!, "allow");
     const runTimers = () => { while (timers.length) { at += 5_000; timers.shift()!(); } };
-    return { store, bot, thread, task, continued, timers, turnRaisesCards, allow, runTimers, later: (ms: number) => { at += ms; } };
+    return { store, bot, thread, task, lifts, continued, timers, turnRaisesCards, allow, runTimers, later: (ms: number) => { at += ms; } };
   }
 
   it("never shows a conversation resting on its cards working: the request goes on at once", () => {
@@ -399,6 +398,17 @@ describe("Allow on the card, in a conversation whose waiting state follows its o
     store.setTaskActivity(bot.id, thread, "idle");
     timers.shift()!();
     expect(continued).toHaveLength(1);
+  });
+
+  it.each(["allow", "deny"])("a room turn waits on them until they %s, then works again", (behavior) => {
+    const { store, bot, lifts } = conversation();
+    const { threadId } = store.createGroup("Launch", [bot.id]);
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Save it into my folder" });
+    store.setActivity(bot.id, "working", threadId);
+    lifts.raise({ botId: bot.id, threadId, requestMessageId: request.id, memoryChanged: false, outside: true });
+    expect(store.roomActivities.of(bot.id, threadId).activity).toBe("waiting-on-you");
+    lifts.resolve(threadId, store.messagesFor(threadId).find((line) => line.card?.lendingLift)!.card!.requestId!, behavior);
+    expect(store.roomActivities.of(bot.id, threadId).activity).toBe("working");
   });
 
   it("gives up on a conversation that stays busy, which its own turn then frees", () => {

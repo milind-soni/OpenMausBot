@@ -33,6 +33,7 @@ function volume(name: string) {
     opencode: join(home, ".local", "share", "opencode", "auth.json"),
     pi: join(home, ".pi", "agent", "auth.json"),
     muse: join(home, ".config", "muse", "auth.json"),
+    copilot: join(home, ".copilot", "config.json"),
   };
   for (const file of Object.values(signIns)) put(file, `{"token":"${file}"}`);
   const edge = join(edgeCertificateStorage(home), "certificates", "site.key");
@@ -86,6 +87,13 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     expect(visibleInBox(plan, join(spare, "auth.json")), "another added account's login").toBe("none");
     expect(visibleInBox(plan, signIns.codexConfig), "the person's Codex setup, linked into the account's home").toBe("rw");
     expect(visibleInBox(plan, signIns.claude)).toBe("none");
+  });
+
+  it("a Copilot bot keeps the login `copilot login` left on this server, and no other engine's bot reads it", () => {
+    const plan = cloud.plan({ env: { HOME: home }, engine: "copilotAgent" });
+    expect(visibleInBox(plan, signIns.copilot)).toBe("rw");
+    for (const other of [signIns.claude, signIns.codex, signIns.grok]) expect(visibleInBox(plan, other), other).toBe("none");
+    for (const engine of ["claudeAgent", "codex"]) expect(visibleInBox(cloud.plan({ env: { HOME: home }, engine }), signIns.copilot), engine).toBe("none");
   });
 
   it("a process of no signed-in engine (a shell step, an MCP server) keeps no sign-in at all", () => {

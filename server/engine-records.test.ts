@@ -146,8 +146,7 @@ describe.skipIf(!posix)("a daemon an engine started in a session of its own", ()
     writeFileSync(script, ENGINE);
     const engine = spawnCli("/bin/sh", ["-c", `exec "${process.execPath}" "$0" "$1"`, script, pids], { stdio: ["pipe", "pipe", "pipe"] });
     started.push(engine);
-    await vi.waitFor(() => expect(existsSync(pids)).toBe(true));
-    const { child, daemon } = JSON.parse(readFileSync(pids, "utf8")) as { child: number; daemon: number };
+    const { child, daemon } = await vi.waitFor(() => JSON.parse(readFileSync(pids, "utf8")) as { child: number; daemon: number });
     strays.push(child, daemon);
     const run = join(dir, ENGINE_RUNS_DIR, tag);
     return { tag, engine, child, daemon, run };

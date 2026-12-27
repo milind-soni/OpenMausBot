@@ -569,17 +569,15 @@ describe("DeepSeek Harness after a provider was added in dsh since its process s
     expect(f.countRequests("initialize")).toBe(1);
   });
 
-  it("never swaps a catalog model for another one: fails the stale process and retries on a fresh one", async () => {
+  it("never swaps a catalog model for another one: a stale process gives way to a fresh one in the same turn", async () => {
     const f = await open();
     expect((await f.run("deepseek-official/deepseek-v4-flash")).done).toMatchObject({ ok: true });
     writeFileSync(f.modelsFile, `${base}\n${added}\n`);
-    const stale = await f.run(addedPicker);
-    expect(stale.done).toMatchObject({ ok: false });
-    expect(stale.events.some((event) => event.type === "runtime.notice")).toBe(false);
-    expect(stale.events.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("deepseek-v4-pro") });
-    expect(f.countRequests("session/prompt")).toBe(1);
-    const retry = await f.run(addedPicker);
-    expect(retry.done).toMatchObject({ ok: true });
+    const { done, events } = await f.run(addedPicker);
+    expect(done).toMatchObject({ ok: true });
+    expect(events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
+    expect(events.filter((event) => event.type === "session.started").at(-1)).toMatchObject({ model: added });
+    expect(f.countRequests("session/prompt")).toBe(2);
     expect(f.countRequests("initialize")).toBe(2);
   });
 });

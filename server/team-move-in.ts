@@ -18,6 +18,7 @@ import { routineWhereOf } from "./routine-list.ts";
 import type { RoutineManager } from "./routines.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./routes/table.ts";
 import type { SessionRecord, SessionRegistry } from "./sessions.ts";
+import type { RuleRefusal } from "./team-rules.ts";
 
 const BOT_ID = /^[\w-]{8,128}$/u;
 const KIND_BODY_MAX = 8 * 1024 * 1024;
@@ -114,6 +115,8 @@ export interface TeamMoveInDeps {
   library(): Record<string, unknown>;
   starters: { get(threadId: string): string | undefined; set(threadId: string, person: string | undefined): void };
   now?: () => number;
+  /** Why the team's rules let this person make no bot, or null. */
+  makeRefusal?(auth: RequestAuth): RuleRefusal | null;
 }
 
 export function createTeamMoveIn(deps: TeamMoveInDeps) {
@@ -229,6 +232,8 @@ export function createTeamMoveIn(deps: TeamMoveInDeps) {
       if (held && held.person !== person) return json(res, 409, { error: `Someone else is moving this bot into ${deps.team.name}.` });
       if (held?.state === "done") return json(res, 200, { v: 1, done: true, name: held.name });
       if (!held && deps.store.bot(bot.id)) return json(res, 409, { error: `${deps.team.name} already has this bot.` });
+      const refused = deps.store.bot(bot.id) ? null : deps.makeRefusal?.(auth);
+      if (refused) return json(res, 403, refused);
       if (!held) {
         const who = personLabel(label, auth.session.email);
         const taken = deps.store.bots.some((other) => other.id !== bot.id && same(other.name, bot.name));

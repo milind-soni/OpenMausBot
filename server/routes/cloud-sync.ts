@@ -3,7 +3,7 @@
 import { createReadStream } from "node:fs";
 import { cloudHomeConfigured } from "../cloud-home.ts";
 import { DATA_DIR } from "../config.ts";
-import { SyncError, createCloudSync, type CloudSync } from "../cloud-sync.ts";
+import { SyncError, TOGETHER_LIST_BYTES, createCloudSync, type CloudSync } from "../cloud-sync.ts";
 import { createLentCopies, type LentCopies } from "../lent-copies.ts";
 import { createLentClones, type LentClones } from "../lent-clone.ts";
 import { answerAsleep, cloudPowerNow, type CloudPower } from "../cloud-power.ts";
@@ -12,6 +12,8 @@ import { PASS, type RouteContext, type RouteHandler } from "./pass.ts";
 
 const FOLDER = String.raw`([\w-]{1,200})`;
 const UPLOAD = String.raw`([0-9a-f-]{36})`;
+/** A person's file is only ever saved, never shown or run as a page of this origin. */
+const FILE_HEADERS = { "content-type": "application/octet-stream", "x-content-type-options": "nosniff", "content-disposition": "attachment", "content-security-policy": "sandbox" };
 
 export function createCloudSyncRoutes(options: {
   dataDir: string;
@@ -38,20 +40,20 @@ export function createCloudSyncRoutes(options: {
     if (auth.kind !== "session" || !auth.scopes.includes("admin")) { json(res, 403, { error: "Only your own desktop can sync with My Cloud." }); return; }
     res.setHeader("cache-control", "no-store");
     const s = service();
-    const shown = folderFilter(auth);
     const match = (pattern: string) => new RegExp(`^${pattern}$`).exec(path);
     let m: RegExpExecArray | null;
     // A bot's folder of someone else's private chat (a Team Cloud) answers as a folder that does not exist.
     const folder = /^\/api\/sync\/folders\/([\w-]{1,200})(?:\/|$)/.exec(path)?.[1];
-    if (folder && !shown(folder)) { json(res, 404, { error: "no such synced folder" }); return; }
+    if (folder && !folderFilter(auth)(folder)) { json(res, 404, { error: "no such synced folder" }); return; }
     try {
       if (method === "GET" && path === "/api/sync") {
-        const summary = s.summary();
+        const summary = await s.summary(), shown = folderFilter(auth);
         lent.sweep();
         // `staged`: changes bots made to a lent folder while its computer was away, waiting for it.
         // `lentCopies`: this Cloud keeps lent folders' copies out of bots' reach and answers for them while their computer
         // is away; a desktop copies lent folders only to a Cloud that says so.
-        json(res, 200, { ...summary, lentCopies: true, folders: summary.folders.filter((entry) => shown(entry.id)).map((entry) => entry.kind === "pc" ? { ...entry, staged: lent.stagedCount(entry.id), ...(clones().cloning(entry.id) ? { cloning: true } : {}) } : entry) });
+        // `together`: this Cloud takes small files in one request (POST .../together); `fetchTogether`: it gives them so too.
+        json(res, 200, { ...summary, lentCopies: true, together: true, fetchTogether: true, folders: summary.folders.filter((entry) => shown(entry.id)).map((entry) => entry.kind === "pc" ? { ...entry, staged: lent.stagedCount(entry.id), ...(clones().cloning(entry.id) ? { cloning: true } : {}) } : entry) });
         return;
       }
       if (method === "POST" && path === "/api/sync/lent") { lent.report(await readBody(req, 100_000)); json(res, 200, { ok: true }); return; }
@@ -63,8 +65,7 @@ export function createCloudSyncRoutes(options: {
       if (method === "POST" && (m = match(`/api/sync/folders/${FOLDER}/staged/${UPLOAD}`))) { lent.stagedDone(m[1]!, m[2]!, await readBody(req, 10_000)); json(res, 200, { ok: true }); return; }
       if (method === "GET" && (m = match(`/api/sync/folders/${FOLDER}/staged/${UPLOAD}`))) {
         const file = lent.stagedFile(m[1]!, m[2]!);
-        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(file.size), "x-omb-sha256": file.sha256,
-          "x-content-type-options": "nosniff", "content-disposition": "attachment", "content-security-policy": "sandbox" });
+        res.writeHead(200, { ...FILE_HEADERS, "content-length": String(file.size), "x-omb-sha256": file.sha256 });
         createReadStream(file.file).on("error", () => res.destroy()).pipe(res);
         return;
       }
@@ -76,10 +77,10 @@ export function createCloudSyncRoutes(options: {
         const changes = await s.changes(Number(url.searchParams.get("cursor") ?? 0), Number(url.searchParams.get("waitMs") ?? 60_000),
           power ? AbortSignal.any([abort.signal, power.sleepSignal()]) : abort.signal);
         if (power?.sleeping()) { answerAsleep(res, json); return; }
-        json(res, 200, { ...changes, folderIds: changes.folderIds.filter(shown) });
+        json(res, 200, { ...changes, folderIds: changes.folderIds.filter(folderFilter(auth)) });
         return;
       }
-      if (method === "GET" && path === "/api/sync/trash") { json(res, 200, { entries: s.trash().entries.filter((entry) => shown(entry.folderId)) }); return; }
+      if (method === "GET" && path === "/api/sync/trash") { const shown = folderFilter(auth); json(res, 200, { entries: s.trash().entries.filter((entry) => shown(entry.folderId)) }); return; }
       if (method === "POST" && path === "/api/sync/trash/restore") { json(res, 200, await s.restore((await readBody(req, 10_000))?.entryId)); return; }
       if (method === "POST" && path === "/api/sync/folders") {
         const body = await readBody(req, 100_000);
@@ -96,6 +97,7 @@ export function createCloudSyncRoutes(options: {
       }
       if (method === "GET" && (m = match(`/api/sync/folders/${FOLDER}/files`))) { json(res, 200, { files: await s.files(m[1]!) }); return; }
       if (method === "POST" && (m = match(`/api/sync/folders/${FOLDER}/uploads`))) { json(res, 200, s.beginUpload(m[1]!, await readBody(req, 100_000))); return; }
+      if (method === "POST" && (m = match(`/api/sync/folders/${FOLDER}/together`))) { json(res, 200, await s.uploadTogether(m[1]!, req as AsyncIterable<Buffer>, () => res.destroyed)); return; }
       if (method === "PUT" && (m = match(`/api/sync/uploads/${UPLOAD}`))) {
         json(res, 200, await s.writePart(m[1]!, Number(url.searchParams.get("offset")), req as AsyncIterable<Buffer>));
         return;
@@ -106,8 +108,7 @@ export function createCloudSyncRoutes(options: {
         const range = /^bytes=(\d+)-$/.exec(String(req.headers.range ?? ""));
         const start = range ? Math.min(Number(range[1]), file.size) : 0;
         res.writeHead(range ? 206 : 200, {
-          "content-type": "application/octet-stream", "content-length": String(file.size - start), "x-omb-sha256": file.sha256,
-          "x-content-type-options": "nosniff", "content-disposition": "attachment", "content-security-policy": "sandbox",
+          ...FILE_HEADERS, "content-length": String(file.size - start), "x-omb-sha256": file.sha256,
           ...(range ? { "content-range": `bytes ${start}-${Math.max(file.size - 1, start)}/${file.size}` } : {}),
         });
         if (file.size === start) { res.end(); return; }
@@ -116,6 +117,13 @@ export function createCloudSyncRoutes(options: {
         stream.on("error", () => res.destroy());
         res.on("close", () => stream.destroy());
         stream.pipe(res);
+        return;
+      }
+      // A line of JSON saying which of the files asked for are here, then their content back to back.
+      if (method === "POST" && (m = match(`/api/sync/folders/${FOLDER}/fetch-together`))) {
+        const found = await s.downloadTogether(m[1]!, await readBody(req, TOGETHER_LIST_BYTES), () => res.destroyed);
+        const answer = Buffer.concat([Buffer.from(`${JSON.stringify(found.map((bytes) => bytes !== null))}\n`), ...found.filter((bytes) => bytes !== null)]);
+        res.writeHead(200, { ...FILE_HEADERS, "content-length": String(answer.length) }).end(answer);
         return;
       }
       if (method === "POST" && (m = match(`/api/sync/folders/${FOLDER}/ops`))) { json(res, 200, await s.ops(m[1]!, await readBody(req, 4_000_000))); return; }
@@ -137,3 +145,5 @@ type FolderFilter = (auth: RequestAuth) => (folderId: string) => boolean;
 export const lentCopies = createLentCopies({ dataDir: DATA_DIR });
 export const cloudSyncRoutes = createCloudSyncRoutes({ dataDir: DATA_DIR, cloudHome: () => cloudHomeConfigured(), power: cloudPowerNow, lent: lentCopies });
 export const noteSyncBotTurn = (botId: string, threadId: string) => cloudSyncRoutes.noteBotTurn(botId, threadId);
+/** Reads what folders hold, for as long as that takes, and saves only under sync/, which backups leave out: none waits for it. */
+export const readsSyncFolders = (method: string, path: string): boolean => method === "GET" && /^\/api\/sync(?:\/folders\/[\w-]{1,200}\/files)?$/.test(path);

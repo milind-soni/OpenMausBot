@@ -461,7 +461,7 @@ export interface SkillReviewDeps {
   threshold: () => number;
   signalsOnly?: () => boolean;
   bot: (botId: string) => { id: string; name: string } | undefined;
-  engine: (botId: string) => ReviewEngine | null;
+  engine: (botId: string, threadId: string) => ReviewEngine | null;
   busy: (botId: string) => boolean;
   claim?: (botId: string, threadId: string) => boolean;
   transcript: (botId: string, threadId: string) => { messages: readonly ReviewMessage[]; room: boolean } | null;
@@ -695,7 +695,7 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
       save();
       return { state: "skipped", applied: [], note: "the conversation is gone" };
     }
-    const engine = deps.engine(botId);
+    const engine = deps.engine(botId, threadId);
     if (!engine) return failed(botId, threadId, "this bot's engine cannot run a background review", covered);
     const transcript = reviewTranscript(conversation.messages, bot, conversation.room);
     const skills = deps.skills(botId);

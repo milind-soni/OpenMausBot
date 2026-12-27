@@ -206,6 +206,30 @@ describe("a Starter Cloud's bots, on a real server", () => {
     expect(JSON.stringify(setup.body)).not.toContain("bot_limit");
   }, 120_000);
 
+  it("the Chief swaps which bots are awake from the person's chat, keeps five awake, and the paused bot keeps its conversation", async () => {
+    await starter();
+    await cloud.fill(5);
+    const [first, ...rest] = (await cloud.bots()).filter((bot) => !bot.defaultBot).map((bot) => bot.id as string);
+    const sixth = made(await cloud.create("Sixth")).bot.id as string;
+    const history = (await cloud.api("GET", `/api/threads/${(await cloud.bots()).find((bot) => bot.id === first).threadId}/messages?limit=200`)).body.messages;
+    const { token } = await cloud.chiefTurn();
+    const tool = (body: unknown) => cloud.internal("/api/internal/app-settings", token, body);
+
+    // "Pause Bot 1 and wake Sixth": the words a person uses find the setting, and it says who is awake now.
+    for (const query of ["wake a bot", "pause a bot"]) expect((await tool({ action: "find", query })).body.text).toContain("bots.awake");
+    expect((await tool({ action: "get", id: "bots.awake" })).body.text).toContain("Bot 1");
+    // The plan's limit holds: a list that would wake six is refused and changes nothing.
+    expect((await tool({ action: "set", id: "bots.awake", value: [sixth, first, ...rest] })).status).toBe(409);
+    expect(await paused()).toEqual([sixth]);
+
+    const swapped = await tool({ action: "set", id: "bots.awake", value: [sixth, ...rest] });
+    expect(swapped.status, JSON.stringify(swapped.body)).toBe(200);
+    expect(await paused()).toEqual([first]);
+    expect(await send(first)).toMatchObject({ status: 409, body: { code: "bot_paused" } });
+    const thread = (await cloud.bots()).find((bot) => bot.id === first).threadId;
+    expect((await cloud.api("GET", `/api/threads/${thread}/messages?limit=200`)).body.messages).toEqual(history);
+  }, 120_000);
+
   it("runs a paused bot's routine without pausing a bot used within the hour, says so once, and never wakes a bot the person paused", async () => {
     await starter();
     await cloud.fill(5);

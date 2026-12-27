@@ -11,6 +11,6 @@ describe("whose line a person sees", () => {
     expect(otherSpeaker(ada, null)).toBeNull();
     expect(otherSpeaker({ role: "bot", sender: ada.sender }, "p_bob")).toBeNull();
     expect(otherSpeaker({ role: "user" }, "p_bob")).toBeNull();
-    expect(otherSpeaker({ role: "user", sender: { name: "Someone" } }, "p_bob")).toBeNull();
+    expect(otherSpeaker({ role: "user", sender: { name: "Handoff" } }, "p_bob"), "written in a person's place").toBe("Handoff");
   });
 });

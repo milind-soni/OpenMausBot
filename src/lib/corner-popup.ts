@@ -1,6 +1,7 @@
 import { emailGateDone } from "@/lib/analytics";
 import { hintSeen, MET_CHIEF_HINT, welcomeDue, type WelcomeViewer } from "@/lib/onboarding";
 import type { UpdaterState } from "@/lib/updater";
+import { lacksRuns } from "@/state/held-runs";
 import type { AppState } from "@/state/store";
 
 export function cornerPopupWaits(state: AppState, updater: UpdaterState | null,
@@ -19,7 +20,7 @@ export function cornerPopupWaits(state: AppState, updater: UpdaterState | null,
 export function firstReplyPending(state: Pick<AppState, "bots" | "groups" | "hydrated">): boolean | null {
   if (!state.hydrated) return null;
   const answered = (usage: { turns: number } | null | undefined) => (usage?.turns ?? 0) > 0;
-  return !state.bots.some((bot) => bot.tasks?.some((task) => answered(task.usage))) && !state.groups.some((group) => answered(group.usage));
+  return !state.bots.some((bot) => lacksRuns(bot) || bot.tasks?.some((task) => answered(task.usage))) && !state.groups.some((group) => answered(group.usage));
 }
 
 /** After a first run that met the Chief, its first conversation stays the person's: every corner notice waits until

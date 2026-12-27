@@ -1,7 +1,7 @@
 // Real processes stand in for agent-browser's: node with Chrome's telltale
 // arguments, in a process group of its own, with the environment a daemon
 // hands its Chrome.
-import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess, type ExecFileOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -456,6 +456,16 @@ describe("a browser on Windows", () => {
     const browser = `require('node:fs').writeFileSync('${ready}', ''); ${IDLE}`;
     const shell = spawn("cmd.exe", ["/d", "/s", "/c", `""${process.execPath}" -e "${browser}" -- "--user-data-dir=${dir}""`], { stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
     const exited = new Promise((resolve) => shell.once("exit", resolve));
+    // The app gives each tool a few seconds, and after a turn it could not check the kept browser it lists again. A busy
+    // runner's tools can be slower than that, so here each has as long as it needs, and a failure shows what it answered.
+    const answers: string[] = [];
+    vi.mocked(execFile).mockImplementation(((file: string, args: string[], options: ExecFileOptions, done: (error: Error | null, stdout: string) => void) => {
+      const from = Date.now();
+      return actualExecFile(file, args, { ...options, timeout: 0 }, (error, stdout) => {
+        answers.push(`${file} after ${Date.now() - from} ms: ${String(error ?? stdout).slice(0, 300)}`);
+        done(error, String(stdout));
+      });
+    }) as unknown as typeof execFile);
     try {
       await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 15_000 });
       const killed = () => vi.mocked(execFile).mock.calls.filter(([file]) => file === "taskkill");
@@ -464,7 +474,7 @@ describe("a browser on Windows", () => {
       await releaseBrowserProfile(dir, process.execPath, process.execPath);
       await releaseBrowserProfile(dir, process.execPath, process.execPath);
       expect(killed(), "its daemon's browser is kept").toEqual([]);
-      expect(listed(), "the second turn finds the kept browser without listing again").toHaveLength(1);
+      expect(listed(), `the second turn finds the kept browser without listing again\n${answers.join("\n")}`).toHaveLength(1);
       rmSync(join(dir, "lockfile"), { recursive: true, force: true });
       await releaseBrowserProfile(dir);
       mkdirSync(join(dir, "lockfile"));

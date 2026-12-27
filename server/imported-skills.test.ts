@@ -126,8 +126,8 @@ describe("skills brought in from this computer", () => {
     const bot = newBot();
     const claude = (claudeUserSkills: boolean, environment?: Record<string, string>) =>
       names(importedSkillsFor(bot, new Set(), nativeSkillFolders({ driverKind: "claudeAgent", ...(environment ? { environment } : {}) }, { claudeUserSkills, home: HOME, env: {} })));
-    const codex = (config?: unknown, environment?: Record<string, string>) =>
-      names(importedSkillsFor(bot, new Set(), nativeSkillFolders({ driverKind: "codex", config, ...(environment ? { environment } : {}) }, { claudeUserSkills: true, home: HOME, env: {} })));
+    const codex = (config?: unknown, environment?: Record<string, string>, codexUserSkills = true) =>
+      names(importedSkillsFor(bot, new Set(), nativeSkillFolders({ driverKind: "codex", config, ...(environment ? { environment } : {}) }, { claudeUserSkills: true, codexUserSkills, home: HOME, env: {} })));
     // "Also use my Claude Code skills" already hands Claude ~/.claude/skills: the copy would be a second pdf.
     expect(claude(true)).toEqual(["review"]);
     expect(claude(false)).toEqual(["pdf", "review"]);
@@ -136,6 +136,10 @@ describe("skills brought in from this computer", () => {
     expect(codex()).toEqual(["pdf"]);
     expect(codex({ authMode: "chatgpt-plan" })).toEqual(["pdf"]);
     expect(codex(undefined, { CODEX_HOME: join(DATA_DIR, "providers", "company", "codex") })).toEqual(["pdf", "review"]);
+    // "Also use my Codex skills" off: personal Codex folders stay out (admin /etc may remain), so imported copies remain.
+    expect(codex(undefined, undefined, false)).toEqual(["pdf", "review"]);
+    expect(nativeSkillFolders({ driverKind: "codex" }, { claudeUserSkills: true, codexUserSkills: false, home: HOME, env: {} }))
+      .toEqual(process.platform === "win32" ? [] : ["/etc/codex/skills"]);
     expect(names(importedSkillsFor(bot, new Set(), nativeSkillFolders({ driverKind: "geminiAgent" }, { claudeUserSkills: true, home: HOME, env: {} })))).toEqual(["pdf", "review"]);
     // Gone from ~/.claude/skills: Claude no longer has it, so the copy stays in.
     rmSync(join(HOME, ".claude", "skills", "pdf"), { recursive: true });

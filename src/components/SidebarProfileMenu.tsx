@@ -70,7 +70,8 @@ import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { shortcutLabel } from "./ShortcutHint";
 import { useAnnouncements } from "./announcements/use-announcements";
 import { useOtherServerName } from "@/lib/other-server"; import { useFeature } from "@/lib/use-feature";
-import { isOwnerOrAdmin, profileForSession, readSessionState, type SessionState } from "@/lib/session";
+import { isOwnerOrAdmin, profileForSession, type SessionState } from "@/lib/session";
+import { readSharedSessionState } from "@/lib/shared-session";
 import {
   phonePairingSettingsAction,
   phonePairNowAction,
@@ -514,7 +515,7 @@ export function useSessionState(): SessionState | null {
   const [session, setSession] = useState<SessionState | null>(null);
   useEffect(() => {
     let active = true;
-    void readSessionState().then((state) => {
+    void readSharedSessionState().then((state) => {
       if (active) setSession(state);
     });
     return () => { active = false; };

@@ -8,6 +8,7 @@ import { CLOUD_OUTSIDE_KEY } from "../cloud-sharing.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { eventOrigin, type WorkOrigin } from "../peer-provenance.ts";
 import type { RoutineRun } from "../routines.ts";
+import type { Origin } from "../runtime/types.ts";
 import { serverLine } from "../server-lines.ts";
 import type { Store } from "../store.ts";
 
@@ -25,6 +26,13 @@ const MAX_HOPS = 32;
  * that person's work still. A wait with no such record (an older one, or one a turn that proved nothing set) stays outside. */
 export const outsideEvent = (run: Pick<RoutineRun, "triggerSource" | "eventSource" | "waitSetBy">): boolean =>
   run.triggerSource === "webhook" && !(run.eventSource === "wait" && run.waitSetBy !== undefined);
+
+/** Where the work a routine's run hands on started. A webhook's run on instructions the person set up hands work on as a
+ * routine's run does, off a Team Cloud; its source stays "webhook", so it is still an outside event's work wherever that
+ * confines (runtime-coordinator.ts legacyOrigin). */
+export const routineRunOrigin = (run: Pick<RoutineRun, "routineId" | "triggerSource" | "eventSource" | "waitSetBy" | "ownInstructions">, place: { shared: boolean }): Origin =>
+  run.triggerSource !== "webhook" ? { kind: "routine", source: "routine", ref: run.routineId }
+    : { kind: run.ownInstructions && !place.shared && !run.eventSource ? "routine" : "outside", source: outsideEvent(run) ? "webhook" : "routine", ref: run.routineId };
 
 export interface OutsideLineageDeps {
   /** A Cloud home of any kind. */

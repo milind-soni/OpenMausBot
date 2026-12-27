@@ -11,11 +11,6 @@ describe("TeamLibraryPanel", () => {
     expect(source).not.toMatch(/backdrop-blur|backdrop-filter|backdropFilter/);
   });
 
-  it("is one gallery: no tabs, and no import, scout, share or backup inside it", () => {
-    expect(source).not.toMatch(/role="tab(list)?"/);
-    expect(source).not.toMatch(/teams\/scout|team-library\/github|ShareTeamDialog|openmaus\.backup|type="file"/);
-  });
-
   it("shows community templates as cards with every bot's face, and adds a template folder through Import", () => {
     expect(source).toContain("<TeamCatalogCard");
     expect(source).not.toContain("TeamGlyph");

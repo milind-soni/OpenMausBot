@@ -85,6 +85,12 @@ export function createBotAccessBulkRoutes(deps: BotAccessBulkRouteDeps): RouteHa
     while (undos.size >= MAX_UNDO_RECORDS) undos.delete(undos.keys().next().value!);
   };
   const editable = (auth: RequestAuth, bot: BotRecord) => deps.levelOf(auth, bot.id) === "edit";
+  /** Security: the path names no bot, so the check every other bot route passes first is made here. A bot hidden from the
+   * caller is answered as one that does not exist, before anything could name it. */
+  const shown = (auth: RequestAuth, id: string): BotRecord | null => {
+    const bot = deps.store.bot(id);
+    return bot && deps.levelOf(auth, id) !== "none" ? bot : null;
+  };
   const recordRows = (
     auth: RequestAuth,
     action: string,
@@ -139,11 +145,10 @@ export function createBotAccessBulkRoutes(deps: BotAccessBulkRouteDeps): RouteHa
     const targets = stringList(body.targetBotIds);
     if (!targets) return json(res, 400, { error: `targetBotIds must list 1 to ${MAX_TARGETS} bots` });
     if (targets.includes(body.sourceBotId)) return json(res, 400, { error: "The source bot cannot also be a target." });
-    const source = deps.store.bot(body.sourceBotId);
-    if (!source) return json(res, 404, userError("serverError.bot.missing"));
+    const source = shown(auth, body.sourceBotId);
+    const bots = targets.map((id) => shown(auth, id));
+    if (!source || bots.some((bot) => !bot)) return json(res, 404, userError("serverError.bot.missing"));
     if (!editable(auth, source)) return json(res, 403, refusalFor(source.name, "edit"));
-    const bots = targets.map((id) => deps.store.bot(id));
-    if (bots.some((bot) => !bot)) return json(res, 404, userError("serverError.bot.missing"));
     const read = bots as BotRecord[];
     if (read.some((bot) => !editable(auth, bot))) {
       const refused = read.find((bot) => !editable(auth, bot))!;

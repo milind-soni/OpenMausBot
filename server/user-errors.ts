@@ -184,6 +184,8 @@ export const USER_ERROR = {
   "serverError.department.renameBusy": "Stop this department's active work before renaming it",
   "serverError.department.emptyFirst": "Move all bots (including archived bots) and group chats out of this department first",
   "serverError.department.deleteBusy": "Stop this department's active work before deleting it",
+  "serverError.group.deleteBusy": "A bot is still working in this group chat. Stop it, or try again when it's done.",
+  "serverError.group.savingCredential": "This group chat is securely saving a credential. Try again in a moment.",
   "serverError.department.generalChief": "General already has a Chief of Staff. Move or change this department's Chief before deleting it",
   "serverError.backup.recursiveLink": "Cannot back up a symbolic link to the folder that contains it: {path}",
   "serverError.backup.dataQueryRunning": "{bot}'s Data query is still running and did not stop when asked. Fully quit and reopen OpenMausBot (or restart the hosted server) to stop it, then try again.",

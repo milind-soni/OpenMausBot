@@ -15772,15 +15772,20 @@ var require_NsisUpdater = __commonJS({
         return await this._verifyUpdateCodeSignature(Array.isArray(publisherName) ? publisherName : [publisherName], tempUpdateFile);
       }
       quitAndInstall(isSilent = false, isForceRunAfter = false) {
+        this.quitAndInstallWhenReady(isSilent, isForceRunAfter);
+      }
+      quitAndInstallWhenReady(isSilent, isForceRunAfter, beforeQuit) {
         if (this.quitAndInstallCalled) return;
         const launch = this.install(isSilent, isSilent ? isForceRunAfter : this.autoRunAppAfterInstall);
         if (!launch) {
           this.quitAndInstallCalled = false;
           return;
         }
+        this.pendingWindowsInstall = true;
         launch.then((started) => {
           if (!started) return;
           setImmediate(() => {
+            if (beforeQuit && !beforeQuit()) return;
             require("electron").autoUpdater.emit("before-quit-for-update");
             this.app.quit();
           });
@@ -15821,6 +15826,7 @@ var require_NsisUpdater = __commonJS({
         };
         return launch().catch((error) => {
           this.quitAndInstallCalled = false;
+          this.pendingWindowsInstall = false;
           this.dispatchError(error);
           return false;
         });

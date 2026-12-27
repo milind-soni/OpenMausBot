@@ -95,6 +95,8 @@ export interface LimitFailoverDeps {
   /** This engine's model is held by its own limit, which a later refusal can extend past the reset this move was
    * recorded with: the conversation stays on its backup while it is. */
   modelHeld?: (engine: string, model: string) => boolean;
+  /** When this engine's model hold expires, so an extended hold still wakes the restore timer. */
+  modelHeldUntil?: (engine: string, model: string) => number | null;
   /** The thread's model now, or null when the thread is gone. */
   threadModel: (botId: string, threadId: string) => ModelSelection | null;
   /** Switches the thread back; false when that is not allowed now (a busy thread, a permission change). */
@@ -141,10 +143,10 @@ export class LimitFailovers {
     this.save();
   }
 
-  /** Before a turn: a thread on a backup goes back to its own engine once that engine's limit has reset (its reset time
-   * passed, or its usage read since the move shows room, as after a reset used early), or it is signed in again, with one
-   * line saying so. A thread someone moved to another model since is left alone. */
-  restore(botId: string, threadId: string): boolean {
+  /** Before a turn (or from the reset timer / hold release): a thread on a backup goes back to its own engine once that
+   * engine's limit has reset (its reset time passed, or its usage read since the move shows room, as after a reset used
+   * early), or it is signed in again, with one line saying so. A thread someone moved to another model since is left alone. */
+  restore(botId: string, threadId: string, options: { recheck?: boolean } = {}): boolean {
     const row = this.rows.find((candidate) => candidate.threadId === threadId && candidate.botId === botId);
     if (!row) return false;
     const now = this.deps.now?.() ?? Date.now();
@@ -154,7 +156,7 @@ export class LimitFailovers {
     const blocked = this.deps.blockedUntil(held.instanceId, held.model) !== null;
     const waiting = waitUntil(row) > now && !(row.why !== "signed-out" && this.deps.roomSince?.(held.instanceId, held.model, row.at));
     if (waiting || blocked) {
-      if (row.why !== "signed-out") this.deps.recheck?.();
+      if (options.recheck !== false && row.why !== "signed-out") this.deps.recheck?.();
       return false;
     }
     if (row.why === "signed-out" && this.deps.signedOut?.(held.instanceId)) return false;
@@ -166,6 +168,37 @@ export class LimitFailovers {
     this.deps.note(threadId, backLine(engine, row.why, target), row.why === "signed-out" && held.instanceId === row.from.instanceId
       ? { key: "chat.notice.failoverSignedInAgain", params: { engine } } : undefined);
     return true;
+  }
+
+  /** Restores every idle or closed thread whose primary engine can now take it back, without triggering usage rechecks. */
+  restoreReady(): number {
+    let restored = 0;
+    const rows = this.rows;
+    for (const row of rows) {
+      try {
+        if (this.restore(row.botId, row.threadId, { recheck: false })) restored++;
+      } catch (error) {
+        console.error(`limit failover restore failed for ${row.threadId}`, error);
+      }
+    }
+    return restored;
+  }
+
+  /** Earliest future limit reset or active hold expiry among waiting rows, or null when none wait on a timer. */
+  nextResetAt(): number | null {
+    const now = this.deps.now?.() ?? Date.now();
+    let earliest: number | null = null;
+    for (const row of this.rows) {
+      if (row.why === "signed-out") continue;
+      const held = row.held ?? row.from;
+      let at = row.meter ? row.resetsAt : waitUntil(row);
+      const heldAt = this.deps.modelHeldUntil?.(held.instanceId, held.model) ?? null;
+      const blockedAt = this.deps.blockedUntil(held.instanceId, held.model);
+      if (heldAt !== null && heldAt > now && (at === null || heldAt > at)) at = heldAt;
+      if (blockedAt !== null && blockedAt > now && (at === null || blockedAt > at)) at = blockedAt;
+      if (at !== null && at > now && (earliest === null || at < earliest)) earliest = at;
+    }
+    return earliest;
   }
 
   /** `engine`'s hold ended before the reset it named (fresh usage showed room, a turn on it worked, Try again now): the
@@ -214,4 +247,29 @@ export class LimitFailovers {
       console.error(`limit failovers: could not save: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+}
+
+export class PendingProviderChanges extends Set<string> {
+  readonly #settled: () => void;
+  constructor(settled: () => void) { super(); this.#settled = settled; }
+
+  override delete(instance: string): boolean {
+    if (!super.delete(instance)) return false;
+    this.#settled();
+    return true;
+  }
+}
+
+/** Schedules one unref'd timer to restore idle failover threads at the next known reset or hold expiry. */
+export function createFailoverRestoreScheduler(deps: { restoreReady: () => number; nextResetAt: () => number | null; now?: () => number }) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const schedule = (delayMs?: number): void => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    const next = delayMs === undefined ? deps.nextResetAt() : null;
+    const wait = delayMs ?? (next === null ? null : Math.max(0, next - (deps.now?.() ?? Date.now())));
+    if (wait === null) return;
+    timer = setTimeout(() => { timer = null; deps.restoreReady(); schedule(); }, Math.min(wait, 2_147_483_647));
+    timer.unref?.();
+  };
+  return schedule;
 }
