@@ -14287,7 +14287,7 @@ const gracefulShutdown = createGracefulShutdown({
         exitCode ||= 1;
       }
       flushLaterSaves(); closeMessageDb(); closeThreadRows(); automationQueues.close();
-      mcpOAuth.dispose();
+      mcpOAuth.dispose(); teamConnections.people.dispose();
       markEngineRunClean(); releaseDataDirLeaseAtExit(); // before the lease: the next server must not sweep this run
       exitPastStuckLogs(restartRequested && exitCode === 0 ? RESTART_EXIT_CODE : exitCode);
     };
