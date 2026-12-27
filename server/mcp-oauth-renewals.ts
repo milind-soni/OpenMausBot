@@ -48,12 +48,13 @@ export class McpRenewals {
   }
 
   /** The renewed token. After a renewal that could not connect, this waits only `reconnectWaitMs` for a connection while
-   * the renewal goes on; once connected it waits for the answer, however slow. */
-  async token({ key, name, record, request, done }: Renewal): Promise<string | null> {
+   * the renewal goes on; once connected it waits for the answer, however slow. `current`: whether the sign-in is still the
+   * one being renewed. */
+  async token({ key, name, record, request, done }: Renewal, current: () => boolean): Promise<string | null> {
     if (this.unconnected.get(name) !== key || await settlesWithin([request.sent, done], this.reconnectWaitMs)) return (await done).token;
     void done.catch((error: unknown) => console.error("mcp sign-in: a renewal failed", error));
     const { access, expiresAt = 0 } = record.tokens!;
-    return expiresAt > Date.now() ? access : null;
+    return expiresAt > Date.now() && current() ? access : null;
   }
 
   forget(name: string): void {

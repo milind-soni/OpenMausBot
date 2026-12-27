@@ -45,7 +45,7 @@ export type McpAuthState = "signed-in" | "needs-sign-in" | "none";
 
 /** How a token refresh ended: a new token, refused for good (the sign-in ended), nothing could refresh an expired token, or
  * no answer from the authorization server. */
-import { renewSignIn, type McpRefreshOutcome, type McpRefreshResult } from "./mcp-oauth-refresh.ts";
+import { renewSignIn, sameSignIn, type McpRefreshOutcome, type McpRefreshResult } from "./mcp-oauth-refresh.ts";
 import { McpRenewals, type Renewal } from "./mcp-oauth-renewals.ts";
 
 export type { McpRefreshOutcome };
@@ -479,7 +479,7 @@ export class McpOAuthManager {
     if (!record || record.state !== "signed-in" || !record.tokens) return null;
     const { tokens } = record;
     if (!tokens.expiresAt || tokens.expiresAt > Date.now() + REFRESH_MARGIN_MS) return tokens.access;
-    return this.renewals.token(this.renew(name, record, false));
+    return this.renewals.token(this.renew(name, record, false), () => sameSignIn(this.store.get(name, url), record));
   }
 
   /** When this sign-in ends for good: its token's expiry, when nothing can refresh it; null otherwise. */

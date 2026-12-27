@@ -120,6 +120,20 @@ it("uses a token that is still valid for a moment while the endpoint cannot be r
 });
 
 it.each([
+  ["signing out", () => { void manager.signOut("docs", resource); }],
+  ["removing the server", () => { manager.forget("docs"); }],
+  ["signing in again", () => { manager.adopt("docs", resource, record("again"), () => true); }],
+])("does not hand out the old token after %s while a message waits", async (_what, change) => {
+  manager.adopt("docs", resource, record("short", Date.now() + 60_000), () => true);
+  const first = token();
+  attempts[0]!.cannotConnect();
+  expect(await first).toBe("short-access");
+  const waiting = token();
+  change();
+  expect(await waiting).toBeNull();
+});
+
+it.each([
   ["signing out", () => { void manager.signOut("docs", resource); manager.adopt("docs", resource, record("old")); }, resource],
   ["removing the server", () => { manager.forget("docs"); manager.adopt("docs", resource, record("old")); }, resource],
   ["signing in again", () => { manager.adopt("docs", resource, record("again"), () => true); }, resource],

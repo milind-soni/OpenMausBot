@@ -41,7 +41,7 @@ export function sentTokenState(policy: RefreshTokenPolicy, sentAt: number | unde
 
 /** The sign-in as the token exchange cares about: a diagnosis a probe writes while the request is out changes no token,
  * so it does not make the answer belong to another sign-in. */
-const sameSignIn = (stored: McpOAuthRecord | undefined, started: McpOAuthRecord): boolean => stored !== undefined
+export const sameSignIn = (stored: McpOAuthRecord | undefined, started: McpOAuthRecord): boolean => stored !== undefined
   && isDeepStrictEqual({ ...stored, refused: undefined }, { ...started, refused: undefined });
 
 export interface RefreshDeps {
