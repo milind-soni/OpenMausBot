@@ -252,7 +252,7 @@ describe("scopes", () => {
   it("lets a Team Cloud member reach only their own connections; who connects what stays an admin's", () => {
     for (const [method, path] of [
       ["GET", "/api/team/my-connections"], ["POST", "/api/team/my-connections/apps/gmail/connect"], ["DELETE", "/api/team/my-connections/apps/gmail"],
-      ["POST", "/api/team/my-connections/mcp/mail/sign-in"], ["PUT", "/api/team/my-connections/mcp/mail/key"], ["DELETE", "/api/team/my-connections/mcp/mail"],
+      ["POST", "/api/team/my-connections/mcp/mail/sign-in"], ["PUT", "/api/team/my-connections/mcp/mail/key"], ["PUT", "/api/team/my-connections/mcp/mail/bound-key"], ["DELETE", "/api/team/my-connections/mcp/mail"],
       ["GET", "/api/vault"], ["DELETE", "/api/vault/secrets/s1"],
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("client");
     for (const [method, path] of [
