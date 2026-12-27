@@ -80,6 +80,26 @@ export const clip = (text: string, max: number): string => text.length > max ? t
 
 export const isTerminal = (a: Assignment): boolean => terminal(a.status);
 
+/** What a stall window is kept for: each live root, and under a finished one the top of every branch still live. */
+export function* stallHeads(store: RuntimeStore, live: readonly Assignment[]): Generator<Assignment> {
+  for (const rootId of new Set(live.map(n => n.rootId))) {
+    const root = store.get(rootId);
+    if (!root) continue;
+    if (!isTerminal(root)) { yield root; continue; }
+    const open = store.all({ rootId, nonTerminal: true });
+    const ids = new Set(open.map(n => n.id));
+    yield* open.filter(n => !n.parentId || !ids.has(n.parentId));
+  }
+}
+
+/** The nodes a stall of `head` ends or counts as its progress. */
+export function stallTree(store: RuntimeStore, head: Assignment): Assignment[] {
+  if (head.id === head.rootId) return store.all({ rootId: head.id });
+  const tree = [head];
+  for (const n of tree) if (!isTerminal(n)) tree.push(...store.children(n.id));
+  return tree;
+}
+
 export const awaited = (children: readonly Assignment[]): Assignment[] => children.filter(c => c.reply !== "none");
 
 /** Parked on something its requester hears of at once: a question answered in words, or, at Full access, a card too, so
