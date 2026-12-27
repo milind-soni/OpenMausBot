@@ -38,7 +38,13 @@ function setup() {
   async function send(body: unknown) {
     const server = createServer(async (req, res) => {
       const url = new URL(req.url!, "http://localhost");
-      const auth = { kind: "session", session: { id: gate.actor }, via: "cookie", scopes: ["admin"] } as RequestAuth;
+      const auth: RequestAuth = {
+        kind: "session", via: "cookie", scopes: ["admin"],
+        session: {
+          id: gate.actor, tokenHash: "0".repeat(64), label: "fixture", scopes: ["admin"],
+          createdAt: 0, lastSeenAt: 0, expiresAt: Number.MAX_SAFE_INTEGER,
+        },
+      };
       try {
         const handled = await handler({ req, res, url, path: url.pathname, method: req.method!, auth, json, readBody });
         if (handled === PASS) json(res, 404, {});

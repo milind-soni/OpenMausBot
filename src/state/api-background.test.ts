@@ -107,6 +107,17 @@ describe("api() write responses", () => {
     await expect(api("/api/bots/a/bulk-model", { method: "POST" })).rejects.toBe(timeout);
   });
 
+  it("keeps the fallback for a read and the HTTP status for a refusal", async () => {
+    const response = (status: number) => {
+      const result = new Response(null, { status });
+      vi.spyOn(result, "json").mockRejectedValue(new DOMException("Expired", "TimeoutError"));
+      return result;
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(200)).mockResolvedValueOnce(response(409)));
+    await expect(api("/api/bots")).resolves.toEqual({});
+    await expect(api("/api/bots/a/bulk-model", { method: "POST" })).rejects.toMatchObject({ status: 409 });
+  });
+
   it("keeps the empty fallback for a non-JSON success", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("")));
     await expect(api("/api/bots/a/bulk-model", { method: "POST" })).resolves.toEqual({});

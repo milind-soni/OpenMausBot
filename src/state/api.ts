@@ -48,7 +48,7 @@ export async function api<T = any>(path: string, init?: ApiInit): Promise<T> {
     .finally(() => { if (writes) forgetSharedSession(signsInOrOut ? "changed" : "write-finished"); });
   if (res.status === 401 || res.status === 403) forgetSharedSession();
   if (asleepAnswer(res)) markCloudAsleep();
-  const body = await deadline.json(res);
+  const body = await deadline.json(res, writes);
   if (!res.ok) {
     const error = body?.error;
     const message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : `${res.status} ${res.statusText}`;
