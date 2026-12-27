@@ -1,16 +1,22 @@
 // status, bots get|delete|pause|resume|stop, stop, threads and computers. Each change is the request the app makes, so
 // the server's own refusals stand: the MausBot bot is never deleted, and a busy bot or conversation answers "busy".
+import { botColour } from "../terminal/faces.ts";
 import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import { explain, type HeadlessClient } from "./client.ts";
-import type { VerbContext, VerbOutcome } from "./context.ts";
+import { didYouMean } from "./closest.ts";
+import { wholeId, type VerbContext, type VerbOutcome } from "./context.ts";
 import { shortId } from "./output.ts";
+import { botState, roster } from "./roster.ts";
+import { changed, view } from "./view.ts";
+import { pausedBots, readFleet } from "./workspace.ts";
+import { botLines, botRow, computerLines, rosterLines, statusLines, teamsOf, threadLines } from "./views.ts";
 
 type Rec = Record<string, any>;
 
 const DELETE_BATCH = 500;
 
 async function readBots(client: HeadlessClient): Promise<Rec[]> {
-  const fleet = await client.json<Rec>("/api/bots?messages=0");
+  const fleet = await readFleet(client);
   return Array.isArray(fleet.bots) ? fleet.bots : [];
 }
 
@@ -25,7 +31,7 @@ export function findBot(bots: readonly Rec[], wanted: string): Rec {
   if (named.length > 1) {
     throw usageError(`"${wanted}" names ${named.length} bots: ${named.map((bot) => `${bot.name} (id ${bot.id})`).join("; ")}`, "use the id");
   }
-  throw new HeadlessError(`no bot named "${wanted}"`, EXIT.notFound, "openmausbot status lists them");
+  throw new HeadlessError(`no bot named "${wanted}"`, EXIT.notFound, didYouMean(wanted, bots.map((bot) => String(bot.name)), "openmausbot status lists them"));
 }
 
 export type Selection = { kind: "names"; bots: Rec[] } | { kind: "team"; team: string; bots: Rec[] } | { kind: "all"; bots: Rec[] };
@@ -44,7 +50,7 @@ export function selectBots(bots: readonly Rec[], ctx: Pick<VerbContext, "flags" 
     const members = bots.filter((bot) => lower(bot.section) === lower(team));
     if (!members.length) {
       const teams = [...new Set(bots.map((bot) => bot.section).filter(Boolean))];
-      throw new HeadlessError(`no bots in a team named "${team}"`, EXIT.notFound, teams.length ? `teams here: ${teams.join(", ")}` : "no bot is in a team");
+      throw new HeadlessError(`no bots in a team named "${team}"`, EXIT.notFound, teams.length ? didYouMean(team, teams, `teams here: ${teams.join(", ")}`) : "no bot is in a team");
     }
     return { kind: "team", team: String(members[0]!.section), bots: members };
   }
@@ -54,16 +60,6 @@ export function selectBots(bots: readonly Rec[], ctx: Pick<VerbContext, "flags" 
     picked.set(bot.id, bot);
   }
   return { kind: "names", bots: [...picked.values()] };
-}
-
-/** What a person reads in the status list. */
-export function botState(bot: Rec, held: ReadonlySet<string> | null): string {
-  if (held?.has(bot.id)) return "paused";
-  if (bot.activity === "dead" || bot.activity === "no-signal") return "failed";
-  if (bot.activity === "waiting-on-you") return "waiting on you";
-  if (bot.busy || bot.activity === "working") return "working";
-  if (bot.waitingForTeammates) return "waiting on teammates";
-  return "idle";
 }
 
 export function botComputer(bot: Rec): string {
@@ -79,23 +75,20 @@ function table(rows: readonly string[][]): string[] {
   return rows.map((row) => row.map((cell, column) => (column === row.length - 1 ? cell : cell.padEnd(widths[column]!))).join("  ").trimEnd());
 }
 
-async function pausedBots(client: HeadlessClient): Promise<Set<string> | null> {
-  const paused = await client.json<Rec>("/api/paused").catch(() => null);
-  return Array.isArray(paused?.heldBots) ? new Set(paused.heldBots) : null;
-}
-
 async function serverLabel(client: HeadlessClient): Promise<string> {
   const environment = await client.json<Rec>("/.well-known/openmausbot/environment").catch(() => ({} as Rec));
   return `${environment.label ? `"${environment.label}" ` : ""}(${client.baseUrl})`;
 }
 
 export async function statusVerb(ctx: VerbContext): Promise<VerbOutcome> {
+  if (ctx.flags.watch === true) return (await import("./status-watch.ts")).watchStatus(ctx);
   const client = await ctx.client();
-  const [bots, held, environment, session] = await Promise.all([
-    readBots(client), pausedBots(client),
+  const [fleet, held, environment, session] = await Promise.all([
+    readFleet(client), pausedBots(client),
     client.json<Rec>("/.well-known/openmausbot/environment").catch(() => ({} as Rec)),
     client.json<Rec>("/api/auth/session").catch(() => null),
   ]);
+  const bots: Rec[] = fleet.bots ?? [];
   const rows = bots.map((bot) => ({ id: bot.id, name: bot.name, team: bot.section ?? null, state: botState(bot, held), computer: botComputer(bot),
     working: (bot.tasks ?? []).filter((task: Rec) => task.busy).length }));
   const counts: Record<string, number> = {};
@@ -117,8 +110,16 @@ export async function statusVerb(ctx: VerbContext): Promise<VerbOutcome> {
       "",
       `${rows.length} bot${rows.length === 1 ? "" : "s"}${Object.keys(counts).length ? `: ${Object.entries(counts).map(([state, count]) => `${count} ${state}`).join(" · ")}` : ""}${held === null && rows.length ? " (paused bots show once you sign in with full control)" : ""}`,
     ],
+    view: view({ place: environment.label ?? "MausBot", url: client.baseUrl, teams: teamsOf(roster(fleet), (bot) => botRow(bot, held, botComputer(bot))), pausedKnown: held !== null, now: Date.now() }, statusLines),
   };
 }
+
+/** The bots as the app's sidebar lists them, for a person's terminal. */
+export const rosterView = (client: HeadlessClient) => view(async () => {
+  const [fleet, held] = await Promise.all([readFleet(client), pausedBots(client)]);
+  const row = (bot: Rec) => ({ ...botRow(bot, held), model: String(bot.modelSelection?.model ?? "") });
+  return { teams: roster(fleet).filter((group) => group.bots.length).map((group) => ({ title: group.title, bots: group.bots.map(row) })), now: Date.now() };
+}, rosterLines);
 
 interface Step { id: string; name: string; ok: boolean; status?: number; error?: string; hint?: string; exitCode?: number; answer?: unknown }
 
@@ -155,7 +156,7 @@ async function confirmPlan(ctx: VerbContext, client: HeadlessClient, plan: { doi
   }
   if (ctx.flags.yes === true) return null;
   if (!ctx.interactive) throw usageError(`this would ${plan.doing.charAt(0).toLowerCase()}${plan.doing.slice(1)} on ${where}: add --yes to go ahead`, "or --dry-run to only see the list");
-  ctx.io.err([header, ...plan.lines].join("\n"));
+  ctx.output.say([header, ...plan.lines].join("\n"));
   if (await ctx.confirm("Go ahead?")) return null;
   return { result: { ok: false, cancelled: true }, exitCode: EXIT.failed, human: ["Nothing was changed."] };
 }
@@ -190,12 +191,13 @@ async function pauseBots(ctx: VerbContext, client: HeadlessClient, selection: Se
   }
   let stopped = 0;
   for (const body of bodies) stopped += Number((await client.json<Rec>("/api/paused", { method: "POST", body: JSON.stringify(body) })).stopped) || 0;
+  const did = paused ? `Paused ${what}${stopped ? `, and stopped ${plural(stopped, "conversation")} that ${stopped === 1 ? "was" : "were"} working` : ""}` : `Resumed ${what}`;
+  const undo = `openmausbot bots resume ${selection.kind === "all" ? "--all" : selection.kind === "team" ? `--team "${selection.team}"` : "NAME"}`;
   return {
     result: { ok: true, action: verb, requests: bodies, stopped },
     exitCode: EXIT.done,
-    human: paused
-      ? [`Paused ${what}${stopped ? `, and stopped ${plural(stopped, "conversation")} that ${stopped === 1 ? "was" : "were"} working` : ""}. A pause lasts across restarts: openmausbot bots resume ${selection.kind === "all" ? "--all" : selection.kind === "team" ? `--team "${selection.team}"` : "NAME"} undoes it.`]
-      : [`Resumed ${what}. A bot or team paused on its own stays paused.`],
+    human: paused ? [`${did}. A pause lasts across restarts: ${undo} undoes it.`] : [`${did}. A bot or team paused on its own stays paused.`],
+    view: changed(did, [paused ? `${undo.replace("NAME", `"${selection.bots[0]?.name}"`)} lets ${selection.bots.length === 1 ? "it" : "them"} work again` : "A bot or team paused on its own stays paused."]),
   };
 }
 
@@ -216,6 +218,7 @@ async function stopBots(ctx: VerbContext, client: HeadlessClient, selection: Sel
     result: { ok: true, action: "stop", botIds: answer.botIds ?? [], stopped },
     exitCode: EXIT.done,
     human: [`Stopped ${plural(stopped, "conversation")}. Nothing is paused: a new message or routine starts a bot again.`],
+    view: changed(stopped ? `Stopped ${plural(stopped, "conversation")}` : "Nothing was working", ["Nothing is paused: a new message or routine starts a bot again."]),
   };
 }
 
@@ -228,6 +231,8 @@ export async function botsVerb(ctx: VerbContext): Promise<VerbOutcome> {
     const bot = findBot(bots, wanted);
     const held = await pausedBots(client);
     const tasks: Rec[] = bot.tasks ?? [];
+    const model = `${bot.modelSelection?.instanceId ?? "?"}${bot.modelSelection?.model ? `/${bot.modelSelection.model}` : ""}`;
+    const approvals = bot.approvalMode ?? (bot.autoApprove ? "auto" : "ask");
     return {
       result: { ...bot, state: botState(bot, held) },
       exitCode: EXIT.done,
@@ -237,10 +242,11 @@ export async function botsVerb(ctx: VerbContext): Promise<VerbOutcome> {
         `  team        ${bot.section ?? "—"}`,
         `  state       ${botState(bot, held)}`,
         `  computer    ${botComputer(bot)}`,
-        `  model       ${bot.modelSelection?.instanceId ?? "?"}${bot.modelSelection?.model ? `/${bot.modelSelection.model}` : ""}`,
-        `  approvals   ${bot.approvalMode ?? (bot.autoApprove ? "auto" : "ask")}`,
+        `  model       ${model}`,
+        `  approvals   ${approvals}`,
         `  threads     ${tasks.length}${tasks.some((task) => task.busy) ? ` (${tasks.filter((task) => task.busy).length} working)` : ""}`,
       ],
+      view: view({ bot: botRow(bot, held, botComputer(bot)), team: bot.section ?? null, model, approvals, chats: tasks.map((task) => chatRow(bot, task)), now: Date.now() }, botLines),
     };
   }
   const selection = selectBots(bots, ctx);
@@ -280,6 +286,11 @@ async function deleteThreads(ctx: VerbContext, client: HeadlessClient, bot: Rec,
   };
 }
 
+const chatRow = (bot: Rec, task: Rec) => ({
+  id: String(task.threadId), title: String(task.title ?? ""), state: task.busy ? "working" as const : task.archivedAt !== undefined ? "archived" as const : "idle" as const,
+  open: task.threadId === bot.threadId, at: Number(task.updatedAt ?? task.createdAt) || null,
+});
+
 export async function threadsVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const [wanted, ...threadIds] = ctx.positionals.map((value) => value.trim());
   const byId = ctx.verb !== "threads list" && ctx.verb !== "threads clear";
@@ -294,6 +305,7 @@ export async function threadsVerb(ctx: VerbContext): Promise<VerbOutcome> {
       human: tasks.length
         ? table([["THREAD", "TITLE", "STATE"], ...tasks.map((task) => [task.threadId, `${task.threadId === bot.threadId ? "* " : ""}${task.title || "Untitled"}`, task.busy ? "working" : task.archivedAt !== undefined ? "archived" : "idle"])])
         : [`${bot.name} has no conversations.`],
+      view: view({ name: bot.name as string, chats: tasks.map((task) => chatRow(bot, task)), now: Date.now() }, threadLines),
     };
   }
   if (ctx.verb === "threads clear") {
@@ -303,9 +315,10 @@ export async function threadsVerb(ctx: VerbContext): Promise<VerbOutcome> {
   }
   const action = ctx.verb.slice("threads ".length);
   if (!threadIds.length) throw usageError(`name the conversations to ${action}`, "openmausbot threads list BOT shows their ids");
-  const picked = [...new Map(threadIds.map((id) => {
+  const picked = [...new Map(threadIds.map((typed) => {
+    const id = wholeId(tasks.map((task) => String(task.threadId)), typed);
     const task = tasks.find((candidate) => candidate.threadId === id);
-    if (!task) throw new HeadlessError(`${bot.name} has no conversation ${id}`, EXIT.notFound, `openmausbot threads list "${bot.name}" shows them`);
+    if (!task) throw new HeadlessError(`${bot.name} has no conversation ${typed}`, EXIT.notFound, `openmausbot threads list "${bot.name}" shows them`);
     return [id, task] as const;
   })).values()];
   if (ctx.verb === "threads delete") return deleteThreads(ctx, client, bot, picked, false);
@@ -318,6 +331,7 @@ export async function threadsVerb(ctx: VerbContext): Promise<VerbOutcome> {
     result: { ok: true, action, bot: { id: bot.id, name: bot.name }, [archiving ? "archived" : "unarchived"]: ids },
     exitCode: EXIT.done,
     human: [`${archiving ? "Archived" : "Unarchived"} ${plural(ids.length, "conversation")} of ${bot.name}.`],
+    view: changed(`${archiving ? "Archived" : "Brought back"} ${plural(ids.length, "conversation")} of ${bot.name}`),
   };
 }
 
@@ -347,6 +361,8 @@ export async function computersVerb(ctx: VerbContext): Promise<VerbOutcome> {
       human: rows.length
         ? table([["BOT", "WORKS ON", "CLOUD COMPUTER"], ...rows.map((row) => [row.name, row.computer, row.cloud ? row.cloud.state : row.computer.startsWith("cloud") ? (inventory ? "none yet" : "?") : "—"])])
         : ["No bots yet."],
+      view: view(rows.map((row, at) => ({ name: row.name, colour: botColour(bots[at]!), computer: row.computer,
+        cloud: row.cloud ? String(row.cloud.state) : row.computer.startsWith("cloud") && inventory ? "none yet" : "" })), computerLines),
     };
   }
   const wanted = ctx.positionals[0]?.trim();
@@ -360,11 +376,14 @@ export async function computersVerb(ctx: VerbContext): Promise<VerbOutcome> {
   if (bot.computer !== "cloud") {
     throw new HeadlessError(`${bot.name} works on ${botComputer(bot)}, not a cloud computer`, EXIT.conflict, "choose Cloud computer in the bot's settings first");
   }
-  if (starting) ctx.io.err(`Starting ${bot.name}'s cloud computer; a new one takes a few minutes…`);
+  const waiting = `Starting ${bot.name}'s cloud computer; a new one takes a few minutes…`;
+  if (ctx.output.live) ctx.output.working(starting ? waiting : `Putting ${bot.name}'s cloud computer to sleep…`);
+  else if (starting) ctx.output.say(waiting);
   const answer = await computerChange(client, bot.id, starting ? "provision" : "sleep");
   return {
     result: { ok: true, action: starting ? "start" : "sleep", bot: { id: bot.id, name: bot.name }, computer: answer },
     exitCode: EXIT.done,
     human: [starting ? `${bot.name}'s cloud computer is ready.` : `${bot.name}'s cloud computer is asleep; it wakes when the bot needs it.`],
+    view: changed(starting ? `${bot.name}'s cloud computer is ready` : `${bot.name}'s cloud computer is asleep`, starting ? [] : ["It wakes when the bot needs it."]),
   };
 }

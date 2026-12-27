@@ -124,7 +124,7 @@ function visibleThreadIds(state: AppState, kind: "bot" | "group", ownerId: strin
 }
 
 export function markVisibleBotThreadsRead(state: AppState, bot: BotAnnouncement, focused: boolean, post: SendRead = sendRead): void {
-  if (!focused || !(chatShows(state, bot.id) || panelHolds(state, "bot", bot.id))) return;
+  if (!focused || state.skillsFinder || !(chatShows(state, bot.id) || panelHolds(state, "bot", bot.id))) return;
   const selected = chatShows(state, bot.id) ? state.bots.find((candidate) => candidate.id === bot.id) : undefined;
   const shown = selected?.switchingTo ?? selected?.threadId;
   const visibleThreads = visibleThreadIds(state, "bot", bot.id, shown);
@@ -157,7 +157,7 @@ export function markVisibleBotThreadsRead(state: AppState, bot: BotAnnouncement,
 
 export function markVisibleGroupThreadsRead(state: AppState, group: Partial<Group> & { id: string }, focused: boolean,
   post: SendRead = sendRead): void {
-  if (!focused || !(chatShows(state, group.id) || panelHolds(state, "group", group.id))) return;
+  if (!focused || state.skillsFinder || !(chatShows(state, group.id) || panelHolds(state, "group", group.id))) return;
   const room = chatShows(state, group.id) ? state.groups.find((candidate) => candidate.id === group.id) : undefined;
   const shown = room && !roomFeedShows(state.config, room) ? room.threadId : undefined;
   const visibleThreads = visibleThreadIds(state, "group", group.id, shown);

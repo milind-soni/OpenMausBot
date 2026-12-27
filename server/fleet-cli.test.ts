@@ -166,6 +166,11 @@ describe("openmausbot fleet", () => {
     expect(JSON.parse(files.get(registryFile)!).workspaces.acme).toMatchObject({ port: 8810, host: "acme.agentada.cc" });
     expect(out.at(-1)).toContain("https://acme.agentada.cc is ready");
 
+    const swapped = io();
+    expect(await runFleetCommand({ ...base, action: "create", slug: "gamma", admins: ["g@example.test"], anthropicKeyFile: "/srv/sk-ant-fixture" }, swapped.io, deps)).toBe(2);
+    expect(swapped.err.join("\n")).toContain("the file given with --anthropic-key-file is missing or empty");
+    expect(swapped.err.join("\n")).not.toContain("sk-ant-fixture");
+
     const broken = machine({ root: true, files: withRegistry(), failing: ["systemctl enable"] });
     const failed = io();
     expect(await runFleetCommand({ ...base, action: "create", slug: "beta", admins: ["b@example.test"] }, failed.io, broken.deps)).toBe(1);

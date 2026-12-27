@@ -1,5 +1,6 @@
 import { localizedTaskTitle } from "@/lib/task-title";
-import { Archive, Check, ChevronDown, ChevronRight, Lock, Pencil, Pin, PinOff, SquarePen, UserRound, Users } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronRight, Lock, Pencil, Pin, PinOff, Smartphone, SquarePen, UserRound, Users } from "lucide-react";
+import { openConversationDialog } from "./conversation-share/conversation-share";
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { cn } from "@/lib/cn";
@@ -29,6 +30,8 @@ const UNTITLED = "New thread";
 const COMPOSER_GLANCE = { x: 0, y: 0.36 } as const;
 const FACE = "flex shrink-0 rounded-full p-0.5";
 const NAVIGATION_KEYS = new Set(["Tab", "Enter", " ", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+
+export type HeadAvatar = Pick<ComponentProps<typeof BotAvatar>, "state" | "motion" | "motionKey" | "animated">;
 
 export type ChatHeadPrivacy = { kind: "private" } | { kind: "ownHelper" } | { kind: "shared"; team: string; onlyPeopleAdded?: boolean; department?: string; plusPeople?: boolean; sharedWith?: string } | null;
 
@@ -95,10 +98,11 @@ function landOnOpenThread(pill: HTMLElement | null) {
  * Without `switcher` (a forked conversation's panel) there is nothing to switch to: the same pill, with no chevron, is
  * one button that opens the bot panel. With `onRename` (Advanced) a pencil beside the pill renames the bot in place.
  */
-export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false, memoryAlert = null, activityDot = true, onRename }: {
+export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false, memoryAlert = null, activityDot = true, onRename, allowPhoneHandoff }: {
   bot: Bot;
+  allowPhoneHandoff?: boolean;
   switcher?: boolean;
-  avatar: Pick<ComponentProps<typeof BotAvatar>, "state" | "motion" | "motionKey" | "animated">;
+  avatar: HeadAvatar;
   privacy: ChatHeadPrivacy;
   onToggle: () => void;
   memoryAlert?: string | null;
@@ -233,6 +237,10 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
     items.push(...folder.items);
   }
   const pinnable = canWrite && current && !current.draft && !bot.switchingTo && !isPlaceId(bot.id) ? current : undefined;
+  if (allowPhoneHandoff && current && !current.draft) {
+    items.push({ key: "phone-handoff", separatorBefore: true, label: t("result.phone"), icon: <Smartphone size={16} />,
+      onSelect: () => openConversationDialog({ kind: "phone", botId: bot.id, threadId: bot.threadId }) });
+  }
   if (pinnable) {
     items.push({ key: "pin-thread", separatorBefore: true, label: t(pinnable.pinned ? "chat.unpinThread" : "chat.pinThread"),
       icon: pinnable.pinned ? <PinOff size={16} /> : <Pin size={16} />, onSelect: () => threadRowActions(bot.id, dispatch).onPin(pinnable, !pinnable.pinned) });

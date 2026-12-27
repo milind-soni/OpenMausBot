@@ -1,7 +1,7 @@
 import { createElement, isValidElement, type EffectCallback, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EMPTY_ONBOARDING, LOCAL_VIEWER, WELCOME_VERSION, type WelcomeViewer } from "@/lib/onboarding";
+import { GOAL_DEFERRED, GOAL_FINISHED, EMPTY_ONBOARDING, LOCAL_VIEWER, WELCOME_VERSION, type WelcomeViewer } from "@/lib/onboarding";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, effects: [] as EffectCallback[] }));
@@ -22,6 +22,7 @@ const store = vi.hoisted(() => ({ state: {} as Record<string, unknown>, dispatch
 vi.mock("@/state/store", () => ({ api: store.api, useStore: () => ({ state: store.state, dispatch: store.dispatch }) }));
 vi.mock("@/lib/analytics", () => ({ emailGateDone: () => false }));
 // The gate's job is choosing; the flow itself has its own recipe.
+vi.mock("./FirstAiScreen", () => ({ aiReadyForChat: (instance: { ready: boolean }) => instance.ready }));
 vi.mock("./WelcomeFlow", () => ({ WelcomeFlow: () => null }));
 vi.mock("@/components/Avatar", () => ({ MausAvatar: () => null }));
 import { SharedWorkspaceHint } from "./SharedWorkspaceHint";
@@ -80,6 +81,26 @@ describe("who gets the welcome flow", () => {
     const { tree } = gate(LOCAL_VIEWER);
     expect(tree?.type).toBe(WelcomeFlow);
     expect(tree?.props).toMatchObject({ hosted: false });
+  });
+
+  it("offers deferred goals only after setup, before the first task, once", () => {
+    const record = { ...EMPTY_ONBOARDING, completedAt: "2026-12-10", version: WELCOME_VERSION, hintsSeen: [GOAL_DEFERRED] };
+    store.state = { ...store.state, config: { onboarding: record }, hydrated: true, instances: [] };
+    expect(gate(LOCAL_VIEWER).tree).toBeNull();
+    store.state.instances = [{ ready: true }];
+    store.state.appSettingsOpen = true;
+    expect(gate(LOCAL_VIEWER).tree).toBeNull();
+    store.state.appSettingsOpen = false;
+    record.firstTurnAt = "2026-12-12";
+    expect(gate(LOCAL_VIEWER).tree).toBeNull();
+    delete record.firstTurnAt;
+    record.hintsSeen.push(GOAL_FINISHED);
+    expect(gate(LOCAL_VIEWER).tree).toBeNull();
+    record.hintsSeen.pop();
+    const { tree } = gate(LOCAL_VIEWER);
+    expect(tree?.props.deferred).toBe(true);
+    tree?.props.onDone?.("room");
+    expect(gate(LOCAL_VIEWER).tree).toBeNull();
   });
 
   it("lands in the chat with the MausBot the first run introduced", () => {

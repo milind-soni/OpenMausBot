@@ -161,6 +161,7 @@ async function readListing(apiKey: string): Promise<AuthConfigListing> {
     if (cursor) params.set("cursor", cursor);
     const res = await fetch(`${apiBase()}/auth_configs?${params}`, {
       headers: projectHeaders(apiKey),
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) throw new Error(await responseError(res, `HTTP ${res.status}`));
@@ -257,6 +258,7 @@ export async function turnOnToolRouter(apiKey: string, toolkit: string, choice: 
     method: "PATCH",
     headers: projectHeaders(apiKey, true),
     body: JSON.stringify({ type: choice.type, is_enabled_for_tool_router: true }),
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw inputError(toolRouterOffReason(toolkit, choice.id, await responseError(res, `HTTP ${res.status}`)), 409);
@@ -303,6 +305,7 @@ export function refusedAuthConfigReason(toolkit: string, said: string): string {
 async function checkAuthConfigPick(apiKey: string, toolkit: string, id: string): Promise<void> {
   const res = await fetch(`${apiBase()}/auth_configs/${encodeURIComponent(id)}`, {
     headers: projectHeaders(apiKey),
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   if (res.status === 400 || res.status === 404) {
@@ -374,6 +377,7 @@ export async function listConnectedAccounts(
     if (cursor) params.set("cursor", cursor);
     const response = await fetch(`${apiBase()}/connected_accounts?${params}`, {
       headers: projectHeaders(apiKey),
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw new Error(await responseError(response, `Composio accounts: HTTP ${response.status}`));
@@ -392,7 +396,7 @@ export async function listConnectedAccounts(
 export async function deleteConnectedAccount(apiKey: string, id: string) {
   const removed = await fetch(
     `${apiBase()}/connected_accounts/${encodeURIComponent(id)}?revoke_on_delete=true`,
-    { method: "DELETE", headers: projectHeaders(apiKey), signal: AbortSignal.timeout(30_000) },
+    { method: "DELETE", headers: projectHeaders(apiKey), redirect: "error", signal: AbortSignal.timeout(30_000) },
   );
   if (!removed.ok) throw new Error(await responseError(removed, `Composio disconnect: HTTP ${removed.status}`));
 }

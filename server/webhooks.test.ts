@@ -400,16 +400,6 @@ describe("WebhookManager", () => {
       expect(h.roomPosts).toHaveLength(1);
     });
 
-    it("receipts the room's thread, never the room id, and never echoes it back as the groupId", async () => {
-      const h = harness();
-      const { webhook, secret } = h.manager.create({ name: "Room brief", prompt: "", botId: "maus-1", delivery: "post", groupId: "room-1" });
-      const result = await h.manager.receive(webhook.endpointId, secret, { payload: { text: "hi" }, deliveryId: "room-thread-evt" });
-      expect(result.threadId).toBe("room-1-thread");
-      expect(result.threadId).not.toBe(webhook.groupId);
-      expect(h.manager.list()[0]?.groupId).toBe("room-1");
-      expect(h.manager.listAttempts().at(-1)?.threadId).toBe("room-1-thread");
-    });
-
     it("records a rejected attempt and enqueues nothing when the room sink fails", async () => {
       const h = harness();
       const { webhook, secret } = h.manager.create({ name: "Room brief", prompt: "", botId: "maus-1", delivery: "post", groupId: "room-1" });

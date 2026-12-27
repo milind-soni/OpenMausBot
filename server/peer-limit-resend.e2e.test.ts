@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 
 const LIMIT = "You've hit your weekly limit · resets Oct 12 at 2:30pm (Asia/Calcutta)";
 const BACKUP_REPLY = "done from fake codex";
@@ -16,8 +17,6 @@ async function finishedHandoff(dataDir: string, botId: string) {
     .toMatch(/^(completed|failed)$/);
   return readHandoffs(dataDir).find((node) => node.botId === botId)!;
 }
-const jsonLines = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 /** A Chief on one Claude sign-in hands work to a specialist on another ("helper"), with Codex as the other AI. */
 async function withHandoffFixture(helperPlan: Record<string, unknown>, check: (fixture: {
@@ -105,6 +104,11 @@ it("resends a hand-off that met the usage limit before anything ran once to the 
     expect(turns().filter((turn) => turn.botId === specialist.id)).toHaveLength(1);
     expect(codexTurns()).toHaveLength(1);
     expect(JSON.stringify(codexTurns()[0])).toContain(brief);
+    const usage = () => jsonLines(join(dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`));
+    const attempts = () => usage().filter((row) => row.botId === specialist.id);
+    await expect.poll(() => attempts().length, { timeout: 30_000 }).toBe(2);
+    const parent = { threadId: chief.activeTaskId, turnId: usage().find((row) => row.botId === chief.id).turnId };
+    expect(attempts().map((row) => [row.instanceId, row.parent])).toEqual([["helper", parent], ["codex", parent]]);
     expect(child).toMatchObject({ status: "completed", result: BACKUP_REPLY });
     const messages = (await api("GET", `/api/threads/${child.threadId}/messages?limit=100`)).messages as any[];
     evidence.push({ messages });

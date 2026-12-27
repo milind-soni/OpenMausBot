@@ -43,7 +43,7 @@ async function say(who: Who, text: string) {
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-templates-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-templates", name: "Acme", engine: ENGINE } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-templates-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-templates", name: "Acme", alone: true, engine: ENGINE } });
   team = fx.team!;
   toolCalls([]);
   for (const [who, person] of [["olive", OLIVE], ["adele", ADELE], ["rui", RUI]] as const) tokens[who] = (await team.pair(person)).token!;

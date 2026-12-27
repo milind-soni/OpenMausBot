@@ -36,6 +36,16 @@ export function useTeamPeople(): TeamPeople | null {
   }, () => snapshot, () => snapshot);
 }
 
+/** Whether the people are here, or could not be read. */
+export function useTeamPeopleKnown(): boolean {
+  const failed = useTeamPeopleStatus() === "failed";
+  const here = useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }, () => snapshot !== null, () => snapshot !== null);
+  return here || failed;
+}
+
 /** On a Team Cloud: the teammates the @ list offers (everyone but this person) and each name that tags someone on the
  * team, this person included. */
 export function useTeammates(): { people: TeamPerson[]; peers: Array<{ name: string; person: true }> } {

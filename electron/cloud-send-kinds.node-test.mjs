@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 
 import { createMoveKinds, fileArrived, keptBoth, planFiles } from "./cloud-send-kinds.mjs";
+import { AT_ONCE } from "./cloud-send-together.mjs";
 import { growToFit, moveFit } from "./cloud-space.mjs";
 
 const GB = 1024 ** 3;
@@ -196,6 +197,82 @@ test("a file the move put there that conflicts only when it lands goes beside, a
   await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
   assert.deepEqual(sides.uploads, [["workspaces/b1/report.md", 0, 10], ["workspaces/b1/report (Mac).md", 0, 10], ["workspaces/b1/report (Mac).md", 10, 0]]);
   assert.ok(sides.stored.has("workspaces/b1/report (Mac).md"));
+});
+
+/** `sides`' My Cloud, answering each upload only once nothing else can start: how many were under way together at most, and
+ * the contents that were under way twice at once, which My Cloud would mix. `broken(path)`: this upload gets no answer. */
+function watchUploads(sides, broken = () => false) {
+  const upload = sides.ctx.session.upload, underWay = [], seen = { most: 0, mixed: [], paths: [] };
+  sides.ctx.session.upload = async (route, bytes) => {
+    const query = new URL(`http://x${route}`).searchParams, bytesHash = query.get("sha256");
+    if (underWay.includes(bytesHash)) seen.mixed.push(query.get("path"));
+    underWay.push(bytesHash);
+    seen.most = Math.max(seen.most, underWay.length);
+    seen.paths.push(query.get("path"));
+    await new Promise((resolve) => setImmediate(resolve));
+    underWay.splice(underWay.indexOf(bytesHash), 1);
+    if (broken(query.get("path"))) throw new TypeError("fetch failed");
+    return upload(route, bytes);
+  };
+  return seen;
+}
+const textFile = (path, text) => ({ ...file(path, text), text });
+
+test("small files go several at a time, each once; files of the same bytes, empty ones too, never at the same time", async () => {
+  const here = Array.from({ length: 40 }, (_, i) => textFile(`workspaces/b1/f${i}.md`, i < 10 ? "" : i < 20 ? "the same licence" : `file ${i}`));
+  const sides = filesSides({ here });
+  const seen = watchUploads(sides);
+  await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+  assert.deepEqual(sides.failed, []);
+  assert.equal(seen.most, AT_ONCE);
+  assert.deepEqual(seen.mixed, []);
+  assert.deepEqual(seen.paths.toSorted(), here.map((entry) => entry.path).toSorted());
+  assert.deepEqual(new Map([...sides.stored].map(([path, held]) => [path, held.sha256])), new Map(here.map((entry) => [entry.path, entry.sha256])));
+  assert.deepEqual(sides.state.files, Object.fromEntries(here.map((entry) => [entry.path, entry.sha256])));
+  assert.deepEqual(sides.ctx.result.files, { sent: 40, kept: 0 });
+});
+
+test("a file kept beside My Cloud's takes that name before the file here that has it as its own; both arrive, in either order", async () => {
+  for (const [name, beside] of [["notes", "notes (Mac)"], ["notes.md", "notes (Mac).md"]]) {
+    const mine = textFile(`workspaces/b1/${name}`, "mine".repeat(50)), other = textFile(`workspaces/b1/${beside}`, "other");
+    const theirs = file(mine.path, "theirs");
+    for (const here of [[mine, other], [other, mine]]) {
+      const sides = filesSides({ here, there: [theirs] });
+      watchUploads(sides);
+      await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+      assert.deepEqual(sides.failed, []);
+      assert.equal(sides.stored.get(mine.path).sha256, theirs.sha256, "My Cloud's own stays");
+      assert.equal(sides.stored.get(other.path).sha256, mine.sha256);
+      assert.equal(sides.stored.get(keptBoth(other.path, "Mac")).sha256, other.sha256);
+    }
+  }
+});
+
+test("a file My Cloud turns out to have when it lands takes its name beside it before the file here that has that name", async () => {
+  const mine = textFile("workspaces/b1/notes.md", "mine"), other = textFile("workspaces/b1/notes (Mac).md", "other");
+  const sides = filesSides({ here: [other, mine], conflictAt: [mine.path] });
+  watchUploads(sides);
+  await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+  assert.deepEqual(sides.failed, []);
+  assert.equal(sides.stored.get(other.path).sha256, mine.sha256);
+  assert.equal(sides.stored.get(keptBoth(other.path, "Mac")).sha256, other.sha256);
+});
+
+test("a file that gets no answer fails alone, also among others of its bytes; the next pass sends only the files that did not arrive", async () => {
+  const here = Array.from({ length: 12 }, (_, i) => textFile(`workspaces/b1/f${i}.md`, i < 3 ? "the same" : `file ${i}`));
+  const sides = filesSides({ here });
+  const lost = ["workspaces/b1/f0.md", "workspaces/b1/f7.md"];
+  let down = true;
+  const seen = watchUploads(sides, (path) => down && lost.includes(path));
+  await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+  assert.deepEqual(sides.failed.map((entry) => entry.key).toSorted(), lost.map((path) => `file:${path}`));
+  assert.deepEqual(sides.ctx.result.files, { sent: 10, kept: 0 });
+  assert.deepEqual(Object.keys(sides.state.files).filter((path) => lost.includes(path)), [], "a file that did not arrive is never recorded as sent");
+  down = false;
+  seen.paths.length = 0;
+  await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+  assert.deepEqual(seen.paths.toSorted(), lost);
+  assert.equal(sides.stored.size, 12);
 });
 
 test("files My Cloud has no room for are said plainly and none of them goes; a volume that can grow grows first", async () => {

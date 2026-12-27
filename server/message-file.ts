@@ -13,6 +13,7 @@ import { PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
 import { downloadsAsCode } from "./code-files.ts";
 import { outsideFileRefused } from "./outside-file-guard.ts";
 import { inSecretFolder, SECRET_FILE_REFUSAL } from "./secret-folder.ts";
+import { taskIn } from "./thread-lookup.ts";
 import { userErrorThrown } from "./user-errors.ts";
 
 export const MESSAGE_FILE_MAX_BYTES = PREVIEW_MAX_BYTES;
@@ -40,6 +41,16 @@ export function messageFileRoots(options: {
     options.senderWorkspace,
     options.attachments,
   ])];
+}
+
+/** The folders a bot's own conversations work in, each once, in the order its threads first name them. */
+export function botFileRoots(
+  bot: { threadId: string; cwd?: string; tasks?: ReadonlyArray<{ threadId: string; cwd?: string | null }> },
+  folders: { senderWorkspace: string; attachments: string },
+): string[] {
+  const pinned = new Set([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)].map((threadId) => taskIn(bot.tasks, threadId)?.cwd));
+  const roots = [...pinned].flatMap((pinnedCwd) => messageFileRoots({ ...folders, pinnedCwd, configuredCwd: bot.cwd }));
+  return [...new Set(roots)].filter((root) => root !== folders.attachments);
 }
 
 function statusError(status: number, message: string, code?: string): Error & { status: number; code?: string } {

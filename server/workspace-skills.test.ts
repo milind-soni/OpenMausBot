@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { parseSkillMd } from "../shared/skill-md.ts";
-import { installLibrarySkill, setLibrarySkillEveryBot, skillsLibraryRoot } from "./skill-library.ts";
+import { installLibrarySkill, setLibraryChiefChoice, setLibrarySkillEveryBot, setLibrarySkillOptOut, skillsLibraryRoot } from "./skill-library.ts";
 import { parseSkillSource } from "./skill-fetch.ts";
 import { zipFolder } from "./share-zip.ts";
 import { deviceIdsForBot, listSkillDevices } from "./workspace-skills-devices.ts";
@@ -408,6 +408,24 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
     if ("error" in copied) return;
     expect(copied.origin).toBe("workspace");
     expect(copied.files).toEqual(["SKILL.md", "templates/notes.md"]);
+  });
+
+  it("shows what a Chief of Staff turned on over the person's opt-out, and off over their assignment", () => {
+    const dataDir = makeTempDir("omb-ws-chief-");
+    const root = skillsLibraryRoot(dataDir);
+    for (const name of ["brief", "standup"]) {
+      const instructions = `---\nname: ${name}\ndescription: Writes the ${name}.\n---\nDo it.\n`;
+      expect(installLibrarySkill({ name, instructions, source: "library import", reviewState: "approved", root })).not.toHaveProperty("error");
+    }
+    const bot = { id: "bot-a", name: "Maya", section: "Engineering", assignedSkills: ["standup"] };
+    setLibrarySkillOptOut("bot-a", "brief", true, dataDir);
+    const shown = () => Object.fromEntries(listWorkspaceSkillsSnapshot([bot], { dataDir, localAvailable: false }).skills
+      .filter((skill) => skill.origin === "library").map((skill) => [skill.name, { bots: skill.scope.bots, off: skill.botOff }]));
+    expect(shown()).toEqual({ brief: { bots: [], off: [] }, standup: { bots: ["bot-a"], off: [] } });
+
+    setLibraryChiefChoice(bot, "brief", true, dataDir);
+    setLibraryChiefChoice(bot, "standup", false, dataDir);
+    expect(shown()).toEqual({ brief: { bots: ["bot-a"], off: [] }, standup: { bots: ["bot-a"], off: ["bot-a"] } });
   });
 
   it("persists optional frontmatter version in workspace index, updates/clears it on edit, and rewrites top-level name safely on collision", () => {

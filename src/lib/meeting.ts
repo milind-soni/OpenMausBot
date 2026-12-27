@@ -15,7 +15,8 @@ export interface OpenMeeting {
 
 type Started = { meeting: { id: string; threadId: string }; group?: Partial<Group> & { id: string } };
 /** `summary` only from the request that ended the meeting. */
-type Ended = { summary?: { minutes: number; bots: number; items: number } };
+type Ended = { summary?: { minutes: number; bots: number; items: number }; discarded?: true };
+type MeetingStore = { dispatch: (action: Action) => void; state: () => Pick<AppState, "config" | "groups" | "forkPanel"> };
 
 const BEAT_MS = 20_000;
 /** This window, so a second window on the same room is told the meeting is held elsewhere. */
@@ -23,6 +24,8 @@ const client = `window-${randomUuid()}`;
 
 let open: OpenMeeting | null = null;
 let endedThread: string | null = null;
+/** The open meeting while the Mac app has not opened its microphone yet: ended like this, it leaves no thread behind. */
+let unheard: { id: string; store: MeetingStore } | null = null;
 /** The latest start asked for: an earlier one still on its way to the server is no longer wanted. */
 let starting: { groupId: string } | null = null;
 let beat: ReturnType<typeof setInterval> | null = null;
@@ -34,6 +37,11 @@ export function openMeeting(): OpenMeeting | null {
 /** The thread of the last meeting this window held, once it is over. */
 export function endedMeetingThread(): string | null {
   return endedThread;
+}
+
+/** The microphone is open for this meeting. */
+export function meetingHeard(id: string): void {
+  if (unheard?.id === id) unheard = null;
 }
 
 export function meetingTitle(now: Date, locale = intlLocale()): string {
@@ -51,12 +59,16 @@ export async function answerMeetingBlocker(meeting: OpenMeeting, token: string, 
 function finish(): void {
   const meeting = open;
   if (!meeting) return;
-  open = null;
-  endedThread = meeting.threadId;
+  const silent = unheard;
+  open = unheard = null;
+  endedThread = silent ? null : meeting.threadId;
   if (beat) clearInterval(beat);
   beat = null;
-  void api<Ended>(path(meeting, "end"), { method: "POST", body: JSON.stringify({ client }) })
-    .then(({ summary }) => { if (summary) track("meeting_ended", { botCount: summary.bots, minutes: summary.minutes, itemsTaken: summary.items }); })
+  void api<Ended>(path(meeting, "end"), { method: "POST", body: JSON.stringify({ client, ...(silent ? { unopened: true } : {}) }) })
+    .then(({ summary, discarded }) => {
+      if (discarded && silent?.store.state().forkPanel?.threadId === meeting.threadId) silent.store.dispatch({ type: "closeForkPanel" });
+      if (summary) track("meeting_ended", { botCount: summary.bots, minutes: summary.minutes, itemsTaken: summary.items });
+    })
     .catch(() => {});
 }
 
@@ -67,13 +79,13 @@ onCallChange(() => {
 function refusal(error: unknown): string {
   const code = error instanceof ApiError ? error.body?.code : undefined;
   if (code === "meeting_elsewhere") return t("call.group.meetingElsewhere");
-  if (code === "meetings_local_only") return t("call.group.meetingLocalOnly");
+  if (code === "meetings_local_only") return t("call.group.meetingUnavailable");
   if (error instanceof ApiError && (code === "restarting" || code === "spend_cap")) return error.message;
   return t("call.group.meetingFailed");
 }
 
 /** Starts a meeting in `group`, opens its thread and starts the call there. A second press while it starts does nothing. */
-export async function startMeeting(group: Pick<Group, "id">, store: { dispatch: (action: Action) => void; state: () => Pick<AppState, "config" | "groups"> }): Promise<void> {
+export async function startMeeting(group: Pick<Group, "id">, store: MeetingStore): Promise<void> {
   if (starting?.groupId === group.id || open?.groupId === group.id) return;
   const mine = starting = { groupId: group.id };
   try {
@@ -83,16 +95,20 @@ export async function startMeeting(group: Pick<Group, "id">, store: { dispatch: 
     });
     if (made.group) store.dispatch({ type: "groupPatched", group: made.group });
     if (starting !== mine) {
-      void api(path({ id: made.meeting.id, groupId: group.id }, "end"), { method: "POST", body: JSON.stringify({ client }) }).catch(() => {});
+      void api(path({ id: made.meeting.id, groupId: group.id }, "end"), { method: "POST", body: JSON.stringify({ client, unopened: true }) }).catch(() => {});
       return;
     }
     if (open) finish();
     const started = open = { id: made.meeting.id, groupId: group.id, threadId: made.meeting.threadId };
+    unheard = globalThis.window?.ogb?.roomSpeech ? { id: started.id, store } : null;
     beat = setInterval(() => {
       const meeting = open;
       if (!meeting) return;
       void api(path(meeting, "beat"), { method: "POST", body: JSON.stringify({ client }) }).catch((error) => {
-        if (error instanceof ApiError && error.status >= 400 && error.status < 500 && open === meeting) endCall(meeting.groupId);
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500 && open === meeting) {
+          endCall(meeting.groupId);
+          store.dispatch({ type: "error", message: t("call.turns.endedByItself") });
+        }
       });
     }, BEAT_MS);
     openRoomThreadThen(store.dispatch, store.state(), group.id, made.meeting.threadId, (id) => store.dispatch({ type: "select", id }),

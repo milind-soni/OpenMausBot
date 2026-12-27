@@ -1,6 +1,9 @@
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createComputerCallGate } from "./computer-call-gate.ts";
 import type { AutoVmClaimSlot } from "../auto-vm-claims.ts";
+import { botsWorking } from "../bots-working.ts";
+import { Store } from "../store.ts";
+import { askToUseYourComputer, cancelYourComputerAsks, resolveYourComputerAsk, YOUR_COMPUTER_WAITING } from "../your-computer-consent.ts";
 
 it.each([5_000, 5_001, 8_000, 45_000, 45_001])("checks concurrent startup at %i ms", async (duration) => {
   vi.useFakeTimers();
@@ -37,4 +40,82 @@ it.each([5_000, 5_001, 8_000, 45_000, 45_001])("checks concurrent startup at %i 
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe.each(["conversation", "room"] as const)("a call in a %s that asks to use the person's computer", (where) => {
+  function turn() {
+    const store = new Store(() => ({ instanceId: "claude", model: "m" }));
+    const bot = store.createBot({ name: "Scout" });
+    const threadId = where === "room" ? store.createGroup("Launch", [bot.id]).threadId : bot.threadId;
+    if (where === "room") store.setActivity(bot.id, "working", threadId);
+    else store.setTaskActivity(bot.id, threadId, "working");
+    const owner = { threadId, generation: "g", botId: bot.id };
+    const slot: AutoVmClaimSlot = { owner, lazy: true, claim: () => askToUseYourComputer({ store }, bot, owner) };
+    const gate = createComputerCallGate({
+      autoVmClaims: new Map([[threadId, slot]]),
+      sharedVm: { snapshot: () => ({ held: false, helpReason: null }), takeSequence: () => 0, lastTake: () => 0 },
+      computerGateAnswers: {
+        waitForClaim: (claim: Promise<void>, until: number, _owner: unknown, _person: unknown, _since: number, signal?: AbortSignal) => new Promise<boolean>((resolve) => {
+          const done = () => resolve(false);
+          claim.then(done, done);
+          setTimeout(done, until - Date.now());
+          signal?.addEventListener("abort", done, { once: true });
+        }),
+        personCame: () => false, contention: () => undefined, waited: () => "expired",
+        held: (blockedReason: string, helpOpen: boolean) => ({ held: true, helpOpen, blockedReason }),
+      },
+      turnComputerResources: new Map(),
+      internalCapabilityIsActive: () => true,
+      COMPUTER_CALL_WAIT_MS: 45_000, COMPUTER_CALL_ACT_WITHIN_MS: 5_000,
+      COMPUTER_CALL_POLL_MS: 250, COMPUTER_WAIT_MAX_MS: 60_000,
+    } as unknown as Parameters<typeof createComputerCallGate>[0]);
+    const cards = () => store.messagesFor(threadId).filter((message) => message.card?.requestId);
+    return { call: (signal?: AbortSignal) => gate(owner, signal), cards, threadId,
+      answer: (behavior: string) => resolveYourComputerAsk(cards().at(-1)!.card!.requestId!, behavior),
+      state: () => [(store.taskByThread(bot.id, threadId) ?? store.roomActivities.of(bot.id, threadId)).activity, botsWorking(store)] };
+  }
+  const WAITS = ["waiting-on-you", false], WORKS = ["working", true];
+
+  it("waits on them only while a call does, and again when a later call waits on the same card", async () => {
+    vi.useFakeTimers();
+    try {
+      const at = turn();
+      const first = at.call();
+      expect(at.state()).toEqual(WAITS);
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(await first).toMatchObject({ held: true, blockedReason: YOUR_COMPUTER_WAITING });
+      expect(at.cards()[0]!.card!.answered).toBeUndefined();
+      expect(at.state()).toEqual(WORKS);
+
+      const gone = new AbortController();
+      const [second, third] = [at.call(gone.signal), at.call()];
+      expect(at.state()).toEqual(WAITS);
+      gone.abort();
+      await second;
+      expect(at.state(), "the other call still waits").toEqual(WAITS);
+      at.answer("allow");
+      expect(at.state()).toEqual(WORKS);
+      expect(await third).toMatchObject({ held: false });
+      expect(at.state()).toEqual(WORKS);
+      expect(at.cards()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["answered", "closed"])("a card %s after its call returned leaves the turn working", async (end) => {
+    vi.useFakeTimers();
+    try {
+      const at = turn();
+      const call = at.call();
+      await vi.advanceTimersByTimeAsync(45_000);
+      await call;
+      if (end === "answered") at.answer("deny");
+      else cancelYourComputerAsks(at.threadId, "g");
+      expect(at.cards()[0]!.card!.answered).toBe("deny");
+      expect(at.state()).toEqual(WORKS);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

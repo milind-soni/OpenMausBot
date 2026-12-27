@@ -134,10 +134,18 @@ describe("message actions row", () => {
     expect(tray().querySelector("[role=status]")).toBeNull();
   });
 
-  it("confirms nothing when the copy failed", async () => {
+  it("shows a menu copy failure even without hover and then restores More", async () => {
+    vi.useFakeTimers();
     await render(false, [{ key: "copy", icon: null, label: "Copy message", onSelect: () => Promise.resolve("failed") }]);
     await act(async () => more().click());
     await act(async () => items()[2]!.click());
+    expect(shown()).toBe(true);
+    expect(more().querySelector("svg.text-danger")).not.toBeNull();
+    expect(more().title).toBe("Copy failed");
+    expect(tray().querySelector("[role=status]")?.textContent).toBe("Copy failed");
+    await act(async () => { vi.advanceTimersByTime(COPY_FEEDBACK_MS); });
+    expect(more().querySelector("svg.text-danger")).toBeNull();
+    expect(more().title).toBe("Message actions");
     expect(tray().querySelector("[role=status]")).toBeNull();
   });
 

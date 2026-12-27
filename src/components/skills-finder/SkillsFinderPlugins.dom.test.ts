@@ -51,7 +51,7 @@ afterEach(() => {
 
 const settle = () => act(async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); });
 const press = async (key: string, init: KeyboardEventInit = {}) => {
-  act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init })); });
+  act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init })); });
   await settle();
 };
 
@@ -62,7 +62,7 @@ describe("shortcuts", () => {
     act(() => root.render(createElement(SkillsFinderPage, {})));
     await settle();
     await press("a", { ctrlKey: true });
-    const picker = host.querySelector<HTMLInputElement>("input[type=file]")!;
+    const picker = document.querySelector<HTMLInputElement>("input[type=file]")!;
     Object.defineProperty(picker, "files", { value: [new File(["PK"], "other-kit.zip")] });
     act(() => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
     await settle();

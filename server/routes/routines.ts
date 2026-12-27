@@ -32,6 +32,8 @@ export interface RoutineRouteDeps {
     bodyRefusal(auth: RequestAuth, body: unknown): { status: number; error: string } | null;
     justMe(auth: RequestAuth, body: unknown, existingId?: string): unknown;
   };
+  /** Whether a routine's author may no longer use its bot. */
+  authorBarred?(routineId: string): boolean;
   standIns(): ReadonlyMap<string, { name: string }>;
   ownHomeOwner(auth: RequestAuth): boolean;
   routineLending(): { enabled: boolean; computers: readonly { id: string; owner?: string }[] } | boolean;
@@ -50,6 +52,8 @@ export interface RoutineRouteDeps {
   phonesRoutineAuthors: RoutineAuthors | null;
   phonesRoutineEdited(auth: RequestAuth, routine: Routine, ownerPrompt: boolean): void;
   moveFrozen(): boolean;
+  /** Bots of this place are at work now (server/bots-working.ts). */
+  botsWorking(): boolean;
   recordOwnerStartedRun(runId: string): void;
 }
 
@@ -90,7 +94,7 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       return json(res, 201, { routine });
     }
     if (path === "/api/routines/wake" && method === "GET") {
-      return json(res, 200, deps.moveFrozen() ? { hold: false } : routines.wakeHold());
+      return json(res, 200, deps.moveFrozen() ? { hold: false } : deps.botsWorking() ? { hold: true, reason: "running" } : routines.wakeHold());
     }
     const readOnly = (routine: Routine | undefined) => routine && hasHiddenRoutineBots(routine, visible);
     const refuseChange = () => json(res, 403, { error: "This routine is read-only." });
@@ -130,7 +134,13 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       const ownerWriterOnly = deps.cloudOwnerKey !== null && previous === deps.cloudOwnerKey && !deps.cloudRoutineAuthors?.recorded(id);
       const ownerAuthors = deps.cloudOwnerSession(auth) && (wasOwners || ownerWriterOnly ||
         (body && typeof body === "object" && "prompt" in body));
+      const change = body && typeof body === "object" ? body as { prompt?: unknown; enabled?: unknown } : {};
+      // Security invariant: turning on what someone who lost the bot wrote lends those words nobody's rights.
+      const barred = deps.cloudTeam && deps.authorBarred?.(id) === true;
+      const nobodys = deps.cloudTeam && (!previous || previous === deps.cloudNobodyKey || barred);
       const writer = ownerAuthors && deps.cloudOwnerKey ? deps.cloudOwnerKey
+        : nobodys && auth.kind === "session" && "prompt" in change ? deps.actorKey(auth)
+        : barred && change.enabled === true ? deps.cloudNobodyKey
         : previous === deps.cloudOutsideKey && !(body && typeof body === "object" && "prompt" in body) ? previous
         : auth.kind === "session" && (!deps.cloudOwnerSession(auth) || (deps.cloudTeam && previous === deps.cloudOutsideKey)) ? deps.actorKey(auth)
           : previous && !deps.cloudOwnerPerson(previous) ? previous : deps.cloudNobodyKey;

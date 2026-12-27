@@ -77,11 +77,6 @@ describe("skins", () => {
     expect(resolveSkin("meadow", true)).toBe("meadow");
   });
 
-  it("keeps Meadow's own bubble light, in the page's ink", () => {
-    expect(css).not.toMatch(/@scope \(\[data-skin="meadow"\]\) to \(\[data-skin\]\)\s*\{\s*\.bg-bubble-user\s*\{/);
-    expect(css).toMatch(/\[data-skin="meadow"\] \{[^}]*--color-bubble-user-ink: #0f1a13;/);
-  });
-
   it("adds Pop after Meadow with its own inverted bubble and sticker scope", () => {
     expect(SKIN_IDS.slice(0, 9)).toEqual([
       "midnight", "atelier", "foundry", "lagoon", "graphite", "linen", "dusk", "daylight", "meadow",

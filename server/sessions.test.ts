@@ -302,6 +302,20 @@ describe("pairing codes", () => {
     expect(registry.exchange({ code, label: "phone", source: "a", attemptId: "attempt-0001-abcd" }).ok).toBe(false);
   });
 
+  it("remembers that a session's token was handed over, and never answers a cookie's retry with a token", () => {
+    const open = (cookie?: boolean) => {
+      const { code } = registry.openPairing(), sent = { code, label: "app", source: "a", attemptId: "attempt-cookie-1", ...(cookie === undefined ? {} : { cookie }) };
+      const result = registry.exchange(sent);
+      if (!result.ok) throw new Error(result.error);
+      return { sent, session: registry.record(result.session.id)! };
+    };
+    const window = open(true);
+    expect(window.session.bearer).toBeUndefined();
+    expect(registry.exchange(window.sent).ok).toBe(true);
+    expect(registry.exchange({ ...window.sent, cookie: false }).ok).toBe(false);
+    for (const cookie of [false, undefined]) expect(open(cookie).session.bearer).toBe(true);
+  });
+
   it("forgets a source's failures once its window and lock have passed", () => {
     registry.exchange({ code: "AAAAAAAAAAAA", label: "", source: "flaky" });
     expect(registry.failureSources()).toContain("flaky");
@@ -830,6 +844,24 @@ describe("a member's own phone on a Team Cloud", () => {
     if (!paired.ok) throw new Error(paired.error);
     return paired;
   };
+
+  it("retries a failed session write without consuming a code or extending the phone", () => {
+    const phone = phoneOf(fromAdmin());
+    const before = registry.list();
+    const retained = registry.record(phone.session.id);
+    clock += 10 * 60_000;
+    const { code } = registry.openPairing({ scopes: ["client"], member: ADA });
+    const request = { code, source: "a", label: "Desktop", attemptId: "retry-123456" };
+    vi.spyOn(atomic, "writeFileAtomic").mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(() => registry.exchange(request)).toThrow("disk full");
+    expect(registry.list()).toEqual(before);
+    expect(registry.authenticate(phone.token)?.memberCheckedAt).toBe(clock - 10 * 60_000);
+    const result = registry.exchange(request);
+    expect(result.ok).toBe(true);
+    expect(registry.exchange(request)).toEqual(result);
+    expect(registry.record(phone.session.id)).toBe(retained);
+    expect(retained?.memberCheckedAt).toBe(clock);
+  });
 
   it("opens a session with her address and role that ends within the hour of the Admin's last check, not of the scan", () => {
     const desktop = fromAdmin();

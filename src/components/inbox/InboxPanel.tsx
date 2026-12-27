@@ -1,3 +1,5 @@
+import { weeklyResults } from "@/lib/weekly-results";
+import { openConversationDialog } from "../conversation-share/conversation-share";
 import { moveTab } from "@/lib/tab-list-keys";
 import { imeComposing } from "@/lib/send-key";
 import { useSharedClock } from "@/lib/shared-clock";
@@ -16,7 +18,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useActiveLocale } from "@/lib/use-active-locale";
 import { useTeamPeople } from "@/state/team-people";
 import { buildMyWorkQueue, workQueueDepartments } from "@/lib/team-work-queue";
-import { InboxActive, inboxAttentionEntries, inboxOpenThread, readNewsThreads, unreadConversations } from "./InboxActive";
+import { InboxActive, inboxAttentionEntries, inboxOpenThread, readNewsThreads, unreadConversations, withUnreadNews } from "./InboxActive";
 import { attentionUnpinAction, botFaces } from "../SidebarBotActivity";
 import { InboxReading } from "./InboxReading";
 import { InboxGroups } from "./InboxGroups";
@@ -122,7 +124,8 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const threads = useStoreSelector((state) => {
     const entries = inboxAttentionEntries(state, view);
     const active = entries.filter((entry) => !pinnedThreads.has(entry.task.threadId));
-    const finished = finishedThreads(state.bots, state.groups, state.pendingQueued, Infinity, readNewsThreads(view), pinnedThreads);
+    const { bots, groups } = withUnreadNews(state, view);
+    const finished = finishedThreads(bots, groups, state.pendingQueued, Infinity, readNewsThreads(view), pinnedThreads);
     const finishedRows = finished.filter((row) => matchesThreadFilter(row, filter)).slice(0, FINISHED_LIMIT);
     return {
       owners: threadOwners([...active, ...finished], filter.owner), finishedRows, count: active.length + finished.length, unread: unreadConversations(entries, view),
@@ -163,6 +166,19 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const tabCount = (value: number, which: string) => value > 0 && <span data-inbox-view-count={which} className="tabular-nums text-ink-tertiary">{value}</span>;
   const onlyWork = !count && !threads.unread && myWorkAll.length > 0;
   const headline = <h2 className="text-[24px] font-medium leading-7 text-ink">{tabs && queueTab === "my-work" ? t("inbox.myWork.tab") : onlyWork ? t("inbox.panel.title") : count === 0 ? threads.unread === 0 ? t("inbox.headline.none") : threads.unread === 1 ? t("inbox.headline.unreadOne") : t("inbox.headline.unreadMany", { count: threads.unread }) : count === 1 ? t("inbox.headline.one") : t("inbox.headline.many", { count })}</h2>;
+  const searching = Boolean(query.trim());
+  const week = weeklyResults(view?.rows ?? [], now);
+  const reports = t("updates.recapCount", { count: week.reports });
+  const previewWeek = () => openConversationDialog({
+    kind: "result", messageId: "weekly-recap",
+    text: [t("updates.recap"), reports, week.bots ? t("updates.recapBots", { count: week.bots }) : ""].filter(Boolean).join("\n"),
+  });
+  const summary = !waitingOnly && !searching && week.reports > 0 && (
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 text-[13px]">
+      <span className="text-ink-secondary">{week.unread ? t("updates.recapUnread", { count: week.unread }) : reports}</span>
+      <button type="button" className="ui-button ui-button-ghost" onClick={previewWeek}>{t("updates.recapOpen")}</button>
+    </div>
+  );
   const hint = <p className="mt-1 text-[13px] leading-[18px] text-ink-secondary">{t(onlyWork ? "inbox.myWork.hint" : count ? "inbox.headline.hint" : threads.unread ? "inbox.headline.unreadHint" : "inbox.headline.noneHint")}</p>;
   const headlineLeads = simpleDesk && !reading && !teamWork;
   const markAll = (className?: string) => !waitingOnly && view?.rows.some((row) => row.unread) && (
@@ -178,7 +194,6 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
         className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary" />
     </label>
   );
-  const searching = Boolean(query.trim());
   const waitingPill = (
     <button type="button" data-inbox-waiting-only aria-pressed={waitingOnly} onClick={toggleWaitingOnly}
       className={cn("shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] transition-colors",
@@ -270,7 +285,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
           </div>
         ) : simpleDesk ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-            {hint}
+            {hint}{summary}
             {(listed.length > 0 || waitingOnly) && <div className="mt-2 flex items-center">{waitingPill}</div>}
             <div data-inbox-list className="mt-3 flex flex-col gap-2 empty:hidden">
               {(shown.length > FILTERS_ABOVE_ROWS || searching) && search("")}
@@ -307,7 +322,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
           <>
             <div className="flex shrink-0 items-center px-[13px] pt-2">{waitingPill}</div>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              <div data-inbox-headline className="px-4 pb-2 pt-1">{headline}{hint}</div>
+              <div data-inbox-headline className="px-4 pb-2 pt-1">{headline}{hint}{summary}</div>
               {/* The conversations each bot and room pinned, at the top of the list. */}
               {!searching && !waitingOnly && <PinnedThreads rows={pinnedRows} faces={faces} now={now} current={openThread} onOpen={jump} onUnpin={(row) => dispatch(attentionUnpinAction(row))} />}
               {(shown.length > 0 || searching) && search("mx-[13px] my-2.5")}

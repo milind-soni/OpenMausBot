@@ -18,7 +18,7 @@ export function plainPreviewText(text: string): string {
     return `\uE002${code.length - 1}\uE003`;
   };
   // (a closing fence is the same character, at least as long as the opening)
-  out = out.replace(/^[ \t]*((`|~)\2{2,})[^\n]*(?:\n([\s\S]*?))?(?:\n[ \t]*\1\2*[ \t]*(?=\n|$(?![\s\S]))|$(?![\s\S]))/gm, (_block, _fence: string, _char: string, body: string | undefined) => `\n${park(body ?? "")}\n`);
+  out = out.replace(/^[ \t]*((`|~)\2{2,})[^\n]*([\s\S]*?)(?:\n[ \t]*\1\2*[ \t]*(?=\n|$(?![\s\S]))|$(?![\s\S]))/gm, (_block, _fence: string, _char: string, body: string) => `\n${park(body)}\n`);
   out = parkInlineCode(out, park);
   out = out.replace(/!\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/g, "$1");
   out = out.replace(/!\[([^\]]*)\]\[[^\]]*\]/g, "$1");

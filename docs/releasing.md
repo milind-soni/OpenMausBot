@@ -8,7 +8,8 @@ exact merge commit. Review and publish the draft when it is ready.
 The existing **Actions → Release → Run workflow** button remains available for
 reruns and recovery. It
 builds macOS (arm64 + x64, signed, notarized, stapled), Windows, and Ubuntu
-from a single pinned commit, verifies every artifact the way a user would
+from a single pinned commit (Apple notarizes the four macOS files at the same
+time, `scripts/notarize-mac.mjs`), verifies every artifact the way a user would
 receive it, and assembles the canonical draft in
 [OpenMausBot releases](https://github.com/milind-soni/OpenMausBot/releases).
 The exact same assets are also staged in the public legacy releases repo so

@@ -7,16 +7,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyStartupPreferences, parseArgs, runAccess, runLogin, runOnboardingCommand, serverEntry, type CliOptions, verifyPhoneEndpoint } from "./cli.ts";
 import { serveReadyTimeoutMs, uiDirectory } from "./headless/args.ts";
-import { browserSignInLines, formatSessions, pairingBlock, qrToString, untilText } from "./cli-pairing.ts";
+import { formatSessions, pairingBlock, qrToString, untilText } from "./cli-pairing.ts";
 import { reachableAddresses } from "./lan-address.ts";
 import { readAdminActivityRange } from "./admin-activity.ts";
 import { SetupCancelled } from "./cli-prompts.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { startControlPlaneStub } from "./testing/control-plane-stub.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { cliEntry } from "./testing/server-bundle.ts";
 import { workerPort } from "./testing/worker-port.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
+/** The CLI with no network, from the bundle when the tests' servers are. `serve --tunnel`'s public address leads to the
+ * tunnel's gateway, as the connector's does. No other name outside this machine exists, and looking for one takes a
+ * minute of the CLI's clock and none of the test's, so what `serve` says of an address that hasn't answered in time
+ * comes after the first look. */
+const CLI = ["--import", `data:text/javascript,${encodeURIComponent(`const real = globalThis.fetch, now = Date.now, gateway = process.env.OMB_TUNNEL_ORIGIN_PORT;
+let ahead = 0;
+Date.now = () => now() + ahead;
+globalThis.fetch = async (url, init) => {
+  if (String(url).startsWith("http://127.0.0.1:")) return real(url, init);
+  if (gateway) return real("http://127.0.0.1:" + gateway + new URL(url).pathname, init);
+  ahead += 60_000;
+  throw new TypeError("fetch failed", { cause: Object.assign(new Error("no such name"), { code: "ENOTFOUND" }) });
+};`)}`, "--experimental-strip-types", cliEntry()];
 const setup = vi.hoisted(() => ({ runSetup: vi.fn(), isSetupComplete: vi.fn(), readCliStartup: vi.fn(), saveCliStartup: vi.fn() }));
 vi.mock("./cli-setup.ts", () => setup);
 
@@ -144,14 +158,6 @@ describe("openmausbot command line", () => {
       expect(untilText(now + 10 * 60_000, now)).not.toMatch(/tomorrow|minutes/);
       expect(untilText(now + 24 * 3_600_000, now)).toMatch(/^tomorrow /);
     });
-
-    it("signs a browser on this computer in during the guided start", () => {
-      const local = "http://127.0.0.1:8799/pair#code=ABCD-EFGH-JKLM";
-      const guided = browserSignInLines(local, "ABCD-EFGH-JKLM", Date.now() + 60_000);
-      expect(guided).toContain(local);
-      expect(guided).toContain("ABCD-EFGH-JKLM");
-      expect(guided).toContain("openmausbot pair");
-    });
   });
 
   it("lists sessions as a table with relative last-seen times", () => {
@@ -178,7 +184,7 @@ describe("openmausbot command line", () => {
   it("serve: starts the server, prints the pairing link, and stops on SIGTERM", async () => {
     const home = mkdtempSync(join(tmpdir(), "omb-cli-serve-"));
     const port = workerPort(21000, 9000);
-    const child = spawn(process.execPath, ["--experimental-strip-types", join(SERVER_DIR, "openmausbot.ts"), "serve", "--port", String(port), "--data-dir", join(home, "data"), "--label", "cli test", "--public-url", "https://mini.example"], {
+    const child = spawn(process.execPath, [...CLI, "serve", "--port", String(port), "--data-dir", join(home, "data"), "--label", "cli test", "--public-url", "https://mini.example"], {
       cwd: join(SERVER_DIR, ".."),
       env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home, OMB_WEBHOOK_PORT: String(port + 1), OMB_BROWSER_CONNECTION: join(home, "browser-connection.json") },
       stdio: ["ignore", "pipe", "pipe"],
@@ -194,7 +200,7 @@ describe("openmausbot command line", () => {
       expect(out, "not a terminal: no code goes into a log").not.toMatch(/Pairing code {3}[A-Z2-9]{4}-/);
       expect(out).toContain("Get a pairing code: openmausbot pair");
       expect(out).not.toContain("Ctrl+C");
-      const paired = spawnSync(process.execPath, ["--experimental-strip-types", join(SERVER_DIR, "openmausbot.ts"), "pair", "--port", String(port)], { cwd: join(SERVER_DIR, ".."), env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home }, encoding: "utf8" });
+      const paired = spawnSync(process.execPath, [...CLI, "pair", "--port", String(port)], { cwd: join(SERVER_DIR, ".."), env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home }, encoding: "utf8" });
       expect(paired.stdout).toMatch(/Pairing code {3}[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4} {3}works once, until .+ · everything/);
       expect(paired.stdout).toContain("Link           https://mini.example/pair#code=");
       expect(paired.stdout).toMatch(/[▀▄█]/);
@@ -232,7 +238,7 @@ describe("serve --lan", () => {
     const lan = reachableAddresses().lan[0];
     const home = mkdtempSync(join(tmpdir(), "omb-cli-lan-"));
     const port = workerPort(21000, 9000);
-    const child = spawn(process.execPath, ["--experimental-strip-types", join(SERVER_DIR, "openmausbot.ts"), "serve", "--lan", "--port", String(port), "--data-dir", join(home, "data")], {
+    const child = spawn(process.execPath, [...CLI, "serve", "--lan", "--port", String(port), "--data-dir", join(home, "data")], {
       cwd: join(SERVER_DIR, ".."),
       env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home, OMB_WEBHOOK_PORT: String(port + 1), OMB_BROWSER_CONNECTION: join(home, "browser-connection.json") },
       stdio: ["ignore", "pipe", "pipe"],
@@ -281,7 +287,11 @@ describe("terminal onboarding commands", () => {
   const phoneSetup = vi.fn<NonNullable<NonNullable<Parameters<typeof runOnboardingCommand>[3]>["phoneSetup"]>>();
   const running = vi.fn().mockResolvedValue(false);
   const open = vi.fn().mockResolvedValue(true);
-  const flow = { phoneSetup, running, open };
+  const prompts = {
+    open: vi.fn(), close: vi.fn(), log: vi.fn(), ask: vi.fn(), secret: vi.fn(), choose: vi.fn(), confirm: vi.fn(),
+    working: async <T>(_words: string, task: () => Promise<T>) => task(), outside: async <T>(task: () => Promise<T>) => task(),
+  };
+  const flow = { phoneSetup, running, open, prompts };
   beforeEach(() => {
     phoneSetup.mockImplementation(async (options) => ({ options }));
     running.mockResolvedValue(false);
@@ -299,10 +309,11 @@ describe("terminal onboarding commands", () => {
       return true;
     });
     expect(await runOnboardingCommand(options, output, serve, flow)).toBe(0);
-    expect(setup.runSetup).toHaveBeenCalledWith({ dataDir: options.dataDir, port: options.port });
+    expect(setup.runSetup).toHaveBeenCalledWith({ dataDir: options.dataDir, port: options.port }, prompts);
     expect(setup.isSetupComplete).not.toHaveBeenCalled();
     expect(serve).not.toHaveBeenCalled();
-    expect(output.log).toHaveBeenCalledWith(expect.stringContaining("Start with: openmausbot"));
+    expect(prompts.close).toHaveBeenCalledExactlyOnceWith(`All set. Start with: openmausbot --port 18451 --data-dir ${options.dataDir}`);
+    expect(output.log).not.toHaveBeenCalled();
     expect(phoneSetup).toHaveBeenCalledOnce();
     expect(setup.saveCliStartup).toHaveBeenCalledWith(options.dataDir, { access: "local" });
   });
@@ -323,10 +334,13 @@ describe("terminal onboarding commands", () => {
     terminal(false);
     preserveEnv();
     setup.isSetupComplete.mockResolvedValue(true);
+    setup.readCliStartup.mockReturnValue({ access: "local" });
     const serve = vi.fn().mockResolvedValue(7);
-    expect(await runOnboardingCommand(command("start"), io(), serve, flow)).toBe(7);
+    const output = io();
+    expect(await runOnboardingCommand(command("start"), output, serve, flow)).toBe(7);
     expect(setup.runSetup).not.toHaveBeenCalled();
     expect(serve).toHaveBeenCalledOnce();
+    expect(output.log.mock.calls).toEqual([["\nWelcome back. Using your saved AI connection."]]);
   });
 
   it.each(["setup", "start"] as const)("refuses an unconfigured %s without a terminal", async (name) => {
@@ -369,17 +383,16 @@ describe("terminal onboarding commands", () => {
     expect(serve).toHaveBeenLastCalledWith(expect.objectContaining({ tunnel: true, phone: "android" }));
   });
 
-  it("keeps the provider setup but does not start if phone setup is cancelled", async () => {
+  it.each(["start", "setup"] as const)("keeps the provider setup but does not start if phone setup is cancelled (%s)", async (name) => {
     terminal(true);
     preserveEnv();
     setup.runSetup.mockResolvedValue(true);
     phoneSetup.mockRejectedValue(new SetupCancelled());
     const serve = vi.fn();
-    const output = io();
-    expect(await runOnboardingCommand(command("start"), output, serve, flow)).toBe(130);
+    expect(await runOnboardingCommand(command(name), io(), serve, flow)).toBe(130);
     expect(serve).not.toHaveBeenCalled();
     expect(setup.saveCliStartup).not.toHaveBeenCalled();
-    expect(output.log).toHaveBeenCalledWith(expect.stringContaining("already saved is kept"));
+    expect(prompts.close).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(name === "setup" ? /^Setup stopped\. Your AI is saved; openmausbot setup --port 18451 / : /^Setup stopped\. Your AI is saved; openmausbot --port 18451 /));
   });
 
   it("reopens an already-running workspace without setup, pairing, or a second server", async () => {
@@ -392,6 +405,18 @@ describe("terminal onboarding commands", () => {
     expect(setup.runSetup).not.toHaveBeenCalled();
     expect(phoneSetup).not.toHaveBeenCalled();
     expect(serve).not.toHaveBeenCalled();
+  });
+
+  it("asks for a running workspace to be stopped before setup, and changes nothing", async () => {
+    terminal(true);
+    preserveEnv();
+    running.mockResolvedValue(true);
+    const output = io();
+    const options = command("setup");
+    expect(await runOnboardingCommand(options, output, vi.fn(), flow)).toBe(1);
+    expect(output.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`openmausbot setup --port 18451 --data-dir ${options.dataDir}`));
+    expect(setup.runSetup).not.toHaveBeenCalled();
+    expect(phoneSetup).not.toHaveBeenCalled();
   });
 
   it("honors --no-pair and --no-open without saving an access choice", async () => {
@@ -468,7 +493,7 @@ const exited = (child: ChildProcess) => (child.exitCode !== null ? Promise.resol
 
 describe.skipIf(process.platform === "win32")("serve --tunnel", () => {
   const cli = (args: string[], env: NodeJS.ProcessEnv) =>
-    spawn(process.execPath, ["--experimental-strip-types", join(SERVER_DIR, "openmausbot.ts"), ...args], {
+    spawn(process.execPath, [...CLI, ...args], {
       cwd: join(SERVER_DIR, ".."),
       env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", ...env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -587,7 +612,7 @@ describe.skipIf(process.platform === "win32")("serve --tunnel", () => {
       while (!out.includes("Get a pairing code:") && Date.now() < deadline && child.exitCode === null) await new Promise((r) => setTimeout(r, 200));
       expect(out).toContain('server "tunnel test"');
       expect(out).toMatch(new RegExp(`^Reach .*${stub.endpointUrl.replace(/[.]/g, "\\.")}`, "m"));
-      const pairOut = spawnSync(process.execPath, ["--experimental-strip-types", join(SERVER_DIR, "openmausbot.ts"), "pair", "--port", String(port), "--data-dir", dataDir], { cwd: join(SERVER_DIR, ".."), env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home }, encoding: "utf8" }).stdout;
+      const pairOut = spawnSync(process.execPath, [...CLI, "pair", "--port", String(port), "--data-dir", dataDir], { cwd: join(SERVER_DIR, ".."), env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home }, encoding: "utf8" }).stdout;
       expect(pairOut).toContain(`Link           ${stub.endpointUrl}/pair#code=`);
       expect(stub.calls).toContain("POST /v1/installations/self/endpoint");
 
@@ -683,7 +708,7 @@ describe.skipIf(process.platform === "win32")("serve --domain", () => {
     const fake = join(home, "fake-caddy");
     writeFileSync(fake, `#!/bin/sh\necho "$@" > "${join(home, "caddy-args.txt")}"\necho $$ > "${join(home, "caddy.pid")}"\nexec sleep 300\n`, { mode: 0o755 });
     const port = workerPort(21000, 9000);
-    const child = spawn(process.execPath, ["--experimental-strip-types", join(SERVER_DIR, "openmausbot.ts"), "serve", "--domain", "omb.example.test", "--port", String(port), "--data-dir", dataDir], {
+    const child = spawn(process.execPath, [...CLI, "serve", "--domain", "omb.example.test", "--port", String(port), "--data-dir", dataDir], {
       cwd: join(SERVER_DIR, ".."),
       env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home, OMB_WEBHOOK_PORT: String(port + 1), OMB_BROWSER_CONNECTION: join(home, "browser-connection.json"), OMB_CADDY_PATH: fake },
       stdio: ["ignore", "pipe", "pipe"],
@@ -696,7 +721,7 @@ describe.skipIf(process.platform === "win32")("serve --domain", () => {
       while (!out.includes("Get a pairing code:") && Date.now() < deadline && child.exitCode === null) await new Promise((r) => setTimeout(r, 200));
       expect(out).toContain("https: Caddy serves https://omb.example.test");
       expect(out).toMatch(/^Reach {4}… https:\/\/omb\.example\.test doesn't answer yet/m);
-      const pairOut = spawnSync(process.execPath, ["--experimental-strip-types", join(SERVER_DIR, "openmausbot.ts"), "pair", "--port", String(port), "--data-dir", dataDir], { cwd: join(SERVER_DIR, ".."), env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home }, encoding: "utf8" }).stdout;
+      const pairOut = spawnSync(process.execPath, [...CLI, "pair", "--port", String(port), "--data-dir", dataDir], { cwd: join(SERVER_DIR, ".."), env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home }, encoding: "utf8" }).stdout;
       expect(pairOut).toContain("Link           https://omb.example.test/pair#code=");
       const args = readFileSync(join(home, "caddy-args.txt"), "utf8").trim();
       expect(args).toMatch(/^run --config .*Caddyfile --adapter caddyfile$/);
@@ -727,5 +752,20 @@ describe("serve readiness wait", () => {
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "  5m " })).toBe(300_000);
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "120000" })).toBe(120_000);
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "90" })).toBe(60_000);
+  });
+
+  it("waits half an hour while a restore is waiting to be installed", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-serve-restore-"));
+    try {
+      const env = { OMB_DATA_DIR: dataDir };
+      mkdirSync(join(dataDir, ".backups"));
+      expect(serveReadyTimeoutMs(env), "backups, none being restored").toBe(60_000);
+      writeFileSync(join(dataDir, ".backups", "pending-restore.json"), JSON.stringify({ id: "fixture" }));
+      expect(serveReadyTimeoutMs(env)).toBe(1_800_000);
+      expect(serveReadyTimeoutMs({ ...env, OMB_SERVE_READY_TIMEOUT_MS: "5m" }), "set for slow starts, too short for a restore").toBe(1_800_000);
+      expect(serveReadyTimeoutMs({ ...env, OMB_SERVE_READY_TIMEOUT_MS: "45m" })).toBe(2_700_000);
+    } finally {
+      await removeTempDir(dataDir);
+    }
   });
 });

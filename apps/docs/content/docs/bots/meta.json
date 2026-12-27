@@ -1,0 +1,15 @@
+{
+  "title": "Bots",
+  "defaultOpen": true,
+  "pages": [
+    "create",
+    "chat",
+    "together",
+    "approvals",
+    "memory",
+    "skills",
+    "voice",
+    "files-and-media",
+    "apps-and-pages"
+  ]
+}

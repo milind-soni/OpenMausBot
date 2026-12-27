@@ -291,11 +291,13 @@ export class ProviderRegistry {
    */
   private shareSnapshot(instance: ProviderInstance): void {
     const read = instance.snapshot.bind(instance);
-    let held: SharedRead | undefined;
+    let held: SharedRead | undefined, readFor = this.snapshotGeneration;
     instance.snapshot = () => {
       if (held && held.generation === this.snapshotGeneration
         && (held.settledAt === undefined || Date.now() - held.settledAt < SNAPSHOT_REUSE_MS)) return held.read;
-      const current: SharedRead = { generation: this.snapshotGeneration, read: this.probeSlot(instance.instanceId, () => withinDeadline(read)) };
+      const generation = this.snapshotGeneration, fresh = readFor !== generation;
+      readFor = generation;
+      const current: SharedRead = { generation, read: this.probeSlot(instance.instanceId, () => withinDeadline(() => read({ fresh }))) };
       held = current;
       current.read.then(() => { current.settledAt = Date.now(); }, () => { if (held === current) held = undefined; });
       return current.read;
@@ -744,6 +746,7 @@ export class ProviderRegistry {
             nativeImageInput: inst.adapter.capabilities.nativeImageInput === true,
             effortLevels: inst.adapter.capabilities.effortLevels,
             modelVariants: inst.adapter.capabilities.modelVariants === true,
+            guestTurns: inst.adapter.capabilities.guestTurns === "confined",
             queueing: inst.adapter.capabilities.queueing === true,
             steerImages: inst.adapter.capabilities.steerImages === true,
             localComputerMcp: inst.adapter.capabilities.localComputerMcp === true

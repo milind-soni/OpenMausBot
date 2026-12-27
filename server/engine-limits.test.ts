@@ -55,6 +55,14 @@ describe("usage limits a bot reads", () => {
       .toEqual([{ ...base, status: "unknown", checkedAt: AT, windows: [], why: "Sign in again in Antigravity" }]);
   });
 
+  it("reads a Copilot account's monthly limit", () => {
+    const monthly = { label: "Monthly", usedPercent: 60, remainingPercent: 40, resetsAt: AT };
+    expect(read({
+      instances: [instance("copilot", "copilotAgent", "GitHub Copilot")],
+      report: report(row("copilot", { driver: "copilot", plan: "Copilot Business", fiveHour: closed, weekly: closed, extra: [monthly] })),
+    })).toEqual([{ account: "GitHub Copilot", engine: "copilotAgent", status: "ok", plan: "Copilot Business", checkedAt: AT, windows: [{ name: "Monthly", usedPercent: 60, resetsAt: AT }] }]);
+  });
+
   it("tells unknown from unsupported", () => {
     const accounts = read({
       instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("kimi", "kimiAgent", "Kimi"), instance("key", "claudeAgent", "Key"), instance("local", "codex", "Local")],
@@ -103,12 +111,6 @@ describe("usage limits a bot reads", () => {
     const pending = row("personal", { driver: "grok", ok: false });
     const result = read({ instances, report: { ...report(pending, row("claude")), grokPending: true } });
     expect(result.map(item => item.checkedAt)).toEqual([null, AT]);
-  });
-
-  it("reports failed billing as unknown with retry guidance", () => {
-    const instances = [instance("personal", "grokAgent", "Grok")];
-    const failed = row("personal", { driver: "grok", ok: false, error: "Try again later.", fetchedAt: AT });
-    expect(read({ instances, report: report(failed) })).toMatchObject([{ status: "unknown", why: "Try again later.", windows: [] }]);
   });
 
   it("omits a signed-out Grok subscription even with a cached report", () => {

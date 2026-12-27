@@ -15,6 +15,7 @@ function buildDeps(options: {
   missingBot?: boolean;
   owned?: boolean;
   targetRefusal?: string | null;
+  editRefusal?: string | null;
   profileResult?: unknown;
   modelResult?: unknown;
 } = {}) {
@@ -42,6 +43,7 @@ function buildDeps(options: {
     bot: (id) => (options.missingBot || id !== SENDER.id ? null : SENDER),
     connectorThread: () => (options.owned === false ? null : (options.group ? { group: { id: "room-1" } } : {})),
     validateProfileTarget,
+    editRefusal: () => options.editRefusal ?? null,
     profileRequests: { submit: profileSubmit },
     modelRequests: { submit: modelSubmit },
     appendDecision: (row) => decisions.push(row),
@@ -158,6 +160,21 @@ describe("internal profile and model routes", () => {
       decision: "card-shown",
       source: "profile",
     }]);
+  });
+
+  it("changes neither the profile nor the default model for someone who may not edit the bot", async () => {
+    const body = { fromBotId: "bot-1", fromThreadId: "t-1", reason: "ok" };
+    for (const [path, extra] of [
+      ["/api/internal/profile-requests", { changes: { soul: "Mine now" } }],
+      ["/api/internal/profile-requests", { changes: {}, targetCheck: true }],
+      ["/api/internal/model-requests", { modelSelection: { instanceId: "claude", model: "fast" } }],
+    ] as const) {
+      const refused = buildDeps({ body: { ...body, ...extra }, editRefusal: "Only people who can edit Scout can change this." });
+      expect(await callRoute(createInternalProfileModelRoutes(refused.deps), { method: "POST", path, auth: AUTH }))
+        .toEqual({ status: 403, body: { error: "Only people who can edit Scout can change this." } });
+      expect(refused.profileSubmit).not.toHaveBeenCalled();
+      expect(refused.modelSubmit).not.toHaveBeenCalled();
+    }
   });
 
   it("validates, guards, submits, and logs decisions for model requests", async () => {

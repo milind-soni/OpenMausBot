@@ -232,14 +232,23 @@ const CELL_CHARS_MAX = 2000;
 
 export function boundRows(rows: RunResult["rows"], maxRows: number, maxBytes: number): { rows: RunResult["rows"]; truncated: boolean } {
   let truncated = rows.length > maxRows;
-  let kept = rows.slice(0, maxRows).map((row) => row.map((cell) => {
-    if (typeof cell !== "string" || cell.length <= CELL_CHARS_MAX) return cell;
-    truncated = true;
-    return `${cell.slice(0, CELL_CHARS_MAX)}…`;
-  }));
-  while (kept.length && Buffer.byteLength(JSON.stringify(kept)) > maxBytes) {
-    kept = kept.slice(0, Math.max(0, kept.length - Math.max(1, Math.ceil(kept.length / 10))));
-    truncated = true;
+  const preview = rows.slice(0, maxRows);
+  const kept: RunResult["rows"] = [];
+  let bytes = 2;
+  for (const row of preview) {
+    const clipped = row.map((cell) => {
+      if (typeof cell !== "string" || cell.length <= CELL_CHARS_MAX) return cell;
+      truncated = true;
+      return `${cell.slice(0, CELL_CHARS_MAX)}…`;
+    });
+    bytes += Buffer.byteLength(JSON.stringify(clipped)) + (kept.length ? 1 : 0);
+    if (bytes > maxBytes) {
+      let count = preview.length;
+      while (count > kept.length) count -= Math.ceil(count / 10);
+      kept.length = count;
+      return { rows: kept, truncated: true };
+    }
+    kept.push(clipped);
   }
   return { rows: kept, truncated };
 }

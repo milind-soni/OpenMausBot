@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   audienceWithin,
   intersectAudience,
+  isTeamsBot,
   narrowestAudience,
   frameForMember,
   memberBody,
@@ -10,6 +11,7 @@ import {
   memberFramePayload,
   noteSeen,
   parseVisibility,
+  readingEachListOnce,
   bodyThreadIds,
   pathSubject,
   requestThreadIds,
@@ -62,6 +64,16 @@ describe("visibility values", () => {
     expect(storedVisibility(undefined)).toBe("everyone");
     expect(storedVisibility("garbage")).toBe("admins");
     expect(storedVisibility({ people: "ada@example.test" })).toBe("admins");
+  });
+
+  it("remembers a list it read only while one reading lasts, also when that reading fails", () => {
+    const list = { people: ["ada@example.test"] };
+    expect(readingEachListOnce(() => storedVisibility(list) === storedVisibility(list))).toBe(true);
+    list.people = ["bob@example.test"];
+    expect(storedVisibility(list)).toEqual({ people: ["bob@example.test"] });
+    expect(() => readingEachListOnce(() => { storedVisibility(list); throw new Error("unreadable"); })).toThrow("unreadable");
+    list.people = [];
+    expect(storedVisibility(list)).toBe("admins");
   });
 
   it("lets admins and the owner see everything, and members only what names them", () => {
@@ -300,7 +312,7 @@ describe("live frames for a member", () => {
     // Bob was shown "pub"; now an admin restricts it to Ada.
     const restricted = bots.map((bot) => (bot.id === "pub" ? { ...bot, visibility: { people: ["ada@example.test"] } } : bot));
     const after = new VisibleSet(restricted, groups, BOB);
-    expect(frameForMember({ kind: "bot", bot: { id: "pub" } }, context(after), state)).toEqual({ kind: "bot.deleted", botId: "pub" });
+    expect(frameForMember({ kind: "bot", bot: { id: "pub" }, asOf: "run:7" }, context(after), state)).toEqual({ kind: "bot.deleted", botId: "pub", asOf: "run:7" });
     expect(frameForMember({ kind: "bot", bot: { id: "pub" } }, context(after), state)).toBeUndefined();
     expect(frameForMember({ kind: "bot", bot: { id: "pub", name: "Pub" } }, context(before), state))
       .toEqual({ kind: "bot", bot: { id: "pub", name: "Pub", messages: [{ id: "m1" }] } });
@@ -337,11 +349,6 @@ describe("live frames for a member", () => {
     });
     const admin = new VisibleSet(bots, groups, SEES_EVERYTHING);
     expect(memberBody(body, admin)).toBe(body);
-  });
-
-  it("strips nothing for someone who sees everything", () => {
-    const bot = { id: "hr", visibility: "admins" };
-    expect(memberBot(bot, new VisibleSet(bots, groups, SEES_EVERYTHING))).toBe(bot);
   });
 
   it("keeps a bot's own server alias from every member, whether or not they can see every bot", () => {
@@ -567,5 +574,26 @@ describe("a Team Cloud's audiences", () => {
   it("a bot's reorder is no bot's route", () => {
     expect(pathSubject("/api/bots/order")).toBeNull();
     expect(pathSubject("/api/bots/order-1/tasks")).toEqual({ kind: "bot", id: "order-1" });
+  });
+
+  it("copying app access to several bots is no bot's route, and nothing else under that word goes unchecked", () => {
+    expect(pathSubject("/api/bots/access/bulk-apply")).toBeNull();
+    expect(pathSubject("/api/bots/access/bulk-undo")).toBeNull();
+    for (const path of ["/api/bots/access", "/api/bots/access/messages", "/api/bots/access/bulk-apply/x"]) expect(pathSubject(path), path).toEqual({ kind: "bot", id: "access" });
+    expect(pathSubject("/api/bots/order/messages")).toEqual({ kind: "bot", id: "order" });
+  });
+});
+
+describe("isTeamsBot", () => {
+  const owned = { createdBy: "bob@acme.test", access: { everyone: "none", people: {} } } as const;
+  it("is one person's until it is shared with someone else or filed in a department", () => {
+    expect(isTeamsBot(owned)).toBe(false);
+    expect(isTeamsBot({ ...owned, access: { everyone: "none", people: { "bob@acme.test": "edit" } } })).toBe(false);
+    expect(isTeamsBot({ ...owned, access: { everyone: "view", people: {} } })).toBe(true);
+    expect(isTeamsBot({ ...owned, access: { everyone: "none", people: { "cara@acme.test": "chat" } } })).toBe(true);
+    expect(isTeamsBot({ ...owned, section: "Finance" })).toBe(true);
+  });
+  it("is never a person's own MausBot", () => {
+    expect(isTeamsBot({ ...owned, section: "Finance", defaultBot: { person: "bob@acme.test" } })).toBe(false);
   });
 });

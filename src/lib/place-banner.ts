@@ -35,7 +35,7 @@ export interface BannerTools {
   canvas(width: number, height: number): { context: CanvasRenderingContext2D | null; encode(type: string, quality: number): Promise<Blob | null> };
 }
 
-const browserTools: BannerTools = {
+export const browserTools: BannerTools = {
   read: (file) => createImageBitmap(file),
   canvas(width, height) {
     const canvas = document.createElement("canvas");

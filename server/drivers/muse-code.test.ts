@@ -8,6 +8,7 @@ import { audienceHome } from "../engine-homes/layout.ts";
 import * as procs from "../procs.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
+import { hostTimeout } from "../testing/host-timeout.ts";
 import {
   MuseCodeDriver, cleanupMuseTempDir, museApprovalMode, museCatalog, museChoice, museModelLabel, museQuestions,
   museServeArgs, museToolOutput, museToolStart,
@@ -351,6 +352,6 @@ describe.skipIf(process.platform === "win32")("Muse Code's process", () => {
       } finally {
         engine.kill("SIGKILL");
       }
-    }, 20_000);
+    }, hostTimeout(20_000));
   });
 });

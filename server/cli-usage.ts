@@ -3,14 +3,16 @@ import { HEADLESS_VERBS } from "./headless/args.ts";
 export { HEADLESS_VERBS as HEADLESS_VERB_NAMES };
 
 /** Where a command line goes: the OpenMausBot account (`account login|logout|status`, and `login --email` or `--relay`
- * as before) and the other classic commands to cli.ts, the headless verbs to headless/main.ts. */
+ * as before) and the other classic commands to cli.ts, the headless verbs and `help COMMAND` to headless/main.ts. */
 export function routeCli(argv: readonly string[]): { headless: boolean; argv: string[] } {
-  if (argv[0] === "account") return { headless: false, argv: ["login", "logout", "status"].includes(argv[1] ?? "") ? argv.slice(1) : ["--help"] };
+  if (argv[0] === "account") return ["login", "logout", "status"].includes(argv[1] ?? "") ? { headless: false, argv: argv.slice(1) } : { headless: true, argv: ["help", "account"] };
+  if (argv[0] === "help" && argv[1]) return { headless: !["sentinel", "config"].includes(argv[1]), argv: [...argv] };
   if (argv[0] === "login" && argv.some((arg) => /^--(?:email|relay)(?:=|$)/.test(arg))) return { headless: false, argv: [...argv] };
-  return { headless: HEADLESS_VERBS.has((argv[0] === "help" ? argv[1] : argv[0]) ?? ""), argv: [...argv] };
+  return { headless: HEADLESS_VERBS.has(argv[0] ?? ""), argv: [...argv] };
 }
 
 export const HEADLESS_USAGE = `Drive a running workspace (scripts, CI, other agents):
+  openmausbot chat [BOT]                your bots and conversations in this terminal, live
   openmausbot login [SERVER]            sign this terminal in once: MausBot shows a card to allow it (logout, whoami, use NAME, servers)
   openmausbot status                    every bot at a glance: working, waiting on you, paused, failed or idle, and its computer
   openmausbot bots delete|pause|resume|stop (BOT… | --team T | --all)   act on bots; delete asks first (--yes, --dry-run)
@@ -34,6 +36,7 @@ export const HEADLESS_USAGE = `Drive a running workspace (scripts, CI, other age
   openmausbot token create NAME --out FILE [--expires 90d]    a token for CI that ends on its date (token list, token revoke ID)
   openmausbot platform provision BOT --tenant T --name N --out FILE   install a bot for an embedded-platform tenant (on the server)
   openmausbot new-bot | new-channel | set-model | edit | mcp
+  openmausbot completion                finish commands and names with Tab in your shell
 
   Server: --url URL (or OPENMAUSBOT_URL), --port N (or OMB_PORT), else the one you signed in to, else this computer's.
   Token: your openmausbot login, or OPENMAUSBOT_TOKEN or --token-file FILE for scripts. --json prints one JSON document;
@@ -52,8 +55,8 @@ export const USAGE = `openmausbot — your team of AI bots, ready in a few steps
   openmausbot start [the same options as serve]
   openmausbot serve [--port 8799] [--data-dir DIR] [--label NAME]
                     [--public-url https://host | --domain HOST | --tunnel | --tailscale] [--lan] [--relay]
-  openmausbot pair  [--label NAME] [--phone [ios|android]] [--ttl 24h] [--public-url https://host]
-  openmausbot devices [revoke ID]
+  openmausbot pair  [--label NAME] [--phone [ios|android]] [--ttl 24h] [--public-url https://host] [--token-file FILE]
+  openmausbot devices [revoke ID] [--token-file FILE]
   openmausbot --version
   openmausbot account login [--email you@example.com] [--relay] | logout | status
   openmausbot access list | add EMAIL [--chat-only] | remove EMAIL
@@ -75,7 +78,8 @@ serve   starts the server without prompts; in a terminal it prints a pairing
         server) and a QR for a phone
 pair    a new pairing code for the running server, with its link and QR
         (--phone: chat and approvals only; --ttl keeps it open up to 24h,
-        still single use)
+        still single use; --token-file: an admin's token, for a server
+        that takes no commands from its own machine)
 devices lists paired devices; "devices revoke ID" signs one out
 account login signs this machine in to an OpenMausBot account (an emailed
         code) and reserves its public address for --tunnel; with --relay it

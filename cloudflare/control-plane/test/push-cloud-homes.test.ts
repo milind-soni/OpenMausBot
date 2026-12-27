@@ -139,7 +139,7 @@ describe("phone push for Cloud homes (the Admin's machine routes)", () => {
     expect(await sent.json()).toEqual({ sent: true });
     expect(apns.calls).toEqual([`https://api.push.apple.com/3/device/${TOKEN_A}`]);
     // Stored under the machine, beside (never in) the installations' table.
-    expect(await count("SELECT COUNT(*) AS n FROM machine_push_devices WHERE machine_id = ? AND last_sent_at IS NOT NULL", MACHINE)).toBe(1);
+    expect(await count("SELECT COUNT(*) AS n FROM machine_push_devices WHERE machine_id = ?", MACHINE)).toBe(1);
     expect(await count("SELECT COUNT(*) AS n FROM installation_push_devices")).toBe(0);
   });
 

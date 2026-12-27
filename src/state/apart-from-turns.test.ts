@@ -16,7 +16,7 @@ describe("a bot list kept across turns", () => {
     const before = { ...initialState, bots: [bot("a"), bot("b")] };
     const message = { id: "m1", role: "bot", kind: "text", text: "hi", at: 5 } as Message;
     const added = reducer(before, { type: "messageAdded", threadId: "b-thread", message });
-    const busy = reducer(added, { type: "botPatched", bot: { ...bot("b"), busy: true, activity: "working", unread: true, tasks: [{ threadId: "b-thread", title: "Chat", createdAt: 1, updatedAt: 5 }] } });
+    const busy = reducer(added, { type: "botPatched", bot: { ...bot("b"), asOf: "stream:2", busy: true, activity: "working", unread: true, tasks: [{ threadId: "b-thread", title: "Chat", createdAt: 1, updatedAt: 5 }] } });
     expect(busy.bots).not.toBe(before.bots);
     expect(sameBotsApartFromTurns(before.bots, added.bots)).toBe(true);
     expect(sameBotsApartFromTurns(before.bots, busy.bots)).toBe(true);

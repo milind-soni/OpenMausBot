@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { keySaved, keySaveFailure, savedKeyResult } from "@/lib/product-events";
 import { api, type Bot, type ConfigStatus, type Message } from "@/state/store";
-import { ASK_FIELD, askPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine, returnFocusToComposer } from "./AskCard";
+import { ASK_FIELD, useAskPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine, returnFocusToComposer } from "./AskCard";
 import { EmailConnectForm, type EmailConnectRefusal } from "./EmailCard";
 import { EmailOutgoingRequestForm, EmailRequestSettled } from "./EmailRequestCard";
 import type { EmailConnectRequest, EmailOutgoingFields } from "../../shared/email";
@@ -48,6 +48,7 @@ export function SecretRequestCard({
     : secret.description;
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
+  const primary = useAskPrimary(color);
   const [savedLocally, setSavedLocally] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const email = secret.delivery === "email";
@@ -273,8 +274,8 @@ export function SecretRequestCard({
           initial={secret.emailOutgoing}
           submit={saveOutgoing}
           fieldClassName={cn(ASK_FIELD, "w-full")}
-          submitClassName={askPrimary(color).className}
-          submitStyle={askPrimary(color).style}
+          submitClassName={primary.className}
+          submitStyle={primary.style}
         />
       ) : email ? (
         <EmailConnectForm
@@ -282,8 +283,8 @@ export function SecretRequestCard({
           reading={secret.emailReading}
           submit={saveEmail}
           fieldClassName={cn(ASK_FIELD, "w-full")}
-          submitClassName={askPrimary(color).className}
-          submitStyle={askPrimary(color).style}
+          submitClassName={primary.className}
+          submitStyle={primary.style}
           footer={<span className="flex items-center gap-1 text-[12px] text-ink-tertiary"><LockKeyhole size={11} /> {t("secretCard.email")}</span>}
         />
       ) : (<>
@@ -302,7 +303,7 @@ export function SecretRequestCard({
               aria-label={label}
               className={cn(ASK_FIELD, "min-w-[10rem] flex-1")}
             />
-            <button type="submit" disabled={saving || (!value.trim() && !savedLocally)} {...askPrimary(color)}>
+            <button type="submit" disabled={saving || (!value.trim() && !savedLocally)} {...primary}>
               {saving ? <Loader2 size={14} className="animate-spin" /> : <LockKeyhole size={14} />}
               {t(savedLocally ? "chat.secret.continue" : "chat.secret.save")}
             </button>

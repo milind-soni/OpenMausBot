@@ -1060,6 +1060,8 @@ describe("notification routing", () => {
       groups,
       forkPanel: null,
     })).toBeNull();
+    const covered = { activeView: "chat" as const, selectedId: "room-1", bots, groups, skillsFinder: {}, forkPanel: { kind: "group", ownerId: "room-1", threadId: "fork-thread" } as AppState["forkPanel"] };
+    expect([visibleNotificationThread(covered), visibleNotificationThread(covered, "fork-thread")], "both are behind the Skills window").toEqual([null, null]);
   });
 });
 
@@ -2364,6 +2366,18 @@ describe("thread ordering stamps", () => {
     expect(state.bots[0].tasks?.[0]?.lastThreadOrderAt).toBe(expected);
   });
 
+  it.each(["bot", "group"] as const)("leaves an empty %s thread as it was when its first send fails", owner => {
+    const task = { threadId: "first", createdAt: 1, updatedAt: 1 };
+    const bot = { id: "b", threadId: "first", messages: [], tasks: [task] } as never as Bot;
+    const group = { id: "g", threadId: "first", createdAt: 1, messages: [], tasks: [task] } as never as Group;
+    let state = { ...initialState, bots: owner === "bot" ? [bot] : [], groups: owner === "group" ? [group] : [] };
+    state = reducer(state, owner === "bot"
+      ? { type: "send", botId: "b", text: "Pending", sendId: "send" }
+      : { type: "sendGroup", groupId: "g", text: "Pending", sendId: "send" });
+    state = reducer(state, { type: "optimisticMessageRemoved", threadId: "first", sendId: "send" });
+    expect((owner === "bot" ? state.bots[0] : state.groups[0]).tasks?.[0]).toEqual(task);
+  });
+
   it("restores a channel stamp when rollback history is incomplete", () => {
     const group = { id: "g", threadId: "room", createdAt: 1, messages: [], hasMore: true,
       tasks: [{ threadId: "room", createdAt: 1, lastThreadOrderAt: 25 }] } as never as Group;
@@ -2949,6 +2963,15 @@ describe("restoring the open conversation", () => {
     expect(hydrating(initialState, "bot-9", [first, bot("bot-9", { hidden: true })], []).selectedId).toBe("bot-1");
   });
 
+  it("hydrate falls back to the person's own MausBot where the server names it, and so does deleting what is open", () => {
+    const home = (state: AppState, id: string) => reducer(state, { type: "hydrate", bots: [first, second], groups: [room], computerControl: {}, home: id });
+    const started = home(initialState, "bot-2");
+    expect(started.selectedId).toBe("bot-2");
+    expect(home(initialState, "gone").selectedId).toBe("bot-1");
+    expect(reducer({ ...started, selectedId: "room-1" }, { type: "groupDeleted", groupId: "room-1" }).selectedId).toBe("bot-2");
+    expect(reducer({ ...started, selectedId: "bot-1" }, { type: "deleteBot", botId: "bot-1" }).selectedId).toBe("bot-2");
+  });
+
   it("hydrate without a resume id behaves as today", () => {
     expect(hydrating(initialState).selectedId).toBe("bot-1");
     expect(hydrating({ ...initialState, selectedId: "deleted" }).selectedId).toBe("bot-1");
@@ -3139,7 +3162,8 @@ describe("restoring the open conversation", () => {
       flushSync(() => dispatch({ type: "steerQueued", botId: "bot-1", queueId: "q-plain", onSettled: settled }));
       await settle();
       expect(settled).toHaveBeenCalledTimes(1);
-      expect(seen.notice).toBeNull();
+      expect(seen.notice).toMatchObject({ kind: "note", text: "Your message stayed queued. It will send when this turn finishes.", threadId: "bot-1-thread" });
+      flushSync(() => dispatch({ type: "notice", notice: null }));
 
       flushSync(() => dispatch({ type: "steerQueued", botId: "bot-1", queueId: "q-image", onSettled: settled }));
       await settle();
@@ -3280,6 +3304,53 @@ describe("restoring the open conversation", () => {
       expect(seen.pendingQueued["room-thread"]?.map((entry) => entry.queueId)).toEqual(["q-refused", "q-behind"]);
       expect(seen.error).toBeFalsy();
       expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("ahead of this one"), threadId: "room-thread" });
+    });
+
+    it("a busy Steer send that the server queues keeps the chip and says it stayed queued", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(
+        path.replace(/\?since=[^&]*$/, "").startsWith("/api/bots/bot-1/messages")
+          ? { ok: true, queued: true, threadId: "bot-1-thread", queueId: "q-steer-held" }
+          : {},
+      ))));
+      flushSync(() => dispatch({
+        type: "send",
+        botId: "bot-1",
+        text: "and this",
+        threadId: "bot-1-thread",
+        followUp: "steer",
+        sendId: "send-held",
+      }));
+      await settle();
+      expect(seen.pendingQueued["bot-1-thread"]).toEqual([{ queueId: "q-steer-held", text: "and this" }]);
+      expect(seen.notice).toMatchObject({ kind: "note", text: "Your message stayed queued. It will send when this turn finishes.", threadId: "bot-1-thread" });
+    });
+
+    it("a send whose answer is neither a chat line nor a queued chip restores the draft", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      const onError = vi.fn();
+      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(
+        path.replace(/\?since=[^&]*$/, "").startsWith("/api/bots/bot-1/messages")
+          ? { ok: true }
+          : {},
+      ))));
+      flushSync(() => dispatch({
+        type: "send",
+        botId: "bot-1",
+        text: "did this land",
+        threadId: "bot-1-thread",
+        followUp: "steer",
+        sendId: "send-missing",
+        onError,
+      }));
+      await settle();
+      expect(onError).toHaveBeenCalledOnce();
+      expect(seen.error).toBe("This message didn't appear in the chat or the queue. Try sending it again.");
+      expect(seen.bots.find((bot) => bot.id === "bot-1")?.messages.some((message) => message.sendId === "send-missing")).toBe(false);
     });
 
     it("a Steer send that stays queued because of pictures says why", async () => {

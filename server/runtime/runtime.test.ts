@@ -273,6 +273,25 @@ describe("Runtime: one tree, one lane", () => {
     expect(w.store.get(held.id)).toMatchObject({ status: "failed", outcome: "expired", outcomeDetail: "never started" });
   });
 
+  it("holds a resume past both watchdogs while its place is away", async () => {
+    const w = world(undefined, { queueMs: 1_000, stallMs: 1_000 });
+    const root = w.runtime.begin(beginReq());
+    ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.end(root.id, { ok: true, text: "delegated" });
+    w.runtime.tick(); await flush();
+    w.runner.canStartAnswer = false;
+    w.runner.away = () => true;
+    w.runtime.tick();
+    w.clock.advance(2_000);
+    w.runtime.tick();
+    expect(w.store.get(root.id)?.status).toBe("resume");
+    w.clock.advance(2_000);
+    w.runner.away = () => false;
+    w.runner.canStartAnswer = true;
+    w.runtime.tick(); await flush();
+    expect(w.store.get(root.id)?.status).toBe("completed");
+  });
+
   it("expires a queue entry that never started and a question nobody answered, never as completed", async () => {
     const w = world(undefined, { queueMs: 1_000, inputWaitMs: 5_000 });
     const root = w.runtime.begin(beginReq());
@@ -975,6 +994,62 @@ describe("Runtime: what the host relies on for the new modes and openers", () =>
     expect(w.store.inbox({ threadId: "chief-chat" }).map(i => i.assignmentId)).toEqual([work.id]);
     expect(w.store.events(notice.id).some(e => e.kind === "woken")).toBe(false);
     invariants(w);
+  });
+
+  it.each([
+    { queueMs: 1_000, stallMs: 10_000, outcome: "expired" },
+    { queueMs: 10_000, stallMs: 1_000, outcome: "stalled" },
+  ])("a blocked notice resume is $outcome after its own window, even with a busy sibling", async ({ queueMs, stallMs, outcome }) => {
+    const w = world(() => "hold", { queueMs, stallMs });
+    const root = w.runtime.begin(beginReq());
+    const notice = ok(w.runtime.enqueue(toBot("ops", root.id, "FYI", { mode: "notify" })));
+    const sibling = ok(w.runtime.enqueue(toBot("sales", root.id, "FYI", { mode: "notify" })));
+    w.runtime.end(root.id, { ok: true, text: "sent" });
+    expect(w.store.get(root.id)?.status).toBe("completed");
+    w.runtime.tick();
+    const child = ok(w.runtime.enqueue(toBot("builder", notice.id, "Check the build", {
+      requester: { kind: "bot_turn", botId: "ops", threadId: "ops-work" },
+    })));
+    await w.runner.release(notice.id, { kind: "completed", text: "checking" });
+    w.runtime.tick();
+    expect(w.store.get(notice.id)?.status).toBe("waiting");
+    w.clock.advance(2_000);
+    w.runtime.progress(sibling.id);
+    await w.runner.release(child.id, { kind: "completed", text: "passed" });
+    w.runner.canStartAnswer = false;
+    w.runtime.tick();
+    expect(w.store.get(notice.id)?.status).toBe("resume");
+    w.clock.advance(999);
+    w.runtime.progress(sibling.id);
+    w.runtime.tick();
+    expect(w.store.get(notice.id)?.status).toBe("resume");
+    w.clock.advance(2);
+    w.runtime.tick();
+    expect(w.store.get(notice.id)).toMatchObject({ status: "failed", outcome });
+    if (outcome === "expired") expect(w.store.get(notice.id)?.outcomeDetail).toBe("not resumed");
+    expect(w.store.get(sibling.id)?.status).toBe("running");
+    expect(w.store.get(root.id)?.status).toBe("completed");
+    invariants(w);
+  });
+
+  it("a notice whose teammate is still working is not stalled after its requester finished", async () => {
+    const w = world(() => "hold", { stallMs: 30_000 });
+    const root = w.runtime.begin(beginReq());
+    const notice = ok(w.runtime.enqueue(toBot("ops", root.id, "FYI", { mode: "notify" })));
+    w.runtime.end(root.id, { ok: true, text: "sent" });
+    w.runtime.tick();
+    const child = ok(w.runtime.enqueue(toBot("builder", notice.id, "Check the build", {
+      requester: { kind: "bot_turn", botId: "ops", threadId: "ops-work" },
+    })));
+    await w.runner.release(notice.id, { kind: "completed", text: "checking" });
+    w.runtime.tick();
+    for (let i = 0; i < 3; i++) {
+      w.clock.advance(20_000);
+      w.runtime.progress(child.id);
+      w.runtime.tick();
+    }
+    expect(w.store.get(notice.id)?.status).toBe("waiting");
+    expect(w.store.get(child.id)?.status).toBe("running");
   });
 
   it("an external poll root whose only children are notices completes at end()", async () => {

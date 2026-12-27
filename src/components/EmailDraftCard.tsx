@@ -103,7 +103,7 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
   const button = "ui-button ui-button-sm";
   return (
     <div data-email-draft={card.draftId} data-email-draft-sent={card.sentAt ? "" : undefined}
-      className="flex w-full max-w-[600px] flex-col gap-2 rounded-2xl border border-hairline/45 bg-card px-3.5 py-3 shadow-sm">
+      className="flex w-full max-w-[600px] team-look:max-w-[560px] flex-col gap-2 rounded-2xl border border-hairline/45 bg-card px-3.5 py-3 shadow-sm">
       {card.sentAt ? (
         <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
           className="flex min-w-0 items-center gap-2 rounded-md text-start text-[13px] text-ink">

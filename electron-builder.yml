@@ -71,6 +71,8 @@ extraResources:
     to: licenses/hpke-core-LICENSE.txt
   - from: third_party/hpke-js/common-LICENSE.txt
     to: licenses/hpke-common-LICENSE.txt
+  - from: third_party/jpeg-js/LICENSE.txt
+    to: licenses/jpeg-js-LICENSE.txt
   # The model provider catalog: models.dev data and OpenCode's refresh logic.
   - from: third_party/models-dev/LICENSE
     to: licenses/models-dev-LICENSE.txt
@@ -87,6 +89,9 @@ extraResources:
   # carries its license text, so the upstream file travels here.
   - from: third_party/onepassword-sdk/LICENSE
     to: licenses/1password-sdk-LICENSE.txt
+  # GitHub's Copilot SDK (MIT), bundled into the server; its npm package carries no license text either.
+  - from: third_party/copilot-sdk/LICENSE
+    to: licenses/copilot-sdk-LICENSE.txt
   - from: dist
     to: ui
   - from: dist-server

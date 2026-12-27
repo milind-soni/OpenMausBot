@@ -1,9 +1,6 @@
-import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
 import { describe, expect, it, vi } from "vitest";
 import { CodexDriver, codexNativeIncomingLogMessage } from "./codex.ts";
 import { CodexRpcError, codexInvalidEncryptedContent, codexResumeRebuild, codexUserError } from "./codex-errors.ts";
-import { FAKE_CLI } from "../testing/codex-driver-turns.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -84,33 +81,6 @@ describe("Codex native diagnostic sanitization", () => {
       id: 17,
       error: "[config/read error omitted]",
     });
-  });
-});
-
-// The fake must report what codex-cli 0.160.1's config/read does, or a test pins a policy the driver never meets.
-describe("fake app-server shell policy", () => {
-  const readPolicy = async (args: string[], policy: unknown) => {
-    const child = spawn(process.execPath, [FAKE_CLI, "app-server", ...args], {
-      env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("FAKE_CODEX_"))), FAKE_CODEX_SHELL_ENVIRONMENT_POLICY: JSON.stringify(policy) },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    try {
-      const lines = createInterface({ input: child.stdout });
-      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "config/read", params: { includeLayers: false } })}\n`);
-      for await (const line of lines) {
-        const frame = JSON.parse(line);
-        if (frame.id === 1) return frame.result.config.shell_environment_policy;
-      }
-    } finally {
-      child.kill();
-    }
-  };
-
-  it("lets a `-c exclude` override drop the lower layers' filters but keep their include_only", async () => {
-    const policy = await readPolicy(["-c", 'shell_environment_policy.exclude=["OPENMAUSBOT_CHATGPT_TOKEN"]'],
-      { filters: { "USER_SECRET_*": "exclude" }, include_only: ["PATH", "HOME"] });
-    expect(policy).toMatchObject({ exclude: ["OPENMAUSBOT_CHATGPT_TOKEN"], filters: null, include_only: ["PATH", "HOME"] });
-    expect(await readPolicy([], { filters: { "USER_SECRET_*": "exclude" } })).toMatchObject({ exclude: null, filters: { "USER_SECRET_*": "exclude" } });
   });
 });
 

@@ -54,7 +54,7 @@ export interface CheckBackDeps {
   file?: string;
   dataDir: string;
   now?: () => number;
-  /** False once the bot or the conversation is gone, or the person who owns a private chat left. */
+  /** False once the bot or the conversation is gone, or the person a private chat is of left or may no longer use the bot. */
   alive(botId: string, threadId: string): boolean;
   busy(botId: string, threadId: string): boolean;
   /** Writes or rewrites the record's line; returns the line's message id. */

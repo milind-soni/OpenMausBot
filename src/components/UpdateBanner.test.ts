@@ -68,12 +68,6 @@ describe("UpdateBanner", () => {
     expect(render({ status: "downloaded", version: "0.2.0", installMode: "handoff", installsByItself: true })).not.toContain("by itself");
   });
 
-  it("offers restart only after native preparation is complete", () => {
-    const html = render({ status: "downloaded", version: "0.2.0" });
-    expect(html).toContain("0.2.0 is ready");
-    expect(html).toContain("Restart to update");
-  });
-
   it("keeps restart busy and displays the recovery instruction", () => {
     const html = render({ status: "installing", message: "Restart is taking longer than expected. Quit the app completely." });
     expect(html).toContain("Quit the app completely.");

@@ -1,11 +1,13 @@
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../../scripts/control-omb.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { person } from "../testing/headless-workspace.ts";
 import { runHeadless, type HeadlessOptions } from "./main.ts";
 import type { HeadlessIo } from "./output.ts";
 import type { SecurityRunner } from "./saved-servers.ts";
@@ -44,6 +46,19 @@ describe("openmausbot login, then status, bots, stop and threads against the des
     return { code, out: out.join("\n"), err: err.join("\n") };
   };
 
+  /** Presses Allow in the app once a terminal asks, and tells the code that was shown there. */
+  const allow = async (): Promise<string> => {
+    for (let tries = 0; tries < 100; tries++) {
+      const [waiting] = (await asApp("GET", "/api/auth/cli-login")).requests ?? [];
+      if (waiting) {
+        await asApp("POST", `/api/auth/cli-login/${waiting.id}/allow`, {});
+        return waiting.code;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error("no sign-in request arrived");
+  };
+
   beforeAll(async () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), "x-openmausbot-desktop-owner": owner } });
@@ -66,20 +81,9 @@ describe("openmausbot login, then status, bots, stop and threads against the des
     expect(before.code).toBe(4);
     expect(before.out).toContain("hint: sign in once with `openmausbot login`");
 
-    let shown = "";
-    const approving = (async () => {
-      for (let tries = 0; tries < 100; tries++) {
-        const waiting = (await asApp("GET", "/api/auth/cli-login")).requests ?? [];
-        if (waiting.length) {
-          shown = waiting[0].code;
-          return asApp("POST", `/api/auth/cli-login/${waiting[0].id}/allow`, {});
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      throw new Error("no sign-in request arrived");
-    })();
+    const approving = allow();
     const login = await cli(["login", fixture.info.url, "--json"]);
-    await approving;
+    const shown = await approving;
     expect(login.code).toBe(0);
     expect(login.err).toContain(shown);
     expect(login.err).toContain("MausBot is asking you to allow this terminal");
@@ -149,6 +153,24 @@ describe("openmausbot login, then status, bots, stop and threads against the des
     const out = await cli(["logout"]);
     expect(out).toMatchObject({ code: 0, out: expect.stringContaining("Signed out") });
     expect((await cli(["bots", "delete", "Support Lead", "--url", fixture.info.url, "--yes"])).code).toBe(4);
+  });
+
+  it("opens the chat after that same Allow, writes to a bot from it, and stays signed in", async () => {
+    const { screen, io } = person(100, 30);
+    const keyboard = Object.assign(new EventEmitter(), { setEncoding() {}, resume() {}, pause() {} });
+    const type = (...keys: string[]) => { for (const key of keys) keyboard.emit("data", key); };
+    const chat = cli(["chat", "Support Lead", "--url", fixture.info.url], { io: { ...io, keyboard } });
+    const shown = await allow();
+    expect(screen.text()).toContain(shown);
+    await vi.waitFor(() => expect(screen.text()).toMatch(/(?:Message|Ask) Support Lead/), 20_000);
+    type("Hello from the terminal", "\r");
+    await vi.waitFor(async () => {
+      const [{ threadId }] = JSON.parse((await cli(["threads", "list", "Support Lead", "--url", fixture.info.url, "--json"])).out).threads.map((thread: { id: string }) => ({ threadId: thread.id }));
+      expect((await asApp("GET", `/api/threads/${threadId}/messages?limit=20`)).messages.filter((message: { role: string }) => message.role === "user")).toEqual([expect.objectContaining({ text: "Hello from the terminal" })]);
+    }, 20_000);
+    type("\u0003", "\u0003");
+    expect((await chat).code).toBe(0);
+    expect((await cli(["whoami"])).out).toContain("full control");
   });
 });
 

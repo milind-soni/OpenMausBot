@@ -1,15 +1,16 @@
 // Three threads of one bot, each with a turn held open by a gate only the test releases, as a desktop, personal Cloud and Team Cloud server.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cloudPairingSignature, cloudRequestSignature } from "./cloud-home.ts";
 import { BROWSER_HANDED_OVER, browserBusyText } from "./host/browser-seats.ts";
+import { CLOUD_PLAN_TIER_FILE } from "./host/cloud-plan-tier.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { isTitleCall } from "./testing/title-call.ts";
@@ -32,6 +33,7 @@ class Fixture {
   chatInFlight: { thread: string; release: () => void }[] = [];
   chatReleased = false;
   extraEnv: Record<string, string> = {};
+  bots: { id: string; threads: string[] }[] = [];
   readonly role: Role;
   constructor(role: Role) {
     this.role = role;
@@ -118,10 +120,10 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
     });
     this.child.stdout?.on("data", (chunk) => { this.log += chunk; });
     this.child.stderr?.on("data", (chunk) => { this.log += chunk; });
-    await expect.poll(async () => {
+    await vi.waitFor(async () => {
       if (this.child!.exitCode !== null) throw new Error(`the server exited:\n${this.log}`);
-      return fetch(`${this.base}/api/health`).then((r) => r.ok).catch(() => false);
-    }, { timeout: 30_000, interval: 100 }).toBe(true);
+      expect((await fetch(`${this.base}/api/health`)).ok).toBe(true);
+    }, { timeout: 30_000, interval: 100 });
     if (this.cloud()) this.token = await this.pair();
   }
   async pair() {
@@ -158,12 +160,28 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
       try { this.dump(name); return true; } catch { return false; }
     });
   }
+  /** Lets every turn end and deletes the bots, so the next test on this server starts with none. */
+  async clear() {
+    await vi.waitFor(async () => {
+      this.release();
+      const { bots, botQueuedMessages } = (await this.api("GET", "/api/bots?messages=0")).body;
+      expect([bots.filter((bot: any) => bot.busy), botQueuedMessages]).toEqual([[], {}]);
+      for (const { id } of this.bots) expect([200, 404]).toContain((await this.api("DELETE", `/api/bots/${id}`)).status);
+    }, { timeout: 60_000, interval: 50 });
+    this.bots = [];
+    this.chatReleased = false;
+    rmSync(this.gates, { recursive: true, force: true });
+    mkdirSync(this.gates);
+  }
   async stop() {
     if (this.child && this.child.exitCode === null) { this.child.kill("SIGTERM"); await waitForExit(this.child); }
     await new Promise<void>((resolve) => this.chat ? this.chat.close(() => resolve()) : resolve());
     await removeTempDir(this.home);
   }
-  claudeTurnsStarted() { return this.claudeDumps().length; }
+  claudeTurnsStarted() {
+    const threads = this.bots.flatMap((bot) => bot.threads);
+    return this.claudeDumps().filter((file) => threads.includes(basename(this.dump(file).cwd))).length;
+  }
   acpPrompts() {
     const file = join(this.gates, "acp-rpc.jsonl");
     return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.method === "session/prompt") : [];
@@ -184,6 +202,7 @@ async function botWithThreads(f: Fixture, selection: { instanceId: string; model
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const bot = created.body.bot as { id: string; threadId: string };
   const threads = [bot.threadId];
+  f.bots.push({ id: bot.id, threads });
   while (threads.length < count) {
     const made = await f.api("POST", `/api/bots/${bot.id}/tasks`, { title: `Thread ${threads.length + 1}` });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
@@ -207,11 +226,11 @@ const internal = async (f: Fixture, path: string, token: string, body: unknown) 
 
 describe.each(roles)("one bot's threads on a %s server", (role) => {
   let f: Fixture;
-  afterEach(async () => { await f?.stop(); });
+  beforeAll(async () => { f = new Fixture(role); await f.start(); }, 60_000);
+  afterEach(() => f.clear(), 90_000);
+  afterAll(() => f.stop());
 
   it.each(engines)("are all running at once on $name", async ({ selection, running, atOnce }) => {
-    f = new Fixture(role);
-    await f.start();
     const { botId, threads } = await botWithThreads(f, selection, 3);
     await Promise.all(threads.map((threadId, i) => send(f, botId, threadId, `Long job ${i}`)));
     await expect.poll(() => running(f), { timeout: 20_000, interval: 50 }).toBe(atOnce);
@@ -222,8 +241,6 @@ describe.each(roles)("one bot's threads on a %s server", (role) => {
   }, 90_000);
 
   it("still count as busy while one finishes and another runs, so a Cloud does not sleep under the other", async () => {
-    f = new Fixture(role);
-    await f.start();
     const { botId, threads } = await botWithThreads(f, CLAUDE, 2);
     await send(f, botId, threads[0]!, "Long job 0");
     await send(f, botId, threads[1]!, "Long job 1");
@@ -391,15 +408,28 @@ describe("a Starter Cloud", () => {
       "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce, "x-omb-cloud-signature": `v1=${cloudRequestSignature(f.secret, timestamp, nonce, "POST", "/api/cloud/plan", body)}` } });
     expect(response.status).toBe(200);
   };
-  const starter = async () => {
+  beforeAll(async () => {
     f = new Fixture("home");
+    // The scheduler looks again every quarter second, so a held routine starts as soon as its slot is free.
+    f.extraEnv = { OMB_TEST_ROUTINE_CLOCK: "1", NODE_OPTIONS: `--import=${new URL("./testing/routine-clock-hooks.mjs", import.meta.url).href}` };
     await f.start();
-    await tellPlan("starter");
-  };
-  afterEach(async () => { f?.release(); await f?.stop(); });
+  }, 60_000);
+  afterEach(() => f.clear(), 90_000);
+  afterAll(() => f.stop());
+
+  // First: only a new server has never been told a plan.
+  it.each([[undefined, "an older Admin says nothing"], ["personal", "Personal is not Starter"], ["pro", "a bigger plan"]])("has no such limit on %s: %s", async (tier, _why) => {
+    if (tier) await tellPlan(tier);
+    else expect(existsSync(join(f.dataDir, CLOUD_PLAN_TIER_FILE))).toBe(false);
+    const { botId, threads } = await botWithThreads(f, CLAUDE, 2);
+    await send(f, botId, threads[0]!, "One");
+    await send(f, botId, threads[1]!, "Two");
+    await expect.poll(() => f.claudeTurnsStarted(), { timeout: 20_000, interval: 50 }).toBe(2);
+    expect((await f.api("GET", "/api/config")).body.cloudStarter).toBe(false);
+  }, 90_000);
 
   it("runs one thread per bot whatever is saved, queues the next in plain words, and starts it by itself when the slot frees", async () => {
-    await starter();
+    await tellPlan("starter");
     const saved = await f.api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 8 } });
     expect(saved.status).toBe(200);
     expect(saved.body.threads).toEqual({ maxConcurrentPerBot: 1 });
@@ -419,7 +449,7 @@ describe("a Starter Cloud", () => {
   }, 90_000);
 
   it("always starts the main chat the person last asked in, beside a routine, and the thread behind them starts once both are done", async () => {
-    await starter();
+    await tellPlan("starter");
     const { botId, threads: [main, other] } = await botWithThreads(f, CLAUDE, 2);
     await send(f, botId, main!, "The chat the person is in");
     await whenStarted(main!);
@@ -438,7 +468,7 @@ describe("a Starter Cloud", () => {
   }, 90_000);
 
   it("lets a running turn's own thread through, so a turn waiting on its child never hangs behind itself", async () => {
-    await starter();
+    await tellPlan("starter");
     const { botId, threads: [main] } = await botWithThreads(f, CLAUDE, 1);
     await send(f, botId, main!, "Parent job");
     await whenStarted(main!);
@@ -461,7 +491,7 @@ describe("a Starter Cloud", () => {
   }, 90_000);
 
   it("lets a hand-off through to a busy bot, and one to a bot whose own turn is still running", async () => {
-    await starter();
+    await tellPlan("starter");
     const a = await botWithThreads(f, CLAUDE, 1, "Ada");
     const b = await botWithThreads(f, CLAUDE, 1, "Ben");
     const c = await botWithThreads(f, CLAUDE, 1, "Cyd");
@@ -484,7 +514,7 @@ describe("a Starter Cloud", () => {
   }, 90_000);
 
   it("keeps a teammate's hand-off out of the person's slot, and the person's own threads still run one at a time", async () => {
-    await starter();
+    await tellPlan("starter");
     const a = await botWithThreads(f, CLAUDE, 1, "Ada");
     const b = await botWithThreads(f, CLAUDE, 3, "Ben");
     await send(f, a.botId, a.threads[0]!, "Ada's job");
@@ -499,7 +529,7 @@ describe("a Starter Cloud", () => {
   }, 90_000);
 
   it("brings a teammate's result back into the thread that asked, while another thread of that bot holds the slot", async () => {
-    await starter();
+    await tellPlan("starter");
     const a = await botWithThreads(f, CLAUDE, 2, "Ada");
     const b = await botWithThreads(f, CLAUDE, 1, "Ben");
     const [job, busy] = a.threads;
@@ -520,7 +550,7 @@ describe("a Starter Cloud", () => {
   }, 90_000);
 
   it("holds a routine behind the running thread, starts it by itself when the slot frees, and refuses a guarded send at the cap", async () => {
-    await starter();
+    await tellPlan("starter");
     const { botId, threads } = await botWithThreads(f, CLAUDE, 2);
     await send(f, botId, threads[1]!, "Busy thread");
     await whenStarted(threads[1]!);
@@ -535,19 +565,8 @@ describe("a Starter Cloud", () => {
     await expect.poll(async () => (await state())?.status, { timeout: 30_000, interval: 200 }).toBe("running");
   }, 90_000);
 
-  it.each([[undefined, "an older Admin says nothing"], ["personal", "Personal is not Starter"], ["pro", "a bigger plan"]])("has no such limit on %s: %s", async (tier, _why) => {
-    f = new Fixture("home");
-    await f.start();
-    if (tier) await tellPlan(tier);
-    const { botId, threads } = await botWithThreads(f, CLAUDE, 2);
-    await send(f, botId, threads[0]!, "One");
-    await send(f, botId, threads[1]!, "Two");
-    await expect.poll(() => f.claudeTurnsStarted(), { timeout: 20_000, interval: 50 }).toBe(2);
-    expect((await f.api("GET", "/api/config")).body.cloudStarter).toBe(false);
-  }, 90_000);
-
   it("runs more as soon as the Admin says the plan is bigger", async () => {
-    await starter();
+    await tellPlan("starter");
     const { botId, threads } = await botWithThreads(f, CLAUDE, 3);
     await send(f, botId, threads[0]!, "One");
     await whenStarted(threads[0]!);

@@ -168,16 +168,6 @@ describe("all places", () => {
     expect(q('[data-place-group="computer"] ~ * [data-sidebar-bot-row="mausbot"], [data-place-group="computer"] ~ [data-sidebar-bot-row="mausbot"]')).not.toBeNull();
   });
 
-  it("draws a department heading as the same small label with or without a place header", async () => {
-    await shows(said([computer, cloud()]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
-    await act(async () => root.unmount());
-    resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
-    root = createRoot(host);
-    await shows(said([computer]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
-  });
-
   it("folds a place, and says how many bots it holds", async () => {
     await shows(said([computer, cloud(), mini()]));
     await click(q(`[data-place-header="${MINI}"] button[aria-expanded]`));
@@ -186,6 +176,22 @@ describe("all places", () => {
     await click(q('[data-place-header="computer"] button[aria-expanded]'));
     expect(rows()).not.toContain("git");
     expect(rows(group("cloud"))).toHaveLength(2);
+  });
+
+  it("collapses every place and its departments with the view menu, and opens them again", async () => {
+    mode.advanced = true;
+    await shows(said([computer, cloud(), mini()]));
+    const choose = async (name: string) => {
+      await click(q('[aria-label="Sidebar view"]'));
+      await click([...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((item) => item.textContent?.includes(name)) ?? null);
+    };
+    await choose("Collapse all sections");
+    expect(rows(group("cloud"))).toEqual([]);
+    await click(q(`[data-place-header="${MINI}"] button[aria-expanded]`));
+    expect(rows(group(MINI)), "Studio stays folded in the place opened again").toEqual([`${MINI}:mausbot`]);
+    await choose("Expand all sections");
+    expect(rows(group(MINI))).toEqual([`${MINI}:mausbot`, `${MINI}:forge`, `${MINI}:render`]);
+    expect(rows()).toContain("ledger");
   });
 
   it("opens a server's bot on that server, and a My Cloud bot as before", async () => {

@@ -8,6 +8,9 @@ const PREAMBLE_REGEX = /^(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:M
 const SYSTEM_TAG_BLOCK_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*?<\/SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
 const UNCLOSED_SYSTEM_TAG_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*$/gi;
 const ORPHANED_TAG_REGEX = /<\/?SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
+/** A turn digest as the harness writes it (server/digest.ts), or as a model reworded it. "What I did this run: …" is the
+ * bot's own prose. */
+const DIGEST_LINE = /^\[What (?:.+? did in an earlier turn|this run did|(?!(?:I|[Ww]e) did )[^:\n]+? did (?:in this turn|this run|in this run|in earlier turns)): /;
 function stripDigests(text: string): string {
   if (!text.includes("[What ")) return text;
   let fence = "";
@@ -19,8 +22,91 @@ function stripDigests(text: string): string {
     }
     if (mark) fence = mark;
     if (!line.startsWith("[What ") || !line.trimEnd().endsWith("]")) return true;
-    return line.indexOf(" did in an earlier turn: ") <= 6;
+    return !DIGEST_LINE.test(line);
   }).join("");
+}
+
+const REPORT_NOTE = " (bot) · report · ";
+const ENVELOPE_START = /\{\s*"bot"\s*:/;
+
+function pushAll(out: string[], lines: string[]): void {
+  for (const line of lines) out.push(line);
+}
+
+function isReportNote(line: string): boolean {
+  const trimmed = line.trimEnd();
+  return trimmed.startsWith("[From @") && trimmed.endsWith("]") && trimmed.includes(REPORT_NOTE);
+}
+
+function isReportEnvelope(line: string, afterNote = false): boolean {
+  const trimmed = line.trim();
+  if (trimmed[0] !== "{" || trimmed[trimmed.length - 1] !== "}") return false;
+  try {
+    const value = JSON.parse(trimmed) as Record<string, unknown>;
+    if (afterNote) return Object.hasOwn(value, "bot") && Object.hasOwn(value, "task")
+      && Object.hasOwn(value, "status") && Object.hasOwn(value, "result");
+    return Object.keys(value).length === 4 && typeof value.bot === "string" && typeof value.task === "string"
+      && typeof value.result === "string" && typeof value.status === "string"
+      && ["completed", "failed", "cancelled"].includes(value.status);
+  } catch {
+    return false;
+  }
+}
+
+function isJsonStringLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed[0] !== '"' || trimmed[trimmed.length - 1] !== '"') return false;
+  try {
+    return typeof JSON.parse(trimmed) === "string";
+  } catch {
+    return false;
+  }
+}
+
+function stripTeammateReports(text: string): string {
+  if (!text.includes(REPORT_NOTE) && !ENVELOPE_START.test(text)) return text;
+  let fence = "";
+  // A report note waiting for its body: it goes only together with a body this filter can remove,
+  // so a reformatted report never loses its "information only" qualifier.
+  let held: string[] | null = null;
+  const out: string[] = [];
+  const release = () => {
+    if (held) pushAll(out, held);
+    held = null;
+  };
+  for (const line of text.split(/(?<=\n)/)) {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (mark?.startsWith(fence) && line.trim() === mark) fence = "";
+      out.push(line);
+      continue;
+    }
+    if (mark) {
+      release();
+      fence = mark;
+      out.push(line);
+      continue;
+    }
+    if (isReportNote(line)) {
+      release();
+      held = [line];
+      continue;
+    }
+    if (held && line.trim() === "") {
+      held.push(line);
+      continue;
+    }
+    if (held && (isReportEnvelope(line, true) || isJsonStringLine(line))) {
+      pushAll(out, held.slice(1));
+      held = null;
+      continue;
+    }
+    release();
+    if (!isReportEnvelope(line)) out.push(line);
+  }
+  // A note with nothing after it qualifies no body.
+  if (held) pushAll(out, held.slice(1));
+  return out.join("");
 }
 
 /** Strips leaked harness system messages and prompt injection preambles from text. */
@@ -31,13 +117,14 @@ export function stripLeakedSystemHarnessMessages(text: string | null | undefined
   result = result.replace(PREAMBLE_REGEX, "");
   result = result.replace(ORPHANED_TAG_REGEX, "");
   result = stripDigests(result);
+  result = stripTeammateReports(result);
   return result.trim();
 }
 
 /** Returns true if the message text consists entirely of leaked system harness messages. */
 export function isPureLeakedSystemHarnessMessage(text: string | null | undefined): boolean {
   if (!text || typeof text !== "string") return false;
-  const hasMarkers = /<SYSTEM_(?:MESSAGE|NOTIFICATION)>/i.test(text) || /The following is a <SYSTEM_/i.test(text) || text.includes("[What ");
+  const hasMarkers = /<SYSTEM_(?:MESSAGE|NOTIFICATION)>/i.test(text) || /The following is a <SYSTEM_/i.test(text) || text.includes("[What ") || text.includes(REPORT_NOTE) || ENVELOPE_START.test(text);
   if (!hasMarkers) return false;
   return stripLeakedSystemHarnessMessages(text).length === 0;
 }

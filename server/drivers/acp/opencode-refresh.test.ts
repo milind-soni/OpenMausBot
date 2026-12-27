@@ -533,15 +533,15 @@ describe("OpenCode model typed by hand", () => {
     expect(unlisted).toEqual({});
   });
 
-  it("runs a model under a provider OpenCode lists none of on OpenCode's own model, never on itself", async () => {
+  it("neither runs a model under a provider OpenCode lists none of, nor another in its place", async () => {
     const { env, scratch } = home("opencode/big-pickle\nvenice/deepseek-v4-flash", "opencode/big-pickle\nvenice/deepseek-v4-flash");
     const dump = join(scratch, "dump.json");
     const { run } = await start("opencode-typed-unroutable", { ...env, FAKE_ACP_DUMP: dump }, async () => listed);
     const turn = await run("t-unroutable", "typed::chutes/deepseek-ai/DeepSeek-V4.1-Flash-1017");
-    expect(turn.done).toMatchObject({ ok: true });
-    expect(turn.events.find((event) => event.type === "session.started")).toMatchObject({ model: "opencode/big-pickle" });
-    expect(turn.events.find((event) => event.type === "runtime.notice")).toMatchObject({
-      message: expect.stringContaining("no longer offers chutes/deepseek-ai/DeepSeek-V4.1-Flash-1017, so this conversation uses opencode/big-pickle"),
+    expect(turn.done).toMatchObject({ ok: false });
+    expect(turn.events.some((event) => event.type === "runtime.notice")).toBe(false);
+    expect(turn.events.find((event) => event.type === "runtime.error")).toMatchObject({
+      message: "OpenCode can't use the model chutes/deepseek-ai/DeepSeek-V4.1-Flash-1017 here, so choose another model for this bot.", unsent: true,
     });
     expect(String(JSON.parse(readFileSync(dump, "utf8")).env.OPENCODE_CONFIG_CONTENT ?? "")).not.toContain("chutes");
   });

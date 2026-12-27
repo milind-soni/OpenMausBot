@@ -146,10 +146,6 @@ describe("the browser panel's Maximize", () => {
     expect(skyward()).toBe(false);
     expect(maximizeButton()?.getAttribute("aria-label")).toBe("Maximize");
   });
-
-  it("opts out of window dragging so toolbar clicks reach buttons instead of moving the window", () => {
-    expect(panel().matches("[data-browser-transport]")).toBe(true);
-  });
 });
 
 describe("the browser panel's Full screen", () => {
