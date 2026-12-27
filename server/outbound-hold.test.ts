@@ -424,7 +424,7 @@ describe("Full access with no sending rule of its own", () => {
     expect(held.appended, "no card for it").toHaveLength(1);
   });
 
-  it("separates Fish Audio from reads before asking or charging for a mixed batch", () => {
+  it("separates Fish Audio from other tools before asking or charging for a mixed batch", () => {
     const fish = "fish_audio_synthesize_speech";
     const read = "GMAIL_FETCH_EMAILS";
     const batch = (...slugs: string[]) => outboundFrame({
@@ -434,7 +434,10 @@ describe("Full access with no sending rule of its own", () => {
     expect(batch(fish, read).batchRefusal).toContain("separately");
     expect(batch(read, fish).batchRefusal).toContain("separately");
     expect(batch(fish).batchRefusal).toBeUndefined();
-    expect(batch(fish, "GMAIL_GET_ATTACHMENT").batchRefusal).toBeUndefined();
+    expect(batch(fish, "GMAIL_GET_ATTACHMENT").batchRefusal).toContain("separately");
+    expect(batch("GMAIL_GET_ATTACHMENT", fish).batchRefusal).toContain("separately");
+    expect(batch(fish, fish).batchRefusal).toBeUndefined();
+    expect(batch("GOOGLEDRIVE_DOWNLOAD_FILE", "GMAIL_GET_ATTACHMENT").batchRefusal).toBeUndefined();
     expect(batch(read, "GOOGLEDOCS_GET_DOCUMENT").batchRefusal).toBeUndefined();
   });
 
