@@ -576,6 +576,8 @@ export interface ModelCatalog {
     contextWindow?: number;
     /** Discovery hints; the native session revalidates these before each turn. */
     variants?: ModelVariantOption[];
+    /** The last read of the list did not look this model up: `variants` are an earlier read's, and only the session can refuse one. */
+    variantsUnconfirmed?: true;
     /** Effort levels this model accepts when narrower/wider than the engine default. */
     effortLevels?: readonly EffortLevel[];
     /** The organization of the signed-in account turned this model off: the engine would answer with another. */

@@ -138,6 +138,10 @@ const cleanup = async (botIds: string[]) => {
   for (const botId of botIds) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
 };
 
+const partialOffer = () => join(home, "partial-acp.json");
+/** What the partial-catalog engine offers from now on, and whether it exits when asked about its second model. */
+const offerPartial = (offer: { levels: string[]; exits?: true }) => writeFileSync(partialOffer(), JSON.stringify(offer));
+
 beforeAll(async () => {
   chmodSync(FAKE_CLAUDE, 0o755);
   chmodSync(FAKE_ACP, 0o755);
@@ -186,6 +190,17 @@ beforeAll(async () => {
     'process.env.FAKE_CLAUDE_MODE = "slow";',
     `await import(${JSON.stringify(pathToFileURL(FAKE_CLAUDE).href)});`,
   ].join("\n"), { mode: 0o700 });
+  const partial = join(home, "partial-acp.mjs");
+  offerPartial({ levels: ["low"] });
+  writeFileSync(partial, [
+    "#!/usr/bin/env node",
+    'import { readFileSync } from "node:fs";',
+    `const offer = JSON.parse(readFileSync(${JSON.stringify(partialOffer())}, "utf8"));`,
+    'process.env.FAKE_ACP_MODELS = "first,second";',
+    'process.env.FAKE_ACP_VARIANTS = JSON.stringify({ second: { id: "thinking", currentValue: "low", options: offer.levels.map((value) => ({ value, name: value })) } });',
+    'if (offer.exits) process.env.FAKE_ACP_EXIT_ON_MODEL = "second";',
+    `await import(${JSON.stringify(pathToFileURL(FAKE_ACP).href)});`,
+  ].join("\n"), { mode: 0o700 });
   writeFileSync(join(data, "config.json"), JSON.stringify({
     // These tests compare whole conversations; a setup card refreshing after a rename would change under them.
     features: { smartSetupChoices: false },
@@ -214,6 +229,11 @@ beforeAll(async () => {
           id: "thinking", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }],
         } }), FAKE_ACP_DUMP: join(home, "reasoning-acp.json") },
         config: { cli: FAKE_ACP, fullAuto: true },
+      },
+      partial: {
+        driver: "customAcp",
+        displayName: "Partial catalog fixture",
+        config: { cli: partial, fullAuto: true },
       },
       vibe: {
         driver: "mistralVibeAgent",
@@ -448,6 +468,25 @@ it("lets a Vibe thread select a live reasoning option before catalog refresh", a
     await cleanup([bot.id]);
   }
 });
+
+it("accepts a live reasoning option after a catalog read that did not reach its model", async () => {
+  const refresh = () => api("POST", "/api/instances/partial/refresh-models", {});
+  await refresh();
+  offerPartial({ levels: ["low", "high"], exits: true });
+  await refresh();
+  offerPartial({ levels: ["low", "high"] });
+  const bot = await createBot("Partial catalog", "partial", "second");
+  const path = `/api/bots/${bot.id}/tasks/${bot.threadId}`;
+  const picked = { instanceId: "partial", model: "second", variant: "high" };
+  try {
+    expect((await api("PATCH", path, { modelSelection: picked })).status).toBe(200);
+    await refresh();
+    const unknown = await api("PATCH", path, { modelSelection: { ...picked, variant: "max" } });
+    expect([unknown.status, unknown.body.error]).toEqual([400, 'variant "max" is not offered for model "second"; choose low, high']);
+  } finally {
+    await cleanup([bot.id]);
+  }
+}, 60_000);
 
 describe("start_thread on another model, reporting back", () => {
   it("runs the thread on the chosen model and resumes the opener with its result", async () => {
