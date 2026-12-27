@@ -295,3 +295,54 @@ describe("helpers", () => {
     expect(loopbackServiceOrigin(undefined)).toBeNull();
   });
 });
+
+describe("Fish Audio delivery", () => {
+  const speech = (names: string[]) => new TextEncoder().encode(text(answer(names.map(name => file(link(name), name, "audio/mpeg"))))
+    .replace("GOOGLEDRIVE_DOWNLOAD_FILE", "FISH_AUDIO_SYNTHESIZE_SPEECH"));
+
+  it("reports generation without starting a download when the relay has no time left", async () => {
+    const held = setup();
+    const out = text(await held.saver.save(speech(["one.mp3"]), { ...held.call, app: "Fish Audio", speechDeadline: Date.now() }));
+    expect(held.fetches).toHaveLength(0);
+    expect(out).toContain("Fish Audio returned audio");
+    expect(out).toContain("charge");
+    expect(out).not.toContain(CANARY);
+  });
+
+  it("cancels a queued save without waiting for another download to finish", async () => {
+    const held = setup({ limits: { atOnce: 1 } });
+    const blocked = Promise.withResolvers<StagedFetchResult>();
+    held.fetchFile.mockImplementationOnce(() => blocked.promise);
+    const first = held.saver.save(answer(file()), held.call);
+    const stop = new AbortController();
+    try {
+      const queued = held.saver.save(speech(["queued.mp3"]), {
+        ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000, signal: stop.signal,
+      });
+      stop.abort();
+      expect(text(await queued)).toContain("Fish Audio returned audio");
+      expect(held.fetchFile).toHaveBeenCalledTimes(1);
+    } finally {
+      blocked.resolve({ ok: false, why: "refused" });
+      await first;
+    }
+  });
+
+  it("keeps the first path when a slow download exhausts the batch budget", async () => {
+    const held = setup({ limits: { callMs: 200 } });
+    held.fetchFile.mockImplementationOnce(async (_, target) => {
+      writeFileSync(target, "audio");
+      return { ok: true, bytes: 5, contentType: "audio/mpeg", sha256: "a".repeat(64) };
+    }).mockImplementationOnce(async (_, __, { signal }) => {
+      if (!signal?.aborted) await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+      return { ok: false, why: "aborted" };
+    });
+    const out = text(await held.saver.save(speech(["one.mp3", "two.mp3", "three.mp3"]), {
+      ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000,
+    }));
+    expect(savedPaths(out)).toHaveLength(1);
+    expect(held.fetchFile).toHaveBeenCalledTimes(2);
+    expect(out.match(/Fish Audio returned audio/g)).toHaveLength(2);
+    expect(out).not.toContain(CANARY);
+  });
+});
