@@ -2,10 +2,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { spawnSync } from "node:child_process";
 import { crc32 } from "node:zlib";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { augmentedPath } from "../env-path.ts";
 import { MESSAGE_FILE_MAX_BYTES } from "../message-file.ts";
+import { processBudget } from "../process-room.ts";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { CONFIGURED_STARTS_AT_ONCE, ChatMcpClient, ChatToolSessionError, SAVED_RESULTS_FOLDER, SAVED_RESULTS_KEPT, agentsStartupMs, chatMcpEnvironment, chatToolNotices, joinLateChatTools, mcpStartupMs, mountChatTools, refitChatTools, toolLimitNotices, trimmedToolsNotice, type ChatToolDefinition, type ChatToolSession } from "./chat-mcp-tools.ts";
 import { EXECUTOR_LIKE_TOOLS } from "../testing/executor-like-tools.ts";
@@ -948,6 +949,47 @@ describe("Chat MCP shutdown verdict", () => {
       expect(warn.mock.calls.flat().join("\n")).not.toMatch(/private/);
       expect(alive(f.read().pid)).toBe(false);
     } finally { warn.mockRestore(); }
+  });
+
+  describe.skipIf(process.platform === "win32")("a server's own way out", () => {
+    const leaves = (onTerm: string, onEnd: string) => {
+      const out = join(mkdtempSync(join(tmpdir(), "omb-chat-mcp-out-")), "out.txt");
+      dirs.push(dirname(out));
+      const f = fixture(`if (message.method === "initialize") {
+        const note = (line) => writeFileSync(${JSON.stringify(out)}, line + "\\n", { flag: "a" });
+        process.on("SIGTERM", () => { ${onTerm} });
+        process.stdin.on("end", () => { ${onEnd} });
+      }`);
+      return { f, said: () => existsSync(out) ? readFileSync(out, "utf8").trim().split("\n") : [] };
+    };
+
+    it("ends a server that ignores the signal at end of input, not by force", async () => {
+      const forced = vi.spyOn(processBudget, "noteForceKilled");
+      try {
+        const { f, said } = leaves(`note("ignored");`, `note("end of input"); process.exit(0);`);
+        const session = await f.mount();
+        await session.close();
+        expect(said()).toEqual(["ignored", "end of input"]);
+        expect(forced).not.toHaveBeenCalled();
+        expect(alive(f.read().pid)).toBe(false);
+      } finally { forced.mockRestore(); }
+    });
+
+    it("lets a server save on the signal before end of input can end it", async () => {
+      const { f, said } = leaves(`setTimeout(() => { note("saved"); process.exit(0); }, 100);`, `note("end of input"); process.exit(0);`);
+      const session = await f.mount();
+      await session.close();
+      expect(said()).toEqual(["saved"]);
+    });
+
+    it("closes a server that shut its own input, after a request it never read", async () => {
+      const f = fixture(`if (message.method === "tools/list") { reply(message, { tools: [] }); process.stdin.destroy(); process.getBuiltinModule("node:fs").closeSync(0); setInterval(() => {}, 60_000); return; }`);
+      const client = new ChatMcpClient(f.server);
+      await client.tools(f.controller.signal);
+      await expect(client.call("tools/call", { name: "write", arguments: { value: "x".repeat(1024 * 1024) } }, f.controller.signal, 10_000)).rejects.toThrow("MCP server input closed");
+      await expect(client.close()).resolves.toBeUndefined();
+      expect(alive(f.read().pid)).toBe(false);
+    });
   });
 
   it("a slow shutdown resolves close when no call was in flight", async () => {
