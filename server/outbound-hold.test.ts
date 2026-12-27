@@ -424,6 +424,19 @@ describe("Full access with no sending rule of its own", () => {
     expect(held.appended, "no card for it").toHaveLength(1);
   });
 
+  it("routes Fish Audio speech through file approval before generation", async () => {
+    const held = setup(bot(undefined));
+    const tool = "COMPOSIO_MULTI_EXECUTE_TOOL";
+    const calls = heldCallsIn(tool, { tools: [{ tool_slug: "fish_audio_synthesize_speech", arguments: { text: "Hello" } }] });
+    expect(calls.map((call) => call.slug)).toEqual(["FISH_AUDIO_SYNTHESIZE_SPEECH"]);
+    expect(heldCallsIn("OTHER_SYNTHESIZE_SPEECH", {})).toEqual([]);
+    const pending = held.hold.hold({ ...held.input, tool, calls, opaque: false, fullAccess: true, active: () => true });
+    const card = held.appended[0].message.card!;
+    expect(card.heldCode).toBe("approval.held.fileLink");
+    held.outboundRequests.resolve({ threadId: "t1", requestId: card.requestId as string, behavior: "deny" });
+    expect(await pending).toMatchObject({ ok: false });
+  });
+
   it("says on the card that a file-fetching tool hands the bot an open link", async () => {
     const held = setup(bot(undefined));
     const pending = held.hold.hold({ ...held.input, tool: "GMAIL_GET_ATTACHMENT", calls: [{ slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } }], opaque: false, fullAccess: false, active: () => true });
