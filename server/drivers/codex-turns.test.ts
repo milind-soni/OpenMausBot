@@ -29,6 +29,17 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(fx.recorder.events.filter((e) => e.type === "runtime.notice").map((e) => (e as { message: string }).message)).toEqual([TEAM_TOOLS_FAILED]);
   });
 
+  it("says at the turn's end which of the person's servers it could not start, by their own names", async () => {
+    const wiki = { type: "http" as const, url: "http://127.0.0.1:9/mcp", headers: {} };
+    for (const [failed, mcpFailed] of [["wiki", ["wiki"]], ["agents", undefined]] as const) {
+      await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_FAILED: failed } });
+      await fx.instance.adapter.sendTurn({ threadId: `failed-${failed}`, text: "Fixture", integrations: { custom: { wiki } } });
+      const done = await fx.recorder.until((event) => event.type === "turn.completed");
+      expect(done).toMatchObject({ ok: true });
+      expect((done as { mcpFailed?: string[] }).mcpFailed).toEqual(mcpFailed);
+    }
+  });
+
   const startupMounts = {
     composio: { command: process.execPath, args: ["connector-proxy.js"], env: {} },
     agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} },

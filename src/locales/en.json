@@ -7632,6 +7632,7 @@
   "mcp.runsOn": "Runs on {computer}, so it isn't started here.",
   "mcp.ownBot": "Only for {bot}: its files are in {bot}'s own folder.",
   "mcp.offFor": "Off for {bots}, because it doesn't start for them. It's checked again on its own.",
+  "mcp.unreachableFor": "Off for {bots}, because its address can't be reached. It's tried again with every message.",
   "mcp.keyOff": "Its key was deleted from the Vault, so it is off. Give it a new key here, or ask your bot to add it again.",
   "mcp.auth.signIn": "Sign in",
   "mcp.auth.signOut": "Sign out",

@@ -14,7 +14,8 @@ import { claimedNotice, createMcpServersHost } from "./mcp-servers-host.ts";
 import { startCheckTimeout } from "../mcp-start-time.ts";
 import * as probeModule from "../mcp-probe.ts";
 import type { BrokerPath } from "../bot-box/broker-probe.ts";
-import { notMcpError, type UrlAnswer } from "./mcp-url-checks.ts";
+import { customMcpPrompt } from "../system-prompt.ts";
+import { notMcpError, UNREACHABLE, type UrlAnswer } from "./mcp-url-checks.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -29,7 +30,7 @@ function script(data: string, ...parts: string[]): string {
   return path;
 }
 
-function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: string; name: string; mcpServers?: string[]; toolScope?: unknown }>; urls?: Record<string, UrlAnswer>; policy?: <T extends object>(servers: Record<string, T>) => Record<string, T>; botsPath?: () => BrokerPath | null } = {}) {
+function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: string; name: string; mcpServers?: string[]; toolScope?: unknown }>; urls?: Record<string, UrlAnswer>; policy?: <T extends object>(servers: Record<string, T>) => Record<string, T>; botsPath?: () => BrokerPath | null; down?: Set<string>; personal?: string[] } = {}) {
   const data = options.data ?? mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
   if (!options.data) dirs.push(data);
   const cfg: AppConfig = {
@@ -43,7 +44,7 @@ function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: str
   } as AppConfig;
   const told: Array<{ text: string; about: string }> = [];
   const started: string[] = [];
-  const probed: string[] = [];
+  const probed: string[] = [], tried: string[] = [];
   const fetchers: Array<Record<string, string>> = [];
   const host = createMcpServersHost({
     dataDir: data,
@@ -61,6 +62,9 @@ function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: str
       if (name === "broken") return { ok: false, error: "The server stopped before the MCP handshake finished." };
       return server.command === "/usr/bin/python3" && botId !== "iris" ? { ok: false, error: "No module named 'mcp'" } : { ok: true };
     },
+    // No network: every address but those in `down` takes a connection.
+    connects: async (url) => { tried.push(url); return !options.down?.has(url); },
+    ...(options.personal ? { personMcp: () => options.personal! } : {}),
     // No network: a URL server answers as `urls` says, else it lists no tools.
     probeUrl: async (server, via) => {
       probed.push(server.url);
@@ -68,7 +72,7 @@ function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: str
       return options.urls?.[server.url] ?? { ok: true };
     },
   });
-  return { cfg, host, told, started, data, probed, fetchers };
+  return { cfg, host, told, started, data, probed, fetchers, tried };
 }
 
 it("moves servers in one bot's folders to that bot once, says so once, and keeps them out of every other bot's turns", async () => {
@@ -225,13 +229,65 @@ it("leaves out a URL server whose address is no MCP endpoint, says so once, and 
 });
 
 it("never contacts a URL server the organisation's policy blocks", async () => {
-  const { cfg, host, probed } = setup({ boxed: false, bots: [PAUL], policy: (servers) => Object.fromEntries(Object.entries(servers).filter(([name]) => name !== "blocked")) });
+  const { cfg, host, probed, tried } = setup({ boxed: false, bots: [PAUL], policy: (servers) => Object.fromEntries(Object.entries(servers).filter(([name]) => name !== "blocked")) });
   cfg.mcpServers!.blocked = { type: "http", url: "https://blocked.example.test/mcp", headers: {}, enabled: true };
   host.boot();
   host.health.changed("blocked");
   host.health.engineFailed(PAUL.id, ["blocked"]);
+  host.turnEnded(PAUL, true);
+  await host.prepare(PAUL);
   await host.health.settled();
   expect(probed).toEqual([]);
+  expect(tried).toEqual([]);
+});
+
+it("leaves a server whose address takes no connection out of the bot's turns, tells the bot and the person, and mounts it once it is back", async () => {
+  const url = "https://wiki.example.test/mcp", down = new Set([url]);
+  const { cfg, host, told, probed } = setup({ boxed: false, bots: [PAUL], down });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  await host.prepare(PAUL);
+  expect(Object.keys(host.mounted(PAUL))).toEqual(["wiki"]);
+  host.turnEnded(PAUL, false);
+  await host.health.settled();
+  expect(Object.keys(host.mounted(PAUL)), "a turn that started all its servers").toEqual(["wiki"]);
+  host.turnEnded(PAUL, false, ["wiki"]);
+  await host.prepare(PAUL);
+  expect(host.mounted(PAUL)).toEqual({});
+  expect(customMcpPrompt([], host.off(PAUL))).toBe(` The MCP server "wiki" is set up for you but unreachable right now, so you don't have its tools in this message. ${UNREACHABLE} It is tried again with every message. If you need it, say it can't be reached, not that you don't have it.`);
+  expect(host.listing({ name: "wiki" })).toEqual({ name: "wiki", offFor: ["paul"], unreachable: true });
+  expect(told).toEqual([{ text: "The Wiki tool can't be reached, so it's off for now. It comes back on its own once it answers.", about: "paul" }]);
+  expect(probed).toEqual([]);
+  down.clear();
+  await host.prepare(PAUL);
+  expect(Object.keys(host.mounted(PAUL))).toEqual(["wiki"]);
+  expect(host.listing({ name: "wiki" })).toEqual({ name: "wiki" });
+});
+
+it("tries every address of a turn the person stopped, which no engine reported on", async () => {
+  const url = "https://wiki.example.test/mcp";
+  const { cfg, host } = setup({ boxed: false, bots: [PAUL], down: new Set([url]) });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  host.turnEnded(PAUL, true);
+  await host.health.settled();
+  expect(host.mounted(PAUL)).toEqual({});
+});
+
+it("never tries the address of a server each person connects themselves, of a boxed turn's server, or of one behind a proxy", async () => {
+  const url = "https://wiki.example.test/mcp", down = new Set([url]);
+  const path = { socketPath: "/nonexistent/broker.sock", broker: { port: 4567, mintForThread: () => ({ token: "tok" }), revokeThread: () => {} } } as unknown as BrokerPath;
+  const cases: Array<[string, Parameters<typeof setup>[0]]> = [["", { personal: ["wiki"] }], ["", { botsPath: () => path }], ["http://proxy.example.test:3128", {}]];
+  for (const [proxy, options] of cases) {
+    vi.stubEnv("HTTPS_PROXY", proxy);
+    const { cfg, host, tried } = setup({ boxed: false, bots: [PAUL], down, ...options });
+    cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+    host.boot();
+    host.turnEnded(PAUL, true, ["wiki"]);
+    await host.prepare(PAUL);
+    await host.health.settled();
+    expect(Object.keys(host.mounted(PAUL))).toEqual(["wiki"]);
+    expect(tried).toEqual([]);
+    vi.unstubAllEnvs();
+  }
 });
 
 it("where turns are boxed, checks a URL server through the credential broker as turns reach it, with no headers of its own", async () => {

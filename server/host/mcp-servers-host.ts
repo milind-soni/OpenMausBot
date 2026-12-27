@@ -16,11 +16,14 @@ import { isRemoteMcpServer, parseStoredMcpServer, type StoredRemoteMcpServer, ty
 import type { McpKeys } from "../vault/mcp-keys.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { brokeredServer, type BrokerPath } from "../bot-box/broker-probe.ts";
+import { connectsItself } from "../mcp-gate-config.ts";
+import { connects } from "./mcp-reach.ts";
 import { createMcpUrlChecks, initializeAnswer, withoutRedirects } from "./mcp-url-checks.ts";
 
 type Bot = { id: string; name: string; mcpServers?: string[]; toolScope?: unknown; alwaysAllow?: string[] };
-/** A server left out of a bot's turns, with why; `key`: its Vault key is off, as against it not starting. */
-export type McpServerOff = { name: string; error: string; key?: true };
+/** A server left out of a bot's turns, with why; `key`: its Vault key is off, `unreachable`: its address takes no
+ * connection, as against it not starting. */
+export type McpServerOff = { name: string; error: string; key?: true; unreachable?: true };
 
 export interface McpServersHostDeps {
   dataDir: string;
@@ -40,6 +43,8 @@ export interface McpServersHostDeps {
   personMcp?(): readonly string[];
   /** How a URL server is checked: initializeAnswer. */
   probeUrl?: typeof initializeAnswer;
+  /** Whether a URL server's address takes a connection: mcp-reach.ts. */
+  connects?: typeof connects;
   /** The credential broker bots' turns reach URL servers through, or null where turns aren't boxed. */
   botsPath?(): BrokerPath | null;
   /** A server's `vault:<id>` keys, read when it is launched or called. */
@@ -113,6 +118,11 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
   };
   /** None on an AI that starts no servers, and only those its tool selection reaches. */
   const started = (bot: Bot): string[] => (deps.startsServers(bot.id) ? Object.keys(configured(bot)).filter((name) => canUseMcpServer(bot.toolScope, name)) : []);
+  /** `started` without the servers whose Vault key is off, which are off for that reason alone. */
+  const keyReady = (bot: Bot): string[] => {
+    const { servers } = keyed(bot);
+    return started(bot).filter((name) => Object.hasOwn(servers, name));
+  };
   const asBot = (botId: string) => {
     const own = join(deps.dataDir, "workspaces", botId);
     return { id: botId, cwd: existsSync(own) ? own : deps.dataDir };
@@ -154,6 +164,9 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
         await brokered.done();
       }
     },
+    // Security: a boxed turn's servers are contacted through the broker alone, which has no way to say whether a
+    // connection was made, so none of them is judged by its address.
+    connects: async (server, patient) => (deps.botsPath?.() || !connectsItself(server.url) ? undefined : (deps.connects ?? connects)(server.url, patient)),
     tell: deps.tell,
     file: join(deps.dataDir, "mcp-url-checks.json"),
   });
@@ -206,7 +219,8 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     },
     /** The servers set for this bot, started or not: who a change to one reaches. */
     given: (bot: Bot): string[] => Object.keys(configured(bot)),
-    /** Before a turn: any Vault key its servers read from a linked password manager, and the first start checks. */
+    /** Before a turn: any Vault key its servers read from a linked password manager, the first start checks,
+     * and a brief try of each address that could not be reached. */
     prepare: async (bot: Bot): Promise<void> => {
       if (deps.keys) {
         for (const [name, raw] of Object.entries(deps.cfg().mcpServers ?? {})) {
@@ -214,14 +228,17 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
           if (parsed?.ok && parsed.server.enabled) await deps.keys.warm(name, parsed.server);
         }
       }
-      await health.prepare(bot.id, started(bot));
+      await Promise.all([health.prepare(bot.id, started(bot)), urls.prepare(keyReady(bot), bot)]);
       moveGrants(bot);
     },
-    off: (bot: Bot): McpServerOff[] => [...health.off(bot.id, started(bot)), ...urls.off(started(bot)), ...keyed(bot).off.filter(({ name }) => canUseMcpServer(bot.toolScope, name))],
-    listing: <T extends { name: string }>(server: T): T & { offFor?: string[]; keyOff?: true } => {
+    /** A turn of the bot's ended: the URL servers its AI could not start, or all of them when the person stopped it, which
+     * may be because nothing came, have their addresses tried. */
+    turnEnded(bot: Bot, stopped: boolean, failed: readonly string[] = []): void { urls.engineFailed(stopped ? started(bot) : failed); },
+    off: (bot: Bot): McpServerOff[] => [...health.off(bot.id, started(bot)), ...urls.off(keyReady(bot)), ...keyed(bot).off.filter(({ name }) => canUseMcpServer(bot.toolScope, name))],
+    listing: <T extends { name: string }>(server: T): T & { offFor?: string[]; unreachable?: true; keyOff?: true } => {
       const offFor = [...health.offFor(server.name), ...urls.offFor(server.name)];
       const keyGone = deps.keys ? keyRemoved(deps.keys, deps.cfg(), server.name) : false;
-      return { ...server, ...(offFor.length ? { offFor } : {}), ...(keyGone ? { keyOff: true as const } : {}) };
+      return { ...server, ...(offFor.length ? { offFor } : {}), ...(urls.unreachable(server.name) ? { unreachable: true as const } : {}), ...(keyGone ? { keyOff: true as const } : {}) };
     },
     /** A Vault item changed or went: every server it was given to is checked again. */
     keyChanged(item: string): void {

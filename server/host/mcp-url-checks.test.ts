@@ -1,11 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
-import { createMcpUrlChecks, initializeAnswer, RECHECK_AFTER_ENGINE_MS, RECHECK_NOT_MCP_MS, type UrlAnswer } from "./mcp-url-checks.ts";
+import type { RemoteMcpSpec } from "../contracts.ts";
+import { createMcpUrlChecks, initializeAnswer, RECHECK_AFTER_ENGINE_MS, RECHECK_NOT_MCP_MS, RETRY_LISTED_MS, SAME_OUTAGE_MS, UNREACHABLE, type UrlAnswer } from "./mcp-url-checks.ts";
 
 const servers: Server[] = [];
 const dirs: string[] = [];
@@ -150,4 +151,192 @@ it("never follows a redirect, so a server's keys never reach another address", a
   const answer = await initializeAnswer({ type: "http", url: `${moved}/mcp`, headers: { "x-api-key": "key-value-1", authorization: "Bearer token-1" } }, { timeoutMs: 10_000 });
   expect(seen).toEqual([]);
   expect(answer).toEqual({ ok: false, status: 307 });
+});
+
+/** Checks over servers whose addresses take a connection unless their host is in `down`; `tries` lists each try made. */
+function addressesOf(options: { file?: string; servers?: Record<string, RemoteMcpSpec>; answer?: UrlAnswer; cannotTell?: boolean } = {}) {
+  const all: Record<string, RemoteMcpSpec> = options.servers ?? { ...WIKI };
+  const down = new Set<string>(), tries: string[] = [], told: string[] = [], probed: string[] = [];
+  let clock = 1_000, held: Promise<void> | undefined, onTry = (_patient: boolean) => {};
+  const checks = createMcpUrlChecks({
+    servers: () => all, users: () => [PAUL], tell: (text) => told.push(text), now: () => clock, ...(options.file ? { file: options.file } : {}),
+    probe: async (name) => { probed.push(name); return options.answer ?? { ok: true }; },
+    connects: async (server, patient) => {
+      const host = new URL(server.url).hostname;
+      tries.push(`${patient ? "patient" : "brief"} ${host}`);
+      onTry(patient);
+      const open = !down.has(host);
+      if (patient) await held;
+      return options.cannotTell ? undefined : open;
+    },
+  });
+  /** A message of Paul's: what its turn mounts. */
+  const message = async () => { await checks.prepare(Object.keys(all), PAUL); return Object.keys(checks.usable({ ...all })); };
+  return { all, checks, down, tries, told, probed, message, tick: (ms: number) => { clock += ms; }, hold: (until: Promise<void>) => { held = until; }, beforeTry: (run: typeof onTry) => { onTry = run; } };
+}
+const HOST = "wiki.example.test";
+const at = (url: string): RemoteMcpSpec => ({ type: "http", url, headers: {} });
+
+it("leaves out a server whose address takes no connection, and has it back in the very message after it answers", async () => {
+  const { checks, down, told, probed, tries, message } = addressesOf();
+  down.add(HOST);
+  expect(await message(), "nothing is left out before a failure").toEqual(["wiki"]);
+  expect(tries).toEqual([]);
+  checks.engineFailed(["wiki"]);
+  await checks.settled();
+  expect(probed, "no request goes to an address that takes no connection").toEqual([]);
+  expect(await message()).toEqual([]);
+  expect(checks.off(["wiki"])).toEqual([{ name: "wiki", error: UNREACHABLE, unreachable: true }]);
+  expect(checks.offFor("wiki")).toEqual(["paul"]);
+  expect(told).toEqual(["The Wiki tool can't be reached, so it's off for now. It comes back on its own once it answers."]);
+  await checks.settled();
+  expect(tries, "tried briefly before the message, patiently behind it").toEqual([`patient ${HOST}`, `brief ${HOST}`, `patient ${HOST}`]);
+  down.clear();
+  expect(await message()).toEqual(["wiki"]);
+  expect(checks.off(["wiki"])).toEqual([]);
+});
+
+it("keeps a server in on an engine's word alone: once its address takes a connection, a timeout, 401, 404 or 5xx leaves it in", async () => {
+  for (const answer of [{ ok: false }, { ok: false, status: 401 }, { ok: false, status: 404 }, { ok: false, status: 503 }] as UrlAnswer[]) {
+    const { checks, told, probed, message } = addressesOf({ answer });
+    for (let turn = 0; turn < 3; turn += 1) {
+      checks.engineFailed(["wiki"]);
+      await checks.settled();
+      expect(await message()).toEqual(["wiki"]);
+    }
+    expect(told).toEqual([]);
+    expect(probed).toEqual(["wiki"]);
+  }
+});
+
+it("a server back at its address stays in though it then answers nothing, and one that is no MCP endpoint is still found out", async () => {
+  const silent = addressesOf({ answer: { ok: false } }), page = addressesOf({ answer: { ok: false, status: 405 } });
+  for (const { checks, down, message } of [silent, page]) {
+    down.add(HOST);
+    checks.checkAll();
+    await checks.settled();
+    expect(await message()).toEqual([]);
+    down.clear();
+    await message();
+    await checks.settled();
+  }
+  expect(await silent.message()).toEqual(["wiki"]);
+  expect(await page.message()).toEqual([]);
+  expect(page.checks.off(["wiki"])[0]).not.toHaveProperty("unreachable");
+});
+
+it("a brief try that misses costs one message: the patient one behind it brings the server back", async () => {
+  const { checks, down, told, message, beforeTry, hold } = addressesOf();
+  down.add(HOST);
+  checks.checkAll();
+  await checks.settled();
+  let finish = () => {};
+  hold(new Promise<void>((resolve) => { finish = resolve; }));
+  beforeTry((patient) => { if (patient) down.clear(); });
+  expect(await message()).toEqual([]);
+  finish();
+  await checks.settled();
+  expect(Object.keys(checks.usable({ ...WIKI })), "back before the next message even starts").toEqual(["wiki"]);
+  expect(told).toHaveLength(1);
+});
+
+it("a check that began before the server came back does not leave it out again", async () => {
+  const { checks, down, message, tick, hold } = addressesOf();
+  down.add(HOST);
+  checks.checkAll();
+  await checks.settled();
+  let finish = () => {};
+  hold(new Promise<void>((resolve) => { finish = resolve; }));
+  expect(await message(), "its patient try goes on in the background").toEqual([]);
+  tick(1);
+  down.clear();
+  expect(await message()).toEqual(["wiki"]);
+  finish();
+  await checks.settled();
+  expect(await message()).toEqual(["wiki"]);
+});
+
+it("a message waits for a patient try already under way, not for the engine's timeout", async () => {
+  const { checks, down, message, hold } = addressesOf();
+  let finish = () => {};
+  hold(new Promise<void>((resolve) => { finish = resolve; }));
+  down.add(HOST);
+  checks.engineFailed(["wiki"]);
+  const mounted = message();
+  finish();
+  expect(await mounted).toEqual([]);
+});
+
+it("leaves out every server at the address one engine report was about, and no other", async () => {
+  const { checks, down, message, tries } = addressesOf({ servers: {
+    wiki: at("https://apps.example.test/wiki"), notes: at("https://apps.example.test:443/notes"), other: at("https://apps.example.test:8443/mcp"),
+  } });
+  down.add("apps.example.test");
+  checks.engineFailed(["wiki"]);
+  await checks.settled();
+  expect(tries).toHaveLength(1);
+  expect(await message()).toEqual(["other"]);
+});
+
+it("offline, tells the person about all their servers in one line, once", async () => {
+  const servers = { notes: at("https://notes.example.test/"), maps: at("https://maps.example.test/"), wiki: WIKI.wiki };
+  const { checks, down, told, message } = addressesOf({ servers });
+  for (const { url } of Object.values(servers)) down.add(new URL(url).hostname);
+  checks.engineFailed(Object.keys(servers));
+  await checks.settled();
+  for (let sent = 0; sent < 5; sent += 1) { expect(await message()).toEqual([]); await checks.settled(); }
+  expect(told).toEqual(["The Maps, Notes and Wiki tools can't be reached, so they're off for now. They come back on their own once they answer."]);
+});
+
+it("tells once per outage: not on a flapping link nor after a restart, and again once it had been back for a while", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-mcp-away-"));
+  dirs.push(dir);
+  const file = join(dir, "checks.json");
+  const first = addressesOf({ file });
+  const goAway = async ({ checks, down, message }: typeof first) => { down.add(HOST); checks.engineFailed(["wiki"]); await checks.settled(); expect(await message()).toEqual([]); await checks.settled(); };
+  const comeBack = async ({ down, message }: typeof first) => { down.clear(); expect(await message()).toEqual(["wiki"]); };
+  for (let flap = 0; flap < 4; flap += 1) { await goAway(first); await comeBack(first); first.tick(SAME_OUTAGE_MS - 1); }
+  expect(first.told).toHaveLength(1);
+  first.tick(1);
+  await goAway(first);
+  expect(first.told).toHaveLength(2);
+
+  const restarted = addressesOf({ file });
+  await goAway(restarted);
+  expect(restarted.told).toEqual([]);
+  expect(JSON.parse(readFileSync(file, "utf8")).told, "an earlier version reads these as 405 answers it told about").toEqual([]);
+});
+
+it("says nothing about a server that is only starting together with the app", async () => {
+  const { checks, down, told, message } = addressesOf();
+  down.add(HOST);
+  checks.checkAll();
+  await checks.settled();
+  down.clear();
+  expect(await message()).toEqual(["wiki"]);
+  expect(told).toEqual([]);
+});
+
+it("never leaves a server out where this process can't tell whether the bots' turns reach it", async () => {
+  const { checks, down, message } = addressesOf({ cannotTell: true, answer: { ok: false } });
+  down.add(HOST);
+  checks.checkAll();
+  checks.engineFailed(["wiki"]);
+  await checks.settled();
+  expect(await message()).toEqual(["wiki"]);
+});
+
+it("a list that shows it as unreachable has it tried again, at most twice a minute", async () => {
+  const { checks, down, tries, tick } = addressesOf();
+  down.add(HOST);
+  checks.checkAll();
+  await checks.settled();
+  checks.offFor("wiki");
+  expect(tries).toHaveLength(1);
+  tick(RETRY_LISTED_MS);
+  down.clear();
+  checks.offFor("wiki");
+  await checks.settled();
+  expect(tries).toHaveLength(2);
+  expect(checks.offFor("wiki")).toEqual([]);
 });

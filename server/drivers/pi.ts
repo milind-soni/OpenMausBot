@@ -38,6 +38,7 @@ import { piWarmProcesses } from "./pi-warm.ts";
 import { appendNative } from "./native.ts";
 import { RuntimeNoticeError, runtimeErrorText } from "./runtime-notice-error.ts";
 import { PRESTART_IDLE_MS } from "./session-idle.ts";
+import { customAmong } from "./team-tools.ts";
 export { decodePiFrame, PiRpcChunks, piLineReader } from "./pi-rpc.ts";
 export { parsePiCatalog } from "./pi-catalog.ts";
 export { applyPiLocalCatalog, ensurePiInjectModel, fetchPiModels, piThinkingLevel, preferPiInjectRows, splitPiModel, updatePiModelCatalog } from "./pi-models.ts";
@@ -257,6 +258,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             ...base(threadId, turnId),
             type: "turn.completed",
             ...outcome,
+            ...customAmong(ended?.failedServers ?? [], turn.integrations?.custom),
           });
         })();
         void completion.catch((error: Error) => {

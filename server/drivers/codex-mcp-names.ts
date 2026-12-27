@@ -80,6 +80,10 @@ export function codexConfigRunsServer(config: CodexConfigMcp, name: string, serv
   return table.command === server.command && isDeepStrictEqual(args, server.args) && isDeepStrictEqual(texts(table.env), server.env);
 }
 
+/** The configured server behind a mount name of mountedMcpServerName. */
+export const configuredMcpServerName = (mounted: string, custom: Readonly<Record<string, unknown>> = {}): string =>
+  Object.hasOwn(custom, mounted) ? mounted : mounted.replace(/_openmausbot\d*$/, "");
+
 export function mountedMcpServerName(name: string, taken: ReadonlySet<string>): string {
   if (!taken.has(name)) return name;
   let candidate = `${name}_openmausbot`;

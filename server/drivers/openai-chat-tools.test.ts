@@ -1717,7 +1717,7 @@ describe("a configured MCP server that cannot mount", () => {
     console.warn = () => {};
     try {
       await f.start({ integrations: { custom: { ...f.integrations!.custom, slack: { command: process.execPath, args: [broken], env: {} } } } });
-      expect(await f.completed()).toMatchObject({ ok: true });
+      expect(await f.completed()).toMatchObject({ ok: true, mcpFailed: ["slack"] });
     } finally { console.warn = warn; }
     expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice", message: expect.stringContaining(`MCP server "slack" was skipped`) }));
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
