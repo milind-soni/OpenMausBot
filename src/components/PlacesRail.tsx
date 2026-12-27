@@ -1,6 +1,6 @@
 // The rail at the window's left edge, for everyone: one tile per Cloud, team's Cloud, server or This computer,
-// the place on screen marked, ⋯ for the rest past eight, then ＋; at its foot, Plan & billing, Announcements and Help
-// (RailFoot). A Cloud's tile has a small cloud at its corner, a server of
+// the place on screen marked, ⋯ for the rest past eight, then ＋; at its foot, Plan & billing, a ring for each AI's usage and
+// for this computer's memory, CPU and disk while This computer is on screen (RailUsage), Announcements and Help (RailFoot). A Cloud's tile has a small cloud at its corner, a server of
 // the person's own a server and a workspace of this computer's own with a name of its own a laptop, so each reads at a
 // glance. Main lists the places and opens one by its id; the rail never names an address. A right-click on a tile (or its
 // row past eight) opens that place's menu: a workspace of this computer's own is renamed, recoloured or removed there (asked
@@ -558,7 +558,9 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
         <Plus size={13} aria-hidden="true" />
       </button>}
     </div>
-    {chrome && <div data-rail-foot className="mt-auto flex flex-col items-center pb-3 pt-2" style={noDrag}><RailFoot onMenu={setFootMenu} /></div>}
+    {chrome && <div data-rail-foot className="mt-auto flex flex-col items-center pb-3 pt-2" style={noDrag}>
+      <RailFoot onMenu={setFootMenu} thisComputer={places.some((place) => place.active && place.kind === "computer")} />
+    </div>}
     {sheets}
     {veil && <div role="status" data-rail-veil style={drag} className="absolute inset-y-0 left-full z-40 flex w-[calc(100vw-2.25rem)] flex-col items-center justify-center gap-3 bg-panel text-[13px] text-ink-secondary">
       <PlaceMark place={veil} size={40} />
