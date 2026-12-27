@@ -2,7 +2,8 @@ import { userError } from "../user-errors.ts";
 // /api/phones: a paired phone offering its own apps (calendar, contacts, ...) to this server's bots. The phone is known by
 // what authenticated it (a Cloud session, or the companion sidecar's device header), never by anything in the body.
 import { phoneJobOutcome, type PhoneJobs } from "../phones/jobs.ts";
-import { phoneRegistration, type PhoneRegistry } from "../phones/registry.ts";
+import { phoneNotificationsPost, type NotificationInbox } from "../phones/notifications.ts";
+import { PHONE_REMOVED_TEXT, phoneRegistration, type PhoneRegistry } from "../phones/registry.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { responseGone } from "../shared-computers.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
@@ -25,6 +26,8 @@ export function isLongPollPath(path: string): boolean {
 export interface PhoneRouteDeps {
   registry: PhoneRegistry;
   jobs: PhoneJobs;
+  /** The notifications Android phones share for their owner's bots to search. */
+  inbox: NotificationInbox;
   /** The owner this phone belongs to, or null when phones are not offered here (team Cloud, hosted workspace, guest session). */
   owner: (auth: RequestAuth) => string | null;
   isAdmin: (auth: RequestAuth) => boolean;
@@ -32,18 +35,21 @@ export interface PhoneRouteDeps {
 }
 
 export function createPhoneRoutes(deps: PhoneRouteDeps): RouteHandler {
-  const { registry, jobs } = deps;
+  const { registry, jobs, inbox } = deps;
   const removePhone = (key: string, block = false) => {
     try { return registry.remove(key, { block }); }
-    finally { jobs.drop(key, PHONE_ACCESS_CHANGED); }
+    finally { jobs.drop(key, PHONE_ACCESS_CHANGED); inbox.remove(key); }
   };
+  /** A phone that shares notifications lists Notifications among its apps, so a bot's grant for it can be set. */
+  const withInbox = <P extends { key: string; registration: { capabilities: Record<string, string> } }>(phone: P): P =>
+    (inbox.has(phone.key) ? { ...phone, registration: { ...phone.registration, capabilities: { ...phone.registration.capabilities, notifications: "listener" } } } : phone);
   return async ({ req, res, path, method, auth, json, readBody }: RouteContext): Promise<typeof PASS | void> => {
     if (path !== "/api/phones" && !path.startsWith("/api/phones/")) return PASS;
     res.setHeader("Cache-Control", "no-store");
 
     if (path === "/api/phones" && method === "GET") {
       if (!deps.isAdmin(auth)) return json(res, 403, userError("serverError.phone.list"));
-      return json(res, 200, { phones: registry.list(deps.owner(auth), (key) => jobs.busy(key)) });
+      return json(res, 200, { phones: registry.list(deps.owner(auth), (key) => jobs.busy(key)).map(withInbox) });
     }
 
     if (path === "/api/phones/self" || path.startsWith("/api/phones/self/")) {
@@ -67,6 +73,16 @@ export function createPhoneRoutes(deps: PhoneRouteDeps): RouteHandler {
           const removed = removePhone(key);
           return json(res, 200, { removed });
         }
+      }
+      if (path === "/api/phones/self/notifications") {
+        if (registry.blocked(key)) return json(res, 403, { error: PHONE_REMOVED_TEXT });
+        if (method === "DELETE") return json(res, 200, { removed: inbox.remove(key) });
+        if (method !== "POST") return json(res, 404, { error: "not found" });
+        if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return json(res, 415, { error: "JSON required" });
+        const parsed = phoneNotificationsPost.safeParse(await readBody(req, 1_200_000));
+        if (!deps.live(auth)) return json(res, 401, { error: "Session expired" });
+        if (!parsed.success) return json(res, 400, { error: "Send { phone, entries: [{ id, app, package, at, title?, text? }] }." });
+        return json(res, 200, { kept: inbox.add(key, owner, parsed.data.phone, parsed.data.entries) });
       }
       if (path === "/api/phones/self/jobs" && method === "GET") {
         if (!registry.get(key)) return json(res, 404, { error: "Register this phone first" });
