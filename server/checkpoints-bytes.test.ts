@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { EOL, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -206,5 +206,88 @@ describe("a shadow made before it kept exact bytes", () => {
     expect(await keep(bot, cwd, "new", before!)).toBe(true);
     expect(await putBack(bot, "new", "undo", ["run.bat"])).toEqual({ ok: true });
     expect(readFileSync(join(cwd, "run.bat"), "utf8")).toBe("one\ntwo\n");
+  });
+
+  const attributes = (shadow: string) => join(shadow, ".git", "info", "attributes");
+  const keptRef = (git: (...args: string[]) => string, key: string) => git("for-each-ref", "--format=%(refname)", "refs/omb-keep/").split("\n").find((ref) => ref.endsWith(createHash("sha256").update(key).digest("hex").slice(0, 16)))!;
+
+  /** The folder has a version kept converted ("old") and one kept exactly ("new"), and `file` as its attributes. */
+  async function withBothKept(file: (written: string) => string) {
+    const made = convertedShadow({ ".gitattributes": "* text=auto\n", "a.txt": CRLF, "b.txt": CRLF });
+    const before = await snapshot(made.bot, made.cwd, "turn", undefined, { pin: "turn" });
+    expect(await keep(made.bot, made.cwd, "new", before!)).toBe(true);
+    await release(made.bot, made.cwd, "turn");
+    writeFileSync(attributes(made.shadow), file(readFileSync(attributes(made.shadow), "utf8")));
+    return made;
+  }
+  async function putsBothBackAsKept({ bot, cwd }: { bot: string; cwd: string }) {
+    writeFileSync(join(cwd, "a.txt"), "changed since");
+    expect(await putBack(bot, "new", "undo-new", ["a.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe(CRLF);
+    writeFileSync(join(cwd, "a.txt"), "changed since");
+    expect(await putBack(bot, "old", "undo-old", ["a.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe(`one${EOL}two${EOL}`);
+  }
+
+  it("is known by its marker, so a rule that changed is replaced and only the versions already listed stay converted", async () => {
+    const made = await withBothKept((written) => written.replace(/^.*\n/, "* -text\n"));
+    const { bot, cwd, shadow, git } = made;
+    const [converted, exact] = [keptRef(git, "old"), keptRef(git, "new")];
+    writeFileSync(join(cwd, "b.txt"), "next turn");
+    expect(await snapshot(bot, cwd, "next turn")).toMatch(/^[0-9a-f]{40}$/);
+    const written = readFileSync(attributes(shadow), "utf8");
+    expect(written).toBe(`* -text -ident -filter !working-tree-encoding\n# openmausbot: exact bytes\n# ${converted}\n`);
+    expect(written).not.toContain(exact);
+    await putsBothBackAsKept(made);
+  });
+
+  it("is known by the rule alone in a file written before the marker, which is left as it is", async () => {
+    const made = await withBothKept((written) => written.replace("# openmausbot: exact bytes\n", ""));
+    const { bot, cwd, shadow, git } = made;
+    const before = readFileSync(attributes(shadow), "utf8");
+    expect(before).toBe(`* -text -ident -filter !working-tree-encoding\n# ${keptRef(git, "old")}\n`);
+    writeFileSync(join(cwd, "b.txt"), "next turn");
+    expect(await snapshot(bot, cwd, "next turn")).toMatch(/^[0-9a-f]{40}$/);
+    expect(readFileSync(attributes(shadow), "utf8")).toBe(before);
+    await putsBothBackAsKept(made);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("puts a converted version back beside what an earlier put-back left behind, and drops that later", async () => {
+    const made = convertedShadow({ ".gitattributes": "* text=auto\n", "a.txt": CRLF });
+    const { bot, cwd, shadow } = made;
+    const leftovers = () => readdirSync(shadow).filter((name) => name.startsWith("converting"));
+    const held = join(shadow, "converting-held");
+    for (const dir of [join(shadow, "converting"), held]) {
+      mkdirSync(join(dir, "refs"), { recursive: true });
+      writeFileSync(join(dir, "HEAD"), "not a repository");
+      writeFileSync(join(dir, "index.lock"), "");
+    }
+    // A folder that cannot be written keeps its files, as an open file does on Windows, where permissions do not stop a removal.
+    const heldBack = process.platform !== "win32";
+    if (heldBack) chmodSync(held, 0o500);
+    writeFileSync(join(cwd, "a.txt"), "changed since");
+    expect(await putBack(bot, "old", "undo", ["a.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe(`one${EOL}two${EOL}`);
+    if (heldBack) {
+      expect(leftovers()).toEqual(["converting-held"]);
+      chmodSync(held, 0o700);
+    }
+    const before = await snapshot(bot, cwd, "turn");
+    expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("is kept and put back also when its leftovers cannot be listed", async () => {
+    const { bot, cwd, shadow } = convertedShadow({ ".gitattributes": "* text=auto\n", "a.txt": CRLF });
+    const before = await snapshot(bot, cwd, "turn");
+    chmodSync(shadow, 0o300);
+    try {
+      expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+      writeFileSync(join(cwd, "a.txt"), "changed since");
+      expect(await putBack(bot, "old", "undo", ["a.txt"])).toEqual({ ok: true });
+      expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe(`one${EOL}two${EOL}`);
+    } finally {
+      chmodSync(shadow, 0o700);
+    }
   });
 });

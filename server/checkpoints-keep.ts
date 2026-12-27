@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -84,6 +84,7 @@ export async function keep(botId: string, cwd: string, key: string, hash: string
     await keepInQueue(worktree, shadow, gitEnv(shadow, worktree), key, hash, now());
     forgetPaths(shadow, [keptKey(key)]);
     writeFileSync(join(shadow, FOLDER_FILE), worktree, { mode: 0o600 });
+    dropConverting(shadow);
     return true;
   }).catch((e: unknown) => {
     console.warn(`checkpoint not kept for bot ${botId}: ${e instanceof Error ? e.message : String(e)}`);
@@ -171,22 +172,33 @@ async function restorable(worktree: string, env: NodeJS.ProcessEnv, source: stri
   return restore.filter((path) => !left.some((other) => path.startsWith(`${other}/`)));
 }
 
-/** Runs `work` on the shadow's objects through a git folder without the shadow's info/attributes, so git converts as the
+const CONVERTING = "converting";
+
+/** Must run inside the shadow's queue. Windows can hold a file git just closed: a folder that stays is unused, and the
+ * next kept version or put-back tries again. */
+function dropConverting(shadow: string): void {
+  let names: string[] = [];
+  try {
+    names = readdirSync(shadow);
+  } catch {}
+  for (const name of names.filter((entry) => entry.startsWith(CONVERTING))) {
+    try {
+      rmSync(join(shadow, name), { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+/** Runs `work` on the shadow's objects through a git folder of its own without the shadow's info/attributes, so git converts as the
  * project's own attributes say. */
 async function withConversions<T>(shadow: string, env: NodeJS.ProcessEnv, work: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
-  const dir = join(shadow, "converting");
-  rmSync(dir, { recursive: true, force: true });
+  const dir = mkdtempSync(join(shadow, `${CONVERTING}-`));
   try {
-    mkdirSync(join(dir, "refs"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(dir, "refs"), { mode: 0o700 });
     writeFileSync(join(dir, "HEAD"), "ref: refs/heads/main\n");
     copyFileSync(join(env.GIT_DIR!, "config"), join(dir, "config"));
     return await work({ ...env, GIT_DIR: dir, GIT_OBJECT_DIRECTORY: join(env.GIT_DIR!, "objects") });
   } finally {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-    } catch {
-      // Windows can hold a file git just closed; the next use removes the folder, and the files are already back.
-    }
+    dropConverting(shadow);
   }
 }
 
