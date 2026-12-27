@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { channel } from "node:diagnostics_channel";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { McpOAuthManager, withMcpSignIn, type McpRefreshOutcome } from "./mcp-oauth.ts";
-import type { McpOAuthRecord } from "./mcp-oauth-store.ts";
+import { McpOAuthStore, type McpOAuthRecord } from "./mcp-oauth-store.ts";
+import { PeopleConnections } from "./team-connections.ts";
 
 const resource = "https://docs.example.test/mcp";
 
@@ -182,4 +183,21 @@ it("does not take back a request it cannot tell from a sent one when the app qui
   manager = open();
   expect(await token()).toBeNull();
   expect(manager.authState("docs", resource)).toBe("needs-sign-in");
+});
+
+it("still closes the other people's sign-ins when one cannot be saved as the app quits, and logs no token", async () => {
+  const people = new PeopleConnections({ dataDir: directory, brokerUrl: () => null, clients: () => undefined, isOwnerLive: () => true });
+  const managers = ["a", "b"].map((each) => people.oauth(`p_${each.repeat(22)}`));
+  managers.forEach((each, index) => each.adopt("docs", resource, record(`person${index}`)));
+  const pending = Promise.allSettled(managers.map((each) => each.accessToken("docs", resource)));
+  const save = vi.spyOn(McpOAuthStore.prototype, "clearSpentRefresh").mockImplementationOnce(() => { throw new Error("ENOSPC: no space left on device"); });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => { save.mockRestore(); logged.mockRestore(); });
+
+  expect(() => people.dispose()).not.toThrow();
+  expect(attempts.map(({ signal }) => signal.aborted)).toEqual([true, true]);
+  expect(save.mock.calls.slice(0, 2)).toEqual([["docs", "person0-refresh"], ["docs", "person1-refresh"]]);
+  expect(logged).toHaveBeenCalledOnce();
+  expect(JSON.stringify(logged.mock.calls)).not.toMatch(/person\d-/);
+  await pending;
 });

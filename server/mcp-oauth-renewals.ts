@@ -63,7 +63,12 @@ export class McpRenewals {
   /** Gives up the requests that surely have not left, so their refresh tokens stay good after a restart. */
   abandonUnsent(stillGood: (name: string, refresh: string) => void): void {
     for (const { name, record, request } of this.underWay.values()) {
-      if (record.tokens?.refresh && request.abandonUnsent()) stillGood(name, record.tokens.refresh);
+      if (!record.tokens?.refresh || !request.abandonUnsent()) continue;
+      try {
+        stillGood(name, record.tokens.refresh);
+      } catch (error) {
+        console.error(`mcp sign-in: ${name} may need a new sign-in after the restart`, error instanceof Error ? error.message : "");
+      }
     }
   }
 }
