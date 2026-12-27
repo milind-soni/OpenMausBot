@@ -42,6 +42,40 @@ function harness(limitResetWarning?: (engine: string) => string | undefined) {
 }
 
 describe("limit-reset routines", () => {
+  it("keeps manual runs active when the reset clock is blocked", async () => {
+    let blocked = false;
+    const h = harness(() => blocked ? "Choose a time" : undefined);
+    const routine = h.create();
+    blocked = true;
+    h.manager.runNow(routine.id);
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(h.manager.hasActiveRuns()).toBe(true);
+  });
+
+  it("holds a scheduled retry until the reset clock is supported again", async () => {
+    let blocked = false;
+    const h = harness(() => blocked ? "Choose a time" : undefined);
+    h.reset("claude", START + HOUR);
+    h.create("every_reset");
+    h.at(START + HOUR + 120_000);
+    await h.manager.tick();
+    h.manager.failThread("thread-1", "Your Claude 5-hour limit is used up", { limitResetsAt: START + 2 * HOUR });
+    const retry = h.manager.listRuns()[0]!.retryAt!;
+    expect(retry).toBe(START + 2 * HOUR + 60_000);
+    expect(h.manager.nextDueAt()).toBe(retry);
+    blocked = true;
+    expect(h.manager.nextDueAt()).toBeNull();
+    expect(h.manager.wakeHold(HOUR).hold).toBe(false);
+    h.at(retry);
+    expect(h.manager.hasActiveRuns()).toBe(false);
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    blocked = false;
+    await h.manager.tick();
+    expect(h.started).toHaveLength(2);
+  });
+
   it("blocks personal resets, including a stale due time, but allows pausing and replacing the schedule", async () => {
     let personal = false;
     const h = harness(engine => personal && engine === "claude" ? "Choose a time" : undefined);

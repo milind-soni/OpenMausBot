@@ -7,7 +7,7 @@ import { DATA_DIR } from "./config.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import { AutomationFile } from "./automation-storage.ts"; import { beginSaves, endSaves, saveSoon } from "./save-batch.ts"; import { RunProgressSave } from "./routine-progress-save.ts";
 import { redactSecretsInText } from "./redact.ts";
-import { activeRunsOf, dueHoldOf, nextDueOf, schedulerDueOf, wakeHoldOf } from "./routine-due.ts";
+import { activeRunsOf, schedulableRuns, dueHoldOf, nextDueOf, schedulerDueOf, wakeHoldOf } from "./routine-due.ts";
 import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import type { ModelSelection } from "../shared/wire.ts";
@@ -394,13 +394,13 @@ export class RoutineManager {
   takeTurnedBackOn(): Routine[] { return this.turnedBackOn.splice(0).map(cloneRoutine); }
   /** Each routine with the next run it will really make: one whose runs are spaced out is not due for the occurrences it skips. */
   private planned(routines: readonly Routine[], paused?: (botId: string) => unknown): Routine[] { return routines.map((routine) => codeFirst(routine) || runsOnce(routine.schedule) ? routine : earliestLanePlan(routine, this.runs, (runs) => afterRunSpacing(routine, runs, this.now(), nextOccurrence), routine.target !== "bot" ? undefined : paused)); }
-  /** A run whose computer is still being woken is due, not waiting its turn. */ wakeHold(horizonMs = WAKE_HORIZON_MS): ReturnType<typeof dueHoldOf> { return this.runs.some((run) => run.status === "queued" && this.gate.waiting(run.id)) ? { hold: true, reason: "due" } : dueHoldOf(this.planned(this.routines.filter((routine) => !this.resetWarning(routine.schedule) && !waitsForResume(routine, this.options))), this.runs, this.now(), horizonMs); }
+  private dueRuns() { return schedulableRuns(this.routines, this.runs, schedule => this.resetWarning(schedule)); }
+  /** A run whose computer is still being woken is due, not waiting its turn. */ wakeHold(horizonMs = WAKE_HORIZON_MS): ReturnType<typeof dueHoldOf> { const runs = this.dueRuns(); return runs.some((run) => run.status === "queued" && this.gate.waiting(run.id)) ? { hold: true, reason: "due" } : dueHoldOf(this.planned(this.routines.filter((routine) => !this.resetWarning(routine.schedule) && !waitsForResume(routine, this.options))), runs, this.now(), horizonMs); }
   holdsSummary(botId: string, now: number, horizonMs: number): boolean {
-    return wakeHoldOf(this.routines.filter(routine => routine.botId === botId && !this.resetWarning(routine.schedule)), this.runs.filter(run => run.botId === botId), now, horizonMs).hold;
+    return wakeHoldOf(this.routines.filter(routine => routine.botId === botId && !this.resetWarning(routine.schedule)), this.dueRuns().filter(run => run.botId === botId), now, horizonMs).hold;
   }
-  hasActiveRuns(): boolean { return activeRunsOf(this.runs, this.now()); }
-  nextDueAt(): number | null { return nextDueOf(this.planned(this.routines.filter((routine) => !this.resetWarning(routine.schedule) && (routine.target !== "bot" || !lanesPaused(routine, this.options.pausedText))), this.options.pausedText), this.runs, this.now(), (routine) => this.options.checks?.sleepReads?.(routine) ?? "connected"); }
-
+  hasActiveRuns(): boolean { return activeRunsOf(this.dueRuns(), this.now()); }
+  nextDueAt(): number | null { return nextDueOf(this.planned(this.routines.filter((routine) => !this.resetWarning(routine.schedule) && (routine.target !== "bot" || !lanesPaused(routine, this.options.pausedText))), this.options.pausedText), this.dueRuns(), this.now(), (routine) => this.options.checks?.sleepReads?.(routine) ?? "connected"); }
   listRuns(from?: number, to?: number): RoutineRun[] { return runsNewestFirst(this.runs, (run) => (from == null || run.scheduledFor >= from) && (to == null || run.scheduledFor <= to)); }
   /** The runs that began in one of these conversations or report there, as `listRuns()` gives them. */
   runsOfThreads(threadIds: ReadonlySet<string | undefined>): RoutineRun[] {
@@ -917,7 +917,7 @@ export class RoutineManager {
     if (this.closing || this.timer) return;
     if (!this.startupRunsQueued) this.startupRunsQueued = this.queueStartupRuns();
     this.timer = startDueTimer({ run: () => this.tick(), now: this.now, onError: (error) => console.error("routines: a scheduler pass failed", error),
-      next: () => this.unreadable ? this.now() + UNREADABLE_RETRY_MS : earliest(schedulerDueOf(this.routines, this.runs, this.now(), this.bootedAt + CHECK_BOOT_HOLD_MS, (routine) => this.targetMissing(routine) || !!this.resetWarning(routine.schedule) || waitsForResume(routine, this.options)), this.ledger.beatDueAt(), this.watch.dueAt(this.runs, this.now())) });
+      next: () => this.unreadable ? this.now() + UNREADABLE_RETRY_MS : earliest(schedulerDueOf(this.routines, this.dueRuns(), this.now(), this.bootedAt + CHECK_BOOT_HOLD_MS, (routine) => this.targetMissing(routine) || !!this.resetWarning(routine.schedule) || waitsForResume(routine, this.options)), this.ledger.beatDueAt(), this.watch.dueAt(this.runs, this.now())) });
   }
   botChanged(): void { this.behindBusy.look(); }
   /** For how long the bot's longest waiting run that could start now has waited; 0 when there is none, and during a pass, which may be held up by another run's start. */ runWaited(botId: string): number { return this.ticking || !this.timer ? 0 : Math.max(0, ...this.runs.filter((run) => run.botId === botId && run.target === "bot" && this.behindBusy.has(run.id) && this.mayStart(run)).map((run) => this.now() - (run.deferredAt ?? this.now()))); }
@@ -1063,8 +1063,8 @@ export class RoutineManager {
         if (!run || run.status !== "queued" || (run.retryAt ?? 0) > now) continue;
         const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
         const definition = triggerSource === "schedule"
-          ? this.routines.find((routine) => routine.id === run.routineId)
-          : undefined;
+          ? this.routines.find((routine) => routine.id === run.routineId) : undefined;
+        if (definition && this.resetWarning(definition.schedule)) continue;
         if (definition?.schedule.type === "interval") {
           const latest = latestIntervalOccurrence(definition.schedule, now);
           if (latest !== null && latest > run.scheduledFor) {

@@ -37,6 +37,7 @@ describe("a direct turn the usage limit stopped", () => {
     const notice = vi.fn();
     const flags = { limitResetsAt: NOW + HOUR };
     await refused.host.turnStopped("scout", "thread-1", flags, notice);
+    await refused.host.turnStopped("scout", "thread-1", flags, notice, Promise.resolve(true));
     expect(notice).toHaveBeenCalledWith("thread-1", "Choose a time instead.");
     await setup({ refuse: true }).host.turnStopped("scout", "thread-1", flags, notice);
     await setup().host.turnStopped("scout", "thread-1", flags, notice);

@@ -36,16 +36,19 @@ export function createContinueAfterLimit(deps: ContinueAfterLimitDeps) {
   };
   return {
     /** A direct turn of `botId` failed: with the setting on and the engine's reset ahead, the conversation continues after it. */
-    async turnStopped(botId: string, threadId: string, flags: LimitFlags | undefined, notice?: (threadId: string, text: string) => void): Promise<void> {
+    async turnStopped(botId: string, threadId: string, flags: LimitFlags | undefined, notice?: (threadId: string, text: string) => void, continued?: Promise<boolean>): Promise<void> {
       const limits = ready(), resetsAt = engineReset(flags);
       if (!limits || !resetsAt || resetsAt <= now()) return;
       try {
         const engine = limits.threadEngine(botId, threadId);
         const made = await continueAfterReset(limits, botId, threadId);
         if (made.ok || made.status === 404) return;
-        if (notice && limits.threadTitle(botId, threadId) !== null) {
+        if (notice) {
           const warning = limits.routines.resetWarning({ type: "limit_reset", engine });
-          if (warning) return notice(threadId, warning);
+          if (warning) {
+            if (!(await continued) && limits.threadTitle(botId, threadId) !== null) notice(threadId, warning);
+            return;
+          }
         }
         warn("continue after limit:", made.error);
       } catch (error) {
