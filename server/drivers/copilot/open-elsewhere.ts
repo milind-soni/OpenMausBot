@@ -19,7 +19,7 @@ function startedAt(pid: number): number | undefined {
       return (booted + ticks / CLOCK_TICKS_PER_S) * 1_000;
     }
     if (process.platform !== "darwin") return undefined;
-    const started = execFileSync("/bin/ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, timeout: 2_000, stdio: ["ignore", "pipe", "ignore"] });
+    const started = execFileSync("/bin/ps", ["-p", String(pid), "-o", "lstart="], { windowsHide: true, encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, timeout: 2_000, stdio: ["ignore", "pipe", "ignore"] });
     return Date.parse(started);
   } catch {
     return undefined;

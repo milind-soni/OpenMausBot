@@ -1,5 +1,6 @@
 // Signing GitHub Copilot in and out from Settings. The engine process runs Copilot's own sign-in and prints GitHub's page
 // and the code to enter there; Copilot keeps the login, and no token passes through here.
+import { isAbsolute } from "node:path";
 import type { SignInOutcome } from "../../../shared/sign-in-outcome.ts";
 import { outsideBoxOptions } from "../../procs.ts";
 import type { DeviceSignIn } from "../device-auth.ts";
@@ -51,8 +52,10 @@ export interface CopilotSignInOptions {
 export function copilotSignIn({ cli, readings, changed }: CopilotSignInOptions): DeviceSignIn {
   const errand = (...words: string[]) => (env: Env) => {
     const copilot = findCopilot(cli, env);
-    // Security: this runs outside the bot box, so never a program the bots could have put there.
-    outsideBoxOptions(copilot.path, { env: env as NodeJS.ProcessEnv });
+    // Windows shims can resolve to a trusted interpreter with a bot-writable script in its arguments.
+    for (const path of [copilot.path, ...copilot.args.filter(isAbsolute)]) {
+      outsideBoxOptions(path, { env: env as NodeJS.ProcessEnv });
+    }
     return bridgeArgs(copilot, words);
   };
   const check = (env: Env) => {

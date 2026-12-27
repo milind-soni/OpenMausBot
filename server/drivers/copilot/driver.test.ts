@@ -12,6 +12,7 @@ import { distrustHomePrograms } from "../../bot-box/program-trust.ts";
 import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { ProviderInstance, SendTurnInput } from "../../contracts.ts";
 import { json, readBody } from "../../harness/http.ts";
+import { bindSafetyFloor } from "../../safety-floor-gate.ts";
 import { SPAWNED_PROXIES } from "../../proxy-paths.ts";
 import type { RequestAuth } from "../../request-auth.ts";
 import { ownMcpHttpRoutes } from "../../routes/own-mcp-http.ts";
@@ -230,8 +231,9 @@ describe("signing in to GitHub Copilot from Settings", () => {
     await expect(instance.startAuthentication!()).rejects.toThrow("GitHub Copilot is not installed on this server.");
   });
 
-  it("runs no program that a boxed bot could have put there", async () => {
-    await create({ account: "saved" });
+  it.each(["direct", "through Node"])("refuses a bot-writable sign-in program (%s)", async (launch) => {
+    const command = launch === "direct" ? cli : `"${process.execPath}" "${cli}"`;
+    await create({ account: "saved" }, {}, { cli: command });
     distrustHomePrograms(programs);
     try {
       await expect(instance.startAuthentication!()).rejects.toThrow("could not start on this server");
@@ -293,8 +295,9 @@ describe("a GitHub Copilot turn", () => {
       return first.type === "request.opened";
     }
 
-    it("asks the person at Approve for me only about what the reviewer did not or may not allow", async () => {
-      vi.stubEnv("OMB_SAFETY_FLOOR", "1");
+    it("checks assisted approvals against the Linux safety floor and the current access mode", async () => {
+      bindSafetyFloor(() => ({ safetyFloor: { enabled: true } }), undefined, "linux");
+      onTestFinished(() => bindSafetyFloor(() => ({})));
       await create({ turns: Object.fromEntries(Object.entries(step).map(([name, call]) => [name, [call]])) });
       const asked = [];
       for (const name of Object.keys(step) as Array<keyof typeof step>) if (await asks(name, { approvalMode: "auto" })) asked.push(name);

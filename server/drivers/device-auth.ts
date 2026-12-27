@@ -272,7 +272,7 @@ export class DeviceAuthController {
       : `${product} could not start on this server. Check the configured CLI path and its executable permissions.`;
   }
 
-  private spawn(args: CommandArgs, env: Env, cwd: string) {
+  private spawnAuthCli(args: CommandArgs, env: Env, cwd: string) {
     return spawnCli(this.spec.cli ?? this.options.cli, [...typeof args === "function" ? args(env) : args],
       { env: { ...env, NO_COLOR: "1", ...this.spec.env }, cwd, stdio: ["pipe", "pipe", "pipe"] });
   }
@@ -287,7 +287,7 @@ export class DeviceAuthController {
       }
       let child: ReturnType<typeof spawnCli>;
       try {
-        child = this.spawn(args, env, cwd);
+        child = this.spawnAuthCli(args, env, cwd);
       } catch {
         rejectExec(new Error(`${product} could not start on this server. Install or update the configured ${product} CLI, then try again.`));
         return;
@@ -325,7 +325,7 @@ export class DeviceAuthController {
     if (flow.status.phase !== "waiting") return;
     let child: ReturnType<typeof spawnCli>;
     try {
-      child = this.spawn(args, env, cwd);
+      child = this.spawnAuthCli(args, env, cwd);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") this.finish(flow, "failed", this.startFailure(error as Error), "not_installed");
       else this.finish(flow, "failed", `${product} could not start on this server. Install or update the configured ${product} CLI, then try again.`, "failed");
