@@ -25,7 +25,7 @@ import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { CompactionChip, DigestChip } from "./DigestChip";
 import { roomActivityVisible } from "@/lib/room-activity";
-import { settledSkillCard } from "./chat-bubble";
+import { roomItems, roomTailAnchor } from "./chat-bubble";
 import { StatusActivityRow } from "@/components/StatusActivityRow";
 import { botTextShowsSpeaker, laterTextOwns, runShowsSpeaker } from "@/lib/room-speaker"; import { roomAddressees } from "@/lib/room-addressees";
 import { defaultResponderName, groupResponseHint, jevRoomRoutingOn } from "@/lib/group-routing";
@@ -57,7 +57,7 @@ import { GroupCallOverlay } from "./GroupCallView";
 import { ApprovalCard } from "./ApprovalCard";
 import { isQuestionCard, QuestionCard } from "./QuestionCard";
 import { ManageMembersPanel } from "./ManageMembersPanel";
-import { groupActivityRuns, isStatusActivity, roomTurnFolds } from "@/lib/activity-runs";
+import { isStatusActivity, roomTurnFolds } from "@/lib/activity-runs";
 import { TurnNarrationRun } from "./TurnNarrationRun";
 import { ActivityRun } from "./ActivityRun";
 import { cn } from "@/lib/cn";
@@ -170,9 +170,7 @@ export const Transcript = memo(function Transcript({
   useLeftOutThreads(saved.map((message) => message.routineRun?.executionThreadId && message.from ? { botId: message.from.botId, threadId: message.routineRun.executionThreadId } : undefined));
   const messages = useLiveTranscriptLayout(group.threadId, saved, transcript, useMemo(() => roomLiveSpeaker(members, speakingNow), [members, speakingNow]));
   const folds = useMemo(() => roomTurnFolds(messages), [messages, locale]);
-  const items = useMemo(() => groupActivityRuns(messages.filter(message =>
-    !folds.hiddenIds.has(message.id) && (showToolCalls || !settledSkillCard(message)) &&
-    (message.kind !== "activity" || roomActivityVisible(message, showToolCalls)))), [messages, showToolCalls, folds]);
+  const items = useMemo(() => roomItems(messages, showToolCalls, folds.hiddenIds), [messages, showToolCalls, folds]);
   const newestMessageId = messages.at(-1)?.id;
   const newestUserMessageId = [...messages].reverse().find((message) => message.role === "user")?.id;
   const roomBusy = roomThreadWorking(group, group.threadId);
@@ -444,6 +442,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
         : undefined,
     };
   }, [group.messages, threadWorking, group.name, speaker?.name]);
+  const toolsShown = showToolCallsEnabled(state.config);
   const presenceSpeaker =
     speaker ?? awaited ?? members.find((member) => member.id === popping?.botId) ?? members[0];
 
@@ -463,7 +462,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   } = useTranscriptViewport({
     ownerId: group.id,
     threadId: group.threadId,
-    messages: group.messages,
+    messages: group.messages, tailAnchor: useMemo(() => roomTailAnchor(group.messages, toolsShown), [group.messages, toolsShown]),
     pinOn: [group.busyBotId, group.working, composerDock.pad],
     hasMore: group.hasMore, rests: staysInView,
   });

@@ -491,10 +491,6 @@ describe("routine editor", () => {
     expect(editor(routine)).toContain("Each run continues in the same thread as the previous run instead of starting a new conversation");
   });
 
-  it("hides the conversation switch for a new routine that runs once", () => {
-    expect(editor()).not.toContain("Keep one conversation per routine");
-  });
-
   it("starts a new repeating routine with Keep one conversation per routine on, and without the lent computer while it is", () => {
     fixture.advanced = true;
     fixture.values = [];

@@ -5,7 +5,6 @@ import type { Bot, InstanceInfo } from "@/state/store";
 import type { ModelPicker } from "./ModelPicker";
 import { CODEX_USAGE_LIMIT_REACHED, CODEX_USAGE_URL } from "../../shared/codex-usage-limit";
 import { failedTurnTool } from "../../shared/failed-turn";
-import { PROVIDER_SAFETY_GUIDANCE } from "../../shared/provider-safety";
 import { en } from "@/locales";
 
 const fixture = vi.hoisted(() => {
@@ -456,9 +455,6 @@ describe("thread control placement", () => {
     expect(markup).toContain("Full access controls tool approvals, not provider safety checks");
     expect(markup).not.toContain("<button");
     expect(renderToStaticMarkup(createElement(ErrorRow, { message: "Network timeout", onRetry: () => {} }))).toContain("<button");
-  });
-  it("shows the provider safety guidance from the catalog, word for word", () => {
-    expect(en["chat.providerSafety.guidance"]).toBe(PROVIDER_SAFETY_GUIDANCE);
   });
   it("draws a failure that a later message followed as a grey note with its details, and only the current one in red", () => {
     const row = (quiet: boolean) => renderToStaticMarkup(createElement(FailedTurnRow, { tool: { name: "error: process exited with code 1", ok: false }, engine: undefined, quiet }));

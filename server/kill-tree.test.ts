@@ -5,6 +5,7 @@ import type { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import { captureCliTree, killCliTree, spawnCli } from "./procs.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { captureWindowsChildren, windowsCaptureSettled } from "./windows-cli-tree.ts";
 
 // The app gives PowerShell ten seconds for its list of processes. A busy Windows machine can take longer, and then no
@@ -203,7 +204,7 @@ describe("killCliTree", () => {
       await killCliTree(parent, 0);
       if (started.group) try { process.kill(-started.group, "SIGKILL"); } catch {}
     }
-  }, 20_000);
+  }, hostTimeout(20_000));
 
   it.runIf(process.platform === "linux")("leaves running a child the gateway started before its exec, even when recorded first", async () => {
     // Recorded while the gateway still looked like its launcher, the child then sits in the gateway's session.

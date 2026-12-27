@@ -61,6 +61,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   manager.dispose();
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -100,10 +101,14 @@ it("keeps the renewed token when a Test writes its diagnosis while the answer is
 });
 
 it("keeps the sign-in when a refresh times out after the request left", async () => {
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
   const first = manager.accessToken(GOOGLE_ACCOUNT_KEY, resource);
   const request = await nextRequest();
   expect(request.form.get("refresh_token")).toBe("old-refresh");
   // The server never answers: the request's own timeout ends it.
+  expect(timeout.mock.calls).toEqual([[10_000]]);
+  deadline.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
   expect(await first).toBeNull();
   expect(manager.authState(GOOGLE_ACCOUNT_KEY, resource)).toBe("signed-in");
 }, 30_000);

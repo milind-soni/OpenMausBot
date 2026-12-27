@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterAll, afterEach, expect, it } from "vitest";
 
 import { widgetActions, type WidgetRoot } from "../shared/widget.ts";
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
@@ -13,26 +13,35 @@ import { launchRestartableServer } from "./testing/restartable-server.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
 
 let fixture: VerificationServer | undefined;
+/** The server of the tests that ask for no environment of their own: each makes its own bots there and leaves none. */
+let shared: VerificationServer | undefined;
 let events: SseRecorder | undefined;
 let broker: Socket | undefined;
+const close = async (server: VerificationServer | undefined) => {
+  if (server) console.info(JSON.stringify({ logPath: server.info.logPath }));
+  await server?.close();
+};
 afterEach(async () => {
   broker?.destroy();
   events?.close();
-  if (fixture) {
-    console.info(JSON.stringify({ logPath: fixture.info.logPath }));
-    await fixture.close();
+  await close(fixture);
+  if (shared) {
+    const { url } = shared.info;
+    const { bots } = await (await fetch(`${url}/api/bots`)).json() as { bots: { id: string }[] };
+    for (const { id } of bots) await fetch(`${url}/api/bots/${id}`, { method: "DELETE", headers: { origin: url } });
   }
   fixture = events = broker = undefined;
 });
+afterAll(() => close(shared));
 
 type ScriptEntry = {
   key: string; match: string[]; reply: string; repeat?: boolean; gateFile?: string; expectContextIncludes?: string[]; fail?: boolean;
   steps?: Array<{ tool: string; arguments: Record<string, unknown> }>;
 };
 
-async function server(env: NodeJS.ProcessEnv = {}) {
-  fixture = await launchVerificationServer({ ...process.env, ...env }, undefined, undefined, undefined, undefined, { scripted: true });
-  const { url, dataDir } = fixture.info;
+async function server(env?: NodeJS.ProcessEnv) {
+  const launch = () => launchVerificationServer({ ...process.env, ...env }, undefined, undefined, undefined, undefined, { scripted: true });
+  const { url, dataDir } = (env ? fixture = await launch() : shared ??= await launch()).info;
   const api = async (method: string, path: string, body?: unknown, status?: number) => {
     const response = await fetch(`${url}${path}`, {
       method, headers: { "content-type": "application/json", origin: url },
@@ -47,6 +56,7 @@ async function server(env: NodeJS.ProcessEnv = {}) {
   const { bot } = await cli("new-bot", "--name", "Pepper");
   const main = bot.activeTaskId as string;
   const planPath = join(dataDir, "room-plan.json");
+  const gate = join(dataDir, `finish-${bot.id}`);
   const script = (entries: ScriptEntry[], others: Record<string, ScriptEntry[]> = {}) => writeFileSync(planPath, JSON.stringify(
     Object.fromEntries(Object.entries({ [bot.id]: entries, ...others }).map(([id, each]) => [id, { script: each }]))));
   events = await openSse(`${url}/api/events`, { origin: url });
@@ -70,12 +80,12 @@ async function server(env: NodeJS.ProcessEnv = {}) {
     .map(async (task: any) => (await messages(task.threadId)).filter((message) => threadIds.includes(message.threadRef?.threadId))))).flat();
   /** Whether the turn the script answered with `key` was told that only its last reply leaves the run. */
   const toldOnlyReplyLeaves = (key: string) => {
-    const turns = readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { planKey?: string; system?: string; prompt?: unknown });
-    const turn = turns.find((candidate) => candidate.planKey === key);
+    const turns = readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { botId: string; planKey?: string; system?: string; prompt?: unknown });
+    const turn = turns.find((candidate) => candidate.botId === bot.id && candidate.planKey === key);
     expect(turn, `no turn answered with ${key}`).toBeTruthy();
     return `${turn!.system}\n${JSON.stringify(turn!.prompt)}`.includes(AUTOMATION_REPLY_PROMPT.trim());
   };
-  return { url, dataDir, api, cli, bot, main, script, messages, lines, runs, run, routine, runNow, settled, reported, savedBot, notified, header, chiefRows, toldOnlyReplyLeaves };
+  return { url, dataDir, api, cli, bot, main, gate, script, messages, lines, runs, run, routine, runNow, settled, reported, savedBot, notified, header, chiefRows, toldOnlyReplyLeaves };
 }
 
 /** The run's permission broker, reached the way the CLI's proxy reaches it; what it answers lands in the returned list. */
@@ -177,9 +187,8 @@ it("opens a file a run linked in its report from the chat it reported to", async
 
 it("holds a report while the person's own turn runs in the main chat, never delays that turn, and writes it once right after", async () => {
   const s = await server();
-  const gate = join(s.dataDir, "finish-person-turn");
   s.script([
-    { key: "person", match: ["Draft the weekly update."], reply: "Here is the weekly update draft.", gateFile: gate },
+    { key: "person", match: ["Draft the weekly update."], reply: "Here is the weekly update draft.", gateFile: s.gate },
     { key: "run", match: [s.header("Inbox watch")], reply: "Acme replied." },
   ]);
   const routineId = await s.routine("Inbox watch");
@@ -190,7 +199,7 @@ it("holds a report while the person's own turn runs in the main chat, never dela
   await s.reported(id, "pending");
   expect(await s.lines()).toEqual([]);
   expect((await s.savedBot()).tasks.find((task: any) => task.threadId === s.main)?.busy).toBe(true);
-  writeFileSync(gate, "done");
+  writeFileSync(s.gate, "done");
   await s.reported(id, "posted");
   const transcript = (await s.messages(s.main)).filter((message) => message.role === "user" || message.kind === "text");
   expect(transcript.slice(-3).map((message) => [message.role, message.text, Boolean(message.automation)])).toEqual([
@@ -205,8 +214,7 @@ it("holds a report while the person's own turn runs in the main chat, never dela
 
 it("copies a question a run waits on into the main chat, and the answer given there carries the run on", async () => {
   const s = await server();
-  const gate = join(s.dataDir, "finish-run");
-  s.script([{ key: "run", match: [s.header("Inbox watch")], reply: "Used the Work account: two new orders.", gateFile: gate }]);
+  s.script([{ key: "run", match: [s.header("Inbox watch")], reply: "Used the Work account: two new orders.", gateFile: s.gate }]);
   const routineId = await s.routine("Inbox watch");
   const id = await s.runNow(routineId);
   await s.settled(id, "running");
@@ -229,7 +237,7 @@ it("copies a question a run waits on into the main chat, and the answer given th
     return [settledCopy?.card?.answered, settledCopy?.automation?.needsYou];
   }, { timeout: 20_000 }).toEqual(["answer", undefined]);
   expect((await s.messages(threadId)).find((message) => message.id === original.id)?.card?.answered).toBeTruthy();
-  writeFileSync(gate, "done");
+  writeFileSync(s.gate, "done");
   await s.reported(id, "posted");
   expect((await s.lines()).map((line) => [line.kind, line.text ?? line.card?.subtitle])).toEqual([
     ["options", copy.card.subtitle],
@@ -315,8 +323,7 @@ it("takes a 👍 on a run's question in the chat as the answer, with that report
 
 it("answers the run itself when the person gives a 👍 to the copy of the question it waits on", async () => {
   const s = await server();
-  const gate = join(s.dataDir, "finish-run");
-  s.script([{ key: "run", match: [s.header("Inbox watch")], reply: "Checked the Work account: two new orders.", gateFile: gate }]);
+  s.script([{ key: "run", match: [s.header("Inbox watch")], reply: "Checked the Work account: two new orders.", gateFile: s.gate }]);
   const id = await s.runNow(await s.routine("Inbox watch"));
   await s.settled(id, "running");
   const answers = await brokerOf(s, (await s.run(id)).threadId);
@@ -326,7 +333,7 @@ it("answers the run itself when the person gives a 👍 to the copy of the quest
   expect(await s.api("POST", `/api/threads/${s.main}/messages/${copy.id}/reactions`, { emoji: "👍", on: true })).toMatchObject({ delivery: "answered" });
   await expect.poll(() => answers.find((answer) => answer.id === "work-account"), { timeout: 20_000 }).toMatchObject({ t: "answer", ok: true });
   await s.settled(id, "running");
-  writeFileSync(gate, "done");
+  writeFileSync(s.gate, "done");
   await s.reported(id, "posted");
   expect((await s.lines()).map((line) => line.text ?? line.card?.subtitle).at(-1)).toBe("Checked the Work account: two new orders.");
 }, 120_000);
@@ -408,12 +415,11 @@ it("still reports the person's own failed turn in a chat a run once continued", 
 it("does not take a person's failed turn in a run's conversation for the run's own while the run waits on a teammate", async () => {
   const s = await server();
   const { bot: sam } = await s.cli("new-bot", "--name", "Sam");
-  const samGate = join(s.dataDir, "sam-counts");
   s.script([
     { key: "run", match: [s.header("Stock check")], steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [sam.id], message: "Count the boxes in stock." } }], reply: "Asked Sam to count the stock." },
     { key: "person", match: ["Any news?"], reply: "never", fail: true },
     { key: "resume", match: ["42 boxes"], reply: "We have 42 boxes in stock." },
-  ], { [sam.id]: [{ key: "count", match: ["Count the boxes in stock."], reply: "Counted 42 boxes.", gateFile: samGate }] });
+  ], { [sam.id]: [{ key: "count", match: ["Count the boxes in stock."], reply: "Counted 42 boxes.", gateFile: s.gate }] });
   const id = await s.runNow(await s.routine("Stock check"));
   await s.settled(id, "waiting");
   const { threadId } = await s.run(id);
@@ -424,7 +430,7 @@ it("does not take a person's failed turn in a run's conversation for the run's o
   expect(await s.run(id)).toMatchObject({ status: "waiting" });
   expect((await s.run(id)).error).toBeUndefined();
   expect(await s.lines()).toEqual([]);
-  writeFileSync(samGate, "done");
+  writeFileSync(s.gate, "done");
   await s.settled(id);
   await s.reported(id, "posted");
   expect((await s.lines()).map((line) => line.text)).toEqual(["We have 42 boxes in stock."]);

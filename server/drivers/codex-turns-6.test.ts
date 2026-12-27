@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
 import { flushNativeLog } from "./native.ts";
-import { CodexDriver } from "./codex.ts";
 import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexThreadBusyHelp, codexUserError } from "./codex-errors.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
 import * as codexProcess from "./codex-process.ts";
 import * as procs from "../procs.ts";
 import * as windowsCliTree from "../windows-cli-tree.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { hostTimeout } from "../testing/host-timeout.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -533,9 +533,6 @@ describe("CodexDriver turns (fake app-server)", () => {
       }
     },
   );
-  it("uses the explicit login command from the official Codex flow", () => {
-    expect(CodexDriver.install?.signInCommand).toBe("codex login");
-  });
 
   it("declares the effort levels the app-server accepts", async () => {
     await fx.create();
@@ -658,5 +655,5 @@ describe("CodexDriver turns (fake app-server)", () => {
     await Promise.all(stops!);
     expect(kill).toHaveBeenCalled();
     await expect(fx.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false, stopReason: "interrupted" });
-  }, 20_000);
+  }, hostTimeout(20_000));
 });

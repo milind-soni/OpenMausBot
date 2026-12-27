@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "在目前的連線下，這台 Mac 無法更改此快速鍵。",
   "native.update.restartDeferred": "已暫緩重新啟動。請等聊天結束後再重新啟動應用程式並重試。",
   "native.voice.missing": "聽寫已停止。請在設定中開啟進階模式，再到語音設定選擇其他辨識引擎。",
   "settings.voice.external": "{engine}（已連結資料夾）",

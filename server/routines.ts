@@ -7,7 +7,7 @@ import { DATA_DIR } from "./config.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import { AutomationFile } from "./automation-storage.ts"; import { beginSaves, endSaves, saveSoon } from "./save-batch.ts"; import { RunProgressSave } from "./routine-progress-save.ts";
 import { redactSecretsInText } from "./redact.ts";
-import { activeRunsOf, dueHoldOf, nextDueOf, schedulerDueOf } from "./routine-due.ts";
+import { activeRunsOf, dueHoldOf, nextDueOf, schedulerDueOf, wakeHoldOf } from "./routine-due.ts";
 import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import type { ModelSelection } from "../shared/wire.ts";
@@ -394,7 +394,9 @@ export class RoutineManager {
   /** Each routine with the next run it will really make: one whose runs are spaced out is not due for the occurrences it skips. */
   private planned(routines: readonly Routine[], paused?: (botId: string) => unknown): Routine[] { return routines.map((routine) => codeFirst(routine) || runsOnce(routine.schedule) ? routine : earliestLanePlan(routine, this.runs, (runs) => afterRunSpacing(routine, runs, this.now(), nextOccurrence), routine.target !== "bot" ? undefined : paused)); }
   /** A run whose computer is still being woken is due, not waiting its turn. */ wakeHold(horizonMs = WAKE_HORIZON_MS): ReturnType<typeof dueHoldOf> { return this.runs.some((run) => run.status === "queued" && this.gate.waiting(run.id)) ? { hold: true, reason: "due" } : dueHoldOf(this.planned(this.routines.filter((routine) => !waitsForResume(routine, this.options))), this.runs, this.now(), horizonMs); }
-  /** A Cloud home's sleep check (server/routine-due.ts). */
+  holdsSummary(botId: string, now: number, horizonMs: number): boolean {
+    return wakeHoldOf(this.routines.filter(routine => routine.botId === botId), this.runs.filter(run => run.botId === botId), now, horizonMs).hold;
+  }
   hasActiveRuns(): boolean { return activeRunsOf(this.runs, this.now()); }
   nextDueAt(): number | null { return nextDueOf(this.planned(this.routines.filter((routine) => routine.target !== "bot" || !lanesPaused(routine, this.options.pausedText)), this.options.pausedText), this.runs, this.now(), (routine) => this.options.checks?.sleepReads?.(routine) ?? "connected"); }
 
@@ -407,9 +409,7 @@ export class RoutineManager {
   runById(id: string): RoutineRun | undefined { const run = runHeldById(this.runs, id); return run && cloneRun(run); } waitTenantOf(id: string | undefined): string | undefined { return id === undefined ? undefined : runHeldById(this.runs, id)?.waitTenant; }
 
   activeRunForBot(botId: string): RoutineRun | null {
-    const run = this.runs.find(
-      (candidate) => candidate.botId === botId && ["running", "waiting"].includes(candidate.status),
-    );
+    const run = this.runs.find((candidate) => candidate.botId === botId && ["running", "waiting"].includes(candidate.status));
     return run ? cloneRun(run) : null;
   }
 

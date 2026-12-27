@@ -13,6 +13,8 @@ export interface FakeConnectedApps {
   accounts: Record<string, Array<{ id: string; status: string }>>;
   /** While set, the connected list answers this many more times, then HTTP 503 until cleared. */
   inventoryFailsAfter?: number;
+  /** Every request for the connected list, a failed one's retries included. */
+  listReads: number;
   address: string;
   /** Google Calendar event resources of the primary calendar. */
   events: unknown[];
@@ -49,7 +51,7 @@ const field = (value: unknown, name: string): unknown => (value && typeof value 
 export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
   const fake: Omit<FakeConnectedApps, "url" | "token" | "close"> = {
     connected: { gmail: true, googlecalendar: true }, accounts: {}, address: "me@example.test", events: [], emails: [], calls: [], threads: {}, outlook: [], uploads: [],
-    staged: {}, signature: "fake-signature", storageHits: [],
+    staged: {}, signature: "fake-signature", storageHits: [], listReads: 0,
     calendars: [{ id: "me@example.test", primary: true, accessRole: "owner", selected: true }],
   };
 
@@ -116,6 +118,7 @@ export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
     if (req.method === "POST" && req.url === "/v1/installations") return res.end(JSON.stringify({ token: "c".repeat(64), installationId: "fake-installation" }));
     if (req.method === "GET" && req.url === "/v1/me") return res.end(JSON.stringify({ installationId: "fake-installation" }));
     if (req.method === "GET" && req.url === "/v1/connectors/connected") {
+      fake.listReads += 1;
       if (fake.inventoryFailsAfter !== undefined && fake.inventoryFailsAfter-- <= 0) {
         res.statusCode = 503;
         return res.end(JSON.stringify({ error: "fake connected apps: account inventory down" }));

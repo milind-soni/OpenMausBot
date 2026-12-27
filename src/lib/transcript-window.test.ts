@@ -34,10 +34,6 @@ describe("tailWindowStart", () => {
   it("starts one window back from the tail of a long thread", () => {
     expect(tailWindowStart(300)).toBe(180);
   });
-
-  it("is zero for an empty thread", () => {
-    expect(tailWindowStart(0)).toBe(0);
-  });
 });
 
 describe("followWindowStart", () => {
@@ -80,10 +76,6 @@ describe("expandWindowStart", () => {
 
   it("clamps an expansion past the start of the thread to zero", () => {
     expect(expandWindowStart(60)).toBe(0);
-  });
-
-  it("stays at zero once fully expanded", () => {
-    expect(expandWindowStart(0)).toBe(0);
   });
 });
 

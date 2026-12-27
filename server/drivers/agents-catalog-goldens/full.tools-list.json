@@ -1030,7 +1030,7 @@
     },
     {
       "name": "propose_team_setup",
-      "description": "Chief of Staff only: create specialists and change bots' profiles, models, Chiefs and teams as the person asked, all in ONE plan, with exact ids from list_team_setup. One operation per bot, at most 40 (8 new). A new team goes in newTeams with a specialist in this plan; teams you are not authorized for cannot be included. Models change defaults for new threads; fallback sets an existing bot's ordered backup AIs (at most five, no duplicates) without changing its model or effort; mcpServers sets an existing bot's MCP servers; no other execution permission changes. It applies at once, with an Undo where possible: read the result before saying it did.",
+      "description": "Chief of Staff only: update/create bots (max 40, 8 new; ids from list_team_setup) and authorized teams (newTeams, renameTeams, deleteEmptyTeams, sectionOrder) as the person asked, in ONE plan. New teams need a specialist. Models set new-thread defaults; fallback sets max 5 backup AIs; mcpServers sets an existing bot's MCP servers; no other execution permission changes. It applies at once, with an Undo where possible: read the result before saying it did.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1040,6 +1040,45 @@
           },
           "newTeams": {
             "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "renameTeams": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "Rename authorized teams ({from,to}).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "to": {
+                  "type": "string",
+                  "maxLength": 60
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ]
+            }
+          },
+          "deleteEmptyTeams": {
+            "type": "array",
+            "description": "Delete authorized teams empty after operations.",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "sectionOrder": {
+            "type": "array",
+            "description": "Sidebar order for authorized teams.",
             "items": {
               "type": "string",
               "maxLength": 60
@@ -1060,11 +1099,11 @@
                 },
                 "key": {
                   "type": "string",
-                  "description": "create: your short name for the new bot."
+                  "description": "create: short name."
                 },
                 "botId": {
                   "type": "string",
-                  "description": "update: the bot's id from list_team_setup."
+                  "description": "update: bot id from list_team_setup."
                 },
                 "fields": {
                   "type": "object",
@@ -1079,27 +1118,27 @@
                     },
                     "chiefOfStaff": {
                       "type": "boolean",
-                      "description": "Appoint or remove the team's Chief; one per team, so demote the current one in this plan. Grants no other access."
+                      "description": "Set/remove team Chief (one per team; demote current in this plan)."
                     },
                     "description": {
                       "type": "string"
                     },
                     "soul": {
                       "type": "string",
-                      "description": "Standing instructions; a new bot needs name, title, soul and modelSelection."
+                      "description": "Instructions; create needs name, title, soul, modelSelection."
                     },
                     "soulAppend": {
                       "type": "string",
-                      "description": "update, instead of soul: text to append."
+                      "description": "update: text to append to soul."
                     },
                     "cwd": {
                       "type": "string",
-                      "description": "create: an existing absolute folder; omit for a private workspace."
+                      "description": "create: existing absolute folder; omit for private workspace."
                     },
                     "section": {
                       "type": "string",
                       "maxLength": 60,
-                      "description": "An authorized team or one in newTeams; \"\" = General."
+                      "description": "Authorized team or newTeams; \"\" = General."
                     },
                     "modelSelection": {
                       "type": "object",
@@ -1125,8 +1164,7 @@
                     },
                     "fallback": {
                       "type": "array",
-                      "maxItems": 5,
-                      "description": "update: this bot's backup AIs, first tried first. Exact instanceId and model from list_team_setup. Does not change its model or effort. [] clears the list.",
+                      "description": "update: backup AIs (ids from list_team_setup); [] clears.",
                       "items": {
                         "type": "object",
                         "additionalProperties": false,
@@ -1149,7 +1187,7 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "update: the bot's full MCP server list by name."
+                      "description": "update: bot's MCP server names."
                     }
                   }
                 }
@@ -1162,8 +1200,7 @@
           }
         },
         "required": [
-          "reason",
-          "operations"
+          "reason"
         ]
       }
     },
@@ -1898,6 +1935,23 @@
         },
         "required": [
           "content"
+        ]
+      }
+    },
+    {
+      "name": "call_phone",
+      "description": "Ring the owner's phone to start a Live call with you, for when you need them by voice now: a long task finished, a decision you can't make, a reminder they asked for. Waits up to 35 seconds and says whether they answered, declined or missed it; if not answered, send a message instead.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why you are calling, in a few words. It stays in this chat; the phone shows only your name."
+          }
+        },
+        "required": [
+          "reason"
         ]
       }
     },

@@ -234,3 +234,19 @@ export function scrubBrowserResult(result: unknown, scrub: (text: string) => str
   return Object.fromEntries(Object.entries(record).map(([key, value]) =>
     [key, (binary && key === "data") || key === "blob" ? value : scrubBrowserResult(value, scrub, depth + 1)]));
 }
+
+/** agent-browser reports a Windows daemon socket timeout inside a completed MCP reply. */
+export function daemonSocketTimeout(result: unknown): boolean {
+  const reply = result as { isError?: boolean; structuredContent?: { response?: { success?: boolean; error?: unknown } } } | null;
+  const response = reply?.structuredContent?.response;
+  return reply?.isError === true && response?.success === false && typeof response.error === "string" &&
+    /^Failed to (?:read|send|connect): .*\(os error 10060\)/u.test(response.error);
+}
+
+export function pageAddress(result: unknown): string {
+  const page = result as { isError?: unknown; content?: unknown } | null;
+  if (page?.isError === true) return "";
+  const content = page?.content;
+  const part = Array.isArray(content) ? content.find((item) => typeof (item as { text?: unknown } | null)?.text === "string") : undefined;
+  return part ? (part as { text: string }).text.trim() : "";
+}

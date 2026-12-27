@@ -170,39 +170,19 @@ describe("runScript", () => {
   });
 
   it("stops at its limit when a tool never answers, and when the program never yields", async () => {
-    const stuck = tools({ app: () => new Promise(() => {}) });
-    // Long enough for the worker to start and send its call on a loaded runner, so the call is pending at the limit.
-    expect(await run("await tools.app('github', 'GITHUB_X', {});", { tools: stuck, timeoutMs: 5_000 })).toEqual({
+    let asked = false;
+    const stuck = tools({ app: () => { asked = true; return new Promise(() => {}); } });
+    expect(await atTheLimit(() => [run("await tools.app('github', 'GITHUB_X', {});", { tools: stuck, timeoutMs: LIMIT_MS })], () => asked)).toEqual([{
       ok: false,
-      error: "The script ran out of time (5 s).",
+      error: "The script ran out of time (20 s).",
       output: expect.stringMatching(/^tool calls: 0 finished, 1 pending \(app \d+ ms\)$/),
-    });
+    }]);
     expect(await run("while (true) {}", { timeoutMs: 1_000 })).toMatchObject({ ok: false, error: expect.stringContaining("ran out of time") });
   });
 
   it("counts its limit from when its thread is running, so a slow thread start is not charged to the program", async () => {
-    // The start is held past the limit, and the limit leaves seconds for a loaded runner to run the program itself.
-    vi.resetModules();
-    vi.doMock("node:worker_threads", async (importOriginal) => {
-      const real = await importOriginal<typeof import("node:worker_threads")>();
-      class SlowStart extends real.Worker {
-        private held = false;
-        override postMessage(...args: Parameters<InstanceType<typeof real.Worker>["postMessage"]>): void {
-          if (this.held) return super.postMessage(...args);
-          this.held = true;
-          setTimeout(() => super.postMessage(...args), 5_500);
-        }
-      }
-      return { ...real, Worker: SlowStart };
-    });
-    try {
-      const { runScript: runSlow } = await import("./routine-script-runner.ts");
-      expect(await runSlow({ code: "return { state: 1 };", uses: [], state: null, now: 1_000, runs: 0, tools: tools(), timeoutMs: 5_000 }))
-        .toEqual({ ok: true, state: 1 });
-    } finally {
-      vi.doUnmock("node:worker_threads");
-      vi.resetModules();
-    }
+    handClock(5_500);
+    expect(await run("return { state: 1 };", { timeoutMs: 5_000 })).toEqual({ ok: true, state: 1 });
   });
 
   /** Shifts the time a thread says it started by shiftMs; with together, hands that message over with the next one. */
@@ -375,10 +355,13 @@ describe("runScript", () => {
 
   it("never holds the server's thread: a regular expression that backtracks for hours ends at the limit", async () => {
     let beats = 0;
-    const heart = setInterval(() => { beats++; }, 100);
-    const outcome = await run("return { state: /^(a+)+$/.test('a'.repeat(40) + '!') };", { timeoutMs: 2_000 });
+    let heart: ReturnType<typeof setInterval> | undefined;
+    const [outcome] = await atTheLimit(() => [run("return { state: /^(a+)+$/.test('a'.repeat(40) + '!') };", { timeoutMs: LIMIT_MS })], (started) => {
+      if (started) heart ??= setInterval(() => { beats++; }, 100);
+      return beats > 5;
+    });
     clearInterval(heart);
-    expect(outcome).toEqual({ ok: false, error: "The script ran out of time (2 s)." });
+    expect(outcome).toEqual({ ok: false, error: "The script ran out of time (20 s)." });
     expect(beats, "the server's timers kept running while the script was stuck").toBeGreaterThan(5);
   });
 

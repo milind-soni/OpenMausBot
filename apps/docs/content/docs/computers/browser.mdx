@@ -61,6 +61,18 @@ In the bot’s browser, open the menu, then **Browser profiles**, and choose you
 In your own Chrome, a bot has your accounts, your cookies and your open tabs. Give this profile only to a bot that needs it.
 </Callout>
 
+## Use Brave instead of Chrome
+
+Install Brave on the computer or server MausBot runs on. Then turn on [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), open **Settings** → **Desktops & browser**, make sure **Built-in browser** is on, and set **Bots browse with** to **Brave**. Switching closes the bots’ open browsers. Brave and Chrome each keep a profile of their own, so a bot may have to sign in to a site again. Signing a bot out of any site in Settings also clears the profile of the browser you don’t use. If you install or remove Brave later, bots switch once their open browsers close.
+
+The choice appears where Brave is installed, or was chosen before. It is hidden while `OMB_CHROME_PATH` is set or `OMB_BROWSER_LEGACY_SHELL` is `1`, as these already decide the browser.
+
+If Brave can’t start, a bot’s browser call says so. Bots may then use the simpler built-in browser until you restart MausBot or change Brave. To get Chrome back, set **Bots browse with** to **Automatic**.
+
+With Docker, Brave has to be inside the image, and the published one has only Chrome. In a copy of the repository, set `BOT_BROWSER=brave` in `.env` and build your own with `docker compose up -d --build`.
+
+A server set up by the installer downloads its image and doesn’t build one. To use Brave there, build the repository’s `Dockerfile` with `--build-arg BOT_BROWSER=brave`, push it to a registry the server can read, and run the installer again with `OMB_INSTALL_IMAGE` set to that image and its tag. Updates then stop until you ask for the published image with `./update.sh --replace-local-build`, which has no Brave.
+
 ## Share sign-ins between bots
 
 The same menu decides who shares what. **Own browser** keeps sign-ins to one bot. Bots on one shared profile share every site it’s signed in to. **Temporary (don’t save logins)** forgets them when MausBot closes.

@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Máy Mac này không thể thay đổi phím tắt này qua kết nối hiện tại.",
   "native.update.restartDeferred": "Đã hoãn khởi động lại. Hãy đợi các cuộc trò chuyện kết thúc rồi khởi động lại ứng dụng để thử lại.",
   "room.topics": "Chủ đề",
   "room.thread.resize": "Đổi cỡ luồng",

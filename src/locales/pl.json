@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Na tym Macu nie można zmienić tego skrótu przy obecnym połączeniu.",
   "native.update.restartDeferred": "Wstrzymano ponowne uruchomienie. Poczekaj na zakończenie czatów, a potem uruchom aplikację ponownie i spróbuj jeszcze raz.",
   "room.topics": "Tematy",
   "room.thread.resize": "Zmień rozmiar wątku",

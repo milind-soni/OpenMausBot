@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Bu Mac geçerli bağlantı üzerinden bu kestirmeyi değiştiremiyor.",
   "native.update.restartDeferred": "Yeniden başlatma ertelendi. Tekrar denemek için uygulamayı yeniden başlatmadan önce sohbetlerin bitmesini bekleyin.",
   "native.voice.missing": "Dikte durdu. Ayarlar’dan gelişmiş modu açın. Ardından ses ayarlarından başka bir tanıma motoru seçin.",
   "settings.voice.external": "{engine} (bağlı klasör)",

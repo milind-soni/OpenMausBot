@@ -10,8 +10,8 @@ The principle: evaluate the harness, never the models. A scripted engine replays
     pnpm eval --scenario lazy-computer-claim
     pnpm eval --golden            # tier 2: replay redacted golden threads against committed trace baselines
     pnpm eval --live              # tier 3: opt-in live-model smoke (skips unless OMB_EVAL_LIVE=1)
-    pnpm typecheck && pnpm exec tsc -p evals/tsconfig.json   # evals are also typechecked standalone
-    npx vitest run --config evals/vitest.config.ts   # the same scenarios as a test gate
+    pnpm typecheck                # covers evals/ too
+    npx vitest run --config evals/vitest.config.ts   # the same scenarios as a test gate; CI runs them in its test shards
 
 ## Layout
 

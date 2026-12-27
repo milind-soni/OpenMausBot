@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "मौजूदा कनेक्शन पर यह Mac इस शॉर्टकट को बदल नहीं सकता।",
   "native.update.restartDeferred": "रीस्टार्ट रोक दिया गया है। दोबारा कोशिश करने के लिए ऐप रीस्टार्ट करने से पहले चैट पूरी होने दें।",
   "room.topics": "विषय",
   "room.thread.resize": "थ्रेड का आकार बदलें",

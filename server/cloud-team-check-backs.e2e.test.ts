@@ -39,7 +39,7 @@ async function until(done: () => Promise<boolean> | boolean, timeoutMs = 60_000)
 beforeAll(async () => {
   // The check-backs' clock on the Team Cloud moves on a minute once Ben's turn has ended (server/testing/check-back-clock-hooks.mjs).
   const clock = new URL("./testing/check-back-clock-hooks.mjs", import.meta.url).href;
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-cb", name: "Acme", engine: ENGINE,
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-cb", name: "Acme", alone: true, engine: ENGINE,
     env: { OMB_TEST_CHECK_BACK_CLOCK: "1", NODE_OPTIONS: `--import=${clock}` } } });
   team = fx.team!;
   writeFileSync(file("reply.txt"), "Noted.");

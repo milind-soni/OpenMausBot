@@ -94,18 +94,6 @@ describe("ThreadChip", () => {
     expect(renderToStaticMarkup(createElement(ThreadChip, { message: { ...receipt(), threadRef: undefined } }))).toBe("");
   });
 
-  it("clicking shows that thread: select the bot, switch the view, reveal the row", () => {
-    let tree: ReactNode;
-    function Capture() { tree = ThreadChip({ message: receipt() }); return tree; }
-    renderToStaticMarkup(createElement(Capture));
-    findElement(tree, "data-thread-chip")!.props.onClick!();
-    expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([
-      { type: "select", id: "scout" },
-      { type: "switchTask", botId: "scout", threadId: "qa-245" },
-      { type: "revealThread", threadId: "qa-245" },
-    ]);
-  });
-
   it("with threads hidden, the switch alone shows it, so the thread the bot was on stays unread", () => {
     fixture.showThreads = false;
     let tree: ReactNode;

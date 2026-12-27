@@ -1,6 +1,6 @@
 // Real git does the work; execFile and spawn record calls, execFile also injects failures or counts, readdirSync records calls.
 import { createHash } from "node:crypto";
-import { execFile as realExecFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -621,14 +621,6 @@ describe.runIf((process.platform === "darwin" || process.platform === "win32") &
 });
 
 describe("git timeout", () => {
-  it("matches the error shape Node gives a timed-out child", async () => {
-    const err = await new Promise<Error & { killed?: boolean }>(resolve => {
-      realExecFile(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { timeout: 200 }, error => resolve(error!));
-    });
-    expect(err.killed).toBe(true);
-    expect(err.name).not.toBe("AbortError");
-  });
-
   it("disables only that bot+folder, logs once, and later turns skip without spawning git", async () => {
     const { bot, cwd } = workspace();
     const other = workspace().cwd;

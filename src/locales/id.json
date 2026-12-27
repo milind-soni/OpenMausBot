@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Mac ini tidak bisa mengubah pintasan ini melalui koneksi saat ini.",
   "native.update.restartDeferred": "Mulai ulang dijeda. Tunggu hingga obrolan selesai sebelum memulai ulang aplikasi untuk mencoba lagi.",
   "routines.eventSchedule": "Saat ada peristiwa",
   "native.voice.missing": "Dikte berhenti. Aktifkan mode lanjutan di Pengaturan. Lalu buka Suara untuk memilih pengenal lain.",

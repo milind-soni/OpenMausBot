@@ -248,8 +248,13 @@ describe("waking a sleeping computer", () => {
 
   it("keeps waiting through a conflict, which is a wake already under way", async () => {
     state = "archived";
-    resumeReplies = [{ status: 409, body: { ok: false, code: "conflict", message: "already resuming" } }];
-    await expect(boat.readyBoat({}, botId, 1)).resolves.toBeNull();
+    resumeReplies = [
+      { status: 409, body: { ok: false, code: "conflict", message: "already resuming" } },
+      { status: 202, body: { ok: true } },
+    ];
+    const waits = pollsPassAtOnce();
+    await expect(boat.readyBoat({}, botId)).resolves.toMatchObject({ id: boxId, state: "idle" });
+    expect(waits, "one poll's wait after each resume").toEqual([2_500, 2_500]);
   });
 
   it("retries a server error on the next poll, as Boat asks, and wakes", async () => {
@@ -258,14 +263,17 @@ describe("waking a sleeping computer", () => {
       { status: 503, body: { ok: false, code: "unavailable", message: "Boat is busy" } },
       { status: 202, body: { ok: true } },
     ];
+    const waits = pollsPassAtOnce();
     // Own key here: this is everyone's wake path, not only Cloud Pro's.
     await expect(boat.readyBoat({ box: { token: "box_own" } }, botId)).resolves.toMatchObject({ id: boxId, state: "idle" });
     expect(requests.filter((request) => request.path.endsWith("/resume"))).toHaveLength(2);
-  }, 15_000);
+    expect(waits, "one poll's wait after each resume").toEqual([2_500, 2_500]);
+  });
 
   it("reports the last server error, not a bare timeout, when the wait runs out on it", async () => {
     state = "archived";
     resumeReplies = [{ status: 503, body: { ok: false, code: "unavailable", message: "Boat is busy" } }];
+    pollsPassAtOnce();
     // One poll fits the budget (each request ends with it, so it must leave
     // room for one read and one resume); the next would come after it.
     await expect(boat.readyBoat({ box: { token: "box_own" } }, botId, 2_000)).rejects.toThrow("waking the cloud computer failed: Boat is busy");

@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Ce Mac ne peut pas modifier ce raccourci avec la connexion actuelle.",
   "native.update.restartDeferred": "Redémarrage en pause. Attendez la fin des discussions avant de redémarrer l’application pour réessayer.",
   "room.topics": "Sujets",
   "room.thread.resize": "Redimensionner le fil",

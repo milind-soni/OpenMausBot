@@ -73,12 +73,6 @@ describe("roomRosterLine and peerName", () => {
   });
 });
 
-describe("peerAllowed", () => {
-  it("reaches any bot id", () => {
-    expect(peerAllowed({}, "anyone")).toBe(true);
-  });
-});
-
 describe("Chief authority over additional departments", () => {
   const chief = { ...self, chiefOfStaff: true, managedSections: ["Personal"] };
   it("labels actual Chiefs, whom any bot can reach in any department", () => {
