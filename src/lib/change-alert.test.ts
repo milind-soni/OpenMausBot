@@ -9,6 +9,7 @@ describe("change alerts", () => {
     const prompt = changeAlertPrompt(urls);
     expect(prompt).toContain(urls.join("\n"));
     expect(prompt).toContain("NOTHING NEW");
+    expect(prompt).toContain("preserve its last good baseline");
     expect(prompt).not.toMatch(/me@home|private notes/i);
   });
 

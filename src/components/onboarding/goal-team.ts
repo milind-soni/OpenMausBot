@@ -4,7 +4,7 @@ import { randomUuid } from "@/lib/random-uuid";
 import { api, type Action, type Bot, type Group, type InstanceInfo } from "@/state/store";
 
 export function newTeamAttempt() {
-  return { ids: [randomUuid(), randomUuid()], sendId: randomUuid(), attempted: false };
+  return { ids: [randomUuid(), randomUuid()], sendId: randomUuid(), attempted: false, paused: new Set<string>() };
 }
 
 type Attempt = ReturnType<typeof newTeamAttempt>;
@@ -17,6 +17,15 @@ export async function startGoal(goal: Goal, instance: InstanceInfo, attempt: Att
     api<T>(path, { method: "POST", body: JSON.stringify(body), timeoutMs: 30_000 });
   // After a lost response, reconcile only the IDs reserved by this click. Names can belong to other bots.
   const existing = attempt.attempted ? await api<Roster>("/api/bots?messages=0", { timeoutMs: 10_000 }) : null;
+  if (existing) {
+    const config = await api<{ pausedBots?: string[]; heldBots?: string[] }>("/api/config", { timeoutMs: 10_000 });
+    if (config.pausedBots) attempt.paused = new Set(config.pausedBots);
+    if (attempt.ids.some(id => config.heldBots?.includes(id) || attempt.paused.has(id))) throw new Error(t("onboarding.goals.paused"));
+    for (const bot of existing.bots) {
+      if (!attempt.ids.includes(bot.id)) continue;
+      if (bot.modelSelection.instanceId !== instance.instanceId || bot.modelSelection.model !== model) throw new Error(t("onboarding.goals.connect"));
+    }
+  }
   attempt.attempted = true;
   const team = goalTeam(goal);
   const members = await Promise.allSettled(team.map(async ({ name, color, body, role }, index) => {
@@ -29,7 +38,10 @@ export async function startGoal(goal: Goal, instance: InstanceInfo, attempt: Att
       modelSelection: { instanceId: instance.instanceId, model }, requireAvailableModel: true,
     });
     dispatch({ type: "botAdded", bot, preserveSelection: true });
-    if (paused) throw new Error(t("onboarding.goals.paused"));
+    if (paused) {
+      attempt.paused.add(id);
+      throw new Error(t("onboarding.goals.paused"));
+    }
   }));
   for (const result of members) if (result.status === "rejected") throw result.reason;
   const { ids, sendId } = attempt;
@@ -40,8 +52,8 @@ export async function startGoal(goal: Goal, instance: InstanceInfo, attempt: Att
       name: t(`onboarding.goals.${goal}.title`), memberIds: ids, setup,
     });
     group = created.group;
-    dispatch({ type: "groupPatched", group });
   }
+  dispatch({ type: "groupPatched", group });
   await post(`/api/groups/${group.id}/messages`, {
     threadId: group.threadId, sendId, mode: "chat", mentions: ids,
     text: t(`onboarding.goals.${goal}.task`),

@@ -136,6 +136,26 @@ describe("a new install with an AI working", () => {
     expect(introStaged("maus")).toBe(false);
   });
 
+  it("does not send to a paused teammate on retry", async () => {
+    const bots: { id: string }[] = [];
+    f.api.mockImplementation(async (path: string, init: { body?: string }) => {
+      if (path === "/api/bots") {
+        const bot = JSON.parse(init.body!);
+        bots.push(bot);
+        return { bot, paused: bots.length === 1 };
+      }
+      if (path === "/api/bots?messages=0") return { bots, groups: [] };
+      return {};
+    });
+    await show();
+    await press("Continue with Claude");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-goal]")!.click());
+    await press("Try again");
+    expect(text()).toContain("A new bot is paused");
+    expect(bots).toHaveLength(2);
+    expect(f.api.mock.calls.some(([path]) => path === "/api/groups")).toBe(false);
+  });
+
   it("recovers a lost send response without making a second team or a new send ID", async () => {
     const bots: { id: string }[] = [];
     const sends: string[] = [];
@@ -159,6 +179,7 @@ describe("a new install with an AI working", () => {
     await press("Try again");
     expect(bots).toHaveLength(2);
     expect(sends).toEqual([expect.any(String), sends[0]]);
+    expect(f.dispatch.mock.calls.filter(([a]) => a.type === "groupPatched")).toHaveLength(2);
     expect(f.onDone).toHaveBeenCalledExactlyOnceWith("r");
   });
 

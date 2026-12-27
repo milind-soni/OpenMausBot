@@ -279,7 +279,7 @@ const Bubble = memo(function Bubble({
             side={mine ? "user" : "bot"} className={mine ? undefined : "order-1"} time={shell ? formatTime(message.at) : undefined} contextItems={quickInMenu ? undefined : quick(visibleText)}
             menu={[
               ...(quickInMenu ? quick(visibleText) : []),
-              ...(mine && onReply && canReact && !webhookView && message.kind === "text" && visibleText.trim() ? [{
+              ...(!team && mine && onReply && canReact && !webhookView && message.kind === "text" && visibleText.trim() ? [{
                 key: "reuse-text", label: t("result.reuse"), icon: <RotateCcw size={17} />,
                 onSelect: () => appendComposerDraft(draftId, visibleText),
               }] : []),
@@ -790,7 +790,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           {/* One pill everywhere: Advanced keeps its rename pencil, its memory mark that opens Memory and the Chief badge
               beside it, where a button may sit that could not sit inside the pill's own button. */}
           <ChatHeadPill
-            allowPhoneHandoff={simpleDesktop && !remoteClient && messages.length > 0 && !bot.switchingTo && !isPlaceId(bot.id)}
+            allowPhoneHandoff={!isNewChatThread(bot.threadId) && simpleDesktop && !remoteClient && messages.length > 0 && !bot.switchingTo && !isPlaceId(bot.id)}
             bot={bot} switcher={!inForkPanel} memoryAlert={advanced ? null : memoryAlert} activityDot={simpleHead}
             avatar={headAvatar}
             privacy={!simpleHead ? null : privateChat ? { kind: "private" } : ownHelper ? { kind: "ownHelper" } : sharedChat && team ? { kind: "shared", team: team.name, onlyPeopleAdded: bot.onlyPeopleAdded, department: sharedDepartmentName(bot), plusPeople: bot.departmentPlusPeople, sharedWith: currentTask?.sharedWith?.name } : null}
@@ -892,7 +892,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
           ) : null}
           {!welcome && windowedMessages.length === 0 && !bot.busy && (!shell ? <EmptyChat bot={bot} /> : !bot.awaitingThreadSnapshot && (sharedChat ? <Said who={botSpeaker(bot, { botId: bot.id, name: bot.name })} opens><TeamGreeting botId={bot.id} canAsk={mayWrite} /></Said> : <TeamGreeting botId={bot.id} canAsk={mayWrite} onlyYou={privateChat && teamsBot(bot)} />))}
-          <ChangeAlerts key={bot.threadId} bot={bot} enabled={mayWrite && !remoteClient && !shell}><ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}><TranscriptImageQueueProvider threadId={bot.threadId} messages={chatMessages}>
+          <ChangeAlerts bot={bot} enabled={mayWrite && !remoteClient && !shell}><ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}><TranscriptImageQueueProvider threadId={bot.threadId} messages={chatMessages}>
             <MessagesList
               messages={welcome ? NO_ROWS : windowedMessages} drawFrom={drawFrom} named={shell && sharedChat}
               transcript={messages}
