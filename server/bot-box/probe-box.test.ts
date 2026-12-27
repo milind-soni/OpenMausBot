@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resolveCopilotModels } from "../drivers/acp/copilot.ts";
 import { fetchDeepSeekCatalog } from "../drivers/acp/deepseek.ts";
 import { fetchHermesAcpModels } from "../drivers/acp/hermes.ts";
 import { discoverOpenCodeModels } from "../drivers/acp/opencode-go.ts";
+import { checkAccount } from "../drivers/copilot/readings.ts";
 import { fetchPiModels, updatePiModelCatalog } from "../drivers/pi.ts";
 import { execCliBoxed } from "../procs.ts";
 import { botBox } from "./box.ts";
@@ -65,9 +65,9 @@ describe.skipIf(!posix)("the server's own engine reads ask for the bot box", () 
     expect(asked.map((request) => [request.args.join(" "), request.allowEnv])).toEqual([["acp", ["HERMES_KEY"]], ["--profile acp", ["DEEPSEEK_API_KEY"]]]);
   });
 
-  it("Copilot's catalog and sign-in read, as Copilot, so its own login on a server is not masked from it", async () => {
-    await resolveCopilotModels(env(), { cli: cli("copilot") }).catch(() => {});
-    expect(asked.map((request) => [request.args.join(" "), request.engine])).toEqual([["--acp --stdio", "copilotAgent"]]);
+  it("Copilot's account and models read, as Copilot, so its own login on a server is not masked from it", async () => {
+    await checkAccount(cli("copilot"), env(), ["GH_TOKEN"]).catch(() => {});
+    expect(asked.map((request) => [request.args[1], request.engine, request.allowEnv])).toEqual([["probe", "copilotAgent", ["GH_TOKEN"]]]);
   });
 
   it("execCliBoxed answers as execCli does: output, a failing exit and a timeout", async () => {
