@@ -13,7 +13,7 @@ const MAX_FILE = 4 * 1024 * 1024;
 const MAX_ENCODED = Math.ceil(MAX_FILE / 3) * 4;
 const attachment = z.object({
   name: z.string().trim().min(1).max(180).refine(name =>
-    ![".", ".."].includes(name) && !/[\/\\:%?#\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name) && Buffer.byteLength(name) <= 255),
+    ![".", ".."].includes(name) && !/[/\\:%?#\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(name) && Buffer.byteLength(name) <= 255),
   base64: z.string().min(4).max(MAX_ENCODED).transform((value, ctx) => {
     const bytes = Buffer.from(value, "base64");
     if (!bytes.length || bytes.length > MAX_FILE || bytes.toString("base64") !== value) {
