@@ -6,7 +6,8 @@
 //   /v1/e2e                  direct transport (0x02), the normal case
 //   /test/relay-transport    the relay prologue (0x01) without a relay
 //   /test/wrong-key          a key swap: any message 1 gets a well-formed message 2 that can't verify (a hard stop)
-//   /test/removed            the relay prologue; right after message 2 the device is removed: GoAway(3), then 4001
+//   /test/removed            direct removal after message 2: GoAway(3), then 4001
+//   /test/relay-removed      the same removal on the relay transport
 // Origin paths, over any stream:
 //   GET  /api/health                     {"ok":true}
 //   POST /upload                         {"bytes":N,"sha256":"<hex>"} of the body
@@ -141,7 +142,8 @@ const routes: Record<string, TransportByte | "impostor"> = {
   "/v1/e2e": TRANSPORT_DIRECT,
   "/test/relay-transport": TRANSPORT_RELAY,
   "/test/wrong-key": "impostor",
-  "/test/removed": TRANSPORT_RELAY,
+  "/test/removed": TRANSPORT_DIRECT,
+  "/test/relay-removed": TRANSPORT_RELAY,
 };
 
 /** What a relay holding no key can do: answer with a fresh point and bytes of the right length. */
@@ -175,7 +177,7 @@ server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
         }),
       opened: (id, payload1) => {
         console.error(`session ${req.url} ${id} ${payload1.app ?? ""}`);
-        if (path === "/test/removed") session?.remove();
+        if (path === "/test/removed" || path === "/test/relay-removed") session?.remove();
       },
       pingIntervalMs,
     });
@@ -201,6 +203,7 @@ console.log(
     relayTransport: `${base}/test/relay-transport`,
     wrongKey: `${base}/test/wrong-key`,
     removed: `${base}/test/removed`,
+    relayRemoved: `${base}/test/relay-removed`,
     k: b64u(T.publicKey),
     deviceToken: tokens.device,
     pairingToken: tokens.pairing,

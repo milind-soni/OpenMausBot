@@ -186,6 +186,16 @@ describe("the pill at the computer itself", () => {
     snapshot: { state: "available", authenticated }, models: { default: "", options: [] },
   }) as never as InstanceInfo;
 
+  it("uses the provider’s code flow if the local terminal fails to open", async () => {
+    fixture.state = { claudeSignIn: "terminal" };
+    fixture.responses = [{ status: 500 }, { ok: true, body: { auth: { phase: "waiting", flowId: "one" } } }];
+    render({ ...claude(false), authentication: { method: "paste-code" } } as InstanceInfo);
+    await probe.pill!.start();
+    await settle();
+    expect(calls().map(([path]) => path)).toEqual(["/api/instances/claude/auth/terminal", "/api/instances/claude/auth/start"]);
+    expect(probe.pill!.slot.kind).toBe("paste");
+  });
+
   it("opens Terminal, waits for the account to show up, and never takes a code", async () => {
     fixture.state = { claudeSignIn: "terminal" };
     fixture.responses = [{ ok: true, body: { ok: true } }, { ok: true, body: { signedIn: true } }];

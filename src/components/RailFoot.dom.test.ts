@@ -28,7 +28,7 @@ it("the rail's own page draws its foot once the page beside can open what it ask
   } });
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host), onMenu = vi.fn();
-  await act(async () => { root.render(createElement(RailFoot, { onMenu })); });
+  await act(async () => { root.render(createElement(RailFoot, { onMenu, thisComputer: false })); });
   expect(host.querySelector("[data-rail-shortcuts]"), "nothing until the page beside says it can open them").toBeNull();
   expect(onMenu).toHaveBeenLastCalledWith(false);
 
@@ -38,6 +38,7 @@ it("the rail's own page draws its foot once the page beside can open what it ask
   expect(plan!.querySelector("[data-usage-dial]")?.getAttribute("data-usage-dial")).toBe("near");
   expect(host.querySelector('[data-sidebar-shortcut="announcements"] [data-shortcut-dot]')).toBeNull();
   expect(host.querySelector('[data-sidebar-shortcut="help"]')).not.toBeNull();
+  expect(host.querySelector("[data-rail-usage]"), "no ring while another place is on screen").toBeNull();
   await act(async () => { plan!.click(); });
   await act(async () => { host.querySelector<HTMLButtonElement>('[data-sidebar-shortcut="announcements"]')!.click(); });
   await act(async () => { host.querySelector<HTMLButtonElement>('[data-sidebar-shortcut="team-map"]')!.click(); });
