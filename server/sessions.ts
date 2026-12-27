@@ -317,11 +317,11 @@ export class SessionRegistry {
   }
 
   /** Atomic write, owner-only, directory owner-only. */
-  private persist(): void {
+  private persist(sessions = this.sessions): void {
     if (this.closed) throw new Error("Session registry is closed.");
     const dir = dirname(this.options.file);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const file = { version: 1, sessions: this.sessions, ended: this.ended.rows(), removedInstallations: this.removals.rows() };
+    const file = { version: 1, sessions, ended: this.ended.rows(), removedInstallations: this.removals.rows() };
     writeFileAtomic(this.options.file, JSON.stringify(file, null, 2) + "\n", { mode: 0o600 });
     this.syncDirectory();
   }
@@ -629,11 +629,12 @@ export class SessionRegistry {
       ...(pairing.account ? { email: pairing.account.email, ...(pairing.account.userId ? { userId: pairing.account.userId } : {}) } : {}),
     };
     if (pairing.member) this.prepareTeamPairing?.(pairing.member);
+    const next = pairing.member && pairing.memberCheckedAt === undefined ? this.memberChecked(pairing.member, now) : this.sessions.slice();
+    next.push(record);
+    this.persist(next);
     this.pairings.splice(index, 1);
-    if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
-    this.sessions.push(record);
+    this.sessions = next;
     this.lastSeenWrites.set(record.id, now);
-    this.persist();
     for (const listener of this.onIssued) listener({ ...record, pairingLabel: record.token ? "" : pairing.label });
     const result: ExchangeResult = { ok: true, token, session: publicSession(record) };
     if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, cookie, result, expiresAt: now + EXCHANGE_REPLAY_MS });
@@ -642,12 +643,12 @@ export class SessionRegistry {
 
   /** The Admin vouched for a member just now: the sessions their own codes opened (their phones) live on another hour.
    * One whose role changed since is left to end. */
-  private memberChecked(member: TeamMember, now: number): void {
-    for (const session of this.sessions) {
-      if (session.memberCheckedAt === undefined || session.membershipAuthority !== "team" || session.email !== member.email || session.teamRole !== member.role || session.expiresAt <= now) continue;
-      session.memberCheckedAt = now;
-      session.expiresAt = Math.max(session.expiresAt, teamSessionExpiresAt(now, Math.min(now + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS)));
-    }
+  private memberChecked(member: TeamMember, now: number): SessionRecord[] {
+    return this.sessions.map(session => {
+      if (session.memberCheckedAt === undefined || session.membershipAuthority !== "team" || session.email !== member.email || session.teamRole !== member.role || session.expiresAt <= now) return session;
+      const expiresAt = Math.max(session.expiresAt, teamSessionExpiresAt(now, Math.min(now + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS)));
+      return { ...session, memberCheckedAt: now, expiresAt };
+    });
   }
 
   /** The team members the roster check asks about: those with a session used within the last hour (never a script's token

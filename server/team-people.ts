@@ -21,7 +21,7 @@ const personSchema = z.object({
   lastSeenAt: z.number().finite().nonnegative(),
   leftAt: z.number().finite().nonnegative().optional(),
 });
-const fileSchema = z.object({ version: z.literal(1), people: z.array(personSchema).max(MAX_PEOPLE) });
+const fileSchema = z.object({ version: z.literal(1), people: z.array(personSchema).max(MAX_PEOPLE), pendingErasure: z.array(personSchema.shape.email).optional() });
 
 export type TeamPerson = z.infer<typeof personSchema>;
 /** What changed about the team's people: someone new, someone's role, someone gone. */
@@ -30,10 +30,13 @@ export type TeamPeopleChange = "joined" | "role" | "left";
 export function createTeamPeople(dataDir: string, now: () => number = Date.now) {
   const file = join(dataDir, TEAM_PEOPLE_FILE);
   let people: TeamPerson[] = [];
+  const pendingErasure = new Set<string>();
   try {
     const parsed = fileSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    if (parsed.success) people = parsed.data.people;
-    else console.warn(`team people: ${file} is not a people file; starting fresh`);
+    if (parsed.success) {
+      people = parsed.data.people;
+      for (const email of parsed.data.pendingErasure ?? []) pendingErasure.add(email);
+    } else console.warn(`team people: ${file} is not a people file; starting fresh`);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`team people: ${file} is unreadable; starting fresh`);
   }
@@ -48,7 +51,7 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
   const save = (next: TeamPerson[], required = false) => {
     byKey = null;
     try {
-      writeFileAtomic(file, `${JSON.stringify({ version: 1, people: next })}\n`, { mode: 0o600 });
+      writeFileAtomic(file, `${JSON.stringify({ version: 1, people: next, pendingErasure: [...pendingErasure] })}\n`, { mode: 0o600 });
     } catch (error) {
       if (required) throw error;
       console.warn(`team people: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
@@ -61,12 +64,16 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       const address = ownerEmail(email);
       const at = now();
       const known = people.find((person) => person.email === address);
-      if (known?.leftAt !== undefined) for (const remove of cleanup) remove(address);
+      const returning = known?.leftAt !== undefined || pendingErasure.has(address);
+      if (returning) {
+        for (const remove of cleanup) remove(address);
+        pendingErasure.delete(address);
+      }
       if (known && known.role === role && known.leftAt === undefined && at - known.lastSeenAt < 60_000) return;
       save([
         { email: address, role, firstSeenAt: known && known.leftAt === undefined ? known.firstSeenAt : at, lastSeenAt: at },
         ...people.filter((person) => person.email !== address),
-      ].slice(0, MAX_PEOPLE), known?.leftAt !== undefined);
+      ].slice(0, MAX_PEOPLE), returning);
       if (!known || known.leftAt !== undefined) changed(address, "joined");
       else if (known.role !== role) changed(address, "role");
     },
@@ -75,6 +82,7 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       const address = ownerEmail(email);
       const at = now();
       const known = people.find((person) => person.email === address);
+      pendingErasure.add(address);
       people = [{ email: address, role: known?.role ?? "member", firstSeenAt: known?.firstSeenAt ?? at, lastSeenAt: known?.lastSeenAt ?? at, leftAt: at },
         ...people.filter((person) => person.email !== address)].slice(0, MAX_PEOPLE);
       try {
@@ -82,6 +90,7 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
       } finally {
         if (known?.leftAt === undefined) changed(address, "left");
         for (const remove of cleanup) remove(address);
+        pendingErasure.delete(address);
       }
     },
     /** Required, idempotent erasure. A failed removal must finish before the member can rejoin. */
@@ -95,7 +104,7 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
     },
     gone(email: string): boolean {
       const address = ownerEmail(email);
-      return people.some((person) => person.email === address && person.leftAt !== undefined);
+      return pendingErasure.has(address) || people.some((person) => person.email === address && person.leftAt !== undefined);
     },
     has(email: string): boolean {
       const address = ownerEmail(email);
