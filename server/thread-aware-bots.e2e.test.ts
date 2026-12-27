@@ -530,20 +530,27 @@ describe("start_thread on another model, reporting back", () => {
     }
   }, 60_000);
 
-  it("refuses a stale saved variant and lets the blank chat explicitly replace it", async () => {
+  it("refuses a stale saved variant for a caller that requires it, lets it be replaced, and falls back for any other", async () => {
     const pm = await createBot("Stale variant", "gated");
     try {
       const stale = { instanceId: "reasoning", model: "fake-reasoning-model", variant: "max" };
       expect((await api("PATCH", `/api/bots/${pm.id}/tasks/${pm.threadId}`, { modelSelection: stale })).status).toBe(200);
       await api("POST", "/api/instances/reasoning/refresh-models", {});
-      const created = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "Must not fall back" });
+      const created = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "Must not fall back", requireSavedModel: true });
       expect(created.status, JSON.stringify(created.body)).toBe(400);
       expect(created.body.error).toContain('variant "max" is not offered');
       expect(await botState(pm.id)).toMatchObject({ newThreadModel: stale, tasks: [{ threadId: pm.threadId }] });
+      const refusedReplacement = await api("POST", `/api/bots/${pm.id}/tasks`, { requireSavedModel: true, replacementModelSelection: { ...stale, variant: "nope" } });
+      expect(refusedReplacement.status, JSON.stringify(refusedReplacement.body)).toBe(400);
+      expect(refusedReplacement.body.error).toContain('variant "nope" is not offered');
       const replacementModelSelection = { ...stale, variant: "high" };
       const recovered = await api("POST", `/api/bots/${pm.id}/tasks`, { replacementModelSelection });
       expect(recovered.status, JSON.stringify(recovered.body)).toBe(201);
       expect(recovered.body.task).toMatchObject({ modelSelection: replacementModelSelection, approvalMode: "ask" });
+      expect(await botState(pm.id)).toMatchObject({ newThreadModel: stale });
+      const fallback = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "Falls back", select: false });
+      expect(fallback.status, JSON.stringify(fallback.body)).toBe(201);
+      expect(fallback.body.task).toMatchObject({ followsBotModel: true, modelSelection: { instanceId: "gated", model: "claude-sonnet-5" } });
     } finally {
       await cleanup([pm.id]);
     }

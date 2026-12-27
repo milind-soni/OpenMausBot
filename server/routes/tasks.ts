@@ -226,6 +226,8 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.prepare === true && !deps.prepared?.allowed()) return json(res, 200, { prepared: null });
       if (body.select !== undefined && typeof body.select !== "boolean") return json(res, 400, { error: "select must be a boolean" });
       if (body.quiet !== undefined && body.quiet !== true) return json(res, 400, { error: "quiet must be true when given" });
+      if (body.requireSavedModel !== undefined && typeof body.requireSavedModel !== "boolean") return json(res, 400, { error: "requireSavedModel must be a boolean" });
+      const refusesFallback = body.requireSavedModel === true || body.replacementModelSelection !== undefined;
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       // Choosing where its file tools run takes the same authority as editing the bot's folder.
@@ -269,7 +271,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
         if (body.prepare === true) return json(res, 200, { prepared: deps.prepared?.threads.has(existing.threadId) ? existing.threadId : null });
-        if (deps.prepared?.threads.has(existing.threadId)) {
+        if (refusesFallback && deps.prepared?.threads.has(existing.threadId)) {
           const checked = validateStart(existing.modelSelection);
           if (checked && !checked.ok) return json(res, checked.status, refusalBody(checked));
           if (replacement) {
@@ -298,9 +300,11 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         return json(res, 400, { error: "projectId must belong to this bot" });
       }
       const start = deps.newThreadStart(bot);
-      const checked = replacement ? undefined : validateStart(start.modelSelection);
-      if (checked && !checked.ok) return json(res, checked.status, refusalBody(checked));
-      const startsOn = replacement ?? (start.modelSelection && checked?.selection);
+      const checked = replacement ? undefined
+        : refusesFallback ? validateStart(start.modelSelection)
+        : start.modelSelection && checkedModelSelection(start.modelSelection);
+      if (refusesFallback && checked && !checked.ok) return json(res, checked.status, refusalBody(checked));
+      const startsOn = replacement ?? (start.modelSelection && checked?.ok ? checked.selection : undefined);
       const level = replacement || (startsOn && start.approvalMode === "ask") ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,

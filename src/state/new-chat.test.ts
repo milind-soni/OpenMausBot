@@ -37,12 +37,13 @@ function Probe() {
 }
 let root: Root;
 let container: HTMLDivElement;
-let creates: Array<{ projectId?: string; sendId?: string; prepare?: boolean; select?: boolean }>;
+let creates: Array<{ projectId?: string; sendId?: string; prepare?: boolean; select?: boolean; requireSavedModel?: boolean }>;
 let discards: string[];
 let sends: Array<{ threadId?: string; text: string }>;
 let taskPatches: string[];
 let taskPatchBodies: object[];
 let createAnswer: Promise<Response> | null;
+let prepareAnswer: Promise<Response> | null;
 let rejectMessage: boolean;
 let switchAnswer: Promise<Response> | null;
 let patchAnswer: Promise<Response> | null;
@@ -58,6 +59,7 @@ beforeEach(async () => {
   taskPatches = [];
   taskPatchBodies = [];
   createAnswer = null;
+  prepareAnswer = null;
   rejectMessage = false;
   switchAnswer = null;
   patchAnswer = null;
@@ -72,7 +74,7 @@ beforeEach(async () => {
     if (path === "/api/bots/bot/tasks") {
       const body = JSON.parse(String(init?.body));
       creates.push(body);
-      if (body.prepare) return json({ prepared: "early" }, 201);
+      if (body.prepare) return prepareAnswer ?? json({ prepared: "early" }, 201);
       return createAnswer ?? json({ bot: { ...bot("made", ["a", "made"]), messages: [] } }, 201);
     }
     if (path.startsWith("/api/bots/bot/prepared-tasks/") && init?.method === "DELETE") {
@@ -333,7 +335,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
     answer();
     await vi.waitFor(() => expect(sends).toHaveLength(2));
 
-    expect(creates).toEqual([{ projectId: "folder-1", sendId: expect.any(String) }, { projectId: "folder-2", sendId: expect.any(String) }]);
+    expect(creates).toEqual([{ projectId: "folder-1", sendId: expect.any(String), requireSavedModel: true }, { projectId: "folder-2", sendId: expect.any(String), requireSavedModel: true }]);
     expect(creates[0]!.sendId).not.toBe(creates[1]!.sendId);
   });
 
@@ -342,7 +344,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
     send("Hi");
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
-    expect(creates).toEqual([{ projectId: "folder-1", sendId: expect.any(String) }]);
+    expect(creates).toEqual([{ projectId: "folder-1", sendId: expect.any(String), requireSavedModel: true }]);
   });
 
   it("puts a failed first message back in the conversation that was created", async () => {
@@ -603,8 +605,8 @@ describe("a blank chat made ahead while the person types", () => {
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
     expect(creates).toEqual([
-      { projectId: "folder-1", sendId: expect.any(String), select: false, prepare: true },
-      { projectId: "folder-1", sendId: creates[0]!.sendId },
+      { projectId: "folder-1", sendId: expect.any(String), select: false, prepare: true, requireSavedModel: true },
+      { projectId: "folder-1", sendId: creates[0]!.sendId, requireSavedModel: true },
     ]);
     expect(discards).toEqual([]);
   });
@@ -628,6 +630,32 @@ describe("a blank chat made ahead while the person types", () => {
     expect(sends).toEqual([]);
   });
 
+  it("requires the saved model ahead, at the send and at the retry, which carries the replacement", async () => {
+    const refusal = () => Promise.resolve(json({ error: "Saved variant is no longer offered" }, 400));
+    prepareAnswer = refusal();
+    createAnswer = refusal();
+    openBlank();
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    send("Typed it");
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBe("Saved variant is no longer offered"));
+    expect(sends).toEqual([]);
+
+    const replacement = { instanceId: "fake", model: "available" };
+    createAnswer = Promise.resolve(json({ bot: bot("made", ["a", "made"]), task: { threadId: "made" }, replacementApplied: true }, 201));
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: replacement }));
+    flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    const { sendId } = creates[0]!;
+    expect(creates).toEqual([
+      { sendId, select: false, prepare: true, requireSavedModel: true },
+      { sendId, requireSavedModel: true },
+      { sendId, requireSavedModel: true, replacementModelSelection: replacement },
+    ]);
+    expect(sends[0]).toMatchObject({ threadId: "made", text: "Typed it" });
+    expect(discards).toEqual([]);
+  });
+
   it("never sends into the conversation made ahead when the blank chat moves to a folder before the send", async () => {
     openBlank();
     flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
@@ -641,8 +669,8 @@ describe("a blank chat made ahead while the person types", () => {
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
     expect(creates).toEqual([
-      { sendId: expect.any(String), select: false, prepare: true },
-      { projectId: "folder-1", sendId: expect.any(String) },
+      { sendId: expect.any(String), select: false, prepare: true, requireSavedModel: true },
+      { projectId: "folder-1", sendId: expect.any(String), requireSavedModel: true },
     ]);
     expect(creates[1]!.sendId).not.toBe(creates[0]!.sendId);
   });
@@ -656,7 +684,7 @@ describe("a blank chat made ahead while the person types", () => {
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
     expect(discards).toEqual([]);
-    expect(creates[1]).toEqual({ projectId: "folder-1", sendId: creates[0]!.sendId });
+    expect(creates[1]).toEqual({ projectId: "folder-1", sendId: creates[0]!.sendId, requireSavedModel: true });
   });
 
   it("makes nothing ahead for a bot whose blank chat is not open", async () => {
