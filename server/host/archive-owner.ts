@@ -15,6 +15,12 @@ export function archiveOwner(turn: ArchiveTurn, request: Request | undefined, ru
   return writer && writer === author ? writer : undefined;
 }
 
+export function ownersRoutine(routine: Readonly<Routine> | undefined,
+  authors: ReturnType<typeof import("../cloud-lending.ts").createCloudRoutineAuthors> | null, owner: string | null | undefined): boolean {
+  if (!routine || !authors || !owner) return false;
+  return authors.authored(routine.id, routine) || (authors.writer(routine.id) === owner && !authors.recorded(routine.id));
+}
+
 export function ownerRun(run: RoutineRun | null | undefined, threadId: string, taskRun: string | undefined,
   authors: Pick<ReturnType<typeof import("../cloud-lending.ts").createCloudRoutineAuthors>, "authored"> | null | undefined,
   held: (id: string) => Readonly<Routine> | undefined): boolean {
