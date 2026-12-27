@@ -2388,6 +2388,7 @@
   "settings.talk.keyAria": "说话快捷键",
   "settings.talk.taken": "{key} 已被其他应用占用。请换一个快捷键。",
   "settings.talk.failed": "无法更改此项。请重试。",
+  "settings.point.title": "屏幕提问",
   "updatesConsent.title": "要接收 MausBot 的更新吗？",
   "updatesConsent.body": "我们会通过邮件向你介绍新功能和技巧，大约每月两次。你可以随时退订。",
   "updatesConsent.yes": "好，给我发送更新",
