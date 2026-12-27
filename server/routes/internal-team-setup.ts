@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { TeamSetupRequest } from "../../shared/team-setup.ts";
 import type { DecisionRow } from "../decision-log.ts";
 import type { BotRecord } from "../store.ts";
 import type { TeamSetupRequestService } from "../team-setup-requests.ts";
@@ -12,6 +13,8 @@ export interface InternalTeamSetupDeps {
   bot(): TeamSetupChiefBot | null | undefined;
   connectorThread(botId: string, threadId: string): { group?: unknown } | null | undefined;
   canCommit(): boolean;
+  /** Why whoever is behind this turn may not have a setup done, in words for the bot, or null. */
+  refusal?(request: TeamSetupRequest): string | null;
   teamSetupRequests: Pick<TeamSetupRequestService, "submit" | "submitDeletion">;
   appendDecision(row: Omit<DecisionRow, "at">): void;
 }
@@ -33,7 +36,7 @@ type SubmissionResult = Awaited<ReturnType<TeamSetupRequestService["submit"]>>;
 
 /** Submits Chief team-setup and bot-deletion requests and logs the authorization decision. */
 export function createInternalTeamSetupRoutes(deps: InternalTeamSetupDeps): RouteHandler {
-  const { readBody, threadId, bot, connectorThread, canCommit, teamSetupRequests, appendDecision } = deps;
+  const { readBody, threadId, bot, connectorThread, canCommit, refusal, teamSetupRequests, appendDecision } = deps;
 
   async function handleSubmission(
     res: Parameters<RouteHandler>[0]["res"],
@@ -68,7 +71,7 @@ export function createInternalTeamSetupRoutes(deps: InternalTeamSetupDeps): Rout
       const parsed = teamSetupSchema.safeParse(await readBody());
       if (!parsed.success) return json(res, 400, { error: "Invalid team setup request" });
       return handleSubmission(res, json, "set_up_team", (chief, from) =>
-        teamSetupRequests.submit({ botId: chief.id, threadId, plan: parsed.data.plan, canCommit, ...from }),
+        teamSetupRequests.submit({ botId: chief.id, threadId, plan: parsed.data.plan, canCommit, ...(refusal ? { refusal } : {}), ...from }),
       );
     }
 
@@ -82,6 +85,7 @@ export function createInternalTeamSetupRoutes(deps: InternalTeamSetupDeps): Rout
           targetBotId: parsed.data.targetBotId,
           reason: parsed.data.reason,
           canCommit,
+          ...(refusal ? { refusal } : {}),
           ...from,
         }),
       );

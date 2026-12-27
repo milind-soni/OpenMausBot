@@ -92,7 +92,7 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
   }
 
   /** Every change the call asked for, checked; when any fails, every problem and nothing changed. */
-  function checked(from: BotRecord, body: Record<string, unknown>): { changes: Checked[] } | Result {
+  function checked(from: BotRecord, body: Record<string, unknown>, editRefusal: (botId: string) => string | null): { changes: Checked[] } | Result {
     const asked = body.changes;
     if (!Array.isArray(asked) || !asked.length) return { status: 400, body: { error: "changes must list at least one { bot_id, skill_name, on }" } };
     if (asked.length > TEAMMATE_SKILL_CHANGES_MAX) return { status: 400, body: { error: `changes can list at most ${TEAMMATE_SKILL_CHANGES_MAX} skills in one call` } };
@@ -110,6 +110,8 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
       const target = store.bot(botId);
       if (!target) { problems.push(`${botId}: no such bot; copy its id from list_bots`); continue; }
       if (target.id === from.id) { problems.push(`${target.name}: that is you; turn your own skills on or off with action enable or disable`); continue; }
+      const barred = editRefusal(target.id);
+      if (barred) return { status: 403, body: { error: barred } };
       const refused = deps.refusal(from.id, target.id);
       if (refused) { problems.push(`${target.name}: ${refused}`); continue; }
       const action = entry.on ? "enable" as const : "disable" as const;
@@ -147,11 +149,11 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
   }
 
   /** skill_manage action "teammates", from a Chief of Staff. */
-  function stage(from: BotRecord, threadId: string, body: Record<string, unknown>, direct: DirectApply | null): Result {
+  function stage(from: BotRecord, threadId: string, body: Record<string, unknown>, direct: DirectApply | null, editRefusal: (botId: string) => string | null = () => null): Result {
     if (!chiefLevel(from)) return { status: 403, body: { error: "Only a Chief of Staff can change its teammates' skills. Turn your own on or off with action enable or disable." } };
     const mode = deps.mode?.() ?? "apply";
     if (mode === "off") return { status: 403, body: { error: TEAMMATE_SKILLS_OFF } };
-    const asked = checked(from, body);
+    const asked = checked(from, body, editRefusal);
     if ("status" in asked) return asked;
     // In a room, always the card: words a teammate posted there must not change bots' skills by themselves. With the
     // server set to "ask", always the card too, at every approval level.
@@ -235,7 +237,7 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
       const target = store.bot(change.botId);
       const current = target ? deps.skill(target, change.name) : undefined;
       return !current || current.kind === "fixed" || current.enabled !== (change.action === "enable") || current.text === null
-        || skillContentSha256({ kind: current.kind, text: current.text }) !== change.contentSha256;
+        || skillContentSha256({ ...current, text: current.text }) !== change.contentSha256;
     });
     if (!changes.length || moved) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
     const undone = turnAll(steps(changes, true));

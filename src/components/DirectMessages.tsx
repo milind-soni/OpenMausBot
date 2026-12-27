@@ -1,129 +1,36 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { closeInbox, openInboxWork } from "@/state/inbox";
 import { Share, ArrowLeft, ArrowUp, AtSign, Lock, MessageCircle, Search, UserPlus, X } from "lucide-react";
-import type { DirectChat, DirectMessage, DirectPage } from "../../shared/direct-messages";
+import type { DirectChat, DirectMessage } from "../../shared/direct-messages";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { WindowDragStrip } from "./DesktopCapabilities";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { listenLiveFrames } from "@/lib/live-events";
-import { randomUuid } from "@/lib/random-uuid";
+import { useTeamShell } from "@/lib/team-shell";
 import { imeComposing, sendsMessage, useSendKey } from "@/lib/send-key";
 import { api } from "@/state/api";
+import { DIRECT_PATH, useDirectUpdates } from "@/state/direct-chats";
 import { useTeamPeople, type TeamPerson } from "@/state/team-people";
 import { PersonFace } from "./TeamOwner";
 import { HereDot } from "./TeamPresence";
+import { TeamDirect } from "./lazy-views";
+import { useDirectThread, type DirectDraft } from "./team/use-direct-thread";
 
-const path = "/api/team/direct";
-const post = (body: object) => api(path, { method: "POST", body: JSON.stringify(body) });
+const path = DIRECT_PATH;
 const time = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const icon = "ui-icon-button size-9 shrink-0 hover:bg-raised max-md:size-11";
-type Draft = { text: string; nonce: string; sending?: boolean; failed?: boolean };
-
-function useUpdates(refresh: () => void) {
-  useEffect(() => {
-    const load = () => { if (!document.hidden) refresh(); };
-    const stop = listenLiveFrames({
-      onFrame: (frame) => { if (frame.kind === "team.direct" || frame.kind === "hello" || frame.kind === "team.people") load(); },
-      onMissedFrames: load,
-    });
-    load();
-    document.addEventListener("visibilitychange", load);
-    window.addEventListener("focus", load);
-    return () => {
-      stop();
-      document.removeEventListener("visibilitychange", load);
-      window.removeEventListener("focus", load);
-    };
-  }, [refresh]);
-}
 
 function DirectThread({ person, draft, update, share }: {
   share: (text: string) => void;
   person: TeamPerson;
-  draft?: Draft;
-  update: (next?: Draft) => void;
+  draft?: DirectDraft;
+  update: (next?: DirectDraft) => void;
 }) {
   const sendKey = useSendKey();
   const peer = person.email;
-  const url = path + "?peer=" + encodeURIComponent(peer);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const log = useRef<HTMLDivElement>(null);
-  const [page, setPage] = useState<DirectPage>();
-  const [failed, setFailed] = useState(false);
-  const [older, setOlder] = useState(false);
-  const version = useRef(0);
-  const read = useRef(0);
-  const pinned = useRef(true);
-  const restore = useRef<number | null>(null);
-  const load = useCallback(async () => {
-    const request = ++version.current;
-    try {
-      const next = await api<DirectPage>(url, { background: true });
-      if (request !== version.current) return;
-      setFailed(false);
-      setPage(prev => {
-        if (!prev || !next.earlier || !next.messages.length) return next;
-        const first = next.messages[0]!.id;
-        const overlap = prev.messages.some(message => message.id === first);
-        return overlap ? { earlier: prev.earlier, messages: [...prev.messages.filter(message => message.id < first), ...next.messages] } : next;
-      });
-    } catch {
-      if (request === version.current) setFailed(true);
-    }
-  }, [url]);
-  useUpdates(load);
-  useEffect(() => { field.current?.focus(); return () => { version.current++; }; }, []);
-  useLayoutEffect(() => {
-    const input = field.current;
-    if (input) {
-      input.style.height = "auto";
-      input.style.height = input.scrollHeight + "px";
-    }
-  }, [draft?.text]);
-  const earlier = async () => {
-    if (!page || older) return;
-    setOlder(true);
-    try {
-      const more = await api<DirectPage>(url + "&before=" + page.messages[0]!.id);
-      if (log.current) restore.current = log.current.scrollHeight - log.current.scrollTop;
-      setPage(current => current && ({ earlier: more.earlier, messages: [...more.messages, ...current.messages] }));
-      setFailed(false);
-    } catch { setFailed(true); }
-    finally { setOlder(false); }
-  };
-  const acknowledge = () => {
-    const last = page?.messages.at(-1);
-    if (!last || !pinned.current || document.hidden || last.id <= read.current || !page?.messages.some(m => !m.mine)) return;
-    read.current = last.id;
-    void post({ peer, through: last.id }).catch(() => { read.current = 0; });
-  };
-  useLayoutEffect(() => {
-    const el = log.current;
-    if (!el || !page) return;
-    if (restore.current !== null) {
-      el.scrollTop = el.scrollHeight - restore.current;
-      restore.current = null;
-    } else if (pinned.current) el.scrollTop = el.scrollHeight;
-    acknowledge();
-  }, [page]);
-  const send = async () => {
-    if (!draft?.text.trim() || draft.sending) return;
-    update({ ...draft, failed: false, sending: true });
-    try {
-      await post({ peer, text: draft.text, nonce: draft.nonce });
-      update();
-      pinned.current = true;
-      if (field.current) void load();
-    } catch { update({ ...draft, sending: false, failed: true }); }
-    field.current?.focus();
-  };
+  const { field, log, page, failed, older, load, earlier, scrolled, write, send } = useDirectThread(peer, draft, update);
   return <div className="mx-auto flex min-h-0 w-full max-w-[768px] flex-1 flex-col">
-    <div ref={log} role="log" aria-label={person.name} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4" onScroll={e => {
-      const el = e.currentTarget;
-      pinned.current = el.scrollHeight - el.clientHeight - el.scrollTop < 36;
-      acknowledge();
-    }}>
+    <div ref={log} role="log" aria-label={person.name} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4" onScroll={scrolled}>
       {page?.earlier && <button type="button" onClick={earlier} disabled={older} className="mx-auto block rounded-lg px-3 py-2 text-[13px] text-ink-secondary hover:bg-raised">{t(older ? "direct.loading" : "direct.earlier")}</button>}
       {!page && !failed && <p role="status" className="text-center text-[13px] text-ink-secondary">{t("direct.loading")}</p>}
       {page && !page.messages.length && <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
@@ -153,7 +60,7 @@ function DirectThread({ person, draft, update, share }: {
       <textarea ref={field} rows={1} maxLength={8000} readOnly={draft?.sending} value={draft?.text ?? ""}
         aria-label={t("direct.start", { name: person.name })} placeholder={t("direct.start", { name: person.name })}
         className="max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] leading-[22px] outline-none"
-        onChange={e => update({ text: e.target.value, nonce: randomUuid() })}
+        onChange={e => write(e.target.value)}
         onKeyDown={e => {
           if (sendsMessage(e.nativeEvent, sendKey) && !window.matchMedia("(pointer: coarse)").matches) {
             e.preventDefault();
@@ -177,7 +84,7 @@ function useConversations(people: TeamPerson[], query = "") {
       if (id === version.current) { setChats(result.chats); setFailed(false); }
     } catch { if (id === version.current) setFailed(true); }
   }, []);
-  useUpdates(load);
+  useDirectUpdates(load);
   const index = new Map(chats.map(chat => [chat.email, chat]));
   const unread = chats.some(chat => chat.unread);
   const filter = query.trim().toLowerCase();
@@ -272,11 +179,14 @@ function Directory({ people, open }: { people: TeamPerson[]; open: (peer: string
 }
 
 function Conversations({ people, active }: { people: TeamPerson[]; active: boolean }) {
-  const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({});
+  const [drafts, setDrafts] = useState<Record<string, DirectDraft | undefined>>({});
   const peer = useStoreSelector(s => s.directPeer);
-  const dispatch = useStoreDispatch();
-  if (!active) return null;
-  const selected = people.find(p => !p.you && p.email === peer);
+  const dispatch = useStoreDispatch(), shell = useTeamShell();
+  const selected = people.find(p => !p.you && p.email === peer), nobody = shell && active && !selected;
+  useEffect(() => { if (nobody) dispatch({ type: "showChat" }); }, [nobody, dispatch]);
+  if (!active || nobody) return null;
+  if (shell && selected) return <TeamDirect key={selected.email} person={selected} draft={drafts[selected.email]}
+    update={value => setDrafts(old => ({ ...old, [selected.email]: value }))} />;
   const open = (email?: string) => dispatch({ type: "showDirect", peer: email });
   const back = () => selected ? open() : dispatch({ type: "showChat" });
   return <main data-direct-messages className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-app text-ink"
@@ -309,6 +219,6 @@ export function DirectMessages({ teamId, active }: { teamId: string; active: boo
   const team = useTeamPeople();
   const dispatch = useStoreDispatch();
   useEffect(() => { if (active && team && !team.directMessages) dispatch({ type: "showChat" }); }, [team, active, dispatch]);
-  if (!team?.directMessages) return active ? <main role="status" className="flex-1 p-8 text-ink-secondary">{t("direct.loading")}</main> : null;
+  if (!team?.directMessages) return active ? <main role="status" className="flex-1 bg-app p-8 text-ink-secondary">{t("direct.loading")}</main> : null;
   return <Conversations key={JSON.stringify([teamId, team.me?.email])} people={team.people} active={active} />;
 }

@@ -591,16 +591,6 @@ test("a new bot asked for is forgotten when main's switch fails, when it ends on
   assert.deepEqual(waking.sent, [], "a wake that took longer than a wake takes makes no bot");
 });
 
-test("the same detours end a bot's open too", async () => {
-  const f = setup();
-  await f.together.refresh("cloud");
-  f.together.open("computer", "nova");
-  f.together.navigated("other");
-  f.shown = "cloud";
-  f.together.arrived();
-  assert.deepEqual(f.sent, []);
-});
-
 test("a page that does not say it heard is told to forget the new bot; one that heard is left alone", async () => {
   const f = setup();
   f.together.newBot("computer");

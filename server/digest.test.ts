@@ -237,6 +237,12 @@ describe("digestPromptLine", () => {
     expect(line.endsWith("]")).toBe(true);
     expect(line).not.toContain("\n");
   });
+
+  it("tells the bot that a turn failed, but not why where an outside caller could have it repeated", () => {
+    const failed: TurnDigest = { ...base, tools: [], memory: [], reply: "", error: "OpenAI HTTP 401: Incorrect API key provided: sk-fixt**-key" };
+    expect(digestPromptLine(failed, "Dev")).toContain("turn failed: OpenAI HTTP 401: Incorrect API key");
+    expect(digestPromptLine(failed, "Dev", true)).toMatch(/^\[What Dev did in an earlier turn: · turn failed: the cause is not shown here · /);
+  });
 });
 
 describe("coverageForDriver", () => {

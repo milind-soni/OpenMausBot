@@ -21,6 +21,12 @@
     @slot;
   }
 }
+/* What every mode shares, drawn as a team's own layout draws it. */
+@custom-variant team-look {
+  :root[data-team-layout] & {
+    @slot;
+  }
+}
 
 /* Inline mentions keep the surrounding font metrics, including in the
    textarea mirror. No padding/border/font-weight changes that shift the caret. */
@@ -207,6 +213,7 @@
   --color-bubble-user: #5a5a5a;
   --color-success: #38d591;
   --color-danger: #ff5667;
+  --color-danger-fill: #cd2834;
   --color-warning: #ff9800;
 
   --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont,
@@ -240,6 +247,12 @@
   --chat-column-max: 45rem;
   /* Menus; a phone rounds them like its sheets. */
   --radius-menu: 12px;
+  --menu-pad: 6px;
+  --menu-gap: 4px;
+  --menu-rule: 0px;
+  --menu-row: 30px;
+  --menu-row-line: 18px;
+  --menu-row-radius: var(--radius-md);
   /* One set of timings for menus, popovers, dialogs and hover (MenuMotion.tsx). A menu or popover enters over
      100ms on a strong ease-out from 40% opacity, so its first painted frame is already mostly there; a context menu
      and a dialog cut in on one frame; nothing animates out; a row's hover fill is a hard cut and a pill's tint is
@@ -251,6 +264,31 @@
 }
 :root[data-font] {
   --tracking-ui: 0;
+}
+/* Every menu of a team's own layout has the account menu's rhythm. */
+:root[data-team-layout] {
+  --menu-pad: 4px;
+  --menu-gap: 0px;
+  --menu-rule: 4px;
+  --menu-row: 32px;
+  --menu-row-line: 20px;
+  --menu-row-radius: var(--radius-lg);
+}
+/* Under a finger every row of those menus is 44 high, and so is the reach of the buttons under a message. */
+@media (hover: none), (pointer: coarse) {
+  :root[data-team-layout] [role="menu"] [role^="menuitem"] { min-height: 44px; }
+  :root[data-team-layout] [data-message-versions] > button,
+  :root[data-team-layout] [data-message-actions] > :is(button, span[aria-hidden]),
+  :root[data-team-layout] [data-message-actions] > div:not([role]) > button {
+    position: relative;
+    min-width: 44px;
+    min-height: 28px;
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -8px 0;
+    }
+  }
 }
 :root[data-chat-width="wide"] {
   --chat-bubble-max: 64rem;
@@ -1588,7 +1626,7 @@
 }
 /* A short line keeps the tight chat bubble; a structured reply gets room to breathe. */
 [data-chat-bubble="simple"]:has(> .chat-md > :is(.md-heading, ul, ol, blockquote), > .chat-md pre) {
-  padding: 12px 16px;
+  padding: var(--chat-reply-pad, 12px 16px);
 }
 /* A reply's table, task list and files stand on the thread as cards in the thread's own tone, with a 0.5px edge. One
    still inside a bubble (a reply that is arriving, Advanced mode) is a smaller card nested in it. */
@@ -1622,7 +1660,7 @@
 [data-reply-card] [data-table-card],
 [data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item),
 [data-reply-blocks] [data-files-card] {
-  border-radius: var(--radius-2xl);
+  border-radius: var(--chat-card-radius, var(--radius-2xl));
 }
 [data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item),
 [data-reply-blocks] [data-files-card] {
@@ -2512,6 +2550,10 @@ body {
 .glass-bar[data-chathead-float]::before {
   content: none;
 }
+@property --scroller-top-mask {
+  syntax: "*";
+  inherits: false;
+}
 .glass-scroller[data-top-fade] {
   /* The fade runs from the bar's bottom edge to --top-rest below it, where the first row rests: a row is gone before
      it reaches the pill's row, so nothing reads under or beside the pill. */
@@ -2527,7 +2569,7 @@ body {
 }
 /* While the header has faded (the person is reading back up), its band is free: the transcript runs up to the top
    edge and fades over the last --top-fade only, instead of vanishing into an empty strip where the header sat. */
-[data-glass-frame]:has([data-chathead-faded]) .glass-scroller[data-top-fade] {
+[data-glass-frame][data-chathead-faded] .glass-scroller[data-top-fade] {
   --scroller-top-mask: linear-gradient(to bottom, transparent, #000 var(--top-fade));
 }
 @media (max-width: 767.98px) {
@@ -2623,6 +2665,235 @@ body {
 .chat-column-dock {
   margin-inline: auto;
   max-width: calc(var(--chat-column-max) + 2rem);
+}
+
+/* Setup steps that Settings draws small and wide, on the team's own page: in the middle, at the team's sizes, and
+   without blue, which means unread there. */
+[data-team-steps] {
+  text-align: center;
+}
+[data-team-steps] .flex-wrap {
+  justify-content: center;
+}
+[data-team-steps] :is(form, [data-device-sign-in] > div) {
+  text-align: start;
+}
+[data-team-steps] [data-device-sign-in] > div {
+  border-radius: var(--radius-xl);
+  padding: 1rem;
+}
+[data-team-steps] :is(p, label) {
+  font-size: 13px;
+  line-height: 1.25rem;
+}
+[data-team-steps] :is(.ui-button, .bg-accent, .bg-control) {
+  min-height: 2.25rem;
+  padding-inline: 1rem;
+  border-radius: 9999px;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.25rem;
+}
+[data-team-steps] .bg-accent {
+  background: var(--color-ink);
+  color: var(--color-app);
+}
+[data-team-steps] .bg-accent > svg:not(.animate-spin) {
+  display: none;
+}
+[data-team-steps] .bg-control {
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+}
+[data-team-steps] .w-full {
+  width: fit-content;
+  margin-inline: auto;
+}
+[data-team-steps] label {
+  padding-inline-start: 0.5rem;
+  font-weight: 400;
+  color: var(--color-ink-secondary);
+}
+[data-team-steps] input {
+  height: 2.25rem;
+  font-size: 15px;
+}
+@media (hover: none), (pointer: coarse) {
+  [data-team-steps] :is(.ui-button, .bg-accent, .bg-control) {
+    min-height: 2.75rem;
+  }
+  [data-team-steps] input {
+    height: 2.75rem;
+    font-size: 16px;
+  }
+  [data-team-steps] [data-device-sign-in] > div button {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+}
+
+/* Forced colours drop fills and shadows, keep an icon's own grey, and paint the page's colour behind words that stand on
+   a fill. So in the team layout a switch, a dot, a button's edge and a chosen or highlighted row use system colours. */
+@media (forced-colors: active) {
+  :root[data-team-layout] svg {
+    color: inherit;
+  }
+  :root[data-team-layout] :is(button.rounded-full, [data-ask-choice], [data-ask-card] form, [data-look="composer"]) {
+    border-width: 1px;
+  }
+  :root[data-team-layout] span:is(.bg-accent, .bg-success):empty {
+    background: CanvasText;
+    outline: 2px solid Canvas;
+  }
+  :root[data-team-layout] [data-color] > span {
+    --color-ink: CanvasText;
+    --color-menu: Canvas;
+    forced-color-adjust: none;
+  }
+  :root[data-team-layout] [data-switch] {
+    forced-color-adjust: none;
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  :root[data-team-layout] [data-switch] > span {
+    background: CanvasText;
+  }
+  :root[data-team-layout] [data-switch][aria-checked="true"] {
+    background: Highlight;
+  }
+  :root[data-team-layout] [data-switch][aria-checked="true"] > span {
+    background: HighlightText;
+  }
+  :root[data-team-layout] :is(
+    :is([data-team-row], [data-settings-page])[aria-current],
+    [data-found][aria-selected="true"],
+    [data-select-menu] [data-active],
+    [role="menu"] :is(button, [role^="menuitem"]):is(:hover, :focus-visible):not(:disabled),
+    [data-cloud-choice][aria-expanded="true"],
+    label:has(> [type="radio"]:checked)
+  ) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline-color: Highlight;
+    outline-offset: 2px;
+    & :not(:empty) {
+      background-color: transparent;
+      color: inherit;
+    }
+  }
+}
+
+/* A chat in the team layout: `data-team-chat` on its <main>. The column fills the chat to 16px from its edges, a short
+   conversation rests on the composer, and only bubbles stand out. */
+:root:not([data-chat-width]) [data-team-chat] {
+  --chat-column-max: 65rem;
+}
+[data-team-chat] {
+  --chat-reply-pad: 8px 12px;
+  --chat-card-radius: 18px;
+}
+[data-team-chat] .chat-md li > :is(ul, ol) {
+  margin-top: 4px;
+}
+[data-team-chat] .glass-scroller-content.chat-column {
+  min-height: 100%;
+  justify-content: flex-end;
+}
+[data-team-chat] .bubble-pad {
+  padding: 8px 12px;
+}
+[data-team-chat] [data-look="composer"] textarea:placeholder-shown,
+[data-team-chat] [data-look="composer"] textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-team-chat] :is([data-day-line], [data-unread-line] > span:not([data-unread-rule])) {
+  font-size: 13px;
+  font-weight: inherit;
+  line-height: 20px;
+}
+[data-team-chat] [data-inbox-line] {
+  margin-bottom: -16px;
+  padding-inline-start: 12px;
+}
+[data-team-chat] :is([data-inbox-line], [data-relay] > span) {
+  font-size: 13px;
+  line-height: 20px;
+}
+[data-team-chat] [data-day-line] {
+  color: var(--color-ink-tertiary);
+}
+[data-team-chat] [data-unread-line] {
+  justify-content: center;
+}
+[data-team-chat] [data-unread-rule] {
+  display: none;
+}
+[data-team-chat] [data-applied-change] {
+  padding-inline: 12px;
+}
+[data-team-chat] [data-change-mark] {
+  display: none;
+}
+[data-team-chat] [data-change-action] {
+  padding-inline: 6px;
+  font-size: 13px;
+}
+[data-team-chat] [data-change-action]:not(:focus-visible) {
+  box-shadow: none;
+}
+[data-with-people] [data-chat-bubble] .mention-highlight {
+  color: inherit;
+  background: none;
+  font-weight: 500;
+  text-decoration: none;
+}
+/* A chat with people has no bot's colour to send in, and blue is only for what is unread. */
+[data-with-people] :is([data-composer-send], [data-composer-end], [data-call-button]) {
+  --color-accent: var(--color-ink);
+  --color-accent-ink: var(--color-app);
+}
+@media (max-width: 480px) {
+  [data-team-chat] [data-ask-actions] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: stretch;
+  }
+  [data-team-chat] [data-ask-actions] > :first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  [data-team-chat] :is([data-composer-plus], [data-composer-send], [data-composer-end], [data-call-button]) {
+    position: relative;
+  }
+  [data-team-chat] :is([data-composer-plus], [data-composer-send], [data-composer-end], [data-call-button])::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+  [data-team-chat] [data-inbox-line] button {
+    margin-block: -16px -4px;
+    padding-block: 16px 4px;
+  }
+  [data-team-chat] [data-approval-row] button {
+    position: relative;
+  }
+  [data-team-chat] [data-approval-row] button::after {
+    content: "";
+    position: absolute;
+    inset: -14px 0 -2px;
+  }
+  [data-team-chat] .chat-code-block pre {
+    padding-top: 44px;
+  }
+  [data-team-chat] [data-code-plate] {
+    inset: 0 0 auto auto;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   .glass-bar::before {
@@ -3640,7 +3911,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   *::before,
   *::after {
     animation: none !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
@@ -4143,6 +4414,10 @@ button:disabled.bg-danger {
   }
   :where(code, pre, kbd, samp, .font-mono) {
     letter-spacing: 0;
+  }
+  /* To a browser an empty field with dir="auto" reads left to right on any page, its placeholder and caret included. */
+  :root[dir="rtl"] :is(input, textarea)[dir="auto"]:placeholder-shown {
+    direction: rtl;
   }
 }
 

@@ -49,7 +49,7 @@ beforeAll(() => {
 afterAll(async () => { await removeTempDir(scratch); });
 
 describe.each(ENGINES.map((driver) => ({ driver, kind: driver.driverKind })))("$kind streams each reply message under its own id", ({ driver }) => {
-  it.each(CASES.map((entry) => ({ entry, name: entry.name })))("$name", async ({ entry }) => {
+  const open = async (cadence: string) => {
     const home = mkdtempSync(join(scratch, `${driver.driverKind}-`));
     const instance = await driver.create({
       instanceId: `live-reply-${driver.driverKind}`,
@@ -58,23 +58,36 @@ describe.each(ENGINES.map((driver) => ({ driver, kind: driver.driverKind })))("$
       environment: {
         HOME: home, USERPROFILE: home, HERMES_HOME: join(home, ".hermes"), CLINE_DATA_DIR: join(home, "cline"), CLINE_PROVIDER: "openai-compatible", CLINE_MODEL: "fixture-model", CLINE_API_KEY: "fixture-only", KIMI_CODE_HOME: join(home, ".kimi"),
         OPENMAUSBOT_PROBE_LOCAL_INJECT: "0", OPENCODE_API_KEY: "fixture-only", DEEPSEEK_API_KEY: "fixture-only", KIRO_API_KEY: "fixture-only", FAKE_ACP_AUTOPILOT: "1",
-        FAKE_STREAM_SCRIPT: scripts, FAKE_STREAM_CADENCE: entry.action === "stop" ? "6:5" : "7:0",
+        FAKE_STREAM_SCRIPT: scripts, FAKE_STREAM_CADENCE: cadence,
       },
       config: { cli: FAKE_CLI, fullAuto: true },
     });
+    return { home, instance };
+  };
+  /** The cases are one chat's messages, so the engine starts once for them all. A case that fails leaves the next one a new chat. */
+  let chat: Awaited<ReturnType<typeof open>> | undefined;
+  afterAll(async () => { await chat?.instance.dispose(); });
+
+  it.each(CASES.map((entry) => ({ entry, name: entry.name })))("$name", async ({ entry }) => {
+    // The reply to stop streams slowly, a pace the fake takes as it starts.
+    const stop = entry.action === "stop";
+    const used = stop ? await open("6:5") : chat ?? await open("7:0");
+    chat = stop ? chat : undefined;
+    const { home, instance } = used;
     const recorder = recordEvents(instance.adapter);
     try {
-      const { turnId } = await instance.adapter.sendTurn({ threadId: `live-${entry.name}`, text: `Please answer ${entry.marker}`, cwd: home, approvalMode: "full" });
-      if (entry.action === "stop") {
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "live-reply", text: `Please answer ${entry.marker}`, cwd: home, approvalMode: "full" });
+      if (stop) {
         await recorder.until((event) => event.type === "content.delta" && event.turnId === turnId);
-        await instance.adapter.interruptTurn(`live-${entry.name}`);
+        await instance.adapter.interruptTurn("live-reply");
       }
       await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 30_000);
       const events = recorder.events.filter((event): event is RuntimeEvent => event.turnId === turnId);
-      expect(replyProblems(events, caseTokens(entry), { stopped: entry.action === "stop" })).toEqual([]);
+      expect(replyProblems(events, caseTokens(entry), { stopped: stop })).toEqual([]);
+      if (!stop) chat = used;
     } finally {
       recorder.stop();
-      await instance.dispose();
+      if (chat !== used) await instance.dispose();
     }
   }, 60_000);
 });

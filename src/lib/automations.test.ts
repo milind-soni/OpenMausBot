@@ -133,6 +133,7 @@ describe("status: Working, Paused, Needs you", () => {
     expect(statusWord(automationStatus(failedOnce, NOW))).toBe("Didn't finish");
     expect(statusLine(failedOnce, NOW)).toBe("Didn't finish · last ran today 9:00 AM ✗");
     expect(statusLine(failedOnce, NOW, false), "a card with a status chip leaves the word out of its line").toBe("last ran today 9:00 AM ✗");
+    expect(statusWord(automationStatus({ ...failedOnce, runs: [run("cancelled", at(0, 9))] }, NOW)), "one that was stopped did not finish either").toBe("Didn't finish");
     expect(orderAutomations([once(at(-1, 9)), automation([], { id: "p", enabled: false })]).map((item) => item.id)).toEqual(["p", `once-${at(-1, 9)}`]);
   });
 
@@ -223,6 +224,7 @@ describe("order and the grey line", () => {
     expect(statusLine(automation([]), NOW)).toBe("First run Monday 9:00 AM");
     expect(statusLine(automation([], { nextRunAt: at(1, 9) }), NOW)).toBe("First run tomorrow 9:00 AM");
     expect(statusLine(automation([], { enabled: false }), NOW)).toBe("Paused · hasn't run yet");
+    expect(statusLine(automation([], { schedule: { type: "once", at: at(0, 9) }, nextRunAt: at(0, 9) }), NOW), "one that waits for its bot has no next time").toBe("On · hasn't run yet");
     expect(statusLine(automation([run("completed", at(-1, 9))], { enabled: false }), NOW)).toBe("Paused · last ran yesterday");
   });
 

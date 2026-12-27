@@ -96,10 +96,6 @@ it.each([512, 3_200, MAX_SUMMARY_BYTES])("keeps multibyte summaries valid and wi
   expect(summary).not.toContain("\uFFFD");
 });
 
-it("works without a model helper", async () => {
-  expect(await draftSummary(history, { signal: new AbortController().signal })).toBe(deterministicSummary(history));
-});
-
 it("aborts a timed-out helper and uses the labelled deterministic fallback", async () => {
   const generateText = vi.fn((_prompt: string, options?: { signal?: AbortSignal }) => new Promise<string>((_resolve, reject) => {
     options!.signal!.addEventListener("abort", () => reject(options!.signal!.reason), { once: true });

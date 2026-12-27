@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from
 import { AudioLines, Check, ChevronDown, Phone, PhoneOff } from "lucide-react";
 
 import { useShowThreads } from "@/lib/thread-preferences";
-import { openBot, visibleMessages, type Bot } from "@/state/store";
+import { openBot, visibleMessages, type Bot, type Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { isNewChatThread } from "@/state/new-chat";
 import { cn } from "@/lib/cn";
@@ -28,7 +28,7 @@ import { isRoutineApproval, isSkillApproval, pendingApprovals, spokenApprovalPro
 import { titledCard } from "./ApprovalCard";
 import { callStarted } from "@/lib/product-events";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
-import { callCapabilityHelp, type CallCapabilityHelp } from "@/lib/call-capability";
+import { callCapabilityHelp, turnsNeedNewerApp, type CallCapabilityHelp } from "@/lib/call-capability";
 import { onCallStartRequest } from "@/lib/call-start-request";
 import { callSpeechEndFix, callSpeechEndNote, listenKeyId, missingListenKey, speechBridge } from "@/lib/speech";
 import { callPauseMs } from "../../shared/live-call";
@@ -40,9 +40,11 @@ import { MENU_SHEET } from "./menu-recipe";
 import { useRoomSpeech } from "@/lib/use-room-speech";
 import { TurnsCallGuard, turnsCallKey } from "./TurnsCallGuard";
 import { TurnsCallBar } from "./TurnsCallBar";
+import { TurnsCallVoice, turnsPhase, type TurnsPhase as Phase } from "@/lib/turns-call-voice";
+import { onStopPressed } from "@/lib/stop-turn";
+import { liveReplies, liveRepliesLost, onLiveReplies } from "@/state/live-reply";
+import { isStoppedTurnName } from "../../shared/client-cancel";
 import type { KeyId } from "./keys/key-catalog";
-
-type Phase = "listening" | "sending" | "working" | "speaking";
 
 /** `panel`: the small round button beside the bot in its panel, with no chevron. It leaves the composer's + menu to the
  * composer's own button: two buttons answering it would start two calls. */
@@ -138,9 +140,9 @@ export function CallTargetButton({
   const active = onCall || onLiveCall;
   const remoteClient = globalThis.window?.ogb?.remoteClient?.active === true;
   const missingKey = capabilitiesReady ? missingListenKey(capabilities, config) : null;
-  const capabilityHelp = capabilitiesReady && !nativeRoom
-    ? callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingKey)
-    : null;
+  const capabilityHelp = !capabilitiesReady ? null : nativeRoom
+    ? turnsNeedNewerApp(config)
+    : callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingKey);
   const supported = capabilitiesReady && !capabilityHelp;
   const localVoice = localSystemVoiceActive();
   const configured = localVoice || Boolean(config?.tts?.configured);
@@ -148,7 +150,7 @@ export function CallTargetButton({
   const voiceReady =
     localVoice ||
     (configured && (requireExplicitVoices ? everyTargetHasVoice : Boolean(config?.tts?.ready || everyTargetHasVoice)));
-  const turnsCanRun = nativeRoom || !capabilitiesReady || capabilities.dictation.available;
+  const turnsCanRun = !capabilitiesReady || (nativeRoom ? !capabilityHelp : capabilities.dictation.available);
   const mode = effectiveCallMode(useCallMode(), { turnsCanRun, canLive });
   const liveMode = canLive && mode === "live";
   const turnsReady = capabilitiesReady && supported && voiceReady;
@@ -554,12 +556,19 @@ export function CallOverlay({ bot }: { bot: Bot }) {
   );
 }
 
+const isSpokenReply = (message: Message): message is Message & { text: string } =>
+  message.role === "bot" && message.kind === "text" && Boolean(message.text?.trim());
+
 function Call({ bot }: { bot: Bot }) {
   const config = useStoreSelector((state) => state.config);
   const dispatch = useStoreDispatch();
   // One bridge for the whole call: a voice change mid-call must not stop or hear through another.
   const [nativeDirect] = useState(() => globalThis.window?.ogb?.roomSpeech);
   const [bridge] = useState(() => nativeDirect ? undefined : speechBridge(config));
+  /** The native direct mode reads a whole reply once it is saved; every other call reads it as it is written. */
+  const [voice] = useState(() => nativeDirect ? null : new TurnsCallVoice(
+    speaker, () => voiceOptions.current, () => alive.current && currentCall() === bot.id, () => settle.current(),
+  ));
   const speech = useSpeech();
   const initialPhase: Phase = bot.busy && !nativeDirect ? "working" : "listening";
   const [phase, setPhase] = useState<Phase>(initialPhase);
@@ -612,7 +621,7 @@ function Call({ bot }: { bot: Bot }) {
   endpointMs.current = callPauseMs(config?.tts?.callPauseMs);
 
   // A pending conversation switch is a conversation change: hold the native microphone until it lands or fails.
-  useRoomSpeech(nativeDirect, bot.id, bot.threadId, phase === "listening" && !muted && !bot.switchingTo, endpointMs, setNote, true);
+  useRoomSpeech(nativeDirect, bot.id, bot.threadId, phase === "listening" && !muted && !bot.switchingTo, endpointMs, setNote, dispatch, true);
   const hush = useCallback(() => {
     void bridge?.speechStop();
   }, [bridge]);
@@ -630,8 +639,30 @@ function Call({ bot }: { bot: Bot }) {
     });
   }, [bridge, bot.id, move]);
 
-  const playbackRate = useRef(bot.voicePlaybackRate ?? config?.tts?.playbackRate ?? 1);
-  playbackRate.current = bot.voicePlaybackRate ?? config?.tts?.playbackRate ?? 1;
+  const voiceOptions = useRef({ botId: bot.id, voiceId: bot.voice, playbackRate: 1 });
+  voiceOptions.current = { botId: bot.id, voiceId: bot.voice, playbackRate: bot.voicePlaybackRate ?? config?.tts?.playbackRate ?? 1 };
+  const busy = useRef(bot.busy);
+  busy.current = bot.busy;
+  const [askTurn, setAskTurn] = useState(0);
+  const settle = useRef(() => {});
+  settle.current = () => {
+    if (!voice || !alive.current || currentCall() !== bot.id) return;
+    const asking = askedApproval.current;
+    const toAsk = Boolean((approval && approval.requestId !== asking?.requestId) || (question && question.card?.requestId !== askedQuestion.current?.requestId));
+    if (toAsk && !voice.speaking) setAskTurn((turn) => turn + 1);
+    const next = turnsPhase(phaseRef.current, {
+      speaking: voice.speaking,
+      writing: voice.writing,
+      busy: Boolean(bot.busy || asking?.submitted),
+      toAsk,
+      asked: Boolean((asking && !asking.submitted) || askedQuestion.current),
+    });
+    if (next === phaseRef.current) return;
+    const readingAnotherMessage = next === "listening" && speaker.isSpeaking();
+    if (next === "listening" && !readingAnotherMessage) return listen();
+    move(readingAnotherMessage ? "working" : next);
+    hush();
+  };
   const say = useCallback(
     async (text: string) => {
       if (!alive.current || currentCall() !== bot.id) return false;
@@ -640,18 +671,19 @@ function Call({ bot }: { bot: Bot }) {
       // mic.
       move("speaking");
       hush();
-      await speaker.speak(text, { botId: bot.id, voiceId: bot.voice, playbackRate: playbackRate.current });
+      await speaker.speak(text, voiceOptions.current);
       return alive.current && currentCall() === bot.id && sayGeneration.current === mine;
     },
-    [bot.id, bot.voice, hush, move],
+    [bot.id, hush, move],
   );
 
   const sayThenListen = useCallback(
     async (text: string) => {
+      if (voice) return voice.prompt(text);
       const stillMine = await say(text);
       if (stillMine && phaseRef.current === "speaking") listen();
     },
-    [listen, say],
+    [listen, say, voice],
   );
 
   useLayoutEffect(() => {
@@ -659,8 +691,21 @@ function Call({ bot }: { bot: Bot }) {
     return () => {
       alive.current = false;
       sayGeneration.current += 1;
+      voice?.end();
     };
-  }, [bot.id]);
+  }, [bot.id, voice]);
+
+  useEffect(() => {
+    if (!voice) return;
+    const read = () => {
+      voice.streamed(liveReplies(bot.threadId), liveRepliesLost(bot.threadId));
+      if (!busy.current) voice.turnOver();
+    };
+    const offReplies = onLiveReplies(bot.threadId, read);
+    const offStop = onStopPressed((threadId) => { if (threadId === bot.threadId) voice.stopTurn(liveReplies(threadId)); });
+    read();
+    return () => { offReplies(); offStop(); };
+  }, [bot.threadId, voice]);
 
   useEffect(() => {
     if (!bridge) return;
@@ -777,13 +822,30 @@ function Call({ bot }: { bot: Bot }) {
       hush();
     }
     if (resumeAfterRoutine && !approval && !question && !bot.busy) {
-      listen();
+      if (voice) settle.current();
+      else listen();
       return;
     }
     // Nothing may reopen capture or narrate new work while the server is
     // durably settling this exact decision.
     if (askedApproval.current?.submitted) return;
-    if (approval && askedApproval.current?.requestId !== approval.requestId && phase !== "speaking") {
+    if (voice) {
+      const news = newSince(messages, spokenIds.current);
+      const newest = news.findLast(isSpokenReply);
+      voice.together(() => {
+        for (const message of news) {
+          spokenIds.current.add(message.id);
+          if (message.role === "bot" && message.kind === "text") {
+            const current = message === newest || (message.turnId !== undefined && message.turnId === newest?.turnId);
+            voice.message({ ...message, text: current ? message.text ?? "" : "" });
+          } else if (message.kind === "activity" && message.tool) {
+            if (isStoppedTurnName(message.tool.name)) voice.stopTurn(liveReplies(bot.threadId), message.turnId);
+            else if (message.tool.spoken && phaseRef.current !== "listening") voice.line(message.tool.spoken, message.turnId);
+          }
+        }
+      });
+    }
+    if (approval && askedApproval.current?.requestId !== approval.requestId && phaseRef.current !== "speaking") {
       askedApproval.current = {
         requestId: approval.requestId,
         routine: isRoutineApproval(approval),
@@ -800,7 +862,7 @@ function Call({ bot }: { bot: Bot }) {
     if (
       question?.card?.requestId &&
       askedQuestion.current?.requestId !== question.card.requestId &&
-      phase !== "speaking"
+      phaseRef.current !== "speaking"
     ) {
       askedQuestion.current = { requestId: question.card.requestId, messageId: question.id };
       spokenIds.current.add(question.id);
@@ -811,9 +873,10 @@ function Call({ bot }: { bot: Bot }) {
       void sayThenListen(`${bot.name} asks: ${detail}${/[.!?]$/.test(detail) ? "" : "."}${choices}`);
       return;
     }
+    if (voice) return;
     const fresh = newSince(messages, spokenIds.current);
     if (!fresh.length) return;
-    const reply = [...fresh].reverse().find((m) => m.role === "bot" && m.kind === "text" && m.text?.trim());
+    const reply = fresh.findLast(isSpokenReply);
     const chip = [...fresh].reverse().find((m) => m.kind === "activity" && m.tool?.spoken);
     for (const m of fresh) spokenIds.current.add(m.id);
 
@@ -824,31 +887,21 @@ function Call({ bot }: { bot: Bot }) {
         if (stillMine && phaseRef.current === "speaking") move("working");
       });
     }
-  }, [messages, approval, question, phase, nativeDirect, bot.busy, bot.name, hush, listen, move, say, sayThenListen]);
+  }, [messages, approval, question, phase, askTurn, nativeDirect, bot.busy, bot.name, bot.threadId, hush, listen, move, say, sayThenListen, voice]);
 
   useEffect(() => {
-    if (nativeDirect) return;
-    if (bot.busy) {
-      // An open approval keeps the mic live for yes/no; every other busy phase is half-duplex and must close capture.
-      if (phaseRef.current !== "speaking" && !askedApproval.current && !askedQuestion.current) {
-        move("working");
-        hush();
-      }
-    } else if (
-      phaseRef.current === "working" &&
-      !askedApproval.current &&
-      !askedQuestion.current &&
-      !speaker.isSpeaking()
-    ) {
-      listen();
-    }
-  }, [nativeDirect, bot.busy, hush, listen, move]);
+    if (!voice) return;
+    if (!bot.busy) voice.turnOver();
+  }, [voice, bot.busy]);
+  useEffect(() => settle.current(), [bot.busy, speech.status]);
 
   const stopReading = useCallback(() => {
     sayGeneration.current += 1;
     speaker.stop();
-    listen();
-  }, [listen]);
+    if (!voice) return listen();
+    voice.silence(!busy.current);
+    settle.current();
+  }, [listen, voice]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -856,14 +909,14 @@ function Call({ bot }: { bot: Bot }) {
       if (key === "hang-up") {
         e.preventDefault();
         endCall(bot.id);
-      } else if (key === "stop-reading" && speaker.isSpeaking()) {
+      } else if (key === "stop-reading" && (speaker.isSpeaking() || voice?.speaking || (voice?.writing && !busy.current))) {
         e.preventDefault();
         stopReading();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bot.id, stopReading]);
+  }, [bot.id, stopReading, voice]);
 
   const toggleMute = () => {
     const next = !mutedRef.current;

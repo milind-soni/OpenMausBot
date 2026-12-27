@@ -59,7 +59,7 @@ export function openPersonWait(path: readonly WaitRow[], skip?: ReadonlySet<stri
 export const outlivesTurn = (wait: Pick<PersonWait, "kind">): boolean => wait.kind !== "approval";
 
 type SpokenRow = Pick<WireMessage, "role" | "peerAsk" | "relayed" | "via" | "automated" | "replyToId">;
-type PathRow = WaitRow & SpokenRow & Pick<WireMessage, "text" | "turnSucceeded" | "digest">;
+export type PathRow = WaitRow & SpokenRow & Pick<WireMessage, "text" | "turnSucceeded" | "digest">;
 
 /** A line the person wrote themselves, not one another bot, a relay, the API or an automation put in the conversation. */
 export const personWrote = (row: SpokenRow): boolean =>

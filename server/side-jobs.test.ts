@@ -102,6 +102,20 @@ function setup(options: { helper?: { instanceId: string; model?: string } | null
   return { jobs, state, claude, openrouter, acp, codex };
 }
 
+describe("who a job is booked to", () => {
+  it("names the person it is done for, on the bot's own engine and on a helper's, and nobody when none is given", async () => {
+    const { state, jobs } = setup();
+    state.helper = { instanceId: "openrouter" };
+    const askedBy = "ada@acme.test";
+    await jobs.text("memory", "claude", { askedBy })!.generateText("Note this");
+    await jobs.text("memory", "claude")!.generateText("Note this");
+    await jobs.text("memory", "pi", { askedBy })!.generateText("Note this");
+    expect(state.booked.map(({ row }) => row.trigger)).toEqual([
+      { kind: "bot", botId: "claude", email: askedBy }, { kind: "bot", botId: "claude" }, { kind: "helper", botId: "pi", job: "memory", email: askedBy },
+    ]);
+  });
+});
+
 describe("the meeting's selected model", () => {
   it("keeps a warm director on the chosen model and effort, and honors changes and spend limits", async () => {
     const { state, jobs, claude } = setup();
@@ -226,10 +240,10 @@ describe("background model settings", () => {
 
 describe("the setup card's answers", () => {
   const catalog: SideJobInstance["models"] = { default: "x-large", options: [{ id: "x-large", label: "X large" }, { id: "x-mini", label: "X mini" }] };
-  function card(options: { quickModelsUsable?: boolean; modelAllowed?: SideJobsDeps["modelAllowed"]; reply?: () => string } = {}) {
+  function card(options: { quickModelsUsable?: boolean; modelAllowed?: SideJobsDeps["modelAllowed"]; reply?: () => string; models?: SideJobInstance["models"] } = {}) {
     const remembered: string[] = [];
     const booked: Booked[] = [];
-    const api = textEngine("api", "openai-compat", options.reply, catalog);
+    const api = textEngine("api", "openai-compat", options.reply, options.models ?? catalog);
     const claude = textEngine("claude", "claudeAgent", undefined, catalog);
     const own: SideJobInstance = options.quickModelsUsable === undefined ? api.instance : { ...api.instance, quickModelsUsable: () => options.quickModelsUsable! };
     const instances = new Map<string, SideJobInstance>([["api", own], ["claude", claude.instance], ["pi", turnsOnly("pi", "piAgent")]]);
@@ -252,6 +266,13 @@ describe("the setup card's answers", () => {
     expect(api.calls[0]!.options?.model).toBe("x-mini");
     await jobs.text("setup-suggestions", "claude")!.generateText("p");
     expect(claude.calls[0]!.options?.model).toBeUndefined();
+  });
+
+  it("run at the level the fast model names for quick work", async () => {
+    const { jobs, api } = card({ models: { default: "x-large", options: [{ id: "x-large", label: "X large" }, { id: "x-moon", label: "X moon", quick: { variant: "none" } }] } });
+    await jobs.text("setup-suggestions", "api")!.generateText("p");
+    await jobs.text("quick-actions", "api")!.generateText("p");
+    expect(api.calls.map((call) => [call.options?.model, call.options?.variant])).toEqual([["x-moon", "none"], ["x-moon", "none"]]);
   });
 
   it("name no model where the sign-in refuses small ones or the workspace has not assigned it", async () => {

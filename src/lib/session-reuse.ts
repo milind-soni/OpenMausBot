@@ -8,27 +8,34 @@ let generation = 0;
 let kept: { state: SessionState; at: number } | null = null;
 let reading: Promise<SessionState> | null = null;
 let watching = false;
-const forgottenListeners = new Set<() => void>();
+/** "changed": who is signed in may be different now, so whoever shows them asks at once instead of after the write. */
+export type SessionForgotten = "changed" | "write-started" | "write-finished";
+const forgottenListeners = new Set<(why: SessionForgotten) => void>();
 
 /** Runs whenever forgetSharedSession() invalidates cached session state. */
-export function onSharedSessionForgotten(listener: () => void): () => void {
+export function onSharedSessionForgotten(listener: (why: SessionForgotten) => void): () => void {
   forgottenListeners.add(listener);
   return () => forgottenListeners.delete(listener);
 }
 
 /** Whatever may have changed who is signed in or what they may do calls this: the kept answer is dropped, and a read
  * under way is neither kept nor joined by later readers. */
-export function forgetSharedSession(): void {
+export function forgetSharedSession(why: SessionForgotten = "changed"): void {
   generation += 1;
   kept = null;
   reading = null;
-  for (const listener of forgottenListeners) listener();
+  for (const listener of forgottenListeners) listener(why);
+}
+
+/** When the server gave the answer that is kept now, or null when none is. */
+export function sharedSessionAnsweredAt(): number | null {
+  return kept?.at ?? null;
 }
 
 function watchDesktopAccount(): void {
   if (watching || typeof window === "undefined") return;
   watching = true;
-  window.ogb?.cloudAccount?.onState?.(forgetSharedSession);
+  window.ogb?.cloudAccount?.onState?.(() => forgetSharedSession());
 }
 
 /** One session read for readers that ask together: they share the request under way, and its answer serves those that

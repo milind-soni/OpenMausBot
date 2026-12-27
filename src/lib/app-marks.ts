@@ -67,8 +67,8 @@ function luminance(hex: string): number {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
 }
 
-/** A near-black mark (GitHub, X, Notion) is drawn in the text colour, so it shows on a dark theme too. */
-export const inkMark = (logo: AppLogo): boolean => luminance(logo.hex) < 0.12;
+/** A mark too dark for a dark theme (GitHub, Notion, Sentry) is drawn in the text colour. */
+export const inkMark = (logo: AppLogo): boolean => luminance(logo.hex) < 0.2;
 /** A light tile carries dark text. */
 export const lightTile = (hex: string): boolean => luminance(hex) > 0.6;
 

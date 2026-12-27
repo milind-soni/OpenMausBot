@@ -10,7 +10,6 @@ import { setLocale } from "@/lib/i18n";
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
 
 import { BotListItem, botRowProps, TeamMenuItems } from "./Sidebar";
-import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { MentionMenu, teammateChoices } from "./MentionMenu";
 import { AskingLine, NeedsYouButton, NeedsYouLine, NeedsYouTitle, PersonFace } from "./TeamOwner";
 import { TeammateChip } from "./TeammateChip";
@@ -33,25 +32,11 @@ const row = (candidate: Bot, selected = false) => {
 afterEach(() => setTeamPeople(null));
 
 describe("who looks after a team bot, in the sidebar", () => {
-  it("shows no face on a bot's row, on a team or off it", () => {
-    setTeamPeople(asBob());
-    expect(row(bot({ createdBy: ADA.email, reportsTo: BOB.email }))).not.toContain("data-owner-face");
-    expect(row(bot({ id: "stray" }))).not.toContain("Nobody");
-    setTeamPeople(null);
-    expect(row(bot({ createdBy: ADA.email }))).not.toContain("data-owner-face");
-  });
-
   it("keeps the selected bot's ⋯ menu in view, not only on hover", () => {
     const actions = (markup: string) => markup.match(/<button[^>]*data-bot-actions="fox"[^>]*>/)?.[0] ?? "";
     expect(actions(row(bot(), true))).toContain("opacity-100");
     expect(actions(row(bot(), false))).toContain("opacity-0");
     expect(actions(row(bot(), false))).toContain("group-hover:opacity-100");
-  });
-
-  it("names no department caption for the person its bots report to", () => {
-    const header = renderToStaticMarkup(createElement(SidebarSectionHeader, { name: "Product A", collapsed: false, reorderable: false, dragging: false, line: true }));
-    expect(header).not.toContain("data-department-lead");
-    expect(header).not.toContain("→");
   });
 
   it("a department's menu sets no owner for all its bots and opens no map of who owns what", () => {

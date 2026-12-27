@@ -35,7 +35,7 @@ vi.mock("@/state/store", async (original) => {
   };
 });
 vi.mock("@/lib/use-media-query", async (original) => ({ ...await original<typeof import("@/lib/use-media-query")>(), useMediaQuery: () => fx.narrow }));
-vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
+vi.mock("@/lib/interface-mode", () => ({ readAdvancedMode: () => false, useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
 vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, setAnalyticsEnabled: vi.fn(), track: vi.fn() }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/companion-bridge", async (original) => ({ ...await original<typeof import("@/lib/companion-bridge")>(), pageIsThisComputer: () => true }));

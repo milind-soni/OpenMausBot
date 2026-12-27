@@ -57,6 +57,8 @@ export function MeetingJevTip({ threadId }: { threadId: string | undefined }) {
   const [answered, setAnswered] = useState(false);
   // Read again each time: the switch in Settings answers the tip as well.
   if (answered || meetingTipAnswered() || !threadId || endedMeetingThread() !== threadId) return null;
+  // A Cloud's own page can't tell whether its plan has this, so it doesn't suggest it.
+  if (view?.line === "decider.meetings.byCloud") return null;
   if (!view || !(view.ready || view.addKey) || config?.decider?.meetings?.enabled) return null;
   const answer = () => { answerMeetingTip(); setAnswered(true); };
   const setUp = () => {

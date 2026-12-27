@@ -5,6 +5,7 @@ import { useStoreRef } from "@/state/store-ref";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { ApiError } from "@/state/api";
 import { useCopyFeedback } from "@/lib/copy-text";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import type { TelegramIssue, TelegramStatus } from "../../shared/telegram";
@@ -23,16 +24,17 @@ const ghost = "ui-button ui-button-sm ui-button-ghost";
 
 export function useTelegram(enabled: boolean, refresh: number) {
   const [status, setStatus] = useState<TelegramStatus>();
+  const [read, setRead] = useState(false);
   const version = useRef(0);
   const expiry = status?.expiresAt ?? status?.groupExpiresAt;
   useEffect(() => {
     if (!enabled) return;
-    const read = ++version.current;
+    const asked = ++version.current;
     void api<TelegramStatus>(path, { background: true }).then(next => {
-      if (read === version.current && next?.state) setStatus(next);
+      if (asked === version.current && next?.state) setStatus(next);
     }).catch(error => {
-      if (read === version.current && error instanceof ApiError && error.status === 403) setStatus(undefined);
-    });
+      if (asked === version.current && error instanceof ApiError && error.status === 403) setStatus(undefined);
+    }).finally(() => { if (asked === version.current) setRead(true); });
     return () => { version.current++; };
   }, [enabled, refresh]);
   useEffect(() => {
@@ -46,19 +48,23 @@ export function useTelegram(enabled: boolean, refresh: number) {
     return () => clearTimeout(timer);
   }, [expiry]);
   return {
+    /** Whether the server has said how it stands, or could not. */
+    known: read || status !== undefined,
     status: enabled && status?.state !== "unavailable" ? status : undefined,
     update(next: TelegramStatus) { version.current++; setStatus(next); },
   };
 }
 
-export function TelegramConnection({ status, update, openUrl }: {
+export function TelegramConnection({ status, update, openUrl, onClose }: {
+  /** Shows only the steps and the controls, under a row that says this is Telegram and was opened to connect it. */
+  onClose?: () => void;
   status: TelegramStatus;
   update(next: TelegramStatus): void;
   openUrl(url: string): Promise<void>;
 }) {
-  const store = useStoreRef();
+  const store = useStoreRef(), bare = onClose !== undefined;
   const showThreads = useShowThreads();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(bare && status.state === "off");
   const [value, setValue] = useState("");
   const [error, setError] = useState<LocaleKey>();
   const [sent, setSent] = useState(false);
@@ -97,9 +103,11 @@ export function TelegramConnection({ status, update, openUrl }: {
       else setError(typeof reason === "string" && Object.hasOwn(errors, reason) ? errors[reason as TelegramIssue] : "telegram.network");
     } finally { setBusy(false); }
   }
+  const inset = bare ? "" : "sm:ms-[52px]";
   return (
-    <div data-native-card="telegram" className="col-span-full min-w-0 rounded-xl px-2 py-2 text-[13px] leading-5 text-ink-secondary">
-      <div className="flex items-center gap-3">
+    <div data-native-card="telegram" className={cn("col-span-full min-w-0 rounded-xl text-[13px] leading-5 text-ink-secondary", !bare && "px-2 py-2")}>
+      {bare && status.state === "join" && <button type="button" className={primary} disabled={busy} onClick={() => void act("join")}>{t("connectors.action.connect")}</button>}
+      {!bare && <div className="flex items-center gap-3">
         <ServiceIcon card={{ slug: "telegram", label: "Telegram", domain: "telegram.org", logo: null }} className="size-10 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2">
@@ -110,9 +118,9 @@ export function TelegramConnection({ status, update, openUrl }: {
           <p className="break-words">{connected ? t("telegram.linked", { user: status.account!, bot: status.username! }) : t("telegram.description")}</p>
         </div>
         {!setup && !connected && <button type="button" className={EMAIL_PILL} disabled={busy} onClick={() => status.state === "join" ? void act("join") : setEditing(true)}>{t("connectors.action.connect")}</button>}
-      </div>
+      </div>}
       {setup && (
-        <form className="mt-3 flex max-w-xl flex-col gap-3 rounded-xl bg-control/50 p-4 sm:ms-[52px]" onSubmit={event => {
+        <form className={cn("flex max-w-xl flex-col gap-3", bare ? "mt-1" : "mt-3 rounded-xl bg-control/50 p-4", inset)} onSubmit={event => {
           event.preventDefault();
           if (canSubmit) void act(pairing ? "pair" : "connect");
         }}>
@@ -134,13 +142,13 @@ export function TelegramConnection({ status, update, openUrl }: {
             <button type="submit" className={primary} disabled={!canSubmit}>{t(pairing ? "telegram.finish" : "telegram.continue")}</button>
             <button type="button" className={ghost} disabled={busy} onClick={() => {
               if (pairing) void act("disconnect");
-              else { setEditing(false); setValue(""); setError(undefined); }
+              else { setEditing(false); setValue(""); setError(undefined); onClose?.(); }
             }}>{t("common.cancel")}</button>
           </div>
         </form>
       )}
       {connected && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 sm:ms-[52px]">
+        <div className={cn("mt-2 flex flex-wrap items-center gap-2", inset)}>
           <button type="button" className={EMAIL_PILL} onClick={() => open("https://t.me/" + status.username)}>{t("telegram.open")}<ExternalLink size={13} /></button>
           {status.botId && status.threadId && <button type="button" className={ghost} onClick={() => {
             store.dispatch({ type: "togglePlugins", open: false });
@@ -151,7 +159,7 @@ export function TelegramConnection({ status, update, openUrl }: {
           {sent && <span role="status" className="text-success">{t("telegram.sent")}</span>}
         </div>
       )}
-      {connected && <div className="mt-3 space-y-3 sm:ms-[52px]">
+      {connected && <div className={cn("mt-3 space-y-3", inset)}>
         <p>{t(status.canHear ? "telegram.hearing" : "telegram.noHearing")} {status.canSpeak && t(status.spoken ? "telegram.spoken" : "telegram.speak")}</p>
         {status.groupBots && <div className="rounded-xl bg-control/50 p-3">
           <h4 className="font-medium text-ink">{t("telegram.groups")}</h4>
@@ -182,12 +190,12 @@ export function TelegramConnection({ status, update, openUrl }: {
           ) : <p className="mt-2">{t("telegram.needShared")}</p>}
         </div>}
       </div>}
-      {status.manager && (connected || status.state === "join") && <div className="mt-3 flex flex-wrap items-center gap-2 sm:ms-[52px]">
+      {status.manager && (connected || status.state === "join") && <div className={cn("mt-3 flex flex-wrap items-center gap-2", inset)}>
         {confirm && <p>{t("telegram.removeWarning")}</p>}
         <button type="button" className={ghost} disabled={busy} onClick={() => confirm ? void act("removeBot") : setConfirm(true)}>{t("telegram.removeBot")}</button>
         {confirm && <button type="button" className={ghost} onClick={() => setConfirm(false)}>{t("common.cancel")}</button>}
       </div>}
-      {issue && <p role="alert" className="mt-2 text-danger sm:ms-[52px]">{t(issue)}</p>}
+      {issue && <p role="alert" className={cn("mt-2 text-danger", inset)}>{t(issue)}</p>}
     </div>
   );
 }

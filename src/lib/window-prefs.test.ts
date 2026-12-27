@@ -43,10 +43,10 @@ describe("window preferences", () => {
     reportWindowPrefs();
     reportWindowPrefs();
     await vi.advanceTimersByTimeAsync(250);
-    expect(fetched).toHaveBeenCalledTimes(1);
-    const [url, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("/api/window-prefs");
-    expect(JSON.parse(String(init.body)).values).toMatchObject({ "general.sendKey": "shift-enter" });
+    // The page may ask first who is signed in; that answer is shared for a few seconds.
+    const reports = (fetched.mock.calls as unknown as [string, RequestInit][]).filter(([url]) => url === "/api/window-prefs");
+    expect(reports).toHaveLength(1);
+    expect(JSON.parse(String(reports[0]![1].body)).values).toMatchObject({ "general.sendKey": "shift-enter" });
   });
 
   it("leaves out a preference whose desktop bridge this window lacks, so the server refuses it here", async () => {

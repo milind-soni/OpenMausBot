@@ -3,7 +3,7 @@ import { Ellipsis, Reply } from "lucide-react";
 import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 import { popoverClosesOnKey, usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
-import { COPY_FEEDBACK_MS, useCopyFeedback } from "@/lib/copy-text";
+import { COPY_FEEDBACK_MS, useCopyFeedback, type CopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
@@ -18,7 +18,7 @@ export type MessageMenuItem = {
   key: string;
   icon: ReactNode;
   label: string;
-  /** A copy returns copyText's promise: the row confirms one that worked, since the menu that held the item has closed. */
+  /** A copy returns copyText's promise: the row shows the result after the menu closes. */
   onSelect: () => unknown;
   title?: string;
   disabled?: boolean;
@@ -77,6 +77,7 @@ export function MessageActions({
   className,
   menu: everyItem = [],
   contextItems = [],
+  time,
   children,
 }: {
   side: "user" | "bot";
@@ -85,6 +86,8 @@ export function MessageActions({
   menu?: MessageMenuItem[];
   /** Added before `menu` when a right-click on the bubble opens it, for the actions that are inline buttons otherwise. */
   contextItems?: MessageMenuItem[];
+  /** When the message was sent, for touch screens: they have no hover to show it beside the bubble. */
+  time?: string;
   children?: ReactNode;
 }) {
   const advanced = useAdvancedMode();
@@ -107,13 +110,14 @@ export function MessageActions({
   const [menuFlipped, setMenuFlipped] = useState(false);
   const mirrored = side === "user";
   const streaming = use(StreamingReplyContext);
-  const [copied, setCopied] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{ state: Exclude<CopyFeedback, "idle"> } | null>(null);
+  const copyLabel = copyFeedback && t(copyFeedback.state === "copied" ? "chat.copyMessageDone" : "chat.copyMessageFailed");
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+    if (!copyFeedback) return;
+    const timer = setTimeout(() => setCopyFeedback(null), COPY_FEEDBACK_MS);
     return () => clearTimeout(timer);
-  }, [copied]);
-  const shown = !streaming && (forceOpen || menuOpen || hovered || keyboardFocus || tapped || copied);
+  }, [copyFeedback]);
+  const shown = !streaming && (forceOpen || menuOpen || hovered || keyboardFocus || tapped || Boolean(copyFeedback));
   // The buttons mount on the row's first hover, focus, tap or right-click; until then the "more" button is the way in.
   const [armed, setArmed] = useState(false);
   if (!armed && (shown || forceOpen)) setArmed(true);
@@ -210,7 +214,7 @@ export function MessageActions({
     rootRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
   }, [drawn]);
 
-  usePopoverDismiss(tapped && !menuOpen, rowRef, () => setTapped(false));
+  usePopoverDismiss(tapped && !menuOpen, rowRef, () => setTapped(false), { layer: false });
   usePopoverDismiss(menuOpen, rootRef, () => {
     setMenuOpen(false);
     if (rootRef.current?.contains(document.activeElement)) moreRef.current?.focus();
@@ -273,6 +277,7 @@ export function MessageActions({
         (document.activeElement as HTMLElement | null)?.blur();
       }}
     >
+      {time && <span className="hidden select-none whitespace-nowrap px-2 text-[13px] leading-5 tabular-nums text-ink-tertiary touch:inline">{time}</span>}
       {drawn ? children : Children.toArray(children).map((_, index) => <span key={index} aria-hidden="true" className="size-7 shrink-0" />)}
       {items.length > 0 && (
         <button
@@ -283,16 +288,16 @@ export function MessageActions({
             setMenuOpen((value) => !value);
           }}
           aria-label={t("chat.messageActions")}
-          title={t("chat.messageActions")}
+          title={copyLabel ?? t("chat.messageActions")}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-controls={menuOpen ? menuId : undefined}
           className={cn(messageActionClass, menuOpen && "bg-ink/10 text-ink")}
         >
-          {copied ? <CopyFeedbackIcon state="copied" {...ACTION_ICON} /> : drawn && <Ellipsis {...ACTION_ICON} aria-hidden="true" />}
+          {copyFeedback ? <CopyFeedbackIcon state={copyFeedback.state} {...ACTION_ICON} /> : drawn && <Ellipsis {...ACTION_ICON} aria-hidden="true" />}
         </button>
       )}
-      {copied && <span role="status" className="sr-only">{t("chat.copyMessageDone")}</span>}
+      {copyLabel && <span role="status" className="sr-only">{copyLabel}</span>}
       {menuOpen && (
         <div
           ref={menuRef}
@@ -316,7 +321,9 @@ export function MessageActions({
               title={item.title}
               onClick={() => {
                 const done = item.onSelect();
-                if (done instanceof Promise) void done.then((result) => setCopied(result === "copied"));
+                if (done instanceof Promise) void done.then((result) => {
+                  if (result === "copied" || result === "failed") setCopyFeedback({ state: result });
+                });
                 setMenuOpen(false);
                 moreRef.current?.focus();
               }}
@@ -334,7 +341,7 @@ export function MessageActions({
 
 export function ReplyAction({ onReply }: { onReply: () => void }) {
   return (
-    <button type="button" onClick={onReply} aria-label={t("chat.replyToMessage")} title={t("chat.reply")} className={messageActionClass}>
+    <button type="button" onClick={onReply} aria-label={t("chat.replyToMessage")} title={t("chat.reply")} className={cn(messageActionClass, "in-data-team-layout:touch:hidden")}>
       <Reply {...ACTION_ICON} aria-hidden="true" />
     </button>
   );

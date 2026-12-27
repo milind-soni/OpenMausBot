@@ -1,21 +1,25 @@
-import { userError } from "../user-errors.ts";
+import { userError, userErrorFields } from "../user-errors.ts";
 import { basename, join } from "node:path";
+import { buffer as readWhole } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 
 import type { BotsResponse, SearchResponse, ThreadListGuards, WireBot, WireGroup } from "../../shared/wire.ts";
+import { serverPrompt } from "../../shared/room-threads.ts";
 import { NO_SUCH_BOT } from "../../shared/bot-read.ts";
 import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
+import { defaultBotPerson } from "../../shared/default-bot.ts";
+import { ownChatIn } from "../../shared/own-chat.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
 import {
-  ATTACHMENTS_DIR, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
+  ATTACHMENTS_DIR, attachmentExists, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
   openAttachment, parseAudioRange, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
 } from "../attachments.ts";
 import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
-import { memberGroup, type Viewer, type VisibleSet } from "../bot-visibility.ts";
+import { memberGroup, type PathSubject, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import { readDepartmentMeta } from "../section-context.ts";
-import { pageBotTasks } from "../thread-paging.ts";
-import { asksForThreadPages, narrowedBot } from "./thread-pages.ts";
+import { pageBotTasks, withoutFinishedRuns } from "../thread-paging.ts";
+import { asksForActiveRuns, asksForThreadPages, narrowedBot } from "./thread-pages.ts";
 import type { ComputerControl } from "../computer-control.ts";
 import { speakerOf, type PersonName } from "../replies.ts";
 import type { Coordinator } from "../coordinator.ts";
@@ -28,11 +32,15 @@ import {
   canOpenOutsideWorkspaceMessageFile, listMessageFolder, MESSAGE_FILE_DOWNLOAD_MAX_BYTES, MESSAGE_FILE_MAX_BYTES, messageAttachmentName, messageFileDisposition, messageFileDownloadName, messageFolderEntryName,
   messageImageTargetAt, messageReferencesFile, openMessageFile, openMessageFolderEntry, openOutsideWorkspaceMessageFile, referencedFileName,
 } from "../message-file.ts";
+import { smallPictures } from "../pictures/small-pictures.ts";
+import { smallPictureSide } from "../../shared/small-picture.ts";
 import { ownerOrAdmin, resolveRequestAuth, type RequestAuth, type ResolveOptions } from "../request-auth.ts";
 import type { queuedSteerSnapshot } from "../steer-queue.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
 import { answerAsleep, backgroundWhileAsleep } from "../cloud-power.ts";
 import { heldTail } from "../host/snapshot-tail.ts";
+import { createReadAhead } from "../read-ahead.ts";
+import type { WorkspaceBackupMaintenance } from "../workspace-backup-maintenance.ts";
 import { createJobRoutes } from "./jobs.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
@@ -43,7 +51,7 @@ export type MessagePage = { messages: Array<Message | Record<string, unknown>>; 
 export interface ThreadRouteDeps {
   store: Pick<Store,
     | "activeLeaf" | "activePath" | "bot" | "botByThread" | "bots" | "groupByThread" | "groupTaskByThread" | "groups" | "messagesFor"
-    | "onChange" | "sections" | "taskByThread" | "tasks">;
+    | "onChange" | "sections" | "tails" | "taskByThread" | "tasks">;
   coordinator: Pick<Coordinator, "job" | "node" | "stopHandoff">;
   stopRefusal?(auth: RequestAuth, threadId: string): string | null;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
@@ -72,12 +80,19 @@ export interface ThreadRouteDeps {
   viewerFor(auth: RequestAuth): Viewer;
   /** A room's unread mark as this person has read it (a Team Cloud); the room as it is anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
+  /** A Team Cloud: judges this person's marks on everything they see, a conversation at a time (host/room-reads.ts). */
+  marksOf?(auth: RequestAuth, sees: VisibleSet): Iterable<unknown>;
+  /** What a request holds up while it is answered, and a page only waiting does not. */
+  maintenance: Pick<WorkspaceBackupMaintenance, "active" | "aside">;
   /** The bots in this person's own order (a Team Cloud's User); the team's order anywhere else. */
   botOrderFor?(auth: RequestAuth, bots: readonly BotRecord[]): readonly BotRecord[];
   visibleTo(viewer: Viewer): VisibleSet;
+  subjectVisible(subject: PathSubject, visible: VisibleSet): boolean;
+  /** Whether a Team Cloud's page may ask for each bot on the person's own chat (`?own=1`). */
+  opensOwnChats?(): boolean;
   /** A Team Cloud: gives a member their own MausBot once, before their first list of bots. */
   memberDefaultBot?(email: string): unknown;
-  /** `?threads=page`: what keeps an idle conversation of this bot in the first page, beyond what each one says of itself. */
+  /** `?threads=page` and `?runs=active`: what keeps an idle conversation of this bot in the first page, beyond what each one says of itself. */
   threadGuards?(botId: string): ThreadListGuards;
   /** The live events stream's cursor now: a stream opened with it as `since` carries every frame after this moment. */
   streamCursor?(): string;
@@ -90,34 +105,57 @@ export interface ThreadRouteDeps {
   ownerOutsideFileRefuse?: readonly string[];
 }
 
+/** The same bot on another of its conversations: what only the selected one carries comes from that conversation. */
+function openedOn(bot: WireBot, task: NonNullable<WireBot["tasks"]>[number]): WireBot {
+  return { ...bot, threadId: task.threadId, pinnedMessageId: task.pinnedMessageId, rewound: task.rewound, waitingForTeammates: task.waitingForTeammates === true };
+}
+
 export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
   const {
     store, userName: userNameFor, sessions, groupUsageReader, lendingEnabled,
     hostedWorkspace: HOSTED_WORKSPACE, sessionCookie: SESSION_COOKIE, loopback: LOOPBACK, defaultPage: DEFAULT_PAGE,
     pageSize, messagePage, messagePageBefore, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
-    botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo,
+    botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, subjectVisible,
   } = deps;
-  const mediaLinks = new MessageMediaLinks();
+  const mediaLinks = new MessageMediaLinks(), readAhead = createReadAhead();
+  const snapshotPage = (threadId: string, limit: number | undefined, tail: number | undefined, cursor: string | undefined) =>
+    tail !== undefined && limit !== undefined && tail < limit ? heldTail((size) => messagePage(threadId, size), tail, limit, cursor, { tails: store.tails, threadId }) : messagePage(threadId, limit);
   // tasks stays explicit: clients expect [] where wireBot() would omit the key.
-  const shownBot = (bot: BotRecord, visible: VisibleSet, limit: number | undefined, tail?: number) => {
-    const wired = wireBot(bot);
+  const shownBot = (bot: BotRecord, visible: VisibleSet, limit: number | undefined, tail?: number, onOwnChat = false) => {
     // Narrowed first: on a Team Cloud the selected conversation may be someone else's, and its words never go out.
-    const shown = narrowedBot(wired, visible);
+    const narrowed = narrowedBot(wireBot(bot), visible);
+    const own = onOwnChat ? ownChatIn(narrowed.tasks) : undefined;
+    const shown = own && own.threadId !== narrowed.threadId ? openedOn(narrowed, own) : narrowed;
     const threadId = shown.threadId;
     if (typeof threadId !== "string") return { ...shown, messages: [], hasMore: false, activeLeafId: null };
     const cursor = shown.tasks?.find((task) => task.threadId === threadId)?.lastReadMessageId;
-    return { ...shown, ...(tail !== undefined && limit !== undefined && tail < limit ? heldTail((size) => messagePage(threadId, size), tail, limit, cursor) : messagePage(threadId, limit)) };
+    return { ...shown, ...snapshotPage(threadId, limit, tail, cursor) };
   };
   const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions, ...(deps.stopRefusal ? { stopRefusal: deps.stopRefusal } : {}) });
   const handle = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext): Promise<unknown> => {
     let m: RegExpMatchArray | null = null;
     const member = auth.kind === "session" && auth.session.membershipAuthority === "team" ? auth.session.email : undefined;
     if (member && method === "GET" && path === "/api/bots") deps.memberDefaultBot?.(member);
-    const visible = visibleTo(viewerFor(auth));
+    let visible = visibleTo(viewerFor(auth));
     const workspaceAccess = deps.workspaceAccess();
     const desktopMutationToken = deps.desktopMutationToken();
     const companionMutationToken = deps.companionMutationToken();
     const cliOwnerToken = deps.cliOwnerToken();
+    /** Asked again after a wait: a sign-out or a lost membership in between must not be answered with what it hid. */
+    const signedOut = async (): Promise<{ status: number; body: object } | null> => {
+      if (auth.kind !== "session") return null;
+      if (HOSTED_WORKSPACE) {
+        const failure = workspaceAccess ? await workspaceAccess.authorize(req, auth) : { status: 503, error: "Workspace sign-in is unavailable." };
+        if (failure) return { status: failure.status, body: { error: failure.error } };
+      }
+      return sessions.isLive(auth.session.id) ? null : { status: 401, body: userError("serverError.auth.sessionRevoked") };
+    };
+    /** Who asks, as this request would be judged were it new. */
+    const authNow = () => resolveRequestAuth(req, {
+      sessions, cookieName: SESSION_COOKIE, streamPath: "/api/events", url,
+      loopbackMutationToken: desktopMutationToken, companionMutationToken,
+      features: { sharedComputers: lendingEnabled() }, loopbackTrust: LOOPBACK.trust, cliOwnerToken, trustLocalBrowser: LOOPBACK.localBrowsers,
+    });
     if (method === "GET" && path === "/api/bots") {
       if (backgroundWhileAsleep(path, req.headers)) return answerAsleep(res, json);
       try { groupUsageReader.refresh(); } catch { }
@@ -126,24 +164,44 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const tail = pageSize(url.searchParams.get("tail"));
       if (tail === null) return json(res, 400, { error: "tail must be a non-negative whole number" });
       const open = new Set(url.searchParams.get("open")?.split(",") ?? []);
-      const pageThreads = asksForThreadPages(url);
+      const roomTail = url.searchParams.get("rooms") === "tail" ? tail : undefined;
+      const pageThreads = asksForThreadPages(url), activeRuns = asksForActiveRuns(url);
+      const onOwnChat = () => url.searchParams.get("own") === "1" && visible.filtersThreads && deps.opensOwnChats?.() === true;
+      const botShown = (bot: BotRecord) => shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail, onOwnChat());
+      const roomShown = (room: GroupRecord) => {
+        const group = publicGroupState(room), shown = deps.groupFor?.(auth, group) ?? group;
+        return { ...shown, ...snapshotPage(room.threadId, limit, open.has(room.id) ? undefined : roomTail, shown.lastReadMessageId) };
+      };
+      if (deps.marksOf) {
+        const marks = deps.marksOf(auth, visible), bots = store.bots.filter((bot) => visible.bot(bot.id)), rooms = store.groups.filter((room) => visible.group(room.id));
+        await deps.maintenance.aside(() => readAhead(function* () {
+          yield* marks;
+          for (const bot of bots) yield botShown(bot);
+          for (const room of rooms) yield roomShown(room);
+        }(), () => res.destroyed || deps.maintenance.active));
+        if (res.destroyed) return;
+        // Access may have been changed or revoked meanwhile: the page is made for who they are now.
+        const current = authNow();
+        if (!current.auth) return json(res, current.status, { error: current.error, ...userErrorFields(current), ...(current.code ? { code: current.code } : {}) });
+        visible = visibleTo(viewerFor(current.auth));
+      }
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
+      const home = onOwnChat() && member ? shownBots.find((bot) => defaultBotPerson(bot) === member.trim().toLowerCase())?.id : undefined;
       const queued = publicBotQueuedMessages();
       const cursor = deps.streamCursor?.();
       return json(res, 200, {
-        ...(cursor === undefined ? {} : { cursor }),
+        ...(cursor === undefined ? {} : { cursor }), ...(home ? { home } : {}),
         bots: shownBots.map((bot) => {
-          const shown = shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail);
-          if (!pageThreads || !shown.tasks) return shown;
-          const paged = pageBotTasks(shown.tasks, { keep: [shown.threadId, shown.mainThreadId], guards: deps.threadGuards?.(bot.id) });
-          return { ...shown, tasks: paged.tasks, threadCounts: paged.threadCounts };
+          const shown = botShown(bot);
+          if (!(pageThreads || activeRuns) || !shown.tasks) return shown;
+          const options = { keep: [shown.threadId, shown.mainThreadId], guards: deps.threadGuards?.(bot.id) };
+          return { ...shown, ...(pageThreads ? pageBotTasks(shown.tasks, options) : withoutFinishedRuns(shown.tasks, options)) };
         }),
         botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: visible.sections(store.sections),
         departmentMeta: visible.everything || !visible.member ? readDepartmentMeta() : readDepartmentMeta(visible.sections(store.sections)),
         groups: store.groups.filter((g) => visible.group(g.id)).map((g) => {
-          const group = publicGroupState(g);
-          const room = { ...(deps.groupFor?.(auth, group) ?? group), ...messagePage(g.threadId, limit) };
+          const room = roomShown(g);
           return visible.everything || !visible.member ? room : memberGroup(room);
         }),
         computerControl: Object.fromEntries(
@@ -212,9 +270,16 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       }
       const message = readMessage(m[1], m[2]);
       if (!message?.png) return json(res, 404, { error: "no image on that message" });
-      const bytes = Buffer.from(message.png, "base64");
+      const png = message.png, stored = () => Buffer.from(png, "base64");
+      const side = smallPictureSide(url.searchParams.get("side"));
+      const small = side && await smallPictures.of(Buffer.byteLength(png, "base64"), async () => stored(), side);
+      const refused = side && await signedOut();
+      if (refused) return json(res, refused.status, refused.body);
+      if (side && !visibleTo(viewerFor(auth)).thread(m[1]!)) return json(res, 404, { error: "no such conversation" });
+      if (side && readMessage(m[1]!, m[2]!)?.png !== png) return json(res, 404, { error: "no image on that message" });
+      const bytes = small || stored();
       res.writeHead(200, {
-        "content-type": message.mime ?? "image/png",
+        "content-type": small ? "image/jpeg" : message.mime ?? "image/png",
         "content-length": String(bytes.byteLength),
         "cache-control": "private, no-store",
       });
@@ -374,9 +439,17 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           res.writeHead(416, { "content-range": `bytes */${file.bytes}`, "cache-control": "private, no-store", "x-content-type-options": "nosniff" });
           return res.end();
         }
-        const [start, end] = range.kind === "range" ? [range.start, range.end] : [0, file.bytes - 1];
+        const side = smallPictureSide(streamsMessageImage ? url.searchParams.get("side") : body?.side);
+        const { handle, bytes: size } = file;
+        const small = side && file.mime.startsWith("image/") && file.bytes <= MESSAGE_FILE_MAX_BYTES ? await smallPictures.of(file.bytes, () => readWhole(handle.createReadStream({ start: 0, end: size - 1, autoClose: false })), side) : null;
+        const refused = side && await signedOut();
+        if (refused) return json(res, refused.status, refused.body);
+        if (side && !visibleTo(viewerFor(auth)).thread(threadId)) return json(res, 404, { error: "no such conversation" });
+        if (side && !readMessage(threadId, message.id)) return json(res, 404, { error: "no such message" });
+        if (small) res.removeHeader("x-openmausbot-kept-original");
+        const [start, end] = range.kind === "range" ? [range.start, range.end] : [0, (small?.length ?? file.bytes) - 1];
         res.writeHead(range.kind === "range" ? 206 : 200, {
-          "content-type": file.mime,
+          "content-type": small ? "image/jpeg" : file.mime,
           "content-length": String(end - start + 1),
           ...(range.kind === "range" ? { "content-range": `bytes ${start}-${end}/${file.bytes}` } : {}),
           ...(mediaGrant ? { "accept-ranges": "bytes" } : {}),
@@ -396,7 +469,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
               }
             : {}),
         });
-        if (file.bytes === 0) return res.end();
+        if (small || file.bytes === 0) return res.end(small ?? undefined);
         try {
           await pipeline(file.handle.createReadStream({ start, end, autoClose: true }), res);
         } catch {
@@ -537,6 +610,18 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         "cache-control": "private, no-store",
         "x-content-type-options": "nosniff",
       };
+      const side = smallPictureSide(url.searchParams.get("side"));
+      const name = m[1]!;
+      if (side && attachment.mime.startsWith("image/")) {
+        const small = await smallPictures.of(size, () => readWhole(attachment.stream(0, size - 1)), side);
+        const refused = await signedOut();
+        if (refused) return json(res, refused.status, refused.body);
+        if (!attachmentExists(name) || !subjectVisible({ kind: "attachment", name }, visibleTo(viewerFor(auth)))) return json(res, 404, { error: "no such attachment" });
+        if (small) {
+          res.writeHead(200, { ...headers, "content-type": "image/jpeg", "content-length": String(small.length) });
+          return res.end(small);
+        }
+      }
       if (attachment.mime.startsWith("audio/")) {
         const rawRange = Array.isArray(req.headers.range) ? req.headers.range[0] : req.headers.range;
         const range = parseAudioRange(rawRange, size);
@@ -581,16 +666,16 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           : { status: 503, error: "Workspace sign-in is unavailable." };
         if (failure) return json(res, failure.status, { error: failure.error });
       }
-      const current = resolveRequestAuth(req, {
-        sessions, cookieName: SESSION_COOKIE, streamPath: "/api/events", url,
-        loopbackMutationToken: desktopMutationToken, companionMutationToken,
-        features: { sharedComputers: lendingEnabled() }, loopbackTrust: LOOPBACK.trust, cliOwnerToken, trustLocalBrowser: LOOPBACK.localBrowsers,
-      });
+      const current = authNow();
       if (!current.auth) return json(res, current.status, { error: current.error });
       const currentVisible = visibleTo(viewerFor(current.auth));
       if (threadId && !currentVisible.thread(threadId)) return json(res, 404, { error: "no such conversation" });
+      const promptHit = (hit: (typeof found)[number]) => {
+        const line = hit.role === "user" && currentVisible.filtersThreads && deps.opensOwnChats?.() && store.groupByThread(hit.threadId) ? readMessage(hit.threadId, hit.messageId) : null;
+        return line !== null && serverPrompt(line);
+      };
       const hits = found
-        .filter((hit) => currentVisible.thread(hit.threadId))
+        .filter((hit) => currentVisible.thread(hit.threadId) && !promptHit(hit))
         .slice(0, limit)
         .map((hit) => {
           const bot = store.botByThread(hit.threadId);

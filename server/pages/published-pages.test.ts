@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,9 +9,10 @@ import { applyIncludedPagesMessage, pagesHomeSignature } from "./access.ts";
 import { PageBundleError, readPageBundle, skippedNote } from "./bundle.ts";
 import * as bundle from "./bundle.ts";
 import { PagesStore, PublishedPagesStore } from "./store.ts";
-import { createPublishedPages } from "./service.ts";
+import { anotherBotsPage, createPublishedPages } from "./service.ts";
 import { createPagesInternalRoutes, createPublishedPageRoutes, type AppPages } from "../routes/published-pages.ts";
-import { PASS } from "../routes/table.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { PASS, type RouteContext } from "../routes/table.ts";
 
 const SITE = { "index.html": "<!doctype html><h1>Bake sale</h1>", "style.css": "h1{color:red}" };
 let dir: string;
@@ -47,11 +49,11 @@ function setup(options: { home?: boolean; quota?: number; selfHosted?: boolean; 
     ...(options.liveRoots ? { liveRoots: options.liveRoots } : {}), ...(options.paused ? { paused: options.paused } : {}),
     patch: (threadId, messageId, text, card) => { const shown = cards.find((each) => each.id === messageId && each.threadId === threadId); if (shown) Object.assign(shown, { text, card }); } });
   const post = (threadId: string) => (text: string, card: PublishedPageCard) => { const id = `m${++ids}`; cards.push({ threadId, id, text, card }); return id; };
-  const publish = (input: { path: string; title?: string; pageId?: string; botId?: string; threadId?: string; live?: boolean; visibility?: "public" | "owner";
+  const publish = (input: { path: string; title?: string; pageId?: string; botId?: string; threadId?: string; live?: boolean; visibility?: "public" | "owner"; refusal?: (page: { botId: string }) => string | null;
     call?: { assertActive?: () => void; signal?: AbortSignal } }) => pages.publisher.publish({
     botId: input.botId ?? "bot-1", threadId: input.threadId ?? "thread-1", path: input.path, title: input.title ?? "Bake sale",
     ...(input.pageId ? { pageId: input.pageId } : {}), ...(input.live !== undefined ? { live: input.live } : {}),
-    ...(input.visibility ? { visibility: input.visibility } : {}), ...(input.call ? { call: input.call } : {}), roots: [work], post: post(input.threadId ?? "thread-1") });
+    ...(input.visibility ? { visibility: input.visibility } : {}), ...(input.call ? { call: input.call } : {}), ...(input.refusal ? { refusal: input.refusal } : {}), roots: [work], post: post(input.threadId ?? "thread-1") });
   return { service, pages, work, data, cards, publish };
 }
 const ownerUrl = (pageId: string) => `https://cloud.example.test/api/published-pages/${pageId}/`;
@@ -124,6 +126,29 @@ describe("publishing a page", () => {
     expect(f.service.minted.at(-1)).toEqual({ action: "update", pageId: page, caller: "desktop" });
     expect(f.service.pages.get(page!)!.files.get("index.html")).toBe("<p>Other</p>");
     expect(f.cards.map((card) => card.card.url)).toEqual(Array(3).fill(`https://${page}.mausbot.page/`));
+  });
+
+  it("refuses another bot's page id for update, owner-only switch and unpublish where several people ask the bots", async () => {
+    const f = setup();
+    let severalPeople = true;
+    const refusal = (page: { botId: string }) => anotherBotsPage(page, "bot-2", severalPeople);
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site", botId: "bot-1" });
+    const [page] = [...f.service.pages.keys()] as [string];
+    writeSite(join(f.work, "other"), { "index.html": "<p>Other</p>" });
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", refusal })).status).toBe(403);
+    expect(f.service.pages.get(page)!.files.get("index.html")).toBe(SITE["index.html"]);
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", visibility: "owner", refusal })).status).toBe(403);
+    expect(f.pages.files.has(page)).toBe(false);
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-2", refusal })).toMatchObject({ status: 403 });
+    expect(f.service.pages.has(page)).toBe(true);
+    // One person's own bots work on each other's pages.
+    severalPeople = false;
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", refusal })).status).toBe(200);
+    expect(f.service.pages.get(page)!.files.get("index.html")).toBe("<p>Other</p>");
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-2", refusal })).toMatchObject({ status: 200 });
+    expect(f.service.pages.has(page)).toBe(false);
   });
 
   it.each([
@@ -397,6 +422,27 @@ describe("an owner-only published page", () => {
     expect(f.pages.files.read(record!.pageId, "data.csv")?.toString()).toBe("day,hits\nmon,3\n");
     expect(new PublishedPagesStore(join(f.data, "owner-pages.json")).get(record!.pageId)).toMatchObject({ url, visibility: "owner" });
     expect(new PublishedPagesStore(join(f.data, "published-pages.json")).list()).toEqual([]);
+  });
+
+  it("stays up for someone who may not take it down, by its id or its path", async () => {
+    const f = setup();
+    writeSite(join(f.work, "report"));
+    await f.publish({ path: "report", visibility: "owner" });
+    const [record] = f.pages.store.list();
+    const seen: string[] = [], refusal = (page: { pageId: string }) => { seen.push(page.pageId); return "Not yours."; };
+    for (const which of [{ pageId: record!.pageId }, { path: "report", botId: record!.botId, roots: [f.work] }]) expect(await f.pages.publisher.unpublish({ ...which, refusal })).toEqual({ status: 403, text: "Not yours." });
+    expect([seen, f.pages.store.list()]).toEqual([[record!.pageId, record!.pageId], [record]]);
+  });
+
+  it("is not replaced through another bot by someone who may not take it down", async () => {
+    const f = setup();
+    writeSite(join(f.work, "report"));
+    await f.publish({ path: "report", visibility: "owner" });
+    const pageId = f.pages.store.list()[0]!.pageId, before = f.pages.store.list();
+    const replace = (from: { botId?: string; threadId?: string }) => f.publish({ path: "report", title: "Other", pageId, refusal: () => "Not yours.", ...from });
+    expect(await replace({ botId: "bot-2" })).toEqual({ status: 403, text: "Not yours." });
+    expect(f.pages.store.list()).toEqual(before);
+    expect(await replace({ threadId: "thread-2" })).toMatchObject({ status: 200, card: { pageId, title: "Other" } });
   });
 
   it("keeps its link when published again, and takes its files away with Unpublish", async () => {
@@ -1005,3 +1051,63 @@ describe("a live published page", () => {
   });
 });
 
+describe("an owner-only page a paired phone opens", () => {
+  const PHONE = { "x-openmausbot-companion": "1", "x-openmausbot-companion-device": "phone-1" };
+  // The desktop's own companion proves itself, and the sign-in gate names its phone; the standalone one only marks it.
+  const DESKTOP: RequestAuth = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" };
+  const STANDALONE: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+
+  async function owned() {
+    const f = setup();
+    writeSite(join(f.work, "report"));
+    await f.publish({ path: "report", visibility: "owner" });
+    const pageId = f.pages.store.list()[0]!.pageId;
+    const open = async (auth: RequestAuth, headers: Record<string, string>) => {
+      const sent: { status?: number; body?: any } = {};
+      const url = new URL(`/api/published-pages/${pageId}/open`, "https://cloud.example.test");
+      // SAFETY: this route reads the request's headers and the sign-in only.
+      await f.pages.routes({ req: { headers } as unknown as IncomingMessage, res: {} as ServerResponse, url, path: url.pathname, method: "POST", auth,
+        json: (_res: unknown, status: number, body: unknown) => { sent.status = status; sent.body = body; }, readBody: async () => ({}) } as unknown as RouteContext);
+      return sent;
+    };
+    const browse = (target: string, headers: Record<string, string> = {}) => {
+      const sent: { status?: number; headers: Record<string, any>; body?: unknown } = { headers: {} };
+      const res = { setHeader: (name: string, value: unknown) => { sent.headers[name.toLowerCase()] = value; },
+        writeHead: (status: number, more: Record<string, unknown> = {}) => { sent.status = status; Object.assign(sent.headers, more); },
+        end: (body?: unknown) => { sent.body = body; } } as unknown as ServerResponse;
+      const url = new URL(target, "https://cloud.example.test");
+      const answered = f.pages.serveFile({ url: url.pathname + url.search, headers } as unknown as IncomingMessage, res, url.pathname, "GET");
+      return { answered, ...sent };
+    };
+    return { ...f, open, browse, stable: `/api/published-pages/${pageId}/` };
+  }
+
+  it.each([["the desktop's companion", DESKTOP], ["the standalone companion", STANDALONE]])("stops, page and files, when the phone is removed: %s", async (_name, auth) => {
+    const f = await owned();
+    const { body } = await f.open(auth, PHONE);
+    const unspent = (await f.open(auth, PHONE)).body.url as string;
+    const spent = f.browse(body.url);
+    expect(spent).toMatchObject({ answered: true, status: 303 });
+    const cookie = String(spent.headers["set-cookie"]).split(";")[0]!;
+    const page = f.browse(f.stable, { cookie });
+    expect(page).toMatchObject({ answered: true, status: 200 });
+    const folder = /<base href="([^"]+)">/.exec(String(page.body))![1]!;
+    expect(f.browse(`${folder}style.css`).status).toBe(200);
+
+    f.pages.phoneRemoved("phone-2");
+    expect(f.browse(f.stable, { cookie }).status).toBe(200);
+
+    f.pages.phoneRemoved("phone-1");
+    expect(f.browse(f.stable, { cookie }).answered).toBe(false);
+    expect(f.browse(`${folder}style.css`).status).toBe(404);
+    expect(f.browse(unspent).answered).toBe(false);
+  });
+
+  it("is refused to a phone the companion did not name", async () => {
+    const f = await owned();
+    for (const headers of [{ "x-openmausbot-companion": "1" }, { ...PHONE, "x-openmausbot-companion-device": "not an id" }] as Record<string, string>[]) {
+      expect(await f.open(STANDALONE, headers)).toMatchObject({ status: 404 });
+    }
+    expect((await f.open(STANDALONE, {})).status).toBe(200);
+  });
+});

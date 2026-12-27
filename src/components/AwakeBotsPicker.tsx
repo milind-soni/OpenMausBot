@@ -4,14 +4,15 @@ import { Check } from "lucide-react";
 import { awakeCandidates, showBotLimit } from "@/lib/bot-limit";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { routineRunTime } from "@/lib/routine-display";
 import { api } from "@/state/api";
 import type { Bot } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
 import { PRIMARY_BUTTON } from "./NoticeCard";
 
-type Candidate = Pick<Bot, "id" | "busy" | "tasks">;
-const lastActive = (bot: Candidate) => Math.max(0, ...(bot.tasks ?? []).map((task) => task.updatedAt ?? task.createdAt ?? 0));
+type Candidate = Pick<Bot, "id" | "busy" | "tasks"> & { ranAt?: number };
+const lastActive = (bot: Candidate) => (bot.tasks ?? []).reduce((latest, task) => Math.max(latest, task.updatedAt ?? task.createdAt ?? 0), bot.ranAt ?? 0);
 
 /** The bots offered awake: those awake now, or with `swapIn` chosen in place of the least recently active one not working. */
 export function initialAwake(bots: readonly Candidate[], paused: ReadonlySet<string>, wanted: number, swapIn?: string): Set<string> {
@@ -25,8 +26,11 @@ export function initialAwake(bots: readonly Candidate[], paused: ReadonlySet<str
 
 /** Which of a Starter Cloud's bots stay awake: the plan's number of them, the rest paused until swapped in or an upgrade. */
 export function AwakeBotsPicker({ limit, onSaved, swapIn }: { limit: number; onSaved: () => void; swapIn?: string }) {
-  const { bots: allBots, pausedBots } = useStoreSelector((s) => ({ bots: s.bots, pausedBots: s.config?.pausedBots }), sameFields);
-  const bots = awakeCandidates(allBots.filter((bot) => !isPlaceId(bot.id)));
+  const { bots: allBots, pausedBots, runs } = useStoreSelector((s) => ({ bots: s.bots, pausedBots: s.config?.pausedBots, runs: s.routineRuns }), sameFields);
+  // A bot's list may leave out its finished automation runs; its automations still say when they ran.
+  const bots = awakeCandidates(allBots.filter((bot) => !isPlaceId(bot.id))).map((bot) => ({
+    ...bot, ranAt: (runs ?? []).reduce((latest, run) => (run.botId === bot.id && (run.executionThreadId ?? run.threadId) ? Math.max(latest, routineRunTime(run)) : latest), 0),
+  }));
   const paused = new Set(pausedBots ?? []);
   const wanted = Math.min(limit, bots.length);
   const [chosen, setChosen] = useState<Set<string>>(() => initialAwake(bots, paused, wanted, swapIn));

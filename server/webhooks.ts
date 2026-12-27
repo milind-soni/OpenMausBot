@@ -77,6 +77,8 @@ export interface WebhookManagerOptions {
     resultsThreadId?: string;
     /** The person's own Run now test, not an outside delivery. */
     byPerson?: boolean;
+    /** The run follows instructions the person set up on the webhook, not a task the request carried. */
+    ownInstructions?: boolean;
   }) => { id: string };
   cancelQueued?: (webhookId: string, message: string) => void;
   pendingRuns?: (webhookId: string) => number;
@@ -886,6 +888,7 @@ export class WebhookManager {
       sameConversation: trigger.sameConversation,
       ...(preferred ? { resultsThreadId: preferred } : {}),
       ...(byPerson ? { byPerson: true } : {}),
+      ...(trigger.prompt.trim() ? { ownInstructions: true } : {}),
     });
     this.deliveries.push({ key: `${trigger.endpointId}:${deliveryId}`, runId: run.id, at: now });
     if (this.deliveries.length > MAX_DELIVERIES) {

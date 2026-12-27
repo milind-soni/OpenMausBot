@@ -1,13 +1,13 @@
-// The cap engine over the usage ledger: what has been used this UTC day and month, by the server and by each bot, in
-// estimated dollars and in tokens, and which caps that use has reached. The open caps (`usageCaps`) and the licensed
-// monthly budget (spend.ts) both read their totals here.
+// The cap engine over the usage ledger: what has been used this UTC day and month, by the server, by each bot and for each
+// SDK customer, in estimated dollars and in tokens, and which caps that use has reached. The open caps (`usageCaps`), the
+// customers' own (`customerCaps`) and the licensed monthly budget (spend.ts) all read their totals here.
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 
 import { directTurnKind } from "./agents-turn.ts";
 import { isUsageRow, usageFileFor, usageRowKey, type UsageRow } from "./usage-ledger.ts";
-import type { CapLimits, UsageCapsConfig } from "./usage-caps-config.ts";
+import type { CapLimits, CustomerCapsConfig, UsageCapsConfig } from "./usage-caps-config.ts";
 
-export { usageCapsSchema, type CapLimits, type UsageCapsConfig } from "./usage-caps-config.ts";
+export { customerCapsSchema, usageCapsSchema, type CapLimits, type CustomerCapsConfig, type UsageCapsConfig } from "./usage-caps-config.ts";
 
 export const CAP_WARN_PERCENT = 80;
 const CACHE_MS = 15_000;
@@ -26,15 +26,20 @@ export const CAP_FIELDS = [
 export const CAP_STOPS_ENV = "OMB_USAGE_CAP_STOPS";
 
 export interface Used { usd: number; tokens: number }
+type Use = Record<CapPeriod, Used>;
+/** The sums as they are now. A bot's or a customer's are added up when they are asked for: every start asks about one of
+ * them, and a server can have thousands. */
 export interface UsageTotals {
   month: string;
   day: string;
-  server: Record<CapPeriod, Used>;
-  bots: Map<string, Record<CapPeriod, Used>>;
+  server: Use;
+  bots: { get(botId: string): Use };
+  /** By SDK tenant: the turns the ledger names it on, so also what its bots handed to others. */
+  customers: { get(tenant: string): Use };
 }
 
-type Entry = { at: string; botId: string; usd: number; tokens: number };
-type Sums = { server: Record<CapPeriod, Used>; bots: Map<string, Record<CapPeriod, Used>> };
+type Entry = { at: string; botId: string; tenant?: string; usd: number; tokens: number };
+type Sums = { server: Use; bots: Map<string, Use>; customers: Map<string, Use> };
 /** One month file as far as it was read: running sums for its month and for `day`, and how many bytes they cover. The
  * ledger only grows by whole lines, so a later look reads just what was appended, and only when the file changed. */
 type Read = {
@@ -56,8 +61,8 @@ export function capTokens(row: Pick<UsageRow, "input" | "output" | "cachedInput"
   return Math.max(0, input - Math.min(positive(row.cachedInput), input)) + positive(row.output);
 }
 
-const entryOf = (row: Pick<UsageRow, "at" | "botId" | "costUsd" | "input" | "output" | "cachedInput">): Entry =>
-  ({ at: row.at, botId: row.botId, usd: positive(row.costUsd), tokens: capTokens(row) });
+const entryOf = (row: Pick<UsageRow, "at" | "botId" | "tenant" | "costUsd" | "input" | "output" | "cachedInput">): Entry =>
+  ({ at: row.at, botId: row.botId, tenant: row.tenant, usd: positive(row.costUsd), tokens: capTokens(row) });
 
 export const dayKey = (now: Date): string => now.toISOString().slice(0, 10);
 export const monthKeyOf = (now: Date): string => now.toISOString().slice(0, 7);
@@ -69,16 +74,25 @@ export function periodEnd(period: CapPeriod, now: Date): number {
     : Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
 }
 
-const zero = (): Record<CapPeriod, Used> => ({ day: { usd: 0, tokens: 0 }, month: { usd: 0, tokens: 0 } });
+const zero = (): Use => ({ day: { usd: 0, tokens: 0 }, month: { usd: 0, tokens: 0 } });
+const none = (): Sums => ({ server: zero(), bots: new Map(), customers: new Map() });
+
+function sumOf(sums: Map<string, Use>, id: string): Use {
+  const used = sums.get(id) ?? zero();
+  sums.set(id, used);
+  return used;
+}
+
+function count(used: Use, entry: Entry, day: string): void {
+  for (const period of entry.at.startsWith(day) ? [used.month, used.day] : [used.month]) {
+    period.usd += entry.usd;
+    period.tokens += entry.tokens;
+  }
+}
 
 function addTo(sums: Sums, entry: Entry, month: string, day: string): void {
   if (!entry.at.startsWith(month)) return;
-  const bot = sums.bots.get(entry.botId) ?? zero();
-  sums.bots.set(entry.botId, bot);
-  for (const used of entry.at.startsWith(day) ? [sums.server.month, bot.month, sums.server.day, bot.day] : [sums.server.month, bot.month]) {
-    used.usd += entry.usd;
-    used.tokens += entry.tokens;
-  }
+  for (const used of [sums.server, sumOf(sums.bots, entry.botId), ...(entry.tenant ? [sumOf(sums.customers, entry.tenant)] : [])]) count(used, entry, day);
 }
 
 /** Counts the whole lines of `bytes`; returns how many bytes they span (a line still being written is left for later). */
@@ -108,7 +122,7 @@ function statOf(file: string): { size: number; mtimeMs: number } {
 
 /** Reads the month file from the start. */
 function readMonth(dataDir: string, now: Date): Read {
-  const read: Read = { at: now.getTime(), day: dayKey(now), month: monthKeyOf(now), size: 0, mtimeMs: 0, sums: { server: zero(), bots: new Map() }, keys: new Set(), fromMemory: new Set() };
+  const read: Read = { at: now.getTime(), day: dayKey(now), month: monthKeyOf(now), size: 0, mtimeMs: 0, sums: none(), keys: new Set(), fromMemory: new Set() };
   const file = usageFileFor(dataDir, now);
   let bytes: Buffer;
   try { bytes = readFileSync(file); } catch { return read; }
@@ -150,16 +164,21 @@ export function usageTotals(dataDir: string, now = new Date()): UsageTotals {
   if (!read || read.day !== day) read = readMonth(dataDir, now);
   else if (now.getTime() - read.at >= CACHE_MS) read = refresh(dataDir, read, now);
   cache.set(dataDir, read);
-  const totals: UsageTotals = {
-    month, day, server: { day: { ...read.sums.server.day }, month: { ...read.sums.server.month } },
-    bots: new Map([...read.sums.bots].map(([botId, used]) => [botId, { day: { ...used.day }, month: { ...used.month } }])),
+  const { sums, keys } = read;
+  const withUnwritten = (used: Use | undefined, mine: (entry: Entry) => boolean): Use => {
+    const sum = used ? { day: { ...used.day }, month: { ...used.month } } : zero();
+    for (const [key, entry] of unwritten.get(dataDir) ?? []) if (!keys.has(key) && entry.at.startsWith(month) && mine(entry)) count(sum, entry, day);
+    return sum;
   };
-  for (const [key, entry] of unwritten.get(dataDir) ?? []) if (!read.keys.has(key)) addTo(totals, entry, month, day);
-  return totals;
+  return {
+    month, day, server: withUnwritten(sums.server, () => true),
+    bots: { get: (botId) => withUnwritten(sums.bots.get(botId), (entry) => entry.botId === botId) },
+    customers: { get: (tenant) => withUnwritten(sums.customers.get(tenant), (entry) => entry.tenant === tenant) },
+  };
 }
 
 /** Counts a booked row from memory until its append lands, so the next cap check already sees it. */
-export function noteUsage(dataDir: string, row: Pick<UsageRow, "at" | "threadId" | "botId" | "model" | "costUsd" | "input" | "output" | "cachedInput">, written: Promise<boolean>): void {
+export function noteUsage(dataDir: string, row: Pick<UsageRow, "at" | "threadId" | "botId" | "tenant" | "model" | "costUsd" | "input" | "output" | "cachedInput">, written: Promise<boolean>): void {
   const entry = entryOf(row);
   if (!entry.usd && !entry.tokens) return;
   const key = usageRowKey(row);
@@ -192,8 +211,10 @@ export function measure(limit: number, used: number, warnAtPercent = CAP_WARN_PE
 export interface CapState {
   /** `server:day:usd`, or `bot:<id>:month:tokens`: stable for one cap, whatever its limit. */
   id: string;
-  scope: "server" | "bot";
+  scope: "server" | "bot" | "customer";
   botId?: string;
+  /** The SDK tenant, of a customer's cap. */
+  customer?: string;
   period: CapPeriod;
   unit: CapUnit;
   limit: number;
@@ -231,14 +252,14 @@ export function effectiveCaps(saved: UsageCapsConfig | undefined, env: NodeJS.Pr
   return { stops: fromEnv.stops ?? saved?.stops ?? "unattended", server: { ...saved?.server, ...fromEnv.server }, bots: saved?.bots ?? {} };
 }
 
-function statesOf(scope: "server" | "bot", botId: string | undefined, limits: CapLimits | undefined, used: Record<CapPeriod, Used> | undefined, now: Date): CapState[] {
+function statesOf(whose: Pick<CapState, "scope" | "botId" | "customer">, limits: CapLimits | undefined, used: Use, now: Date): CapState[] {
   const states: CapState[] = [];
   for (const { field, period, unit } of CAP_FIELDS) {
     const limit = limits?.[field];
     if (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) continue;
-    const spent = used?.[period][unit] ?? 0;
+    const spent = used[period][unit];
     states.push({
-      id: `${scope === "bot" ? `bot:${botId}` : "server"}:${period}:${unit}`, scope, ...(botId ? { botId } : {}), period, unit, limit, used: spent,
+      id: [whose.scope, whose.botId ?? whose.customer, period, unit].filter((part) => part !== undefined).join(":"), ...whose, period, unit, limit, used: spent,
       ...measure(limit, spent), periodKey: period === "day" ? dayKey(now) : monthKeyOf(now), resetsAt: periodEnd(period, now),
     });
   }
@@ -251,7 +272,15 @@ export function capStates(saved: UsageCapsConfig | undefined, dataDir: string, n
   const bots = Object.entries(caps.bots).filter(([id]) => botId === undefined || id === botId);
   if (!bots.length && !CAP_FIELDS.some(({ field }) => (caps.server[field] ?? 0) > 0)) return [];
   const totals = usageTotals(dataDir, now);
-  return [...statesOf("server", undefined, caps.server, totals.server, now), ...bots.flatMap(([id, limits]) => statesOf("bot", id, limits, totals.bots.get(id), now))];
+  return [...statesOf({ scope: "server" }, caps.server, totals.server, now), ...bots.flatMap(([id, limits]) => statesOf({ scope: "bot", botId: id }, limits, totals.bots.get(id), now))];
+}
+
+/** One SDK customer's caps with their use now; `totals` is asked only when it has any. Never among `capStates`: a bot can read
+ * those, and whoever talks to it can ask. */
+export function customerCapStates(saved: CustomerCapsConfig | undefined, customer: string | undefined, totals: () => UsageTotals, now = new Date()): CapState[] {
+  if (customer === undefined) return [];
+  const limits = saved?.[customer];
+  return limits ? statesOf({ scope: "customer", customer }, limits, totals().customers.get(customer), now) : [];
 }
 
 /** Of several reached caps, the one that resets last: the work cannot start before it does. */

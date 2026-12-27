@@ -39,6 +39,8 @@ The JSON body takes:
 - `message` (required, up to 20,000 characters): what to tell the bot.
 - `thread` (optional): the `thread` an earlier answer returned, to go on in the
   same conversation. Only a thread the API opened can be continued this way.
+  `thread_id` and `threadId` are refused with `400`; other unknown fields are
+  ignored.
 - `wait` (optional, seconds, at most 300): how long to wait for the reply
   before answering `working`. The default is 50, under the 60 seconds of silence
   Fly's proxy is reported to allow; a longer wait is for a path you know keeps a
@@ -210,19 +212,24 @@ hand it work with `coordinate_bots`, by that id or its name (a bot on this
 server with the same name wins):
 
 - The brief goes once, with secrets taken out, marked as coming from a bot on
-  another OpenMausBot server. The asking bot reads that thread at 30, 60 and then
-  every 120 seconds, and waits as long as the other server's `retry-after` says
-  (up to five minutes). If it keeps answering busy or can't be reached (more
-  than five times), or gives any other error, the hand-off ends with the
-  reason. Work that was sent is never sent again, also not after a restart:
-  the thread it went to is kept in `remote-teammate-work.json` (mode 600) until
-  the result is in, at most 30 days.
+  another OpenMausBot server. The call waits up to 50 seconds for the reply.
+  After that the asking bot reads that thread, every 3 seconds for a minute and
+  then less often as the work goes on, down to every 2 minutes. It waits as long
+  as the other server's `retry-after` says (up to five minutes). If the other
+  server keeps answering busy or can't be reached (more than five times; for
+  work it already has, also for more than 12 minutes), or gives any other error,
+  the hand-off ends with the reason. Work that was sent is never sent again,
+  also not after a restart: the thread it went to is kept in
+  `remote-teammate-work.json` (mode 600) until the result is in, at most 30 days.
 - More work in the same conversation goes on in the same thread there, so the
   other bot has the context; `thread: "new"` starts a new one. If the other
   server no longer has that thread, the work starts a new one.
 - The reply resumes the asking bot as information from that bot, never as the
   person's approval. If the other bot stops for an approval, only its own owner
-  can give it in their app, and the asking bot is told so.
+  can give it in their app, and the asking bot is told so: at once when the
+  approval comes within the first call, else a minute after a read first found
+  the work waiting on one, unless a read since then found it going on. A read
+  that fails doesn't start that minute again.
 - Rooms, `answers`, `post`, `ownThread`, files and a `consult` with
   `reply: "none"` don't reach another server; the call says why. Work started
   from outside (a webhook or a guest) can't use a teammate on another server.

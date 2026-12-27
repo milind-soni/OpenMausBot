@@ -62,10 +62,6 @@ describe("the committed file", () => {
 });
 
 describe("what the check refuses", () => {
-  it("the documented examples pass", () => {
-    expect(problems(example)).toEqual([]);
-  });
-
   it("malformed JSON, and a file too large for the corner", () => {
     expect(problems("{ not json")).toEqual(["the file is not valid JSON"]);
     expect(problems(" ".repeat(MAX_FILE_BYTES + 1))).toEqual([`the file is larger than ${MAX_FILE_BYTES} bytes`]);

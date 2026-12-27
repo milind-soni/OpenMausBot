@@ -1,0 +1,60 @@
+---
+title: Who sees what
+description: Which chats, bots, files and memories are private, and which are shared.
+---
+
+What you say to a bot in your own conversation is private, from admins and the Owner too. What you say in a shared chat or a group chat is not.
+
+<WhoSeesDemo />
+
+## Chats and bots
+
+| | Teammates | Admins |
+|---|---|---|
+| Conversations you start with a bot | No | No |
+| Your own MausBot | No | No |
+| A message to a teammate | Only that person | No |
+| A bot’s **Shared chat** | Everyone the bot is shared with, also people who can only view it | Yes |
+| A group chat | Everyone, or [the people its bots are shared with](/docs/teams/work#start-a-group-chat) | Yes |
+| A bot you haven’t shared | No | They see that it exists, and can change it and read its **Main conversation**, if it has one |
+
+“Admins” means the Owner too.
+
+## What bots remember
+
+What you tell a bot in your own conversation, it uses only with you. It never repeats to Priya what you told it alone. What it learns in its shared chat, it uses with everyone.
+
+To see or delete what it remembers about you, click its name, open **Bot settings** (or **About Scout**, if you can’t change the bot) and choose what it remembers.
+
+To give the whole team one thing from a private conversation, open that message’s menu and choose **Save to team memory**.
+
+## Files
+
+**Team files** are for everyone. You can rename or delete what you uploaded, and admins can change any of them. Files in a conversation are open to whoever can read it.
+
+## Your accounts and passwords
+
+An app, a Claude plan or a password of yours works only in your own conversations. Nobody else can use it or look inside. One exception: when a teammate asks if you’re free, your own MausBot can answer from your own Google Calendar. It says when you’re busy, never with what.
+
+An account an admin connects for the team works in every chat.
+
+## What admins do see
+
+Private conversations count toward the team’s [spending](/docs/teams/admin#watch-and-limit-spending). Admins see the amount, your name, the bot, its AI model, the time and which tools it used, never the conversation, its title or its words.
+
+## Share a private conversation
+
+Click the bot’s name and choose **Share conversation**. Pick one teammate, or everyone the bot is shared with. They can then read all of it, files included. Whoever can use the bot can also write in it. Only you can share it. Beside the bot’s name it says who else reads it, such as “Shared with Priya”.
+
+<Callout type="warn">A shared conversation can’t be made private again.</Callout>
+
+## When someone leaves
+
+Their private conversations, their own MausBot, the notes about them and their keys are deleted, and their apps are cut off from the team. None of it goes to an admin. What they did in shared chats stays, and their bots pass to the admins.
+
+## Limits
+
+- If you ask a bot in its shared chat to tell you when something happens, the answer opens a conversation that everyone the bot is shared with can read. Asked in a conversation only you can read, or one you shared with a single teammate, it stays there.
+- Skills a bot saves and tables it loads in **Data** belong to the bot. Everyone who can use it gets them, even if you asked in a private conversation.
+- Messages between two people are private in the app, but not end-to-end encrypted.
+- The AI a bot runs on reads what you write to that bot. [Privacy and security](/docs/security) says who else can.

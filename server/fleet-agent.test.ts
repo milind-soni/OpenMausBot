@@ -10,7 +10,7 @@ import { fleetAvailable, fleetRequest } from "./fleet-client.ts";
 import type { FleetDeps } from "./fleet-cli.ts";
 import { emptyRegistry, fleetLayout, MANAGED_OPENROUTER } from "./fleet.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
-import { appendUsage, flushUsageLedger, readUsage, summarizeUsage } from "./usage-ledger.ts";
+import { appendUsage, flushUsageLedger, summarizeUsage, usageFileFor } from "./usage-ledger.ts";
 
 // A machine that records what the agent does to it, with a real temp root
 // for the files the agent reads back (registry, ledgers). No systemd, nft,
@@ -30,7 +30,8 @@ function machine(root: string, options: { failing?: string[]; beforeRun?: (argv:
     pathExists: (path) => files.has(path),
     usage: (dataDir, owner, now) => {
       calls.push(`usage ${dataDir} as ${owner}`);
-      const total = summarizeUsage(readUsage(dataDir, { from: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)), to: now }), "bot").total;
+      const rows = readFileSync(usageFileFor(dataDir, now), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      const total = summarizeUsage(rows, "bot").total;
       return { turns: total.turns, costUsd: total.costUsd, billableUsd: null };
     },
     writeText: (path, content) => { files.set(path, content); },

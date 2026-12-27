@@ -8,12 +8,14 @@ import { useState } from "react";
 import { InertRow, useSwitchToComputer } from "../inert";
 import { PlaceBadge, YouAvatar } from "../SettingsNav";
 import { SignOutConfirm } from "../SignOutConfirm";
+import { AwayEmailsSetting } from "../../AwayEmailsSetting";
 import { CloudAccountSettings } from "../../CloudAccountSettings";
 import { useCloudUsageSettings } from "../../CloudUsageMeter";
 import { OrganizationSettings } from "../../OrganizationSettings";
 import { useSheetOffered } from "../../AccountMenu";
 import { PlacesTogetherSwitch } from "../../PlacesTogetherSwitch";
-import { SettingRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "../../SettingsPrimitives";
+import { ProfileFields } from "../../ProfileSettings";
+import { Card, SettingRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "../../SettingsPrimitives";
 import { UpdatesConsentRow } from "../../UpdatesConsent";
 import { useAccountSummary, useYou } from "../account-summary";
 import { useSettingsShell } from "../settings-shell";
@@ -37,13 +39,16 @@ export function AccountPage() {
   const sheetOffered = useSheetOffered(elsewhere);
   const computerBadge = <PlaceBadge place={{ kind: "computer", name: computer.name, color: null }} size={14} />;
   return <>
-    <SettingsGroup block="you">
+    {ctx.teamLayout ? <>
+      <SettingsGroup block="about-you"><Card><ProfileFields personal /></Card></SettingsGroup>
+      <SettingsGroup block="away-emails"><SettingsRows><AwayEmailsSetting row /></SettingsRows></SettingsGroup>
+    </> : <SettingsGroup block="you">
       <SettingsRows>
         {elsewhere && computer.open
           ? <SettingsLinkRow title={t("settings.account.nameRow")} badge={computerBadge} value={t("settings.account.onPlace", { place: computer.name })} external onClick={computer.open} data={{ "data-account-name-row": "" }} />
           : <SettingsLinkRow title={t("settings.account.nameRow")} badge={<PlaceBadge place={place} size={14} />} value={profileLabel(profile)} onClick={() => go("bots", "about-you")} data={{ "data-account-name-row": "" }} />}
       </SettingsRows>
-    </SettingsGroup>
+    </SettingsGroup>}
     {bridge && <CloudAccountSettings part="account" advanced={ctx.advanced} linkRequest={linkRequest} avatar={<YouAvatar size={32} />}
       onSignIn={() => dispatch({ type: "openCloudAdd", source: "app_settings", signIn: true })} />}
     {elsewhere && (

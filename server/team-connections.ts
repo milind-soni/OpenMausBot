@@ -23,6 +23,7 @@ import { keepSessionWith } from "./composio-session.ts";
 import { McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase } from "./mcp-oauth.ts";
 import { PLAIN_SIGN_INS } from "./mcp-oauth-sealed.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
+import { appMeta } from "../shared/skill-burger/apps.ts";
 
 export type ConnectionScope = "team" | "person";
 export type ConnectionKind = "app" | "mcp";
@@ -44,6 +45,8 @@ const scopesSchema = z.object({
     apps: z.record(z.string(), z.literal("team")).default({}),
     mcp: z.record(z.string(), z.literal("team")).default({}),
   }).default({ apps: {}, mcp: {} }),
+  /** The `person` apps no admin chose or brought: someone asked for theirs first. The team's rules may keep others from them. */
+  asked: z.array(z.string()).optional(),
 });
 type ScopesFile = z.infer<typeof scopesSchema>;
 
@@ -86,6 +89,10 @@ export class ConnectionScopes {
   recorded(kind: ConnectionKind, id: string): boolean {
     return this.scope(kind, id) === "person" || Object.hasOwn(kind === "app" ? this.data.team.apps : this.data.team.mcp, id);
   }
+  /** Whether an admin chose this app's scope or brought it here. */
+  chosen(slug: string): boolean {
+    return this.recorded("app", slug) && !this.data.asked?.includes(slug);
+  }
   /** An admin's choice. */
   set(kind: ConnectionKind, id: string, scope: ConnectionScope): void {
     this.write(kind, id, scope);
@@ -94,7 +101,7 @@ export class ConnectionScopes {
   claimNew(kind: ConnectionKind, id: string): boolean {
     if (this.recorded(kind, id)) return false;
     try {
-      this.write(kind, id, "person");
+      this.write(kind, id, "person", kind === "app");
       return true;
     } catch (error) {
       console.warn(`[team connections] couldn't save ${id} as each person's own: ${error instanceof Error ? error.message : String(error)}`);
@@ -105,8 +112,10 @@ export class ConnectionScopes {
   forget(kind: ConnectionKind, id: string): void {
     if (this.recorded(kind, id)) this.write(kind, id, null);
   }
-  private write(kind: ConnectionKind, id: string, scope: ConnectionScope | null): void {
+  private write(kind: ConnectionKind, id: string, scope: ConnectionScope | null, asked = false): void {
     const next: ScopesFile = { v: 1, apps: { ...this.data.apps }, mcp: { ...this.data.mcp }, team: { apps: { ...this.data.team.apps }, mcp: { ...this.data.team.mcp } } };
+    const stillAsked = (this.data.asked ?? []).filter((slug) => kind !== "app" || slug !== id).concat(asked ? [id] : []);
+    if (stillAsked.length) next.asked = stillAsked;
     const person = kind === "app" ? next.apps : next.mcp, chosenTeam = kind === "app" ? next.team.apps : next.team.mcp;
     delete person[id];
     delete chosenTeam[id];
@@ -129,9 +138,13 @@ export function personAppOf(tool: string, personApps: readonly string[]): string
   return match;
 }
 
-/** An app's name from its slug, as people read it: "google_search_console" → "Google Search Console". */
-export const appLabel = (slug: string): string =>
-  slug.split(/[-_]+/).filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") || slug;
+/** An app's name from its slug, as people read it: "google_search_console" → "Google Search Console", "googlecalendar" →
+ * "Google Calendar". */
+export const appLabel = (slug: string): string => {
+  const { label } = appMeta(slug);
+  if (label.replace(/ /g, "").toLowerCase() === slug.toLowerCase()) return label;
+  return slug.split(/[-_]+/).filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") || slug;
+};
 
 const appsSchema = z.object({
   v: z.literal(1),

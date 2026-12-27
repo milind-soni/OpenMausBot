@@ -220,6 +220,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
     const status = (error as { status?: unknown } | null)?.status;
     const known = typeof status === "number" && error instanceof Error;
     card.failed(deps.signal?.aborted ? IMAGE_FAILURES.stopped : known ? cardReason(error.message) : IMAGE_FAILURES.unsaved);
+    if (!known) console.warn("[image] unexpected failure after the image was requested:", error);
     if (!known) return { status: 500, body: { error: IMAGE_MESSAGES.notSaved } };
     return { status, body: { error: error.message } };
   } finally {

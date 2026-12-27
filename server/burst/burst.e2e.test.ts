@@ -60,6 +60,7 @@ it("previews, runs only on Run, and writes one merged result", async () => {
     expect((await cards())[1]).toMatchObject({ phase: "preview", total: 2, task: "Slash task" });
     expect((await lines()).some((message) => message.role === "user" && message.text === "/swarm SLASH-JOB: two parts")).toBe(true);
 
+    expect((await cli("wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "20")).status).toBe("settled");
     await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/burst ALIAS-JOB: two parts");
     await expect.poll(async () => (await cards()).length, { timeout: 20_000 }).toBe(3);
     expect((await cards())[2]).toMatchObject({ phase: "preview", total: 2, task: "Alias task" });

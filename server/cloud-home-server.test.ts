@@ -107,7 +107,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       ...(process.env.PATHEXT ? { PATHEXT: process.env.PATHEXT } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home, USERPROFILE: home, OMB_DATA_DIR: dataDir, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1), OMB_STATIC_DIR: join(home, "web"),
-      OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
+      OMB_BOT_BOX: "0", OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
       OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${HOST}`,
       ...gateway,
       ...included,
@@ -470,6 +470,32 @@ it("tells the Admin's signed health read a failed turn's code, never its words, 
   expect(log).not.toContain("ada.lovelace@example.test");
   expect((await read("W".repeat(43))).status).toBe(401);
   expect((await api("GET", "/api/cloud/health?after=0", { remote: true })).status).toBe(401);
+});
+
+it("lets the My Cloud owner enable included meeting routing and hold a room meeting", async () => {
+  const settings = await api("PUT", "/api/config", { body: { decider: { jobs: { meetingRouting: true } } } });
+  expect(settings.body.decider?.meetings).toEqual({ by: "plan", enabled: true });
+  const created = await api("POST", "/api/bots", { body: {
+    name: "Meeting fixture", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true,
+  } });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const room = await api("POST", "/api/groups", { body: {
+    memberIds: [created.body.bot.id], name: "Standup", setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+  } });
+  expect(room.status, JSON.stringify(room.body)).toBe(201);
+  const path = `/api/groups/${room.body.group.id}/meetings`;
+  const client = "cloud-meeting-window";
+  const started = await api("POST", path, { body: { client, title: "Meeting", sendId: "cloud-meeting-start" } });
+  expect(started.status, JSON.stringify(started.body)).toBe(201);
+  const target = { threadId: started.body.meeting.threadId, meetingId: started.body.meeting.id };
+  const speech = `/api/groups/${room.body.group.id}/speech`;
+  const audience = await api("POST", speech, { body: target });
+  expect(audience.status, JSON.stringify(audience.body)).toBe(200);
+  expect(audience.body).toMatchObject({ ...target, members: [{ id: created.body.bot.id }] });
+  const end = `${path}/${target.meetingId}/end`;
+  expect((await api("POST", end, { body: { client: "other-window" } })).status).toBe(403);
+  expect((await api("POST", end, { body: { client } })).status).toBe(200);
+  expect((await api("POST", speech, { body: target })).status).toBe(409);
 });
 
 it("streams a bot's 30 MB video to a browser signed in from the Cloud page, in ranges a player and a Save As both get", async () => {

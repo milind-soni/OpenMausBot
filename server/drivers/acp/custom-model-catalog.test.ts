@@ -19,7 +19,7 @@ vi.mock("../../procs.ts", async (original) => {
 });
 
 const scratch: string[] = [];
-afterEach(async () => { stop.refuses = false; await Promise.all(scratch.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
+afterEach(async () => { vi.useRealTimers(); stop.refuses = false; await Promise.all(scratch.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
 
 async function fake(mode = "normal") {
   const cwd = await mkdtemp(join(tmpdir(), "omb-catalog-test-"));
@@ -235,9 +235,23 @@ describe("a model list whose per-model effort reads are cut short (shared fake A
   const DEVIN_LIKE = { passthrough: { id: "agent-default", label: "Default" }, variantLimit: 128, maxModels: 4096 };
   const withEfforts = (catalog: { options: Array<{ id: string; variants?: unknown[] }> }) =>
     catalog.options.filter((option) => option.variants?.length).map((option) => option.id);
+  /** Reads the list from an agent that never answers the switch to MODELS[held], and once it has that request moves the
+   * clock on five seconds. The session opens on MODELS[0], so that is its switch number `held`. */
+  const readHeldAt = async (held: number, limit: { timeoutMs: number } | { requestTimeoutMs: number }) => {
+    const dir = await mkdtemp(join(tmpdir(), "omb-catalog-held-"));
+    scratch.push(dir);
+    const requests = join(dir, "requests.jsonl");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const read = discoverAcpModels(env({ FAKE_ACP_HANG_ON_MODEL: MODELS[held], FAKE_ACP_RPC_APPEND_FILE: requests }), FAKE_ACP_CLI, [], { ...DEVIN_LIKE, ...limit });
+    void read.catch(() => {});
+    await vi.waitFor(async () => expect((await readFile(requests, "utf8")).match(/"session\/set_config_option"/g)).toHaveLength(held), 15_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.useRealTimers();
+    return read;
+  };
 
   it("keeps every listed model when the whole read runs out of time, with efforts only for the models it reached", async () => {
-    const catalog = await discoverAcpModels(env({ FAKE_ACP_HANG_ON_MODEL: MODELS[3] }), FAKE_ACP_CLI, [], { ...DEVIN_LIKE, timeoutMs: 5_000 });
+    const catalog = await readHeldAt(3, { timeoutMs: 5_000 });
     expect(catalog.default).toBe("agent-default");
     expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...MODELS]);
     expect(withEfforts(catalog)).toEqual(MODELS.slice(0, 3));
@@ -246,7 +260,7 @@ describe("a model list whose per-model effort reads are cut short (shared fake A
   }, 20_000);
 
   it("keeps every listed model, and reads the rest, when one switch takes longer than a request may", async () => {
-    const catalog = await discoverAcpModels(env({ FAKE_ACP_HANG_ON_MODEL: MODELS[2] }), FAKE_ACP_CLI, [], { ...DEVIN_LIKE, requestTimeoutMs: 5_000 });
+    const catalog = await readHeldAt(2, { requestTimeoutMs: 5_000 });
     expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...MODELS]);
     expect(withEfforts(catalog)).toEqual(MODELS.filter((model) => model !== MODELS[2]));
     expect(discoveryCutShort(catalog)).toBe(true);

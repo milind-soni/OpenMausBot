@@ -62,9 +62,9 @@ export function GrokConnectorPart() {
 
   useEffect(() => {
     if (!local) return;
-    const look = () => void grokConnector("GET", NO_ARRIVALS).then(setConnector, () => {});
-    look();
-    const timer = setInterval(look, POLL_MS);
+    const look = (background: boolean) => void grokConnector("GET", NO_ARRIVALS, undefined, { background }).then(setConnector, () => {});
+    look(false);
+    const timer = setInterval(() => look(true), POLL_MS);
     return () => clearInterval(timer);
   }, [local]);
 

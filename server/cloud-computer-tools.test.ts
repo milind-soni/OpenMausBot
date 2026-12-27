@@ -57,14 +57,20 @@ beforeAll(async () => {
   tools = await import("./cloud-computer-tools.ts");
 });
 /** An exec whose command may run longer than COMMAND_WALL.syncSafeMs (25 s) starts it detached and follows it until the
- * call's time is nearly up (all but RESEND.reserveMs, 5 s). These calls lower that line for their own length, so a long
- * call takes 8 s here instead of 32. */
-const LONG_CALL_MS = 8_000;
+ * call's time is nearly up (all but RESEND.reserveMs, 5 s). For a call of this length here, that much passes at once, as
+ * soon as its command was seen running. */
+const LONG_CALL_MS = 32_000;
 async function detachedOver<T>(budgetMs: number, run: () => Promise<T>): Promise<T> {
-  const wall = (await import("./boat-command.ts")).COMMAND_WALL as { syncSafeMs: number };
-  const was = wall.syncSafeMs;
-  wall.syncSafeMs = budgetMs - 7_000;
-  try { return await run(); } finally { wall.syncSafeMs = was; }
+  const reads = () => calls.filter(entry => /\/commands\/\d+\?/.test(entry.path)).length;
+  const now = Date.now, before = reads(), end = now() + budgetMs;
+  const call = run();
+  await vi.waitFor(() => expect(reads()).toBeGreaterThan(before), { timeout: 30_000 });
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + budgetMs - 5_000);
+  try {
+    const result = await call;
+    expect(Date.now(), "answered within the call's time").toBeLessThan(end);
+    return result;
+  } finally { clock.mockRestore(); }
 }
 
 beforeEach(() => { calls.length = 0; holdCommand = false; commandStarted = undefined; commandStatus = 200; commandExit = 0; unansweredFirst = 0; neverEnds = false; forever.clear(); });
@@ -336,7 +342,7 @@ describe("cloud computer tools", () => {
   it("answers that the command ran out of time, as a result, when its start gets no reply", async () => {
     holdCommand = true;
     const result = await tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "make" } } }, {
-      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal, budgetMs: 8_000, assertActive: () => {}, gate: async () => ({ held: false }),
+      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal, budgetMs: 6_000, assertActive: () => {}, gate: async () => ({ held: false }),
     });
     expect(result).toEqual({ isError: true, content: [{ type: "text", text: (await import("./cloud-computer-background.ts")).EXEC_LATE }] });
     expect(calls.filter(entry => entry.path.endsWith("/commands") && String(entry.body.command).includes("make"))).toHaveLength(1);

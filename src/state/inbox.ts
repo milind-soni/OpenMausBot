@@ -157,8 +157,18 @@ const panel = store<InboxPanelState>({ open: false, reading: null });
 export const useInboxPanel = (): InboxPanelState => useSyncExternalStore(panel.subscribe, panel.get, panel.get);
 export const currentInboxPanel = panel.get;
 
-/** Opens the inbox in the right panel: its list, or straight on one line. */
+let home: (() => void) | null = null;
+/** In the team layout the inbox is MausBot's chat: whoever can open that chat says how, and opening the inbox goes there. */
+export function setInboxHome(open: () => void): () => void {
+  home = open;
+  return () => { if (home === open) home = null; };
+}
+
+export const inboxIsChat = (): boolean => home !== null;
+
+/** Opens the inbox: the chat it lives in, or in the right panel its list, or straight on one line. */
 export function openInbox(at: { reading?: string } = {}): void {
+  if (home) { void refreshInbox(); return home(); }
   panel.set({ ...panel.get(), open: true, reading: at.reading ?? null, teamWork: undefined });
   void refreshInbox();
 }
@@ -172,6 +182,8 @@ export function selectInboxWork(view: TeamWorkView, threadId?: string) {
   if (!state.teamWork || state.teamWork !== view) return;
   panel.set({ ...state, teamWork: { id: state.teamWork.id, fromMyWork: view.fromMyWork, threadId } });
 }
+/** The inbox's key: opens it, or closes the panel it is open in. */
+export const toggleInbox = (): void => (panel.get().open && !home ? closeInbox() : openInbox());
 export const closeInbox = (): void => panel.set({ ...panel.get(), open: false, reading: null, teamWork: undefined });
 export const readInboxLine = (id: string | null): void => panel.set({ ...panel.get(), reading: id, teamWork: undefined });
 /** The panel at its usual width or wider, for a long message. */

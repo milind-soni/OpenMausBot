@@ -11,7 +11,7 @@ const FILLER_PATTERNS = [...FILLERS]
   .map((phrase) => wordPattern(phrase, "gu"));
 
 const SENTENCE_MARKS = new RegExp([
-  String.raw`["'\x60\p{Pi}\p{Pf}„‚!?¡¿…‒-―]`,
+  String.raw`["'\x60\p{Pi}\p{Pf}\u201e\u201a!?\u00a1\u00bf\u2026\u2012-\u2015]`,
   String.raw`(?<![\p{L}\p{N}])[.,;:]`,
   String.raw`[.,;:](?![\p{L}\p{N}])`,
   String.raw`-(?![\p{L}\p{N}])`,

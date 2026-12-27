@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { inStore } from "@/testing/in-store";
 import type { GithubSignInStatus } from "../../../shared/github-sign-in";
 
 const sent = vi.hoisted(() => [] as Array<{ path: string; init?: RequestInit }>);
@@ -64,14 +65,14 @@ async function show(answers: Array<GithubSignInStatus | InstanceType<typeof ApiE
   root = createRoot(host);
   // The chat's own ConnectorCard: a github card is drawn by the GitHub card.
   const { GithubChatCard } = await import("./GithubChatCard");
-  await act(async () => { root!.render(createElement(ConnectorCard, { botId: "chief", threadId: "t1", message: card })); });
+  await act(async () => { root!.render(inStore(createElement(ConnectorCard, { botId: "chief", threadId: "t1", message: card }))); });
   await act(async () => { await Promise.resolve(); });
   if (!(card as { connector: { dismissed?: boolean } }).connector.dismissed && !route.refuse) {
     expect(host.querySelector("[data-github-connect], [data-ask-card]"), "ConnectorCard draws a github card as the GitHub card").toBeTruthy();
     expect(host.textContent).not.toContain("Connect securely");
   }
   sent.length = 0;
-  await act(async () => { root!.render(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: card, store })); });
+  await act(async () => { root!.render(inStore(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: card, store }))); });
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   return store;
 }
@@ -117,7 +118,7 @@ it("asks again before it says connected: a sign-in revoked since Apps last looke
   answers[0] = { state: "invalid", login: "octo", source: "mausbot", reason: "revoked" };
   const { GithubChatCard } = await import("./GithubChatCard");
   root = createRoot(host);
-  await act(async () => { root!.render(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: message(), store })); });
+  await act(async () => { root!.render(inStore(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: message(), store }))); });
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   expect(host.querySelector("[data-ask-card='settled']")).toBeNull();
   expect(button("Connect again")).toBeTruthy();
@@ -164,7 +165,7 @@ it("calls onSettled only when status reports connected, guards duplicate dismiss
   route.connected = false;
   const onSettled = vi.fn();
   root = createRoot(host);
-  await act(async () => { root!.render(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: message(), store: makeStore(SIGNED_OUT), onSettled })); });
+  await act(async () => { root!.render(inStore(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: message(), store: makeStore(SIGNED_OUT), onSettled }))); });
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   expect(onSettled).not.toHaveBeenCalled();
 
@@ -182,7 +183,7 @@ it("calls onSettled only when status reports connected, guards duplicate dismiss
   route.connected = true;
   await act(async () => root!.unmount());
   root = createRoot(host);
-  await act(async () => { root!.render(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: message(), store: makeStore({ state: "signed-in", login: "octo", source: "mausbot", scopes: [], checkedAt: 1 }), onSettled })); });
+  await act(async () => { root!.render(inStore(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: message(), store: makeStore({ state: "signed-in", login: "octo", source: "mausbot", scopes: [], checkedAt: 1 }), onSettled }))); });
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   expect(onSettled).toHaveBeenCalledTimes(1);
 });

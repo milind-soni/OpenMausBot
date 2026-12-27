@@ -1,5 +1,9 @@
 {
-  "title": "Agent engines",
-  "icon": "BrainCircuit",
-  "pages": ["index", "model-providers", "gateway", "custom-acp", "grok-build", "antigravity", "troubleshooting"]
+  "title": "AI and usage",
+  "pages": [
+    "model-providers",
+    "grok-build",
+    "antigravity",
+    "usage"
+  ]
 }

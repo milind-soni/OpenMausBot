@@ -1,11 +1,17 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { parseArgs } from "./cli.ts";
 import { parseConfigArgs } from "./config-cli.ts";
 import type { DataHomes } from "./data-dir.ts";
 import { parseSentinelArgs } from "./sentinel/cli.ts";
 import { serverCommand } from "./server-launcher.ts";
+import { removeTempDir } from "./testing/cleanup.ts";
+import { workerPort } from "./testing/worker-port.ts";
 import { handoffDir } from "./turn-continuation.ts";
 
 const REAL = join("/fake-account", "person");
@@ -47,4 +53,14 @@ describe.each(ENTRY_POINTS)("%s's data folder", (_name, resolvedAs, flagged) => 
     const given = join(ELSEWHERE, "data");
     expect(flagged!({ NODE_ENV: "test" }, REAL, given)).toBe(resolve(given));
   });
+});
+
+it("openmausbot start reads the settings in the folder --data-dir names", () => {
+  const home = mkdtempSync(join(tmpdir(), "omb-data-dir-"));
+  onTestFinished(() => removeTempDir(home));
+  writeFileSync(join(home, "config.json"), "{broken");
+  const started = spawnSync(process.execPath, [
+    "--experimental-strip-types", "--no-warnings", fileURLToPath(new URL("./openmausbot.ts", import.meta.url)), "start", "--data-dir", home, "--port", String(workerPort(21_000, 9_000)),
+  ], { encoding: "utf8", timeout: 60_000, env: { ...process.env, HOME: home, USERPROFILE: home, OMB_DATA_DIR: "" } });
+  expect(started).toMatchObject({ status: 1, stdout: "", stderr: expect.stringContaining("Existing config.json could not be read") });
 });

@@ -5,6 +5,7 @@ import { randomUuid } from "@/lib/random-uuid";
 import { isNoAiRefusal } from "./chat-error";
 import { optimisticUserMessage } from "./optimistic-send";
 import type { Action, AppState, Bot, Message, ModelSelection } from "./store";
+import { rememberOwnChat, teamChats } from "./team-chats";
 
 /** The first message sent in a blank chat, drawn at once while its conversation is made; `failed` when that could not be. */
 export type NewChatPending = { message: Message; failed?: string };
@@ -23,7 +24,7 @@ const THREAD_PREFIX = "new-chat-";
 export const newChatThreadId = (botId: string) => `${THREAD_PREFIX}${botId}`;
 export const isNewChatThread = (threadId: unknown): threadId is string => typeof threadId === "string" && threadId.startsWith(THREAD_PREFIX);
 
-const LEAVING = new Set<Action["type"]>(["select", "switchTask", "taskSwitched", "newGroupTask", "switchGroupTask", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showTeamBots", "showDirect", "showAnnouncements", "showSkills"]);
+const LEAVING = new Set<Action["type"]>(["select", "switchTask", "taskSwitched", "newGroupTask", "switchGroupTask", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showTeam", "showTeamBots", "showDirect", "showAnnouncements"]);
 
 /** The reducer's first step: `done` when the action belongs to the blank chat alone and the rest of the reducer must not
  * see it. */
@@ -115,6 +116,7 @@ export function createNewChat(effects: Effects) {
   const make = (open: NewChat) => {
     heldWhileMaking.set(open.session, open.held);
     const ahead = prepared.get(open.session)?.threadId ?? Promise.resolve(null);
+    const team = teamChats()?.teamId;
     let submitted: HeldAction | undefined;
     const made = ahead.catch(() => null).then(() => {
       const held = heldWhileMaking.get(open.session) ?? open.held;
@@ -122,6 +124,7 @@ export function createNewChat(effects: Effects) {
       return effects.create(open.botId, open.projectId, keyOf(open.session), submitted && heldModel(submitted));
     }).then(({ bot, replacementApplied }) => {
       prepared.delete(open.session);
+      if (team) rememberOwnChat(team, bot.threadId);
       const now = effects.state().newChat;
       if (now?.session === open.session && now.botId === open.botId) effects.dispatch({ type: "taskSwitched", bot });
       const held = heldWhileMaking.get(open.session) ?? open.held;
@@ -198,7 +201,7 @@ export function createNewChat(effects: Effects) {
       action.onError?.();
       return true;
     }
-    const sending = { ...action, sendId: action.sendId ?? randomUuid() };
+    const sending = { ...action, startedAt: Date.now(), sendId: action.sendId ?? randomUuid() };
     const first = !open.pending || open.pending.failed ? sending : null;
     if (first) {
       firstSends.set(open.session, first);

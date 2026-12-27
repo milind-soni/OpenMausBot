@@ -9,6 +9,7 @@ import {
   doubleEnterSteersQueue,
   queuedImageNeedsStop,
   roomSteersQueued,
+  steerableQueued,
 } from "./ComposerQueuedMessages";
 import { citationAttachment, createCitationTextSelector, serializeCitation } from "@/lib/citations";
 
@@ -223,6 +224,24 @@ describe("QueuedComposerMessages", () => {
     expect(markup).toContain(">Stop and send all</button>");
     expect(markup).toContain('aria-label="Stop and send all"');
     expect(markup).toContain('title="Stop the running turn and any work it handed to other bots, then send all 2 queued messages now"');
+  });
+
+  it("offers Steer on the first message it takes, past a command that keeps waiting", () => {
+    const items = [{ queueId: "q1", text: "/swarm compare three shops" }, { queueId: "q2", text: "use euros" }];
+    expect(steerableQueued(items, false)).toEqual(items);
+    const steerable = steerableQueued(items, true);
+    expect(steerable).toEqual([items[1]]);
+    const markup = renderToStaticMarkup(createElement(QueuedComposerMessages, { items, steerable, onSteer: () => undefined, onCancel: () => undefined }));
+    const [command, ordinary] = markup.split("</li>");
+    expect(command).not.toContain("Steer queued message now");
+    expect(ordinary).toContain('aria-label="Steer queued message now"');
+  });
+
+  it("offers Stop and send where only commands wait", () => {
+    const items = [{ queueId: "q1", text: "/setup my inbox" }];
+    expect(steerableQueued(items, true)).toEqual([]);
+    const markup = renderToStaticMarkup(createElement(QueuedComposerMessages, { items, steerable: [], steerInterrupts: true, onSteer: () => undefined, onCancel: () => undefined }));
+    expect(markup).toContain(">Stop and send</button>");
   });
 
   it("puts the queue-level Steer action on the head only and keeps every delete distinct", () => {

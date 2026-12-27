@@ -1,3 +1,4 @@
+import { readOwnCloudApproval } from "./own-cloud-speech.mjs";
 import { approveSpeech } from "./speech-approval.mjs";
 import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 import { confirmRoomSpeech } from "./room-speech-consent.mjs";
@@ -8,7 +9,7 @@ async function watchSignIn(record, origin) {
   let sessions;
   function changed(_event, cookie, cause, removed) {
     if (!signInChanged(origin, sessions, cookie, cause, removed)) return;
-    record.session.stop();
+    record.session.stop("signed-out");
     record.revoked = true;
   }
   cookies.on("changed", changed);
@@ -18,7 +19,7 @@ async function watchSignIn(record, origin) {
 }
 
 /** A room can request a native confirmation. Only main knows the authenticated origin and receives helper output. */
-export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () => null, selectedOrigin, placeTurn, parent, dialog, Tray, Menu, nativeImage, t }) {
+export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () => null, selectedOrigin, ownCloudPage, placeTurn, parent, dialog, Tray, Menu, nativeImage, t }) {
   let current;
   function stop() {
     const previous = current;
@@ -55,8 +56,26 @@ export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () =
       !win.isDestroyed() && placeTurn() === turn && pairing(source) === paired && (Boolean(paired) || selectedOrigin(source) === origin);
     const session = createRoomSpeechSession({
       page, selected, speech, paired,
-      approve: paired ? call => paired.approveSpeech?.(call) : enrolledMac ? async (call, fetch) =>
-        approveSpeech(await enrolledMac(origin, call, fetch), call, fetch) : undefined,
+      approve: paired ? call => paired.approveSpeech?.(call) : enrolledMac ? async (call, fetch) => {
+        // Security: only a Cloud of the account signed in to this app may say its owner needs no approved Mac. Any other
+        // server could say it too, so it is never asked.
+        const ownPage = ownCloudPage(source);
+        let ownCloud = null;
+        try {
+          if (ownPage) ownCloud = await readOwnCloudApproval(origin, call, fetch);
+        } catch {
+          session.stop("connection");
+          return null;
+        }
+        if (ownCloud === "none") return true;
+        if (ownCloud === "old") {
+          // A page from that Cloud has no words for this, so the app says it.
+          session.stop("told");
+          void dialog.showMessageBox(win, { type: "info", message: t("native.roomSpeech.oldCloud"), detail: t("native.roomSpeech.oldCloudDetail"), buttons: [t("native.common.ok")] }).catch(() => {});
+          return null;
+        }
+        return approveSpeech(await enrolledMac(origin, call, fetch), call, fetch);
+      } : undefined,
       fetch: (url, init) => {
         if (!selected() || new URL(url).origin !== origin) throw new Error("Place changed");
         if (paired) return paired.fetch(url, init);
@@ -74,10 +93,10 @@ export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () =
           throw error;
         }
       },
-      notify: status => {
+      notify: (status, reason) => {
         if (status === "ended") record.unwatch?.();
         // The page still owns this key after a place change: "ended" alone frees its call controls.
-        if (selected() || (status === "ended" && !page.isDestroyed())) page.send("room-speech:status", key, status);
+        if (selected() || (status === "ended" && !page.isDestroyed())) page.send("room-speech:status", key, status, ...(reason ? [reason] : []));
         if (status === "ended" && current === record) current = undefined;
       },
     });

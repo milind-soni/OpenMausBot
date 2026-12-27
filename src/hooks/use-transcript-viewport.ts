@@ -70,7 +70,7 @@ interface TranscriptVisit {
   restore?: { rowId: string; offsetWithinRow: number } & TranscriptWindowBounds;
 }
 
-type HeldWindow = { key: string; first: string | undefined } & TranscriptWindowBounds;
+type HeldWindow = { key: string; first: string | undefined; rowsWhenSet: number } & TranscriptWindowBounds;
 
 function openVisit(key: string, messages: readonly { id: string }[]): TranscriptVisit {
   const remembered = readTranscriptPosition(key);
@@ -91,7 +91,8 @@ function nextWindow(window: HeldWindow, messages: readonly { id: string; role?: 
     const start = bounds.end === null ? followWindowStart(messages, bounds.start) : tailWindowStart(messages.length);
     return { start, end: null, added };
   }
-  if (bounds.end !== null) return { ...bounds, added };
+  const noNewRows = messages.length <= window.rowsWhenSet;
+  if (bounds.end !== null || noNewRows) return { ...bounds, added };
   const capped = capWindowEnd(bounds, messages.length);
   if (capped.end === null || !readingBottom()) return { ...capped, added };
   return { start: Math.max(bounds.start, messages.length - TRANSCRIPT_WINDOW_MAX), end: null, added };
@@ -105,6 +106,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   transcriptShown = true,
   hasMore = false,
   rests,
+  tailAnchor,
 }: {
   ownerId: string;
   threadId: string;
@@ -114,6 +116,8 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   hasMore?: boolean;
   /** A card work rests on until the person answers it; the newest one stays drawn when the window has left it behind. */
   rests?: (row: T) => boolean;
+  /** A row that draws independently, even when the steps after it are hidden or folded together. */
+  tailAnchor?: (row: T) => boolean;
 }) {
   const focusMessage = useStoreSelector((state) => state.focusMessage);
   const olderPending = useStoreSelector((state) => Boolean(state.loadingOlder[threadId]));
@@ -130,6 +134,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
    * much as the first one still drawn moved, so a step drawn a few frames later keeps where the reader has scrolled since.
    */
   const anchor = useRef<{ key: string; rows: { rowId: string; contentTop: number }[]; height: number; from: TranscriptWindowBounds | null } | null>(null);
+  const extraAnchorId = useRef<string | undefined>(undefined);
   const restingCardId = useRef<string | undefined>(undefined);
   /** `from`: the window a step drawn in a transition leaves; commits that still draw it are not the step's. */
   const holdRow = (from: TranscriptWindowBounds | null = null) => {
@@ -162,6 +167,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     const el = scrollRef.current, list = transcriptRef.current;
     if (!el || !list) return next;
     const shown = rowsInView(el, list, restingCardId.current)
+      .filter((row) => row.rowId !== extraAnchorId.current)
       .map((row) => messages.findIndex((message) => message.id === row.rowId))
       .filter((index) => index >= 0);
     if (shown.length === 0) return next;
@@ -176,7 +182,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   // One visit per conversation: switching back opens where the reader left it, or at the end if they were there.
   const [visit, setVisit] = useState(() => openVisit(transcriptKey, messages));
   const [transcriptWindow, setTranscriptWindow] = useState<HeldWindow>(
-    () => ({ key: transcriptKey, first: messages[0]?.id, start: visit.restore?.start ?? tailStart, end: visit.restore?.end ?? null }),
+    () => ({ key: transcriptKey, first: messages[0]?.id, rowsWhenSet: messages.length, start: visit.restore?.start ?? tailStart, end: visit.restore?.end ?? null }),
   );
   const followNow = useRef<{ key: string; follow: TranscriptFollow }>({ key: visit.key, follow: visit.follow });
   const followRef = useRef(visit.follow.mode === "following");
@@ -198,7 +204,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   if (switched || next.start !== transcriptWindow.start || next.end !== transcriptWindow.end || first !== transcriptWindow.first) {
     // Rows came in front of the drawn ones or left their top: the DOM is still the last commit's, so it is read now.
     if (!switched && !following && (next.added > 0 || next.start > transcriptWindow.start)) holdRow();
-    setTranscriptWindow({ key: transcriptKey, first, start: next.start, end: next.end });
+    setTranscriptWindow({ key: transcriptKey, first, rowsWhenSet: messages.length, start: next.start, end: next.end });
   }
   const {
     visible: windowedMessages,
@@ -208,13 +214,25 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     endIndex,
   } = useMemo(() => {
     const range = resolveTranscriptWindow(messages, transcriptWindow.start, TRANSCRIPT_WINDOW_SIZE, transcriptWindow.end);
-    return { ...range, visible: withRestingCard(messages, range.visible, range.startIndex, rests) };
-  }, [messages, transcriptWindow.start, transcriptWindow.end, rests]);
+    // Keep the last independent row alongside a tail made entirely of hidden or folded steps.
+    // Leave the paging bounds intact so even a very long run can be inspected one window at a time.
+    let prefix = range.startIndex;
+    if (tailAnchor && prefix > 0) {
+      for (let i = range.endIndex - 1; i >= 0; i--) {
+        if (!tailAnchor(messages[i]!)) continue;
+        prefix = Math.min(prefix, i);
+        break;
+      }
+    }
+    const visible = prefix < range.startIndex ? [messages[prefix]!, ...range.visible] : range.visible;
+    return { ...range, visible: withRestingCard(messages, visible, prefix, rests) };
+  }, [messages, transcriptWindow.start, transcriptWindow.end, rests, tailAnchor]);
   // A switch that opens at the end draws the newest rows first; the rows above them follow after that frame is painted.
   const [firstFrame, setFirstFrame] = useState<{ key: string; from: string } | null>(null);
   if (switched) {
     const jumping = Boolean(focusMessage && !focusMessage.consumed && focusMessage.threadId === threadId);
-    const from = current.restore || jumping ? undefined : firstFrameRow(resolveTranscriptWindow(messages, next.start, TRANSCRIPT_WINDOW_SIZE, next.end).visible);
+    const opening = resolveTranscriptWindow(messages, next.start, TRANSCRIPT_WINDOW_SIZE, next.end).visible;
+    const from = current.restore || jumping || (tailAnchor && !opening.some(tailAnchor)) ? undefined : firstFrameRow(opening);
     if (firstFrame?.key !== transcriptKey || firstFrame.from !== from) setFirstFrame(from ? { key: transcriptKey, from } : null);
   }
   const drawFrom = firstFrame?.key === transcriptKey ? firstFrame.from : undefined;
@@ -243,6 +261,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const windowRef = useRef(transcriptWindow);
   windowRef.current = transcriptWindow;
   restingCardId.current = windowedMessages[0] && windowedMessages[0] !== messages[startIndex] ? windowedMessages[0].id : undefined;
+  extraAnchorId.current = restingCardId.current && windowedMessages[1] !== messages[startIndex] ? windowedMessages[1]?.id : undefined;
   const drawnBounds: TranscriptWindowBounds = { start: startIndex, end: laterCount > 0 ? endIndex : null };
   const laterRef = useRef(laterCount);
   laterRef.current = laterCount;
@@ -343,9 +362,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     followEvent({ type: "navigated" });
     followEvent({ type: "leftEnd" });
     if (drawFromRef.current) setFirstFrame(null);
-    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, ...keepSelection(range) });
+    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, rowsWhenSet: messages.length, ...keepSelection(range) });
   }, [threadId, messages, followEvent, focusMessage, transcriptKey]);
-  useFocusMessage(threadId, messages.length > 0, scrollRef);
+  useFocusMessage(threadId, messages.length > 0, scrollRef, noteEnd);
 
   // Before paint, so a conversation opens at its end with no frame elsewhere. `follow` is omitted on purpose: re-arming
   // only arms future content and never scrolls.
@@ -419,7 +438,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     const target = keepSelection(keepOnScreen(step(drawnBounds, messages.length)), drawnBounds);
     if (target.start === drawnBounds.start && target.end === drawnBounds.end) return false;
     holdRow(windowRef.current);
-    startTransition(() => setTranscriptWindow((w) => w.key === transcriptKey ? { ...w, ...target } : w));
+    startTransition(() => setTranscriptWindow((w) => w.key === transcriptKey ? { ...w, ...target, rowsWhenSet: messages.length } : w));
     return true;
   };
   const showEarlier = () => {
@@ -513,7 +532,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const canScrollUp = () => canScroll() || hiddenCount > 0 || Boolean(hasMore);
   const jumpToLatest = () => {
     setBottomFollow(true);
-    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, ...keepSelection({ start: tailStart, end: null }) });
+    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, rowsWhenSet: messages.length, ...keepSelection({ start: tailStart, end: null }) });
     requestAnimationFrame(() => {
       scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
     });

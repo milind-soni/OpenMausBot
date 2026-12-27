@@ -400,8 +400,10 @@ Evidence covers:
 - Private session bookkeeping stays off the task wire shape; stored summaries redact secrets.
 
 Each API fixture retains exact requests, waits and bounded transcripts in
-`<server-log>.context.json`, prints that location, and closes its exact child and
-temporary home. No live account, computer or user workspace is touched.
+`<server-log>.context.json` (`<server-log>.<thread>.context.json` for the Codex
+tests, which take turns on one server), prints that location, and closes its
+exact child and temporary home. No live account, computer or user workspace is
+touched.
 
 ## Tool history in a rebuilt session
 

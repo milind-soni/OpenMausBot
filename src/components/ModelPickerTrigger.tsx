@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -10,6 +10,11 @@ import { offeredEffortLevels } from "../../shared/wire";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
 import { UsageBars, UsageOutline, useEngineUsage } from "./EngineUsage";
 import { InstanceProviderMark } from "./ProviderIcons";
+
+type OwnTrigger = (props: Omit<ComponentProps<"button">, "title"> & { active: InstanceInfo | undefined; name: string; attention: string | undefined }) => ReactNode;
+
+/** Draws the button of the model menus below it in a look of their own. */
+export const ModelTriggerLook = createContext<OwnTrigger | null>(null);
 
 /** Simple mode's model button: the AI's mark, then the model, its reasoning and usage bars and a chevron. The plain
  * header button traces its edge with the usage left instead of the bars, in the bot's colour.
@@ -33,11 +38,15 @@ export function SimpleModelTrigger({ active, selection, attention, contained, si
   badge?: ReactNode;
 }) {
   const header = !contained && size === "md" && !plain;
-  const name = modelName(active, selection.model);
+  const name = modelName(active, selection.model), own = useContext(ModelTriggerLook);
   const traced = useEngineUsage(plain && usage ? selection.instanceId : undefined, selection.model);
   // The header names the thinking level after the model, as the menu's Thinking row does: "Sonnet 5.5 · Auto".
   const thinking = plain && selection.variant === undefined && offeredEffortLevels(active, selection.model).length > 0
     ? ` · ${selection.effort ? t(`model.effort.${selection.effort}`) : t("model.simple.auto")}` : undefined;
+  if (own) {
+    const { title: _title, ...props } = button;
+    return own({ ...props, active, name, attention });
+  }
   return (
     <button
       {...button}
