@@ -398,6 +398,13 @@ describe("the person's own MCP servers in the Connected view", () => {
     expect(own!.manage).toHaveBeenCalledOnce();
   });
 
+  it("says a server is off because its address can't be reached, not because it doesn't start", async () => {
+    fixture.store.bots = [{ id: "atlas", name: "Atlas", hidden: false }];
+    servers = [remote("docs", { offFor: ["atlas"], unreachable: true })];
+    await mount();
+    expect(tile("docs")!.textContent).toContain("Off for Atlas, because its address can't be reached. It's tried again with every message.");
+  });
+
   it("leaves out what a search doesn't match, and shows none outside the Connected view", async () => {
     servers = [remote("docs"), remote("wiki")];
     own = { shown: (server) => (server as Listing).name === "wiki", manage: vi.fn() };
