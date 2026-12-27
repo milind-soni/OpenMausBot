@@ -95,6 +95,8 @@ describe("vitest matrix", () => {
     expect([count("ubuntu-latest"), count("windows-latest"), count("macos-latest")]).toEqual([8, 4, 5]);
     expect(include.find((entry) => entry.os === "windows-latest" && entry.shard === 4))
       .toEqual({ os: "windows-latest", part: "shard 4/4", shard: 4, shards: 4, files: "", skip: `${GUARDS} ${ANY_MACHINE}`, e2e: "host", node_tests: false, workers: 4 });
+    expect(include.find((entry) => entry.os === "macos-latest" && entry.shard === 5))
+      .toEqual({ os: "macos-latest", part: "shard 5/5", shard: 5, shards: 5, files: "", skip: GUARDS, e2e: "host", node_tests: false, workers: 2 });
     expect(include.filter((entry) => entry.node_tests).map((entry) => [entry.os, entry.shard]))
       .toEqual([["macos-latest", 1], ["ubuntu-latest", 1], ["windows-latest", 1]]);
     expect(include.filter((entry) => entry.e2e === "all").every((entry) => entry.os === "ubuntu-latest")).toBe(true);
