@@ -65,6 +65,7 @@ export interface BotSettingsRouteDeps {
   personHeldUnread?(auth: RequestAuth, threadId: string): boolean | null;
   /** A bot's model changed (host/no-terminal.ts). */
   modelSwitched?(botId: string, threadId: string, before: ModelSelection, after: ModelSelection, routinesFollow: boolean): void;
+  defaultModelSwitched?: BotSettingsRouteDeps["modelSwitched"];
 }
 
 export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandler {

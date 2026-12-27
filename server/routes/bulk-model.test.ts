@@ -20,11 +20,12 @@ function setup() {
   const busy = new Set<string>();
   const gate = { owner: true, blocked: false, hidden: "", actor: "one" };
   const provider = { enabled: true, models: { options: [] }, snapshot: async () => ({ state: "available" }) };
-  const switched: string[] = [];
+  const switched: string[] = [], defaults: string[] = [];
   const routes = () => createBotSettingsRoutes({
     store, registry: { get: () => provider }, cloudHome: true, cloudOwnerSession: () => gate.owner, activeGroupTurnForBot: () => null,
     visibleFor: () => ({ thread: (thread: string) => thread !== gate.hidden }),
     threadBusy: (_: string, thread: string) => busy.has(thread),
+    defaultModelSwitched: (_: string, thread: string) => defaults.push(thread),
     modelSwitched: (_: string, thread: string) => switched.push(thread),
     supportsApprovalMode: () => true, engineSwitchNeedsAsk: () => gate.blocked,
     checkedModelSelection: (selection: typeof old) => selection.model === "bad"
@@ -63,11 +64,11 @@ function setup() {
       await new Promise<void>(done => server.close(() => done()));
     }
   }
-  return { switched, restart, provider, send, busy, gate, store, id, own, threadId, read: () => store.bot(id)! };
+  return { defaults, switched, restart, provider, send, busy, gate, store, id, own, threadId, read: () => store.bot(id)! };
 }
 
 it.each([true, false])("changes account and reasoning atomically with sync %s and restores overrides", async sync => {
-  const { send, read, store, id, threadId, own } = setup();
+  const { send, read, store, id, threadId, own, switched, defaults } = setup();
   const before = structuredClone(read());
   const { status, undo } = await send({ selection: target, sync, expected: modelFingerprint(bulkSnapshot(read())) });
   expect(status).toBe(200);
@@ -78,6 +79,8 @@ it.each([true, false])("changes account and reasoning atomically with sync %s an
   expect(store.projectBotForTask(id, own)?.modelSelection).toEqual(sync ? target : before.newThreadModel);
   expect((await send({ undo })).status).toBe(200);
   expect(read()).toEqual(before);
+  expect(switched).toHaveLength(sync ? 4 : 0);
+  expect(defaults).toEqual(sync ? [] : [before.threadId, before.threadId]);
   expect((await send({ undo })).status).toBe(409);
 });
 

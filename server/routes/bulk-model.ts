@@ -108,7 +108,8 @@ export function bulkModelChange(deps: BotSettingsRouteDeps) {
     if (!saved) return stale();
     const changedDefault = !sameModelSelection(before.selection, next.selection);
     if (changedDefault && reviewed.has(bot.threadId)) {
-      deps.modelSwitched?.(id, bot.threadId, before.selection, next.selection, true);
+      const notify = changes.some(change => change.threadId === bot.threadId) ? deps.modelSwitched : deps.defaultModelSwitched;
+      notify?.(id, bot.threadId, before.selection, next.selection, true);
     }
     for (const change of changes) {
       if (!changedDefault || change.threadId !== bot.threadId) deps.modelSwitched?.(id, change.threadId, change.from, change.to, false);
