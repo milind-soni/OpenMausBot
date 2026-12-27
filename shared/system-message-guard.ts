@@ -26,6 +26,65 @@ function stripDigests(text: string): string {
   }).join("");
 }
 
+const REPORT_NOTE = " (bot) · report · ";
+
+function isReportNote(line: string): boolean {
+  const trimmed = line.trimEnd();
+  return trimmed.startsWith("[From @") && trimmed.endsWith("]") && trimmed.includes(REPORT_NOTE);
+}
+
+function isReportEnvelope(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed[0] !== "{" || trimmed[trimmed.length - 1] !== "}") return false;
+  try {
+    const value = JSON.parse(trimmed) as Record<string, unknown>;
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+      && Object.hasOwn(value, "bot") && Object.hasOwn(value, "task")
+      && Object.hasOwn(value, "status") && Object.hasOwn(value, "result");
+  } catch {
+    return false;
+  }
+}
+
+function isJsonStringLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed[0] !== '"' || trimmed[trimmed.length - 1] !== '"') return false;
+  try {
+    return typeof JSON.parse(trimmed) === "string";
+  } catch {
+    return false;
+  }
+}
+
+function stripTeammateReports(text: string): string {
+  if (!text.includes(REPORT_NOTE) && !text.includes('{"bot":')) return text;
+  let fence = "";
+  let afterReport = false;
+  return text.split(/(?<=\n)/).filter(line => {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (mark?.startsWith(fence) && line.trim() === mark) fence = "";
+      return true;
+    }
+    if (mark) {
+      fence = mark;
+      afterReport = false;
+      return true;
+    }
+    if (isReportNote(line)) {
+      afterReport = true;
+      return false;
+    }
+    if (afterReport && line.trim() === "") return true;
+    if (afterReport && (isReportEnvelope(line) || isJsonStringLine(line))) {
+      afterReport = false;
+      return false;
+    }
+    afterReport = false;
+    return !isReportEnvelope(line);
+  }).join("");
+}
+
 /** Strips leaked harness system messages and prompt injection preambles from text. */
 export function stripLeakedSystemHarnessMessages(text: string | null | undefined): string {
   if (!text || typeof text !== "string") return "";
@@ -34,13 +93,14 @@ export function stripLeakedSystemHarnessMessages(text: string | null | undefined
   result = result.replace(PREAMBLE_REGEX, "");
   result = result.replace(ORPHANED_TAG_REGEX, "");
   result = stripDigests(result);
+  result = stripTeammateReports(result);
   return result.trim();
 }
 
 /** Returns true if the message text consists entirely of leaked system harness messages. */
 export function isPureLeakedSystemHarnessMessage(text: string | null | undefined): boolean {
   if (!text || typeof text !== "string") return false;
-  const hasMarkers = /<SYSTEM_(?:MESSAGE|NOTIFICATION)>/i.test(text) || /The following is a <SYSTEM_/i.test(text) || text.includes("[What ");
+  const hasMarkers = /<SYSTEM_(?:MESSAGE|NOTIFICATION)>/i.test(text) || /The following is a <SYSTEM_/i.test(text) || text.includes("[What ") || text.includes(REPORT_NOTE) || text.includes('{"bot":');
   if (!hasMarkers) return false;
   return stripLeakedSystemHarnessMessages(text).length === 0;
 }
