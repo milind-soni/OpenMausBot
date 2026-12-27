@@ -11,7 +11,8 @@ import { MESSAGE_FILE_MAX_BYTES } from "../message-file.ts";
 import { augmentedPath } from "../env-path.ts";
 import { mcpCommandEnvironment } from "../mcp-environment.ts";
 import { cloudHomeConfigured } from "../cloud-home.ts";
-import { killCliTree, spawnCli } from "../procs.ts";
+import { spawnCli } from "../procs.ts";
+import { stopStdioServer } from "./mcp-stdio-stop.ts";
 import { AGENTS_TOOL_ALIASES } from "../../shared/agents-tool-names.ts";
 import { bridgedCallTarget, unbridgedServer } from "./agents-bridge.ts";
 import { tryCreateDirectMcpClient, type ChatMcpTransport } from "./chat-direct-mcp.ts";
@@ -98,10 +99,6 @@ const CLOUD_STARTUP_MS = 30_000;
 const WINDOWS_BUILT_IN_STARTUP_MS = 20_000;
 /** A turn can't run without the agents server, so a slow computer (an older Intel Mac) gets this long for it everywhere. */
 const AGENTS_STARTUP_MS = 20_000;
-/** A server run as process 1 of a container (`docker run -i`) never sees SIGTERM unless it handles it, and leaves only at
- * end of input. MCP 2026-07-28 (stdio, Shutdown) closes the input first, but a server that saves on SIGTERM then leaves
- * before the signal and saves nothing, so the signal goes first and this is its time to save. */
-const END_OF_INPUT_AFTER_TERM_MS = 1_000;
 const STARTUP_TIMED_OUT = "MCP startup timed out";
 const REQUEST_TIMED_OUT = "MCP request timed out; execution outcome may be uncertain";
 /** How much of a server's stderr is kept, and how much of its last line is ever shown. */
@@ -266,13 +263,7 @@ export class ChatMcpClient {
     this.pending.clear();
     this.buffer = "";
     this.bufferBytes = 0;
-    // Windows reaps the tree via taskkill /T, which can exceed shorter budgets on a loaded machine;
-    // elsewhere the budget is the TERM grace before KILL, not a verdict race, so it stays short.
-    const windows = process.platform === "win32";
-    // destroy, not end: a request still being written is dropped, where end would wait for the server to read it.
-    const endOfInput = windows ? undefined : setTimeout(() => this.child.stdin.destroy(), END_OF_INPUT_AFTER_TERM_MS).unref();
-    this.closing = killCliTree(this.child, windows ? 15_000 : 5_000).catch(() => false).then((stopped) => {
-      clearTimeout(endOfInput);
+    this.closing = stopStdioServer(this.child).then((stopped) => {
       this.cleanup = { elapsed: Math.round(performance.now() - started), stopped };
       if (stopped) return;
       if (!inFlight) {

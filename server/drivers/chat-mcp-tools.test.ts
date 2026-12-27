@@ -982,6 +982,19 @@ describe("Chat MCP shutdown verdict", () => {
       expect(said()).toEqual(["saved"]);
     });
 
+    it("ends a helper in its own group that the server started after the signal", async () => {
+      const pid = join(mkdtempSync(join(tmpdir(), "omb-chat-mcp-helper-")), "pid");
+      dirs.push(dirname(pid));
+      const { f } = leaves(`if (!globalThis.helper) {
+        globalThis.helper = spawn(process.execPath, ["-e", "setInterval(() => {}, 60_000)"], { detached: true, stdio: "ignore" });
+        writeFileSync(${JSON.stringify(pid)}, String(globalThis.helper.pid));
+      }`, `process.exit(0);`);
+      const session = await f.mount();
+      await session.close();
+      expect(alive(f.read().pid)).toBe(false);
+      expect(alive(Number(readFileSync(pid, "utf8")))).toBe(false);
+    });
+
     it("closes a server that shut its own input, after a request it never read", async () => {
       const f = fixture(`if (message.method === "tools/list") { reply(message, { tools: [] }); process.stdin.destroy(); process.getBuiltinModule("node:fs").closeSync(0); setInterval(() => {}, 60_000); return; }`);
       const client = new ChatMcpClient(f.server);
