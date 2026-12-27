@@ -931,14 +931,15 @@ export async function release(botId: string, cwd: string, pin: string): Promise<
     if (!existsSync(join(shadow, ".git", "HEAD"))) return;
     const env = gitEnv(shadow, worktree);
     const held = heldPins.get(shadow)?.delete(pin) ?? false;
-    // The collection this turn's snapshot held runs now, also when its pin could not be dropped.
+    const collect = () => { if (held) releaseCollection(shadow, worktree); };
     await serialize(shadow, async () => {
       const unpin = () => runGit(["update-ref", "-d", liveRef(pin)], worktree, env);
       await unpin().catch(async () => {
         await clearStaleLocks(shadow, 0);
         await unpin();
       });
-    }).finally(() => { if (held) releaseCollection(shadow, worktree); });
+    }).catch((e: unknown) => { collect(); throw e; });
+    collect();
   } catch (e) {
     console.warn(`checkpoint pin not released for bot ${botId}: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -991,8 +992,7 @@ export async function diffWorkingTree(botId: string, cwd: string, fromHash: stri
   } finally {
     resumeYieldedCollections(worktree);
     // The collection this turn's snapshot left pending runs behind this diff once foreground holds clear.
-    const left = opts?.pin !== undefined && heldPins.get(shadow)?.has(opts.pin) && pendingCollections.has(shadow) && leaveCollection(shadow, GC_EVERY_COMMITS);
-    if (!left) releaseCollection(shadow, worktree);
+    if (!opts?.pin || !heldPins.get(shadow)?.has(opts.pin) || !pendingCollections.has(shadow) || !leaveCollection(shadow, GC_EVERY_COMMITS)) releaseCollection(shadow, worktree);
   }
 }
 
