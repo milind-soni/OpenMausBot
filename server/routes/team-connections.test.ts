@@ -23,7 +23,8 @@ function setup() {
   const people = new PeopleConnections({ dataDir: join(DATA_DIR, randomUUID()), brokerUrl: () => null, clients: () => undefined, isOwnerLive: () => true });
   const route = createTeamConnectionRoutes({
     cfg: () => cfg,
-    host: { team: { id: "team-acme-1", name: "Acme" }, people, personMcp: () => ["mail"] } as TeamConnectionsHost,
+    host: { team: { id: "team-acme-1", name: "Acme" }, people, personMcp: () => ["mail"], personApps: () => [], link: () => null,
+      ownAppsNeedKey: () => false, ownAppsPossible: () => false } as unknown as TeamConnectionsHost,
     composio: {} as TeamConnectionRouteDeps["composio"], publicOrigin: null,
   });
   const auth: RequestAuth = { kind: "session", via: "bearer", scopes: ["client"], session: {
@@ -42,6 +43,26 @@ function setup() {
   };
   return { cfg, people, save, route, auth };
 }
+
+it("binds a phone key to the displayed server, including a private path change on the same host", async () => {
+  const { route, auth, save, cfg, people } = setup();
+  const path = "/api/team/my-connections";
+  let response: unknown;
+  await route({
+    req: {} as IncomingMessage, res: {} as ServerResponse, url: new URL(`http://localhost${path}`), path, method: "GET", auth,
+    json: (_res, _status, result) => { response = result; }, readBody: async () => ({}),
+  });
+  const target = (response as { mcp: { keyTarget: string }[] }).mcp[0]!.keyTarget;
+  expect(target).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(JSON.stringify(response)).not.toContain(URL_A);
+  expect((await save({ value: KEY, keyTarget: target })).status).toBe(200);
+  const moved = URL_A + "/different";
+  const result = await save({ value: "another-value", keyTarget: target }, () => {
+    cfg.mcpServers!.mail = { type: "http", url: moved, headers: { Authorization: "" } };
+  });
+  expect(result.status).toBe(409);
+  expect(people.key(PERSON, "mail", moved)).toBeNull();
+});
 
 it("answers an app slug whose percent-encoding is malformed with not found", async () => {
   const { route, auth } = setup();

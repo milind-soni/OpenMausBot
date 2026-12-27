@@ -12,6 +12,7 @@ import { userError } from "../user-errors.ts";
 //   DELETE /api/team/my-connections/mcp/:name
 // The Admin's Cloud page calls these with a session it opened for the person asking (a User's is a client session).
 // Every one acts on the session's own person only, and none answers with a key, a token or a path of an address.
+import { createHmac, randomBytes } from "node:crypto";
 import type { AdminActionRow } from "../admin-activity.ts";
 import { canonicalToolkitSlug } from "../composio-project.ts";
 import type { AppConfig } from "../config.ts";
@@ -74,6 +75,10 @@ export async function connectOwnApp(deps: OwnAppDeps, who: { person: string; ema
 
 export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): RouteHandler {
   const team = deps.host.team;
+  // Bind a mobile key submission to the endpoint the member saw without disclosing its private URL path.
+  const revisionKey = randomBytes(32);
+  const keyTarget = (person: string, name: string, url: string) =>
+    createHmac("sha256", revisionKey).update(JSON.stringify([person, name, url])).digest("base64url");
   const server = (name: string) => {
     const raw = deps.cfg().mcpServers?.[name];
     const parsed = raw === undefined ? null : parseStoredMcpServer(name, raw);
@@ -150,6 +155,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
           const signedIn = state === "signed-in";
           const key = deps.host.people.key(person, name, stored.url) !== null;
           return [{ name, host: host(stored.url), connected: signedIn || key, how: signedIn ? "sign-in" : key ? "key" : null,
+            ...(!stored.oauth && Object.keys(stored.headers).length && stored.url.startsWith("https://") ? { keyTarget: keyTarget(person, name, stored.url) } : {}),
             offers: stored.oauth || !Object.keys(stored.headers).length ? "sign-in" : "key",
             ...(oauth.waiting(name, auth.session.id) ? { signingIn: true as const } : {}),
             ...(state === "needs-sign-in" && !key && oauth.signInRecord(name, stored.url)?.issuer ? { reconnect: true as const } : {}) }];
@@ -209,7 +215,9 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         if (value.length < 8 || value.length > 512 || !/^[\x21-\x7e]+(?: [\x21-\x7e]+)?$/.test(value)) return json(res, 400, { error: "Paste the key alone." });
         if (body?.url !== undefined && (typeof body.url !== "string" || !body.url)) return json(res, 400, { ...userError("serverError.mcp.addressAsText") });
         const current = server(name);
-        if (!current || !isRemoteMcpServer(current) || (body?.url !== undefined && current.url !== body.url)) return json(res, 409, { ...userError("serverError.mcp.addressChanged") });
+        if (!current || !isRemoteMcpServer(current) || !deps.host.personMcp().includes(name)
+          || (body?.keyTarget !== undefined && (current.oauth || !Object.keys(current.headers).length || body.keyTarget !== keyTarget(person, name, current.url)))
+          || (body?.url !== undefined && current.url !== body.url)) return json(res, 409, { ...userError("serverError.mcp.addressChanged") });
         const headerKeys = Object.keys(current.headers);
         deps.host.people.putKey(person, email, name, { url: current.url, ...personKeyHeader(headerKeys, value) });
         return json(res, 200, { ok: true });
