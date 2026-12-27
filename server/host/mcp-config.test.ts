@@ -210,6 +210,22 @@ describe("Test of a signed-in MCP server that refuses the access token it was se
     } finally { await close(); }
   });
 
+  it("tries the token a renewal under way brought in meanwhile, instead of renewing once more", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn();
+    try {
+      const refuse = mcpOAuth.tokenRefused.bind(mcpOAuth);
+      vi.spyOn(mcpOAuth, "tokenRefused").mockImplementationOnce(async (...refusal) => {
+        const record = mcpOAuth.signInRecord("granola", mcp.url)!;
+        const answer = await fetch(record.tokenEndpoint!, { method: "POST", body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: record.tokens!.refresh!, client_id: record.clientId! }) });
+        const fresh = await answer.json() as { access_token: string; refresh_token?: string };
+        mcpOAuth.adopt("granola", mcp.url, { ...record, tokens: { ...record.tokens!, access: fresh.access_token, refresh: fresh.refresh_token ?? record.tokens!.refresh } }, () => true);
+        return refuse(...refusal);
+      });
+      expect(await test()).toMatchObject({ ok: true });
+      expect(oauth.counts.refresh, "only the renewal that was under way").toBe(1);
+    } finally { await close(); }
+  });
+
   it("keeps the sign-in another Test renewed while this one was refused", async () => {
     const { oauth, mcp, mcpOAuth, test, close } = await signedIn();
     try {

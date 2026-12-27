@@ -1,5 +1,5 @@
 import { userError, type UserError } from "../user-errors.ts";
-import { withMcpSignIn, type McpOAuthManager } from "../mcp-oauth.ts";
+import { signInTokenOf, withMcpSignIn, type McpOAuthManager } from "../mcp-oauth.ts";
 import { brokeredServer, type BrokerPath } from "../bot-box/broker-probe.ts";
 import { probeMcpServer, sendsCredentials, type McpProbeOptions, type McpProbeResult } from "../mcp-probe.ts";
 import { isRemoteMcpServer, mcpServerLimitError, mcpServerNotFound, parseStoredMcpServer, type McpRunsOn, type StoredMcpServer, type StoredRemoteMcpServer } from "../mcp-registry.ts";
@@ -290,7 +290,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
         if (!result.ok && result.auth === "required" && isRemoteMcpServer(target)) {
           // Only a Bearer we sent and the server refused drops the sign-in; a probe that sent none must not sign anyone out.
           // A refused Bearer is renewed first, as on a real call: a server can end an access token before the expiry it gave.
-          const refusal = sentSignIn ? await oauth.tokenRefused(name, target.url) : null;
+          const refusal = sentSignIn ? await oauth.tokenRefused(name, target.url, signInTokenOf(target.headers)) : null;
           const renewed = refusal === "refreshed" ? (await withMcpSignIn({ [name]: target }, oauth))[name] : undefined;
           if (renewed) result = await probe({ ...renewed, enabled: target.enabled } as typeof target);
           const refusedAgain = !result.ok && result.auth === "required";

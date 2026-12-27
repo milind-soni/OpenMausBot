@@ -971,6 +971,9 @@ export const signedInHeaders = (headers: Record<string, string>, token: string):
   ...Object.fromEntries(Object.entries(headers).filter(([key]) => key.toLowerCase() !== "authorization")), Authorization: `Bearer ${token}`,
 });
 
+/** The token `signedInHeaders` put in. */
+export const signInTokenOf = (headers: Record<string, string>): string | undefined => headers.Authorization?.replace(/^Bearer /, "");
+
 export async function withMcpSignIn(
   servers: Record<string, McpServerSpec>,
   manager: McpOAuthManager,
