@@ -1,7 +1,9 @@
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { botBox } from "../bot-box/box.ts";
 import { boxEnvironment } from "../bot-box/env.ts";
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
@@ -21,15 +23,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 }).on("close", () => process.exit(0));
 `;
 
+const toolServer = (scratch: string, name: string, env: Record<string, string>): StdioMcpSpec => {
+  mkdirSync(join(scratch, "got"), { recursive: true });
+  writeFileSync(join(scratch, "server.mjs"), TOOL_SERVER);
+  return { command: process.execPath, args: [join(scratch, "server.mjs"), join(scratch, "got", `${name}.json`)], env };
+};
+const received = (scratch: string, name: string): Record<string, string> => JSON.parse(readFileSync(join(scratch, "got", `${name}.json`), "utf8"));
+
 describe("the variables of a Codex bot's tool servers", () => {
   const fx = useCodexTurns();
-
-  const server = (name: string, env: Record<string, string>): StdioMcpSpec => {
-    mkdirSync(join(fx.scratch, "got"), { recursive: true });
-    writeFileSync(join(fx.scratch, "server.mjs"), TOOL_SERVER);
-    return { command: process.execPath, args: [join(fx.scratch, "server.mjs"), join(fx.scratch, "got", `${name}.json`)], env };
-  };
-  const received = (name: string): Record<string, string> => JSON.parse(readFileSync(join(fx.scratch, "got", `${name}.json`), "utf8"));
+  const server = (name: string, env: Record<string, string>) => toolServer(fx.scratch, name, env);
   const run = async (turn: Partial<SendTurnInput> & Pick<SendTurnInput, "integrations">) => {
     process.env.FAKE_CODEX_MCP_START = "1";
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "codex.json");
@@ -44,14 +47,14 @@ describe("the variables of a Codex bot's tool servers", () => {
   it("reach each of a person's servers as configured when three use one name", async () => {
     await fx.create();
     await run({ integrations: { custom: { ...threeKeys(), none: server("none", {}) } } });
-    expect(["one", "two", "three", "none"].map((name) => received(name).API_KEY)).toEqual(["value-of-one", "value-of-two", "value-of-three", undefined]);
-    expect(Object.keys(received("one")).filter((name) => name.startsWith("OMB_") || name === "ELECTRON_RUN_AS_NODE")).toEqual([]);
+    expect(["one", "two", "three", "none"].map((name) => received(fx.scratch, name).API_KEY)).toEqual(["value-of-one", "value-of-two", "value-of-three", undefined]);
+    expect(Object.keys(received(fx.scratch, "one")).filter((name) => name.startsWith("OMB_") || name === "ELECTRON_RUN_AS_NODE")).toEqual([]);
   });
 
   it("reach the team's apps and a member's own apps apart, each with its own token", async () => {
     await fx.create();
     await run({ integrations: { composio: server("team", { OMB_CONNECTOR_TOKEN: "team-token" }), composioOwn: server("member", { OMB_CONNECTOR_TOKEN: "member-token" }) } });
-    expect([received("team").OMB_CONNECTOR_TOKEN, received("member").OMB_CONNECTOR_TOKEN]).toEqual(["team-token", "member-token"]);
+    expect([received(fx.scratch, "team").OMB_CONNECTOR_TOKEN, received(fx.scratch, "member").OMB_CONNECTOR_TOKEN]).toEqual(["team-token", "member-token"]);
   });
 
   it("never change Codex's own environment, whatever name a person's server uses", async () => {
@@ -63,8 +66,8 @@ describe("the variables of a Codex bot's tool servers", () => {
       OPENAI_API_KEY: "a-servers-key", OPENMAUSBOT_CHATGPT_TOKEN: "a-servers-token", NO_PROXY: "*", ANY_NAME: "x" };
     const after = await run({ threadId: "t-server-env-2", integrations: { custom: { own: server("own", own), other: server("other", { API_KEY: "k" }) } } });
     expect(of(after.env)).toEqual(of(before.env));
-    expect(received("own")).toMatchObject(own);
-    expect(of(received("other")).slice(2)).toEqual(names.slice(2).map(() => undefined));
+    expect(received(fx.scratch, "own")).toMatchObject(own);
+    expect(of(received(fx.scratch, "other")).slice(2)).toEqual(names.slice(2).map(() => undefined));
   });
 
   it("are in no argument, thread setting or log, and are kept from the bot's shell", async () => {
@@ -84,10 +87,63 @@ describe("the variables of a Codex bot's tool servers", () => {
     await fx.create();
     const two = server("two", { API_KEY: "value-of-two" });
     await run({ integrations: { custom: { one: server("one", { API_KEY: "old" }), two } } });
-    expect(received("one").API_KEY).toBe("old");
+    expect(received(fx.scratch, "one").API_KEY).toBe("old");
     const { resumeCursor } = await fx.recorder.until((event) => event.type === "session.started") as { resumeCursor?: string };
     await run({ resumeCursor, integrations: { custom: { one: server("one", { API_KEY: "new" }), two } } });
-    expect([received("one").API_KEY, received("two").API_KEY]).toEqual(["new", "value-of-two"]);
+    expect([received(fx.scratch, "one").API_KEY, received(fx.scratch, "two").API_KEY]).toEqual(["new", "value-of-two"]);
+  });
+});
+
+describe("a turn with a tool selection", () => {
+  const fx = useCodexTurns();
+  const PROXY = { HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: "intranet.example.test" };
+  const url = (address: string) => ({ type: "http" as const, url: address, headers: { authorization: "Bearer value-of-url" } });
+  const cases: Array<[string, Record<string, string>, () => SendTurnInput["integrations"], string[]]> = [
+    ["a URL server behind a proxy", PROXY, () => ({ custom: { docs: url("https://docs.example.test/mcp") } }), ["docs"]],
+    ["an https and an http URL server", PROXY, () => ({ custom: { docs: url("https://docs.example.test/mcp"), local: url("http://local.example.test/mcp") } }), ["docs", "local"]],
+    ["the team's apps and a member's own", {}, () => ({ composio: toolServer(fx.scratch, "team", { OMB_CONNECTOR_TOKEN: "team-token" }), composioOwn: toolServer(fx.scratch, "member", { OMB_CONNECTOR_TOKEN: "member-token" }) }),
+      ["openmausbot_connectors", "openmausbot_own_apps"]],
+  ];
+
+  it.each(cases)("runs with %s, mounted alike at launch and in the thread", async (_name, environment, integrations, mounts) => {
+    await fx.create({ environment: { ...environment, FAKE_CODEX_MCP_OVERRIDES: "1" } });
+    if (!Object.keys(environment).length) process.env.FAKE_CODEX_MCP_START = "1";
+    const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "scoped.json");
+    await fx.instance.adapter.sendTurn({ threadId: "t-scoped-env", text: "go", toolScope: { allow: ["native:*", ...["docs", "local", "composio", OWN_APPS_SERVER].map((name) => `mcp:${name}:*`)] }, integrations: integrations() });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    const seen = JSON.parse(readFileSync(dump, "utf8")) as { argv: string[]; env: Record<string, string>; calls: Array<{ method: string; params: any }> };
+    const servers = seen.calls.find((call) => call.method === "thread/start")!.params.config.mcp_servers as Record<string, { command: string; args: string[]; env_vars: string[] }>;
+    expect(Object.keys(servers)).toEqual(mounts);
+    for (const [name, server] of Object.entries(servers)) {
+      expect(seen.argv).toContain(`mcp_servers.${name}.args=${JSON.stringify(server.args)}`);
+      expect(seen.argv).toContain(`mcp_servers.${name}.env_vars=${JSON.stringify(server.env_vars)}`);
+      expect(server.env_vars.filter((variable) => seen.env[variable] === undefined)).toEqual([]);
+    }
+    if (!Object.keys(environment).length) expect(["team", "member"].map((name) => received(fx.scratch, name).OMB_CONNECTOR_TOKEN)).toEqual(["team-token", "member-token"]);
+  });
+
+  describe("when Codex's environment already has a mount's variable with another value", () => {
+    const taken = `OMB_GATE_CONFIG_${createHash("sha256").update("one").digest("hex")}`;
+    const turn = () => ({ threadId: "t-scoped-taken", text: "go", toolScope: { allow: ["native:*", "mcp:one:*"] }, integrations: { custom: { one: toolServer(fx.scratch, "one", { API_KEY: "value-of-one" }) } } });
+
+    it("still starts the server with its own value", async () => {
+      await fx.create({ environment: { [taken]: "another", FAKE_CODEX_MCP_OVERRIDES: "1" } });
+      process.env.FAKE_CODEX_MCP_START = "1";
+      const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "taken.json");
+      await fx.instance.adapter.sendTurn(turn());
+      expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+      expect(JSON.parse(readFileSync(dump, "utf8")).env[taken]).toBe("another");
+      expect(received(fx.scratch, "one").API_KEY).toBe("value-of-one");
+    });
+
+    it.each([["another value", { ELECTRON_RUN_AS_NODE: "0" }], ["one more variable", { ELECTRON_RUN_AS_NODE: "1", EXTRA: "x" }], ["none", {}]])("sends no prompt when Codex reports the mount's literal variables with %s", async (_name, env) => {
+      await fx.create({ environment: { [taken]: "another", FAKE_CODEX_MCP_OVERRIDES: "1", FAKE_CODEX_MCP_ENV: JSON.stringify(env) } });
+      const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "taken.json");
+      await fx.instance.adapter.sendTurn(turn());
+      expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: false });
+      expect(JSON.stringify(fx.recorder.events)).toContain("outside the selected configuration");
+      expect(existsSync(dump) ? JSON.parse(readFileSync(dump, "utf8")).calls.filter((call: { method: string }) => call.method === "turn/start") : []).toEqual([]);
+    });
   });
 });
 

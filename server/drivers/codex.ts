@@ -6,7 +6,7 @@ import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
-import { boxProxyEnvNames, codexInSeccompBox, type McpApprovalMode, type McpConfigTarget, mountMcpServer } from "./codex-mcp-mount.ts"; import { withSkillBox } from "./skill-reads.ts";
+import { boxProxyEnvNames, codexInSeccompBox, type McpApprovalMode, type McpConfigTarget, mountedAsGiven, type MountedCommand, mountMcpServer } from "./codex-mcp-mount.ts"; import { withSkillBox } from "./skill-reads.ts";
 import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-unsupported-calls.ts";
 // The `codex` CLI headless over its app-server JSON-RPC (NDJSON on stdio): completion is
 // `turn/completed`, approvals arrive as server→client requests, resumeCursor is the codex thread id.
@@ -418,7 +418,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (turn.toolScope !== undefined) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
         const mountedNames = new Set<string>();
-        const selectedMcp = new Map<string, StdioMcpSpec>();
+        const selectedMcp = new Map<string, MountedCommand | null>();
         const selectedApprovals = new Map<string, McpApprovalMode>();
         const directoryMounts = new Set<string>(), searchOf = codexToolSearch(turn, plan || !!config.endpoint, [...Object.keys(turn.integrations?.custom ?? {}), "data", "email", "device", "icloudcalendar", "phone"]);
         const directMounts: string[] = [];
@@ -449,9 +449,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const mountSelected = (name: string, mountName: string, server: McpServerSpec, approval: McpApprovalMode = "auto", forward: readonly string[] = [], target: McpConfigTarget = appServerArgs) => {
           const selected = scopedServer(name, mountName, server);
           if (selected) {
-            selectedMcp.set(mountName, selected); if (ownScreenMounts([mountName]).size) ownScreen.add(mountName);
+            if (ownScreenMounts([mountName]).size) ownScreen.add(mountName);
             selectedApprovals.set(mountName, approval);
-            mountMcpServer(target, env, mountName, selected, approval, literalEnvs.get(mountName), mountedNames, forward, selected === turn.integrations?.custom?.[name]);
+            selectedMcp.set(mountName, mountMcpServer(target, env, mountName, selected, approval, literalEnvs.get(mountName), mountedNames, forward, selected === turn.integrations?.custom?.[name]));
             if (turn.toolScope !== undefined && approval === "prompt") appServerArgs.push("-c", `mcp_servers.${mountName}.default_tools_approval_mode="prompt"`);
           }
         };
@@ -501,7 +501,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
         const threadConfig: { config?: Record<string, unknown> } = turn.toolScope === undefined ? Object.keys(customMcpConfig).length ? { config: customMcpConfig } : {} : { config: { mcp_servers: Object.fromEntries(
           [...selectedMcp].map(([name, server]) => [name, {
-            command: server.command, args: server.args, env_vars: Object.keys(server.env), env: {}, default_tools_approval_mode: selectedApprovals.get(name) ?? "prompt",
+            ...server, default_tools_approval_mode: selectedApprovals.get(name) ?? "prompt",
           }]),
         ) } };
 
@@ -1187,12 +1187,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           for (const [name, entry] of Object.entries(catalog)) {
             if (entry && typeof entry === "object" && (entry as { enabled?: unknown }).enabled === false) continue;
             const expected = selectedMcp.get(name);
-            const actual = entry as { command?: unknown; args?: unknown; env_vars?: unknown; env?: unknown; default_tools_approval_mode?: unknown; tools?: unknown } | null;
-            if (!expected || actual?.command !== expected.command
-              || JSON.stringify(actual?.args ?? []) !== JSON.stringify(expected.args ?? [])
-              || !Array.isArray(actual?.env_vars) || JSON.stringify([...actual.env_vars].sort()) !== JSON.stringify(Object.keys(expected.env).sort())
+            const actual = entry as Parameters<typeof mountedAsGiven>[1] & { default_tools_approval_mode?: unknown; tools?: unknown } | null;
+            if (!expected || !actual || !mountedAsGiven(expected, actual)
               || actual.default_tools_approval_mode !== (selectedApprovals.get(name) ?? "prompt")
-              || (actual.env != null && (typeof actual.env !== "object" || Array.isArray(actual.env) || Object.keys(actual.env).length > 0))
               || (actual.tools != null && (typeof actual.tools !== "object" || Array.isArray(actual.tools) || Object.keys(actual.tools).length > 0))) {
               throw new Error("Codex has an MCP server outside the selected configuration. Disable native MCP entries for this account before using tool selection. No prompt was sent.");
             }

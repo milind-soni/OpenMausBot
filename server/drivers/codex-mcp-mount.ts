@@ -21,7 +21,20 @@ function configSetter(target: McpConfigTarget): (key: string, value: string | re
   return (key, value) => target.push("-c", `${key}=${typeof value === "object" && !Array.isArray(value) ? tomlInlineTable(value as Record<string, string>) : JSON.stringify(value)}`);
 }
 
-/** Codex starts every MCP server from its one environment and has no setting that renames a variable (codex-cli 0.180.0). */
+/** A command mount as Codex was given it: `env_vars` are names in its environment, `env` the literal table. */
+export interface MountedCommand { command: string; args: string[]; env_vars: string[]; env: Record<string, string> }
+
+/** Whether Codex reports a mount (config/read) with exactly the command, variables and literal table it was given. */
+export function mountedAsGiven(mounted: MountedCommand, reported: { command?: unknown; args?: unknown; env_vars?: unknown; env?: unknown }): boolean {
+  const table = reported.env ?? {};
+  const sorted = (value: Record<string, unknown>) => JSON.stringify(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return reported.command === mounted.command
+    && JSON.stringify(reported.args ?? []) === JSON.stringify(mounted.args)
+    && Array.isArray(reported.env_vars) && JSON.stringify([...reported.env_vars].sort()) === JSON.stringify([...mounted.env_vars].sort())
+    && typeof table === "object" && !Array.isArray(table) && sorted(table as Record<string, unknown>) === sorted(mounted.env);
+}
+
+/** Returns what was mounted; null when the server went over HTTP. Codex starts every MCP server from its one environment and has no setting that renames a variable (codex-cli 0.180.0). */
 export function mountMcpServer(
   target: McpConfigTarget,
   env: Record<string, string | undefined>,
@@ -35,21 +48,23 @@ export function mountMcpServer(
   forward: readonly string[] = [],
   /** A person's own command server: its variables may have any name, so none reaches Codex's environment under it. */
   personal = false,
-): void {
+): MountedCommand | null {
   const prefix = `mcp_servers.${name}`;
   const set = configSetter(target);
-  if (mountOwnOverHttp(set, env, prefix, mounted, approval, written)) return;
+  if (mountOwnOverHttp(set, env, prefix, mounted, approval, written)) return null;
   const alone = (personal && Object.keys(mounted.env).length > 0) || Object.entries(mounted.env).some(([key, value]) => env[key] !== undefined && env[key] !== value);
   const server = alone ? withOwnEnvNames(name, personal ? withinBox(mounted, forward) : mounted) : mounted;
   Object.assign(env, server.env);
   for (const name of Object.keys(server.env)) written.add(name);
-  set(`${prefix}.command`, server.command);
-  set(`${prefix}.args`, server.args);
   // Names only, so credentials never appear in process listings or the thread's config.
-  set(`${prefix}.env_vars`, [...new Set([...Object.keys(server.env), ...forward])]);
-  const literal = alone ? { ...literalEnv, ELECTRON_RUN_AS_NODE: "1" } : literalEnv;
-  if (Object.keys(literal).length) set(`${prefix}.env`, literal);
+  const given: MountedCommand = { command: server.command, args: server.args, env_vars: [...new Set([...Object.keys(server.env), ...forward])],
+    env: alone ? { ...literalEnv, ELECTRON_RUN_AS_NODE: "1" } : literalEnv };
+  set(`${prefix}.command`, given.command);
+  set(`${prefix}.args`, given.args);
+  set(`${prefix}.env_vars`, given.env_vars);
+  if (Object.keys(given.env).length) set(`${prefix}.env`, given.env);
   if (approval !== "prompt") set(`${prefix}.default_tools_approval_mode`, approval);
+  return given;
 }
 
 /** In the bot box the network is reached only through the box's proxy (bot-box/box.ts), and Codex starts an MCP server with
