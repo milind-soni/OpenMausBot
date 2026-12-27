@@ -141,6 +141,17 @@ it("puts a message given the old token behind the sign-in's own address, also wh
   expect(mounts(), "a new sign-in never gave out that token").toEqual({});
 });
 
+it("does not take a token given out by an earlier sign-in for one of the sign-in moved here in its place, neither with a date", async () => {
+  manager.adopt("docs", resource, record("short", Date.now() + 60_000), () => true);
+  const first = token();
+  attempts[0]!.cannotConnect();
+  await first;
+  expect(await token()).toBe("short-access");
+  manager.adopt("docs", resource, record("moved", Date.now() + 3_600_000), () => true);
+  expect(manager.renewableSince("docs", resource, "short-access")).toBeNull();
+  expect(manager.renewableSince("docs", resource, "moved-access")).toBe(0);
+});
+
 it.each([
   ["signing out", () => { void manager.signOut("docs", resource); }],
   ["removing the server", () => { manager.forget("docs"); }],
