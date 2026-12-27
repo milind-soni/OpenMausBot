@@ -8,7 +8,7 @@ import { WorkingDots } from "@/components/WorkingIndicator";
 import { ChatBusyContext, CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "@/components/MessageActions";
 import { SendStatus } from "./SendStatus";
 import { ReactAction, ReactionChips } from "@/components/Reactions";
-import { shareWorkItems, replyAndCopy, useBotMessageMenu, userMessageMenu } from "@/components/message-menu";
+import { QuickActionsInMenuContext, shareWorkItems, replyAndCopy, useBotMessageMenu, userMessageMenu } from "@/components/message-menu";
 import { forkMessageItem, ForkLinks, useForkedMessages } from "@/components/ForkMessage";
 import { VersionSwitch } from "@/components/VersionSwitch";
 import { savesToTeamMemory, TEAM_MEMORY_ITEM, TeamMemorySavesContext } from "@/components/conversation-share/conversation-share";
@@ -120,7 +120,7 @@ import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/trans
 import { pendingApprovals } from "./PendingApproval";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
 import { JumpToLatestButton } from "./JumpToLatestButton";
-import { BOT_BUBBLE_FINISH, bubbleGroup, isBotTextRow, joinedCorners, needsStamp, quietRow, settledSkillCard, simpleRowLayout, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, TEAM_STACKED, type BubbleJoin } from "./chat-bubble";
+import { BOT_BUBBLE_FINISH, bubbleGroup, isBotTextRow, joinedCorners, needsStamp, quietRow, chatTailAnchor, settledSkillCard, simpleRowLayout, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, TEAM_STACKED, type BubbleJoin } from "./chat-bubble";
 import { ThreadGoals } from "./ThreadGoals";
 const USER_COLLAPSE_CHARS = 600;
 const USER_COLLAPSE_LINES = 8;
@@ -227,7 +227,7 @@ const Bubble = memo(function Bubble({
   const attachments = user && !webhookView ? splitTranscriptAttachments(cited?.display ?? shownText) : null;
   const visibleText = webhookView?.task ?? attachments?.display ?? shownText;
   const hasAttachments = Boolean(cited?.citations.length || (attachments && (attachments.images.length || attachments.files.length)));
-  const shareWork = shareWorkItems(Boolean(team), message.kind === "text" ? (user ? visibleText : text) : ""), quick = (words: string) => replyAndCopy(() => onReply?.(message), words).filter((item) => onReply || item.key !== "reply");
+  const shareWork = shareWorkItems(Boolean(team), message.kind === "text" ? (user ? visibleText : text) : ""), quick = (words: string) => replyAndCopy(() => onReply?.(message), words).filter((item) => onReply || item.key !== "reply"), quickInMenu = use(QuickActionsInMenuContext) || simple;
   const attachmentsOnly = !webhookView && !replyTarget && !visibleText.trim() &&
     (user ? hasAttachments : generatedPaths.length + linkedFiles.length > 0);
   const collapsible = user && !webhookView && !expanded && (visibleText.length > USER_COLLAPSE_CHARS || visibleText.split("\n").length > USER_COLLAPSE_LINES);
@@ -255,10 +255,10 @@ const Bubble = memo(function Bubble({
   const togglePin = () =>
     dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } });
   const botActions = !user && (
-    <MessageActions side="bot" time={shell ? formatTime(message.at) : undefined} forceOpen={viewRaw || speaking} menu={simple ? [...quick(text), ...botMenu, ...shareWork, ...forkAction] : [...botMenu, ...shareWork, ...forkAction]} contextItems={simple ? undefined : quick(text)}>
-      {!simple && onReply && <ReplyAction onReply={() => onReply(message)} />}
+    <MessageActions side="bot" time={shell || !timeBelow ? formatTime(message.at) : undefined} forceOpen={viewRaw || speaking} menu={[...(quickInMenu ? quick(text) : []), ...botMenu, ...shareWork, ...forkAction]} contextItems={quickInMenu ? undefined : quick(text)}>
+      {!quickInMenu && onReply && <ReplyAction onReply={() => onReply(message)} />}
       {canReact && !peer && <ReactAction threadId={threadId} message={message} />}
-      {!simple && text && <CopyButton text={text} className={messageActionClass} />}
+      {!quickInMenu && text && <CopyButton text={text} className={messageActionClass} />}
       {text && viewRaw && <RawToggleAction active onToggle={() => setViewRaw(false)} className={messageActionClass} />}
       {text && (speaking || (message.kind === "text" && !peer && speakReady(tts, voiceId, localVoice))) && <SpeakButton text={text} botId={botId} messageId={message.id} voiceId={voiceId} playbackRate={playbackRate} tts={tts} localVoice={localVoice} className={cn(messageActionClass, speaking && "text-accent")} />}
     </MessageActions>
@@ -272,9 +272,9 @@ const Bubble = memo(function Bubble({
       <div className={cn("relative flex w-full items-center gap-1.5 has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9", mine ? "justify-end" : "justify-start")}>
         {user && (
           <MessageActions
-            side={mine ? "user" : "bot"} className={mine ? undefined : "order-1"} time={shell ? formatTime(message.at) : undefined} contextItems={simple ? undefined : quick(visibleText)}
+            side={mine ? "user" : "bot"} className={mine ? undefined : "order-1"} time={shell ? formatTime(message.at) : undefined} contextItems={quickInMenu ? undefined : quick(visibleText)}
             menu={[
-              ...(simple ? quick(visibleText) : []),
+              ...(quickInMenu ? quick(visibleText) : []),
               ...userMessageMenu({
                 messageId: message.id, save: botMenu.filter((item) => item.key === TEAM_MEMORY_ITEM),
                 onEdit: onStartEdit && !speaker && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
@@ -284,8 +284,8 @@ const Bubble = memo(function Bubble({
               ...shareWork, ...forkAction,
             ]}
           >
-            {!simple && onReply && <ReplyAction onReply={() => onReply(message)} />}
-            {!simple && Boolean(visibleText.trim()) && <CopyButton text={visibleText} className={messageActionClass} />}
+            {!quickInMenu && onReply && <ReplyAction onReply={() => onReply(message)} />}
+            {!quickInMenu && Boolean(visibleText.trim()) && <CopyButton text={visibleText} className={messageActionClass} />}
           </MessageActions>
         )}
         <div
@@ -400,7 +400,7 @@ const Bubble = memo(function Bubble({
           )}
         </div>
         {!tabled && botActions}
-        {!timeBelow && <span
+        {!timeBelow && (user || shell) && <span data-message-time-side
           className={cn(
             "select-none self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
             shell && "pb-2.5 text-[13px] font-normal leading-5 group-has-[:focus-visible]:opacity-100", mine ? "order-first me-2" : "order-2 ms-2",
@@ -632,6 +632,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const pinnedSignInIds = useMemo(() => new Set(pinnedSignIns.map((card) => card.message.id)), [pinnedSignIns]);
   const lookups = useMemo(() => transcriptLookups(allMessages, messages), [allMessages, messages]);
   const liveTools = useLiveToolIds(messages, bot);
+  const showToolCalls = showToolCallsEnabled(state.config) && (!advanced || activity.tools);
 
   const {
     scrollRef,
@@ -649,7 +650,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   } = useTranscriptViewport({
     ownerId: bot.id,
     threadId: bot.threadId,
-    messages: chatMessages,
+    messages: chatMessages, tailAnchor: useMemo(() => chatTailAnchor(messages, liveTools, showToolCalls), [messages, liveTools, showToolCalls]),
     pinOn: [bot.busy, composerDock.pad],
     hasMore: bot.hasMore, rests: staysInView,
   });
@@ -662,7 +663,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const bots = useStoreSelector((s) => s.bots, sameDrawnBots);
   const teammates = useTeammates(); const mentionPeers = useMemo(() => [...bots.filter((peer) => peer.id !== bot.id), ...teammates.peers], [bots, bot.id, teammates]);
   const focus = state.focusMessage?.threadId === bot.threadId ? state.focusMessage : null;
-  const showToolCalls = showToolCallsEnabled(state.config) && (!advanced || activity.tools);
   const tts = state.config?.tts;
   const localVoice = localSystemVoiceActive();
   const locale = activeLocale();

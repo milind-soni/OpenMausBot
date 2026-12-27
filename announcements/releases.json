@@ -1,8 +1,67 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-12-26T09:54:50Z",
+  "updatedAt": "2026-12-26T19:40:17Z",
   "releases": [
+    {
+      "version": "0.1.221",
+      "date": "2026-12-26T19:38:57Z",
+      "sections": [
+        {
+          "title": "Bots can browse with Brave",
+          "items": [
+            "**Settings → Desktops & browser → Bots browse with:** choose Automatic or Brave. The choice shows where Brave is installed on the computer your bots run on. Brave gets its own profile, so nothing in your Chrome changes.",
+            "**Your own server with Docker:** build the image with `BOT_BROWSER=brave` and your bots use Brave there too."
+          ]
+        },
+        {
+          "title": "Departments",
+          "items": [
+            "**Your Chief of Staff can tidy your departments:** rename them, remove empty ones and change their order. You see the whole plan first, and you can undo it.",
+            "**Remove empty departments in one step,** in the plus menu with Advanced settings on. A department with people, a team computer or shared instructions stays."
+          ]
+        },
+        {
+          "title": "Run much more from your phone",
+          "items": [
+            "**Bots:** duplicate a bot, choose what it may use and who it reports to, and pause, wake or stop all of them at once.",
+            "**Skills, voice and AI behaviour:** change the settings and save the keys, and put one bot's skill on every bot.",
+            "**Rooms and departments:** manage and reorder them, move waiting messages, and hold a voice meeting in a room.",
+            "**Connections:** mail, calendar, Telegram, Google, X, Postiz and MCP servers. Passwords and keys are only taken over an encrypted connection, never over plain Wi-Fi.",
+            "**Cloud computers:** start, sleep or reset one, if you gave that phone computer access.",
+            "**Signing in:** use an emailed code for your own server, or pair over Tailscale from the Wi-Fi code card.",
+            "Masked words can be added from the phone, but it never shows them.",
+            "The phone app shows each part once its update has the screen for it."
+          ]
+        },
+        {
+          "title": "Chats and sidebar",
+          "items": [
+            "**Bot messages are wider.** Times no longer take room beside each bubble; the time is under the last one.",
+            "**The last message stays in view** above a long run of hidden steps.",
+            "**The narrow sidebar tells you as much as the wide one:** which bot is working, waiting or has something new.",
+            "**A conversation you archive counts as read.** It no longer comes back with an unread badge.",
+            "In a conversation at the side, Copy and Reply are in the \"…\" menu, so its toolbar has more room.",
+            "On a Mac connected to another computer, Settings keeps showing Talk and Show and tell, and says where to change them."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "On Windows, a bot whose browser stopped answering for a moment finds its open tabs again instead of starting over.",
+            "\"Check back at 9 p.m.\" works with the dots.",
+            "Reading aloud skips links with brackets in their address, and stays quick on long text with an unfinished link.",
+            "A page saved to Dashboards is only shown as saved once it really is, and your phone can save one too.",
+            "On a Team Cloud, a conversation somebody shared with you stays when that person leaves the team, even if a save fails along the way.",
+            "A sleeping external drive no longer slows down the rest of the app.",
+            "Searches in past conversations and long lists of conversations and automations are faster.",
+            "Typing Chinese, Japanese or Korean: Enter and Escape no longer close a search or a rename while you are still choosing a word.",
+            "OpenCode bots no longer start background helpers whose results never reached the chat.",
+            "On a Team Cloud, sharing a bot no longer reloads the app for people it changes nothing for."
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.220",
       "date": "2026-12-26T09:52:43Z",
@@ -1214,48 +1273,6 @@
           "title": "Fixes",
           "items": [
             "Windows installers build reliably again on the newest build machines. Nothing changes in the app itself."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.171",
-      "date": "2026-11-19T15:13:09Z",
-      "sections": [
-        {
-          "title": "Bots",
-          "items": [
-            "**Bots check back later:** a bot can set itself a reminder to look at something again, instead of waiting in the chat.",
-            "**Hand-offs show who is working on what,** so you can see the status of work passed between bots.",
-            "**A bot working on a cloud computer keeps its engine between turns,** so its next reply starts sooner."
-          ]
-        },
-        {
-          "title": "Spending",
-          "items": [
-            "**Usage charts in Spending,** shown in Simple mode too."
-          ]
-        },
-        {
-          "title": "Sharing",
-          "items": [
-            "**Share and import polish:** the product name, plain taglines, folder pictures, and Share in Advanced mode."
-          ]
-        },
-        {
-          "title": "Speed",
-          "items": [
-            "**Faster replies:** Codex turns stay warm, Claude starts ahead of your message, and threads and new bots load lighter.",
-            "**Smoother chat while a reply streams:** saved rows hold still, rooms draw one bubble per update, and long lists and tables no longer slow down as they grow.",
-            "**Switching bots shows the newest messages first.**",
-            "**Long chats stay light** however far you scroll back."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "The CLI login card shows above Settings and other dialogs.",
-            "Portuguese (Brazil): the usage charts are translated."
           ]
         }
       ]

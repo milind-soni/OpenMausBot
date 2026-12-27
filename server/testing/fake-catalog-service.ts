@@ -78,6 +78,7 @@ export async function startFakeCatalogService(): Promise<FakeCatalogService> {
       return res.end(JSON.stringify({ services: Object.fromEntries(asked.map((slug) => [slug, fake.connected[slug] ?? { connected: false, status: "not_connected" }])) }));
     }
     if (req.method === "POST" && url.pathname.endsWith("/authorize")) return res.end(JSON.stringify({ url: "https://connect.composio.dev/fake" }));
+    if (req.method === "POST" && url.pathname === "/v1/installation/adopt") return res.end(JSON.stringify({ shared: true }));
     if (req.method === "DELETE") return res.end(JSON.stringify({ removed: 1 }));
     res.statusCode = 404;
     return res.end(JSON.stringify({ error: "not found" }));

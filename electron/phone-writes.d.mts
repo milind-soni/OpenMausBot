@@ -1,6 +1,6 @@
 type Check = (value: unknown) => boolean;
 
-export declare const PHONE_CONFIG: Readonly<Record<string, { readonly set: string; readonly fields: Readonly<Record<string, Check>> }>>;
+export declare const PHONE_CONFIG: Readonly<Record<string, { readonly set: string; readonly fields?: Readonly<Record<string, Check>>; readonly value?: Check }>>;
 export declare const PHONE_KEYS: Readonly<Record<string, {
   readonly credential: string;
   readonly with?: Readonly<Record<string, "string" | "boolean">>;

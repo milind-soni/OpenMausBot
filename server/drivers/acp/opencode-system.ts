@@ -99,6 +99,17 @@ export function openCodeSystemPromptDirFromEnv(env: Record<string, string | unde
   return null;
 }
 
+export function attachOpenCodeSystemPlugin(
+  env: Record<string, string | undefined>,
+  version: string | null | undefined,
+  turn?: Parameters<typeof heldSystemText>[0] & { botId?: string },
+): string | null {
+  if (!openCodeSystemPromptSupported(version) || !turn || !heldSystemText(turn)) return null;
+  enableOpenCodeSystemPlugin(env, turn.botId);
+  const directory = openCodeSystemPromptDirFromEnv(env);
+  return directory ? ensureOpenCodeSystemPromptDir(directory) : null;
+}
+
 export function openCodeSystemSessionHooks() {
   const routes = new Map<string, boolean>();
   return {

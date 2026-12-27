@@ -12,8 +12,8 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; connected?: Partial<Record<ReadApp, boolean | "pending">>; helpersAnswer?: boolean;
-  /** The accounts each app has here; set, the checks pick the account themselves. */
-  here?: { apps: Partial<Record<ReadApp, AccountsHere>>; fails?: boolean } } = {}) {
+  /** The accounts each app has here; without them the reads name none. */
+  here?: { apps: Partial<Record<ReadApp, AccountsHere>> } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-routine-checks-"));
   dirs.push(dir);
   let now = Date.parse("2026-10-22T08:00:00Z");
@@ -26,14 +26,13 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
   const runs: RoutineRun[] = [];
   const reports: CheckReport[] = [];
   const connected: Partial<Record<ReadApp, boolean | "pending">> = options.connected ?? { gmail: true, googlecalendar: true };
-  const lookup: { fails: boolean; changes: number; unset: boolean; startedAt: number | null } = { fails: false, changes: 0, unset: false, startedAt: null };
+  const lookup: { looks: number; fails: boolean; changes: number; unset: boolean; startedAt: number | null } = { looks: 0, fails: false, changes: 0, unset: false, startedAt: null };
   /** The accounts each session was told to name. */
   const sessions: AppAccounts[] = [];
   /** The Gmail account each mail read named. */
   const mailAccounts: Array<string | undefined> = [];
   const held = new Map<string, Promise<void>>();
   const reads: ConnectedReads = {
-    connected: async () => { if (lookup.fails) throw new Error("the connected-apps service did not answer"); return lookup.unset ? null : connected; },
     session: (_botId, named = {}) => ({
       async address() { await held.get(`address:${named.gmail}`); sessions.push(named); calls.push("address"); if (failing.gmail) throw new SourceError("gmail", failing.gmail, several.has("gmail")); return named.gmail ? `${named.gmail}@x.test` : "me@x.test"; },
       async events() { calls.push("events"); if (failing.googlecalendar) throw new SourceError("googlecalendar", failing.googlecalendar, several.has("googlecalendar")); return events; },
@@ -56,10 +55,15 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
   };
   const sorted: Array<[string, number]> = [];
   const checks = createRoutineChecks({
-    dataDir: dir, reads, now: () => now, mayRead: (_bot, app) => options.may?.(app) ?? true, fenced: () => options.fenced ?? true,
+    dataDir: dir, reads, now: () => now, mayRead: (_bot, app) => options.may?.(app) ?? true,
+    look: async () => {
+      lookup.looks += 1;
+      if (lookup.fails) throw new Error("the connected-apps service did not answer");
+      return lookup.unset ? null : { apps: { ...connected }, accounts: () => options.here?.apps ?? {} };
+    },
+    fenced: () => options.fenced ?? true,
     timeZone: () => "UTC", runs: () => runs, dismissedFrom: () => [], report: (report) => { reports.push(report); },
     sorted: (routineId, count) => sorted.push([routineId, count]), connectionChanges: () => lookup.changes, connectionStartedAt: () => lookup.startedAt,
-    ...(options.here ? { accounts: async () => { if (options.here!.fails) throw new Error("no inventory"); return options.here!.apps; } } : {}),
     ...(options.helpersAnswer === false ? { inbox: { ready: () => true, triage: async () => null } } : {}),
   });
   const routine = (extra: Partial<Routine> = {}): Routine => ({
@@ -297,6 +301,33 @@ describe("a routine's checks", () => {
   });
 });
 
+describe("the look at the connected apps", () => {
+  it("found nothing connected: it stands for every routine that looked, and not past a clock set back", async () => {
+    const s = setup({ connected: {} });
+    const other = s.routine({ id: "other", checks: ["mail"] });
+    for (const routine of [s.routine(), other]) await s.checks.check(routine, { manual: false });
+    expect(s.lookup.looks).toBe(2);
+    s.advance(45 * MINUTE);
+    for (const routine of [s.routine(), other]) await s.checks.check(routine, { manual: false });
+    expect(s.lookup.looks).toBe(2);
+    s.advance(15 * MINUTE);
+    for (const routine of [s.routine(), other]) await s.checks.check(routine, { manual: false });
+    expect(s.lookup.looks).toBe(3);
+    s.advance(-3 * 60 * MINUTE);
+    await s.checks.check(s.routine(), { manual: false });
+    expect(s.lookup.looks).toBe(4);
+  });
+
+  it("does not stand when a connection changed while it was under way", async () => {
+    const s = setup({ connected: {} });
+    const looking = s.checks.check(s.routine(), { manual: false });
+    s.lookup.changes += 1;
+    await looking;
+    await s.checks.check(s.routine(), { manual: false });
+    expect(s.lookup.looks).toBe(2);
+  });
+});
+
 describe("sleepReads: what a routine's checks can find after a sleeping Cloud's sleep", () => {
   it("is unknown, so connected, until a check has looked up the connected apps", () => {
     const s = setup({ connected: {} });
@@ -502,13 +533,20 @@ describe("the account each app's checks read", () => {
     }
   });
 
-  it("names the chosen account while the account lookup fails, and the remembered one with nothing chosen", async () => {
-    const s = setup({ here: { apps: {}, fails: true } });
-    await s.checks.check(s.routine({ accounts: { gmail: "chosen" } }), { manual: true });
-    expect(s.sessions).toEqual([{ gmail: "chosen" }]);
-    const plain = setup({ here: { apps: {}, fails: true } });
-    await plain.checks.check(plain.routine(), { manual: true });
-    expect(plain.sessions).toEqual([{}]);
+  it("reads nothing when the look fails, and names the chosen account, or the remembered one, for the brief's own reads", async () => {
+    const s = setup({ here: { apps: { gmail: accounts(["newest", "older"]), googlecalendar: accounts(["cal"]) } } });
+    await s.checks.check(s.routine(), { manual: true });
+    s.lookup.fails = true;
+    s.calls.length = 0;
+    const namedFor = async (routine: Routine) => {
+      await s.checks.check(routine, { manual: true });
+      expect(s.calls).toEqual([]);
+      await s.reports.at(-1)!.session!.address();
+      s.calls.length = 0;
+      return s.sessions.at(-1);
+    };
+    expect(await namedFor(s.routine({ accounts: { gmail: "chosen" } }))).toMatchObject({ gmail: "chosen" });
+    expect(await namedFor(s.routine())).toMatchObject({ gmail: "newest" });
   });
 
   it("holds a run only to the accounts of the apps its checks read", async () => {
@@ -537,7 +575,7 @@ describe("the account each app's checks read", () => {
     expect(s.checks.aliasesOf(result.run!.key)).toEqual({ gmail: "Sales" });
   });
 
-  it("without an account lookup, reads as before", async () => {
+  it("names no account while the connected apps list none, whatever the routine chose", async () => {
     const s = setup();
     await s.checks.check(s.routine({ accounts: { gmail: "chosen" } }), { manual: true });
     expect(s.sessions).toEqual([{}]);

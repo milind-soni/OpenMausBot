@@ -11,19 +11,73 @@ const onlyNull = (value) => value === null;
 /** The desktop's own schema decides the value; the phone guard only names the field. */
 const any = () => true;
 const oneOf = (...choices) => (value) => choices.includes(value);
+/** A name or id every bot reads (a voice, a model): the desktop's schema has no cap, so the phone's write gets one. */
+const shortText = (value) => typeof value === "string" && value.length <= 200;
+/** Exactly one `name: value` pair of strings: one OpenCode provider key per body, "" removing it. */
+const onePair = (value) => isRecord(value) && Object.keys(value).length === 1 && Object.values(value).every(text);
+const deciderJobs = (value) => isRecord(value) && Object.keys(value).length > 0
+  && Object.entries(value).every(([job, on]) => ["roomRouting", "inboxTriage", "turnEffort", "meetingRouting"].includes(job) && bool(on));
+/** null puts the desktop's default back; otherwise a whole number in the desktop schema's own bounds. */
+const wholeOrNull = (min, max) => (value) => value === null || (Number.isSafeInteger(value) && value >= min && value <= max);
+const MB = 1024 * 1024;
 /** A provider and model for an image slot, or null for none: never an address or a key. */
 const imageSlot = (value) => value === null || (isRecord(value) && Object.keys(value).every((field) => field === "provider" || field === "model"));
+// Security: This computer is chosen at the desktop only, so New bot defaults from a phone never start a bot on it.
+const botDefaults = (value) => isRecord(value) && Object.keys(value).every((part) => ["profile", "memory", "skills", "routines"].includes(part))
+  && (value.profile === undefined || (isRecord(value.profile) && value.profile.computer !== "local"));
 
-/** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`. One body stays inside
- * one `set`; a field outside its section's list refuses the whole body. */
+/** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`, or `section: { value:
+ * check }` for a setting that is one value. One body stays inside one `set`; a field outside its section's list refuses
+ * the whole body. */
 export const PHONE_CONFIG = Object.freeze({
-  profile: { set: "profile", fields: { avatarUrl: text, aboutMe: text } },
+  profile: { set: "profile", fields: { avatarUrl: text, aboutMe: text, name: text, email: text } },
   privacy: { set: "switches", fields: { offTheGrid: bool, usageData: bool, dailyCheckin: bool } },
-  features: { set: "switches", fields: { skillBurger: bool, threadTabs: bool, teamLayout: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool } },
+  features: {
+    set: "switches",
+    fields: {
+      skillBurger: bool, threadTabs: bool, teamLayout: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool,
+      // Learned skills and memory, as Settings › Memory and Skills set them.
+      skillAuthoring: bool, skillReview: bool, skillReviewSteps: any, shareLearnedSkills: oneOf("off", "ask", "auto"), roomMemoryCapture: bool,
+      continueAfterLimit: bool,
+    },
+  },
   // `provider` only as null, which puts Automatic back: a choice reaches only an address the computer already holds.
   imageGen: { set: "media", fields: { primary: imageSlot, fallback: imageSlot, provider: onlyNull, maxPerTurn: any, complexity: any } },
   videoGen: { set: "media", fields: { provider: any, model: any, maxPerTurn: any, dailyUsd: any } },
-  hindsight: { set: "hindsight", fields: { enabled: bool } },
+  hindsight: { set: "hindsight", fields: { enabled: bool, replaceMemory: bool, bank: oneOf("perBot", "shared") } },
+  // Settings › Bots: what every bot follows and starts with, and the workspace's limits.
+  everyBotRules: { set: "workspace", value: text },
+  newBots: { set: "workspace", fields: { effort: any } },
+  newBotDefaults: { set: "workspace", value: botDefaults },
+  rooms: { set: "workspace", fields: { turnTimeoutMinutes: any } },
+  mcp: { set: "workspace", fields: { callTimeoutMinutes: any } },
+  // Conversation cleanup deletes only finished threads' event-log files, never threads or transcripts.
+  threads: { set: "workspace", fields: { maxConcurrentPerBot: any, eventLogRetentionDays: wholeOrNull(1, 3650), eventLogMaxBytes: wholeOrNull(MB / 4, 4096 * MB) } },
+  attachmentsMaxBytes: { set: "workspace", value: wholeOrNull(256 * MB, 1024 * 1024 * MB) },
+  cacheKeepWarm: { set: "workspace", fields: { enabled: bool, windowMinutes: any } },
+  teammateSkills: { set: "workspace", value: oneOf("apply", "ask", "off", null) },
+  // Security: `baseUrl` (a local voice server's address) stays on the computer; a provider reaches only an address the
+  // computer already holds.
+  tts: {
+    set: "voice",
+    fields: {
+      provider: text, voice: shortText, model: shortText, fishModel: any, playbackRate: any, callPauseMs: any, everyReply: bool,
+      hearWith: oneOf("device", "elevenlabs"), hearLanguage: any,
+    },
+  },
+  // The backup model passes the desktop's own model check (checkedModelSelection) on the harness.
+  automaticRecovery: { set: "recovery", fields: { enabled: bool, backup: isRecord } },
+  // Security: the addresses (customBaseUrl, baseUrl, openrouterBaseUrl, workersAiBaseUrl) and the custom gateway's model
+  // and protocol stay on the computer; a choice reaches only an address it already holds. "off" has no control on the
+  // desktop either. deciderSavePatch has the last word.
+  decider: { set: "decider", fields: {
+    enabled: bool, provider: oneOf("jev", "openrouter", "custom"), openrouterModel: text, openrouterApi: oneOf("chat", "decisions"),
+    workersAiAccountId: text, jobs: deciderJobs,
+  } },
+  // A key OpenCode reads by its env name: the desktop saves these through this same config write, and
+  // mergeOpenCodeProviderKeys refuses a name it keeps for itself.
+  opencodeGo: { set: "opencodeKeys", fields: { providerKeys: onePair } },
+  computerName: { set: "computer", value: (value) => text(value) && value.trim().length <= 63 },
 });
 
 /** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.
@@ -45,8 +99,22 @@ export const PHONE_KEYS = Object.freeze({
   "xai.key": { credential: "xaiApiKey" },
   "deepseek.key": { credential: "deepseekApiKey" },
   "opencodeGo.apiKey": { credential: "opencodeGoApiKey" },
+  "decider.key": { credential: "jevApiKey" },
+  "decider.openrouterKey": { credential: "openrouterDeciderKey" },
+  "decider.workersAiToken": { credential: "workersAiToken" },
+  // The custom gateway's address is the one the computer saved; a phone never names one.
+  "decider.customKey": { credential: "customDeciderKey" },
+  // The X research and Postiz keys: the key only; Postiz's address stays as the desktop set it.
+  "treg.key": { credential: "tregApiKey" },
+  "postiz.key": { credential: "postizApiKey" },
   // Security: the address comes only with the key that goes there, so a saved key never follows an address a phone chose.
   "openaiCompat.key": { credential: "openaiCompatApiKey", with: { url: "string", model: "string" } },
+  "tts.key": { credential: "ttsKey" },
+  "tts.fishKey": { credential: "fishAudioKey" },
+  "tts.geminiKey": { credential: "geminiTtsKey" },
+  "tts.cartesiaKey": { credential: "cartesiaTtsKey" },
+  // The server binds a Live key to the endpoint the computer saved (keyFor); a phone never names one.
+  "live.key": { credential: "openaiLiveKey" },
 });
 
 /** What any client session may set on a bot: how it looks and its reading state. */
@@ -63,6 +131,18 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   computer: oneOf("cloud", "vm", "browser", "off"),
   cloudBackend: oneOf("box", "vps"),
   visibility: any, checkWork: any, memoryModel: any, cacheKeepWarm: any, maxThreads: any, mainThreadChoice: any,
+  // A bot's access and permissions, as the owner sets them in its panel; the harness validates each value.
+  connectorTools: any, toolsOff: any, phoneApps: any, teamFilesEdit: any, vpsAlias: any, autoStartVps: any,
+  outbound: any, imageModelSelection: any,
+  // A bot's memory upkeep and whether it learns facts into About me.
+  memoryUpkeep: bool, memoryLearnAboutMe: bool,
+  voiceNotes: bool, voiceNoteEveryReply: (value) => value === null || bool(value), liveVoice: any, liveOverride: any,
+  // Chief of Staff and the other departments it is in charge of (the Team map's lines): the bot route checks the names and
+  // asks for acknowledgePeerScope before a Chief takes on a new department.
+  chiefOfStaff: bool, managedSections: any, acknowledgePeerScope: any,
+  // One of the browser profiles already set up on the computer, or null for the default.
+  browserProfile: (value) => value === null || typeof value === "string",
+  mayCallPhone: bool,
 });
 
 const KEYS_BY_SECTION = {};
@@ -112,8 +192,10 @@ export function isPhoneKeyPatch(body) {
 }
 
 function settingsPass(section, value) {
-  if (!Object.hasOwn(PHONE_CONFIG, section) || !isRecord(value)) return false;
-  const { fields } = PHONE_CONFIG[section];
+  if (!Object.hasOwn(PHONE_CONFIG, section)) return false;
+  const { fields, value: check } = PHONE_CONFIG[section];
+  if (check) return check(value);
+  if (!isRecord(value)) return false;
   const entries = Object.entries(value);
   return entries.length > 0 && entries.every(([field, given]) => Object.hasOwn(fields, field) && fields[field](given));
 }
@@ -153,7 +235,7 @@ export function phoneBotPatchViolation(body) {
 export function phoneWriteLists(desktopSave) {
   const refused = desktopSave ? "harness" : "desktop";
   return {
-    configPaths: Object.entries(PHONE_CONFIG).flatMap(([section, { fields }]) => Object.keys(fields).map((field) => `${section}.${field}`)),
+    configPaths: Object.entries(PHONE_CONFIG).flatMap(([section, { fields }]) => fields ? Object.keys(fields).map((field) => `${section}.${field}`) : [section]),
     keyKinds: Object.entries(PHONE_KEYS).filter(([, row]) => row.only !== refused).map(([path]) => path),
     botFields: [...PHONE_BOT_FIELD_NAMES],
   };

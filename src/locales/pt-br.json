@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Este Mac não pode alterar este atalho com a conexão atual.",
   "native.update.restartDeferred": "Reinício em pausa. Aguarde o fim das conversas antes de reiniciar o aplicativo para tentar de novo.",
   "native.voice.missing": "Ditado interrompido. Ative o modo avançado nas configurações. Depois abra Voz para escolher outro mecanismo de reconhecimento.",
   "settings.voice.external": "{engine} (pasta vinculada)",

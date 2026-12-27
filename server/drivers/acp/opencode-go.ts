@@ -15,13 +15,13 @@ import { applyStandaloneSpawnEnv } from "../../engine-install.ts";
 import { OPENCODE_STANDALONE } from "./opencode-release.ts";
 import { openCodeBackgroundWork } from "./opencode-background.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
-import { enableOpenCodeSystemPlugin, ensureOpenCodeSystemPromptDir, openCodeSystemPromptDirFromEnv, openCodeSystemSessionHooks } from "./opencode-system.ts";
+import { attachOpenCodeSystemPlugin, openCodeSystemSessionHooks } from "./opencode-system.ts";
 import { offeredModels } from "./config-options.ts";
 import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
-import { disableOpenCodeAutomations, parseJsonc } from "./opencode-config.ts";
+import { disableOpenCodeAutomations, disableOpenCodeSubagents, parseJsonc } from "./opencode-config.ts";
 import { catalogPrices, isFreeOfGoLimit, preferredOpenCodeFallback, preferredOpenCodeModel } from "./opencode-free-models.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
-import { parseVersionTriple, versionFromProbe } from "./version-probe.ts";
+import { parseVersionTriple, versionAtLeast, versionFromProbe } from "./version-probe.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
 import {
   declareLiveOpenCodeModels,
@@ -82,6 +82,12 @@ const preparedContexts = new WeakMap<OpenCodeEnv, { context: DiscoveryContext; c
 export function isOpenCodeV2OrNewer(version: string | null | undefined): boolean {
   const parsed = version ? parseVersionTriple(version) : null;
   return parsed !== null && parsed[0] >= 2;
+}
+
+/** From 2.3.0 OpenCode's own subagents always run in the background; before it, their result comes back in the turn. */
+export function openCodeSubagentsRunInBackground(version: string | null | undefined): boolean {
+  const parsed = version ? parseVersionTriple(version) : null;
+  return parsed !== null && versionAtLeast(parsed, [2, 3, 0]);
 }
 
 const VERSION_PROBE_TIMEOUT_MS = 15_000;
@@ -804,15 +810,16 @@ const support = (
       // folders the app places bots' skills in.
       env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT = "1";
     },
-    resolveCommand: async (env, config) => {
+    resolveCommand: async (env, config, _instanceId, turn) => {
       const version = await cachedOpenCodeVersion(config.cli, env, preparedContexts.get(env)?.allowEnv ?? []);
       if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(env);
-      return { command: config.cli, ro: [ensureOpenCodeSystemPromptDir(openCodeSystemPromptDirFromEnv(env) ?? undefined)] };
+      if (openCodeSubagentsRunInBackground(version)) disableOpenCodeSubagents(env);
+      const systemDir = attachOpenCodeSystemPlugin(env, version, turn);
+      return systemDir ? { command: config.cli, ro: [systemDir] } : { command: config.cli };
     },
     modelCatalogContext: (env) => preparedContexts.get(env)!.context,
     spawnFingerprint: (env, config) => openCodeSpawnFingerprint(env, config.cli),
     applyTurnEnv: (env, { fullAuto, botId, cwd }) => {
-      enableOpenCodeSystemPlugin(env, botId);
       if (openMausOwnsWorkingFolder(cwd)) env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
       if (!fullAuto) {
         allowOwnedDirectories(env, botId, cwd);

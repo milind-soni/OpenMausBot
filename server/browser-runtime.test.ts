@@ -214,6 +214,13 @@ lines.on('line', line => {
   else if (m.method === 'tools/list') result = { tools:[{name:'echo'}],pid:process.pid,initialized };
   // BUSY_FILE models agent-browser's one daemon per session, shared by every
   // MCP process: a hung command keeps it busy, and a read waits behind it.
+  else if (m.params.name === 'agent_browser_click' && process.env.SOCKET_FAILURE) {
+    const error = process.env.SOCKET_FAILURE;
+    result = { isError:true, content:[{type:'text',text:error}], structuredContent:{exitCode:1,response:{success:false,error}} };
+  }
+  else if (m.params.name === 'agent_browser_get_url' && process.env.FAIL_PROBE && fs.existsSync(process.env.BUSY_FILE)) {
+    result = { isError:true, content:[{type:'text',text:'Page lookup failed'}] };
+  }
   else if (m.params.name === 'hang') { if (process.env.BUSY_FILE) fs.writeFileSync(process.env.BUSY_FILE, 'busy'); return; }
   else if (m.params.name === 'agent_browser_get_url' && process.env.NO_URL === '1') result = { isError:true, content:[] };
   else if (m.params.name === 'agent_browser_get_url') {
@@ -516,6 +523,41 @@ describe("server-owned browser MCP runtime", () => {
       await value.closeAll();
       daemon.cleanup();
     }
+  });
+
+  it.each(["read", "send", "connect"])("checks the existing page after a Windows daemon %s timeout without replaying the click", async operation => {
+    const value = runtime();
+    const daemon = daemonSpec();
+    onTestFinished(daemon.cleanup);
+    daemon.spec.env.SOCKET_FAILURE = `Failed to ${operation}: Connection timed out. (os error 10060)`;
+    daemon.spec.env.TRACK_URL = "1";
+    daemon.spec.env.FAIL_PROBE = "1";
+    const call = (name: string, args = {}) => value.agentRpc("s", daemon.spec, "tools/call", { name, arguments: args });
+    await call("agent_browser_open", { url: "https://fixture.test/active" });
+    await expect(call("agent_browser_click", { selector: "#send" })).resolves.toMatchObject({
+      isError: true, content: [{ text: expect.stringContaining("may already have taken effect") }],
+    });
+    writeFileSync(daemon.busy, "busy");
+    await expect(call("echo")).resolves.toMatchObject({ isError: true, content: [{ text: expect.stringContaining("still busy") }] });
+    expect(value.interrupted("s")).toBe(true);
+    await expect(value.take("s", "owner")).rejects.toThrow(/Restart/);
+    expect(value.canControl("s", "owner")).toBe(false);
+    value.release("s", "owner");
+    rmSync(daemon.busy);
+    await expect(call("echo")).resolves.toMatchObject({ content: [{ text: expect.stringContaining("https://fixture.test/active") }] });
+    expect(value.interrupted("s")).toBe(false);
+    expect(daemon.calls().slice(-4)).toEqual(["agent_browser_click", "agent_browser_get_url", "agent_browser_get_url", "agent_browser_get_url"]);
+    expect(daemon.calls().filter(name => name === "agent_browser_click")).toHaveLength(1);
+    expect(daemon.calls()).not.toContain("echo");
+  });
+
+  it("keeps a site timeout separate from a lost daemon response", async () => {
+    const value = runtime();
+    const engine = spec();
+    engine.env.SOCKET_FAILURE = "Navigation failed: example.test (os error 10060)";
+    await expect(value.agentRpc("s", engine, "tools/call", { name: "agent_browser_click", arguments: { selector: "#send" } }))
+      .resolves.toMatchObject({ isError: true, content: [{ text: engine.env.SOCKET_FAILURE }] });
+    expect(value.interrupted("s")).toBe(false);
   });
 
   it("surfaces an engine-reported JSON-RPC timeout instead of retrying it", async () => {
@@ -1606,6 +1648,18 @@ describe("a password fill_login left on a page", () => {
       const unreadable = runtime();
       await unreadable.withSecretInput("s", daemon.spec, filled({ url: "http://fixture.test/elsewhere", ms: 60_000 }));
       expect((await evaluate(unreadable, daemon)).isError).toBe(true);
+    } finally { daemon.cleanup(); }
+  });
+
+  it("does not mistake a failed page lookup's error text for a new address", async () => {
+    const value = runtime();
+    const daemon = daemonSpec();
+    try {
+      daemon.spec.env.FAIL_PROBE = "1";
+      writeFileSync(daemon.busy, "busy");
+      await value.withSecretInput("s", daemon.spec, filled({ url: "http://fixture.test/after", ms: 60_000 }));
+      expect((await evaluate(value, daemon)).isError).toBe(true);
+      expect(daemon.calls()).toEqual(["agent_browser_get_url"]);
     } finally { daemon.cleanup(); }
   });
 

@@ -174,8 +174,10 @@ describe("deleting one browser session's saved logins", () => {
       mkdirSync(join(browserProfileDirectory(session, home), "Default"), { recursive: true });
       writeFileSync(join(browserProfileDirectory(session, home), "Default", "Cookies"), "signed in");
     }
+    mkdirSync(browserProfileDirectory("work", home, "brave"));
     expect(await clearBrowserSessionState("fixture-browser", "work", options)).toBe(true);
     expect(existsSync(browserProfileDirectory("work", home))).toBe(false);
+    expect(existsSync(browserProfileDirectory("work", home, "brave"))).toBe(false);
     expect(readFileSync(join(browserProfileDirectory("work-client", home), "Default", "Cookies"), "utf8")).toBe("signed in");
   });
 

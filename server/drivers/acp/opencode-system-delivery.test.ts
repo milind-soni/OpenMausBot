@@ -34,7 +34,7 @@ describe("OpenCode system prompt delivery", () => {
       environment: {
         HOME: scratch, XDG_CONFIG_HOME: scratch, XDG_DATA_HOME: scratch,
         FAKE_ACP_MODELS: "opencode/big-pickle", FAKE_ACP_DUMP: dump, FAKE_ACP_DUMP_PROMPT: "1",
-        FAKE_ACP_AGENT_NAME: "OpenCode", FAKE_ACP_AGENT_VERSION: "2.3.2", FAKE_ACP_SESSION_ID: sessionId,
+        FAKE_ACP_AGENT_NAME: "OpenCode", FAKE_ACP_VERSION: "opencode v2.3.2", FAKE_ACP_AGENT_VERSION: "2.3.2", FAKE_ACP_SESSION_ID: sessionId,
         OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { bash: "ask" } }),
       },
     });
@@ -99,7 +99,7 @@ describe("OpenCode system prompt delivery", () => {
       environment: {
         HOME: scratch, XDG_CONFIG_HOME: scratch, XDG_DATA_HOME: scratch,
         FAKE_ACP_MODELS: "opencode/big-pickle", FAKE_ACP_DUMP: dump, FAKE_ACP_DUMP_PROMPT: "1",
-        FAKE_ACP_AGENT_NAME: "OpenCode", FAKE_ACP_AGENT_VERSION: "2.3.1", FAKE_ACP_SESSION_ID: sessionId,
+        FAKE_ACP_AGENT_NAME: "OpenCode", FAKE_ACP_VERSION: "opencode v2.3.1", FAKE_ACP_AGENT_VERSION: "2.3.1", FAKE_ACP_SESSION_ID: sessionId,
       },
     });
     const recorder = recordEvents(instance.adapter);
@@ -111,6 +111,8 @@ describe("OpenCode system prompt delivery", () => {
       expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
       expect(promptBlocks(dump)[0]).toEqual({ type: "text", text: "Standing rules.\n\nMemory: concise.\n\nhello" });
       expect(existsSync(systemFile)).toBe(false);
+      const env = (JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env;
+      expect((JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}") as { plugins?: unknown }).plugins).toBeUndefined();
     } finally {
       recorder.stop();
       await instance.dispose();
