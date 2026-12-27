@@ -77,7 +77,6 @@
   "server/routes/bot-soul-history.ts",
   "server/routes/custom-domain.ts",
   "server/routes/decider.ts",
-  "server/routes/direct-messages.ts",
   "server/routes/email-sign-in.ts",
   "server/routes/group-order.ts",
   "server/routes/icloud-calendar.ts",
