@@ -30,6 +30,14 @@ export const scribeChosen = (config: ConfigStatus | null | undefined) =>
 const windowsKeyHears = (capabilities: DesktopCapabilities, config: ConfigStatus | null | undefined) =>
   capabilities.dictation.engine === "windows-speech" && fishListeningReady(config);
 
+export function speechCapabilities(capabilities: DesktopCapabilities, config: ConfigStatus | null | undefined): DesktopCapabilities {
+  if (capabilities.dictation.reasonCode !== "desktop-app-required" || globalThis.window?.ogb
+    || !config || config.cloudHome || config.team || config.hostedWorkspace
+    || !globalThis.isSecureContext || typeof globalThis.AudioContext !== "function"
+    || typeof globalThis.navigator?.mediaDevices?.getUserMedia !== "function" || !fishListeningReady(config)) return capabilities;
+  return { ...capabilities, dictation: { available: true, engine: "fish-audio", onDevice: false } };
+}
+
 /** The page records and the server hears, rather than the desktop app's own helper. */
 export const pageRecords = (capabilities: DesktopCapabilities, config: ConfigStatus | null | undefined) =>
   capabilities.dictation.engine === "fish-audio" || windowsKeyHears(capabilities, config);
@@ -80,7 +88,7 @@ export function helperBridge(helper: NonNullable<Window["ogb"]>): SpeechBridge {
 /** The speech bridge this computer listens through: the page's own recorder (heard by the harness through DeepSeek,
  * Fish Audio or ElevenLabs), or the desktop app's helper. */
 export function speechBridge(config: ConfigStatus | null | undefined): SpeechBridge | Window["ogb"] {
-  const capabilities = desktopCapabilitiesNow();
+  const capabilities = speechCapabilities(desktopCapabilitiesNow(), config);
   if (capabilities.dictation.available && scribeChosen(config)) return fishSpeech;
   if (capabilities.dictation.available && deepseekHears(config)) return deepseekSpeech;
   if (pageRecords(capabilities, config)) return fishSpeech;

@@ -275,6 +275,7 @@ import { botBox, startBotBoxAtBoot } from "./bot-box/boot.ts"; import { botSandb
 import { createCloudSignedHost } from "./host/cloud-signed-host.ts"; import { knownThreads, startThreadLogSweep } from "./host/thread-log-sweep.ts"; import { createDeleteLeftovers, engineSessionFolders, instanceEnvironment } from "./host/delete-leftovers.ts"; import { createConversationFolderCleanup, deleteTimeCleanup, linuxProcessPaths } from "./host/conversation-folder-cleanup.ts"; import { threadsMentioning, transcriptThreads } from "./host/transcript-mentions.ts"; import { orphanSweepMode, startOrphanSweep } from "./host/orphan-sweep.ts"; import { idleReclaimMode, idleReclaimNote, startIdleReclaim } from "./host/idle-reclaim.ts"; import { createBotNameClash } from "./host/bot-name-clash.ts"; import { hiddenThreadRefusal, hideOthersSyncFolders } from "./host/team-private.ts"; import { createTeamMemberLeft, memoryLayerRecords } from "./host/team-member-left.ts"; import { createUploadOwners, createUploadSenders, uploadsFor } from "./host/member-uploads.ts"; import { createMemberOwnBot } from "./host/member-own-bot.ts"; import { createVisibilityHost } from "./host/visibility-host.ts"; import { createBotAccessHost, refusalFor, relayedSendRefusal } from "./host/bot-access-gate.ts"; import { createBotAccessRoutes, writeAccess } from "./routes/bot-access.ts"; import { createAccessRequests } from "./host/access-requests.ts";
 import { createBotAccessBulkRoutes } from "./routes/bot-access-bulk.ts";
 import { cloudPowerNow, createCloudPower, registerCloudPower, wokeFromSleep, type CloudPower } from "./cloud-power.ts"; import { createWokeNotifier } from "./cloud-woke.ts"; import { botsWorking, tellWorkChanges, type WorkChanged } from "./bots-working.ts"; import { createSharedComputerRoutes } from "./routes/shared-computers.ts";
+import { automationReader, ownerRun, ownersRoutine } from "./host/archive-owner.ts";
 import { createArchiveHost } from "./host/archive-read.ts";
 import { lentCopies, noteSyncBotTurn, readsSyncFolders } from "./routes/cloud-sync.ts"; import { mcpReconnectLine, retryBrokeredMcp } from "./bot-box/broker-mcp.ts"; import { createSetupRecovery } from "./host/setup-recovered.ts";
 import { type CloudOwnership } from "./cloud-owner.ts"; import { memberLoginRefusal, personalMoveRefusal } from "./cloud-team.ts"; import { createGroupMakers, type GroupChange } from "./host/group-makers.ts"; import { createCloudTeamHost, type MemberProfile } from "./host/cloud-team-host.ts"; import { createTeamFilesHost } from "./host/team-files-host.ts"; import { createTeamFilesRoutes } from "./routes/team-files.ts"; import { engineHomes } from "./engine-homes/engine-homes.ts"; import { audienceMember, baseBotId, layerId, memberAudience } from "./audience.ts"; import { createPersonRooms, createRoomReads, type OwnGroupFrames } from "./host/room-reads.ts"; import { createPersonBotOrder } from "./host/person-bot-order.ts"; import { createMeRoutes } from "./routes/me.ts"; import { cleanDisplayName, createOwnerDevices, createPersonNames, seedFromPairing, selfHostedMember } from "./host/person-names.ts"; import { createTeamPhoneRoutes } from "./routes/team-phone.ts"; import { settleCloudHome } from "./cloud-home-settle.ts"; import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts"; import { createTelegramHost } from "./host/telegram-host.ts"; import { createTeamSlackHost, type TeamSlackHostDeps } from "./host/team-slack-host.ts"; import { createTeamSlackMessages } from "./team-slack.ts"; import { createTeamSlackRoutes } from "./routes/team-slack.ts";
@@ -296,7 +297,7 @@ import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./h
 import { markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
-import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, OUTSIDE_EVENT, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLivePageWake } from "./host/live-page-wake.ts"; import { createLineLabels } from "./host/line-labels.ts"; import { inputOrigin } from "./message-origin.ts";
+import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, OUTSIDE_EVENT, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestWorkOrigin, webhookPostNote, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLivePageWake } from "./host/live-page-wake.ts"; import { createLineLabels } from "./host/line-labels.ts"; import { inputOrigin } from "./message-origin.ts";
 import { decideRoomPost, emptyRoomPostBudget, lastHumanRoomMessageAt, type RoomPostAttempt, type RoomPostBudget } from "./room-post-budget.ts";
 import { messagePages, pageMessage, pageSize } from "./host/message-pages.ts"; import { SUGGESTION_MAX_AGE_MS } from "./host/suggested-selection.ts"; import { otherProviderSelection } from "./checker-model.ts"; import { checkWorkFile, createCheckWork } from "./host/check-work.ts";
 import { coordinateResultMessage, createAsksActingPerson, createTeammatePrompts } from "./host/teammate-prompts.ts"; import { createPersonalReach } from "./host/personal-reach.ts"; import { createMausBotOwnChat } from "./host/mausbot-own-chat.ts"; import { moveMemoryLayer } from "./memory-move.ts";
@@ -995,19 +996,11 @@ function cloudOwnersRoutine(routineId: string | undefined): void {
 }
 
 function cloudRoutineIsOwners(routineId: string | undefined): boolean {
-  const routine = routineId ? routines?.listRoutines().find((candidate) => candidate.id === routineId) : undefined;
-  if (!routine || !cloudRoutineAuthors || !CLOUD_OWNER_KEY) return false;
-  return cloudRoutineAuthors.authored(routine.id, routine) ||
-    (cloudRoutineAuthors.writer(routine.id) === CLOUD_OWNER_KEY && !cloudRoutineAuthors.recorded(routine.id));
+  return ownersRoutine(routineId ? routines?.routineHeld(routineId) : undefined, cloudRoutineAuthors, CLOUD_OWNER_KEY);
 }
 
 function cloudRoutineRunIsOwners(run: RoutineRun | null | undefined, botId: string, threadId: string): boolean {
-  const authors = cloudRoutineAuthors ?? phones.routineAuthors;
-  if (!run || run.threadId !== threadId || store.taskByThread(botId, threadId)?.routineRunId !== run.id || !authors) return false;
-  const routine = routines?.routineHeld(run.routineId);
-  return Boolean(routine) && authors.authored(run.routineId, {
-    ...routine!, prompt: run.prompt, target: run.target, botId: run.botId, groupId: run.groupId, attachments: run.attachments, runOn: run.runOn,
-  }) === true;
+  return ownerRun(run, threadId, store.taskByThread(botId, threadId)?.routineRunId, cloudRoutineAuthors ?? phones.routineAuthors, id => routines?.routineHeld(id));
 }
 
 /** Approving a change never makes anyone else's routine the owner's: `wasOwners` is taken before the change. */
@@ -2786,7 +2779,7 @@ const emailHost = createEmailHost({ service: emailService, dataDir: DATA_DIR, bo
 const iCloudCalendarHost = createICloudCalendarHost({ service: iCloudCalendarService, dataDir: DATA_DIR, bot: (id) => store.bot(id), appAllowed: () => managedPolicy.appAllowed("icloudcalendar") });
 const phones = createPhones({
   dataDir: DATA_DIR, shared: Boolean(HOSTED_WORKSPACE || CLOUD_TEAM), cloudHome: Boolean(CLOUD_HOME), cloudOwnerKey: CLOUD_OWNER_KEY,
-  loopbackTrust: LOOPBACK.trust, sharedMembership, store, sessions, routines: () => routines, ownerOrAdmin, cloudOwnerSession,
+  loopbackTrust: LOOPBACK.trust, sharedMembership, ownServer: () => (sessions.hasGuests() ? null : ownHome.ownServer()), store, sessions, routines: () => routines, ownerOrAdmin, cloudOwnerSession,
   cloudLendingRefusal: cloudOwnTurnRefusal, cloudLendingTurn, originIsUser: (turn) => turnOrigin(turn).kind === "user", request: (threadId) => directRequestOwners.get(threadId),
   nudge: (frame) => broadcast(frame, { adminOnly: true }), harnessUrl: `http://127.0.0.1:${PORT}`,
   mint: (botId, turn) => mintInternalCapability({ botId, ...turn, kind: "device", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }),
@@ -4053,7 +4046,7 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
 threadsAwaitingTeammates = () => new Set([...coordinator.awaitingTeammateThreads(), ...checkWork.threads()]);
 const groupUsageReader = new GroupUsageReader(DATA_DIR, () => store.groups.length > 0); const chiefRooms = createChiefRooms({ store, updateRoom: updateChannel, published: (group) => broadcast({ kind: "group", group: publicGroupState(group) }) });
 try { groupUsageReader.refresh(); } catch {}
-const { readCursor, prepareArchiveRead, recover: recoverArchiveReads } = createArchiveHost({ dataDir: DATA_DIR, store, personRooms, teamMessages, team: Boolean(CLOUD_TEAM), live: id => sessions.isLive(id),
+const { readCursor, prepareArchiveRead, prepareAutomationRead, recover: recoverArchiveReads } = createArchiveHost({ dataDir: DATA_DIR, store, personRooms, teamMessages, team: Boolean(CLOUD_TEAM), live: id => sessions.isLive(id),
   personal: CLOUD_PERSONAL, severalPeople, cloudOwnerSession, cloudOwnerPerson, cloudGuestDriven, privateTo: teamHost.privateTo,
   shared: id => teamHost.privateTo(id) === null || conversationShares.readers(id) !== null,
   awaiting: id => coordinator.awaitingAnswer(id) || Boolean(openPersonCard(id)),
@@ -5216,6 +5209,7 @@ const routineReviewGate = createRoutineReviewGate({ statePath: join(DATA_DIR, "s
     if (!owned || outsideLineage.confinedWork(threadId)) return null;
     return { messages: store.activePath(threadId), room: Boolean(owned.group) };
   },
+  roomFeeds: (botId, threadId) => { const room = store.groupByThread(threadId), bot = store.bot(botId); return !room || !bot || roomFeedsBot(room, bot); },
   skills: (botId) => skillsHost.reviewSkills(botId, listSkills(botId).map((skill) => ({
     name: skill.name,
     description: skill.description,
@@ -6806,6 +6800,7 @@ function directContext(bot: BotRecord, threadId: string, messages: Message[]): C
   return messages.filter(isContextMessage).map(m => ({
     id: m.id, role: m.role === "user" || m.roomRequest?.phase === "request" ? "user" : "assistant",
     text: m.kind === "compaction" ? ""
+      : m.webhookPost && m.role === "bot" ? `${webhookPostNote(m.from?.name ?? bot.name)}\n${JSON.stringify(escapeNotes(transcriptText(m, messagesById, userName)))}`
       : m.roomRequest?.phase === "result" ? teammateReportContext(m.roomRequest.id, bot.id)
         : m.kind === "digest" && m.digest ? digestPromptLine(m.digest, m.from?.name ?? bot.name, outside)
           : m.peerAsk ? peerLineText(m.peerAsk.name, m.text ?? "", "delivered")
@@ -12837,6 +12832,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (await dispatchRoutes([createInternalThreadRoutes({
         store, coordinator, from: internalSender, fromThreadId: internalCapability.threadId,
+        prepareArchiveRead: automationReader(internalCapability, { prepareAutomationRead, run: activeRoutineRunForThread,
+          request: id => directRequestOwners.get(id), taskRun: (bot, id) => store.taskByThread(bot, id)?.routineRunId,
+          routine: id => routines?.routineHeld(id), writer: id => cloudRoutineAuthors?.writer(id),
+          author: (run, id) => CLOUD_TEAM ? teamRoutines.author(run.routineId) : cloudRoutineRunIsOwners(run, run.botId, id) ? CLOUD_OWNER_KEY : null }),
         ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), mainThreadTasks,
         roomFeedsBot,
         roomThreadWorking: (groupId, threadId) => groupThreadIsWorking(groupId, threadId) || coordinator.active().some((node) => node.groupId === groupId && node.threadId === threadId && !ENDED.has(node.status) && !(node.status === "waiting" && node.cards?.length)),

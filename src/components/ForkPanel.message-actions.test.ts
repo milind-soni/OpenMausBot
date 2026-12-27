@@ -24,6 +24,7 @@ const { GroupView } = await import("./GroupView");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { clearReplyDraft, replyDraft } = await import("@/lib/drafts");
 const { t } = await import("@/lib/i18n");
+const { formatTime } = await import("@/lib/clock-time");
 
 const messages: Message[] = [
   { id: "request", role: "user", kind: "text", at: 1, text: "Can you check the build?" },
@@ -149,4 +150,19 @@ describe.each(["bot", "group"] as const)("a %s conversation", (kind) => {
       }
     }, { timeout: 2500 });
   });
+});
+
+it.each([false, true])("places room timestamps below side-panel bubbles only (Advanced: %s)", (advanced) => {
+  mode.advanced = advanced;
+  for (const inPanel of [false, true]) {
+    draw("group", inPanel);
+    for (const message of messages) {
+      const row = rowFor(message);
+      const bubbleLine = row.querySelector("[data-chat-bubble]")!.parentElement!;
+      const stamp = row.querySelector("[data-room-message-time]");
+      expect(stamp?.textContent).toBe(formatTime(message.at));
+      expect(stamp?.parentElement).toBe(inPanel ? row : bubbleLine);
+      if (inPanel) expect(bubbleLine.nextElementSibling).toBe(stamp);
+    }
+  }
 });

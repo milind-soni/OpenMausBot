@@ -328,6 +328,9 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       store.patchMessage(threadId, said.id, { automation });
       return "done";
     },
+    ownerArchiveItems(threadId: string): string[] {
+      return lines.filter(line => line.threadId === threadId && line.guest === undefined && !line.seen).map(archiveKey);
+    },
     archiveItems(auth: RequestAuth, threadId: string): string[] {
       return lines.filter(line => line.threadId === threadId && line.guest === undefined && !line.seen && lineFor(auth, line)).map(archiveKey);
     },
