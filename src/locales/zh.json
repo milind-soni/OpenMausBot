@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "在当前连接下，这台 Mac 无法更改此快捷键。",
   "native.update.restartDeferred": "已暂缓重启。请等聊天结束后再重启应用并重试。",
   "native.voice.missing": "听写已停止。请在设置中开启高级模式，再到语音设置选择其他识别引擎。",
   "settings.voice.external": "{engine}（已关联文件夹）",

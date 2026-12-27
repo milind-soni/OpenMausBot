@@ -3,7 +3,7 @@
 // bundle, then runs the server unchanged. Copied, not bundled: bundling would
 // inline index.js.
 import module from "node:module";
-import { lstatSync, readdirSync, rmSync, utimesSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, unlink, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 const cacheRoot = process.env.OMB_SERVER_COMPILE_CACHE;
@@ -25,8 +25,8 @@ await import("./index.js");
 // Node writes new entries when the process exits normally; a crash or a
 // Windows kill skips that, so write them once the server is up. Then drop
 // caches of other Node versions (one is left behind by each Electron
-// upgrade) that no launch has used for a day. Only `v<node version>-...`
-// directories inside the cache root Node reports are ever removed.
+// upgrade) that no launch has used for a day. Of all directories, only
+// `v<node version>-...` ones inside the cache root Node reports are ever removed.
 if (enabled) {
   setTimeout(() => {
     try {
@@ -43,7 +43,21 @@ if (enabled) {
           rmSync(stale, { recursive: true, force: true });
         }
       }
+      dropEntriesOfEarlierBuilds(current);
     } catch {
     }
   }, 10_000).unref();
+}
+
+// Node 24 names an entry with a hash of its file's path, in hexadecimal, and never deletes one.
+function dropEntriesOfEarlierBuilds(folder) {
+  const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "package.json"), "utf8"));
+  const stamp = join(folder, "omb-version");
+  if (existsSync(stamp) && readFileSync(stamp, "utf8") === version) return;
+  writeFileSync(stamp, version);
+  const writtenByThisProcess = (entry) => lstatSync(entry).mtimeMs >= performance.timeOrigin;
+  for (const name of readdirSync(folder)) {
+    const entry = join(folder, name);
+    if (/^[0-9a-f]{1,8}$/.test(name) && !writtenByThisProcess(entry)) unlink(entry, () => {});
+  }
 }

@@ -101,6 +101,30 @@ describe("createTeamMemberLeft", () => {
     expect(result).toMatchObject({ routines: 1, routinesHandedOver: 2 });
   });
 
+  it("deletes nothing, routines included, when it can't say which conversations they shared", async () => {
+    const fx = fixture();
+    fx.messages.set("bob-private", [{ text: "hi" }]);
+    fx.routines.push({ id: "r1", name: "Daily", botId: "scout", home: bob, writer: bob, files: [] }, { id: "r2", name: "Weekly", botId: "scout", home: null, writer: bob, files: [] });
+    const paused: string[] = [];
+    fx.deps.pauseRoutine = (id) => { paused.push(id); if (paused.length === 1) throw new Error("not saved"); };
+    fx.deps.sharesLeft = () => { throw new Error("unreadable"); };
+    await expect(createTeamMemberLeft(fx.deps)(BOB)).rejects.toThrow("unreadable");
+    expect([fx.routines.length, fx.handed, fx.messages.has("bob-private"), fx.deletedBots]).toEqual([2, [["r2", bob]], true, []]);
+    expect(paused, "theirs alone runs no more; the shared place's does, as nobody's").toEqual(["r1"]);
+  });
+
+  it("pauses their private routines and tries every shared one when one can't be handed over", async () => {
+    const fx = fixture(), paused: string[] = [], shares: string[] = [];
+    fx.routines.push({ id: "r1", name: "Daily", botId: "scout", home: bob, writer: bob, files: [] }, { id: "r2", name: "Weekly", botId: "scout", home: null, writer: bob, files: [] }, { id: "r3", name: "Monthly", botId: "scout", home: null, writer: bob, files: [] });
+    fx.deps.pauseRoutine = (id) => { paused.push(id); };
+    fx.deps.sharesLeft = (person) => { shares.push(person); };
+    const hand = fx.deps.handRoutine;
+    fx.deps.handRoutine = (id, left) => { if (id === "r2") throw new Error("not saved"); hand(id, left); };
+    await expect(createTeamMemberLeft(fx.deps)(BOB)).rejects.toThrow("not saved");
+    expect([paused, fx.handed, fx.routines.length, shares]).toEqual([["r1"], [["r3", bob]], 3, []]);
+    expect(fx.rows.filter((row) => (row as { action: string }).action === "routine.handover")).toHaveLength(1);
+  });
+
   it("deletes the departing member's own MausBot with its chats, and counts them", async () => {
     const fx = fixture();
     fx.messages.set("mausbot-main", [{ role: "user", text: "LC-L2-MAIN-9081" }]);

@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Mac เครื่องนี้ไม่สามารถเปลี่ยนปุ่มลัดนี้ผ่านการเชื่อมต่อปัจจุบันได้",
   "native.update.restartDeferred": "พักการเริ่มใหม่ไว้ รอให้แชตเสร็จก่อนเริ่มแอปใหม่เพื่อลองอีกครั้ง",
   "chat.emailDraft.openInGmail": "เปิดใน Gmail",
   "serverError.emailDraft.sendTooLarge": "ฉบับร่างนี้ใหญ่เกินกว่าจะตรวจสอบที่นี่ ยังไม่ได้ส่งอีเมล เลือก “เปิดใน Gmail” เพื่อตรวจสอบและส่ง",

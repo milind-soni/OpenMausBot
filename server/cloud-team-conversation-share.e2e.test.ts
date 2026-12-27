@@ -3,7 +3,8 @@
 // before or after, a conversation shared with one person is read by those two alone and carries the bot's context
 // without either person's private notes, and a line saved to team memory reaches the next conversation with that bot.
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -11,7 +12,31 @@ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } 
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
-process.env.FAKE_CLAUDE_EXIT_AFTER_TURN = "1";`;
+process.env.FAKE_CLAUDE_EXIT_AFTER_TURN = "1";
+// Claude Code finds a session only in the home it was started in.
+const { existsSync, writeFileSync } = await import("node:fs"), given = (flag) => { const at = process.argv.indexOf(flag); return at < 0 ? undefined : process.argv[at + 1]; };
+if (given("--resume") && !existsSync(process.env.HOME + "/.session-" + given("--resume"))) process.env.FAKE_CLAUDE_MODE = "stale-session";
+if (given("--session-id")) writeFileSync(process.env.HOME + "/.session-" + given("--session-id"), "");`;
+const FAULT_DIR = mkdtempSync(join(tmpdir(), "share-fault-")), FAULT = join(FAULT_DIR, "fault.json");
+/** The Team Cloud's `nth` save of `file` from now on fails, as on a full disk, or stops the server before or after it lands. */
+const FAULTY_SAVES = `data:text/javascript,${encodeURIComponent(`import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; import { basename } from "node:path";
+const at = ${JSON.stringify(FAULT)}, rename = fs.renameSync;
+fs.renameSync = (from, to) => {
+  if (fs.existsSync(at)) {
+    const fault = JSON.parse(fs.readFileSync(at, "utf8"));
+    if (basename(String(to)) === fault.file) {
+      if (fault.nth > 1) fs.writeFileSync(at, JSON.stringify({ ...fault, nth: fault.nth - 1 }));
+      else {
+        fs.rmSync(at);
+        if (fault.stops === "after") rename(from, to);
+        if (fault.stops) process.kill(process.pid, "SIGKILL");
+        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      }
+    }
+  }
+  return rename(from, to);
+};
+syncBuiltinESMExports();`)}`;
 const OLIVE = { email: "olive@acme.test", role: "owner" as const };
 const RUI = { email: "rui@acme.test", role: "member" as const };
 const MARTA = { email: "marta@acme.test", role: "member" as const };
@@ -28,7 +53,7 @@ type Dump = { env: Record<string, string>; prompt: unknown; systemPrompt?: strin
 const said = (dump: Dump) => `${JSON.stringify(dump.prompt)}\n${dump.systemPrompt ?? ""}`;
 
 let fx: CloudSendFixture, team: CloudTeamFixture;
-const tokens = { olive: "", rui: "", marta: "", ana: "", ben: "" };
+const tokens = { olive: "", rui: "", marta: "", ana: "", ben: "", leaver: "" };
 type Who = keyof typeof tokens;
 let scout = "", vault = "", handoff = "", other = "";
 
@@ -66,7 +91,7 @@ const opened = async (who: Who, botId: string, title: string) => {
 const lastLine = async (who: Who, threadId: string) => ((await messages(who, threadId)).body.messages as Array<{ id: string; role: string }>).at(-1)!.id;
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-share-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-share", name: "Acme", alone: true, engine: ENGINE } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-share-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-share", name: "Acme", alone: true, engine: ENGINE, execArgv: ["--import", FAULTY_SAVES] } });
   team = fx.team!;
   for (const [who, person] of [["olive", OLIVE], ["rui", RUI], ["marta", MARTA], ["ana", ANA], ["ben", BEN]] as const) tokens[who] = (await team.pair(person)).token!;
   const created = await as("olive", "POST", "/api/bots", { name: "Scout", visibility: "everyone" });
@@ -84,6 +109,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await fx?.close();
+  rmSync(FAULT_DIR, { recursive: true, force: true });
 });
 
 describe("sharing a private conversation", () => {
@@ -271,4 +297,83 @@ describe("someone leaving", () => {
     expect(JSON.stringify((await messages("ana", plan)).body)).toContain("Ben's handover notes");
     expect((await messages("olive", plan)).status, "and nobody else's").toBe(404);
   }, hostTimeout(90_000));
+
+  it.each([
+    ["the shares can't be saved", { file: "conversation-shares.json", nth: 1, stops: false }],
+    ["the first conversation's new person can't be saved", { file: "thread-starters.json", nth: 1, stops: false }],
+    ["the second conversation's new person can't be saved", { file: "thread-starters.json", nth: 2, stops: false }],
+    ["the server stops before the shares are saved", { file: "conversation-shares.json", nth: 1, stops: "before" }],
+    ["the server stops right after the shares are saved", { file: "conversation-shares.json", nth: 1, stops: "after" }],
+    ["the server stops before the first conversation's new person is saved", { file: "thread-starters.json", nth: 1, stops: "before" }],
+    ["the server stops before the second conversation's new person is saved", { file: "thread-starters.json", nth: 2, stops: "before" }],
+  ])("keeps the teammate's conversations when %s and the Admin asks again", async (_what, { file, nth, stops }) => {
+    const email = `leaver-${randomBytes(4).toString("hex")}@acme.test`;
+    tokens.leaver = (await team.pair({ email, role: "member" })).token!;
+    const shared: Array<{ threadId: string; said: string }> = [];
+    for (const title of ["Plan", "Budget"]) {
+      const threadId = await opened("leaver", scout, title), said = `${title} notes from ${email}`;
+      expect((await as("leaver", "POST", `/api/bots/${scout}/tasks/${threadId}/share`, { with: { email: ANA.email } })).status).toBe(200);
+      await turn("leaver", scout, threadId, said);
+      shared.push({ threadId, said });
+    }
+    await turn("leaver", scout, await opened("leaver", scout, "Alone"), "Nobody else's");
+    const anaReadsBoth = async (when: string) => {
+      for (const { threadId, said } of shared) {
+        const read = await messages("ana", threadId);
+        expect.soft(read.status, `${when}: ${JSON.stringify(read.body)}`).toBe(200);
+        expect.soft(JSON.stringify(read.body), when).toContain(said);
+        expect.soft((await messages("olive", threadId)).status, `${when}, and nobody else`).toBe(404);
+      }
+    };
+    const leave = () => team.signed("POST", "/api/cloud/team/member-left", { email });
+
+    writeFileSync(FAULT, JSON.stringify({ file, nth, stops }));
+    if (stops) {
+      await expect(leave()).rejects.toThrow();
+      await team.relaunch();
+      for (const [who, person] of [["olive", OLIVE], ["ana", ANA]] as const) tokens[who] = (await team.pair(person)).token!;
+    } else expect((await leave()).status).toBe(500);
+    expect(existsSync(FAULT), "the save was reached").toBe(false);
+    await anaReadsBoth("before it is asked again");
+
+    const again = await leave();
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect.soft(again.body, "only the chat that was theirs alone, and their own MausBot's").toMatchObject({ chats: 2, bots: 1 });
+    expect((await leave()).body, "asked once more after it is done").toMatchObject({ ok: true, chats: 0 });
+    await anaReadsBoth("after it is asked again");
+    for (const { threadId } of shared) expect(await taskOf("ana", threadId)).toMatchObject({ private: true });
+    const { threadId, said: earlier } = shared[1]!;
+    expect(said(await turn("ana", scout, threadId, "What was planned?")), "the bot still has the conversation so far").toContain(earlier);
+  }, hostTimeout(120_000));
+
+  it("deletes nothing while the shares can't be read, and hands the conversation over once they can", async () => {
+    const email = `leaver-${randomBytes(4).toString("hex")}@acme.test`, file = join(team.home, ".openmausbot", "conversation-shares.json");
+    tokens.leaver = (await team.pair({ email, role: "member" })).token!;
+    const plan = await opened("leaver", scout, "Plan");
+    await turn("leaver", scout, plan, "The plan nobody may lose");
+    expect((await as("leaver", "POST", `/api/bots/${scout}/tasks/${plan}/share`, { with: { email: ANA.email } })).status).toBe(200);
+    const own = (await as("leaver", "POST", "/api/bots", { name: "Errand" })).body.bot.id as string;
+    const key = (await as("leaver", "POST", `/api/bots/${own}/bot-api`, { enabled: true })).body.key as string;
+    const hooks = new URL(team.base);
+    hooks.port = String(Number(hooks.port) + 1);
+    const calls = async () => (await fetch(new URL(`/hooks/api/bots/${own}/messages`, hooks), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ message: "Hi" }) })).status;
+    expect(await calls()).toBe(200);
+    const alone = await opened("leaver", scout, "Alone");
+    const made = await as("leaver", "POST", "/api/routines", { name: "Errand", prompt: "Check", botId: scout, resultsThreadId: alone, schedule: { type: "daily", time: "09:00" } });
+    const runs = () => (JSON.parse(readFileSync(join(team.home, ".openmausbot", "routines.json"), "utf8")).routines as Array<{ id: string; enabled: boolean }>).find((one) => one.id === made.body.routine.id)?.enabled;
+    expect(runs()).toBe(true);
+
+    const shares = readFileSync(file);
+    writeFileSync(file, "{ not a shares file");
+    await team.relaunch();
+    for (const _again of [1, 2]) expect((await team.signed("POST", "/api/cloud/team/member-left", { email })).status).toBe(500);
+    expect([await calls(), runs()], "nothing of theirs goes on meanwhile").toEqual([403, false]);
+    const since = await opened("ana", scout, "Since");
+    expect((await as("ana", "POST", `/api/bots/${scout}/tasks/${since}/share`, { with: { email: OLIVE.email } })).status).toBe(200);
+    writeFileSync(`${file}.unreadable`, shares);
+    await team.relaunch();
+    expect((await messages("olive", since)).status, "what was shared meanwhile").toBe(200);
+    expect((await team.signed("POST", "/api/cloud/team/member-left", { email })).status).toBe(200);
+    expect(JSON.stringify((await messages("ana", plan)).body)).toContain("The plan nobody may lose");
+  }, hostTimeout(120_000));
 });

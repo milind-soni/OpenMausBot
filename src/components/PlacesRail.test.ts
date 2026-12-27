@@ -205,6 +205,15 @@ it("beside the rail, the switcher at the top of the sidebar steps aside on a wid
   expect(host.querySelector("[data-switcher-beside-rail]")?.className).toContain("md:hidden");
 });
 
+async function compose(input: HTMLInputElement, key: string) {
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    await act(async () => { input.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    expect(input.isConnected).toBe(true);
+  }
+}
+
 it("past eight places, ⋯ opens every place, searchable; the place on screen stays among the circles", async () => {
   const many = Array.from({ length: 11 }, (_, n) => place(`p${n}`, `Client ${String.fromCharCode(65 + n)}`, n === 9 ? { active: true } : {}));
   rail = { places: many, add: { cloud: true, link: true, address: false } };
@@ -222,6 +231,9 @@ it("past eight places, ⋯ opens every place, searchable; the place on screen st
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect([...list.querySelectorAll("li")].map((row) => row.textContent)).toEqual(["CKClient K"]);
+  await compose(input, "Escape");
+  await compose(input, "Enter");
+  expect(workspaces.open).not.toHaveBeenCalled();
   await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
   expect(workspaces.open.mock.calls).toEqual([["p10"]]);
   expect(matchingPlaces(many, "zzz")).toEqual([]);
@@ -886,6 +898,8 @@ it("a workspace's menu: Rename (Enter saves, Escape leaves it), its colour, and 
   const field = menu.querySelector<HTMLInputElement>("[data-rail-rename-form] input")!;
   expect(field.value).toBe("Work");
   await type(field, "Office");
+  await compose(field, "Escape");
+  expect(field.value).toBe("Office");
   await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(menu.querySelector("[data-rail-rename-form]"), "Escape leaves the name as it was").toBeNull();
   expect(host.querySelector("[data-rail-menu]"), "and the menu stays").toBeTruthy();

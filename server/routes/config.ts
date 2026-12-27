@@ -8,8 +8,9 @@ import { BOAT_SIGN_IN_MARK } from "../../shared/boat-sign-in.ts";
 import { boatSignIn } from "../boat-sign-in-use.ts";
 import { boatCreateRecoverySnapshot, retireDeletedBoatCreate } from "../boat-create-idempotency.ts";
 import { boatDeletionSnapshot } from "../boat-delete-journal.ts";
+import { newlyChoosesOwnChrome, OWN_CHROME_REFUSAL } from "../bot-browser-profile.ts";
 import { browserEngineStatus, browserSessionId } from "../browser-engine.ts";
-import { browserEngineKind } from "../browser/config.ts";
+import { botBrowser, browserEngineKind } from "../browser/config.ts";
 import type { BrowserCleanupCoordinator, BrowserCleanupRequest } from "../browser-lifecycle-cleanup.ts";
 import { finalizeBrowserCleanupMutation, requireBrowserCleanupAcknowledged } from "../browser-lifecycle-cleanup.ts";
 import type { BrowserLive } from "../browser-live.ts";
@@ -84,7 +85,7 @@ export interface ConfigRouteDeps {
   browserRuntime: Pick<BrowserRuntime, "heldBy">;
   usedBrowserSessions: Pick<Map<string, { command: string; env: Record<string, string> }>, "get" | "delete">;
   closeBrowser(session: string, spec: { command: string; env: Record<string, string> }): Promise<boolean>;
-  /** After browserEngine.engine changed: closes the viewers and the browsers the other engine ran. */
+  /** After browserEngine.engine or .browser changed: closes the viewers and the browsers the other engine ran. */
   browserEngineSwitched(): void;
   decider: Pick<Decider, "testKey">;
   sharedComputers: Pick<SharedComputers, "close">;
@@ -164,7 +165,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
       if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneSettingsPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys, your profile photo, About me, privacy, Hindsight, optional features and the image and video models can be changed. Change other settings on your computer." });
+        return json(res, 403, { error: "From a phone, only API keys and the settings your phone shows can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
@@ -225,6 +226,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const seatsFull = seatInviteRefusal(patch.signIn);
       if (seatsFull) return json(res, 409, { ...userError("serverError.seats.full", { seats: String(seatsFull.seats), used: String(seatsFull.used) }), code: "seats_full" });
       if (patch.newBotDefaults) {
+        if (pairedDevice && newlyChoosesOwnChrome(patch.newBotDefaults.profile.browserProfile, cfg.newBotDefaults?.profile.browserProfile, cfg.browserProfiles)) return json(res, 403, { error: OWN_CHROME_REFUSAL });
         if (patch.newBotDefaults.profile.modelSelection) {
           const checked = checkedModelSelection(patch.newBotDefaults.profile.modelSelection);
           if (!checked.ok) return json(res, checked.status, refusalBody(checked));
@@ -274,7 +276,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
       }
       const disablingBuiltInBrowser = patch.features?.browser === false && builtInBrowserEnabled(cfg);
-      const switchingBrowserEngine = patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg);
+      const switchingBrowserEngine = (patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg))
+        || (patch.browserEngine?.browser !== undefined && patch.browserEngine.browser !== botBrowser(cfg));
       // A profile newly set to My Chrome (MausBot) where it can't work would only fail on each turn: refused here instead.
       const mausbotNow = (patch.browserProfiles ?? []).find((profile) => profile.browser === "mausbot" && cfg.browserProfiles?.find((current) => current.id === profile.id)?.browser !== "mausbot");
       if (mausbotNow && deps.mausbotAvailable?.() !== true) {
@@ -743,6 +746,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook"] as const) if (patch[key] === null) delete cfg[key];
       localVmModeChanged?.();
       postiz?.configSaved(patch);
+      if (patch.composio) composio.connectionsChanged(cfg);
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
       if (patchMayChangeEngineStatus(patch)) registry.forgetSnapshots();
       if (changingVpsAlias) {

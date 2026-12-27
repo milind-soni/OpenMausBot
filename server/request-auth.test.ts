@@ -335,7 +335,7 @@ describe("scopes", () => {
     expect(pairedDeviceGroupPatchViolation([])).toBe("body");
   });
 
-  it("lets the owner's paired phone change a bot's access and settings, never This computer, its tools or chain of command", () => {
+  it("lets the owner's paired phone change a bot's access and settings, its tools and where it reaches, never This computer or its chain of command", () => {
     expect(pairedDeviceBotPatchViolation({
       cwd: "/tmp", browser: true, recordBrowserSteps: true, xResearch: true, composio: true, connectorScopes: null,
       computer: "cloud", cloudBackend: "box", visibility: "admins", checkWork: null, memoryModel: null, cacheKeepWarm: null, maxThreads: 2,
@@ -346,8 +346,8 @@ describe("scopes", () => {
     expect(pairedDeviceBotPatchViolation({ computer: null })).toBe("computer");
     expect(pairedDeviceBotPatchViolation({ cloudBackend: ["vps"] })).toBe("cloudBackend");
     expect(pairedDeviceBotPatchViolation({ computer: "local" })).toBe("computer");
-    expect(pairedDeviceBotPatchViolation({ browser: true, toolsOff: ["browser"] })).toBe("toolsOff");
-    expect(pairedDeviceBotPatchViolation({ vpsAlias: "gamma" })).toBe("vpsAlias");
+    expect(pairedDeviceBotPatchViolation({ browser: true, toolsOff: ["browser"], vpsAlias: "gamma", outbound: { policy: "ask" }, chiefOfStaff: false })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ chiefOfStaff: "yes" })).toBe("chiefOfStaff");
     expect(pairedDeviceBotPatchViolation({ reportsTo: "bot_other" })).toBe("reportsTo");
     expect(pairedDeviceBotPatchViolation([])).toBe("body");
   });

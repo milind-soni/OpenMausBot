@@ -47,6 +47,12 @@ export const BROWSER_ACTION_ROUTE = {
   path: /^\/api\/bots\/[\w-]+\/browser\/action$/,
 } as const;
 
+/** Stills of the isolated browsers a room's bots use: the same grant as watching a bot's browser. */
+export const ROOM_BROWSER_PREVIEWS_ROUTE = {
+  method: "GET",
+  path: /^\/api\/groups\/[\w-]+\/browser-previews(?:\/[\w-]+\/[\w-]+)?$/,
+} as const;
+
 /** The harness grants it only while a person holds that bot's computer. */
 export const LOCAL_VM_JOIN_ROUTE = {
   method: "POST",
@@ -57,6 +63,18 @@ export const LOCAL_VM_JOIN_ROUTE = {
 export const LOCAL_VM_SCREENSHOT_ROUTE = {
   method: "POST",
   path: /^\/api\/bots\/[\w-]+\/local-computer\/screenshot$/,
+} as const;
+
+/** A bot's cloud or VPS computer: start, sleep, reset (remove), and the cloud computer's restart or replace. */
+export const CLOUD_COMPUTER_LIFECYCLE_ROUTE = {
+  method: "POST",
+  path: /^\/api\/bots\/[\w-]+\/computer\/(?:provision|sleep|remove|recovery)$/,
+} as const;
+
+/** A set-aside cloud computer: a live link to its desktop, or taking it back as the bot's own. */
+export const SET_ASIDE_COMPUTER_ROUTE = {
+  method: "POST",
+  path: /^\/api\/computers\/boxes\/[\w-]{1,80}\/(?:open|take-back)$/,
 } as const;
 
 export function isCloudDesktopJoin(method: string, path: string): boolean {
@@ -72,14 +90,17 @@ export function isCloudDesktopAccess(method: string, path: string): boolean {
   return isCloudDesktopJoin(method, path)
     || (method === CLOUD_DESKTOP_CONTROL_ROUTE.method && CLOUD_DESKTOP_CONTROL_ROUTE.path.test(path))
     || (method === LOCAL_VM_SCREENSHOT_ROUTE.method && LOCAL_VM_SCREENSHOT_ROUTE.path.test(path))
-    || (method === LOCAL_VM_JOIN_ROUTE.method && LOCAL_VM_JOIN_ROUTE.path.test(path));
+    || (method === LOCAL_VM_JOIN_ROUTE.method && LOCAL_VM_JOIN_ROUTE.path.test(path))
+    || (method === CLOUD_COMPUTER_LIFECYCLE_ROUTE.method && CLOUD_COMPUTER_LIFECYCLE_ROUTE.path.test(path))
+    || (method === SET_ASIDE_COMPUTER_ROUTE.method && SET_ASIDE_COMPUTER_ROUTE.path.test(path));
 }
 
 /** Watching and driving are one permission: seeing a logged-in session is
  * already past the line. */
 export function isBrowserControlAccess(method: string, path: string): boolean {
   return (method === BROWSER_LIVE_ROUTE.method && BROWSER_LIVE_ROUTE.path.test(path))
-    || (method === BROWSER_ACTION_ROUTE.method && BROWSER_ACTION_ROUTE.path.test(path));
+    || (method === BROWSER_ACTION_ROUTE.method && BROWSER_ACTION_ROUTE.path.test(path))
+    || (method === ROOM_BROWSER_PREVIEWS_ROUTE.method && ROOM_BROWSER_PREVIEWS_ROUTE.path.test(path));
 }
 
 /** A Vault item's own route: the store names every item with randomUUID(). */
@@ -114,6 +135,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/instances\/(?!\.+$)[\w.-]+$/ },
   { method: "DELETE", path: /^\/api\/instances\/(?!\.+$)[\w.-]+$/ },
   { method: "GET", path: /^\/api\/team-map$/ },
+  // Pause or wake one bot, a department or every bot, and stop the work bots are doing now: reversible, and the
+  // harness names only bots and departments that exist here. The Starter Cloud's awake picker is not a computer's.
+  { method: "GET", path: /^\/api\/paused$/ },
+  { method: "POST", path: /^\/api\/paused$/ },
+  { method: "POST", path: /^\/api\/turns\/stop$/ },
   // Sidecar-owned: the proxy answers it locally.
   { method: "GET", path: /^\/api\/companion\/endpoints$/ },
 
@@ -121,6 +147,19 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/bots$/ },
   // Read-only starting points for a new bot: names, descriptions and skill names, never a file.
   { method: "GET", path: /^\/api\/bot-presets$/ },
+  // Settings › Bots on a phone: remove a saved preset (the harness refuses an organization's), read the New bot defaults
+  // (saved through PUT /api/config, which checks them), and the person's own away-email switch on a Team Cloud.
+  { method: "DELETE", path: /^\/api\/bot-presets\/[\w-]+$/ },
+  { method: "GET", path: /^\/api\/bot-defaults$/ },
+  { method: "GET", path: /^\/api\/me\/away-emails$/ },
+  { method: "PUT", path: /^\/api\/me\/away-emails$/ },
+  // A bot's access: how many tools its last turn listed, the app tools a grant can name, copying one bot's app access to
+  // others (each target must be one the device may edit; Undo restores exactly what the copy changed), and on a Team
+  // Cloud who a bot reports to (the handler lets an Admin or the bot's current owner change it).
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/tool-budget$/ },
+  { method: "GET", path: /^\/api\/connectors\/tools$/ },
+  { method: "POST", path: /^\/api\/bots\/access\/bulk-(?:apply|undo)$/ },
+  { method: "PUT", path: /^\/api\/bots\/[\w-]+\/reports-to$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+$/ },
   // The desktop's own delete. A paired phone can remove one bot it can see,
   // including through a public tunnel. The harness still refuses the default bot.
@@ -133,6 +172,19 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/sidebar-sections$/ },
   // Display order only; the harness accepts just the departments the device can see.
   { method: "PUT", path: /^\/api\/sidebar-sections\/order$/ },
+  // A department's people, colour, defaults for new bots and the workspace's coordination, as the desktop's Team map sets
+  // them: each through the handler's own schema, and new bots still pass a paired device's bot guard.
+  { method: "GET", path: /^\/api\/sidebar-sections\/meta$/ },
+  { method: "PUT", path: /^\/api\/sidebar-sections\/(?:members|defaults|color|coordination)$/ },
+  // Deleting a department keeps its bots; the handler refuses it while a computer is assigned to it.
+  { method: "DELETE", path: /^\/api\/sidebar-sections$/ },
+  // The brief every bot of a department reads: text only, capped by the handler.
+  { method: "GET", path: /^\/api\/section-context$/ },
+  { method: "PUT", path: /^\/api\/section-context$/ },
+  // Whether bots' notes for the department wait for approval: one switch.
+  { method: "PUT", path: /^\/api\/team-memory\/review$/ },
+  // Opens (or makes) a department's room with that department's bots; the handler refuses a department the device cannot see.
+  { method: "POST", path: /^\/api\/groups\/default$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/messages$/ },
   // Next-message suggestions for a conversation the caller reads and may write in, and whether they are on
   // (routes/suggested-reply.ts).
@@ -155,6 +207,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Put back the files one finished turn changed (or undo that): only that turn's own kept copies, only while the bot is idle.
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/turns\/[\w-]+\/put-back-files$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+$/ },
+  { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/queue\/reorder$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+\/steer$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/read$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/always-allow$/ },
@@ -210,7 +263,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // MCP servers: list, test, switch and sign in to them, and add one reached by URL. The harness answers a paired
   // device with each server's name, switch, sign-in state and address origin, never a command, arguments, headers
   // or an address's path, and refuses it a server that runs a program on the host and any Vault key.
-  // Import, edit and removal stay on the host.
+  // An edit by URL is refused by the harness when it would carry a saved header, client secret or Vault pointer to a new
+  // address, or drop what the phone was not shown. Import stays on the host.
   { method: "GET", path: /^\/api\/mcp\/servers$/ },
   { method: "POST", path: /^\/api\/mcp\/servers$/ },
   { method: "PATCH", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
@@ -218,6 +272,31 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in$/ },
   { method: "GET", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
   { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
+  { method: "PUT", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
+  { method: "DELETE", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
+  { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-out$/ },
+  // Built-in app connections with a password. Each takes the person's own new secret and sends it only to the host they
+  // typed (a mailbox) or to a fixed one (iCloud CalDAV, api.telegram.org, Google); no answer carries a secret back. Changing a saved mailbox's outgoing server, which can
+  // reuse its saved password at a new host, and checking a Postiz key against an address the phone names stay on the host.
+  { method: "GET", path: /^\/api\/email$/ },
+  { method: "POST", path: /^\/api\/email\/accounts$/ },
+  { method: "DELETE", path: /^\/api\/email\/accounts\/[^/]{3,960}$/ },
+  { method: "POST", path: /^\/api\/email\/accounts\/[^/]{3,960}\/test$/ },
+  { method: "GET", path: /^\/api\/icloud-calendar$/ },
+  { method: "POST", path: /^\/api\/icloud-calendar$/ },
+  { method: "DELETE", path: /^\/api\/icloud-calendar$/ },
+  { method: "GET", path: /^\/api\/telegram$/ },
+  { method: "POST", path: /^\/api\/telegram$/ },
+  { method: "DELETE", path: /^\/api\/telegram$/ },
+  { method: "GET", path: /^\/api\/mcp\/google$/ },
+  { method: "PUT", path: /^\/api\/mcp\/google$/ },
+  { method: "DELETE", path: /^\/api\/mcp\/google$/ },
+  { method: "POST", path: /^\/api\/mcp\/google\/check$/ },
+  { method: "GET", path: /^\/api\/x\/status$/ },
+  // Postiz: its status, a check of the saved key at the saved address, and disconnecting. The key itself is a phone key.
+  { method: "GET", path: /^\/api\/postiz$/ },
+  { method: "DELETE", path: /^\/api\/postiz$/ },
+  { method: "POST", path: /^\/api\/postiz\/check$/ },
   // A bot's skills: switch one, remove one, import from a GitHub or skills.sh link (they land off), or write a command.
   // The harness refuses a folder upload from a paired device; reading a skill's text stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/skills$/ },
@@ -225,6 +304,13 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/skill-template$/ },
+  // Use one of a bot's skills on every bot of the person's, or take it off all of them (the harness checks whose bots).
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/skills\/[a-z0-9-]+\/all-bots$/ },
+  { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/skills\/[a-z0-9-]+\/all-bots$/ },
+  // Duplicate: the harness copies the bot with the desktop's own rules, never wider than its source.
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/duplicate$/ },
+  // /refine: review this conversation now and update the bot's learned skills.
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/skill-review$/ },
   // Settings history and undoing an instructions change: the harness undoes SOUL.md rows only, against the revision
   // the phone read.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/history$/ },
@@ -242,6 +328,16 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // The VPS servers' computers and their state, read-only. Adding a server needs an SSH key and removing a computer runs
   // docker over SSH, so both stay on the computer.
   { method: "GET", path: /^\/api\/computers\/vps$/ },
+  // Both behind the device's computer-access grant. The phone asks first in the desktop's words; the harness refuses a
+  // team computer, a busy lifecycle and a turn that is running. The Local VM's lifecycle stays on the computer.
+  CLOUD_COMPUTER_LIFECYCLE_ROUTE,
+  SET_ASIDE_COMPUTER_ROUTE,
+  // Remote teammates: list, check, remove, and add one with its address and the other server's bot key. Security: the
+  // key goes only to the address typed with it, and the phone asks first in the desktop's words; no answer carries it.
+  { method: "GET", path: /^\/api\/remote-teammates$/ },
+  { method: "POST", path: /^\/api\/remote-teammates$/ },
+  { method: "POST", path: /^\/api\/remote-teammates\/[0-9a-f-]{36}\/check$/ },
+  { method: "DELETE", path: /^\/api\/remote-teammates\/[0-9a-f-]{36}$/ },
   // Image and video settings: the provider and model lists, and a key check that answers with a verdict only. The keys are
   // sent only to the provider's own address (or the custom address already saved); the choice is saved through PUT
   // /api/config, which takes only those fields from a paired device.
@@ -295,6 +391,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/vault\/secrets$/ },
   { method: "PATCH", path: VAULT_ITEM("vault\\/secrets") },
   { method: "DELETE", path: VAULT_ITEM("vault\\/secrets") },
+  // Masked words: their labels and bots, and adding one. Revealing or unmasking one answers or frees a masked value, so
+  // it stays at the owner's seat (server/routes/vault-masked.ts).
+  { method: "GET", path: /^\/api\/vault\/masked$/ },
+  { method: "POST", path: /^\/api\/vault\/masked\/words$/ },
   { method: "POST", path: /^\/api\/logins$/ },
   { method: "PATCH", path: VAULT_ITEM("logins") },
   { method: "DELETE", path: VAULT_ITEM("logins") },
@@ -341,6 +441,19 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+$/ },
   { method: "GET", path: /^\/api\/groups\/[\w-]+\/threads\/summary$/ },
+  // A room meeting (routes/room-meeting.ts): start one, keep it open, say the person is speaking, end it and read who
+  // has work waiting. The harness takes beat, hearing, end and open items only from whoever started it, with the client id it
+  // started with, and refuses a second meeting while one is open in the room. Answering its blockers stays
+  // with the computer.
+  { method: "POST", path: /^\/api\/groups\/[\w-]+\/meetings$/ },
+  { method: "POST", path: /^\/api\/groups\/[\w-]+\/meetings\/[\w-]+\/(?:beat|hearing|end)$/ },
+  { method: "GET", path: /^\/api\/groups\/[\w-]+\/meetings\/[\w-]+\/open-items$/ },
+  // A room's own actions: delete (the harness refuses a working room), the shared order (only rooms the device sees), and
+  // a fork from one of its finished messages. The browser stills are behind the device's browser grant.
+  { method: "DELETE", path: /^\/api\/groups\/(?!order$)[\w-]+$/ },
+  { method: "PUT", path: /^\/api\/groups\/order$/ },
+  { method: "POST", path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+\/forks$/ },
+  ROOM_BROWSER_PREVIEWS_ROUTE,
 
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages$/ },
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/goals$/ },
@@ -351,11 +464,13 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/app(?:\/download)?$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/rpc$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/context$/ },
-  // Dashboards on the phone: the apps the person saved and the sites their bots put online, read only.
-  // The server lists only what this viewer may see; renaming, pinning, deleting and taking down stay on the computer.
+  // The server checks conversation access and resolves the stored page. No edits to existing apps or sites.
   { method: "GET", path: /^\/api\/local-apps$/ },
+  { method: "POST", path: /^\/api\/local-apps$/ },
   { method: "GET", path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },
   { method: "GET", path: /^\/api\/published-apps$/ },
+  // An "Only you" page opened from the phone: a one-time link for that page alone (the server answers it to the owner only).
+  { method: "POST", path: /^\/api\/published-pages\/[a-z0-9]{20,63}\/open$/ },
   // The widgets bots pinned for the home screen, and removing one from the phone; the server lists only what this
   // viewer may see and removes only for someone who may edit the bot.
   { method: "GET", path: /^\/api\/home-widgets$/ },
@@ -397,6 +512,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/live\/settings$/ },
   // A Gemini call the phone runs itself reports to the harness here; the harness checks the call's own session token.
   { method: "POST", path: /^\/api\/live\/relay$/ },
+  // A rung phone answers its ring (answered, declined, missed); the harness keys it to this phone and 404s anything else.
+  { method: "POST", path: /^\/api\/live\/ring\/[\w-]{1,120}$/ },
 
   // The phone's own apps as bot tools: it registers, long-polls for jobs, leases and answers them.
   { method: "PUT", path: /^\/api\/phones\/self$/ },
@@ -465,11 +582,23 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/app-triggers\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/app-triggers\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/app-triggers\/[\w-]+\/test$/ },
+  // Guided GitHub and Slack trigger recipes: the recipe list, and making one (a paused webhook or app-event automation
+  // the server builds from the recipe; a webhook's address answers once, as making a webhook does).
+  { method: "GET", path: /^\/api\/trigger-recipes$/ },
+  { method: "POST", path: /^\/api\/trigger-recipes$/ },
+  // The owner's private automation folders: read them, and move one automation in or out (names only, no automation changes).
+  { method: "GET", path: /^\/api\/automation-folders$/ },
+  { method: "POST", path: /^\/api\/automation-folders$/ },
   // Tokens and estimated cost by bot, and the owner's spending caps. Traces, which hold conversation text, and the
   // CSV export stay on the computer.
   { method: "GET", path: /^\/api\/usage$/ },
   { method: "GET", path: /^\/api\/usage\/insights$/ },
   { method: "PUT", path: /^\/api\/usage\/caps$/ },
+  // Each subscription's 5-hour and weekly window, as the desktop's plan meter reads them. Read-only.
+  { method: "GET", path: /^\/api\/plan-usage$/ },
+  // The OpenRouter models the decision model may use, for the phone's AI behaviour page. Read-only; testing a key stays
+  // on the computer.
+  { method: "GET", path: /^\/api\/decider\/models$/ },
   // The owner's GitHub sign-in for bots' git and pull requests, as the desktop's Apps row: its state, GitHub's device code
   // (typed on github.com), a pasted token, cancel and sign out. No answer carries a token; the person's own GitHub CLI
   // sign-in is only ever read.

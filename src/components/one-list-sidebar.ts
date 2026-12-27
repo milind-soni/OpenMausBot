@@ -1,7 +1,7 @@
 // The sidebar's side of the one list (src/lib/one-list.ts): the bots laid out in departments for this page, and what a
 // drag, a rename or a delete does with a bot or department that main keeps rather than this page's server.
 import type { Dispatch } from "react";
-import { arrangedEntries, layOneList, leftEntries, placeDepartment, renamedEntries } from "@/lib/one-list";
+import { arrangedEntries, layOneList, leftEntries, pageLevel, placeDepartment, renamedEntries } from "@/lib/one-list";
 import { isPlacedBot, oneListOn, type PlacedBot } from "@/lib/place-rows";
 import { arrangeOneList, usePlacesTogetherPart, type ArrangedBot, type BotHome, type PlacesTogetherState } from "@/lib/places-together";
 import { t } from "@/lib/i18n";
@@ -36,6 +36,7 @@ export interface OneList {
   deleteDepartment(name: string, onServer: () => Promise<{ sections: string[] }>): Promise<{ sections: string[] }>;
   /** Makes a department only main holds a department of this page's server, before bots of its own are added to it. */
   realize(name: string): Promise<void> | null;
+  placedCounts(allOwn: readonly Bot[], allPlaced: readonly PlacedBot[]): ReadonlyMap<string, number> | undefined;
 }
 
 type View = { here: BotHome; home: BotHome; arranged: readonly ArrangedBot[]; sections: readonly string[]; ready: boolean };
@@ -106,5 +107,36 @@ export function useOneList(own: Bot[], placed: readonly PlacedBot[], ownSections
     deleteDepartment: (name, onServer) => (virtual(name) ? Promise.resolve(leave(name)).then(() => ({ sections: [...ownSections] }))
       : onServer().then((answer) => { leave(name); return answer; })),
     realize: (name) => (virtual(name) ? create(name) : null),
+    placedCounts: (allOwn, allPlaced) => {
+      if (mirror) return undefined;
+      const full = layOneList<Bot>({
+        certain: loaded,
+        homeBots: allOwn,
+        homeSections: ownSections,
+        otherBots: allPlaced,
+        arranged,
+        keyOf: (bot) => (isPlacedBot(bot) ? bot.id : keyOf(bot.id)),
+        landing,
+      });
+      const counts = new Map<string, number>();
+      const counted = new Set<string>();
+      for (const candidate of full.bots) {
+        if (!isPlacedBot(candidate) || pageLevel(candidate)) continue;
+        counted.add(candidate.id);
+        const sec = candidate.section?.trim();
+        if (sec) counts.set(sec, (counts.get(sec) ?? 0) + 1);
+      }
+      if (!view.ready) {
+        for (const entry of arranged) {
+          if (!keptKey(entry.key) || counted.has(entry.key)) continue;
+          const sec = entry.section.trim();
+          if (sec && ownSections.includes(sec)) {
+            counted.add(entry.key);
+            counts.set(sec, (counts.get(sec) ?? 0) + 1);
+          }
+        }
+      }
+      return counts;
+    },
   };
 }

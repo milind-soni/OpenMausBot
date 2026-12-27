@@ -97,8 +97,9 @@ export function createTeamRules(deps: TeamRulesDeps) {
     (bot.section?.trim() || "") !== (from?.trim() || "") && departmentShares(bot);
 
   /** Why a Chief's team setup asks for more than whoever is behind it may do. A bot it makes is shared as the Chief is. */
-  const setupRefusal = (asker: Asker, request: Pick<TeamSetupRequest, "botId" | "operations">): RuleRefusal | null => {
+  const setupRefusal = (asker: Asker, request: Pick<TeamSetupRequest, "botId" | "operations" | "renameTeams">): RuleRefusal | null => {
     const chief = deps.bot(request.botId);
+    const renameFrom = new Map((request.renameTeams ?? []).map((entry) => [entry.to.trim(), entry.from.trim()]));
     for (const operation of request.operations) {
       if (operation.action === "create") {
         const refused = refuse(asker, { rule: "makeBots" });
@@ -110,8 +111,9 @@ export function createTeamRules(deps: TeamRulesDeps) {
       }
       const before = operation.action === "update" ? deps.bot(operation.botId) : null;
       const section = operation.fields.section ?? before?.section ?? chief?.section;
-      const moved = { ...(before ?? { createdBy: (chief && botOwner(chief)) ?? undefined }), section };
-      if (section && opensToDepartment(moved, before?.section)) {
+      const effectiveSection = section ? (renameFrom.get(section.trim()) ?? section) : section;
+      const moved = { ...(before ?? { createdBy: (chief && botOwner(chief)) ?? undefined }), section: effectiveSection };
+      if (effectiveSection && opensToDepartment(moved, before?.section)) {
         const refused = refuse(asker, { rule: "shareWithEveryone", department: section });
         if (refused) return refused;
       }
@@ -144,6 +146,6 @@ export function createTeamRules(deps: TeamRulesDeps) {
     addAppRefusal: (person: string, app: string) => refuse(personAsking(person), { rule: "connectApps", app }),
 
     turnMakeRefusal: (turn: { threadId: string; generation?: string }) => forBot(refuse(turnAsker(turn), { rule: "makeBots" })),
-    turnSetupRefusal: (turn: { threadId: string; generation?: string }, request: Pick<TeamSetupRequest, "botId" | "operations">) => forBot(setupRefusal(turnAsker(turn), request)),
+    turnSetupRefusal: (turn: { threadId: string; generation?: string }, request: Pick<TeamSetupRequest, "botId" | "operations" | "renameTeams">) => forBot(setupRefusal(turnAsker(turn), request)),
   };
 }
