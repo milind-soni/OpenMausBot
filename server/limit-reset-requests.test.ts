@@ -136,7 +136,7 @@ describe("the limit-reset routes", () => {
     const h = harness(reset);
     const created = vi.fn();
     const handler = createLimitResetRoutes({
-      clock: h.clock, now: () => NOW, routines: h.routines, requests: h.service, engineName: (engine) => engine === "claude" ? "Claude" : engine,
+      workspaceRun: "second", clock: h.clock, now: () => NOW, routines: h.routines, requests: h.service, engineName: (engine) => engine === "claude" ? "Claude" : engine,
       threadTitle: (botId, threadId) => botId === "scout" && threadId === "thread-1" ? "Quarterly report" : null,
       threadEngine: () => "claude", created,
     });
@@ -152,6 +152,21 @@ describe("the limit-reset routes", () => {
     };
     return { ...h, call, created };
   }
+
+  it("rejects a stale rail retry even when the new workspace has a hold on the same engine", async () => {
+    const { call, clock } = routes();
+    const path = "/api/limit-resets/release?rail=1";
+    const report = await call("GET", "/api/limit-resets?rail=1");
+    expect(report?.body.workspaceRun).toBe("second");
+    expect((await call("GET", "/api/limit-resets"))?.body).not.toHaveProperty("workspaceRun");
+    clock.noteRefusal("claude", NOW + 5 * HOUR);
+    expect(await call("GET", "/api/limit-resets?rail=1&refresh=1&run=first")).toMatchObject({ status: 409 });
+    expect(await call("POST", path, { engine: "claude", workspaceRun: "first" })).toMatchObject({ status: 409 });
+    expect(await call("POST", path, { engine: "claude" })).toMatchObject({ status: 409 });
+    expect(clock.blockedUntil("claude")).not.toBeNull();
+    expect(await call("POST", path, { engine: "claude", workspaceRun: report?.body.workspaceRun })).toMatchObject({ status: 200, body: { workspaceRun: "second" } });
+    expect(clock.blockedUntil("claude")).toBeNull();
+  });
 
   it("Try again now ends the engine's hold and answers with the limits as they are now (emails 1a1c2500, 1a1c136d)", async () => {
     const { call, clock } = routes();

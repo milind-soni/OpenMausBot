@@ -93,6 +93,14 @@ async function serve(extra: Partial<InstanceRouteDeps> = {}, authFor: RequestAut
 }
 
 describe("engine sign-in routes", () => {
+  it("refuses a rail account lookup from another workspace before probing an engine", async () => {
+    const { base, fake, call } = await serve({ workspaceRun: "second" });
+    const before = fake.probes.length;
+    expect((await fetch(base + "/api/instances?rail=1&run=first")).status).toBe(409);
+    expect(fake.probes).toHaveLength(before);
+    expect(await call("GET", "/api/instances?rail=1&run=second")).toMatchObject({ instances: expect.any(Array) });
+  });
+
   it("probe the engine again after a sign-in that finished at once, a device sign-in, a pasted code or a sign-out", async () => {
     const { sign, call, probesAfterList } = await serve();
     expect(await probesAfterList()).toBe(1);

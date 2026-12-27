@@ -6,7 +6,7 @@
 //  restart) &cloud=ready|asleep|waking|signed-out &team=1 (a team's Cloud on the rail too, which the list never holds)
 //  &mode=simple|advanced &skin=midnight|daylight &lang=<locale> &width=<px>
 //  &icons=1 (the avatars-only sidebar) &open=menu|search|namemenu|make|usage:<ai>|usage:computer (opens that once the page is up; make: the
-//  Mac mini's ＋, which makes a bot there and opens it here; usage: that ring's rows in the rail's foot)
+//  Mac mini's ＋, which makes a bot there and opens it here; usage: AI rings require mode=advanced)
 //  &q=<words> (with open=search) &usage=none|fine|near|out (what the foot's rings read: each AI's limits and this computer's resources)
 import { StrictMode, useReducer } from "react";
 import { createRoot } from "react-dom/client";
@@ -145,9 +145,9 @@ window.fetch = async (input, init) => {
     const { engine } = JSON.parse(String(init.body));
     const sample = USAGE[usage];
     sample.engines = sample.engines.map((limit) => limit.engine === engine && limit.held ? { ...limit, held: false, blocked: false } : limit);
-    return Response.json({ checkedAt: NOW, engines: sample.engines });
+    return Response.json({ workspaceRun: "preview", checkedAt: NOW, engines: sample.engines });
   }
-  if (usage !== "none" && path === "/api/limit-resets") return Response.json({ checkedAt: NOW, engines: USAGE[usage].engines });
+  if (usage !== "none" && path === "/api/limit-resets") return Response.json({ workspaceRun: "preview", checkedAt: NOW, engines: USAGE[usage].engines });
   if (usage !== "none" && path === "/api/diagnostics/system") return Response.json(USAGE[usage].system);
   return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
 };

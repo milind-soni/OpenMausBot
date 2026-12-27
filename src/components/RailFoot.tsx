@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CreditCard, LifeBuoy, Megaphone, UsersRound } from "lucide-react";
 
 import { FEEDBACK_URL, HELP_CENTER_URL, RELEASES_URL, openExternalLink } from "@/lib/app-links";
+import { readAdvancedMode } from "@/lib/interface-mode";
 import { t } from "@/lib/i18n";
 import { initialState, StoreContext } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
@@ -15,8 +16,7 @@ import { RailUsage } from "./RailUsage";
 
 interface FootView {
   plan: PlanEntry | null;
-  /** This computer is the place on screen: the foot's rings read its AIs and its resources, and no other place's. */
-  thisComputer: boolean;
+  computerId: string | null;
   unread: boolean;
   help: SidebarMenuItem[];
   onMenu: (open: boolean) => void;
@@ -40,7 +40,7 @@ function FootButtons({ view }: { view: FootView }) {
         <CreditCard size={16} aria-hidden="true" />
         {plan.percent !== null && <UsageDial percent={plan.percent} size={28} />}
       </button>}
-      <RailUsage thisComputer={view.thisComputer} onMenu={setUsageOpen} />
+      <RailUsage computerId={view.computerId} onMenu={setUsageOpen} />
       <button type="button" data-sidebar-shortcut="announcements" aria-label={newsLabel} title={newsLabel} onClick={() => railAct("announcements")} className={buttonClass()}>
         <Megaphone size={16} aria-hidden="true" />
         {unread && <span aria-hidden="true" data-shortcut-dot="" className="absolute end-0.5 top-0.5 size-2 rounded-full bg-danger ring-2 ring-(--rail-surface)" />}
@@ -67,17 +67,21 @@ const railAct = (action: RailAction) => void window.ogb?.rail?.act?.(action)?.ca
 
 /** The window rail's foot, on the rail's own page: what it opens, it asks the page beside it to open (RailFootRelay), and
  * that page says when it has news. The rail's page has no store of its own; the plan comes from this desktop's account. */
-export function RailFoot({ onMenu, thisComputer }: { onMenu: (open: boolean) => void; thisComputer: boolean }) {
+export function RailFoot({ onMenu, computerId }: { onMenu: (open: boolean) => void; computerId: string | null }) {
   const value = { state: initialState, dispatch: () => {}, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
-  return <StoreContext.Provider value={value}><RailFootButtons onMenu={onMenu} thisComputer={thisComputer} /></StoreContext.Provider>;
+  return <StoreContext.Provider value={value}><RailFootButtons onMenu={onMenu} computerId={computerId} /></StoreContext.Provider>;
 }
 
-function RailFootButtons({ onMenu, thisComputer }: { onMenu: (open: boolean) => void; thisComputer: boolean }) {
+function RailFootButtons({ onMenu, computerId }: { onMenu: (open: boolean) => void; computerId: string | null }) {
   const plan = usePlanEntry(useSessionState());
   // Null until the page beside says it can open what these buttons ask for (RailFootRelay): none on an older Cloud's
   // page, or before a page is past its sign-in. That page's own account menu keeps them meanwhile.
   const [unread, setUnread] = useState<boolean | null>(null);
-  useEffect(() => window.ogb?.rail?.onUnread?.(setUnread), []);
+  const [page, setPage] = useState(0);
+  useEffect(() => window.ogb?.rail?.onUnread?.((next) => {
+    if (next === null) setPage((last) => last + 1);
+    setUnread(next);
+  }), []);
   useEffect(() => { if (unread === null) onMenu(false); }, [unread, onMenu]);
   const entry = useUpdateEntry(false);
   // A ready or failed update is raised to the account menu's top row, so Help doesn't offer it twice.
@@ -89,7 +93,7 @@ function RailFootButtons({ onMenu, thisComputer }: { onMenu: (open: boolean) => 
     onFeedback: () => void openExternalLink(FEEDBACK_URL),
     onWhatsNew: () => void openExternalLink(RELEASES_URL),
   });
-  return unread === null ? null : <FootButtons view={{ plan, unread, help, thisComputer, onMenu }} />;
+  return unread === null ? null : <FootButtons key={page} view={{ plan, unread, help, computerId, onMenu }} />;
 }
 
 /** On the page beside the window's rail: opens what the rail's foot asks for, and tells the rail when there is news. */
@@ -98,6 +102,7 @@ export function RailFootRelay() {
   const { unread } = useAnnouncements();
   const [about, setAbout] = useState(false);
   useEffect(() => window.ogb?.rail?.onAct?.((action) => {
+    if (action === "usage" && !readAdvancedMode()) return;
     if (action === "team-map") dispatch({ type: "showTeamMap" });
     else if (action === "plan" || action === "usage" || action === "storage") dispatch({ type: "toggleAppSettings", open: true, section: action });
     else if (action === "announcements") dispatch({ type: "showAnnouncements" });

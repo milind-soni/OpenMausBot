@@ -1,6 +1,5 @@
 // The rail at the window's left edge, for everyone: one tile per Cloud, team's Cloud, server or This computer,
-// the place on screen marked, ⋯ for the rest past eight, then ＋; at its foot, Plan & billing, a ring for each AI's usage and
-// for this computer's memory, CPU and disk while This computer is on screen (RailUsage), Announcements and Help (RailFoot). A Cloud's tile has a small cloud at its corner, a server of
+// the place on screen marked, ⋯ for the rest past eight, then ＋. A Cloud's tile has a small cloud at its corner, a server of
 // the person's own a server and a workspace of this computer's own with a name of its own a laptop, so each reads at a
 // glance. Main lists the places and opens one by its id; the rail never names an address. A right-click on a tile (or its
 // row past eight) opens that place's menu: a workspace of this computer's own is renamed, recoloured or removed there (asked
@@ -451,6 +450,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   // The place being opened: by this rail's own click while one is under way (none when it went back to the place on
   // screen), else by a switch main started elsewhere (the menu bar's Server list).
   const openingId = clicked ? going?.id ?? null : state.switching?.id ?? null;
+  const computer = openingId ? undefined : state.places.find((place) => place.active && place.kind === "computer");
   const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || footMenu || homeAsk !== null;
   useLayoutEffect(() => {
     if (!strip || !navRef.current) return;
@@ -568,7 +568,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
       </button>}
     </div>
     {chrome && <div data-rail-foot className="mt-auto flex flex-col items-center pb-3 pt-2" style={noDrag}>
-      <RailFoot onMenu={setFootMenu} thisComputer={!openingId && state.places.some((place) => place.active && place.kind === "computer")} />
+      <RailFoot onMenu={setFootMenu} computerId={computer?.id ?? null} />
     </div>}
     {sheets}
     {opening}

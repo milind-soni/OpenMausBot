@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { setLocale } from "@/lib/i18n";
 import { RailFoot } from "./RailFoot";
 
@@ -28,7 +29,7 @@ it("the rail's own page draws its foot once the page beside can open what it ask
   } });
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host), onMenu = vi.fn();
-  await act(async () => { root.render(createElement(RailFoot, { onMenu, thisComputer: false })); });
+  await act(async () => { root.render(createElement(RailFoot, { onMenu, computerId: null })); });
   expect(host.querySelector("[data-rail-shortcuts]"), "nothing until the page beside says it can open them").toBeNull();
   expect(onMenu).toHaveBeenLastCalledWith(false);
 
@@ -54,14 +55,15 @@ it("the rail's own page draws its foot once the page beside can open what it ask
 
 it("keeps the rail expanded when Help closes while usage is still open", async () => {
   setLocale("en");
+  setAdvancedMode(true);
   const engines = [{ engine: "claude", name: "Claude", driver: "claude", window: "weekly", usedPercent: 41, resetsAt: Date.now() + 60000, blocked: false }];
-  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => Response.json(String(url).includes("/api/limit-resets") ? { checkedAt: Date.now(), engines } : {})));
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => Response.json(String(url).includes("/api/limit-resets") ? { workspaceRun: "first", checkedAt: Date.now(), engines } : {})));
   vi.stubGlobal("ogb", { rail: { onUnread: (tell: (unread: boolean) => void) => { tell(false); return () => {}; } } });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host), onMenu = vi.fn();
   try {
-    await act(async () => { root.render(createElement(RailFoot, { onMenu, thisComputer: true })); });
+    await act(async () => { root.render(createElement(RailFoot, { onMenu, computerId: "local" })); });
     const ring = host.querySelector<HTMLButtonElement>('[data-rail-usage="claude"] button')!;
     const help = host.querySelector('[data-sidebar-shortcut="help"]')!.closest("button")!;
     await act(async () => { ring.click(); });
@@ -73,6 +75,28 @@ it("keeps the rail expanded when Help closes while usage is still open", async (
     expect(ring.getAttribute("aria-expanded")).toBe("true");
     expect(onMenu).toHaveBeenLastCalledWith(true);
     await act(async () => { ring.click(); });
+    expect(onMenu).toHaveBeenLastCalledWith(false);
+  } finally { await act(async () => { root.unmount(); }); }
+});
+
+it("drops the first workspace's provider controls even when the readiness reset and ready signal arrive together", async () => {
+  setAdvancedMode(true);
+  let tell: (value: boolean | null) => void = () => {};
+  vi.stubGlobal("ogb", { rail: { onUnread: (listener: typeof tell) => { tell = listener; return () => {}; } } });
+  const engines = [{ engine: "codex", name: "Codex", driver: "codex", window: "weekly", usedPercent: 100, blocked: true, held: true, resetsAt: null }];
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => Response.json(String(url).includes("/api/limit-resets") ? { workspaceRun: "first", engines } : {})));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host), onMenu = vi.fn();
+  try {
+    await act(async () => { root.render(createElement(RailFoot, { onMenu, computerId: "local" })); });
+    await act(async () => { tell(false); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-rail-usage="codex"] button')!.click(); });
+    expect(host.querySelector("[data-rail-usage-release]")).not.toBeNull();
+    vi.mocked(fetch).mockRejectedValue(new Error("offline"));
+    await act(async () => { tell(null); tell(false); });
+    expect(host.querySelector("[data-rail-shortcuts]")).not.toBeNull();
+    expect(host.querySelector("[data-rail-usage]")).toBeNull();
     expect(onMenu).toHaveBeenLastCalledWith(false);
   } finally { await act(async () => { root.unmount(); }); }
 });

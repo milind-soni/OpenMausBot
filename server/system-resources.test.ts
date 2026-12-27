@@ -35,6 +35,19 @@ describe("reading this machine's resources", () => {
     expect((await read()).cpu.usedPercent, "rounded to a whole percent").toBe(38);
   });
 
+  it("waits for two valid CPU samples after an empty read", async () => {
+    let clock = 0, cores = twoCores(100, 900);
+    const read = createSystemResources({ diskPath: "/data", now: () => clock, cpus: () => cores,
+      memory: () => ({ totalBytes: GB, freeBytes: GB }), disk: () => null });
+    await read();
+    clock += CPU_GAP_MS; cores = [];
+    expect((await read()).cpu).toEqual({ cores: 0, usedPercent: null });
+    clock += CPU_GAP_MS; cores = twoCores(200, 900);
+    expect((await read()).cpu).toEqual({ cores: 2, usedPercent: null });
+    clock += CPU_GAP_MS; cores = twoCores(300, 900);
+    expect((await read()).cpu.usedPercent).toBe(0);
+  });
+
   it("keeps the first CPU reading empty even if a later reading completes first", async () => {
     let clock = 0;
     const memory = { totalBytes: 2 * GB, freeBytes: GB };
