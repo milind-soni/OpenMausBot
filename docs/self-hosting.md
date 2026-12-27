@@ -2314,6 +2314,14 @@ whole `/data` volume includes the CLI homes. See the
 [backup and restore instructions](deploy-vps.md#back-up) for the exact scope
 and stop/start commands.
 
+The supported way back after an update is that copy, together with the old
+version: `update.sh --rollback` on Docker and Podman, or restore the copy and
+start the old version. Do not start the older version on data the newer one
+has already written. An older version may not read it. If the server refuses
+and says the data "was written by a newer OpenMausBot", nothing was changed:
+install the version the message names, or restore the copy from before the
+update.
+
 ### The doctor: checking and repairing the data
 
 The doctor checks a server's data folder and repairs what can be repaired
