@@ -28,10 +28,11 @@ vi.mock("@/state/store", () => ({
     return {};
   },
 }));
-vi.mock("./PluginsPanel", () => ({ preloadConnectedApps: async () => ({ services: f.services, authoritative: true }) }));
+vi.mock("@/lib/connected-apps", () => ({ preloadConnectedApps: async () => ({ services: f.services, authoritative: true }) }));
 vi.mock("./bot-settings/useBotApps", () => ({ loadAppCards: async () => new Map([["gmail", { label: "Gmail" }], ["github", { label: "GitHub" }]]) }));
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 vi.mock("./mascot-clock", () => ({ usePrefersReducedMotion: () => f.reduced }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => f.advanced }));
 vi.mock("./onboarding/ConnectAi", async () => {
   const { createElement: h } = await import("react");
@@ -149,21 +150,33 @@ describe("in the chat (Simple mode)", () => {
     expect(f.followups, "only a first run asks for a follow-up").toEqual([]);
   });
 
+  it("keeps the personal greeting free of sample results before connecting an AI", async () => {
+    f.state = { ...f.state, instances: [claude(false)] };
+    await show();
+    expect(host.querySelector("[data-goa-example]")).toBeNull();
+    expect(host.querySelector('[data-starter="compare"]')).not.toBeNull();
+    await show(true);
+    expect(host.querySelector("[data-goa-example]")).toBeNull();
+    f.state = { ...f.state, config: { team: { name: "Acme" } } };
+    await show();
+    expect(host.querySelector("[data-goa-example]")).toBeNull();
+  });
+
   it("tells a User the team's owner connects the AI, even under a follow-up written before it knew to", async () => {
     const dana = { email: "dana@acme.test", name: "Dana", role: "member", you: true as const };
     const olive = { email: "olive@acme.test", name: "Olive", role: "owner" };
     f.state = { ...f.state, instances: [] };
-    setTeamPeople({ people: [dana, olive], me: dana, admin: false, needsYou: [] });
+    await act(async () => setTeamPeople({ people: [dana, olive], me: dana, admin: false, needsYou: [] }));
     await show(false, saved({ ai: "none", apps: [], bots: 0, routines: 0 }));
     expect(lines()[3]).toBe(t("helperIntro.followup.noAiOwner", { name: "Olive" }));
     expect(lines()[3]).not.toMatch(/sign in/i);
-    setTeamPeople({ people: [dana], me: dana, admin: false, needsYou: [] });
+    await act(async () => setTeamPeople({ people: [dana], me: dana, admin: false, needsYou: [] }));
     await show(false, saved({ ai: "none", apps: [], bots: 0, routines: 0 }));
     expect(lines()[3]).toBe(t("helperIntro.followup.noAiTeamOwner"));
-    setTeamPeople({ people: [{ ...dana, role: "admin" }, olive], me: dana, admin: true, needsYou: [] });
+    await act(async () => setTeamPeople({ people: [{ ...dana, role: "admin" }, olive], me: dana, admin: true, needsYou: [] }));
     await show(false, saved({ ai: "none", apps: [], bots: 0, routines: 0 }));
     expect(lines()[3], "an admin can connect one").toBe(t("helperIntro.followup.noAi"));
-    setTeamPeople(null);
+    await act(async () => setTeamPeople(null));
   });
 
   it("shows three chips at most, AI first, and one tapped makes room for the next", async () => {
@@ -236,6 +249,15 @@ describe("in the chat (Simple mode)", () => {
 });
 
 describe("as a first run lands in the chat", () => {
+  it("uses the connected inventory for the follow-up and skips the connect chip", async () => {
+    f.services = { github: { connected: true }, gmail: { connected: false } };
+    f.reduced = true;
+    stageIntro("maus");
+    await show();
+    expect(f.followups).toEqual([{ threadId: "t", ai: "own", apps: ["GitHub"] }]);
+    expect(chips()).not.toContain("apps");
+  });
+
   it("arrives part by part: three lines, the bot typing, its follow-up (written once by the server), then the chips", async () => {
     vi.useFakeTimers();
     f.bots = 2;
