@@ -311,8 +311,9 @@ describe("Fish Audio delivery", () => {
 
   it("cancels a queued save without waiting for another download to finish", async () => {
     const held = setup({ limits: { atOnce: 1 } });
-    const blocked = Promise.withResolvers<StagedFetchResult>();
-    held.fetchFile.mockImplementationOnce(() => blocked.promise);
+    let release!: (result: StagedFetchResult) => void;
+    const blocked = new Promise<StagedFetchResult>(resolve => { release = resolve; });
+    held.fetchFile.mockImplementationOnce(() => blocked);
     const first = held.saver.save(answer(file()), held.call);
     const stop = new AbortController();
     try {
@@ -323,7 +324,7 @@ describe("Fish Audio delivery", () => {
       expect(text(await queued)).toContain("Fish Audio returned audio");
       expect(held.fetchFile).toHaveBeenCalledTimes(1);
     } finally {
-      blocked.resolve({ ok: false, why: "refused" });
+      release({ ok: false, why: "refused" });
       await first;
     }
   });
