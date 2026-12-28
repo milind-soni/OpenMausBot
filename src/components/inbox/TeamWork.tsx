@@ -181,7 +181,7 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
           <div>
             <h3 dir="auto" className="text-[18px] font-semibold leading-snug">{selected.title}</h3>
             {selected.handoff?.deliveries.length ? <OutcomeRow origin={{ kind: "work", groupId: selected.groupId, threadId: selected.threadId }} updatedAt={selected.updatedAt} /> : null}
-            {changes && last?.feedback && <TeachResult key={selected.threadId+last.at} origin={{kind:"work",threadId:selected.threadId,groupId:selected.groupId,deliveryAt:last.at}} feedback={last.feedback} />}
+            {last && selected.handoff?.deliveries.some(d=>d.feedback) && <TeachResult key={selected.threadId+selected.updatedAt} origin={{kind:"work",threadId:selected.threadId,groupId:selected.groupId,deliveryAt:last.at}} feedback={changes ? last.feedback : undefined} />}
             <p className="mt-1 text-[13px] text-ink-secondary">{[
               !personalReview && !changes && status(selected),
               !last && t("home.by", { name: selected.createdBy.name }),

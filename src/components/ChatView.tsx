@@ -188,7 +188,7 @@ const Bubble = memo(function Bubble({
     localVoice,
     canSpeak: message.kind === "text" && !peer && !shell, canWatch: message.kind === "text" && message.role === "bot" && !peer,
     viewRaw,
-    onTeach: !user && !peer && !shell && message.kind === "text" && message.role === "bot" ? () => setTeaching(true) : undefined,
+    onTeach: canReact && !user && !peer && !isLiveReply(message) && message.kind === "text" && message.role === "bot" ? () => setTeaching(true) : undefined,
     onToggleRaw: () => setViewRaw((raw) => !raw),
     onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at },
     pin: !pinnable ? undefined : {
@@ -392,7 +392,7 @@ const Bubble = memo(function Bubble({
               {!tabled && gallery}
             </MessageBoundary>
           )}
-          {teaching && <TeachResult key={message.id} origin={{kind:"message",botId,threadId,messageId:message.id}} answer={text} onClose={()=>setTeaching(false)} />}
+          {teaching && canReact && <TeachResult key={message.id} origin={{kind:"message",botId,threadId,messageId:message.id}} answer={text} onClose={()=>setTeaching(false)} />}
         </div>
         {!tabled && botActions}
         {!timeBelow && (user || shell) && <span data-message-time-side

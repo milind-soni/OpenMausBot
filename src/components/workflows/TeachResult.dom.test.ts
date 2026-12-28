@@ -10,7 +10,7 @@ afterAll(()=>vi.unstubAllGlobals());
 const node=document.createElement("div");
 let root:ReturnType<typeof createRoot>;
 const origin={kind:"work",threadId:"thread",groupId:"g",deliveryAt:22} as const;
-const preview={draft:{when:"Screening",doThis:"Use direct buyers",reason:"Exclude agencies"},audience:{kind:"room",groupId:"g"},canApply:false,status:"preview",warnings:["redacted"]};
+const preview={previewToken:"fingerprint",draft:{when:"Screening",doThis:"Use direct buyers",reason:"Exclude agencies"},audience:{kind:"room",groupId:"g"},canApply:false,status:"preview",warnings:["redacted"]};
 async function click(label:string) {
   const button=[...node.querySelectorAll("button")].find(b=>b.textContent===label);
   expect(button).toBeDefined();
@@ -22,28 +22,28 @@ async function mount(){
 }
 afterEach(async()=>{await act(async()=>root?.unmount());api.mockReset()});
 it("shows only the sanitized preview for confirmation, then submits a suggestion once",async()=>{
-  api.mockResolvedValueOnce({id:"job",revision:1}).mockResolvedValueOnce(preview).mockResolvedValueOnce({...preview,id:"lesson",status:"suggested"});
+  api.mockResolvedValueOnce({id:"job",revision:1,teaching:"suggest"}).mockResolvedValueOnce(preview).mockResolvedValueOnce({...preview,id:"lesson",status:"suggested"});
   await mount();
-  await click("Use for future work");
+  await click("Suggest a rule");
   await click("Preview rule");
   expect(node.textContent).not.toContain("Alice");
   expect(node.textContent).toContain("Use direct buyers");
   await click("Suggest a rule");
-  expect(JSON.parse(api.mock.calls[2][1].body).input).toMatchObject({shared:true,mode:"save",deliveryAt:22,draft:preview.draft});
+  expect(JSON.parse(api.mock.calls[2][1].body).input).toMatchObject({shared:true,mode:"save",previewToken:"fingerprint",deliveryAt:22,draft:preview.draft});
   expect(node.textContent).toContain("Suggestion saved");
 });
 it("preserves the existing return when saving fails",async()=>{
-  api.mockRejectedValueOnce({status:409});
+  api.mockResolvedValueOnce({id:"job",revision:1,teaching:"suggest"}).mockRejectedValueOnce({status:409});
   await mount();
-  await click("Use for future work");
+  await click("Suggest a rule");
   await click("Preview rule");
   expect(node.textContent).toContain("Feedback was sent");
-  expect(api).toHaveBeenCalledTimes(1);
+  expect(api).toHaveBeenCalledTimes(2);
 });
 it("opens a saved draft after reloading without sharing the source feedback",async()=>{
-  api.mockResolvedValueOnce({id:"job",revision:1,lessons:[{...preview,id:"saved",status:"suggested"}]});
+  api.mockResolvedValueOnce({id:"job",revision:1,teaching:"suggest",lessons:[{...preview,id:"saved",status:"suggested"}]});
   await mount();
-  await click("Use for future work");
+  await click("Suggest a rule");
   await click("Saved drafts");
   await click("Use direct buyers");
   expect(node.textContent).toContain("Suggestion saved");
@@ -55,4 +55,27 @@ it("keeps a one-time answer entirely local",async()=>{
   await click("Just this time");
   expect(node.querySelector("textarea")?.value).toBe("Draft");
   expect(api).not.toHaveBeenCalled();
+});
+it("shows no editor for a read-only viewer",async()=>{
+  api.mockResolvedValue({id:"job",revision:1});
+  await mount();
+  expect(node.textContent).toBe("");
+});
+it("allows only history when the item has since moved on",async()=>{
+  api.mockResolvedValue({id:"job",revision:1,teaching:"history",lessons:[{...preview,id:"saved",status:"saved"}]});
+  await mount();
+  await click("Saved drafts");
+  expect(node.textContent).not.toContain("Preview rule");
+  await click("Use direct buyers");
+  expect(node.textContent).toContain("Discard");
+});
+it("drops a late preview after closing",async()=>{
+  let finish!:(value:unknown)=>void;
+  api.mockResolvedValueOnce({id:"job",revision:1,teaching:"edit"}).mockReturnValueOnce(new Promise(resolve=>finish=resolve));
+  await mount();
+  await click("Use for future work");
+  await click("Preview rule");
+  await click("Close");
+  await act(async()=>finish(preview));
+  expect(node.textContent).not.toContain("Use direct buyers");
 });
