@@ -146,6 +146,7 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
     const publish = vi.fn(), emit = checkedReadEvents(() => accepted)(publish);
     const event = { provider: "codex", threadId: "chat", turnId: "retry", eventId: "1", itemId: "read", createdAt: "" } as const;
     emit({ ...event, type: "runtime.notice", message: "notice" });
+    emit({ ...event, type: "turn.retrying", attempt: 1, delayMs: 1, reason: "overloaded" });
     emit({ ...event, type: "context.compacted" });
     emit({ ...event, type: "item.started", itemType: "tool", title: "cat /work/result" });
     emit({ ...event, type: "item.output", itemType: "tool", text: "42" });
@@ -159,7 +160,7 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
       .toEqual(accepted ? ["notice", "context.compacted", "cat /work/result", "42", "42", true] : [false]);
   });
 
-  it.each(["answer", "wrong answer", "redacted", "partial", "duplicate", "cancel", "replaced", "interrupted", "published", "downgrade"])("rechecks one queued read after restart: %s", async scenario => {
+  it.each(["answer", "wrong answer", "redacted", "partial", "duplicate", "cancel", "replaced", "interrupted", "published", "validation failed", "downgrade"])("rechecks one queued read after restart: %s", async scenario => {
     const cwd = mkdtempSync(join(tmpdir(), "read-"));
     const { coordinator, open, host, file, read, messages } = fixture(cwd);
     coordinator.endTurn("root", read(false));
@@ -180,8 +181,8 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
       }
       await vi.waitFor(() => expect(host.runs[0]?.composed.retryRead).toBeTypeOf("function"));
       after.endTurn("root", { ok: true, text: "late" });
-      if (scenario === "interrupted" || scenario === "published") {
-        if (scenario === "published") {
+      if (["interrupted", "published", "validation failed"].includes(scenario)) {
+        if (scenario !== "interrupted") {
           read(true);
           messages.at(-1)!.turnId = "retry";
           messages.push({ role: "bot", kind: "text", id: "reply", requestMessageId: "request", turnId: "retry", text: "42", at: Date.now() });
@@ -189,6 +190,7 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
           messages.forEach((row, index) => { if (index) row.parentId = messages[index - 1].id; });
         }
         after.close();
+        if (scenario === "validation failed") host.validate = () => { throw new Error("unavailable"); };
         const next = open();
         expect(next.node("root")?.outcome).toBe(scenario === "published" ? "done" : "interrupted");
         if (scenario === "published") expect(buildGuardedRequestSnapshot(messages, "reply", "send", () => ({ busy: false }), () => false).phase).toBe("settled");
@@ -212,7 +214,7 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
         expect(after.node("root")?.status).toBe(scenario === "cancel" ? "cancelled" : scenario === "answer" ? "completed" : "failed");
       }
       expect(host.runs).toHaveLength(1);
-    } finally { if (!["interrupted", "published"].includes(scenario)) after.close(); await removeTempDir(cwd); }
+    } finally { if (!["interrupted", "published", "validation failed"].includes(scenario)) after.close(); await removeTempDir(cwd); }
   });
 
   it.each([[0.51, ""], [0.99, "42"], [0.99, "private 42"]] as const)("checks partial results at confidence %s, reply %s", async (pTop, text) => {

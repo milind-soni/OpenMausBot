@@ -329,6 +329,16 @@ describe("a kept app-server lent for work of its own", () => {
       return state;
     };
 
+    it("refuses a read retry and keeps cleaning up the old process when termination fails", async () => {
+      const state = stubbornKill(), warm = codexWarmSessions<null>("read-retry"), old = session();
+      warm.keep("thread-1", old);
+      expect(await warm.closeForRetry("thread-1", new AbortController().signal)).toBe(false);
+      await warm.closeAll("signed out");
+      expect(state.kills).toBe(2);
+      expect(old.connection.alive).toBe(false);
+      vi.unstubAllEnvs();
+    });
+
     it("is waited for by closeAll while it is lent, but only for its first attempt by retired()", async () => {
       const state = stubbornKill();
       const warm = codexWarmSessions<null>("lend-i");

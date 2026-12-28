@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { aborted } from "node:util";
 
 import { findCliCandidates } from "../env-path.ts";
 import { captureCliTree, killCliTree } from "../procs.ts";
@@ -421,6 +422,20 @@ export function codexWarmSessions<Carried>(instanceId: string) {
     },
 
     close,
+
+    async closeForRetry(threadId: string, signal: AbortSignal): Promise<boolean> {
+      if (closing || lent.has(threadId) || signal.aborted) return false;
+      const session = forget(threadId, "read-only retry");
+      if (!session) return true;
+      const loan: Loan = { session, invalidated: true };
+      lent.set(threadId, loan);
+      const retired = end(session).catch(() => false).then(stopped => {
+        if (stopped) lent.delete(threadId);
+        else void endLoan(loan).finally(() => lent.delete(threadId));
+        return stopped;
+      });
+      return await Promise.race([retired, aborted(signal, loan)]) === true;
+    },
 
     /** The first termination attempt of every ending has settled, so a new process may load a native thread. A lent
      * process's retries are not waited for here: `closeAll` and the lease's `discard` wait for those. */

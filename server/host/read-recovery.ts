@@ -44,9 +44,9 @@ export function checkedReadEvents(verify: (text: string, tool: Tool) => boolean)
       if (event.type === "turn.started") return publish(event);
       if ((event.type === "item.started" || event.type === "item.completed") && event.itemType === "tool" && tools.length < 3) tools.push(event);
       if (event.type === "item.completed" && event.itemType === "assistant_text") { reply = event; return; }
-      if (event.type.startsWith("item.") || event.type.startsWith("subagent.") || event.type === "content.delta" || event.type === "turn.progress") return;
       if (event.type !== "turn.completed") {
-        if (activity.length < 16) activity.push(event);
+        if (activity.length < 16 && (event.type === "session.started" || event.type === "runtime.notice" ||
+            event.type === "context.compacted" || event.type === "thread.token-usage.updated")) activity.push(event);
         return;
       }
       ended = true;

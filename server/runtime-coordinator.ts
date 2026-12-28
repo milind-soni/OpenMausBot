@@ -229,7 +229,9 @@ export class RuntimeCoordinator implements Coordinator {
     }
     if (this.readRecovery) for (const root of this.store.all({ nonTerminal: true, roots: true })) {
       if (!root.evidence?.pendingRead || root.status !== "running" || root.executions !== 2) continue;
-      if (this.store.hasOtherRootInThreadSince(root.assignee.destination.threadId, root.createdAt, root.id) || this.host.validate(view(root))) continue;
+      if (this.store.hasOtherRootInThreadSince(root.assignee.destination.threadId, root.createdAt, root.id)) continue;
+      try { if (this.host.validate(view(root))) continue; }
+      catch { this.log(`Read retry validation failed for ${root.id}`); continue; }
       const saved = this.readRecovery.published(root);
       if (saved) this.runtime.end(root.id, saved);
     }

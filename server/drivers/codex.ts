@@ -12,7 +12,6 @@ import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-u
 // `turn/completed`, approvals arrive as server→client requests, resumeCursor is the codex thread id.
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { aborted } from "node:util";
 import { join } from "node:path"; import { homedir } from "node:os";
 import { codexConfigMcp, codexConfigRunsServer, codexMcpDisableArgs, mountedMcpServerName } from "./codex-mcp-names.ts";
 
@@ -396,14 +395,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         active.set(threadId, waiting);
         if (attempt === 0 && !announced) emit({ ...base(threadId, turnId), type: "turn.started" });
         announced = true;
-        if (turn.retryRead) await Promise.race([warm.close(threadId, "read-only retry"), aborted(stopSignal.signal, waiting)]).catch(() => stopSignal.abort());
-        else emit({ ...base(threadId, turnId), type: "runtime.notice", message: `Waiting for a free Codex slot: ${codexLaunchesStarting()} Codex runs are starting on this computer. This one starts on its own.` });
+        if (!turn.retryRead) emit({ ...base(threadId, turnId), type: "runtime.notice", message: `Waiting for a free Codex slot: ${codexLaunchesStarting()} Codex runs are starting on this computer. This one starts on its own.` });
+        else if (!await warm.closeForRetry(threadId, stopSignal.signal)) stopSignal.abort();
         const slot = await codexLaunchSlot(stopSignal.signal);
         if (slot && !stopRequested) return slot;
         slot?.(); authBridge?.close();
         if (active.get(threadId) === waiting) {
           active.delete(threadId);
-          emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "interrupted", cost: null });
+          emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: stopRequested ? "interrupted" : "session_cleanup_failed", cost: null });
         }
         return null;
       };
@@ -1304,6 +1303,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ...await codexImageInputs(turn.images),
         ];
         const startTurn = () => {
+          if (turn.retryRead && turn.approvalModeNow?.() === "custom") throw new Error("Custom permissions require a new request.");
           promptSubmitted = true;
           startingNativeTurn = true; keepable = { configDigest, cwd: turn.cwd ?? homedir(), identity: codexIdentityInputs(config.cli, env, ownLogin), provider: selection.modelProvider, model: turn.model && selection.serviceTier ? codexTierOf(turn.model)?.model ?? turn.model : turn.model ?? null, carried: { initialized, approvalParams, rolloutPath: rolloutAt?.path, legacySkills } };
           return request("turn/start", {
