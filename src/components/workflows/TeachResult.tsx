@@ -1,6 +1,6 @@
 import { RuleComparison } from "./RuleComparison";
 import { useEffect, useRef, useState } from "react";
-import type { LessonInput, LessonView, RuleDraft, WorkflowOrigin, WorkflowView } from "../../../shared/workflows";
+import type { LessonInput, LessonView, RuleVersion, RuleDraft, WorkflowOrigin, WorkflowView } from "../../../shared/workflows";
 import { t } from "@/lib/i18n";
 import { copyText } from "@/lib/copy-text";
 import { openWorkflow, workflowPost } from "@/lib/workflows";
@@ -43,9 +43,9 @@ function WorkTeaching(props:Props) {
       return {...current,lessons:saved.status==="discarded"?other:[saved,...other]};
     });
   };
-  return <Editor key={job.id+job.teaching} {...props} initial={job} changed={changed} onClose={()=>setOpen(false)} onLost={()=>setJob(undefined)}/>;
+  return <Editor key={job.id+job.teaching} {...props} initial={job} changed={changed} adopted={rule=>setJob({...job,revision:rule.revision,rule})} onClose={()=>setOpen(false)} onLost={()=>setJob(undefined)}/>;
 }
-function Editor({origin,feedback,answer,onClose,initial,onLost,changed}:Props & {changed?:(saved:LessonView)=>void;initial?:WorkflowView;onLost?:()=>void}) {
+function Editor({origin,feedback,answer,onClose,initial,onLost,changed,adopted}:Props & {adopted?:(rule:RuleVersion)=>void;changed?:(saved:LessonView)=>void;initial?:WorkflowView;onLost?:()=>void}) {
   const work=origin.kind==="work";
   const historyOnly=initial?.teaching==="history";
   const [view,setView]=useState<WorkflowView|undefined>(initial);
@@ -131,8 +131,10 @@ function Editor({origin,feedback,answer,onClose,initial,onLost,changed}:Props & 
           <button type="button" className={option} disabled={busy} onClick={()=>void submit("save")}>{t(work&&!lesson.canApply?"lesson.suggest":"lesson.save")}</button>
         </> : <>
           <p>{t(lesson.status==="suggested"?"lesson.suggested":"lesson.saved")}</p>
-          {lesson.canApply && lesson.id && view && <RuleComparison key={lesson.id} job={view} lessonId={lesson.id}
-            onRule={rule=>setView({...view,revision:rule.revision,rule})} />}
+          {lesson.canApply && !historyOnly && lesson.id && view?.rule?.activeLessonId!==lesson.id &&
+            <button className={option} type="button" onClick={()=>{setLesson(undefined);setView(undefined);setNotice("")}}>{t("lesson.edit")}</button>}
+          {lesson.canApply && lesson.id && view && (!historyOnly || view.rule?.activeLessonId===lesson.id) && <RuleComparison key={lesson.id} job={view} lessonId={lesson.id}
+            onLost={()=>{onLost?.();close()}} onRule={rule=>{adopted?.(rule);setView({...view,revision:rule.revision,rule})}} />}
           {lesson.id && view?.rule?.activeLessonId!==lesson.id && <button type="button" className={option} disabled={busy} onClick={()=>void submit("discard")}>{t("lesson.discard")}</button>}
         </>}
       </>}

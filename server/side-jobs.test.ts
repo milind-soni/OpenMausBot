@@ -834,3 +834,13 @@ it("compares on one exact allowed text model without helper or background fallba
   expect(openrouter.calls).toHaveLength(1);
   expect(claude.calls).toHaveLength(0);
 });
+
+it("never sends the queued comparison after its viewer loses access",async()=>{
+  const {workflowCompareModel}=await import("./side-jobs.ts");
+  const {jobs,openrouter,state}=setup();
+  state.bots.get("openrouter")!.modelSelection={instanceId:"openrouter",model:"provider/allowed"};
+  const compare=workflowCompareModel(jobs,"openrouter")!;
+  await expect(compare.generate("Private example",new AbortController().signal,()=>{throw Error("revoked")})).rejects.toThrow("revoked");
+  expect(openrouter.calls).toHaveLength(0);
+  expect(state.booked).toHaveLength(0);
+});

@@ -462,8 +462,8 @@ export function workflowCompareModel(jobs: SideJobs, botId: string) {
   return {
     fingerprint: comparison.fingerprint,
     get costUsd() { return comparison.cost(); },
-    generate(prompt: string, signal: AbortSignal) {
-      return writer.generateText(prompt, { signal, timeoutMs: 30_000, maxOutputTokens: 512 });
+    generate(prompt: string, signal: AbortSignal, verify: () => void) {
+      return writer.generateText(prompt, { signal, started:verify, timeoutMs: 30_000, maxOutputTokens: 512 });
     },
   };
 }

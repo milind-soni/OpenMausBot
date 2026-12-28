@@ -3,11 +3,11 @@ import { workflowReviewCases, type CaseLabel, type Comparison, type ReviewCase, 
 import { t, intlLocale } from "@/lib/i18n";
 import { workflowPost } from "@/lib/workflows";
 
-type Props={job:WorkflowView;lessonId:string;onRule:(rule:RuleVersion)=>void};
+type Props={job:WorkflowView;lessonId:string;onLost?:()=>void;onRule:(rule:RuleVersion)=>void};
 const option="min-h-10 rounded-lg px-3 text-[13px] font-medium hover:bg-raised disabled:opacity-50";
 const labels=["keep","downrank","ask","exclude"] as const;
 const label=(choice:CaseLabel|null)=>choice?t(`compare.${choice}`):"—";
-export function RuleComparison({job,lessonId,onRule}:Props) {
+export function RuleComparison({job,lessonId,onRule,onLost}:Props) {
   const [show,setShow]=useState(false);
   const [cases,setCases]=useState<readonly ReviewCase[]>(workflowReviewCases);
   const [trial,setTrial]=useState<Comparison>();
@@ -45,7 +45,7 @@ export function RuleComparison({job,lessonId,onRule}:Props) {
       request.current=undefined;
     } catch (e) {
       const status=(e as {status?:number}).status;
-      if(status===403||status===404) setLost(true);
+      if(status===403||status===404) { setLost(true); onLost?.(); }
       if(status===409){request.current=undefined;setTrial(undefined)}
       setError(t(status===409?"compare.stale":"compare.error"));
     } finally {sending.current=false;setBusy(false)}

@@ -10,7 +10,7 @@
   "compare.fixed": "Fixed",
   "compare.regressed": "New error",
   "compare.unclear": "Unclear",
-  "compare.stale": "The rule or source changed. Reopen the draft to compare again.",
+  "compare.stale": "The rule or source changed. Edit the draft and preview it again.",
   "compare.error": "Comparison unavailable. Check access, model and budget.",
   "compare.active": "Rule active for this workflow · Version {revision}",
   "compare.undo": "Undo rule",
