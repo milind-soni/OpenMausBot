@@ -102,12 +102,15 @@ it("resumes one paused installation after a failed enable, without replaying a l
   expect((await f.call("activate",start,"go")).status).toBe(503);
   expect(f.manager.listRoutines()).toMatchObject([{enabled:false,resultsThreadId:"thread"}]);
   f.routes.close();
-  const active=await f.call("activate",start,"go");
+  const recovered=await f.draft();
+  expect(recovered.matches).toEqual([]);
+  expect(recovered.status).toBe("preview");
+  const active=await f.call("activate",{version:recovered.version,draft:recovered.input},"retry");
   expect(active.body.status).toBe("active");
   const id=String(active.body.routineId);
   expect(f.manager.listRoutines()).toMatchObject([{id,enabled:true}]);
   f.manager.update(id,{enabled:false});
-  expect((await f.call("activate",start,"go")).body.routineId).toBe(id);
+  expect((await f.call("activate",start,"retry")).body.routineId).toBe(id);
   expect(update).toHaveBeenCalledTimes(3);
   expect(f.manager.listRoutines()).toMatchObject([{id,enabled:false}]);
 });

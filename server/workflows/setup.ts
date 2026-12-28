@@ -126,7 +126,7 @@ export function prepareSetup(target: SetupTarget, row: Row): SetupDraft {
     destination: target.destination, reviewer: target.reviewer, owner: "you", budget: "existing",
     sources: apps.map(slug => appMeta(slug).label).join(", ") || "existing",
     feedback: target.scope.audience.kind === "room" ? "work" : "chat", success: "example",
-    matches: status === "active" ? [] : matches(target, input),
+    matches: status === "active" ? [] : matches(target, input).filter(m => m.routineId !== row.routineId),
     changes: ["reuse-bot", input.reuseRoutineId ? "reuse-routine" : "create-routine"],
     ...(row.preview && {sample: input.example}), ...(row.active && row.routineId && {routineId: row.routineId}),
   };
@@ -208,7 +208,7 @@ export async function setupCommand(store: WorkflowStore, id: string, resolve: ()
   const exact = result.matches.filter(m => m.exact);
   const offered: string[] = JSON.parse(row.matches ?? "[]");
   if (reuse ? row.routineId || !offered.includes(reuse) || !exact.some(m => m.routineId === reuse)
-    : exact.some(m => m.routineId !== row.routineId)) stale();
+    : exact.length > 0) stale();
   const routineId = reuse ?? row.routineId ?? randomUUID();
   if (!reuse) {
     // The JSON schedule and the SQLite draft cannot commit atomically. Reserve the ID before creating anything.
