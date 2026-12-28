@@ -29,7 +29,7 @@ const budgetRefusal = (limit: number): string => `This request reached its limit
 const NO_TURN = "The requesting turn has no root (no turn)";
 /** How long a person's stop holds against the same request coming back. */
 const STOP_MEMORY_MS = 24 * 60 * 60_000;
-const STOPPED_AGAIN = "The person stopped this teammate's work on this request. It isn't handed out again until the person asks again: tell them what you still wanted done, and don't send it another way.";
+export const STOPPED_AGAIN = "The person stopped this teammate's work on this request. It isn't handed out again until the person asks again: tell them what you still wanted done, and don't send it another way.";
 /** The person's request a tree traces to, as one key: their own words, harness-quoted. Empty when no person's line started it. */
 const requestKey = (root: Assignment): string => root.origin.kind === "person" ? (root.origin.quote ?? "").replace(/\s+/g, " ").trim().toLowerCase() : "";
 
@@ -597,6 +597,10 @@ export class RuntimeCoordinator implements Coordinator {
     try { this.stopFor(STOPPED_BY_USER, () => this.runtime.cancel(id, STOPPED_BY_USER, "stopped")); } finally { this.stoppingHandoff = outer; }
     if (root) this.rememberStop(root, work, true);
     return "stopped";
+  }
+
+  stoppingOneHandoff(): boolean {
+    return this.stoppingHandoff;
   }
 
   /** Runs a stop with its cause. A teammate's turn it ends stops that teammate's thread as well (the host's abort handler
