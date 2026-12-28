@@ -185,7 +185,7 @@ export interface SourceChange {
 
 export interface DecisionRow {
   id:string; version:string; kind:"review"|"source"|"dependency"|"question"; title:string;
-  owner?:string; backup?:string; dueAt?:number; botId?:string; threadId?:string;
+  owner?:string; backup?:string; dueAt?:number; blocked?:boolean; botId?:string; threadId?:string;
   groupId?:string; routineId?:string; workflowId?:string;
 }
 export interface SnoozeDecision {id:string; version:string; until:number}
