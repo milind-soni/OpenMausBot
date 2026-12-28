@@ -2,7 +2,6 @@ import { useState } from "react";
 import { bundledLogo, faviconUrl, inkMark, lightTile, tileColour, type AppIconCard } from "@/lib/app-marks";
 import type { AppLogo } from "@/lib/app-logos";
 import { cn } from "@/lib/cn";
-import { useRemoteIcons } from "@/lib/privacy-switches";
 
 /** One connectable app as the Apps catalog lists it. */
 export interface ToolkitCard {
@@ -17,9 +16,10 @@ export interface ToolkitCard {
 
 export type IconCard = Pick<ToolkitCard, "logo" | "domain" | "label"> & { slug?: string | null };
 
-/** The remote pictures an app's icon may try, in order: none while usage data is off, or when its mark ships with the app. */
-export function remoteIconSources(card: IconCard, remote: boolean): string[] {
-  if (!remote || bundledLogo(card)) return [];
+/** The remote pictures an app's icon may try, in order: none when its mark ships with the app. They load whatever the
+ * privacy switches say. */
+export function remoteIconSources(card: IconCard): string[] {
+  if (bundledLogo(card)) return [];
   return [card.logo, card.domain ? faviconUrl(card.domain) : null].filter((src): src is string => Boolean(src));
 }
 
@@ -42,12 +42,11 @@ export function LetterTile({ card, className }: { card: AppIconCard; className?:
   );
 }
 
-/** An app's own mark when it ships with the app; else, while usage data is on, its logo, then its site's favicon; else
- * its initial on a tile in its colour. */
+/** An app's own mark when it ships with the app; else its logo, then its site's favicon; else its initial on a tile in
+ * its colour. */
 export function ServiceIcon({ card, className = "size-11" }: { card: IconCard; className?: string }) {
-  const remote = useRemoteIcons();
   const logo = bundledLogo(card);
-  const sources = remoteIconSources(card, remote);
+  const sources = remoteIconSources(card);
   const [failed, setFailed] = useState(0);
   if (logo) return <AppMark logo={logo} className={cn("rounded-xl", className)} />;
   const src = sources[failed];

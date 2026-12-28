@@ -1,3 +1,4 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CloudAccountState, CloudPlanBridge, CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
 import type { CloudCredit, CloudMachine, CloudTrial } from "../../electron/cloud-home.mjs";
@@ -321,7 +322,7 @@ export function CloudAccountSettings({ linkRequest = 0, cloudHome = false, teamH
 
   const cancelled = account?.status === "connected" && account.renewal?.cancelled === true;
   const primary = resetSaved ? resetButton() : signedOut || (view.kind === "free" && buyOfferAllowed(view))
-    ? onAddCloud && buyOfferAllowed(view) && <button type="button" disabled={busy} className="ui-button ui-button-primary" data-plan-add="" onClick={onAddCloud}>{startLabel}</button>
+    ? onAddCloud && buyOfferAllowed(view) && <button type="button" disabled={busy} className="ui-button ui-button-primary" ref={cloudEntry.settings} data-plan-add="" onClick={onAddCloud}>{startLabel}</button>
     : view.kind === "reauth"
       ? <button type="button" disabled={busy} className="ui-button ui-button-primary" onClick={() => void perform(() => bridge.signInAgain())}>{t("cloudAccount.signInAgain")}</button>
       : cancelled && renewal ? <KeepPlanButton actions={renewal} onChanged={() => void perform(() => bridge.state())} />

@@ -42,19 +42,6 @@ export function guardedRequestPath(messages: Message[], activeLeafId: string | n
   return path;
 }
 
-/** Used only for an explicit control-plane card, never the latest user. */
-export function requestSourceForCard(messages: Message[], messageId: string): string | undefined {
-  const byId = new Map(messages.map(message => [message.id, message]));
-  const seen = new Set<string>();
-  let message = byId.get(messageId);
-  while (message && !seen.has(message.id)) {
-    seen.add(message.id);
-    if (message.role === "user") return message.peerAsk || message.steered || message.requestCancelled ? undefined : message.id;
-    message = message.parentId ? byId.get(message.parentId) : undefined;
-  }
-  return undefined;
-}
-
 export function requestNeedsInput(message: Message): boolean {
   return Boolean((message.card?.requestId && !message.card.answered && !message.card.dismissed && !message.card.expired && !isPersistentQuestionCard(message.card)) ||
     (message.connector && !message.connector.dismissed && !message.connector.resumed && message.connector.status !== "connected") ||

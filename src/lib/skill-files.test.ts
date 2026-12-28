@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { SKILL_FILE_ACCEPT, skillFilesOf } from "./skill-files";
+import { skillFilesOf } from "./skill-files";
 
 const named = (name: string, type = "") => new File([`# ${name}`], name, { type });
 
@@ -25,10 +25,3 @@ it("answers an empty list for nothing chosen", () => {
   expect(skillFilesOf([])).toEqual([]);
 });
 
-it("asks the picker for markdown and plain text only", () => {
-  expect(SKILL_FILE_ACCEPT).toContain(".md");
-  expect(SKILL_FILE_ACCEPT).toContain(".markdown");
-  expect(SKILL_FILE_ACCEPT).toContain("text/markdown");
-  expect(SKILL_FILE_ACCEPT).toContain("text/plain");
-  expect(SKILL_FILE_ACCEPT).not.toContain("image");
-});

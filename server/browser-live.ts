@@ -17,6 +17,7 @@ import type { PersonReason } from "./browser/input-log.ts";
 import { BROWSER_HELD_ELSEWHERE } from "../shared/browser-held.ts";
 import { BrowserHostError, sandboxRefused } from "./browser/chrome/host-setup.ts";
 import { subscribeHeartbeat } from "./sse-fanout.ts";
+import { writeBytes } from "./write-bytes.ts";
 
 const execute = promisify(execFile);
 /** A frame of the largest page the view sizes (MAX_PAGE_PIXELS) is up to about 2.8 MB of base64 for a page of noise, and two
@@ -40,7 +41,7 @@ export const BROWSER_ASLEEP_ERROR = { type: "error", retryable: false, asleep: t
 export const BROWSER_WAITING = { type: "waiting", reason: "busy" };
 /** What a view hears while its browser is slow to start: it keeps waiting, and is not told a bot is busy. */
 const BROWSER_STARTING = { type: "waiting", reason: "starting" };
-export { BrowserLiveError, INPUT_BATCH_LIMIT, parseBrowserLiveAction } from "./browser/live-action.ts";
+export { BrowserLiveError, parseBrowserLiveAction } from "./browser/live-action.ts";
 
 export class BrowserActionFailedError extends BrowserLiveError {
   readonly settled = true;
@@ -271,12 +272,12 @@ export class BrowserLive {
   private send(viewer: Viewer, message: ObjectValue): void {
     if (!this.current(viewer)) { this.close(viewer, true, true); return; }
     if (!viewer.res.headersSent) return;
-    if (viewer.waiting && message.type !== "waiting" && message.type !== "error") return;
+    if (viewer.waiting && message.type !== "waiting" && message.type !== "heartbeat" && message.type !== "error") return;
     if (viewer.res.writableLength > MAX_BUFFER) { this.close(viewer, true, true); return; }
     if (viewer.blocked) return;
     const { type, ...data } = message;
     let written: boolean;
-    try { written = viewer.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`); }
+    try { written = writeBytes(viewer.res, `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`); }
     catch { this.close(viewer, true, true); return; }
     if (!written) {
       viewer.blocked = true;
@@ -593,6 +594,11 @@ export class BrowserLive {
       }
       viewer.waiting = true;
       this.startEvents(viewer);
+      if (!viewer.stopHeartbeat) {
+        const beat = () => this.send(viewer, { type: "heartbeat" });
+        viewer.stopHeartbeat = subscribeHeartbeat(HEARTBEAT_MS, beat);
+        beat();
+      }
       this.send(viewer, starting ? BROWSER_STARTING : BROWSER_WAITING);
       await new Promise<void>((resolve) => {
         const done = () => { clearTimeout(timer); viewer.abort.signal.removeEventListener("abort", done); resolve(); };
@@ -798,6 +804,7 @@ export class BrowserLive {
         socket.addEventListener("open", () => { clearTimeout(timer); socket.removeEventListener("error", failed); socket.removeEventListener("close", failed); resolve(); }, { once: true });
       });
       if (!this.current(viewer)) { this.close(viewer); return; }
+      viewer.stopHeartbeat?.();
       viewer.stopHeartbeat = subscribeHeartbeat(HEARTBEAT_MS, () => {
         const oldest = viewer.unacked.values().next().value;
         if (!this.current(viewer) || (oldest !== undefined && Date.now() - oldest > 2 * HEARTBEAT_MS)) { this.close(viewer, true, true); return; }

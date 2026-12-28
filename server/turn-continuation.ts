@@ -17,6 +17,7 @@ export interface HandoffInput {
   toolCalls: number;
   task: string;
   updates?: string[];
+  lastAssistantText?: string;
   messages: Array<{
     role: string;
     content?: unknown;
@@ -61,12 +62,14 @@ export function writeTurnHandoff(input: HandoffInput): string | null {
     }
     if (n === 0) L.push("(none recorded)");
     L.push("", "## Last assistant text", "");
-    let last: string | null = null;
-    for (let i = input.messages.length - 1; i >= 0; i -= 1) {
-      const c = input.messages[i].content;
-      if (input.messages[i].role === "assistant" && typeof c === "string" && c.trim()) { last = c; break; }
+    let last: string | null = input.lastAssistantText?.trim() ? input.lastAssistantText : null;
+    if (!last) {
+      for (let i = input.messages.length - 1; i >= 0; i -= 1) {
+        const c = input.messages[i].content;
+        if (input.messages[i].role === "assistant" && typeof c === "string" && c.trim()) { last = c; break; }
+      }
     }
-    L.push(last ? last.slice(0, 6000) : "(none)", "");
+    L.push(last ? keepBothEnds(last, 6000) : "(none)", "");
     L.push("## Instructions for whoever continues this task", "");
     L.push("1. Read this file completely.");
     L.push("2. Re-verify the current state of every file, branch, and PR mentioned above before acting - it may be stale.");
@@ -79,8 +82,17 @@ export function writeTurnHandoff(input: HandoffInput): string | null {
   }
 }
 
+function keepBothEnds(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const half = Math.floor(limit / 2);
+  let head = half, tail = text.length - half;
+  if (text.charCodeAt(head - 1) >= 0xd800 && text.charCodeAt(head - 1) <= 0xdbff) head -= 1;
+  if (text.charCodeAt(tail) >= 0xdc00 && text.charCodeAt(tail) <= 0xdfff) tail += 1;
+  return `${text.slice(0, head)}\n… ${tail - head} characters left out …\n${text.slice(tail)}`;
+}
+
 /** Matched from the start of the failure, so a provider's error text ("HTTP 429: Rate limit reached") never reads as a spent budget. */
-const CAP_STOP = /^(?:stopped after \d+ [a-z ]+ without a final answer|model-call limit reached)/i;
+const CAP_STOP = /^(?:stopped after \d+ [a-z ]+ without a final answer|model-call limit reached|the reply was still cut at the output limit after \d+ continuations)/i;
 
 /** Only a spent budget continues: a provider error would fail the same way again, and a denied tool would be retried unattended. */
 export function classifyContinuable(_stopReason: string | null | undefined, failure: string | undefined): "cap" | null {

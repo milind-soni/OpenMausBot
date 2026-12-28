@@ -137,14 +137,50 @@ afterEach(() => {
 });
 
 describe("local computer descriptor", () => {
-  it("reports an unavailable reason without making that record mountable", () => {
+  it.each(["darwin", "win32"] as const)("reports a legacy unavailable reason without making it mountable on %s", (platform) => {
     const reason = "embedded host failed: Screen Recording required; grant access in System Settings and restart OpenMausBot";
     const record = { mode: "unavailable", reason };
-    expect(decodeCuaConnection(record, { platform: "darwin" })).toBeNull();
-    expect(cuaUnavailableReason(record, "darwin")).toBe(reason);
+    expect(decodeCuaConnection(record, { platform })).toBeNull();
+    expect(cuaUnavailableReason(record, platform)).toBe(reason);
     expect(cuaUnavailableReason(record, "linux")).toBeNull();
-    expect(cuaUnavailableReason({ mode: "unavailable", reason: { message: reason } }, "darwin")).toBeNull();
-    expect(cuaUnavailableReason({ mode: "unavailable", reason, mcpCommand: "/fixture/driver" }, "darwin")).toBeNull();
+    expect(cuaUnavailableReason({ mode: "unavailable", reason: { message: reason } }, platform)).toBeNull();
+    expect(cuaUnavailableReason({ mode: "unavailable", reason, mcpCommand: "/fixture/driver" }, platform)).toBeNull();
+    for (const invalid of ["", " \n ", "x".repeat(2_001), null, 1]) {
+      expect(cuaUnavailableReason({ mode: "unavailable", reason: invalid }, platform)).toBeNull();
+    }
+    expect(cuaUnavailableReason({ mode: "unavailable", reason: " padded " }, platform)).toBe("padded");
+    expect(cuaUnavailableReason({ mode: "unavailable", reason: "x".repeat(2_000) }, platform)).toHaveLength(2_000);
+  });
+
+  const linuxUnavailable = {
+    schemaVersion: 1, mode: "unavailable", platform: "linux", enabled: false, status: "unavailable",
+    reasonCode: "linux-hyprland-plugin-required", message: "Install and enable cua-hyprland-plugin, reload Hyprland, then try again.",
+    compositor: "hyprland", ownerPid: process.pid,
+  };
+
+  it.each(["unavailable", "disabled", "checking", "starting", "error", "stopped"])("preserves a Linux %s diagnostic without a mountable connection", (status) => {
+    const record = { ...linuxUnavailable, status };
+    expect(cuaUnavailableReason(record, "linux")).toBe("Install and enable cua-hyprland-plugin, reload Hyprland, then try again.");
+    expect(decodeCuaConnection(record, { platform: "linux" })).toBeNull();
+    expect(cuaUnavailableReason(record, "darwin")).toBeNull();
+    expect(cuaUnavailableReason(record, "win32")).toBeNull();
+    expect(cuaUnavailableReason(record, "freebsd")).toBeNull();
+  });
+
+  it("rejects malformed and unsupported Linux diagnostic records", () => {
+    for (const raw of [null, [], "unavailable", {},
+      ...[{ schemaVersion: undefined }, { schemaVersion: "1" }, { schemaVersion: 2 },
+        { platform: "darwin" }, { mode: "linux-x11-supervised" }, { status: undefined }, { status: 1 }, { status: "ready" },
+        { status: "" }, { status: " \n " }, { status: "future-status" },
+        { reasonCode: undefined }, { reasonCode: 1 }, { reasonCode: " " },
+        { message: undefined }, { message: {} }, { message: "" }, { message: " \n " }, { message: "x".repeat(2_001) },
+      ].map((patch) => ({ ...linuxUnavailable, ...patch })),
+    ]) expect(cuaUnavailableReason(raw, "linux"), JSON.stringify(raw)).toBeNull();
+  });
+
+  it("trims Linux diagnostics and keeps the existing message-length boundary", () => {
+    expect(cuaUnavailableReason({ ...linuxUnavailable, message: " padded " }, "linux")).toBe("padded");
+    expect(cuaUnavailableReason({ ...linuxUnavailable, message: "x".repeat(2_000) }, "linux")).toHaveLength(2_000);
   });
 
   it("reads only the record it is pointed at, never a guessed home folder", () => {

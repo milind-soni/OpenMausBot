@@ -9,7 +9,11 @@ const fixture = vi.hoisted(() => ({
   values: [] as unknown[], index: 0,
   config: {} as Pick<ConfigStatus, "automaticRecovery">,
   instances: [] as InstanceInfo[],
-  api: vi.fn(), dispatch: vi.fn(),
+  api: vi.fn(), dispatch: vi.fn(), limits: vi.fn(),
+}));
+vi.mock("@/lib/limit-resets", async (original) => ({
+  ...await original<typeof import("@/lib/limit-resets")>(),
+  useEngineLimits: fixture.limits,
 }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
@@ -58,11 +62,36 @@ beforeEach(() => {
   fixture.config = {};
   fixture.instances = [{ instanceId: "backup", driverKind: "codex", displayName: "Backup engine",
     snapshot: { state: "available", authenticated: true }, models: { default: "m", options: [{ id: "m", label: "Backup model" }] } }];
+  fixture.limits.mockReset().mockReturnValue([]);
   fixture.api.mockReset();
   fixture.dispatch.mockReset().mockImplementation(({ config }: { config: ConfigStatus }) => { fixture.config = config; });
 });
 
 describe("AutomaticRecoverySettings", () => {
+  it("shows a known backup limit and future reset without changing recovery", () => {
+    fixture.config = { automaticRecovery: { enabled: true, backup: { instanceId: "backup", model: "m" } } };
+    fixture.limits.mockReturnValue([{ engine: "backup", name: "Backup engine", blocked: true, held: true,
+      window: "weekly", usedPercent: 100, resetsAt: Date.now() + 3600000, checkedAt: 0 }]);
+    const view = render();
+    expect(view.html).toContain('data-usage-row="weekly"');
+    expect(view.html).toMatch(/resets/i);
+    expect(view.html).not.toContain("data-usage-check");
+    expect(view.html).not.toContain("data-usage-release");
+    expect(view.model.props.value).toBe("m");
+    expect(fixture.api).not.toHaveBeenCalled();
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("hides unknown usage and never borrows another provider's quota", () => {
+    fixture.config = { automaticRecovery: { enabled: true, backup: { instanceId: "backup", model: "m" } } };
+    fixture.limits.mockReturnValue([{ engine: "other", blocked: true }, { engine: "backup", usedPercent: null, blocked: false }]);
+    expect(render().html).not.toContain("data-usage-rows");
+    fixture.config = { automaticRecovery: { enabled: false } };
+    expect(fixture.limits).toHaveBeenLastCalledWith(true);
+    render();
+    expect(fixture.limits).toHaveBeenLastCalledWith(false);
+  });
+
   it("starts off with one short line and no Save; Learn more explains scope, no replay, provider charges and a bot's own backups", () => {
     const view = render();
     expect(view.toggle.props.checked).toBe(false);
@@ -70,14 +99,14 @@ describe("AutomaticRecoverySettings", () => {
     expect(view.engine).toBeUndefined();
     expect(view.model).toBeUndefined();
     expect(view.save).toBeUndefined();
-    expect(view.html).toContain("If a provider fails before it starts, try a backup once.");
+    expect(view.html).toContain("A backup can take over after a startup failure, a usage limit or exhausted credits.");
     expect(view.html).toContain("Learn more");
     expect(view.html).not.toContain("Channels are not included");
     expect(view.html).toContain('aria-describedby="automatic-recovery-help"');
     // Learn more (the fourth piece of state) opens the rest under the row.
     fixture.values[3] = true;
     const more = render().html;
-    expect(more).toContain("If an ACP model provider (such as Qwen or OpenCode) fails before starting, try a backup once. Work that may have already run is not replayed.");
+    expect(more).toContain("If a provider fails before starting, hits a usage limit or runs out of credit, a bot can switch to a backup. Bots with their own backup list use it instead of this default. Work that may have already run is not replayed.");
     expect(more).toContain("direct bot threads, including Chief and work handed on");
     expect(more).toContain("Channels are not included");
     expect(more).toContain("Only this thread switches; bot defaults stay unchanged.");

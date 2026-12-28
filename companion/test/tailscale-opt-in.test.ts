@@ -86,7 +86,7 @@ describe("the phone link and Tailscale", () => {
   }, 30_000);
 
   it("binds no device port when only the relay or the HTTPS address is on", async () => {
-    const { out } = await startSidecar({ OMB_COMPANION_ROUTES: "" });
+    const { out } = await startSidecar({ OMB_COMPANION_ROUTES: "none" });
     expect(out).toContain("no direct way in is on");
     expect(out).not.toContain("http://0.0.0.0");
   }, 30_000);

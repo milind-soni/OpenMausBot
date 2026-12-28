@@ -103,7 +103,7 @@ export function liveSessionWiring(input: LiveSessionWiringInput): {
   return {
     fishRelay: (sessionId, token) => relays.find(sessionId, token),
     calls: {
-      codexRefusal: (auth, client) => codexLiveCallRefusal(auth, Boolean(input.codex?.()), client),
+      codexRefusal: (auth) => codexLiveCallRefusal(auth, { othersOnLoopback: input.othersOnLoopback() }, Boolean(input.codex?.())),
       fishRefusal: (auth) => fishLiveCallRefusal(auth, { othersOnLoopback: input.othersOnLoopback() }),
       geminiRefusal: (auth) => geminiLiveCallRefusal(auth, { othersOnLoopback: input.othersOnLoopback() }),
       elevenlabsRefusal: (auth) => elevenLabsLiveCallRefusal(auth, { othersOnLoopback: input.othersOnLoopback() }),

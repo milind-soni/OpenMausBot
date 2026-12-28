@@ -246,6 +246,21 @@ describe("provider key check", () => {
     expect(seen.filter((request) => request.path.startsWith("/moved"))).toHaveLength(1);
   });
 
+  it("refuses a model catalog larger than the shared response ceiling without reading all of it", async () => {
+    let pulled = 0;
+    const huge = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 12) { controller.close(); return; }
+        pulled += 1;
+        controller.enqueue(new TextEncoder().encode(" ".repeat(1024 * 1024)));
+      },
+    });
+    const provider: typeof fetch = async () => new Response(huge, { status: 200, headers: { "content-type": "application/json" } });
+    expect(await checkProviderKey({ provider: "openaiCompat", key: "fixture", url: "https://models.example.test/v1" }, provider))
+      .toEqual({ ok: false, reason: "unexpected", status: 200 });
+    expect(pulled).toBeLessThanOrEqual(10);
+  });
+
   it("refuses to send a key in clear to anything but a loopback test double", async () => {
     let called = false;
     const spy: typeof fetch = async () => { called = true; return new Response("{}"); };

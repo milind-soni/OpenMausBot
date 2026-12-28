@@ -4,7 +4,8 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 import type { AppState, Bot, InstanceInfo, Task } from "@/state/store";
 
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
@@ -60,6 +61,10 @@ afterAll(() => {
   root.unmount();
   vi.unstubAllGlobals();
 });
+
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
 
 describe("thread folders after Advanced mode comes back", () => {
   it("shows a browser put back on Advanced its thread folders, threads being on by default", async () => {

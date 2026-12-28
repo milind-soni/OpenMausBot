@@ -81,4 +81,53 @@ describe("Antigravity CLI release manifests", () => {
     expect(await latestAntigravityCliRelease({ fetchImpl: answering(manifest), platform: "freebsd", arch: "x64" })).toBeNull();
     expect(asked).toHaveLength(before);
   });
+
+  it("cancels unread non-OK or oversized manifest streams and decodes UTF-8 BOM JSON", async () => {
+    let nonOkCancelled = false;
+    const nonOkStream = new ReadableStream<Uint8Array>({
+      cancel() { nonOkCancelled = true; },
+    });
+    expect(await latestAntigravityCliRelease({
+      fetchImpl: (async () => new Response(nonOkStream, { status: 503 })) as typeof fetch,
+      platform: "darwin", arch: "arm64",
+    })).toBeNull();
+    expect(nonOkCancelled).toBe(true);
+
+    let headerCancelled = false;
+    const headerStream = new ReadableStream<Uint8Array>({
+      cancel() { headerCancelled = true; },
+    });
+    expect(await latestAntigravityCliRelease({
+      fetchImpl: (async () => new Response(headerStream, {
+        status: 200,
+        headers: { "content-length": String(70 * 1024) },
+      })) as typeof fetch,
+      platform: "darwin", arch: "arm64",
+    })).toBeNull();
+    expect(headerCancelled).toBe(true);
+
+    let chunkedCancelled = false;
+    let pulled = 0;
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(32 * 1024).fill(0x61));
+        if (pulled >= 10) controller.close();
+      },
+      cancel() { chunkedCancelled = true; },
+    });
+    expect(await latestAntigravityCliRelease({
+      fetchImpl: (async () => new Response(hugeStream, { status: 200 })) as typeof fetch,
+      platform: "darwin", arch: "arm64",
+    })).toBeNull();
+    expect(chunkedCancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(manifest));
+    const bomBytes = new Uint8Array([0xef, 0xbb, 0xbf, ...jsonBytes]);
+    expect(await latestAntigravityCliRelease({
+      fetchImpl: (async () => new Response(bomBytes, { status: 200 })) as typeof fetch,
+      platform: "darwin", arch: "arm64",
+    })).toMatchObject({ version: "1.5.7" });
+  });
 });

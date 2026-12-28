@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { initialGreeting, initialGreetingMessage, setupChoices, setupRequestLine } from "./initial-greeting.ts";
+import { initialGreeting, initialGreetingMessage, makerGreeting, setupChoices, setupRequestLine } from "./initial-greeting.ts";
 
 describe("the line after Set me up", () => {
   it("is written in the app's language, by region, with English for any other", () => {
@@ -51,5 +51,23 @@ describe("Simplified Chinese", () => {
     for (const language of ["zh-TW", "zh-HK", "zh-Hant-TW"]) {
       expect(initialGreeting("Sunny", language)).toBe("嗨，我是 Sunny。你想要我幫你做什麼？");
     }
+  });
+});
+
+describe("makerGreeting", () => {
+  it("asks for one sentence, for the team or for its maker", () => {
+    expect(makerGreeting("Prod triage", true)).toBe("Hi, I'm Prod triage, your team's new bot. What should I help the team with? A sentence is plenty, for example 'answer questions about holidays and expenses' or 'sum up our customer calls every Friday'.");
+    expect(makerGreeting("Inbox zero", false, "en-GB")).toBe("Hi, I'm Inbox zero. What should I help you with? A sentence is plenty, for example 'sort my inbox every morning' or 'keep track of my receipts'.");
+  });
+
+  it("speaks every language the first greeting does", () => {
+    for (const language of ["es", "pt-BR", "ko", "zh-TW", "zh", "it"]) {
+      for (const team of [true, false]) {
+        const said = makerGreeting("Ava", team, language);
+        expect(said).toContain("Ava");
+        expect(said).not.toBe(makerGreeting("Ava", team, "en"));
+      }
+    }
+    expect(makerGreeting("Ava", true, "fr")).toBe(makerGreeting("Ava", true, "en"));
   });
 });

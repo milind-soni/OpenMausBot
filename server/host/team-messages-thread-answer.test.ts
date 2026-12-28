@@ -1,6 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { rmSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DATA_DIR } from "../config.ts";
+import * as mdb from "../message-db.ts";
+import { flushLaterSaves } from "../save-batch.ts";
+import { Store } from "../store.ts";
 import { ADA, BEN, CLEO, key, session, teamInbox } from "../testing/team-inbox-fixture.ts";
+import { createTeamMessages } from "./team-messages.ts";
 
 const fixtures: Array<ReturnType<typeof teamInbox>> = [];
 const fixture = (options: Parameters<typeof teamInbox>[0] = {}) => { const made = teamInbox(options); fixtures.push(made); return made; };
@@ -81,5 +87,57 @@ describe("a room thread's owner and its close", () => {
     f.team.threadChanged({ name: "Cleo", id: key(CLEO.email) }, "room-thread", { owner: owner(ADA) }, { owner: owner(ADA), closedAt: 5 });
     expect(f.lines(f.inboxOf(BEN).threadId).at(-1)!.text).toBe("Cleo closed \"Pricing page\".");
     expect(f.notified.map((one) => [one.forPerson, one.title])).toContainEqual([key(ADA.email), "Cleo closed \"Pricing page\"."]);
+  });
+
+  it("links the newest room message without hydrating a cold room transcript", () => {
+    rmSync(DATA_DIR, { recursive: true, force: true });
+    try {
+      const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
+      const store = new Store(selection);
+      const scout = store.createBot({ name: "Scout" }, { seedMessages: false });
+      const benChief = store.createBot({ name: "Ben's Chief" }, { seedMessages: false });
+      const room = store.createGroup("Pricing page", [scout.id]);
+      store.appendMessage(room.threadId, { role: "user", kind: "text", text: "First note" });
+      const latest = store.appendMessage(room.threadId, { role: "bot", kind: "text", text: "Latest note" });
+      flushLaterSaves();
+
+      const cold = new Store(selection);
+      cold.bot(benChief.id)!.chiefOfStaff = true;
+      cold.bot(benChief.id)!.reportsTo = BEN.email;
+      const delivered: Array<{ messageId?: string; text: string }> = [];
+      const starters = new Map<string, string>([[room.threadId, key(BEN.email)]]);
+      const team = createTeamMessages({
+        team: { id: "team-acme", name: "Acme" },
+        dataDir: DATA_DIR,
+        store: cold,
+        people: { everyone: () => [CLEO, BEN].map((one) => ({ email: one.email, role: one.role, firstSeenAt: 1, lastSeenAt: 1 })) },
+        personName: (person) => [CLEO, BEN].find((one) => key(one.email) === person)?.name,
+        audienceOf: () => "team",
+        starters: { get: (threadId) => starters.get(threadId), set: (threadId, person) => { starters.set(threadId, person); } },
+        sees: () => ({ bot: () => true, thread: () => true, level: () => "chat" }),
+        notify: () => {},
+        inbox: {
+          askedPerson: () => null,
+          continueTurn: () => {},
+          delivered: (item, delivery) => { delivered.push({ messageId: delivery.origin?.messageId ?? item.origin?.messageId, text: item.text }); },
+        },
+      });
+
+      const read = vi.spyOn(mdb, "readThread");
+      try {
+        team.threadChanged({ name: "Cleo", id: key(CLEO.email) }, room.threadId, {}, { owner: owner(BEN) });
+        team.threadChanged({ name: "Cleo", id: key(CLEO.email) }, room.threadId, { owner: owner(BEN) }, { owner: owner(BEN), closedAt: 5 });
+        expect(read.mock.calls.map(([threadId]) => threadId)).not.toContain(room.threadId);
+        expect(delivered).toEqual([
+          { messageId: latest.id, text: "You own \"New task\": Cleo made you its owner." },
+          { messageId: latest.id, text: "Cleo closed \"New task\"." },
+        ]);
+      } finally {
+        read.mockRestore();
+      }
+    } finally {
+      mdb.closeMessageDb();
+      rmSync(DATA_DIR, { recursive: true, force: true });
+    }
   });
 });

@@ -21,7 +21,7 @@ function folder(kind: "project" | "plain"): string {
 
 type Read = { botId: string; cwd: string; signal: AbortSignal; end: () => void };
 
-function setup(options: { bots?: SeedBot[]; chatOnly?: string[]; ownRoots?: string[] } = {}) {
+function setup(options: { bots?: SeedBot[]; chatOnly?: string[]; ownRoots?: string[]; notReady?: string[] } = {}) {
   const bots = new Map((options.bots ?? []).map((bot) => [bot.id, bot]));
   const reads: Read[] = [];
   const clock = 1_000_000_000_000;
@@ -32,6 +32,7 @@ function setup(options: { bots?: SeedBot[]; chatOnly?: string[]; ownRoots?: stri
     bot: (id) => bots.get(id),
     worksInFolders: (bot) => !(options.chatOnly ?? []).includes(bot.id),
     refusal: refusalReason,
+    ready: (cwd) => !(options.notReady ?? []).includes(cwd),
     prime: (botId, cwd, signal) => new Promise<void>((end) => {
       const read = { botId, cwd, signal, end };
       reads.push(read);
@@ -120,6 +121,14 @@ describe("checkpoint seeds", () => {
     expect(read(host.reads)).toEqual([`bob:${other}`, `amy:${project}`]);
     host.reads[1]!.end();
     await host.seeds.settled();
+  });
+
+  it("never reads a folder on a drive macOS would ask about first, set or used at start-up", () => {
+    const project = folder("project");
+    const host = setup({ bots: [{ id: "bob", cwd: project, tasks: [{ threadId: "t1", updatedAt: Date.now() }] }], notReady: [project] });
+    host.set({ id: "amy", cwd: project });
+    host.runStartUp();
+    expect(read(host.reads)).toEqual([]);
   });
 
   it("reads one folder at a time, in the order they were set", async () => {

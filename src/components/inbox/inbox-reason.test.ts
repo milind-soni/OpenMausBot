@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { InboxRow } from "../../../shared/inbox";
 import { countsForYou, inboxGroup, inboxReason } from "../../../shared/inbox-reason";
 import { approvalRow, inboxView, messageRow, questionRow, reportRow, settledRow } from "@/testing/inbox-fixture";
-import { activityUnread, forYouCount, groupRows, listedRows, reasonOf, waitingCount } from "./inbox-view";
+import { activityUnread, forYouCount, groupRows, listedRows, reasonOf } from "./inbox-view";
 
 const line = (fields: Partial<InboxRow>): InboxRow => ({ ...messageRow, id: `line-${Math.random()}`, ...fields });
 
@@ -53,7 +53,6 @@ describe("For you and Activity", () => {
   it("counts only For you: an open ask, read or not, and an unread message; never finished work", () => {
     const view = inboxView();
     expect(forYouCount(view)).toBe(3);
-    expect(waitingCount(view), "the older count, kept for what still reads it, still counts the report").toBe(4);
     expect(countsForYou({ ...messageRow, unread: false })).toBe(false);
     expect(countsForYou(settledRow)).toBe(false);
     expect(forYouCount(inboxView([reportRow]))).toBe(0);

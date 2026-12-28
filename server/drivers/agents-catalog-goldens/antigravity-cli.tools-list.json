@@ -76,6 +76,9 @@
           "answers": {
             "type": "string"
           },
+          "amend": {
+            "type": "boolean"
+          },
           "files": {
             "type": "array",
             "items": {
@@ -203,6 +206,9 @@
         "properties": {
           "page": {
             "type": "integer"
+          },
+          "group_id": {
+            "type": "string"
           }
         }
       }
@@ -215,6 +221,9 @@
         "properties": {
           "thread_id": {
             "type": "string"
+          },
+          "archive": {
+            "type": "boolean"
           }
         }
       }
@@ -377,6 +386,9 @@
               },
               "effort": {
                 "type": "string"
+              },
+              "variant": {
+                "type": "string"
               }
             },
             "required": [
@@ -385,6 +397,9 @@
             ]
           },
           "report_back": {
+            "type": "boolean"
+          },
+          "helper": {
             "type": "boolean"
           }
         },
@@ -395,7 +410,7 @@
       }
     },
     {
-      "name": "burst",
+      "name": "swarm",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -600,6 +615,53 @@
       }
     },
     {
+      "name": "pin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
+          "widget": {
+            "type": "object"
+          },
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "size",
+          "widget"
+        ]
+      }
+    },
+    {
+      "name": "unpin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id"
+        ]
+      }
+    },
+    {
       "name": "post_to_room",
       "inputSchema": {
         "type": "object",
@@ -609,6 +671,9 @@
             "type": "string"
           },
           "message": {
+            "type": "string"
+          },
+          "thread_id": {
             "type": "string"
           },
           "attach_voice_note": {
@@ -624,6 +689,29 @@
         "required": [
           "group_id",
           "message"
+        ]
+      }
+    },
+    {
+      "name": "react",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message_id",
+          "emoji",
+          "on"
         ]
       }
     },
@@ -733,6 +821,42 @@
               "maxLength": 60
             }
           },
+          "renameTeams": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "to": {
+                  "type": "string",
+                  "maxLength": 60
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ]
+            }
+          },
+          "deleteEmptyTeams": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "sectionOrder": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
           "operations": {
             "type": "array",
             "items": {
@@ -804,6 +928,25 @@
                         "model"
                       ]
                     },
+                    "fallback": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "instanceId": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "instanceId",
+                          "model"
+                        ]
+                      }
+                    },
                     "mcpServers": {
                       "type": "array",
                       "items": {
@@ -821,8 +964,7 @@
           }
         },
         "required": [
-          "reason",
-          "operations"
+          "reason"
         ]
       }
     },
@@ -1270,7 +1412,8 @@
             "type": "string",
             "enum": [
               "list",
-              "events"
+              "events",
+              "script"
             ]
           },
           "trigger_id": {
@@ -1340,7 +1483,8 @@
                   "weekly",
                   "daily",
                   "interval",
-                  "cron"
+                  "cron",
+                  "event"
                 ]
               },
               "expression": {
@@ -1432,6 +1576,9 @@
               }
             }
           },
+          "automation_id": {
+            "type": "string"
+          },
           "event_config": {
             "type": "object"
           },
@@ -1443,6 +1590,9 @@
             ]
           },
           "timeout_minutes": {
+            "type": "integer"
+          },
+          "max_ai_runs_per_day": {
             "type": "integer"
           },
           "clear_timeout": {
@@ -1462,6 +1612,15 @@
             ]
           },
           "run_on_startup": {
+            "type": "boolean"
+          },
+          "script": {
+            "type": "string"
+          },
+          "script_args": {
+            "type": "object"
+          },
+          "clear_script": {
             "type": "boolean"
           },
           "app": {
@@ -1530,7 +1689,9 @@
               "file_changed",
               "process_running",
               "process_gone",
-              "bot_idle"
+              "bot_idle",
+              "thread_idle",
+              "thread_settled"
             ]
           },
           "url": {
@@ -1546,6 +1707,48 @@
             "type": "string"
           },
           "bot": {
+            "type": "string"
+          },
+          "others": {
+            "type": "array",
+            "maxItems": 9,
+            "items": {
+              "type": "object",
+              "properties": {
+                "thread": {
+                  "type": "string"
+                },
+                "request": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "thread"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ]
+          },
+          "thread": {
+            "type": "string"
+          },
+          "request": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "settled",
+              "succeeded"
+            ]
+          },
+          "automation_id": {
             "type": "string"
           },
           "follow_up": {
@@ -1581,6 +1784,34 @@
         },
         "required": [
           "id"
+        ]
+      }
+    },
+    {
+      "name": "automation_event",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "automation_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "automation_id",
+          "id",
+          "type"
         ]
       }
     },
@@ -1632,6 +1863,9 @@
           },
           "speakReplies": {
             "type": "boolean"
+          },
+          "picture": {
+            "type": "string"
           },
           "browserProfile": {
             "type": "string",

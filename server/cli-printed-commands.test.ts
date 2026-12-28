@@ -2,8 +2,10 @@
 import { describe, expect, it } from "vitest";
 
 import { parseArgs } from "./cli.ts";
-import { browserSignInLines, formatSessions, pairingBlock } from "./cli-pairing.ts";
+import { commandFor } from "./cli-invocation.ts";
+import { formatSessions, pairingBlock } from "./cli-pairing.ts";
 import { noRouteLines, reachLines } from "./cli-reach.ts";
+import { nextText } from "./cli-running.ts";
 import { HEADLESS_VERB_NAMES, routeCli, usage } from "./cli-usage.ts";
 
 const PLACEHOLDERS: Record<string, string> = {
@@ -38,13 +40,13 @@ describe("printed commands", () => {
     pairingBlock({ code: "ABCD-EFGH-JKLM", expiresAt: now + 600_000, chatOnly: false, link: null, localLink: "http://127.0.0.1:8799/pair#code=X", prefix: "openmausbot", now }),
     noRouteLines(8799, "openmausbot").join("\n"),
     reachLines("public-url", "https://maus.example.com", 8799, "openmausbot", { ok: false, kind: "unreachable", reason: "connection refused" }).join("\n"),
-    browserSignInLines("http://127.0.0.1:8799/pair#code=X", "X", now),
+    nextText(commandFor({ port: 8800, dataDir: "/tmp/omb" }), {}, undefined),
     formatSessions([{ id: "a1", label: "phone", scopes: ["client"], lastSeenAt: now, expiresAt: now }], now),
   ];
 
   it("finds the commands in what serve, pair and devices print", () => {
     const commands = outputs.flatMap(printedCommands);
-    expect(commands.map((words) => words[0])).toEqual(expect.arrayContaining(["pair", "serve", "account", "devices"]));
+    expect(commands.map((words) => words[0])).toEqual(expect.arrayContaining(["pair", "serve", "account", "devices", "chat", "setup"]));
     for (const words of commands) expect([words.join(" "), accepted(words)]).toEqual([words.join(" "), null]);
   });
 

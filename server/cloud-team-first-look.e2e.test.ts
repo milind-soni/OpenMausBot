@@ -11,7 +11,7 @@ type Bot = { id: string; threadId?: string; mainThreadId?: string; defaultBot?: 
 let fx: CloudSendFixture, team: CloudTeamFixture;
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-7", name: "Acme", engine: "" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-7", name: "Acme", alone: true, engine: "" } });
   team = fx.team!;
 }, hostTimeout(120_000));
 

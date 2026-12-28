@@ -22,10 +22,39 @@ describe("parseWhen", () => {
     expect(at("in 1 week")).toBe("2026-11-26T14:00:00.000Z");
   });
 
+  it.each([
+    ["9 a.m.", "09:00"],
+    ["9:15 P.M.", "21:15"],
+    ["12 a.m.", "00:00"],
+    ["12p.m.", "12:00"],
+  ])("reads %s before or after the day", (clock, expected) => {
+    expect(at(`tomorrow ${clock}`)).toBe(`2026-11-20T${expected}:00.000Z`);
+    expect(at(`${clock} tomorrow`)).toBe(at(`tomorrow ${clock}`));
+  });
+
+  it("keeps the clock limits with dotted time markers", () => {
+    expect(parseWhen("tomorrow 13 p.m.", NOW, "UTC").ok).toBe(false);
+    expect(parseWhen("tomorrow 9:60 a.m.", NOW, "UTC").ok).toBe(false);
+    expect(parseWhen("tomorrow 9 p.mx", NOW, "UTC").ok).toBe(false);
+  });
+
   it("takes an exact time with its own offset, whatever the zone", () => {
     expect(at("2026-11-21T09:00:00+01:00", "Asia/Kolkata")).toBe("2026-11-21T08:00:00.000Z");
     expect(at("2026-11-21T09:00Z", "America/New_York")).toBe("2026-11-21T09:00:00.000Z");
     expect(at("2026-11-21T09:00:00+0530")).toBe("2026-11-21T03:30:00.000Z");
+  });
+
+  it.each([
+    ["2026-11-21T09:00:45Z", "Asia/Kolkata", "2026-11-21T09:00:45.000Z"],
+    ["2026-11-21T09:00:45.123Z", "Asia/Kolkata", "2026-11-21T09:00:45.123Z"],
+    ["2026-11-21T09:00:45.5+0530", "UTC", "2026-11-21T03:30:45.500Z"],
+    ["2026-11-21T09:00:45.123456+01:00", "UTC", "2026-11-21T08:00:45.123Z"],
+    ["2026-11-21T09:00:45", "Asia/Kolkata", "2026-11-21T03:30:45.000Z"],
+    ["2026-11-21T09:00:45.12", "Europe/Berlin", "2026-11-21T08:00:45.120Z"],
+    ["2026-03-08T02:30:45.123", "America/New_York", "2026-03-08T07:30:45.123Z"],
+    ["2026-11-01T01:30:45.123", "America/New_York", "2026-11-01T05:30:45.123Z"],
+  ])("preserves exact timestamp precision for %s in %s", (when, zone, expected) => {
+    expect(at(when, zone)).toBe(expected);
   });
 
   it("reads a time without an offset in the person's zone", () => {

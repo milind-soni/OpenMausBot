@@ -7,7 +7,9 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 
 const drafts = new WeakMap<object, ReturnType<typeof createAboutMeDraft>>();
 
-export function EveryBotRules() {
+/** The rules as they are typed, saved a moment after each change and when the page closes. Null for someone who may not
+ * change them: the server sends them to nobody else. */
+export function useEveryBotRules() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const confirmed = state.config?.everyBotRules;
   let controller = drafts.get(dispatch);
@@ -22,8 +24,13 @@ export function EveryBotRules() {
   const { confirm, edit, flush } = controller;
   useEffect(() => { confirm(confirmed ?? ""); }, [confirm, confirmed]);
   useEffect(() => () => { void flush(); }, [flush]);
-  // The server sends the rules only to someone who may change them.
-  if (confirmed === undefined) return null;
+  return confirmed === undefined ? null : { value, status, edit, flush };
+}
+
+export function EveryBotRules() {
+  const rules = useEveryBotRules();
+  if (!rules) return null;
+  const { value, status, edit, flush } = rules;
 
   return (
     <div className="flex flex-col gap-1.5">

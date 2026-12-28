@@ -13,9 +13,10 @@ const started = new Map<string, string>();
 export const feedDraftThread = (groupId: string) => `feed-${groupId}`;
 
 /** A line written in the feed starts a thread of its own, made without becoming the room's current thread (that is
- * everyone's), opens it beside the feed, and is sent there; the room's usual responder answers it. Resolves to the new
- * thread, or null when it couldn't be made. */
-export async function startFeedThread(send: SendGroup, dispatch: (action: Action) => void, request: typeof api = api): Promise<string | null> {
+ * everyone's), opens it beside the feed unless `quiet`, and is sent there; the room's usual responder answers it. Resolves
+ * to the new thread, or null when it couldn't be made, which `failed` says. */
+export async function startFeedThread(send: SendGroup, dispatch: (action: Action) => void, request: typeof api = api,
+  { quiet = false, failed = t("room.feed.startFailed") }: { quiet?: boolean; failed?: string } = {}): Promise<string | null> {
   let threadId = send.sendId ? started.get(send.sendId) : undefined;
   if (!threadId) {
     try {
@@ -26,11 +27,11 @@ export async function startFeedThread(send: SendGroup, dispatch: (action: Action
     } catch (error) {
       send.onError?.();
       const restarting = error instanceof ApiError && error.body?.code === "restarting";
-      dispatch({ type: "error", message: restarting ? error.message : t("room.feed.startFailed") });
+      dispatch({ type: "error", message: restarting ? error.message : failed });
       return null;
     }
   }
-  dispatch(openFeedThread(send.groupId, threadId));
+  if (!quiet) dispatch(openFeedThread(send.groupId, threadId));
   dispatch({ ...send, threadId });
   return threadId;
 }

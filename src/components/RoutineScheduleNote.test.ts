@@ -33,6 +33,7 @@ describe("the note's way to My Cloud", () => {
     vi.doMock("./ProIntroduction", () => ({ useCloudPlan: () => ({ view: { kind: "paid", label: "Pro", checking: false }, account: { machine: { status: "ready" } } }) }));
     vi.doMock("./onboarding/WelcomeGate", () => ({ localDesktopPage: () => true }));
     vi.doMock("@/lib/brand", () => ({ brandStatus: () => ({ source: "default" }), productName: () => "MausBot" }));
+    vi.doMock("./automations/cloud-offered", () => ({ useCloudOffered: () => false }));
     const { RoutineScheduleNote } = await import("./RoutineScheduleNote");
     const html = renderToStaticMarkup(createElement(RoutineScheduleNote));
     expect(html.replace(/<[^>]+>/g, "")).toContain("To run routines 24/7, create them in the Cloud. Open the Cloud");
@@ -52,6 +53,6 @@ describe("the note's way to My Cloud", () => {
     find(tree)!.props.onClick();
     expect(connectHome).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
-    vi.doUnmock("@/state/store"); vi.doUnmock("./ProIntroduction"); vi.doUnmock("./onboarding/WelcomeGate"); vi.doUnmock("@/lib/brand");
+    vi.doUnmock("@/state/store"); vi.doUnmock("./ProIntroduction"); vi.doUnmock("./onboarding/WelcomeGate"); vi.doUnmock("@/lib/brand"); vi.doUnmock("./automations/cloud-offered");
   });
 });

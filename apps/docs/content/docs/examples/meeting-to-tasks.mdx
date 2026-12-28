@@ -1,0 +1,37 @@
+---
+title: Meeting notes to tasks
+description: Turn a transcript or rough notes into decisions and to-dos.
+---
+
+The call ends, and your notes say “tom ok w 14 mar”. By Monday nobody remembers who promised what. Paste them into a chat while the call is still fresh.
+
+<ChatDemo scene="minutes" />
+
+## Set it up
+
+<Steps>
+<Step>
+Paste your notes, or attach the transcript, with this message. Typos are fine. **Meeting notes** in [Templates](/docs/bots/create#start-from-a-template) is made for it.
+
+<Prompt to="Minutes" face="minutes">Turn these notes into decisions and to-dos. For each to-do, say who, what and by when. Mark anything unclear, and don’t make up names or dates.</Prompt>
+</Step>
+<Step>
+Settle the lines marked “unclear”, then ask for the next step.
+</Step>
+</Steps>
+
+<Shot name="example-meeting" alt="Rough notes from a call, and the bot’s answer: what was decided, and a table of who does what by when" />
+
+## Make it yours
+
+<Prompts>
+<Prompt>Add my to-dos to Trello.</Prompt>
+<Prompt>Draft the follow-up email to Tom.</Prompt>
+<Prompt>Remind me about the deposit on Thursday.</Prompt>
+</Prompts>
+
+## Good to know
+
+- It works from text. If you have a recording, get its transcript first.
+- Trello, Asana, Notion and Linear work once you [connect them](/docs/connected-apps).
+- A bot with a [cloud desktop](/docs/computers/cloud-desktop) can sit in on the call itself. Send it a Google Meet, Teams or Jitsi link and “Join this meeting and take notes.” Everyone in the call is told it’s there.

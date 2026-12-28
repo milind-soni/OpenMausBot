@@ -90,14 +90,18 @@ async function readSide(ctx: Context, deps: WhatChangedDeps, file: string, origi
   if (info.size > WHAT_CHANGED_FILE_MAX_BYTES) return { error: WHAT_CHANGED_MESSAGES.tooLarge, status: 413 };
   const bytes = await readContained(found.target, found.root).catch(() => null);
   if (!bytes) return missing(file);
-  if (bytes.includes(0)) return { error: WHAT_CHANGED_MESSAGES.notText, status: 415 };
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
+    : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : null;
+  if (!utf16 && bytes.includes(0)) return { error: WHAT_CHANGED_MESSAGES.notText, status: 415 };
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    text = new TextDecoder(utf16 ?? "utf-8", { fatal: true }).decode(bytes);
   } catch {
+    if (utf16) return { error: WHAT_CHANGED_MESSAGES.notText, status: 415 };
     // Notes saved by Windows apps are often Windows-1252, not UTF-8.
     text = new TextDecoder("windows-1252").decode(bytes);
   }
+  if (text.includes("\0")) return { error: WHAT_CHANGED_MESSAGES.notText, status: 415 };
   return { text, ...(found.notKept ? { notKept: true as const } : {}) };
 }
 

@@ -11,7 +11,8 @@ import { MESSAGE_FILE_MAX_BYTES } from "../message-file.ts";
 import { augmentedPath } from "../env-path.ts";
 import { mcpCommandEnvironment } from "../mcp-environment.ts";
 import { cloudHomeConfigured } from "../cloud-home.ts";
-import { killCliTree, spawnCli } from "../procs.ts";
+import { spawnCli } from "../procs.ts";
+import { stdioServerStops } from "./mcp-stdio-stop.ts";
 import { AGENTS_TOOL_ALIASES } from "../../shared/agents-tool-names.ts";
 import { bridgedCallTarget, unbridgedServer } from "./agents-bridge.ts";
 import { tryCreateDirectMcpClient, type ChatMcpTransport } from "./chat-direct-mcp.ts";
@@ -39,7 +40,7 @@ import { allowsTool, canUseMcpServer, parseToolScope, type ToolScope } from "../
 import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { CHAT_TOOL_LIMIT, type ToolBudget } from "../../shared/tool-budget.ts";
 
-export { chatToolNotices, joinLateChatTools, mergedServersNotice, refitChatTools, searchedServersNotice, toolLimitNotices, trimmedToolsNotice } from "./chat-mcp-notices.ts";
+export { chatToolNotices, joinLateChatTools, refitChatTools, toolLimitNotices, trimmedToolsNotice } from "./chat-mcp-notices.ts";
 
 export interface ChatToolDefinition {
   type: "function";
@@ -61,6 +62,8 @@ export interface TrimmedChatMcpServer { server: string; listed: number; of: numb
 export interface ChatToolSession {
   definitions: ChatToolDefinition[];
   skipped: SkippedChatMcpServer[];
+  /** The configured servers that did not start so far, also those the turn has not joined yet. */
+  failedToStart: readonly string[];
   trimmed: TrimmedChatMcpServer[];
   merged: MergedChatMcpServers[];
   budget: ToolBudget;
@@ -102,9 +105,16 @@ const STARTUP_TIMED_OUT = "MCP startup timed out";
 const REQUEST_TIMED_OUT = "MCP request timed out; execution outcome may be uncertain";
 /** How much of a server's stderr is kept, and how much of its last line is ever shown. */
 const STDERR_TAIL_CHARS = 4_000, STDERR_LINE_CHARS = 300;
+
+/** How the child ended: a signal (SIGKILL) or an exit code says whether it was killed from outside or stopped on its
+ * own, which the stderr tail cannot say when a signal left it empty. */
+export function mcpExitStatus(code: number | null, signal: NodeJS.Signals | null): string {
+  const how = signal ?? (code !== null ? `code ${code}` : "");
+  return how ? ` (${how})` : "";
+}
 /** Built-ins a turn can go on without, saying so. A turn can't run without the agents server, nor without a Local VM it
  * was given (mountChatTools `mustHave`). */
-const OPTIONAL_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER, "data", "email", "device"]);
+const OPTIONAL_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER, "data", "email", "device", "icloudcalendar"]);
 /** Built-ins always listed up front: what a computer-use turn acts through, and the connected apps' own search and run tools. */
 const CORE_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER]);
 /** Optional built-in stdio proxies eligible for cached lazy spawn (spawned only on first tools/call). */
@@ -188,6 +198,7 @@ export class ChatMcpClient {
   private readonly frameBytes: number;
   private child: ReturnType<typeof spawnCli>;
   private buffer = "";
+  private bufferBytes = 0;
   private nextId = 1;
   private frames = 0;
   private closed = false;
@@ -196,6 +207,7 @@ export class ChatMcpClient {
   private cleanup?: { elapsed: number; stopped: boolean };
   private stderrTail = "";
   private readonly configured: string[];
+  private readonly server: Server;
   /** Where a failed start stopped, for the log line that reports it. */
   startupPhase?: string;
   private pending = new Map<number, { method: string; cancel(): void; resolve(value: unknown): void; reject(error: Error, matched?: boolean): void }>();
@@ -203,6 +215,7 @@ export class ChatMcpClient {
   /** `configured`: a server the person set up, whose own environment passes the bot box as theirs. */
   constructor(server: Server, computerUse = false, configured = false) {
     this.frameBytes = computerUse ? 32 * 1024 * 1024 : FRAME_BYTES;
+    this.server = server;
     this.configured = Object.values(server.env).filter((value) => value.length >= 6);
     try {
       // The desktop shell inherits Finder's bare PATH, where `npx`-style servers cannot find `node`.
@@ -216,8 +229,8 @@ export class ChatMcpClient {
     this.child.stderr.on("data", (chunk: Buffer | string) => { this.stderrTail = `${this.stderrTail}${chunk}`.slice(-STDERR_TAIL_CHARS); });
     this.child.on("error", () => this.fail(new Error("MCP server could not start; check its command and installation")));
     // "close" follows the last of its output, so what it said on the way out is read first; a helper still holding stderr doesn't hold this up.
-    this.child.on("exit", () => {
-      const stop = () => this.fail(new Error(`MCP server exited before the session closed.${this.lastWords()}`));
+    this.child.on("exit", (code, signal) => {
+      const stop = () => this.fail(new Error(`MCP server exited before the session closed${mcpExitStatus(code, signal)}.${this.lastWords()}`));
       this.child.once("close", stop);
       setTimeout(stop, 200).unref();
     });
@@ -253,9 +266,8 @@ export class ChatMcpClient {
     this.closed = true;
     this.pending.clear();
     this.buffer = "";
-    // Windows reaps the tree via taskkill /T, which can exceed shorter budgets on a loaded machine;
-    // elsewhere the budget is the TERM grace before KILL, not a verdict race, so it stays short.
-    this.closing = killCliTree(this.child, process.platform === "win32" ? 15_000 : 5_000).catch(() => false).then((stopped) => {
+    this.bufferBytes = 0;
+    this.closing = stdioServerStops.stop(this.child, this.server).then((stopped) => {
       this.cleanup = { elapsed: Math.round(performance.now() - started), stopped };
       if (stopped) return;
       if (!inFlight) {
@@ -277,6 +289,13 @@ export class ChatMcpClient {
   private onData(chunk: string): void {
     if (this.closed) return;
     this.buffer += chunk;
+    // A chunk with no line end only grows the frame: count its bytes alone, since rescanning the whole buffer for each
+    // chunk of a frame tens of megabytes long is quadratic (seconds of this thread for one big screenshot).
+    if (!chunk.includes("\n")) {
+      this.bufferBytes += Buffer.byteLength(chunk);
+      if (this.bufferBytes > this.frameBytes) this.fail(new Error("MCP response exceeds the frame limit"));
+      return;
+    }
     let newline: number;
     while ((newline = this.buffer.indexOf("\n")) !== -1) {
       const line = this.buffer.slice(0, newline);
@@ -303,7 +322,8 @@ export class ChatMcpClient {
       else if (!("result" in message)) entry.reject(new Error("MCP response has no result"), true);
       else entry.resolve(message.result);
     }
-    if (Buffer.byteLength(this.buffer) > this.frameBytes) this.fail(new Error("MCP response exceeds the frame limit"));
+    this.bufferBytes = Buffer.byteLength(this.buffer);
+    if (this.bufferBytes > this.frameBytes) this.fail(new Error("MCP response exceeds the frame limit"));
   }
 
   async call(method: string, params: unknown, signal: AbortSignal, timeout: number, keepOnRefusal = false, startupMs?: number, keepOnTimeout = false): Promise<unknown> {
@@ -541,6 +561,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   if (integrations?.composioOwn && eligible(OWN_APPS_SERVER)) servers.push([OWN_APPS_SERVER, integrations.composioOwn]);
   if (integrations?.data && eligible("data")) servers.push(["data", integrations.data]);
   if (integrations?.email && eligible("email")) servers.push(["email", integrations.email]);
+  if (integrations?.icloudcalendar && eligible("icloudcalendar")) servers.push(["icloudcalendar", integrations.icloudcalendar]);
   if (integrations?.device && eligible("device")) servers.push(["device", integrations.device]);
   // A failed mount of an optional built-in is skipped like a configured server's, which the model is told about, so one
   // dead helper can't fail every later turn. (CLI engines already drop them and go on.)
@@ -575,7 +596,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   for (const group of firstOf.values()) if (group.same.length) merged.push(group);
   if (servers.length - builtIns > MAX_MCP_SERVERS_TOTAL) throw new Error(`MCP server count exceeds the ${MAX_MCP_SERVERS_TOTAL}-server limit`);
   const clients: ChatMcpTransport[] = [];
-  const skipped: SkippedChatMcpServer[] = [];
+  const skipped: SkippedChatMcpServer[] = [], failedToStart: string[] = [];
   const trimmed: TrimmedChatMcpServer[] = [];
   const started = new Map<string, ChatMcpTransport>();
   // By mount index too: a configured server may share a built-in's name, and a failed mount closes only its own client.
@@ -808,7 +829,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       if (mounts[index] === undefined && (index < builtIns || waitAll || waited(index)) === first) mounts[index] = index < builtIns ? start(index) : slot(() => start(index));
     }
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },
-      (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; }).then(() => options.onSettled?.(servers[index]![0])));
+      (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; if (index >= builtIns && !closed && !signal.aborted) failedToStart.push(servers[index]![0]); }).then(() => options.onSettled?.(servers[index]![0])));
     await Promise.all(settled.filter((_, index) => waitAll || waited(index)));
     const rest = settled.filter((_, index) => !(waitAll || waited(index)));
     if (rest.length && options.graceMs) await settledWithin(Promise.all(rest), options.graceMs, signal);
@@ -944,7 +965,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     return { ok: true, text: HOST_COMPUTER_READY };
   };
   return {
-    definitions, skipped, trimmed, merged, budget, validate, view, isReadOnly, close,
+    definitions, skipped, failedToStart, trimmed, merged, budget, validate, view, isReadOnly, close,
     listedServers: () => [...new Set([...registered.values()].map((tool) => tool.server))],
     async refit(limit) {
       if (closed || signal.aborted) throw new ChatToolSessionError("MCP session closed");

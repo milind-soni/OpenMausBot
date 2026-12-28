@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { GrokDriver } from "./grok.ts";
@@ -88,6 +89,7 @@ describe("GrokDriver turns (fake fetch)", () => {
     await instance.adapter.sendTurn({ threadId, text: "hi" });
     await recorder.until((event) => event.type === "turn.completed");
 
+    await flushNativeLog(threadId);
     const entries = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")
       .trim()
       .split("\n")

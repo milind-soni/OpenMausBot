@@ -13,7 +13,7 @@ export const LOCAL_SCHEME_REFUSAL = "This browser opens websites only: files and
 /** Any string in a call's arguments that names a local scheme, however deep. */
 function namesLocal(value: unknown, depth = 0): boolean {
   if (typeof value === "string") return LOCAL_SCHEME.test(value);
-  if (depth > 4 || !value || typeof value !== "object") return false;
+  if (depth > MAX_DEPTH || !value || typeof value !== "object") return false;
   return Object.values(value as Record<string, unknown>).some((item) => namesLocal(item, depth + 1));
 }
 

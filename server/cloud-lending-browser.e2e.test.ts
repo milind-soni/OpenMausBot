@@ -45,7 +45,7 @@ let locked = false;
 let idle: number | null = null;
 let leaseUrl = "";
 let signedIn = true;
-let driver: { mcpCommand: string; mcpArgs: string[]; mcpEnv: Record<string, string> } | { mode: "unavailable"; reason: string };
+let driver: { mcpCommand: string; mcpArgs: string[]; mcpEnv: Record<string, string>; requestMs?: number } | { mode: "unavailable"; reason: string };
 const channel = { lose: null as null | "answer" | "poll", lost: 0, abandoned: [] as AbortController[] };
 
 async function api(method: string, path: string, options: { body?: unknown; token?: string } = {}) {
@@ -151,6 +151,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   cloud = spawn(process.execPath, ["--import", offlinePrelude, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home, USERPROFILE: home, OMB_DATA_DIR: dataDir, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
       OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
@@ -303,18 +304,25 @@ it("a quarantined driver says how to restore it; restored, the next action works
   expect((await screenCall("get_desktop_state")).isError).toBeFalsy();
 }, hostTimeout(30_000));
 
-it("a poll whose answer is lost on the network still delivers its job, once", async () => {
-  const started = Date.now(), lost = channel.lost;
-  channel.lose = "answer";
+// The poll already in flight answers the first call, so the very next poll is the one the network loses; without that
+// call, the loss waited out the server's 20 s poll hold first.
+async function losePoll(how: "answer" | "poll") {
+  const lost = channel.lost;
+  channel.lose = how;
+  expect((await screenCall("get_desktop_state")).isError).toBeFalsy();
   await expect.poll(() => channel.lost, { timeout: 25_000 }).toBe(lost + 1);
+}
+
+it("a poll whose answer is lost on the network still delivers its job, once", async () => {
+  const started = Date.now();
+  await losePoll("answer");
   await launchAndRead();
   expect(Date.now() - started).toBeLessThan(35_000);
 }, hostTimeout(60_000));
 
 it("a dead poll the server still holds neither blocks the reconnecting PC nor takes its job", async () => {
-  const started = Date.now(), lost = channel.lost;
-  channel.lose = "poll";
-  await expect.poll(() => channel.lost, { timeout: 25_000 }).toBe(lost + 1);
+  const started = Date.now();
+  await losePoll("poll");
   await launchAndRead();
   expect(Date.now() - started).toBeLessThan(35_000);
 }, hostTimeout(60_000));
@@ -332,8 +340,14 @@ it("lending paused on the PC reads as offline, and resumes by itself", async () 
 }, hostTimeout(60_000));
 
 it("a driver that stops answering ends the action in one sentence, and the next action starts a fresh driver", async () => {
+  // The driver running now waits 30 s for an answer: end it, so the next action starts one that waits 3 s.
+  const working = driver;
+  screen.set("exit");
+  await screenCall("get_desktop_state");
+  driver = { ...working as Exclude<typeof driver, { mode: string }>, requestMs: hostTimeout(3_000) };
   screen.set("hang");
   const hung = await screenCall("get_desktop_state");
+  driver = working;
   expect(hung.isError).toBe(true);
   expect(said(hung)).toMatch(/^Computer control stopped\. An action already admitted by the driver may have completed\./);
   screen.set("normal");

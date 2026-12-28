@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -45,6 +45,16 @@ describe("board.json", () => {
       writeFileSync(file, text);
       expect(readBoardFile(file), text).toEqual({ items: [], repeats: [] });
     }
+  });
+
+  it("leaves out an item whose stored labels break the input contract, and keeps the rest", () => {
+    const file = fileIn();
+    mkdirSync(join(file, ".."), { recursive: true });
+    const badKey = { ...ITEM, threadId: "t2", labels: { "Bad Key!": "x" } };
+    const badValue = { ...ITEM, threadId: "t3", labels: { area: "x".repeat(81) } };
+    const tooMany = { ...ITEM, threadId: "t4", labels: Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`k${i}`, "v"])) };
+    writeFileSync(file, JSON.stringify({ version: 1, items: [ITEM, badKey, badValue, tooMany], repeats: [] }));
+    expect(readBoardFile(file).items).toEqual([ITEM]);
   });
 
   it("leaves out an item that does not parse and keeps the rest, with fields a newer version added", () => {

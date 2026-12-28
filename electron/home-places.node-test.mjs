@@ -118,6 +118,20 @@ test("a listed name never renames a place that isn't home at the machine's addre
   assert.equal(w.state.environments[0].name, "Saved by hand");
 });
 
+test("a name nobody chose in the setup sheet never hides the one the Admin lists, as the person's other devices show it", () => {
+  let record = null;
+  const look = createCloudLook({ store: { read: () => record, write: (value) => { record = value; } }, accountId: () => "acct-1", homeEntry: () => null, saveEntry: () => {} });
+  look.save("My Cloud", "blue");
+  const w = world({ homeName: (name) => look.homeName(name) });
+  w.places.sync(withHome("Freedom Fox"));
+  assert.equal(w.state.environments[0].name, "Freedom Fox", "named in the Admin before this app first saw it");
+  w.places.sync(withHome("Studio"));
+  assert.equal(w.state.environments[0].name, "Studio", "and followed from there");
+  record = { accountId: "acct-1", name: "My Cloud", color: "blue", listed: "Freedom Fox" };
+  w.places.sync(withHome("Freedom Fox"));
+  assert.equal(w.state.environments[0].name, "Freedom Fox", "a computer that already kept My Cloud over it is put right");
+});
+
 test("the name chosen while setting up My Cloud stays when the Admin lists it under its own name, until it is renamed there", () => {
   let listed = null, record = null;
   const look = createCloudLook({ store: { read: () => record, write: (value) => { record = value; } }, accountId: () => "acct-1", homeEntry: () => null, saveEntry: () => {}, listedName: () => listed });

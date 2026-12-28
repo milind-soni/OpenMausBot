@@ -43,7 +43,7 @@ export const FIT_SLACK = 8;
 /** Margin a frame keeps from the bitmap's edge for antialiasing, viewBox units. */
 export const FIT_PAD = 1;
 /** How far a fluffy coat's pile reaches past the frame's flat bounds, viewBox units. */
-const PILE_MARGIN = 3;
+const PILE_MARGIN = 7;
 
 /**
  * The square to lay the bitmap out over: `prev` while it still holds `b`, else `prev` grown to

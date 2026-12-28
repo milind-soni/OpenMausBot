@@ -14,9 +14,10 @@ import { CustomAcpDriver } from "./acp/custom.ts";
 import { HermesAgentDriver } from "./acp/hermes.ts";
 import { DeepSeekAgentDriver } from "./acp/deepseek.ts";
 import { ClineAgentDriver } from "./acp/cline.ts";
-import { CopilotAgentDriver } from "./acp/copilot.ts";
+import { CopilotAgentDriver } from "./copilot/driver.ts";
 import { CommandCodeAgentDriver } from "./acp/command-code.ts";
 import { MinimaxCodeAgentDriver } from "./acp/minimax-code.ts";
+import { QoderAgentDriver } from "./acp/qoder.ts";
 import { KiroAgentDriver } from "./acp/kiro.ts";
 import { DevinAgentDriver } from "./acp/devin.ts";
 import { OmpAgentDriver } from "./acp/omp.ts";
@@ -46,6 +47,7 @@ export const BUILT_IN_DRIVERS: readonly AnyProviderDriver[] = [
   CopilotAgentDriver,
   CommandCodeAgentDriver,
   MinimaxCodeAgentDriver,
+  QoderAgentDriver,
   KiroAgentDriver,
   DevinAgentDriver,
   OmpAgentDriver,

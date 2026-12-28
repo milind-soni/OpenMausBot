@@ -117,6 +117,18 @@ describe("the connector's connection to MausBot", () => {
       "This code isn't valid anymore: a code works once, for one hour. Make a new one in MausBot and run the install command again.");
   });
 
+  it("refuses a redirect answer to enrolment instead of replaying the one-time code to another server", async () => {
+    const admin = await fakeAdmin();
+    const seen: Array<RequestInit["redirect"]> = [];
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push(init?.redirect);
+      if (String(url).includes("/enroll")) throw new TypeError("fetch failed: redirect");
+      return new Response(null, { status: 500 });
+    }) as typeof fetch;
+    await expect(enroll({ admin: admin.origin, code: admin.mintCode(), host, connector, fetch: fetchImpl })).rejects.toThrow(/can't reach MausBot/);
+    expect(seen).toEqual(["error"]);
+  });
+
   it("drops a connection whose hello no key it pinned signed, and never takes a job on it", async () => {
     const admin = await fakeAdmin();
     const record = await enroll({ admin: admin.origin, code: admin.mintCode(), host, connector });

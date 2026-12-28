@@ -18,18 +18,15 @@ import {
 } from "./cursor-face-data"
 import {
   BLEND_OMEGA, COMPACT_MASCOT_PX, FRAME_SLACK_MS, GLYPH_EASE_MS, HOVER_BLINK_MS, MOTION, PoseBlend, REST_POSE, VIEW_SPAN, blinkOpenness, bodyPose,
-  bodyTransform, faceTravelUnits, frameFloorMs, loopSeed, morphUnitsPerMs, nextFrameAt, nextMascotFrame, poseTransform, restPose, specularTransform, type BodyMotion,
+  faceTravelUnits, frameFloorMs, loopSeed, morphUnitsPerMs, nextFrameAt, nextMascotFrame, poseTransform, restPose, specularTransform, type BodyMotion,
 } from "./mascot-motion"
 import { mascotClock, put, usePrefersReducedMotion, type MascotTicket } from "./mascot-clock"
 
-export { MOTION, bodyTransform, type BodyMotion }
 export {
   EXPRESSIONS,
   EXPRESSION_COUNT,
   FACE_BOX,
   FACE_CENTRE,
-  GAZE,
-  GAZE_TRAVEL,
   MOUTHS,
   MOUTH_STROKE,
   mouthFrame,
@@ -440,13 +437,6 @@ const BLINK = {
   dragging: [2200, 4500],
   "powering-down": null,
 } satisfies Record<CursorState, [number, number] | null>
-
-export const STATE_GROUPS = {
-  "Cycle de vie": ["sleeping", "waking", "idle", "listening", "thinking", "searching", "working"],
-  "Réactions": ["excited", "surprised", "suspicious", "angry", "drowsy", "happy", "curious", "confused", "bored", "proud", "shy", "sad", "laughing", "scared", "playful", "celebrate"],
-  "Morphes agent": ["orbit", "radar", "progress"],
-  "Cycle produit": ["spawning", "humming", "loading", "dictating", "writing", "sending", "receiving", "uploading", "notifying", "alerting", "dragging", "bouncing", "powering-down"],
-} satisfies Record<string, CursorState[]>
 
 const isCursorState = (state: string): state is CursorState => state in POOLS
 export const CURSOR_STATES = Object.keys(POOLS).filter(isCursorState)

@@ -165,9 +165,11 @@ it("refuses a bot's post_to_room that tags the shared name, with each bot's id, 
   expect(refused!.content![0]!.text).toBe(`2 bots in the room "Launch" are named "Marlowe", so nothing was posted: Marlowe, Analyst (id ${analyst.id}); `
     + `Marlowe, Chief of Staff (id ${chief.id}). Post it again with the id of the one you mean in mention_ids.`);
   expect(posted!.isError).toBeFalsy();
-  const lines = await transcript();
+  const tasks = ((await team.as(olive, "GET", "/api/bots?messages=0")).body.groups as Array<{ id: string; tasks: Array<{ threadId: string }> }>)
+    .find((group) => group.id === room.id)!.tasks;
+  const lines = (await Promise.all(tasks.map(async (task) => ((await team.as(olive, "GET", `/api/threads/${task.threadId}/messages?limit=200`)).body.messages ?? []) as Message[]))).flat();
   expect(lines.filter((message) => message.text === UPDATE).map((message) => message.from?.botId)).toEqual([lead.id]);
-  expect(lines.length).toBe(before.posts + 1);
+  expect((await transcript()).length).toBe(before.posts);
   expect({ analyst: ran(analyst), chief: ran(chief) }).toEqual({ analyst: before.analyst, chief: before.chief });
 }, hostTimeout(120_000));
 

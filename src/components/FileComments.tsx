@@ -3,6 +3,7 @@ import { Check, MessageSquarePlus, Send, Undo2, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { storeDraftPart, storedDraftPart } from "@/lib/drafts";
+import { imeComposing } from "@/lib/send-key";
 import { cellBlock, inCellBlock } from "@/lib/sheet-cells";
 import { addFileComment, queueFileComments, reattachFileComments, removeFileComment, setFileCommentStatus, useFileComments } from "@/lib/pointed-chips";
 import { useOptionalStoreRef } from "@/state/store-ref";
@@ -359,6 +360,10 @@ export function FileCommentLayer({ threadId, path, source, children }: { threadI
           <textarea ref={noteField} value={note} rows={2} maxLength={FILE_COMMENT_LIMITS.note} aria-label={t("fileComments.notePlaceholder")} placeholder={t("fileComments.notePlaceholder")}
             onChange={(event) => setNote(event.target.value)}
             onKeyDown={(event) => {
+              if (imeComposing(event.nativeEvent)) {
+                event.stopPropagation();
+                return;
+              }
               if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();

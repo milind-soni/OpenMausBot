@@ -32,6 +32,20 @@ describe("plain file paths", () => {
     expect(links("Run `npm test` in `src`.")).toEqual([]);
   });
 
+  it("links a relative backtick path with a directory, but not prose fragments or bare names", () => {
+    expect(links("`pvh001-26/manual-wordpress-2026-12-21/`")).toEqual(["pvh001-26/manual-wordpress-2026-12-21/"]);
+    expect(links("`pvh001-26/manual-wordpress-2026-12-21/Manual-do-painel.pdf`")).toEqual(["pvh001-26/manual-wordpress-2026-12-21/Manual-do-painel.pdf"]);
+    expect(links("`Manual-do-painel.pdf`")).toEqual([]);
+    expect(links("`src/a.b.test.ts`")).toEqual(["src/a.b.test.ts"]);
+    expect(links("`docs/100%#a?.md`")).toEqual(["docs/100%25%23a%3F.md"]);
+    expect(links("`file:docs/a.md`")).toEqual([]);
+    expect(links("`custom:folder/`")).toEqual([]);
+    expect(links("`and/or`")).toEqual([]);
+    expect(links("`src`")).toEqual([]);
+    expect(links("`npm test`")).toEqual([]);
+    expect(links("`https://example.com/docs/guide.md`")).toEqual([]);
+  });
+
   it("reads a POSIX path's Markdown escapes as escapes", () => {
     expect(links(String.raw`Saved /tmp/out/my\_notes.md`)).toEqual(["/tmp/out/my_notes.md"]);
   });

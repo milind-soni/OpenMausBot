@@ -5,6 +5,7 @@ import { modelOptionLabel } from "./model-label";
 import { filterCustomModels, partitionCustomModels, suggestedModels } from "./custom-models";
 import { engineDisplayName, isCustomOnly, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail } from "./engine-rail";
 import { favoriteKey, favoriteModels, favoritesFirst, splitFavorites } from "./favorite-models";
+import { hiddenModels, modelBaseId, splitHiddenModels } from "./hidden-models";
 import { localModelDetail } from "./local-model";
 import { displayModelLabel, shortModelLabel } from "./model-friendly";
 import { choiceIsSelected, modelChoices, takesTypedModels, type ModelChoice } from "./model-choices";
@@ -12,6 +13,7 @@ import { choiceIsSelected, modelChoices, takesTypedModels, type ModelChoice } fr
 export type ModelOption = InstanceInfo["models"]["options"][number];
 
 export const SIMPLE_SEARCH_AFTER = 12;
+export const PAGED_SEARCH_AFTER = 8;
 export const CURRENT_GROUP_SUGGESTIONS = 4;
 export const GROUP_SUGGESTIONS = 3;
 
@@ -54,6 +56,7 @@ export interface MenuGroup {
 
 export interface MenuCurrent {
   instance?: InstanceInfo;
+  model?: string;
   label: string;
   title: string;
   meta?: string;
@@ -68,11 +71,25 @@ export interface MenuFavorite {
   row: MenuModelRow;
 }
 
+export interface MenuAi {
+  instance: InstanceInfo;
+  label: string;
+  current: boolean;
+  /** Why it cannot be switched to as it is: it needs setting up or signing in, is managed, or lists no model. */
+  meta?: string;
+  /** The model switching to it selects: its default, else its first. Left out when it has to be set up first. */
+  pick?: string;
+}
+
 export interface SimpleMenu {
   current: MenuCurrent | null;
+  /** Every listed AI, for the page that switches between them. */
+  ais: MenuAi[];
   follow: boolean;
   /** Starred models from every provider, newest first, shown above the provider groups. */
   favorites: MenuFavorite[];
+  /** Models hidden on this device, offered at the bottom for a one-click return. */
+  hidden: MenuFavorite[];
   groups: MenuGroup[];
   search: boolean;
   query: string;
@@ -93,8 +110,14 @@ export interface SimpleMenuInput {
   probing: ReadonlySet<string>;
   loading: boolean;
   refreshing?: string | null;
+  /** The menu shows one AI's models at a time, the selected AI's: only those decide whether there is a search box. */
+  paged?: boolean;
   hiddenSignedOut?: number;
   hiddenSignInForOwn?: ReadonlySet<string>;
+  /** Models hidden on this device. */
+  hidden?: ReadonlySet<string>;
+  /** A menu with no reasoning row of its own lists one row per Antigravity thinking level, so the level stays selectable. */
+  expandVariants?: boolean;
 }
 
 export function providerName(instance: InstanceInfo): string {
@@ -104,11 +127,11 @@ export function providerName(instance: InstanceInfo): string {
   return engineDisplayName(instance).replace(/\s*\((?:API key|API|chave de API)\)$/i, "") || engineDisplayName(instance);
 }
 
+/** Antigravity's thinking level, named beside its model: the menu lists each model once and takes the level in its
+ * reasoning row, so the closed picker is where a pick shows. Any other engine keeps the model's name alone. */
 export function variantSuffix(instance: InstanceInfo | undefined, model: string, variant?: string): string {
-  const option = instance?.models.options.find((candidate) => candidate.id === model);
-  if (!instance || !option || variant === undefined) return "";
-  const listed = modelChoices(instance, [option]).some((choice) => choice.variant === variant);
-  const label = listed ? option.variants?.find((candidate) => candidate.id === variant)?.label : undefined;
+  if (instance?.driverKind !== "antigravityAgent" || variant === undefined) return "";
+  const label = instance.models.options.find((candidate) => candidate.id === model)?.variants?.find((candidate) => candidate.id === variant)?.label;
   return label ? ` · ${label}` : "";
 }
 
@@ -118,6 +141,12 @@ export function modelName(instance: InstanceInfo | undefined, model: string, var
   return displayModelLabel(modelOptionLabel(option), providerName(instance), option.custom) + variantSuffix(instance, model, variant);
 }
 
+/** A model's name beside its AI's logo, which stands for the provider's word: "Claude Sonnet 5.5" reads "Sonnet 5.5". */
+export function nameBesideMark(instance: InstanceInfo | undefined, name: string): string {
+  const brand = instance ? `${providerName(instance)} ` : "";
+  return brand.length > 1 && name.startsWith(brand) ? name.slice(brand.length) : name;
+}
+
 export function repeatedModelLabels(options: readonly ModelOption[]): Set<string> {
   const seen = new Set<string>();
   const repeated = new Set<string>();
@@ -125,11 +154,22 @@ export function repeatedModelLabels(options: readonly ModelOption[]): Set<string
   return repeated;
 }
 
-function listedModels(instance: InstanceInfo) {
+function listedModels(instance: InstanceInfo, expandVariants: boolean, hidden: ReadonlySet<string>, keepId?: string) {
   const signedOut = !isCustomOnly(instance) && needsSignIn(instance);
-  const own = signedOut ? [] : modelChoices(instance, instance.models.options.filter((option) => !option.custom));
-  const local = partitionCustomModels(instance.models.options.filter((option) => option.custom));
-  return { signedOut, own, all: [...own, ...local.pinned, ...local.rest] };
+  const own = signedOut ? [] : instance.models.options.filter((option) => !option.custom);
+  const localOptions = instance.models.options.filter((option) => option.custom);
+  const listed = expandVariants ? modelChoices(instance, own) : own;
+  const official = splitHiddenModels(listed, instance.instanceId, hidden, keepId);
+  const localSplit = splitHiddenModels(localOptions, instance.instanceId, hidden, keepId);
+  const local = partitionCustomModels(localSplit.visible);
+  const seen = new Set<string>();
+  const hiddenOptions = [...official.hidden, ...localSplit.hidden].filter((option) => {
+    const id = modelBaseId(option);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  return { signedOut, own: official.visible, all: [...official.visible, ...local.pinned, ...local.rest], hiddenOptions };
 }
 
 function localFrom(rows: readonly MenuModelRow[], mixed: boolean): number | null {
@@ -145,7 +185,8 @@ function heading(instance: InstanceInfo, listed: readonly InstanceInfo[]): Pick<
   if (instance.access === "api") return { label: `${provider} · ${t("model.simple.apiKey")}`, provider };
   const several = family !== undefined && listed.filter((other) => signInFamily(other) === family).length > 1;
   const account = several && engineDisplayName(instance) !== provider ? engineDisplayName(instance) : undefined;
-  return { label: account ? `${provider} · ${account}` : provider, provider, account };
+  // "Claude Code" already says Claude: the provider is not said twice in a row that has little room.
+  return { label: account ? account.startsWith(provider) ? account : `${provider} · ${account}` : provider, provider, account };
 }
 
 function currentRow(input: SimpleMenuInput): MenuCurrent {
@@ -154,7 +195,7 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
   const option = active?.models.options.find((candidate) => candidate.id === selection.model);
   const name = option ? modelOptionLabel(option) : selection.model;
   const detail = localModelDetail(option?.local);
-  const row = { instance: active, label: modelName(active, selection.model, selection.variant), title: `${active ? `${engineDisplayName(active)} · ${name}${variantSuffix(active, selection.model, selection.variant)}` : name}${detail ? ` · ${detail}` : ""}`, warning: false, pending: false };
+  const row = { instance: active, model: selection.model, label: modelName(active, selection.model, selection.variant), title: `${active ? `${engineDisplayName(active)} · ${name}${variantSuffix(active, selection.model, selection.variant)}` : name}${detail ? ` · ${detail}` : ""}`, warning: false, pending: false };
   if (!active) return loading ? { ...row, pending: true } : { ...row, meta: t("model.simple.unavailable"), warning: true };
   if (!option && input.refreshing === active.instanceId) return { ...row, pending: true };
   if (option?.orgBlocked) return { ...row, meta: t("model.orgBlocked"), warning: true, blocked: true };
@@ -170,24 +211,35 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
 }
 
 export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
-  const { listed, selection, bot, expanded, probing } = input;
-  const models = new Map(listed.map((instance) => [instance.instanceId, listedModels(instance)]));
-  const total = listed.filter((instance) => !instance.policy && !needsCli(instance))
-    .reduce((sum, instance) => sum + models.get(instance.instanceId)!.all.length, 0);
-  const search = total > SIMPLE_SEARCH_AFTER || listed.some((instance) => takesTypedModels(instance) && !instance.policy && !needsCli(instance));
-  const query = search ? input.query.trim() : "";
+  const { listed, selection, bot, expanded, probing, expandVariants = false } = input;
+  const hidden = input.hidden ?? hiddenModels();
+  const models = new Map(listed.map((instance) => [instance.instanceId, listedModels(instance, expandVariants, hidden, selection.instanceId === instance.instanceId ? selection.model : undefined)]));
   const { subscription, api, custom } = splitEngineRail(listed);
   const ordered = [...subscription, ...api, ...custom];
   const current = ordered.find((instance) => instance.instanceId === selection.instanceId);
+  const pickable = (input.paged ? ordered.filter((instance) => instance === current) : ordered).filter((instance) => !instance.policy && !needsCli(instance));
+  const search = pickable.reduce((sum, instance) => sum + models.get(instance.instanceId)!.all.length, 0) > (input.paged ? PAGED_SEARCH_AFTER : SIMPLE_SEARCH_AFTER)
+    || pickable.some(takesTypedModels);
+  const query = search ? input.query.trim() : "";
+  const ais = ordered.map((instance): MenuAi => {
+    const ai = { instance, label: heading(instance, listed).label, current: instance === current };
+    if (instance.policy) return { ...ai, meta: t("policy.managedBy", { organization: instance.policy.organizationName }) };
+    if (needsCli(instance)) return { ...ai, meta: t("model.setupRequired") };
+    const { signedOut, all } = models.get(instance.instanceId)!;
+    const open = all.filter((option) => !option.orgBlocked && option.needsCliUpdate === undefined).map((option: ModelChoice) => option.nativeModel ?? option.id);
+    const pick = open.includes(instance.models.default) ? instance.models.default : open[0];
+    return pick === undefined ? { ...ai, meta: t(signedOut ? "model.signInRequired" : "model.simple.noModels") } : { ...ai, pick };
+  });
   const pinned: MenuFavorite[] = [];
+  const hiddenRows: MenuFavorite[] = [];
 
   function groupBody(instance: InstanceInfo, provider: string, label: string): MenuGroupBody | null {
     if (instance.policy) return query ? null : { kind: "policy", organization: instance.policy.organizationName, ...(instance.policy.team ? { team: true } : {}) };
     if (needsCli(instance)) return query ? null : { kind: "setUp" };
-    const { signedOut, own, all } = models.get(instance.instanceId)!;
-    if (all.length === 0) return query ? null : signedOut ? { kind: "signIn" } : { kind: "empty", loading: input.refreshing === instance.instanceId };
+    const { signedOut, own, all, hiddenOptions } = models.get(instance.instanceId)!;
+    if (all.length === 0 && hiddenOptions.length === 0) return query ? null : signedOut ? { kind: "signIn" } : { kind: "empty", loading: input.refreshing === instance.instanceId };
     const currentSelection = instance.instanceId === selection.instanceId ? selection : undefined;
-    const repeated = repeatedModelLabels(all);
+    const repeated = repeatedModelLabels([...all, ...hiddenOptions]);
     const botSelection = bot.follows === false && bot.selection.instanceId === instance.instanceId ? bot.selection : undefined;
     const row = (option: ModelChoice): MenuModelRow => {
       const detail = localModelDetail(option.local);
@@ -202,6 +254,11 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
         blocked: option.orgBlocked === true || option.needsCliUpdate !== undefined,
       };
     };
+    for (const option of query ? filterCustomModels(hiddenOptions, query) : hiddenOptions) {
+      const built = row(option);
+      const rowWithProvider = built.route || listed.length < 2 ? built : { ...built, route: label };
+      hiddenRows.push({ instance, row: rowWithProvider });
+    }
     const mixed = own.length > 0 && own.length < all.length;
     if (!query) {
       for (const option of splitFavorites(all, instance.instanceId).favorites) {
@@ -224,13 +281,14 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     const limit = currentSelection === undefined ? GROUP_SUGGESTIONS : CURRENT_GROUP_SUGGESTIONS;
     const suggested = [...favorites, ...suggestedModels(unstarred, instance.models.default, undefined, Math.max(0, limit - favorites.length))];
     const rest = others.filter((option) => !suggested.includes(option));
-    const open = expanded.has(instance.instanceId) || rest.length === 1;
+    const toggled = rest.length > 1 || rest.some((option) => option.older);
+    const open = expanded.has(instance.instanceId) || !toggled;
     const rows = (open ? [...suggested, ...rest] : suggested).map(row);
     const looking = probing.has(instance.instanceId) && own.length === all.length;
-    if (rows.length === 0 && !signedOut && !looking) return null;
+    if (rows.length === 0 && !toggled && !signedOut && !looking) return null;
     return {
       kind: "models", rows, total: all.length,
-      toggle: rest.length > 1 ? (expanded.has(instance.instanceId) ? "less" : "more") : null,
+      toggle: toggled ? (expanded.has(instance.instanceId) ? "less" : "more") : null,
       localFrom: localFrom(rows, mixed), signInForOwn: signedOut && !input.hiddenSignInForOwn?.has(instance.instanceId), probing: looking,
     };
   }
@@ -246,8 +304,10 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
 
   return {
     current: query ? null : currentRow(input),
+    ais,
     follow: !query && bot.follows === false,
     favorites,
+    hidden: hiddenRows,
     groups,
     search,
     query,

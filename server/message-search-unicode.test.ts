@@ -13,6 +13,19 @@ beforeEach(async () => {
 afterEach(async () => { await closeMessageSearch(); closeMessageDb(); });
 
 describe("case-insensitive message search outside ASCII", () => {
+  it.each(["🐭", "𠮷", "𝄞"])("keeps %s whole at both snippet boundaries", async (character) => {
+    const text = `prefix${character}${"x".repeat(59)}needle${"y".repeat(89)}${character}suffix`;
+    insertMessage("text", { id: "m1", at: 1, role: "user", kind: "text", text });
+    insertMessage("tools", { id: "m2", at: 2, role: "bot", kind: "activity", tool: { name: text, ok: true } });
+    const hits = searchMessages("needle");
+    expect(hits).toHaveLength(2);
+    for (const hit of hits) {
+      expect(hit.snippet).toBe(`…${character}${"x".repeat(59)}needle${"y".repeat(89)}${character}…`);
+      expect(hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength)).toBe("needle");
+    }
+    expect(await searchMessagesAsync("needle")).toEqual(hits);
+  });
+
   it.each([
     ["ÉCOLE", "école"], ["МОСКВА", "москва"], ["ΑΘΉΝΑ", "αθήνα"], ["ÜBER", "über"],
   ])("finds %s with %s in text and tool names", async (stored, query) => {
@@ -33,6 +46,25 @@ describe("case-insensitive message search outside ASCII", () => {
       const hit = hits[0]!;
       expect(hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength)).toBe(match);
     }
+  });
+
+  it("uses the current literal query on repeated searches of the same database", async () => {
+    insertMessage("text", { id: "m1", at: 1, role: "user", kind: "text", text: "ÉCOLE 10%" });
+    insertMessage("tools", { id: "m2", at: 2, role: "bot", kind: "activity", tool: { name: "find_file", ok: true } });
+    for (const [query, id] of [["10%", "m1"], ["_file", "m2"], ["école", "m1"]] as const) {
+      const hits = searchMessages(query);
+      expect(hits.map((hit) => hit.messageId)).toEqual([id]);
+      expect(await searchMessagesAsync(query)).toEqual(hits);
+    }
+  });
+
+  it("treats embedded NULs literally in messages and queries", async () => {
+    insertMessage("text", { id: "m1", at: 1, role: "user", kind: "text", text: "before\0ÉCOLE" });
+    insertMessage("text", { id: "m2", at: 2, role: "user", kind: "text", text: "before" });
+    expect(searchMessages("before\0other")).toEqual([]);
+    const hits = await searchMessagesAsync("école");
+    expect(hits.map((hit) => hit.messageId)).toEqual(["m1"]);
+    expect(hits[0]?.matchStart).toBe(7);
   });
 
   it("preserves literal wildcard matching and limits for non-ASCII text", async () => {

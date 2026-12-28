@@ -170,11 +170,6 @@ function parseCapacityConfig(env: Partial<Record<string, unknown>>): { config: C
   return { config, valid };
 }
 
-/** Optional tuning variables, each with a safe default. */
-export function readCapacityConfig(env: Partial<Record<string, unknown>>): CapacityConfig {
-  return parseCapacityConfig(env).config;
-}
-
 function exactHTTPSOrigin(value: string, label: string): string {
   let url: URL;
   try {
@@ -302,21 +297,6 @@ function parseEndpointAccounts(
     });
   }
   return { accounts, issues, tokenSecrets };
-}
-
-/**
- * CLOUDFLARE_ENDPOINT_ACCOUNTS: a JSON array (a wrangler.jsonc JSON var, or the
- * same JSON as a string or a secret) of `{ accountId, zoneId,
- * companionHostSuffix, apiTokenSecret, tunnelLimit?, dnsRecordLimit?,
- * minAppVersion?, newEndpoints? }`. A bad entry never throws: it is dropped and
- * reported as a redacted issue code, and endpoints tied to it refuse to act.
- */
-export function readEndpointAccounts(
-  env: Partial<Record<string, unknown>>,
-  primary: EndpointAccount,
-): { accounts: EndpointAccount[]; issues: string[] } {
-  const { accounts, issues } = parseEndpointAccounts(env, primary);
-  return { accounts, issues };
 }
 
 interface CachedConfig {

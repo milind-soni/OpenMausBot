@@ -21,6 +21,7 @@ const NOT_A_PERSONS_KEY: Record<string, string> = {
   OMB_BROWSER_CONNECTION: "the app's own browser, not a credential",
   OMB_USER_DATA: "the app's own data folder, not a credential",
   OMB_BOAT_API: "the Boat address, not a credential",
+  OMB_MCP_SIGN_IN_KEY: "the desktop app's own key for its saved sign-ins, never typed by a person",
 };
 
 const electron = (file: string) => readFileSync(new URL(`../../../electron/${file}`, import.meta.url), "utf8");
@@ -115,6 +116,8 @@ describe("searching the keys", () => {
     expect(found("openai")).toEqual(expect.arrayContaining(["openai", "liveCalls", "liveKey", "imageOpenai"]));
     expect(found("gmail")).toEqual(["composio"]);
     expect(found("gemini")).toEqual(["openaiCompat", "geminiTts", "imageGemini"]);
+    // The global key is checked against OpenRouter when no base URL is saved, so an NVIDIA search must not open it.
+    expect(found("NVIDIA NIM")).toEqual([]);
     expect(found("no such key anywhere")).toEqual([]);
   });
 

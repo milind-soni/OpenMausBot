@@ -5,7 +5,7 @@
 // Security: with OMB_BOT_BOX=required a box that could not start refuses each spawn it would have wrapped (wrap throws
 // BoxRequiredError), so a bot never runs unconfined on a server that asked for the box.
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
@@ -19,6 +19,7 @@ import { openCredentialBroker, type BrokerGrant, type CredentialBroker } from ".
 import { boxWanted, detectBox, podmanContainer, serverImage, type BoxDetection, type BoxKind } from "./detect.ts";
 import { BOX_WARN_ONLY_CHECKS, mustPassFailures, type BotSandboxReason, type BotSandboxStatus } from "../../shared/bot-sandbox.ts";
 import { openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
+import { carriedEnvName } from "../mcp-server-env.ts";
 import { networkRoute } from "../network-route.ts";
 import { boxEnvironment } from "./env.ts";
 import { openHarnessGate, type HarnessGate } from "./harness-gate.ts";
@@ -27,8 +28,10 @@ import { procHidepid } from "./hidepid.ts";
 import { DENIED_SYSCALLS, seccompBytes, seccompSupported } from "./seccomp.ts";
 import { RELAY_SOCKET_NAME, TEAM_FOLDER_KEPT, boxUploadsConversation, boxUploadsDir, teamFolderOf, under, bwrapArgs, inBoxSocket, planBox, taskWorkspaceIds, type BoxAudience, type BoxBridge, type BoxPlan, type BoxRequest, type BoxSetup } from "./plan.ts";
 import { openBoxRelay, type BoxRelay } from "./relay.ts";
-import { signInMasks } from "./sign-in-masks.ts";
+import { serverOnlyHomePaths, signInMasks } from "./sign-in-masks.ts";
 import { CACHE_ROOT_SWITCH, ensureToolCacheRoot, toolCacheEnvironment, toolCacheRoot, toolCachesOn } from "./tool-caches.ts";
+
+const SECRET_NAME = /(?:KEY|TOKEN|SECRET)$/;
 
 /** The loopback port inside a box that reaches the egress gate. The harness gate sits at the server's own port. */
 export const BOX_EGRESS_PORT = 3128;
@@ -64,6 +67,7 @@ export interface BoxBroker {
   port: number;
   mintForThread: CredentialBroker["mintForThread"];
   touchThread: CredentialBroker["touchThread"];
+  updateThreadGrants: CredentialBroker["updateThreadGrants"];
   revoke: CredentialBroker["revoke"];
   revokeThread: CredentialBroker["revokeThread"];
   lookup: CredentialBroker["lookup"];
@@ -188,8 +192,9 @@ export class BoxRunner {
     const inner = bridgedCommand(this.options.bridge, bridges, request.command, request.args, relay);
     const brokered = this.broker(env, plan, request);
     try {
-      const vouched = (request.allowEnv ?? []).filter((name) => /(?:KEY|TOKEN|SECRET)$/.test(name) && brokered.env[name] !== undefined && brokered.env[name] === request.env[name]);
-      const unbrokered = [...new Set([...brokered.unbrokered, ...vouched])];
+      const vouched = (request.allowEnv ?? []).filter((name) => SECRET_NAME.test(name) && brokered.env[name] !== undefined && brokered.env[name] === request.env[name]);
+      const carried = Object.keys(brokered.env).flatMap((name) => carriedEnvName(name) ?? []).filter((name) => SECRET_NAME.test(name));
+      const unbrokered = [...new Set([...brokered.unbrokered, ...vouched, ...carried])];
       if (seccomp) extraFds.push(openSync(seccomp, "r"));
       return { command: this.options.bwrap, args: [...bwrapArgs(plan), "--", inner.command, ...inner.args], env: brokered.env, plan, token: brokered.token, release: brokered.release, unbrokered, extraFds };
     } catch (error) {
@@ -289,6 +294,12 @@ export interface StartOptions {
   codeRoots?: readonly string[];
   engineRoots?: readonly string[];
   log?: (line: string) => void;
+  /** Self-hosted servers: the owner's `browserEngine.egress.allow`, which the egress gate honours in place of the
+   * Cloud policy, and the server's own listening ports the list never opens. A Cloud home passes neither. */
+  egressAllow?: () => readonly string[] | undefined;
+  ownPorts?: Pick<ReadonlySet<number>, "has">;
+  /** A server someone runs themselves, not the desktop app: the log says what a missing box means there. */
+  selfHosted?: boolean;
   /** Overrides for tests. */
   detect?: (env: Record<string, string | undefined>) => BoxDetection;
 }
@@ -385,6 +396,7 @@ export class BotBox {
     if (this.required || this.startFailed) log(`bot box: ${this.required ? "REQUIRED" : "found"} but it could not start (${reason}): every bot's command is refused until it can, because ${REFUSAL_WHY[reason ?? "not-cloud"]}.`);
     else if (this.shown && reason === "podman") log("bot box: off (podman): bots run beside the server, able to read its settings and keys. Under Podman the sandbox is tried only with OMB_BOT_BOX=1 in server.env.");
     else if (this.shown && reason !== "switched-off") log(`bot box: off (${reason}): bots run beside the server, able to read its settings and keys. On a server installed with deploy/install.sh, run the install command again to turn the sandbox on.`);
+    else if (this.started?.selfHosted && reason !== "switched-off") log(`bot box: off (${reason}): bots run beside the server, able to read its settings and keys. On Linux with bubblewrap, OMB_BOT_BOX=required turns the sandbox on.`);
     else log(`bot box: off (${reason})`);
   }
 
@@ -394,7 +406,7 @@ export class BotBox {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const egressSocket = join(dir, "egress.sock"), harnessSocket = join(dir, "harness.sock"), brokerSocket = join(dir, "broker.sock");
     for (const socket of [egressSocket, harnessSocket, brokerSocket]) rmSync(socket, { force: true });
-    this.egress = await openBoxEgressGate({ socketPath: egressSocket, upstream: networkRoute });
+    this.egress = await openBoxEgressGate({ socketPath: egressSocket, upstream: networkRoute, allow: options.egressAllow, ownPorts: options.ownPorts });
     this.harness = await openHarnessGate({ socketPath: harnessSocket, port: options.port });
     this.credentials = await openCredentialBroker({ socketPath: brokerSocket });
     this.seccompFile = writeSeccompFile(dir);
@@ -421,7 +433,7 @@ export class BotBox {
   /** The broker for callers that mint conversation-bound grants, or null when the box (and so the broker) is off. */
   broker(): BoxBroker | null {
     const credentials = this.credentials;
-    return credentials ? { port: BOX_BROKER_PORT, mintForThread: credentials.mintForThread, touchThread: credentials.touchThread, revoke: credentials.revoke, revokeThread: credentials.revokeThread, lookup: credentials.lookup } : null;
+    return credentials ? { port: BOX_BROKER_PORT, mintForThread: credentials.mintForThread, touchThread: credentials.touchThread, updateThreadGrants: credentials.updateThreadGrants, revoke: credentials.revoke, revokeThread: credentials.revokeThread, lookup: credentials.lookup } : null;
   }
 
   /** The broker's socket, for a self-check that bridges it. */
@@ -445,6 +457,22 @@ export class BotBox {
   }
 
   enabled(): boolean { return this.runner !== null; }
+
+  overlapsServerData(realPath: string): boolean {
+    const configured = this.runner?.setup.dataDir;
+    if (configured === undefined) return false;
+    try {
+      const dataDir = realpathSync(configured);
+      return under(realPath, dataDir) || under(dataDir, realPath);
+    } catch {
+      return true;
+    }
+  }
+
+  hidesServerHomePath(realPath: string): boolean {
+    const setup = this.runner?.setup;
+    return setup !== undefined && serverOnlyHomePaths(setup.home, setup.dataDir).some((path) => under(realPath, path));
+  }
 
   /** A self-hosted server (OMB_BOT_BOX=required or the server image) whose box is on or refusing: there a boxed bot shares
    * the server's HOME, so the server's own engine reads leave what a bot may have planted there out. A Cloud home is not

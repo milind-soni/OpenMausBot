@@ -6,6 +6,8 @@ import { api } from "@/state/api";
 export interface LicenceState {
   valid: boolean;
   source: "file" | "env" | "last-good" | null;
+  /** The kept copy is an automatic renewal, not a stand-in for a broken or missing file. */
+  renewed: boolean;
   plan: string | null;
   seats: number | null;
   expiresAt: string | null;
@@ -17,6 +19,12 @@ export interface LicenceState {
   seatsUsed: number | null;
   /** The sign-in list's `@domain` entries: anyone there can sign in, and counts once they have. */
   seatDomains: string[];
+  /** How many customers (SDK tenants) the licence includes, also once it has lapsed; null: it says nothing about them. */
+  tenants: number | null;
+  /** Customers with a bot installed for them now; null when the server can't count them. */
+  tenantsUsed: number | null;
+  /** Whether this server fetches the next licence by itself, and how the last try went; null: a person adds each one. */
+  renewal: "on" | "failing" | "refused" | null;
   /** This server reads licence files: false on a desktop and a Cloud home. */
   files: boolean;
   /** Settings has a licence card: a server that has, or has had, a licence, or that the connector reads. */
@@ -28,18 +36,27 @@ export interface LicenceState {
 /** Saving the sign-in list changes the seat count: Settings reads the licence again. */
 export const LICENCE_CHANGED = "omb-licence-changed";
 
+/** `refreshResult` is sent only for a licence that can renew itself: null before the first try, `off` where this server doesn't. */
+function renewalFrom(result: unknown): LicenceState["renewal"] {
+  if (result === null || result === "renewed" || result === "current") return "on";
+  if (result === "unreachable") return "failing";
+  return result === "refused" ? "refused" : null;
+}
+
 export function readLicenceState(value: unknown): LicenceState | null {
   if (!value || typeof value !== "object") return null;
-  const said = value as Partial<LicenceState>;
+  const said = value as Partial<LicenceState> & { refreshResult?: unknown };
   if (typeof said.valid !== "boolean" || said.files !== true || said.shown !== true) return null;
   const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : null);
   const text = (s: unknown) => (typeof s === "string" && s ? s : null);
   return {
     valid: said.valid,
     source: said.source === "file" || said.source === "env" || said.source === "last-good" ? said.source : null,
+    renewed: said.renewed === true,
     plan: text(said.plan), seats: count(said.seats), expiresAt: text(said.expiresAt), expiresInDays: count(said.expiresInDays),
     graceEndsAt: text(said.graceEndsAt), graceDaysLeft: count(said.graceDaysLeft), seatsUsed: count(said.seatsUsed),
     seatDomains: Array.isArray(said.seatDomains) ? said.seatDomains.filter((entry): entry is string => typeof entry === "string" && entry.startsWith("@")) : [],
+    tenants: count(said.tenants), tenantsUsed: count(said.tenantsUsed), renewal: renewalFrom(said.refreshResult),
     files: true, shown: true, connected: said.connected === true,
   };
 }

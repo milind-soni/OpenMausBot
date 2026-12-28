@@ -522,6 +522,16 @@ describe("hourly job", () => {
     expect(h.day(owner.id, "2026-10-08")).toMatchObject({ expired: 1 });
   });
 
+  it("counts expired events by reading only the rows past the cutoff", async () => {
+    await runHourly(h.env as never);
+    const counts = h.d1.sqlLog.filter((sql) => sql.startsWith("INSERT INTO") && sql.includes("FROM events"));
+    expect(counts).toHaveLength(2);
+    for (const sql of counts) {
+      const reads = h.d1.rows<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`).map((step) => step.detail).filter((detail) => /\bevents\b/.test(detail));
+      expect(reads).toEqual(["SEARCH events USING INDEX events_received_idx (received_at<?)"]);
+    }
+  });
+
   it("disables at Composio the triggers of an installation idle for 14 days, once, and re-enables them on its next poll", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-10-01T12:00:00Z");
@@ -690,6 +700,35 @@ describe("trigger bindings", () => {
     await h.deliver(message(triggerId, owner.userId));
     expect(h.queued()).toEqual([]);
     await expect((await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" })).json()).resolves.toEqual({ removed: 0 });
+  });
+
+  it("drops the binding when Composio answers the delete with 'instance not found' under another status", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.instances.delete(triggerId);
+    h.composio.fail(400, (call) => call.method === "DELETE", "Trigger instance not found");
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    await expect(response.json()).resolves.toEqual({ removed: 1 });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toEqual([]);
+    expect(await (await h.call(owner, "/v1/triggers")).json()).toMatchObject({ triggers: [], unbound: [] });
+  });
+
+  it("finds 'instance not found' at the end of a long answer", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.instances.delete(triggerId);
+    h.composio.fail(400, (call) => call.method === "DELETE", `${"x".repeat(240)} Trigger instance not found`);
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    await expect(response.json()).resolves.toEqual({ removed: 1 });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toEqual([]);
+  });
+
+  it("keeps the binding when Composio refuses the delete for another reason", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.fail(400, (call) => call.method === "DELETE", "Connected account not found");
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({ error: "Connected account not found" });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toHaveLength(1);
+    expect(h.composio.instances.has(triggerId)).toBe(true);
   });
 
   it("changes a shared instance at Composio only for the last binding", async () => {

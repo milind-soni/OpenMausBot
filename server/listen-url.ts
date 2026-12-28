@@ -8,6 +8,8 @@ import { join } from "node:path";
 
 export const LISTEN_URL_FILE = "listen-url.json";
 
+export const DISCOVERY_PORTS: readonly number[] = [8799, 18799, 28799];
+
 export interface ListenUrlRecord { url: string; pid: number }
 
 export function listenUrlPath(dataDir: string): string {

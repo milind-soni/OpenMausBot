@@ -86,3 +86,13 @@ export function mountedMcpServerName(name: string, taken: ReadonlySet<string>): 
   for (let i = 2; taken.has(candidate); i++) candidate = `${name}_openmausbot${i}`;
   return candidate;
 }
+
+/** Each server with the name it mounts under, unique among them and `taken`. */
+export function namedMcpMounts<T>(servers: ReadonlyArray<readonly [string, T]>, taken: Iterable<string>): Array<{ name: string; mountName: string; server: T }> {
+  const used = new Set(taken);
+  return servers.map(([name, server]) => {
+    const mountName = mountedMcpServerName(name, used);
+    used.add(mountName);
+    return { name, mountName, server };
+  });
+}

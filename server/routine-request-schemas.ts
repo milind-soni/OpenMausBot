@@ -7,7 +7,7 @@ import {
 } from "../shared/routine-schedule-schema.ts";
 import type { JsonValue } from "./schema.ts";
 
-export { ENGINE_ID, MAX_DATE_MS, TIME, intervalWindowMinutes, storedCronScheduleSchema, storedIntervalWindowSchema, storedWeekdaysSchema };
+export { ENGINE_ID, MAX_DATE_MS, TIME, intervalWindowMinutes };
 export const ROUTINE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 export const jsonObjectSchema = z.record(z.string(), z.custom<JsonValue>());
@@ -17,6 +17,7 @@ export const toolIntervalWindowSchema = z.object({
 }).strict();
 
 export const routineToolScheduleSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("event") }).strict(),
   z.object({ type: z.literal("cron"), expression: z.string().max(256), timeZone: z.string().max(128) }).strict(),
   z.object({ type: z.literal("limit_reset"), engine: z.string().max(128).optional(), repeat: z.enum(["once", "every_reset"]).optional() }).strict(),
   z.object({ type: z.literal("once"), at: z.string().max(64) }).strict(),
@@ -35,23 +36,32 @@ export const routineToolScheduleSchema = z.discriminatedUnion("type", [
   }).strict(),
 ]);
 
+const toolScriptSchema = z.object({ code: z.string().max(64 * 1024), args: z.custom<JsonValue>().optional() }).strict();
+/** A change may bring args alone: the saved code stays. */
+const toolScriptChangeSchema = toolScriptSchema.partial({ code: true }).refine((script) => script.code !== undefined || script.args !== undefined, "A script change needs its code or its args");
+const storedScriptSchema = z.object({
+  code: z.string().min(1).max(32 * 1024), args: z.custom<JsonValue>().optional(), sha256: z.string().regex(/^[a-f0-9]{64}$/), uses: z.array(z.string().max(200)).max(100),
+}).strict();
+
 export const routineToolDefinitionSchema = z.object({
   name: z.string().max(80),
   instructions: z.string().max(20_000),
   schedule: routineToolScheduleSchema,
   runOn: z.enum(["maus", "cloud"]).optional(),
   durationMinutes: z.number().optional(),
+  maxAiRunsPerDay: z.number().int().min(1).max(1_440).optional(),
   timeoutMinutes: z.number().nullable().optional(),
   continuity: z.boolean().optional(),
   sameConversation: z.boolean().optional(),
   overlap: z.enum(["skip", "queue"]).optional(),
   runOnStartup: z.boolean().optional(),
+  script: toolScriptSchema.optional(),
 }).strict();
 
 export const routineToolChangesSchema = routineToolDefinitionSchema
-  .omit({ timeoutMinutes: true })
+  .omit({ timeoutMinutes: true, script: true })
   .partial()
-  .extend({ timeoutMinutes: z.number().nullable().optional() })
+  .extend({ maxAiRunsPerDay: z.number().int().min(1).max(1_440).nullable().optional(), timeoutMinutes: z.number().nullable().optional(), script: toolScriptChangeSchema.nullable().optional() })
   .strict()
   .refine(
   (changes) => Object.values(changes).some((value) => value !== undefined),
@@ -73,6 +83,7 @@ export const routineProposalSchema = z.discriminatedUnion("action", [
 ]);
 
 export const storedScheduleSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("event") }).strict(),
   storedCronScheduleSchema,
   z.object({ type: z.literal("limit_reset"), ...storedLimitResetDefinition }).strict(),
   z.object({ type: z.literal("once"), at: z.number().int().nonnegative() }).strict(),
@@ -91,6 +102,7 @@ export const storedScheduleSchema = z.discriminatedUnion("type", [
   }).strict(),
 ]).superRefine((schedule, context) => refineStoredInterval(schedule, context));
 export const storedScheduleChangesSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("event") }).strict(),
   storedCronScheduleSchema,
   z.object({ type: z.literal("limit_reset"), ...storedLimitResetDefinition }).strict(),
   z.object({ type: z.literal("once"), at: z.number().int().nonnegative() }).strict(),
@@ -114,17 +126,21 @@ export const storedDefinitionSchema = z.object({
   schedule: storedScheduleSchema,
   runOn: z.enum(["maus", "cloud"]),
   durationMinutes: z.number().int().min(5).max(240),
+  maxAiRunsPerDay: z.number().int().min(1).max(1_440).optional(),
   timeoutMinutes: z.number().int().min(5).max(1_440).optional(),
   continuity: z.boolean().optional(),
   sameConversation: z.boolean().optional(),
   overlap: z.enum(["skip", "queue"]).optional(),
   runOnStartup: z.boolean().optional(),
+  script: storedScriptSchema.optional(),
 }).strict();
 export const storedChangesSchema = storedDefinitionSchema
-  .omit({ schedule: true, timeoutMinutes: true })
+  .omit({ schedule: true, timeoutMinutes: true, script: true })
   .partial()
   .extend({
     schedule: storedScheduleChangesSchema.optional(),
+    script: storedScriptSchema.nullable().optional(),
+    maxAiRunsPerDay: z.number().int().min(1).max(1_440).nullable().optional(),
     timeoutMinutes: z.number().int().min(5).max(1_440).nullable().optional(),
   })
   .strict()
@@ -147,6 +163,7 @@ export const storedOperationSchema = z.discriminatedUnion("action", [
 ]);
 export const storedSnapshotSchema = storedDefinitionSchema.extend({
   enabled: z.boolean(),
+  pushLine: z.string().max(400).optional(),
   target: z.literal("room-goal").optional(),
   groupId: z.string().min(1).max(128).optional(),
   resultsThreadId: z.string().min(1).max(128).optional(),

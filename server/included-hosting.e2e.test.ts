@@ -2,7 +2,7 @@
 // publish_app, a bot publishing a folder of its own through the server, the Published apps list and its count, and
 // where the relay token goes (only to the relay). A loopback stand-in is the Admin's relay and serves the published
 // apps; nothing here reaches the real Admin or Netlify.
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -10,6 +10,7 @@ import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.
 import { request } from "../scripts/mcp-server.ts";
 import { SITE_FILE } from "./host/netlify-sites.ts";
 import { startFakeAppHosting, type FakeAppHosting } from "./testing/fake-app-hosting.ts";
+import { filesText } from "./testing/file-scan.ts";
 
 const TOKEN = "omb_host_e2e_fixture_token_0123456789abcdef";
 const HOSTING_TOOLS = ["publish_app", "check_app_hosting"];
@@ -67,16 +68,8 @@ function site(folder: string, title: string) {
   writeFileSync(join(folder, ".env"), "API_KEY=never-published");
 }
 
-/** Every regular file under `dir`, as text: where a leaked token would have to be. */
-function everyFile(dir: string): string {
-  let text = "";
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name), info = statSync(full, { throwIfNoEntry: false });
-    if (info?.isDirectory()) text += everyFile(full);
-    else if (info?.isFile() && info.size < 5_000_000) text += readFileSync(full, "latin1");
-  }
-  return text;
-}
+/** Every regular file under `dir`, as text: where a leaked token would have to be. The server is still running. */
+const everyFile = (dir: string): string => filesText(dir, { followLinks: true, maxBytes: 4_999_999 }).map((file) => file.text).join("");
 
 it("shows no hosting tools and no count on a server the Admin gave no included hosting", async () => withFixture(async (f) => {
   const bot = await f.newBot("Own Netlify");

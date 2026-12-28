@@ -44,6 +44,7 @@ describe("Select with a mouse or trackpad", () => {
     await mount(createElement("div", { style: { overflow: "hidden" } }, createElement(Controlled, { initial: "banana" })));
     const button = trigger();
     expect(button.textContent).toBe("Banana");
+    expect(button.getAttribute("role"), "a labelled button is read without its text; a combobox's text is its value").toBe("combobox");
     expect(button.getAttribute("aria-haspopup")).toBe("listbox");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(selectBehind(button)!.getAttribute("aria-hidden")).toBe("true");
@@ -61,6 +62,20 @@ describe("Select with a mouse or trackpad", () => {
       ["Apple", "false", null], ["Banana", "true", null], ["Blueberry", "false", "true"], ["Cherry", "false", null],
     ]);
     expect(list.getAttribute("aria-activedescendant")).toBe(menuOptions()[1]!.id);
+  });
+
+  it("focuses the list only after it is visible, never while it is hidden", async () => {
+    await mount(createElement(Controlled));
+    const shownAtFocus: string[] = [];
+    const focus = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (this.matches("[data-select-menu]")) shownAtFocus.push(this.style.visibility);
+      focus.call(this, options);
+    });
+    await openSelect(trigger());
+    spy.mockRestore();
+    expect(shownAtFocus, "Chromium refuses focus to a visibility:hidden element").not.toContain("hidden");
+    expect(document.activeElement).toBe(menu());
   });
 
   it("picks with a click, sending the change a native select sends, and gives focus back to the button", async () => {

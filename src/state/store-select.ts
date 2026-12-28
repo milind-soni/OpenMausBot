@@ -28,7 +28,7 @@ function readStoreSourceContext(): StoreSource | null {
 }
 
 /** useStore only reads a context, and a component stays on one side of this branch, so calling it here is safe. */
-function useStoreSource(): StoreSource {
+export function useStoreSource(): StoreSource {
   return readStoreSourceContext() ?? scopedSource(useStore());
 }
 
@@ -58,6 +58,11 @@ export function useStoreSelector<T>(selector: (state: AppState) => T, equal: (a:
     return kept;
   };
   return useSyncExternalStore(source.subscribe, read, read);
+}
+
+/** The store this subtree reads, for a part of the page that reads it through a store of its own over it. */
+export function useStoreSourceOver(): StoreSource {
+  return useStoreSource();
 }
 
 /** The store's actions without its state: never renders again on a state change. */

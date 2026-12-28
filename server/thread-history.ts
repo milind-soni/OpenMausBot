@@ -1,6 +1,5 @@
-import { decodeMessagePage, prepared, readStoredActiveLeaf } from "./message-db.ts";
+import { decodeMessagePage, prepared, readStoredActiveLeaf, type ThreadRows } from "./message-db.ts";
 import type { Message } from "./store.ts";
-import type { ThreadState } from "./thread-cache.ts";
 
 interface HistoryPage {
   messages: Message[];
@@ -8,14 +7,14 @@ interface HistoryPage {
   activeLeafId: string | null;
 }
 
-function sliceBefore({ messages, activeLeafId }: ThreadState, before: string, limit: number): HistoryPage | null {
+function sliceBefore({ messages, activeLeafId }: ThreadRows, before: string, limit: number): HistoryPage | null {
   const end = messages.findIndex((message) => message.id === before);
   if (end < 0) return null;
   const start = Math.max(0, end - limit);
   return { messages: messages.slice(start, end), hasMore: start > 0, activeLeafId };
 }
 
-function sliceAround({ messages, activeLeafId }: ThreadState, messageId: string, limit: number): HistoryPage | null {
+function sliceAround({ messages, activeLeafId }: ThreadRows, messageId: string, limit: number): HistoryPage | null {
   const index = messages.findIndex((message) => message.id === messageId);
   if (index < 0) return null;
   const before = Math.floor((limit - 1) / 2);
@@ -34,7 +33,7 @@ export function lastMessageId(threadId: string): string | null {
 }
 
 /** The newest message's id without loading the thread: the cached copy when one is loaded, else one indexed row. */
-export function newestMessageId(threadId: string, cached: ThreadState | undefined): string | undefined {
+export function newestMessageId(threadId: string, cached: ThreadRows | undefined): string | undefined {
   return cached ? cached.messages.at(-1)?.id : lastMessageId(threadId) ?? undefined;
 }
 
@@ -42,8 +41,8 @@ export function messagesBefore(
   threadId: string,
   before: string,
   limit: number,
-  cached: ThreadState | undefined,
-  loadThread: () => ThreadState,
+  cached: ThreadRows | undefined,
+  loadThread: () => ThreadRows,
 ): HistoryPage | null {
   if (cached) return sliceBefore(cached, before, limit);
 
@@ -61,7 +60,7 @@ export function messagesBefore(
 }
 
 /** The page of `limit` messages with `messageId` in its middle, pushed back from either end of the conversation. */
-export function messagesAround(threadId: string, messageId: string, limit: number, loadThread: () => ThreadState): HistoryPage | null {
+export function messagesAround(threadId: string, messageId: string, limit: number, loadThread: () => ThreadRows): HistoryPage | null {
   if (limit < 1) return sliceAround(loadThread(), messageId, limit);
 
   const cursor = prepared(MESSAGE_ROW).get(threadId, messageId) as { rowid: number } | undefined;

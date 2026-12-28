@@ -11,9 +11,11 @@ import { api, ApiError } from "@/state/api";
 import type { AppState } from "@/state/store";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "../ToolPageShell";
 import { PublishedAppCard, type DeleteProblem } from "./PublishedAppCard";
-import { chatOfApp, LocalAppsSection, openAppWindow, SECTION_TITLE } from "./LocalAppsSection";
+import { chatOfApp, goToAppChat, LocalAppsSection, openAppWindow, SECTION_TITLE } from "./LocalAppsSection";
 import { LocalAppView } from "./LocalAppView";
 import { openLocalApp, useLocalApps, useOpenLocalApp } from "@/lib/local-apps";
+import { onceLoaded } from "@/state/left-out-runs";
+import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 const DELETE_PROBLEMS: Record<PublishedAppDeleteRefusal, LocaleKey> = {
@@ -39,17 +41,17 @@ export function PublishedAppsPage() {
 
 function OpenApp({ id: open }: { id: string }) {
   const bots = useStoreSelector((state) => state.bots);
-  const dispatch = useStoreDispatch();
+  const store = useStoreRef();
   return (
     <LocalAppView key={open} id={open} botOf={(id) => bots.find((bot) => bot.id === id)} onBack={() => openLocalApp(null)}
-      onGoToChat={(app) => { const action = chatOfApp(app, { bots }); return action ? () => { openLocalApp(null); dispatch(action); } : undefined; }}
+      onGoToChat={(app) => chatOfApp(app, { bots }) ? () => { openLocalApp(null); goToAppChat(store, app); } : undefined}
       onOpenWindow={openAppWindow(open)} />
   );
 }
 
 function AppsList() {
   const state = useStoreSelector((s) => ({ bots: s.bots, groups: s.groups, cloudHome: s.config?.cloudHome === true }), sameFields);
-  const dispatch = useStoreDispatch();
+  const dispatch = useStoreDispatch(), store = useStoreRef();
   const [apps, setApps] = useState<PublishedApp[] | null>(null);
   const [included, setIncluded] = useState<PublishedAppsList["included"]>();
   const saved = useLocalApps().apps;
@@ -77,15 +79,15 @@ function AppsList() {
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
 
   const openUrl = (url: string) => void openExternalLink(url).catch(() => undefined);
-  const openChat = (app: PublishedApp): boolean => {
-    const action = chatFor(app, state);
+  const chatThread = (app: PublishedApp) => (app.threadId ? { botId: app.bot.id, threadId: app.threadId } : undefined);
+  const openChat = (app: PublishedApp) => onceLoaded(dispatch, store.state(), chatThread(app), () => {
+    const action = chatFor(app, store.state());
     if (action) dispatch(action);
-    return action !== null;
-  };
-  const preview = (app: PublishedApp) => {
-    if (!openChat(app)) dispatch({ type: "showChat" });
+  });
+  const preview = (app: PublishedApp) => onceLoaded(dispatch, store.state(), chatThread(app), () => {
+    dispatch(chatFor(app, store.state()) ?? { type: "showChat" });
     showAppBesideChat(dispatch, { url: app.url, title: app.title, ...(app.access === "netlify-team" ? { loginOnly: true } : {}) });
-  };
+  });
   const remove = async (app: PublishedApp): Promise<DeleteProblem | null> => {
     try {
       await api("/api/published-apps/delete", { method: "POST", body: JSON.stringify({ id: app.id }) });
@@ -125,7 +127,7 @@ function AppsList() {
             <ul aria-label={t("publishedApps.title")} className="grid grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))] gap-4">
               {apps.map((app) => (
                 <PublishedAppCard key={app.id} app={app} onOpen={openUrl} onPreview={() => preview(app)}
-                  onAsk={app.bot.name && chatFor(app, state) ? () => void openChat(app) : undefined} onDelete={() => remove(app)} />
+                  onAsk={app.bot.name && chatFor(app, state) ? () => openChat(app) : undefined} onDelete={() => remove(app)} />
               ))}
             </ul>
           ) : null}

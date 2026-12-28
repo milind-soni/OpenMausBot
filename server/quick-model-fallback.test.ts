@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { noticeFailure } from "./chat-notices.ts";
 import type { ModelCatalog, ProviderInstance, RuntimeEvent, RuntimeEventListener, SendTurnInput } from "./contracts.ts";
 import { EventBus } from "./harness/bus.ts";
 import { QuickModelFallback, refusesModel, type QuickRoute } from "./quick-model-fallback.ts";
@@ -57,6 +58,7 @@ describe("refusesModel", () => {
     expect(refusesModel(CHATGPT_REFUSAL, "gpt-5.4-mini")).toBe(true);
     expect(refusesModel("There's an issue with the selected model (claude-haiku-4-5). It may not exist or you may not have access to it.", "claude-haiku-4-5")).toBe(true);
     expect(refusesModel("model_not_found: haiku-9 does not exist", "anthropic/haiku-9")).toBe(true);
+    expect(refusesModel(noticeFailure("chat.notice.modelNoRoute", { provider: "OpenCode", model: "opencode-go/deepseek-v4.1-flash" }).message, "opencode-go/deepseek-v4.1-flash")).toBe(true);
   });
 
   it("leaves other failures, and refusals of another model, alone", () => {

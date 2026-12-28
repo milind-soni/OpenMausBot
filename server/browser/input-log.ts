@@ -3,7 +3,7 @@
  * count since the server started, for a bug report. Security: a line carries a reason code, the tool or action kind, the
  * engine, the transport and the browser session's id; never page content, typed text, a selector or an address.
  */
-export type InputEngine = "agent-browser" | "chrome";
+export type InputEngine = "agent-browser" | "chrome" | "extension";
 export type InputTransport = "v1" | "v2" | "tools";
 
 /** Refusals the server answers a person's action with. */

@@ -10,6 +10,7 @@ import { imageEngineLines } from "./image-engine-lines";
 import { LearnMore, SETTINGS_INLINE_INPUT, SETTINGS_INPUT, SettingRow, SettingsField, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { productName } from "@/lib/brand";
+import { imeComposing } from "@/lib/send-key";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 const PROVIDER_LABEL: Record<ImageProvider, string> = { ...CONNECTION_NAME, higgsfield: "Higgsfield", custom: "Custom" };
@@ -251,7 +252,10 @@ function ModelRow({ slot, slotLabel, provider, model, list, disabled, onModel }:
             value={draft ?? model}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={commit}
-            onKeyDown={(event) => event.key === "Enter" && commit()}
+            onKeyDown={(event) => {
+              if (event.nativeEvent && imeComposing(event.nativeEvent)) return;
+              if (event.key === "Enter") commit();
+            }}
             disabled={disabled}
             placeholder={IMAGE_DEFAULT_MODELS[provider] || t("imageGen.model.placeholder")}
             aria-label={t("imageGen.model.idLabel", { slot: slotLabel })}
@@ -369,7 +373,10 @@ function CustomEndpointCard({ status }: { status: ImageGenStatus | undefined }) 
               type="url"
               value={customUrl}
               onChange={(event) => setUrl(event.target.value)}
-              onKeyDown={(event) => event.key === "Enter" && void saveUrl()}
+              onKeyDown={(event) => {
+                if (event.nativeEvent && imeComposing(event.nativeEvent)) return;
+                if (event.key === "Enter") void saveUrl();
+              }}
               onBlur={() => url !== null && void saveUrl()}
               disabled={saving}
               placeholder="http://127.0.0.1:4000/v1"
@@ -386,7 +393,10 @@ function CustomEndpointCard({ status }: { status: ImageGenStatus | undefined }) 
               type="password"
               value={value}
               onChange={(event) => setValue(event.target.value)}
-              onKeyDown={(event) => event.key === "Enter" && value.trim() && void saveKey(value.trim())}
+              onKeyDown={(event) => {
+                if (event.nativeEvent && imeComposing(event.nativeEvent)) return;
+                if (event.key === "Enter" && value.trim()) void saveKey(value.trim());
+              }}
               disabled={saving}
               placeholder={configured ? t("keys.replace") : t("keys.row.pasteKey")}
               aria-label={t("imageGen.key.custom")}

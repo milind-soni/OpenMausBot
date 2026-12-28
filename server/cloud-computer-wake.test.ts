@@ -42,6 +42,17 @@ const send = (res: import("node:http").ServerResponse, status: number, body: unk
   res.end(JSON.stringify(body));
 };
 
+// The provider's ready poll looks again every 2.5 real seconds (boat.ts waitReady), three to twelve times a test; this
+// fixture's provider is ready at once, so its looks are 25 ms apart. Nothing else here waits 2.5 s. What a look finds,
+// and how many looks a wake's budget allows, do not change.
+const realSetTimeout = globalThis.setTimeout;
+const READY_POLL_MS = 2500;
+beforeAll(() => {
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
+    realSetTimeout(fn, ms === READY_POLL_MS ? 25 : ms, ...args)) as typeof setTimeout;
+});
+afterAll(() => { globalThis.setTimeout = realSetTimeout; });
+
 beforeAll(async () => {
   server = createServer((req, res) => {
     let raw = "";

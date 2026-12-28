@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CloudSendNotice } from "../electron/cloud-send.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 // Obvious fakes only.
@@ -67,7 +68,7 @@ async function history(side: CloudSendFixture["local"], threadId: string) {
   const byId = new Map(rows.map((row) => [row.id, row]));
   const path: string[] = [];
   for (let row = leaf ? byId.get(leaf) : undefined; row; row = row.parentId ? byId.get(row.parentId) : undefined) path.unshift(row.id);
-  return { stored: rows.length, leaf, path, summaries: rows.filter((row) => row.kind === "compaction").length };
+  return { rows, stored: rows.length, leaf, path, summaries: rows.filter((row) => row.kind === "compaction").length };
 }
 
 describe("a long conversation, carried in pages by the move", () => {
@@ -79,9 +80,14 @@ describe("a long conversation, carried in pages by the move", () => {
     expect((await heavy.local("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
     for (let tries = 0; tries < 600; tries++) {
       const idle = (await heavy.local("GET", "/api/bots")).body.bots.every((entry: { activity?: string; busy?: boolean }) => entry.activity !== "working" && !entry.busy);
-      if (idle && (await history(heavy.local, bot.threadId)).stored > before + 2) return;
+      const now = await history(heavy.local, bot.threadId);
+      if (idle && now.stored > before + 2) {
+        expect(failedTurns(now.rows.slice(before))).toEqual([]);
+        return;
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    throw new Error(`the turn for "${text}" never ended`);
   };
   const newBot = async (name: string) => (await heavy.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as { id: string; threadId: string };
   const sendAll = () => heavy.move();

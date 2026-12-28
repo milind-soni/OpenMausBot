@@ -1,0 +1,39 @@
+---
+title: Watch a price or page
+description: Hear about it only when something changes.
+---
+
+You keep opening the same page: a price, concert tickets, the school’s notice board. A bot can open it for you, day and night, and write only when something is different.
+
+<ChatDemo scene="watch" />
+
+## Set it up
+
+<Steps>
+<Step>
+Copy the address of the page and send this to any bot.
+
+<Prompt to="Scout" face="scout">Every three hours, check the price of the 5 kg clear glaze on this page: [paste the link]. Tell me the price now, and after that only when it changes, with the old price and the new one.</Prompt>
+</Step>
+<Step>
+The chat shows what was set up and when the next check is. **Pause**, **Edit** and **Undo** are right there.
+</Step>
+</Steps>
+
+<Shot name="example-watch" alt="Scout’s chat: a check every 3 hours, then one message that the glaze dropped from £26.40 to £21.90" />
+
+A check that finds nothing new sends nothing. [Automations](/docs/automations) shows when it last looked.
+
+## Make it yours
+
+<Prompts>
+<Prompt>Only tell me when it’s under £20.</Prompt>
+<Prompt>Check these two shops as well, and say who is cheapest: [paste the links]</Prompt>
+<Prompt>Watch the Old Mill’s calendar too. Tell me when a Saturday in May is free.</Prompt>
+<Prompt>Stop on 1 April.</Prompt>
+</Prompts>
+
+## Good to know
+
+- Checks can be as close as five minutes apart. Each one uses a little of your AI plan. Add “check it with a script” and only a change wakes the AI.
+- Your computer must be on. For checks around the clock, use [MausBot Cloud](/docs/cloud).

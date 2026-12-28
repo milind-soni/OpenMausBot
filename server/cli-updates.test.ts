@@ -4,14 +4,16 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  CLI_UPDATE_CHECK_EVERY_MS, CLI_UPDATE_OPEN_FLOOR_MS, CLI_UPDATE_SHOW_DONE_MS, cliInstallOf, cliPlans, cliVersionOf, createCliUpdates,
-  createUpdateLock, type CliInstanceFacts, type CliPlan, type InstallFacts, type RunResult, type UpdateLock,
+  CLI_UPDATE_CHECK_EVERY_MS, CLI_UPDATE_OPEN_FLOOR_MS, CLI_UPDATE_SHOW_DONE_MS, MAX_REGISTRY_BODY_BYTES,
+  cliInstallOf, cliPlans, cliVersionOf, createCliUpdates, createUpdateLock, npmRegistryLatest,
+  type CliInstanceFacts, type CliPlan, type InstallFacts, type RunResult, type UpdateLock,
 } from "./cli-updates.ts";
 import { createEngineGate } from "./engine-gate.ts";
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 
 const CLAUDE: CliPlan = { driverKind: "claudeAgent", name: "Claude Code", cli: "claude", npm: "@anthropic-ai/claude-code", selfUpdate: ["update"], installer: "npm install -g @anthropic-ai/claude-code" };
 const GEMINI: CliPlan = { driverKind: "geminiAgent", name: "Gemini CLI", cli: "gemini", npm: "@google/gemini-cli", installer: "npm install -g @google/gemini-cli" };
+const COPILOT: CliPlan = { driverKind: "copilotAgent", name: "GitHub Copilot CLI", cli: "copilot", npm: "@github/copilot", programUpdate: ["--no-auto-update", "update"], installer: "npm install -g @github/copilot" };
 const KIMI: CliPlan = { driverKind: "kimiAgent", name: "Kimi Code", cli: "kimi", npm: "@moonshot-ai/kimi-code", installer: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash" };
 
 function facts(over: Partial<InstallFacts> & { files?: string[]; readOnly?: string[] } = {}): InstallFacts {
@@ -48,6 +50,7 @@ describe("cliPlans", () => {
     expect(plans.get("geminiAgent")?.selfUpdate).toBeUndefined();
     expect(plans.get("qwenAgent")).toMatchObject({ npm: "@qwen-code/qwen-code" });
     expect(plans.get("kimiAgent")).toMatchObject({ npm: "@moonshot-ai/kimi-code" });
+    expect(plans.get("copilotAgent")).toEqual(COPILOT);
     for (const absent of ["antigravityAgent", "grokBuild", "droidAgent", "openai-compat"]) expect(plans.has(absent), absent).toBe(false);
   });
 });
@@ -83,8 +86,20 @@ describe("cliInstallOf", () => {
       .toEqual({ kind: "manual", command: "brew upgrade gemini-cli" });
     expect(cliInstallOf(CLAUDE, "/opt/homebrew/bin/claude", "/opt/homebrew/Cellar/claude-code/2.1.290/libexec/lib/node_modules/@anthropic-ai/claude-code/cli.js", false, facts()))
       .toMatchObject({ kind: "self", command: "claude update", fallback: "brew upgrade claude-code" });
-    expect(cliInstallOf({ ...GEMINI, driverKind: "copilotAgent", npm: "@github/copilot" }, "/usr/local/bin/copilot", "/usr/local/Caskroom/copilot-cli/1.0.100/copilot", false, facts()))
+    expect(cliInstallOf(COPILOT, "/usr/local/bin/copilot", "/usr/local/Caskroom/copilot-cli/1.0.100/copilot", false, facts()))
       .toEqual({ kind: "brew", program: "/usr/local/bin/brew", name: "copilot-cli", command: "brew upgrade --cask copilot-cli" });
+  });
+
+  it("runs the update command of the vendor's own program, and leaves a package manager's copy to that manager", () => {
+    const program = "/Users/a/.local/bin/copilot";
+    expect(cliInstallOf(COPILOT, program, program, false, facts()))
+      .toEqual({ kind: "self", program, args: ["--no-auto-update", "update"], command: "copilot --no-auto-update update" });
+    expect(cliInstallOf(COPILOT, "/Users/a/builds/copilot", "/Users/a/builds/copilot", true, facts()))
+      .toEqual({ kind: "manual", command: "/Users/a/builds/copilot --no-auto-update update" });
+    expect(cliInstallOf(COPILOT, "/opt/homebrew/bin/copilot", "/opt/homebrew/lib/node_modules/@github/copilot/npm-loader.js", false, facts()))
+      .toMatchObject({ kind: "npm", command: "npm install -g @github/copilot@latest" });
+    expect(cliInstallOf(COPILOT, "/x/node_modules/.bin/copilot", "/x/node_modules/@github/copilot/npm-loader.js", false, facts()))
+      .toEqual({ kind: "manual", command: "npm install -g @github/copilot@latest" });
   });
 
   it("only shows the command for package managers it does not run", () => {
@@ -276,9 +291,8 @@ describe("createCliUpdates", () => {
 
   it("upgrades a cask alone, without Homebrew's dependents check", async () => {
     const ran: Array<{ program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }> = [];
-    const copilot: CliPlan = { driverKind: "copilotAgent", name: "GitHub Copilot CLI", cli: "copilot", npm: "@github/copilot" };
     const updates = createCliUpdates({
-      plans: [copilot],
+      plans: [COPILOT],
       instances: () => [{ instanceId: "copilot", driverKind: "copilotAgent", cli: "copilot", version: "1.0.100" }],
       latest: async () => "1.0.106",
       locate: () => ({ found: "/opt/homebrew/bin/copilot", real: "/opt/homebrew/Caskroom/copilot-cli/1.0.100/copilot" }),
@@ -422,5 +436,52 @@ require("node:fs").writeFileSync(${JSON.stringify(fake.versionFile)}, "0.67.0");
     await updates.settled();
     expect(JSON.parse(readFileSync(log, "utf8"))).toEqual(["install", "-g", "--prefix", fake.prefix, "@google/gemini-cli@latest"]);
     expect((await updates.rows())[0]).toMatchObject({ state: "updated", version: "0.67.0" });
+  });
+});
+
+describe("npmRegistryLatest", () => {
+  it("cancels non-ok and oversized streams and handles BOM, JSON null, and invalid versions", async () => {
+    let errPulled = 0;
+    let errCancelled = false;
+    const errStream = new ReadableStream<Uint8Array>({
+      pull() { errPulled += 1; },
+      cancel() { errCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response(errStream, { status: 503 }))).toBeNull();
+    expect(errPulled).toBe(0);
+    expect(errCancelled).toBe(true);
+
+    let headerPulled = 0;
+    let headerCancelled = false;
+    const headerStream = new ReadableStream<Uint8Array>({
+      pull() { headerPulled += 1; },
+      cancel() { headerCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response(headerStream, {
+      status: 200,
+      headers: { "content-length": String(MAX_REGISTRY_BODY_BYTES + 1) },
+    }))).toBeNull();
+    expect(headerPulled).toBe(0);
+    expect(headerCancelled).toBe(true);
+
+    let chunkedCancelled = false;
+    let sent = 0;
+    const chunk = new Uint8Array(256 * 1024);
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(chunk);
+        if (sent > 6) controller.close();
+      },
+      cancel() { chunkedCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response(chunkedStream, { status: 200 }))).toBeNull();
+    expect(chunkedCancelled).toBe(true);
+    expect(sent).toBeLessThanOrEqual(5);
+
+    const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"version":"v2.3.4"}')]);
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response(bom, { status: 200 }))).toBe("2.3.4");
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response("null", { status: 200 }))).toBeNull();
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response('{"version":"latest"}', { status: 200 }))).toBeNull();
   });
 });

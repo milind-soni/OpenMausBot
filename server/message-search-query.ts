@@ -29,22 +29,27 @@ function matchSpan(text: string, needle: string): { start: number; length: numbe
   return null;
 }
 
+function splitsCharacter(text: string, at: number): boolean {
+  const before = text.charCodeAt(at - 1), after = text.charCodeAt(at);
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+}
+
 export function searchMessagesInDatabase(database: DatabaseSync, query: string, limit = 40, threadId?: string): SearchHit[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   // SQLite's built-in lower() folds ASCII only; match the query and snippet's Unicode lowercase rules.
-  database.function("omb_search_lower", { deterministic: true }, (value) => typeof value === "string" ? value.toLowerCase() : null);
-  const pattern = `%${needle.replace(/([\\%_])/g, "\\$1")}%`;
+  database.function("omb_search_match", { deterministic: true }, (value) =>
+    Number(typeof value === "string" && value.toLowerCase().includes(needle)));
   const scope = threadId ? "thread_id = ? AND " : "";
   const statement = database.prepare(
     "SELECT thread_id, id, at, role, kind, text, json_extract(json, '$.tool.name') AS tool_name, json_extract(json, '$.from.name') AS from_name FROM messages " +
-      `WHERE ${scope}((kind = 'text' AND text IS NOT NULL AND omb_search_lower(text) LIKE ? ESCAPE '\\') ` +
-      "   OR (kind = 'activity' AND tool_name IS NOT NULL AND omb_search_lower(tool_name) LIKE ? ESCAPE '\\')) " +
+      `WHERE ${scope}((kind = 'text' AND text IS NOT NULL AND omb_search_match(text)) ` +
+      "   OR (kind = 'activity' AND tool_name IS NOT NULL AND omb_search_match(tool_name))) " +
       "ORDER BY at DESC LIMIT ?",
   );
   const rows = (threadId
-    ? statement.all(threadId, pattern, pattern, limit)
-    : statement.all(pattern, pattern, limit)) as Array<{
+    ? statement.all(threadId, limit)
+    : statement.all(limit)) as Array<{
     thread_id: string;
     id: string;
     at: number;
@@ -57,8 +62,10 @@ export function searchMessagesInDatabase(database: DatabaseSync, query: string, 
   return rows.map((row) => {
     const haystack = row.kind === "activity" ? (row.tool_name ?? "") : (row.text ?? "");
     const hit = matchSpan(haystack, needle) ?? { start: 0, length: 0 };
-    const start = Math.max(0, hit.start - 60);
-    const end = Math.min(haystack.length, hit.start + hit.length + 90);
+    let start = Math.max(0, hit.start - 60);
+    let end = Math.min(haystack.length, hit.start + hit.length + 90);
+    if (splitsCharacter(haystack, start)) start--;
+    if (splitsCharacter(haystack, end)) end++;
     const head = start > 0 ? "…" : "";
     const body = haystack.slice(start, end).replace(/\s+/g, " ").trim();
     const snippet = head + body + (end < haystack.length ? "…" : "");

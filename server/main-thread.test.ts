@@ -14,15 +14,16 @@ describe("a bot's main thread", () => {
     expect(mainThread([...tasks, newest])).toBe("first");
   });
 
-  it("is the thread the person chose while it is open, else the oldest open one", () => {
+  it("honours an open choice and falls back to the last written conversation when it disappears", () => {
     const tasks = [{ ...latest, askedAt: 10 }, { ...later, askedAt: 30 }, { ...first, askedAt: 20 }];
     expect(mainThread(tasks, "later")).toBe("later");
     expect(mainThread([{ ...latest, archivedAt: 5 }, later, first], "latest")).toBe("first");
     expect(mainThread([{ ...latest, routineRunId: "run" }, later, first], "latest")).toBe("first");
-    expect(mainThread(tasks, "deleted")).toBe("first");
+    expect(mainThread(tasks, "deleted")).toBe("later");
+    expect(mainThread([...tasks, { threadId: "gone", createdAt: 4, askedAt: 60, archivedAt: 61 }], "gone")).toBe("later");
   });
 
-  it("moves to the next oldest open conversation only when it is archived or deleted", () => {
+  it("defaults to the next oldest open conversation without a saved choice", () => {
     expect(mainThread([latest, later, { ...first, archivedAt: 9 }])).toBe("later");
     expect(mainThread([latest, later])).toBe("later");
   });
@@ -74,11 +75,22 @@ describe("the main thread a bot keeps", () => {
     expect(mainThreadToKeep(tasks, "latest")).toBeUndefined();
   });
 
-  it("is the oldest open conversation a person started once the saved thread is archived or deleted, wherever they last wrote", () => {
-    expect(mainThreadToKeep([latest, { ...later, askedAt: 30 }, { ...first, archivedAt: 40 }], "first")).toBe("later");
-    expect(mainThreadToKeep([{ ...latest, askedAt: 50 }, later], "first")).toBe("later");
-    expect(mainThreadToKeep([latest, later, { ...first, archivedAt: 40 }], "first", "latest")).toBe("later");
-    expect(mainThreadToKeep([latest, { ...later, openedBy: { botId: "teammate" } }], "first", "later")).toBe("latest");
+  it("uses the Clear main rule after deletion and archive, skipping newer archived chats and runs", () => {
+    const written = { ...latest, askedAt: 50 };
+    const live = [written, { ...later, askedAt: 30 }, { threadId: "run", createdAt: 4, askedAt: 60, routineRunId: "run" }];
+    const archived = { ...first, askedAt: 70, archivedAt: 80 };
+    for (const remaining of [live, [...live, archived]]) {
+      expect(mainThreadToKeep(remaining, "first", "later")).toBe("latest");
+      expect(mainThreadToKeep(remaining, "first", "later")).toBe(mainThreadToKeep(remaining, undefined, "later"));
+    }
+    expect(mainThreadToKeep([latest, { ...later, askedAt: 30 }, archived], "first")).toBe("later");
+    expect(mainThreadToKeep([written, later, first], "latest")).toBeUndefined();
+  });
+
+  it("uses the open selection when nobody wrote, then the oldest open thread", () => {
+    expect(mainThreadToKeep([latest, later, { ...first, archivedAt: 40 }], "first", "latest")).toBe("latest");
+    expect(mainThreadToKeep([latest, { ...later, openedBy: { botId: "teammate" } }], "first", "later")).toBe("later");
+    expect(mainThreadToKeep([latest, later], "first", "first")).toBe("later");
   });
 
   it("is the oldest open thread a bot opened once the saved thread is archived or deleted and the person has no other open", () => {

@@ -15,6 +15,7 @@ export interface ControlSnapshot {
 export interface ControlLeaseResult {
   snapshot: ControlSnapshot;
   owned: boolean;
+  observed?: true;
   /** True only when this call changed an unheld record into a held one. */
   acquired: boolean;
 }
@@ -35,6 +36,12 @@ interface Entry {
   pleas: Array<{ reason: string; ref: ComputerHelpRef }>;
   /** Opaque workspace lease. It is deliberately absent from every snapshot. */
   controlLeaseId: string | null;
+  /** The kinds of machine the hold names, recorded at take time ("boat", "vm", "vps", "local"): the key a hold
+   * lands on does not distinguish a cloud-pinned conversation's Boat machine from the bot's own Local VM in
+   * per-bot mode, and per-bot mode shares one key between conversations pinned to different machines, so every
+   * kind a hold has covered must ride with the hold. Absent for legacy holds and non-machine takes. */
+  computers?: string[];
+  observedComputers?: Map<string, Set<string>>;
   expiry?: ReturnType<typeof setTimeout>;
 }
 
@@ -84,31 +91,63 @@ export class ComputerControl {
     return this.lastHoldStarted.get(botId) ?? 0;
   }
 
-  private hold(botId: string, entry: Entry | undefined, controlLeaseId: string | null): void {
-    this.entries.set(botId, { heldSinceMs: this.now(), pleas: entry?.pleas ?? [], controlLeaseId });
+  private hold(botId: string, entry: Entry | undefined, controlLeaseId: string | null, computer?: string): void {
+    this.entries.set(botId, { heldSinceMs: this.now(), pleas: entry?.pleas ?? [], controlLeaseId, computers: computer ? [computer] : undefined });
     this.lastHoldStarted.set(botId, ++this.holdsStarted);
   }
 
-  /** Idempotent: a second click must not reset `heldSinceMs`. */
-  take(botId: string): ControlSnapshot {
+  /** Idempotent: a second click must not reset `heldSinceMs`. A take for a different machine kind is still the same
+   * hold (the person keeps one hold per key), but the kind is added so the Boat checks see every machine it covered. */
+  take(botId: string, computer?: string): ControlSnapshot {
     const entry = this.entries.get(botId);
-    if (entry?.heldSinceMs != null) return this.snapshot(botId);
-    this.hold(botId, entry, null);
+    if (entry?.heldSinceMs != null) {
+      if (computer && entry.heldSinceMs !== null && !entry.computers?.includes(computer)) {
+        entry.computers = entry.computers ? [...entry.computers, computer] : [computer];
+      }
+      return this.snapshot(botId);
+    }
+    this.hold(botId, entry, null, computer);
     return this.changed(botId);
+  }
+
+  holdsBoat(bot: { id: string; computer?: string | null; cloudBackend?: string | null }): boolean {
+    return this.heldComputer(bot.id)?.includes("boat") ??
+      (bot.computer === "cloud" && bot.cloudBackend !== "vps" && this.snapshot(bot.id).held);
+  }
+
+  /** The machine kinds recorded with this key's active hold, if any: `undefined` while unheld or unrecorded. */
+  heldComputer(botId: string): string[] | undefined {
+    const entry = this.entries.get(botId);
+    if (entry?.heldSinceMs == null) return undefined;
+    if (!entry.observedComputers?.size) return entry.computers;
+    const kinds = new Set(entry.computers);
+    for (const observed of entry.observedComputers.values()) {
+      for (const kind of observed) kinds.add(kind);
+    }
+    return [...kinds];
   }
 
   /**
    * The opaque lease is never returned in a snapshot, broadcast or API response.
    * `armed` starts the expiry clock at once, as a beat would, when the lease owns the hold.
    */
-  acquireLease(botId: string, controlLeaseId: string, options: { armed?: boolean } = {}): ControlLeaseResult {
+  acquireLease(botId: string, controlLeaseId: string, options: { armed?: boolean; computer?: string } = {}): ControlLeaseResult {
     const entry = this.entries.get(botId);
     if (entry?.heldSinceMs != null) {
       const owned = entry.controlLeaseId === controlLeaseId;
       if (owned && options.armed) this.beat(botId, controlLeaseId);
-      return { snapshot: this.snapshot(botId), owned, acquired: false };
+      if (options.computer && !entry.computers?.includes(options.computer)) {
+        const observers = entry.observedComputers ??= new Map<string, Set<string>>();
+        const observed = observers.get(controlLeaseId);
+        // Bound client-supplied lease IDs. At capacity keep the machine protected until the owner hands back.
+        if (owned || (!observed && observers.size >= 64)) this.take(botId, options.computer);
+        else if (observed) observed.add(options.computer);
+        else observers.set(controlLeaseId, new Set([options.computer]));
+      }
+      return { snapshot: this.snapshot(botId), owned, acquired: false,
+        ...(entry.observedComputers?.has(controlLeaseId) && { observed: true as const }) };
     }
-    this.hold(botId, entry, controlLeaseId);
+    this.hold(botId, entry, controlLeaseId, options.computer);
     if (options.armed) this.beat(botId, controlLeaseId);
     return { snapshot: this.changed(botId), owned: true, acquired: true };
   }
@@ -149,6 +188,7 @@ export class ComputerControl {
   releaseLease(botId: string, controlLeaseId: string): ControlLeaseReleaseResult {
     const entry = this.entries.get(botId);
     if (!entry || entry.heldSinceMs === null || entry.controlLeaseId !== controlLeaseId) {
+      entry?.observedComputers?.delete(controlLeaseId);
       return { snapshot: this.snapshot(botId), released: false };
     }
     this.drop(botId, entry);

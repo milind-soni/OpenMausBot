@@ -25,9 +25,25 @@ describe("PageBoundary", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(host.textContent).toContain("This page hit an error.");
     expect(host.textContent).toContain("desktop.shown is not a function");
+    // Where it broke: the fixed area and the failing component's name, and no address of its file.
+    const where = host.querySelector("[data-crash-where]")?.textContent ?? "";
+    expect(where).toMatch(/^Where: \S+ · Broken$/);
+    expect(where).not.toMatch(/[/\\:]\S/);
     expect(host.querySelector("button")?.textContent).toBe("Reload");
     root.unmount();
     host.remove();
+  });
+
+  it("keeps the workspace frame around the reload action when the main page fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    flushSync(() => root.render(createElement(PageBoundary, {
+      children: createElement(Broken),
+      frameError: page => createElement("section", null, page),
+    })));
+    await vi.waitFor(() => expect(host.querySelector("section [role=alert] button")?.textContent).toBe("Reload"));
+    root.unmount();
   });
 
   it("shows the page itself while nothing throws", () => {

@@ -5,7 +5,7 @@ import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import { codeUntil, lastSeen } from "@/lib/pairing-time";
 import { api } from "@/state/store";
-import { Card } from "./SettingsPrimitives";
+import { SettingRow, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 
 export const TEAM_PHONE_PAIRING = "/api/team/phone-pairing";
 export const TEAM_PHONES = "/api/team/phones";
@@ -15,10 +15,6 @@ interface TeamPhoneCode { code: string; expiresAt: number; url: string | null; h
 
 /** A phone the server lists for this person: their own, or every member's for an admin. */
 export interface TeamPhone { id: string; label: string; email: string; lastSeenAt: number; expiresAt: number }
-
-function phoneRow(phone: Pick<TeamPhone, "label" | "email">): string {
-  return `${phone.label} · ${phone.email}`;
-}
 
 /** A Team Cloud's "Open on your phone", for every member: one code, made for whoever is signed in, and the phones it opened. */
 export function TeamPhoneCard({ team, blocked }: { team: string; blocked?: string | null }) {
@@ -91,62 +87,48 @@ export function TeamPhoneCard({ team, blocked }: { team: string; blocked?: strin
     await loadPhones();
   }
 
-  return (
-    <Card title={t("teamPhone.title")} subtitle={t("teamPhone.subtitle", { team })}>
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button type="button" data-phone-pairing-action onClick={() => void create()} disabled={busy || Boolean(blocked)} title={blocked ?? undefined} className="ui-button ui-button-primary">
-          {busy ? t("remote.serverPairing.creating") : t("remote.serverPairing.create")}
-        </button>
-      </div>
-      {blocked ? <p role="status" data-team-phone-blocked className="mt-3 text-[13px] text-ink-secondary">{blocked}</p> : null}
-      {offer ? (
-        <div data-team-phone-code className="mt-4 rounded-lg border border-hairline/40 bg-inset p-4">
-          {expired ? <p className="text-[13px] text-ink-secondary">{t("remote.serverPairing.expired")}</p> : (
-            <div className="flex flex-wrap items-start gap-5">
-              {offer.url ? (
-                <div className="rounded-md bg-white p-2">
+  return <div className="flex flex-col gap-6">
+    <SettingsGroup block="team-phone" footnote={t("teamPhone.stays", { team })}>
+      <SettingsRows>
+        <SettingRow title={t("teamPhone.title")} subtitle={t("teamPhone.subtitle", { team })}
+          message={blocked ? <span role="status" data-team-phone-blocked="">{blocked}</span> : error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
+          <button type="button" data-phone-pairing-action onClick={() => void create()} disabled={busy || Boolean(blocked)} title={blocked ?? undefined} className="ui-button ui-button-primary">
+            {busy ? t("remote.serverPairing.creating") : t("remote.serverPairing.create")}
+          </button>
+        </SettingRow>
+        {offer && (
+          <div data-team-phone-code="" className="flex flex-wrap items-center gap-x-6 gap-y-4 px-4 py-4">
+            {expired ? <p className="text-[13px] leading-[18px] text-ink-secondary">{t("remote.serverPairing.expired")}</p> : <>
+              {offer.url && (
+                <div className="rounded-xl bg-white p-3">
                   <QRCodeSVG value={offer.url} size={160} level="M" bgColor="#ffffff" fgColor="#111111" />
                 </div>
-              ) : null}
-              <div className="min-w-[200px] flex-1">
-                <div className="font-mono text-[18px] tracking-[0.14em] text-ink">{offer.code}</div>
-                <div className="mt-1 text-[13px] text-ink-secondary">{codeUntil(offer.expiresAt)}</div>
-                {offer.url ? <p className="mt-2 text-[12px] text-ink-tertiary">{t("phone.code.notCamera", { app: productName() })}</p> : <p className="mt-3 text-[13px] text-ink-secondary">{offer.hint ?? t("remote.serverPairing.noLink")}</p>}
+              )}
+              <div className="flex min-w-[200px] flex-1 flex-col gap-1">
+                <div className="select-text text-[20px] font-medium leading-7 tracking-[0.08em] tabular-nums text-ink">{offer.code}</div>
+                <p className="text-[13px] leading-[18px] text-ink-secondary">{codeUntil(offer.expiresAt)}</p>
+                <p className="text-[13px] leading-[18px] text-ink-secondary">{offer.url ? t("phone.code.notCamera", { app: productName() }) : offer.hint ?? t("remote.serverPairing.noLink")}</p>
               </div>
-            </div>
-          )}
-        </div>
-      ) : null}
-      <p className="mt-3 text-[13px] text-ink-secondary">{t("teamPhone.stays", { team })}</p>
-      {phones ? (
-        <div data-team-phones>
-          <div className="mt-5 text-[13px] font-medium text-ink">{t("remote.serverPairing.devices")}</div>
-          {phones.length === 0 ? (
-            <p className="mt-1 text-[13px] text-ink-secondary">{t("remote.serverPairing.noDevices")}</p>
-          ) : (
-            <ul className="mt-1 divide-y divide-hairline/40">
-              {phones.map((phone) => (
-                <li key={phone.id} data-team-phone={phone.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]">
-                  <span className="text-ink">
-                    {phoneRow(phone)}
-                    <span className="text-ink-secondary">
-                      {" · "}
-                      {t("remote.serverPairing.seen", { when: lastSeen(phone.lastSeenAt, now) })}
-                      {phone.id === current ? ` · ${t("remote.serverPairing.thisBrowser")}` : ""}
-                    </span>
-                  </span>
-                  {phone.id === current ? null : (
-                    <button type="button" data-team-phone-remove onClick={() => void remove(phone.id)} className="ui-button">
-                      {t("teamPhone.remove")}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ) : null}
-      {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
-    </Card>
-  );
+            </>}
+          </div>
+        )}
+      </SettingsRows>
+    </SettingsGroup>
+    {phones && phones.length > 0 && (
+      <SettingsGroup label={t("remote.serverPairing.devices")} block="team-phones">
+        <SettingsRows>
+          {phones.map((phone) => {
+            const here = phone.id === current;
+            return (
+              <div key={phone.id} data-team-phone={phone.id}>
+                <SettingRow title={phone.label} subtitle={[phone.email, t("remote.serverPairing.seen", { when: lastSeen(phone.lastSeenAt, now) }), here ? t("remote.serverPairing.thisBrowser") : null].filter(Boolean).join(" · ")}>
+                  {here ? null : <button type="button" data-team-phone-remove onClick={() => void remove(phone.id)} className="ui-button">{t("teamPhone.remove")}</button>}
+                </SettingRow>
+              </div>
+            );
+          })}
+        </SettingsRows>
+      </SettingsGroup>
+    )}
+  </div>;
 }

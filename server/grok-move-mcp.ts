@@ -3,9 +3,12 @@
 // Security: a caller can add exports, pages and files and read counts, never read any of them back. An export is kept
 // as the importer reads it: refused whole when it holds credential-looking fields, token-shaped text redacted, anything
 // the importer does not read dropped. A page or file named like a credential store, or holding a credential's shape, is
-// refused. Nothing is written to disk, and nothing is imported until the person chooses to.
+// refused. What arrived is kept in the data folder (0600) until it is imported or the link is turned off, so the app
+// starting again loses none of it, and nothing is imported until the person chooses to.
 // A caller can also hand the main bot a task and read that task back, and no other: the task reaches the bot as an
 // outside event, never as the person, and the names and one-line jobs of the bots are all it learns of this place.
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 
 import { JSX_PAGE_MODULES } from "../shared/app-frame/jsx-page.ts";
@@ -14,6 +17,7 @@ import { GROK_EXPORT_FORMAT, GrokImportError, grokExportDocument, parseGrokExpor
 import type { LinkManifest, LinkToolResult } from "../shared/grok-link.ts";
 import { holdsCredential } from "../shared/redact.ts";
 import { skillFilePathProblem, skillFileText, type SkillFileRefusal } from "../shared/skill-files.ts";
+import { writeFileAtomic } from "./atomic.ts";
 import { productName } from "./brand.ts";
 import { compileJsxPage } from "./jsx-compile.ts";
 import { clean } from "./records-block.ts";
@@ -62,10 +66,55 @@ export interface MoveInbox {
   drop(seqs: readonly number[]): void;
 }
 
-export function createMoveInbox(seq: () => number): MoveInbox {
-  const arrivals: MoveArrival[] = [];
-  const assets: MoveAsset[] = [];
-  let bytes = 0;
+/** One kept arrival, `<seq>.json` in the inbox folder: an export, or a page or file with its bytes in base64. */
+const keptSchema = z.object({ seq: z.number().int().positive(), at: z.number() }).and(z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("export"), text: z.string(), botNames: z.array(z.string()) }),
+  z.object({ kind: z.literal("page"), bot: z.string(), title: z.string(), page: z.string(), source: z.string().optional() }),
+  z.object({ kind: z.literal("file"), bot: z.string(), path: z.string(), base64: z.string() }),
+]));
+
+/** What an earlier run kept in `dir`, oldest first. A file that does not read is left where it is and skipped. */
+function keptArrivals(dir: string): Array<MoveArrival | MoveAsset> {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((name) => /^\d+\.json$/.test(name));
+  } catch {
+    return [];
+  }
+  return names.flatMap((name): Array<MoveArrival | MoveAsset> => {
+    try {
+      const kept = keptSchema.parse(JSON.parse(readFileSync(join(dir, name), "utf8")));
+      if (kept.kind === "export") return [{ seq: kept.seq, at: kept.at, text: kept.text, botNames: kept.botNames }];
+      if (kept.kind === "page") return [{ seq: kept.seq, at: kept.at, kind: "page" as const, bot: kept.bot, title: kept.title, page: kept.page, ...(kept.source === undefined ? {} : { source: kept.source }) }];
+      return [{ seq: kept.seq, at: kept.at, kind: "file" as const, bot: kept.bot, path: kept.path, data: Buffer.from(kept.base64, "base64") }];
+    } catch (error) {
+      console.error(`Grok Bot connector: skipped ${name}, which did not read: ${(error as Error).message}`);
+      return [];
+    }
+  }).sort((a, b) => a.seq - b.seq);
+}
+
+/** `dir`: where what arrives is kept, so the app starting again loses none of it. Absent, it is held in memory only. */
+export function createMoveInbox(seq: () => number, dir?: string): MoveInbox {
+  const kept = dir ? keptArrivals(dir) : [];
+  const arrivals: MoveArrival[] = kept.filter((item): item is MoveArrival => !("kind" in item));
+  const assets: MoveAsset[] = kept.filter((item): item is MoveAsset => "kind" in item);
+  let bytes = arrivals.reduce((total, arrival) => total + Buffer.byteLength(arrival.text), 0);
+  // A disk that will not take it leaves the arrival in memory, as it was before anything was kept.
+  const keep = (item: MoveArrival | MoveAsset) => {
+    if (!dir) return;
+    const stored = !("kind" in item) ? { kind: "export", ...item }
+      : item.kind === "file" ? { seq: item.seq, at: item.at, kind: "file", bot: item.bot, path: item.path, base64: item.data.toString("base64") } : item;
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileAtomic(join(dir, `${item.seq}.json`), JSON.stringify(stored), { mode: 0o600 });
+    } catch (error) {
+      console.error(`Grok Bot connector: could not keep arrival ${item.seq} on disk: ${(error as Error).message}`);
+    }
+  };
+  const forget = (seqs: readonly number[]) => {
+    if (dir) for (const gone of seqs) rmSync(join(dir, `${gone}.json`), { force: true });
+  };
   return {
     arrivals,
     assets,
@@ -73,7 +122,9 @@ export function createMoveInbox(seq: () => number): MoveInbox {
       const size = Buffer.byteLength(text);
       if (arrivals.length >= MOVE_MAX_DOCUMENTS || bytes + size > MOVE_MAX_BYTES) return false;
       bytes += size;
-      arrivals.push({ seq: seq(), at, text, botNames });
+      const arrival = { seq: seq(), at, text, botNames };
+      arrivals.push(arrival);
+      keep(arrival);
       return true;
     },
     addAsset(asset) {
@@ -81,15 +132,21 @@ export function createMoveInbox(seq: () => number): MoveInbox {
       const others = assets.filter((held) => assetKey(held) !== key);
       const held = others.reduce((total, other) => total + assetBytes(other), 0);
       if (others.length >= MOVE_MAX_ASSETS || held + assetBytes(asset) > MOVE_MAX_ASSET_BYTES) return false;
-      assets.splice(0, assets.length, ...others, { ...asset, seq: seq() } as MoveAsset);
+      const replaced = assets.filter((earlier) => assetKey(earlier) === key).map((earlier) => earlier.seq);
+      const added = { ...asset, seq: seq() } as MoveAsset;
+      assets.splice(0, assets.length, ...others, added);
+      keep(added);
+      forget(replaced);
       return true;
     },
     take(through) {
       const kept = arrivals.filter((arrival) => arrival.seq > through);
+      forget(arrivals.filter((arrival) => arrival.seq <= through).map((arrival) => arrival.seq));
       arrivals.splice(0, arrivals.length, ...kept);
       bytes = kept.reduce((total, arrival) => total + Buffer.byteLength(arrival.text), 0);
     },
     drop(seqs) {
+      forget(seqs.filter((gone) => assets.some((asset) => asset.seq === gone)));
       assets.splice(0, assets.length, ...assets.filter((asset) => !seqs.includes(asset.seq)));
     },
   };
@@ -144,8 +201,8 @@ export const NO_MOVE_HOST: MoveHost = {
 /** One link: what it took in, the tasks it handed off (the only ones it may read) and when, for the hourly cap. */
 export interface MoveLink { inbox: MoveInbox; host: MoveHost; tasks: Set<string>; handoffs: number[] }
 
-export const createMoveLink = (seq: () => number, host: MoveHost = NO_MOVE_HOST): MoveLink =>
-  ({ inbox: createMoveInbox(seq), host, tasks: new Set(), handoffs: [] });
+export const createMoveLink = (seq: () => number, host: MoveHost = NO_MOVE_HOST, inboxDir?: string): MoveLink =>
+  ({ inbox: createMoveInbox(seq, inboxDir), host, tasks: new Set(), handoffs: [] });
 
 // The names and inputs are fixed: the published MausBot bot in Grok Bot calls them. The descriptions are all that bot
 // knows of this place.

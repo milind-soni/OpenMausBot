@@ -11,7 +11,7 @@ export const BOT_BUTTON = "bot-button";
 
 export type BotButtonTone = { fill: string; ink: string; hover: string; pressed: string };
 
-/** A bot's own primary button: the flat fill and ink of its Simple bubble. */
+/** A bot's own primary button: its colour as a flat fill, under ink that reads on it. */
 export function botButtonTone(color: MausColor): BotButtonTone {
   const { background, ink } = userBubbleTone(color);
   const away = ink === "#ffffff" ? "#000000" : "#ffffff";

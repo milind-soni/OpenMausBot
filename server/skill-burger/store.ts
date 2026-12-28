@@ -3,17 +3,18 @@
 // the library is switched on. Undo, rename and remove act on the exact copy they saw and refuse one that changed since.
 // Burgers once kept as one bot's own skills move into the library once (migrateBotBurgers).
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { burgerBotOf, burgerSource, isBurgerSource, type SavedWorkflow } from "../../shared/skill-burger/saved.ts";
+import { writeFileAtomic } from "../atomic.ts";
 import { isSkillName } from "../../shared/skill-md.ts";
 import { caseOf, WORKFLOW_FILE, WORKFLOW_MAX_BYTES, WORKFLOW_TAG, renderWorkflowSkillMd, workflowSchema, workflowSkillName, type Workflow } from "../../shared/skill-burger/format.ts";
 import {
-  installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readSkillLibraryIndex,
-  retireLibrarySkill, setLibrarySkillEveryBot, skillsLibraryRoot,
+  installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readSkillLibraryIndex, readSkillLibraryIndexIfReadable,
+  retireLibrarySkill, setLibrarySkillEveryBot, skillsLibraryRoot, type LibrarySkillListing,
 } from "../skill-library.ts";
-import { listSkills, readManifest, removeSkill, skillDirectory } from "../skills.ts";
+import { listSkills, manifestFromFile, manifestPath, readManifest, removeSkill, skillDirectory } from "../skills.ts";
 
 export type { SavedWorkflow };
 
@@ -88,16 +89,43 @@ function setSaver(root: string, name: string, saver: string | null | undefined, 
 }
 export const saverOf = (name: string, root: string = skillsLibraryRoot()): string | undefined => savers(root)[name];
 
-/** Every saved burger whose files are as saved; newest first. They are all used in every chat, by every bot. */
-export function listWorkflowSkills(root: string = skillsLibraryRoot()): SavedWorkflow[] {
+const REMOVED_FILE = "skill-burger-removed.json";
+const REMOVED_KEEP_MS = 24 * 60 * 60_000;
+const REMOVED_KEEP_MAX = 50;
+
+/** What a removal took away, on disk for a day so its Undo works after a restart too. */
+export interface RemovedBurger { name: string; workflow: Workflow; botId?: string; saver?: string; at: number }
+
+function removals(root: string, now: number): RemovedBurger[] {
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(root, REMOVED_FILE), "utf8"));
+    return Array.isArray(value) ? (value as RemovedBurger[]).filter((gone) => now - gone.at < REMOVED_KEEP_MS) : [];
+  } catch {
+    return [];
+  }
+}
+function setRemoval(root: string, name: string, gone: RemovedBurger | null): void {
+  const others = removals(root, Date.now()).filter((one) => one.name !== name);
+  writeFileAtomic(join(root, REMOVED_FILE), `${JSON.stringify([...others, ...(gone ? [gone] : [])].slice(-REMOVED_KEEP_MAX))}\n`, { mode: 0o600 });
+}
+export const removedWorkflowSkill = (name: string, root: string = skillsLibraryRoot(), now = Date.now()): RemovedBurger | null =>
+  removals(root, now).find((gone) => gone.name === name) ?? null;
+
+/** Every saved burger whose files are as saved, with its library listing; newest first. */
+function libraryBurgers(root: string): Array<{ saved: SavedWorkflow; listing: LibrarySkillListing }> {
   const index = readSkillLibraryIndex(root);
   return listLibrarySkills(root)
     .filter((skill) => skill.enabled && skill.tags?.includes(WORKFLOW_TAG))
     .flatMap((skill) => {
       const found = readAt(GLOBAL, skill.name, root);
-      return found ? [listed(skill.name, found.workflow, found.sha256, index[skill.name]!.importedAt, found.botId)] : [];
+      return found ? [{ saved: listed(skill.name, found.workflow, found.sha256, index[skill.name]!.importedAt, found.botId), listing: skill }] : [];
     })
-    .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    .sort((a, b) => b.saved.savedAt.localeCompare(a.saved.savedAt));
+}
+
+/** Every saved burger whose files are as saved; newest first. They are all used in every chat, by every bot. */
+export function listWorkflowSkills(root: string = skillsLibraryRoot()): SavedWorkflow[] {
+  return libraryBurgers(root).map(({ saved }) => saved);
 }
 
 export function readWorkflowSkill(name: string, root: string = skillsLibraryRoot()): { text: string; workflow: Workflow } | null {
@@ -163,15 +191,46 @@ export function saveWorkflowSkill(input: { workflow: unknown; botIds: readonly s
 export function removeWorkflowSkill(name: string, sha256: string | undefined, root: string = skillsLibraryRoot()) {
   const found = readAt(GLOBAL, name, root);
   if (!found) return { stale: true } as const;
+  setRemoval(root, name, { name, workflow: found.workflow, botId: found.botId, saver: saverOf(name, root), at: Date.now() });
   const gone = erase(name, sha256 ?? found.sha256, root);
   if ("removed" in gone) setSaver(root, name, null);
+  else setRemoval(root, name, null);
   return gone;
+}
+
+/** Undo of a removal: the workflow that was removed, its bot and who had saved it, back under its name. */
+export function restoreWorkflowSkill(gone: RemovedBurger, botIds: readonly string[], root: string = skillsLibraryRoot()): SavedWorkflow | Failure {
+  const saved = saveWorkflowSkill({ workflow: gone.workflow, name: gone.name, origin: gone.botId, savedBy: gone.saver, botIds, root });
+  if (!("error" in saved)) setRemoval(root, gone.name, null);
+  return saved;
 }
 
 /** The burger a bot runs by this name: the one every chat uses, else (not moved yet) one of the bot's own. */
 export function findWorkflowSkill(botId: string, name: string, root: string = skillsLibraryRoot()): { workflow: Workflow; sha256: string } | null {
   const found = readAt(GLOBAL, name, root) ?? readAt({ botId }, name, root);
   return found ? { workflow: found.workflow, sha256: found.sha256 } : null;
+}
+
+/** The bot's manifest, or null when its protected copy can't be looked up or read, where readManifest answers {}. */
+function manifestIfReadable(botId: string) {
+  const path = manifestPath(botId);
+  try {
+    if (!statSync(path, { throwIfNoEntry: false })) return readManifest(botId);
+  } catch {
+    return null;
+  }
+  return manifestFromFile(path);
+}
+
+/** null when the bot's manifest or the library index can't be read and neither lists it, so whether it is still listed is unknown. */
+export function workflowSkillListed(botId: string, name: string, root: string = skillsLibraryRoot()): boolean | null {
+  if (!isSkillName(name)) return false;
+  const manifest = manifestIfReadable(botId);
+  const entry = manifest?.[name];
+  if (entry && isBurgerSource(entry.source)) return true;
+  const index = readSkillLibraryIndexIfReadable(root);
+  if (index?.[name]?.tags?.includes(WORKFLOW_TAG)) return true;
+  return index && manifest ? false : null;
 }
 
 /** Puts a changed workflow in place of the copy with `sha256`, under the same name; the old copy comes back if the new
@@ -233,15 +292,25 @@ export function migrateBotBurgers(botIds: readonly string[], root: string = skil
   return moved;
 }
 
+/** The burgers this bot can run beside its own skills: not the ones taken off it, nor a name in `taken`. */
+function burgersFor(botId: string, root: string, taken: ReadonlySet<string>) {
+  const optedOut = librarySkillOptOuts(botId);
+  return libraryBurgers(root).filter(({ saved }) => !optedOut.has(saved.name) && !taken.has(saved.name));
+}
+
+/** Those burgers as skill listings. */
+export function workflowSkillListings(botId: string, taken: ReadonlySet<string>, root: string = skillsLibraryRoot()): LibrarySkillListing[] {
+  return burgersFor(botId, root, taken).map(({ listing }) => listing);
+}
+
 /** The turn's list of burgers used in every chat, for a bot that doesn't already see them through the skills library.
  * A bot's own burgers are its own skills and listed with them. */
 /** `taken`: names the bot's own skills already hold (one on all of the person's bots among them): theirs is the one line. */
 export function workflowSkillsPrompt(botId: string, root: string = skillsLibraryRoot(), taken: ReadonlySet<string> = new Set()): string {
-  const optedOut = new Set([...librarySkillOptOuts(botId), ...taken]);
   const lines: string[] = [];
   let bytes = 0;
-  for (const saved of listWorkflowSkills(root)) {
-    if (optedOut.has(saved.name) || lines.length >= PROMPT_MAX_SKILLS) continue;
+  for (const { saved } of burgersFor(botId, root, taken)) {
+    if (lines.length >= PROMPT_MAX_SKILLS) break;
     const line = `- ${saved.name}: ${saved.summary} Read ${JSON.stringify(librarySkillFilePath(saved.name, root))}.`;
     if (bytes + line.length > PROMPT_MAX_BYTES) break;
     bytes += line.length + 1;

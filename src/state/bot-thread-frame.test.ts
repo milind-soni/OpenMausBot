@@ -58,9 +58,9 @@ describe("a bot frame that carries only the changed thread", () => {
     expect(next.bots[0]!.tasks!.map((task) => task.threadId)).toEqual(["first"]);
   });
 
-  it("adds a carried thread it has not seen after the ones it has", () => {
+  it("puts a carried thread it has not seen first, where a whole frame has it", () => {
     const fresh = { ...bot.tasks![0]!, threadId: "fourth", title: "Fourth" };
-    expect(wholeBotFrame(bot, frame([fresh])).tasks!.map((task) => task.threadId)).toEqual(["first", "second", "third", "fourth"]);
+    expect(wholeBotFrame(bot, frame([fresh])).tasks!.map((task) => task.threadId)).toEqual(["fourth", "first", "second", "third"]);
   });
 
   it("keeps the bot unread while a thread the frame did not carry is unread", () => {

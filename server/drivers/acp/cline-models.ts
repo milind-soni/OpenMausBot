@@ -5,6 +5,55 @@ import type { ModelCatalog } from "../../contracts.ts";
 
 export const CLINE_RECOMMENDED_MODELS_URL = "https://api.cline.bot/api/v1/ai/cline/recommended-models";
 const FETCH_TIMEOUT_MS = 3_000;
+const MAX_RECOMMENDED_MODELS_BYTES = 256 * 1024;
+
+async function cancelResponseBody(response: Response): Promise<void> {
+  if (typeof response.body?.cancel === "function") {
+    await response.body.cancel().catch(() => {});
+  }
+}
+
+async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+  const lengthHeader = response.headers?.get?.("content-length");
+  if (lengthHeader !== null && lengthHeader !== undefined) {
+    const contentLength = Number(lengthHeader);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      await cancelResponseBody(response);
+      throw new Error("Recommended models response too large");
+    }
+  }
+
+  if (response.body && typeof response.body.getReader === "function") {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error("Recommended models response too large");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as unknown;
+  }
+
+  if (typeof response.text === "function") {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error("Recommended models response too large");
+    }
+    return JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
+  }
+
+  return await response.json();
+}
 
 type Entry = { id: string; name?: string };
 type Option = ModelCatalog["options"][number];
@@ -68,8 +117,14 @@ export async function clineTierModels(fetchImpl: typeof fetch = fetch): Promise<
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    if (!response.ok) return last;
-    const body = await response.json() as { free?: unknown; clinePass?: unknown };
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      return last;
+    }
+    const raw = await readBoundedJson(response, MAX_RECOMMENDED_MODELS_BYTES);
+    const body = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? raw as { free?: unknown; clinePass?: unknown }
+      : null;
     const free = entries(body?.free);
     const pass = body?.clinePass === undefined ? [] : entries(body.clinePass);
     if (!free || !pass) return last;

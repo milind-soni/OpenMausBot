@@ -44,6 +44,22 @@ function harness(dir = mkdtempSync(join(tmpdir(), "omb-board-host-"))) {
 }
 
 describe("the board", () => {
+  it("restores pending review with its assignee and delivery before dispatch resumes", () => {
+    const { h, board, add } = harness();
+    add({ threadId: "t1", forBotId: "scout", handoff: {
+      review: true, phase: "assigned", deliveries: [], dueAt: T0 + 1000, target: { kind: "bot", id: "scout" },
+    } });
+    add({ threadId: "t2", needs: ["t1"] });
+    board.move("t1", { move: "take", botId: "scout" }, { kind: "dispatcher" });
+    const delivered = board.move("t1", { move: "done", result: "Draft" }, { kind: "bot", botId: "scout" });
+    const restored = harness(h.dir).board;
+    expect(restored.get("t1")).toEqual(delivered);
+    expect(restored.get("t2")?.state).toBe("waiting");
+    const approved = restored.patch("t1", { work: { action: "approve", actor: { person: MIRA.id, name: MIRA.name, admin: false }, expectedAt: delivered.updatedAt } }, PERSON);
+    expect(approved).toMatchObject({ state: "done", result: "Draft", forBotId: "scout" });
+    expect(restored.get("t2")?.state).toBe("ready");
+  });
+
   it("makes an item on a new thread, saves it, and tells listeners", () => {
     const { h, add } = harness();
     const item = add({ title: "Write the brief", labels: { area: "billing" }, forBotId: "scout" });
@@ -51,6 +67,16 @@ describe("the board", () => {
     expect(h.changes).toEqual([{ groupId: "g1", threadId: "new1", item }]);
     expect(JSON.parse(readFileSync(join(h.dir, BOARD_FILE), "utf8")).items).toEqual([item]);
     expect(createBoard({ dataDir: h.dir, alive: () => true, roomBots: () => [] }).get("new1")).toEqual(item);
+  });
+
+  it("keeps what was written beyond the title, for whoever gets the work", () => {
+    const { h, board, add } = harness();
+    const item = add({ title: "Book the photographer", text: "Book the photographer\nBudget 400 euro, Friday 10:00.\n\nBring the banner." });
+    expect(item.details).toBe("Budget 400 euro, Friday 10:00.\n\nBring the banner.");
+    expect(createBoard({ dataDir: h.dir, alive: () => true, roomBots: () => [] }).get(item.threadId)).toEqual(item);
+    expect(board.move(item.threadId, { move: "done" }, PERSON).details).toBe(item.details);
+    expect("details" in add({ title: "Book the photographer", text: "Book the photographer" })).toBe(false);
+    expect("details" in add({ threadId: "t1", text: "Not what that thread opens with" })).toBe(false);
   });
 
   it("makes an item of a thread the room has, once", () => {

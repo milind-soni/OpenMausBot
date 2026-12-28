@@ -38,6 +38,15 @@ export const PEER_HOW = {
   ask_bot: "chat.peer.asked",
 } as const satisfies Record<PeerLine["delivery"], string>;
 
+/** OpenMausBot's own note before a delivered line ("[From … · retry · …]") is for the bot: the fold shows the words after it,
+ * or says a retry plainly. Opening the message still shows it whole. */
+const NOTE = /^\[From [^\]\n]*\]?\s*/u;
+function foldPreview(preview: string): string {
+  if (!NOTE.test(preview)) return preview;
+  const rest = preview.replace(NOTE, "").trim();
+  return /^\[From [^·]*· retry ·/u.test(preview) || !rest ? t("chat.peer.retried") : rest;
+}
+
 /** A folded message: one line, opened by a click, with `label` before the preview. */
 export function PeerCompactRow({ preview, onOpen, label, testId = "peer-compact" }: { preview: string; onOpen: () => void; label?: string; testId?: string }) {
   return (
@@ -50,7 +59,7 @@ export function PeerCompactRow({ preview, onOpen, label, testId = "peer-compact"
     >
       <ChevronRight size={14} className="shrink-0" />
       {label && <span className="shrink-0 font-medium">{label}</span>}
-      <span className={label ? "min-w-0 truncate" : "truncate"}>{preview}</span>
+      <span className={label ? "min-w-0 truncate" : "truncate"}>{foldPreview(preview)}</span>
     </button>
   );
 }
@@ -120,6 +129,7 @@ export function PeerExchangeView({ lines, peerName, peerBot, botName, self, onCl
                 <div className={cn("whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl px-3 py-2 text-[14px] leading-relaxed text-ink", line.from === "peer" ? "bg-card" : "bg-inset/40")}>
                   {line.text}
                 </div>
+                {line.steerUnconfirmed && <UnconfirmedDelivery />}
               </li>
             );
           })}
@@ -129,10 +139,14 @@ export function PeerExchangeView({ lines, peerName, peerBot, botName, self, onCl
   );
 }
 
+function UnconfirmedDelivery() {
+  return <p className="mb-1 px-1 text-[12px] leading-4 text-ink-secondary">{t("chat.notice.steerUnconfirmed")}</p>;
+}
+
 export function PeerLabel({ peer, bots }: { peer: PeerLine; bots: readonly Bot[] }) {
   const author = authorOf(bots, peer);
   const how = t(PEER_HOW[peer.delivery]);
-  return (
+  const label = (
     <div className="mb-1 flex items-center gap-1.5 pl-0.5" data-testid="peer-label">
       <BotAvatar
         bot={author ?? { name: peer.name, color: "blue" }}
@@ -146,4 +160,5 @@ export function PeerLabel({ peer, bots }: { peer: PeerLine; bots: readonly Bot[]
       <span className="text-[12px] text-ink-tertiary">· {how}</span>
     </div>
   );
+  return peer.steerUnconfirmed ? <>{label}<UnconfirmedDelivery /></> : label;
 }

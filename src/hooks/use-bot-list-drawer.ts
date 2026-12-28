@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject, type SyntheticEvent } from "react";
 
 export interface DrawerPlace {
   selectedId: string;
@@ -21,6 +21,13 @@ interface DrawerState {
 
 const CLOSED: DrawerState = { open: false, fromList: false, first: false };
 
+/** Close the on-screen keyboard without taking focus off the menu button a keyboard user just activated. */
+function blurEditableField() {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) return;
+  if (active.isContentEditable || active.matches("input, textarea, select")) active.blur();
+}
+
 /**
  * The bot list that covers a narrow window. It closes when the person goes somewhere: another chat or page, or a
  * conversation they picked while it was open. A conversation that changes under it by itself (the one the app settles on
@@ -29,11 +36,16 @@ const CLOSED: DrawerState = { open: false, fromList: false, first: false };
 export function useBotListDrawer(place: DrawerPlace) {
   const [state, setState] = useState<DrawerState>(CLOSED);
   const acted = useRef(false);
-  const show = useCallback(() => { acted.current = false; setState((s) => ({ ...s, open: true, first: false })); }, []);
+  const show = useCallback(() => {
+    acted.current = false;
+    blurEditableField();
+    setState((s) => ({ ...s, open: true, first: false }));
+  }, []);
   const hide = useCallback(() => setState((s) => ({ ...s, open: false, first: false })), []);
   const noteAction = useCallback((event: SyntheticEvent) => {
     if (!(event.target instanceof Element && event.target.closest(KEEPS_LIST_OPEN))) acted.current = true;
   }, []);
+  /** Closes the list for something picked in it, which going back leaves for the list again. */
   const leave = useCallback(() => setState((s) => (s.open ? { open: false, fromList: true, first: false } : s)), []);
   useEffect(() => {
     leave();
@@ -51,8 +63,24 @@ export function useBotListDrawer(place: DrawerPlace) {
   /** One step back: the open list closes, and a screen reached from the list brings the list back. */
   const back = useCallback(() => {
     acted.current = false;
-    setState((s) => (s.open ? { ...s, open: false, first: false } : s.fromList ? { open: true, fromList: false, first: true } : s));
+    setState((s) => {
+      if (s.open) return { ...s, open: false, first: false };
+      if (!s.fromList) return s;
+      blurEditableField();
+      return { open: true, fromList: false, first: true };
+    });
   }, []);
   const backSteps = (state.open && !state.first ? 1 : 0) + (state.fromList ? 1 : 0);
-  return { open: state.open, show, hide, noteAction, back, backSteps };
+  return { open: state.open, show, hide, leave, noteAction, back, backSteps };
+}
+
+/** Focus the closed list would leave nowhere goes to the button that opens it, unless what came on screen took it. */
+export function useFocusPastList(covering: boolean, menuButton: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!covering) return;
+    return () => {
+      const active = document.activeElement;
+      if (!active || active === document.body || active.closest("[data-team-sidebar]")) menuButton.current?.focus();
+    };
+  }, [covering, menuButton]);
 }
