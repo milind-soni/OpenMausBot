@@ -56,6 +56,7 @@ process.stdin.on('data', (chunk) => {
   while (questions.length && typed.startsWith(questions[0][1])) {
     typed = typed.slice(questions.shift()[1].length);
     if (questions.length) process.stdout.write(questions[0][0]);
+    else writeFileSync(join(home, 'reads-the-code'), '');
   }
   process.stdout.write('\\x1b[?2026h\\x1b[7A\\r\\x1b[?25h\\x1b[?2026l'.repeat(chunk.length));
   if (questions.length || !typed.includes('\\r')) return;
@@ -262,13 +263,19 @@ describe("a sign-in finished by pasting back what its page ended on", () => {
   describe.runIf(process.platform === "linux")("for a login command that reads only from a terminal", () => {
     const IN_TERMINAL: Partial<DeviceSignIn> = { ...PASTED, pastedBack: { ...PASTED.pastedBack!, terminal: true } };
     const cli = () => join(home, "it's a provider.mjs");
+    /** A person takes far longer to sign in on the page than the command takes to be ready for the code. */
+    const startedAndReady = async (controller: DeviceAuthController) => {
+      const start = await controller.start();
+      await expect.poll(() => existsSync(join(home, "reads-the-code"))).toBe(true);
+      return start;
+    };
     const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
     beforeEach(() => writeFileSync(cli(), TERMINAL_FAKE, { mode: 0o700 }));
 
     it("gives it one, answers what it asks, and hands over a long code whole", async () => {
       const long = GOOD.padEnd(2_000, "x");
       const controller = create({ cli: cli() }, IN_TERMINAL);
-      const start = await controller.start();
+      const start = await startedAndReady(controller);
       expect(start).toMatchObject({ phase: "waiting", authorizationUrl: "https://app.devin.ai/auth/cli/continue?state=fixture-state&code_challenge=fixture" });
       await controller.complete(start.flowId!, long);
       expect(readFileSync(join(home, "typed.txt"), "utf8")).toBe(`${long}\r`);
@@ -277,7 +284,7 @@ describe("a sign-in finished by pasting back what its page ended on", () => {
 
     it("ends a refused sign-in with its fixed sentence", async () => {
       const controller = create({ cli: cli() }, IN_TERMINAL);
-      const error = await refusal(controller.complete(await started(controller), BAD));
+      const error = await refusal(controller.complete((await startedAndReady(controller)).flowId!, BAD));
       expect(error?.message).toBe("Fake sign-in did not finish.");
     });
 
