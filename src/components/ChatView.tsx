@@ -161,7 +161,7 @@ const Bubble = memo(function Bubble({
   replyTarget?: Message;
   onReply?: (message: Message) => void;
 }) {
-  const { botId, threadId, botName, voiceId, tts, localVoice, playbackRate, bots, mentionPeers, mentionPerson, focus, dispatch, onBranch, bubbleStyle, conversational, simple, canReact, openedAt, speakerViewer, phone, team, shell } = useChatRows();
+  const { botId, threadId, botName, voiceId, tts, localVoice, playbackRate, bots, mentionPeers, mentionPerson, focus, dispatch, onBranch, bubbleStyle, conversational, simple, canReact, openedAt, speakerViewer, phone, team, privateChat, shell } = useChatRows();
   const message = useLiveRow(threadId, row);
   const forkAction = !phone && !shell && message.kind === "text" && !message.id.startsWith("optimistic-")
     ? [{ ...forkMessageItem({ kind: "bot", ownerId: botId, threadId, messageId: message.id }, dispatch, false), disabledWhileBusy: true }] : [];
@@ -188,7 +188,7 @@ const Bubble = memo(function Bubble({
     localVoice,
     canSpeak: message.kind === "text" && !peer && !shell, canWatch: message.kind === "text" && message.role === "bot" && !peer,
     viewRaw,
-    onFinding: () => setTeaching("finding"), onRepeat: () => setTeaching("repeat"), onExplain: () => setTeaching("why"), onTeach: canReact && !user && !peer && !isLiveReply(message) && message.kind === "text" && message.role === "bot" ? () => setTeaching("teach") : undefined,
+    onFinding: () => setTeaching("finding"), onRepeat: () => setTeaching("repeat"), onExplain: () => setTeaching("why"), onTeach: (!team || privateChat) && onReply && canReact && !user && !peer && !isLiveReply(message) && message.kind === "text" && message.role === "bot" ? () => setTeaching("teach") : undefined,
     onToggleRaw: () => setViewRaw((raw) => !raw),
     onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at },
     pin: !pinnable ? undefined : {
@@ -392,7 +392,7 @@ const Bubble = memo(function Bubble({
               {!tabled && gallery}
             </MessageBoundary>
           )}
-          {teaching && canReact && <AnswerWorkflow key={message.id+teaching} action={teaching} message={message} threadId={threadId} botId={botId} answer={text} onClose={()=>setTeaching(undefined)}/> }
+          {teaching && (!team || privateChat) && onReply && canReact && <AnswerWorkflow key={message.id+teaching} action={teaching} message={message} threadId={threadId} botId={botId} answer={text} onClose={()=>setTeaching(undefined)}/> }
         </div>
         {!tabled && botActions}
         {!timeBelow && (user || shell) && <span data-message-time-side
@@ -677,8 +677,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const speakerViewer = useSpeakerViewer(), inTeam = Boolean(state.config?.team);
   const currentTask = bot.tasks?.find((task) => task.threadId === bot.threadId), place = effectivePlace(bot, currentTask), team = state.config?.team, privateChat = Boolean(team) && (currentTask?.private === true || isNewChatThread(bot.threadId) || (ownChatStarted(bot.threadId) && !currentTask?.shared)), ownHelper = Boolean(team) && !privateChat && Boolean(bot.defaultBot?.person), sharedChat = Boolean(team) && !privateChat && !ownHelper;
   const rows = useMemo<ChatRows>(
-    () => ({ botId: bot.id, threadId: bot.threadId, botName: bot.name, botColor: bot.color, voiceId: bot.voice, tts, localVoice, playbackRate: bot.voicePlaybackRate ?? tts?.playbackRate ?? 1, hasMore, bots, mentionPeers, mentionPerson: { profileName: state.config?.profile?.name }, focus, showToolCalls, locale, dispatch, onBranch, bubbleStyle, conversational: isConversational(bot.replyStyle), simple: !advanced, canReact: mayWrite, openedAt, speakerViewer, phone, team: inTeam, shell }),
-    [bot.id, bot.threadId, bot.name, bot.color, bot.voice, bot.voicePlaybackRate, tts, localVoice, hasMore, bots, mentionPeers, state.config?.profile?.name, focus, showToolCalls, locale, dispatch, onBranch, bubbleStyle, bot.replyStyle, advanced, mayWrite, openedAt, speakerViewer, phone, inTeam, shell],
+    () => ({ botId: bot.id, threadId: bot.threadId, botName: bot.name, botColor: bot.color, voiceId: bot.voice, tts, localVoice, playbackRate: bot.voicePlaybackRate ?? tts?.playbackRate ?? 1, hasMore, bots, mentionPeers, mentionPerson: { profileName: state.config?.profile?.name }, focus, showToolCalls, locale, dispatch, onBranch, bubbleStyle, conversational: isConversational(bot.replyStyle), simple: !advanced, canReact: mayWrite, openedAt, speakerViewer, phone, team: inTeam, privateChat, shell }),
+    [bot.id, bot.threadId, bot.name, bot.color, bot.voice, bot.voicePlaybackRate, tts, localVoice, hasMore, bots, mentionPeers, state.config?.profile?.name, focus, showToolCalls, locale, dispatch, onBranch, bubbleStyle, bot.replyStyle, advanced, mayWrite, openedAt, speakerViewer, phone, inTeam, privateChat, shell],
   );
 
   const [editingId, setEditingId] = useState<string | null>(null);
