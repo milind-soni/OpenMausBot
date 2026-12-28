@@ -7,6 +7,7 @@ import { indexNotes, matchNotes, noteTerms, recallSlice } from "../recall-notes.
 import { TEAM_MEMORY_PROMPT_MAX_BYTES, TeamMemoryConflict } from "../team-memory.ts";
 import { memoryDate } from "../workspace.ts";
 import type { WorkflowAccess } from "./access.ts";
+import { authorities } from "./authority.ts";
 import { optionalFacts, stale, type Fact, type MemoryAccess } from "./context-facts.ts";
 import { explainResult, requiredRules } from "./evidence.ts";
 import { rejectCredentials } from "./lessons.ts";
@@ -68,7 +69,10 @@ export function buildContext(store: WorkflowStore, {access,binding}: Resolution,
   let chars = RECALL_MAX_CHARS;
   let bytes = TEAM_MEMORY_PROMPT_MAX_BYTES;
   const seen = new Set<string>();
-  const records = [...optionalFacts(memory,scope,canEdit)];
+  const all = [...optionalFacts(memory,scope,canEdit,true)];
+  const choices = authorities({...access,store},binding,all);
+  if (choices.length) view.authorities=choices;
+  const records = all.filter(row=>row.expiresAt===undefined || row.expiresAt>store.now());
   for (const {fact,always} of rank(records,search || foldForMatch(memory.title)).concat(search ? [] : records.filter(r=>r.always))) {
     const key = fact.id + "/" + fact.revision;
     if (seen.has(key)) continue;

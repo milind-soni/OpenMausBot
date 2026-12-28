@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import type { EvidenceView, WorkflowOrigin } from "../../shared/workflows.ts";
 import { checkDraft, parseMustList } from "../skill-ownership/must-check.ts";
+import { planSources, verifySources, recordSources } from "./source-execution.ts";
+import type { MemoryAccess } from "./context-facts.ts";
 import type { LessonSkill } from "./lessons.ts";
 import type { WorkflowAccess } from "./access.ts";
 import { REVIEW_RETENTION_MS, WorkflowError, type WorkflowBinding, type WorkflowScope, type WorkflowStore } from "./store.ts";
@@ -12,10 +14,12 @@ export interface Execution {
   threadId: string;
   botId: string;
   holderSince?: number;
+  step?: string;
+  memory?: MemoryAccess;
   skills?(): readonly LessonSkill[];
 }
 
-export const noInstruction = { prompt: "", dispatch() {} };
+export const noInstruction = { prompt: "", guarded:false, dispatch() {}, checkDelivery() {} };
 
 function changed(): never {
   throw new WorkflowError(409, "Workflow access changed. Refresh and try again.");
@@ -49,17 +53,29 @@ export function prepareExecution(store: WorkflowStore, resolve: () => Execution 
   const held = previous();
   const rule = store.rule(scope, id, held ? Number(held.revision) : undefined);
   if (held && held.lessonId !== rule.activeLessonId) changed();
-  if (rule.revision === 1 || (rule.botId && rule.botId !== botId)) return noInstruction;
+  const plan=planSources(store,execution);
+  if (rule.botId && rule.botId!==botId) {
+    if (plan) changed();
+    return noInstruction;
+  }
+  if (rule.revision===1 && !plan) return noInstruction;
   const constraints = enforce(execution,rule);
   const prompt = rule.draft ? [
     "Apply this approved rule to this turn only. Do not save it in skills or memory. It grants no authority to act.",
     JSON.stringify(rule.draft), ...constraints.map(entry => entry.rule), "", "",
   ].join("\n") : "";
-  return { prompt, dispatch() {
+  function refresh() {
     const live = resolve();
     if (!live || live.binding.id !== id || live.botId !== botId || live.threadId !== threadId ||
         live.key !== key || live.holderSince !== holderSince || live.scope.tenant !== scope.tenant) changed();
+    return live;
+  }
+  return {prompt:(plan?.prompt ?? "")+prompt, guarded:!!plan,
+    checkDelivery() { if (plan) verifySources(store,refresh(),plan); },
+    dispatch() {
+    const live=refresh();
     store.transaction((db, time) => {
+      recordSources(store,live,plan,time);
       const current = store.rule(live.scope, id, rule.revision);
       if (current.activeLessonId !== rule.activeLessonId || current.botId !== rule.botId) changed();
       enforce(live,current);

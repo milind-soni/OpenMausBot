@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Board } from "../board/host.ts";
 import { hasHiddenRoutineBots, routineRunVisible, routineVisible, type VisibleSet } from "../bot-visibility.ts";
+import { mayManageDepartment } from "../department-access.ts";
+import { verifySources } from "../workflows/source-execution.ts";
 import { sectionContextKey } from "../section-context.ts";
 import type { MemoryAccess } from "../workflows/context-facts.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -9,7 +11,7 @@ import { createWorkflowRoutes, type WorkflowDeps } from "../routes/workflows.ts"
 import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
 import type { Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
-import { noInstruction, prepareExecution } from "../workflows/evidence.ts";
+import { noInstruction, prepareExecution, type Execution } from "../workflows/evidence.ts";
 import { executionFor, privateRoutine, privateThread, type ExecutionHost, type Turn } from "./workflow-execution.ts";
 import { exampleAccess, type ExampleHost } from "./workflow-examples.ts";
 import { setupTarget, type SetupHost } from "./workflow-setup.ts";
@@ -93,14 +95,78 @@ export function workflowState(dataDir:string, team:boolean) {
       }
     });
   }
-  let host: ExecutionHost & {lessonSkills(botId:string):readonly LessonSkill[]} | undefined;
+  const guards = new Map<string,()=>void>();
+  let host: ExecutionHost & ExampleHost & {
+    lessonSkills(botId:string):readonly LessonSkill[];
+    store: Pick<Store,"bot"|"taskByThread">;
+    jobMemory?: Pick<MemoryAccess,"teamMemory"|"saves"> & {
+      enabled(bot:{memoryEnabled?:boolean},threadId?:string):boolean;
+    };
+  } | undefined;
+  function resolverFor(scope:WorkflowScope,botId:string) {
+    const {audience}=scope;
+    let people:ReturnType<NonNullable<ExampleHost["reviewers"]>> | undefined;
+    return (actor:string,department:boolean)=>{
+      if (!team) return true;
+      people ??= host?.reviewers?.();
+      const viewer=people?.find(p=>p.id===actor)?.visible;
+      if (!viewer || (department && viewer.member) || !viewer.bot(botId)) return false;
+      if (audience.kind==="private") return actor===audience.personKey && ["chat","edit"].includes(viewer.level(botId));
+      if (audience.kind!=="room" || !viewer.group(audience.groupId)) return false;
+      return host?.store.group(audience.groupId)?.memberIds.every(id=>viewer.level(id)==="edit")===true;
+    };
+  }
+  function live(turn:Turn,delivering=false):Execution|undefined {
+    const current=host;
+    if (!current) return;
+    const execution=executionFor(current,store,team,turn,delivering);
+    if (!execution) return;
+    const {binding,botId,threadId,scope}=execution;
+    const bot=current.store.bot(botId);
+    if (!bot || bot.hidden || bot.movedTo) return;
+    const access=current.jobMemory;
+    const audience=scope.audience;
+    const people=team && audience.kind==="private" ? current.reviewers?.() : undefined;
+    const owner=people?.find(p=>p.id===binding.owner);
+    const admin=!team || (audience.kind==="private" && !!owner && !owner.visible.member);
+    const memory:MemoryAccess|undefined=access && {
+      botId,team,admin,roomRecall:audience.kind==="room",section:sectionContextKey(bot.section),title:execution.step ?? bot.name,
+      enabled:access.enabled(bot,threadId),saves:access.saves,teamMemory:access.teamMemory,
+      conversation:binding.origin.kind==="message" && current.store.taskByThread(botId,threadId) ? threadId : undefined,
+      guard(){throw new WorkflowError(403,"Read only");},
+      resolverActive:resolverFor(scope,botId),
+    };
+    return {...execution,memory,skills:()=>current.lessonSkills(botId)};
+  }
   function beforeTurn(turn: Turn) {
-    const current = host;
-    if (!current || (!turn.runId && !turn.requestMessageId && !turn.groupId) || !existsSync(file)) return noInstruction;
-    return prepareExecution(store, () => {
-      const execution = executionFor(current,store,team,turn);
-      return execution && {...execution,skills:()=>current.lessonSkills(execution.botId)};
-    });
+    const ready=host && (turn.runId || turn.requestMessageId || turn.groupId) && existsSync(file)
+      ? prepareExecution(store,()=>live(turn)) : noInstruction;
+    return {...ready,dispatch() {
+      ready.dispatch();
+      guards.delete(turn.threadId);
+      if (ready.guarded) guards.set(turn.threadId,ready.checkDelivery);
+    }};
+  }
+  function allowOutput(threadId:string, streaming=false) {
+    const check=guards.get(threadId);
+    if (!check) return true;
+    if (streaming) return false;
+    try { check(); return true; } catch { return false; }
+  }
+  function allowDelivery(turn:Turn,key:string) {
+    if (!existsSync(file)) return !guards.has(turn.threadId);
+    try {
+      const held=store.db.prepare(`SELECT u.workflowId FROM workflow_source_uses u JOIN workflows w ON w.id=u.workflowId
+        WHERE w.tenant=? AND u.attempt=? AND u.threadId=?`).get(tenant,key,turn.threadId);
+      const execution=live(turn,true);
+      if (!execution) return !held;
+      if (held && held.workflowId!==execution.binding.id) return false;
+      verifySources(store,execution);
+      return true;
+    } catch { return false; }
+  }
+  function allowReport(run:RoutineRun) {
+    return !run.threadId || allowDelivery({threadId:run.threadId,botId:run.botId,runId:run.id},run.id);
   }
   function routes(deps:ExampleHost & Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
@@ -116,6 +182,12 @@ export function workflowState(dataDir:string, team:boolean) {
     lessonSkills(botId:string):readonly LessonSkill[];
   }) {
     host = deps;
+    deps.board.beforeDelivery?.(({threadId,groupId,handoff})=>{
+      if (handoff?.target.kind!=="bot") return true;
+      const botId=handoff.target.id;
+      const count=handoff.deliveries.length+(handoff.phase==="review"?0:1);
+      return allowDelivery({threadId,groupId,botId},JSON.stringify([count,botId]));
+    });
     deps.board.onChange(({threadId,groupId,item})=>{
       if (!item) return forget({threadId});
       project(()=>{
@@ -141,6 +213,7 @@ export function workflowState(dataDir:string, team:boolean) {
           enabled:memory.enabled(bot,threadId),admin:auth.scopes.includes("admin") && !visible.member,
           teamMemory:memory.teamMemory,saves:memory.saves,
           mayEditRoomNotes:visible.level(botId) === "edit",
+          mayManage:mayManageDepartment(auth,sectionContextKey(bot.section)),
           guard(write) {
             if (deps.routineRoutes.moveFrozen()) throw new WorkflowError(409,"Memory unavailable while moving");
             if (team) return write();
@@ -165,6 +238,9 @@ export function workflowState(dataDir:string, team:boolean) {
         const shared = room && !room.dm && visible.group(room.id) && room.memberIds.includes(routine.botId) &&
           ![routine.resultsThreadId,routine.sourceThreadId].some(id=>id && (deps.privateTo(id) || deps.confined(id)));
         const memory = evidenceAllowed || shared ? job(routine.botId,routine.name,routine.resultsThreadId) : undefined;
+        if (memory) memory.resolverActive=resolverFor(access.scope,memory.botId);
+        if (memory && room) memory.mayResolve=room.memberIds.every(id=>visible.level(id)==="edit") &&
+          deps.managesGroup?.(auth,room)===true;
         if (memory && teaching) memory.skills = teaching.skills;
         return {...access,memory,botId:routine.botId,teaching,evidenceAllowed,seesUsage,source:{kind:"routine",runs}};
       }
@@ -198,6 +274,8 @@ export function workflowState(dataDir:string, team:boolean) {
             reviewer:item.createdBy.kind==="person" && item.createdBy.id!==actor ? item.createdBy.name : "you"}) : undefined;
         const memory = human && botId && room.memberIds.includes(botId) && !deps.privateTo(origin.threadId)
           ? job(botId,item.title,origin.threadId) : undefined;
+        if (access && memory) memory.resolverActive=resolverFor(access.scope,memory.botId);
+        if (memory) memory.mayResolve=editable && deps.managesGroup?.(auth,room)===true;
         if (memory && editable && teaching) memory.skills = teaching.skills;
         if (access) return {...access,memory,setup,teaching,evidenceAllowed:human,seesUsage,source:{kind:"work",item}};
         return;
@@ -235,6 +313,7 @@ export function workflowState(dataDir:string, team:boolean) {
           purpose:asked.text ?? "",example:line.text ?? "",reviewer:"you"}) : undefined;
       const task = evidenceAllowed && deps.jobMemory ? deps.store.taskByThread(origin.botId,origin.threadId) : undefined;
       const memory = evidenceAllowed ? job(origin.botId,task?.title,origin.threadId) : undefined;
+      if (access && memory) memory.resolverActive=resolverFor(access.scope,memory.botId);
       if (memory && task) memory.conversation = origin.threadId;
       if (memory && teaching) memory.skills = teaching.skills;
       if (access) return {...access,memory,setup,teaching,evidenceAllowed,seesUsage,botId:origin.botId,
@@ -254,5 +333,6 @@ export function workflowState(dataDir:string, team:boolean) {
       from:new Date(Date.now()-90*86400000),to:new Date(),
     }).catch(()=>[])});
   }
-  return {forget,emitted,routes,reply,beforeTurn,close:store.close};
+  return {forget,emitted,routes,reply,beforeTurn,allowReport,allowOutput,endTurn:(threadId:string)=>guards.delete(threadId),
+    close(){guards.clear();store.close();}};
 }

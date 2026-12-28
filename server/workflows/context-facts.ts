@@ -17,6 +17,10 @@ export interface MemoryAccess {
   section: string;
   conversation?: string;
   mayEditRoomNotes?: boolean;
+  mayResolve?: boolean;
+  mayManage?: boolean;
+  roomRecall?: boolean;
+  resolverActive?(actor: string, department: boolean): boolean;
   team: boolean;
   admin: boolean;
   enabled: boolean;
@@ -29,6 +33,8 @@ export interface MemoryAccess {
 export type Fact = {
   fact: JobFact;
   always: boolean;
+  key?: string;
+  expiresAt?: number;
   change?(text?: string): void;
 };
 
@@ -38,7 +44,7 @@ export function stale(): never {
   throw new WorkflowError(409, "Memory changed. Refresh and try again.");
 }
 
-function* notes(layer: string, editable: boolean, conversation?: string): Generator<Fact> {
+function* notes(layer: string, editable: boolean, conversation?: string, expired = false): Generator<Fact> {
   const today = memoryDate();
   const files = conversation ? [threadNotesPath(conversation)] : [MEMORY_INDEX, ...memoryOverview(layer).topics.map(file => file.path)];
   for (const document of files) {
@@ -55,7 +61,7 @@ function* notes(layer: string, editable: boolean, conversation?: string): Genera
         if (start && lines[start].trim() === "---") header = false;
         continue;
       }
-      if (entry && (entry.struck || isExpired(entry,today) || isRetired(entry))) continue;
+      if (entry && (entry.struck || (!expired && isExpired(entry,today)) || isRetired(entry))) continue;
       const raw = lines[start];
       const prefix = entry?.prefix ?? /^\s*(?:(?:[-*•]|\d+[.)])\s+)?/.exec(raw)![0];
       const text = entry ? [entry.body, ...lines.slice(start+1,index)].join("\n").trim() : raw.slice(prefix.length).trim();
@@ -64,7 +70,7 @@ function* notes(layer: string, editable: boolean, conversation?: string): Genera
       const at = entry ? Date.parse(lastChanged(entry)) : undefined;
       const id = "note-" + digest(layer, document, start);
       const canCorrect = editable && end === start+1;
-      yield { always: !!conversation || document === MEMORY_INDEX || alwaysCore(text),
+      yield { ...(entry?.until && {expiresAt:Date.parse(entry.until)+86_400_000}), always: !!conversation || document === MEMORY_INDEX || alwaysCore(text),
         fact: { id, kind:"note", ...(!conversation && {document}), revision:doc.hash, text, canCorrect, canForget:editable,
           ...(at !== undefined && Number.isFinite(at) && {at}) },
         change(replacement) {
@@ -76,16 +82,16 @@ function* notes(layer: string, editable: boolean, conversation?: string): Genera
   }
 }
 
-export function* optionalFacts(memory: MemoryAccess, scope: WorkflowScope, editable: boolean): Generator<Fact> {
+export function* optionalFacts(memory: MemoryAccess, scope: WorkflowScope, editable: boolean, expired = false): Generator<Fact> {
   if (!memory.enabled) return;
   const { team, botId, admin, saves, teamMemory, section } = memory;
   if (scope.audience.kind === "private" && scope.audience.personKey === scope.actor && (team || admin)) {
-    if (admin && memory.conversation) yield* notes(botId,editable,memory.conversation);
-    yield* notes(team ? layerId(botId, memberAudience(scope.actor)) : botId, editable);
+    if (admin && memory.conversation) yield* notes(botId,editable,memory.conversation,expired);
+    yield* notes(team ? layerId(botId, memberAudience(scope.actor)) : botId, editable,undefined,expired);
   } else if (team && scope.audience.kind === "room") {
-    yield* notes(layerId(botId,roomAudience(scope.audience.groupId)),editable && memory.mayEditRoomNotes === true);
+    yield* notes(layerId(botId,roomAudience(scope.audience.groupId)),editable && memory.mayEditRoomNotes === true,undefined,expired);
   }
-  if (team) {
+  if (team && !memory.roomRecall) {
     const viewer = { person:scope.actor, admin };
     for (const save of saves.list(botId, viewer)) {
       yield { always:true,
@@ -98,12 +104,13 @@ export function* optionalFacts(memory: MemoryAccess, scope: WorkflowScope, edita
     }
   }
   // The department memory endpoint is admin-only. Bot access by itself must not disclose its entries.
-  if (!admin) return;
+  const loaded=memory.roomRecall ? new Set(teamMemory.promptSelection(section).loadedIds) : undefined;
+  if (!admin && !loaded) return;
   const sectionKey = sectionMemoryKey(section);
   for (const entry of teamMemory.list(section)) {
-    if (entry.status !== "accepted" || !entry.revision) continue;
+    if (entry.status !== "accepted" || !entry.revision || (loaded && !loaded.has(entry.id))) continue;
     const { id, name, detail, updatedAt:at, revision } = entry;
-    yield { always:true,
+    yield { always:true,key:entry.key,
       fact:{ id:"department-"+digest(sectionKey,id), kind:"department", section, document:name,
         revision, text:detail, at, canCorrect:editable, canForget:editable },
       change(text) {

@@ -65,6 +65,7 @@ export function createBoard(deps: BoardDeps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((text: string) => console.error(text));
   let board: BoardFile | null = null;
+  const deliveryChecks = new Set<(item:BoardItem)=>boolean>();
   const listeners = new Set<(change: BoardChange) => void>();
 
   const loaded = (): BoardFile => (board ??= readBoardFile(file));
@@ -117,6 +118,7 @@ export function createBoard(deps: BoardDeps) {
   function patch(threadId: string, change: BoardPatch, actor: BoardActor): BoardItem {
     const items = live();
     let item = found(threadId);
+    const original = item;
     const at = Math.max(now(), item.updatedAt + 1);
     if (item.decision) throw new BoardError(409, "board_bad_move", "A decision is already recorded.");
     if (change.work) {
@@ -126,6 +128,12 @@ export function createBoard(deps: BoardDeps) {
       const botId = item.holder?.botId;
       item = applyMove(item, change.move, actor, items, at);
       if (item.handoff && item.state === "done") item = submitDelivery(item, botId ?? "", at);
+    }
+    if (original.handoff?.target.kind==="bot" && (change.work?.action==="approve" ||
+        item.handoff?.deliveries.length!==original.handoff.deliveries.length)) {
+      for (const check of deliveryChecks) {
+        if (!check(original)) throw new BoardError(409,"board_bad_move","Check the source before delivering this work.");
+      }
     }
     if (change.title !== undefined) item = { ...item, title: boardTitle(change.title) };
     if (change.labels !== undefined) item = { ...item, labels: boardLabels(change.labels) };
@@ -201,6 +209,11 @@ export function createBoard(deps: BoardDeps) {
       if (!item) return null;
       commit((current) => withoutItems(current, new Set([threadId]), now()));
       return copy(item);
+    },
+
+    beforeDelivery(check:(item:BoardItem)=>boolean) {
+      deliveryChecks.add(check);
+      return ()=>deliveryChecks.delete(check);
     },
 
     /** Every saved change, one item at a time; `item: null` when it was removed. Returns the unsubscribe. */

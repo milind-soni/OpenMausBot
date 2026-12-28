@@ -130,6 +130,24 @@ const exampleSchema = `
   PRAGMA user_version = 6;
 `;
 
+const authoritySchema = `
+  CREATE TABLE workflow_authorities (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, workflowId TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    tenant TEXT NOT NULL, field TEXT NOT NULL, scope TEXT NOT NULL, department TEXT,
+    botId TEXT NOT NULL, actor TEXT, createdAt INTEGER NOT NULL, sourceId TEXT, revision TEXT,
+    expiresAt INTEGER, steps TEXT NOT NULL, cleared INTEGER NOT NULL DEFAULT 0, usedBy TEXT
+  );
+  CREATE INDEX authority_job ON workflow_authorities(workflowId, field, seq);
+  CREATE INDEX authority_department ON workflow_authorities(tenant, department, field, seq);
+  CREATE TABLE workflow_source_uses (
+    workflowId TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE, attempt TEXT NOT NULL,
+    botId TEXT NOT NULL, threadId TEXT NOT NULL, fields TEXT NOT NULL, digest TEXT NOT NULL,
+    createdAt INTEGER NOT NULL, PRIMARY KEY(workflowId,attempt)
+  );
+  CREATE INDEX source_attempt ON workflow_source_uses(attempt,threadId);
+  PRAGMA user_version = 9;
+`;
+
 export const SETUP_RETENTION_MS = 7 * 86_400_000;
 
 function atomic<T>(db: DatabaseSync, action: () => T): T {
@@ -186,10 +204,13 @@ function open(path: string, now: number) {
             WHERE l.workflowId=r.workflowId AND l.id=r.lessonId AND l.status='saved'
           );
           PRAGMA user_version = 8`);
-      } else if (version !== 8) throw new WorkflowError(503, "Unsupported workflow schema");
+      }
+      if (typeof version === "number" && version >= 0 && version < 9) db.exec(authoritySchema);
+      else if (version !== 9) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;
+      db.prepare("DELETE FROM workflow_source_uses WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_uses WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_comparisons WHERE createdAt<?").run(cutoff);
       db.prepare("UPDATE workflows SET hasGaps=1 WHERE id IN (SELECT workflowId FROM workflow_results WHERE at<?)").run(cutoff);
@@ -255,12 +276,12 @@ export function createWorkflowStore(path: string, now = Date.now) {
     return row && get(scope, String(row.id));
   }
 
-  function messageRules(scope: WorkflowScope, botId: string, threadId: string) {
+  function messageRules(scope: WorkflowScope, botId: string, threadId: string, includeSources=false) {
     if (!inScope(scope) || scope.audience.kind !== "private") return new Map<string, string>();
     const rows = db().prepare(`SELECT id,json_extract(origin,'$.messageId') messageId FROM workflows
       WHERE tenant=? AND audience=? AND json_extract(origin,'$.threadId')=? AND botId=?
-      AND json_extract(origin,'$.kind')='message' AND revision>1`)
-      .all(scope.tenant, canonical(scope.audience), threadId, botId);
+      AND json_extract(origin,'$.kind')='message' AND (revision>1 OR ?)`)
+      .all(scope.tenant, canonical(scope.audience), threadId, botId, Number(includeSources));
     return new Map(rows.map(row => [String(row.messageId), String(row.id)]));
   }
 
@@ -380,6 +401,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
         sql.prepare("DELETE FROM workflow_lessons WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
           .run(source.personKey, tenant);
         revokeMissingLessons(sql, time, tenant);
+        sql.prepare("UPDATE workflow_authorities SET actor=NULL WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare("UPDATE workflows SET owner=NULL WHERE tenant=? AND owner=?").run(tenant, source.personKey);
         sql.prepare("DELETE FROM workflow_commands WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare(`UPDATE workflow_outcomes SET actor=NULL WHERE actor=? AND resultId IN
@@ -407,6 +429,9 @@ export function createWorkflowStore(path: string, now = Date.now) {
           (SELECT workflowId FROM workflow_rules WHERE botId=?)`).run(tenant, id);
         if (bot) sql.prepare("DELETE FROM workflow_lessons WHERE botId=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
           .run(id, tenant);
+        if (bot) sql.prepare("UPDATE workflow_authorities SET actor=NULL WHERE tenant=? AND botId=?").run(tenant,id);
+        sql.prepare(`DELETE FROM workflow_source_uses WHERE ${bot ? "botId" : "threadId"}=?
+          AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(id, tenant);
         sql.prepare(`DELETE FROM workflow_uses WHERE ${bot ? "botId" : "threadId"}=?
           AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(id, tenant);
         sql.prepare(`DELETE FROM workflow_results WHERE ${bot ? "botId" : "threadId"}=?
@@ -417,7 +442,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
 
   return {
     get db() { return db(); },
-    lookupOrigin, get, requireBinding, rule, messageRules, find, bind, forget, transaction, command, beginEffect, completeEffect,
+    now, lookupOrigin, get, requireBinding, rule, messageRules, find, bind, forget, transaction, command, beginEffect, completeEffect,
     close() { connection?.close(); connection = undefined; },
   };
 }
