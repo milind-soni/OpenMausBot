@@ -18,6 +18,7 @@ export interface WorkflowSummary {
 }
 export interface WorkflowResults {results:WorkflowResult[];summary:WorkflowSummary;total:number}
 export interface WorkflowView extends WorkflowResults {
+  canRepeat?:boolean;
   lessons?: LessonView[];
   rule?: RuleVersion;
   teaching?: "edit" | "suggest" | "history";
@@ -84,3 +85,39 @@ export interface EvidenceView {
   source?:WorkflowOrigin;
   canUndo:boolean;
 }
+
+export interface SetupInput {
+  purpose:string;
+  time:string;
+  weekdays:number[];
+  timeZone:string;
+  example:string;
+  boundaries:string;
+  reuseRoutineId?:string;
+}
+export interface SetupDraft {
+  version:number;
+  input:SetupInput;
+  status:"draft"|"preview"|"active";
+  missing:string[];
+  botId:string;
+  botName:string;
+  destination:string;
+  sources:string;
+  feedback:string;
+  success:string;
+  owner:string;
+  reviewer:string;
+  budget:string;
+  nextRunAt?:number;
+  sample?:string;
+  matches:{routineId:string;name:string;exact:boolean}[];
+  changes:string[];
+  routineId?:string;
+}
+export interface SetupMutation {
+  version?:number;
+  draft?:SetupInput;
+  deliveryAt?:number;
+}
+export type SetupAction="draft-setup"|"try-setup"|"activate";
