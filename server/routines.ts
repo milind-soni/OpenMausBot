@@ -512,7 +512,7 @@ export class RoutineManager {
     }
     const at = this.now();
     const clean = sanitizeInput(input, at, undefined, true);
-    this.checkReset(clean.schedule);
+    if (clean.enabled) this.checkReset(clean.schedule);
     clean.schedule = this.timedSchedule(clean.schedule);
     if (routineBots(clean).some((botId) => this.targetMissing({ ...clean, botId }))) throw new Error(this.missingTargetMessage(clean.target)); for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
     const nextRunAt = clean.enabled ? initialOccurrence(clean.schedule, at) : null;
@@ -575,7 +575,7 @@ export class RoutineManager {
       access: Object.hasOwn(patch, "access") ? patch.access : routine.access,
       deliver: Object.hasOwn(patch, "deliver") ? patch.deliver : routine.deliver, computer: Object.hasOwn(patch, "computer") ? patch.computer : routine.computer,
     }, now, Object.hasOwn(patch, "script") ? undefined : routine.script);
-    if (clean.enabled || patch.schedule) this.checkReset(clean.schedule);
+    if (patch.schedule || patch.enabled) this.checkReset(clean.schedule);
     clean.schedule = this.timedSchedule(clean.schedule, routine.id);
     if (routineBots(clean).some((botId) => this.targetMissing({ ...clean, botId }))) throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId || patch.botIds) for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
     if ((clean.schedule.type === "event") !== (routine.schedule.type === "event")) throw new Error("Create a separate automation to switch between event and timed schedules");
@@ -900,7 +900,7 @@ export class RoutineManager {
     return this.routineWithHealth(routine);
   }
   resetWarning(schedule: { type: string; engine?: string }): string | undefined { return schedule.type === "limit_reset" && schedule.engine ? this.options.limitResetWarning?.(schedule.engine) : undefined; }
-  private checkReset(schedule: RoutineSchedule): void { const warning = this.resetWarning(schedule); if (warning) throw new RoutineScheduleError(warning); }
+  /** Asked only where it is switched on or given its schedule: an import, a copy and the clean-up after a member who left must still go through. */ private checkReset(schedule: RoutineSchedule): void { const warning = this.resetWarning(schedule); if (warning) throw new RoutineScheduleError(warning); }
   private timedSchedule(schedule: RoutineSchedule, routineId?: string, ranFor?: number): RoutineSchedule {
     if (schedule.type !== "limit_reset") return schedule;
     if (this.resetWarning(schedule)) return { ...schedule, at: null };

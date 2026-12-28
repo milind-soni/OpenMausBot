@@ -129,6 +129,19 @@ describe("limit-reset routines", () => {
     expect(h.create("once", { schedule: { type: "limit_reset", engine: "codex" } }).nextRunAt).toBeNull();
   });
 
+  it("keeps one made switched off, and changes everything but the time of one that can't run", () => {
+    let personal = true;
+    const h = harness(() => personal ? "Choose a time" : undefined);
+    const off = h.create("once", { enabled: false });
+    expect(off).toMatchObject({ enabled: false, warning: "Choose a time", nextRunAt: null });
+    expect(() => h.manager.update(off.id, { enabled: true })).toThrow("Choose a time");
+    personal = false;
+    const on = h.create("every_reset");
+    personal = true;
+    expect(h.manager.update(on.id, { name: "Renamed" })).toMatchObject({ name: "Renamed", enabled: true, warning: "Choose a time" });
+    expect(h.manager.update(on.id, { resultsThreadId: null })).toMatchObject({ enabled: true, warning: "Choose a time" });
+  });
+
   it("run a minute after the engine's reset, and wait with no time while the reset is unknown", async () => {
     const h = harness();
     h.reset("claude", START + 2 * HOUR);
