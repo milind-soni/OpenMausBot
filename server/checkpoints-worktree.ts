@@ -13,7 +13,7 @@ export function sweepStalePackTemps(shadow: string, now = Date.now()): void {
   dropPackTemps(shadow, (writtenAt) => writtenAt <= now - STALE_PACK_TEMP_MS);
 }
 
-/** Drops the pack file of a read that was stopped part-way: none here is being written once that read's git has ended. */
+/** Drops the pack file of a read that was stopped or failed part-way: none here is being written once that read's git has ended. */
 export function dropPackTempsSince(shadow: string, since: number): void {
   dropPackTemps(shadow, (writtenAt) => writtenAt >= since);
 }

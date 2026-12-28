@@ -764,8 +764,8 @@ describe("a shadow's first use", () => {
   });
 });
 
-describe("a read ahead that is stopped", () => {
-  it("leaves no part-written pack of its own behind, and touches no other", async () => {
+describe("a read ahead that does not end", () => {
+  it.each(["stopped", "out of time"])("leaves no part-written pack of its own behind when %s, and touches no other", async (how) => {
     const { bot, cwd } = workspace();
     writeFileSync(join(cwd, "a.txt"), "one");
     expect(await snapshot(bot, cwd, "first")).toMatch(/^[0-9a-f]{40}$/);
@@ -778,13 +778,16 @@ describe("a read ahead that is stopped", () => {
     hooks.inject = args => {
       if (args[0] !== "add") return undefined;
       written(mine, Date.now() + 1_000);
-      return { until: never };
+      return how === "stopped" ? { until: never } : { error: timeoutError("add") };
     };
     writeFileSync(join(cwd, "a.txt"), "two");
     const reading = prime(bot, cwd, stopped.signal);
-    await vi.waitFor(() => expect(existsSync(mine)).toBe(true));
-    stopped.abort();
+    if (how === "stopped") {
+      await vi.waitFor(() => expect(existsSync(mine)).toBe(true));
+      stopped.abort();
+    }
     expect(await reading).toBe(false);
+    expect(subcommands()).toContain("add");
     expect([mine, other].map((file) => existsSync(file))).toEqual([false, true]);
   });
 });

@@ -2,7 +2,7 @@
 // choose such a folder and never write there, so only an ordinary one qualifies: in the home folder, on its disk, small
 // enough to be read in about a minute, and with every file really on this computer.
 import { execFile } from "node:child_process";
-import { lstat, opendir, realpath } from "node:fs/promises";
+import { lstat as systemLstat, opendir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
@@ -12,6 +12,8 @@ import { MAX_UNTRACKED_FILE_BYTES } from "../checkpoints-excludes.ts";
 export const PLAIN_FOLDER_MAX_BYTES = 2 * 1024 ** 3;
 export const PLAIN_FOLDER_MAX_FILES = 50_000;
 const FIND_TIMEOUT_MS = 30_000;
+/** NTFS keeps a file smaller than its record (1 or 4 KB) inside the record, where Windows may count no space for it. */
+const NTFS_RECORD_BYTES = 4096;
 
 export interface PlainFolderHost {
   home?: string;
@@ -21,6 +23,7 @@ export interface PlainFolderHost {
   maxFiles?: number;
   /** Whether anything under the folder is a macOS cloud file that is not downloaded. */
   hasDataless?(folder: string, signal: AbortSignal): Promise<boolean>;
+  lstat?(path: string): Promise<{ dev: number; size: number; blocks: number }>;
 }
 
 /** `find` opens no file, and reports a folder that is itself a placeholder before listing it, which would download its
@@ -44,7 +47,7 @@ function offLimits(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessE
 }
 
 export async function mayReadPlainFolderAhead(folder: string, signal: AbortSignal, host: PlainFolderHost = {}): Promise<boolean> {
-  const platform = host.platform ?? process.platform;
+  const platform = host.platform ?? process.platform, lstat = host.lstat ?? systemLstat;
   try {
     const root = await realpath(folder), home = await realpath(host.home ?? homedir());
     if (!under(home, root)) return false;
@@ -64,10 +67,14 @@ export async function mayReadPlainFolderAhead(folder: string, signal: AbortSigna
         if (files > (host.maxFiles ?? PLAIN_FOLDER_MAX_FILES)) return false;
         const path = join(directory, entry.name);
         if (entry.isDirectory()) waiting.push(path);
-        if (!entry.isFile()) continue;
-        const { size, blocks } = await lstat(path);
-        // Windows keeps a cloud file that is not downloaded as an entry with a size and nothing on the disk.
-        if (platform === "win32" && size > 0 && blocks === 0) return false;
+        else if (!entry.isFile()) continue;
+        const { dev, size, blocks } = await lstat(path);
+        // Another disk, or a network drive, mounted inside the folder.
+        if (dev !== disk) return false;
+        if (entry.isDirectory()) continue;
+        // Windows keeps a cloud file that is not downloaded as an entry with a size and nothing on the disk. One no larger than
+        // a file record looks the same as an ordinary file and is let through: reading it downloads those few bytes.
+        if (platform === "win32" && size > NTFS_RECORD_BYTES && blocks === 0) return false;
         // A checkpoint leaves out a file above this size, so it costs nothing here.
         if (size <= MAX_UNTRACKED_FILE_BYTES) bytes += size;
         if (bytes > (host.maxBytes ?? PLAIN_FOLDER_MAX_BYTES)) return false;

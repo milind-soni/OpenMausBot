@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -59,6 +59,35 @@ describe("whether a chosen folder without a repository is read ahead", () => {
   it.runIf(process.platform === "darwin")("finds no cloud file in a folder of ordinary ones", async () => {
     const { check, clients } = setup();
     expect(await check(clients, { platform: "darwin" })).toBe(true);
+  });
+
+  it("is not, on Windows, with a file that takes no space on the disk, unless it is small enough to be kept in its file record", async () => {
+    const { check, clients } = setup();
+    const withNothingOnDisk = (size: number): PlainFolderHost => ({ platform: "win32", lstat: async (path) => {
+      const { dev, size: real, blocks } = lstatSync(path);
+      return path.endsWith("b.txt") ? { dev, size, blocks: 0 } : { dev, size: real, blocks: Math.max(blocks, 1) };
+    } });
+    expect(await check(clients, withNothingOnDisk(4097))).toBe(false);
+    expect(await check(clients, withNothingOnDisk(4096))).toBe(true);
+  });
+
+  it.runIf(process.platform === "win32")("is, on a real Windows disk, for ordinary files of any size", async () => {
+    const { check, clients } = setup();
+    for (const size of [10, 600, 3_000, 10_000]) writeFileSync(join(clients, `${size}.txt`), "x".repeat(size));
+    expect(await check(clients, { platform: "win32" })).toBe(true);
+  });
+
+  it("is not, with another disk mounted inside it", async () => {
+    const { check, clients, folder } = setup(), mounted = folder("Clients", "archive", "nas");
+    const asked: string[] = [];
+    const lstat: PlainFolderHost["lstat"] = async (path) => {
+      asked.push(path);
+      const { dev, size, blocks } = lstatSync(path);
+      return { dev: path.endsWith("nas") ? dev + 1 : dev, size, blocks };
+    };
+    writeFileSync(join(mounted, "film.mov"), "0123456789");
+    expect(await check(clients, { lstat })).toBe(false);
+    expect(asked.filter((path) => path.endsWith("film.mov")), "nothing on it is looked at").toEqual([]);
   });
 
   it("is not, past its limits, not counting a file no checkpoint keeps", async () => {

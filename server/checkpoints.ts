@@ -890,7 +890,7 @@ export async function prime(botId: string, cwd: string, signal?: AbortSignal): P
       return true;
     } catch (e) {
       dropIndexLock(env);
-      if (signal?.aborted) dropPackTempsSince(shadow, began);
+      dropPackTempsSince(shadow, began);
       // Too big to read in the time a turn would give it: the turn must not wait that long again.
       if (e instanceof GitTimeoutError && !signal?.aborted) disableFolder(shadow, botId, worktree, e.message);
       return false;
