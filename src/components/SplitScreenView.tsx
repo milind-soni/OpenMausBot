@@ -5,6 +5,8 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { SplitScreenThread } from "@/lib/split-screen-store";
 import { TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
+import { RoomAudienceMark } from "@/components/TeamPrivateChatsLine";
+import { useSplitScreenStore } from "@/lib/split-screen-store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 
 interface SplitScreenViewProps {
@@ -22,7 +24,7 @@ function resolveThreadLabels(
     groups: Array<{ id: string; name: string; threadId: string; tasks?: Array<{ threadId: string; title: string }> }>;
   },
   thread: SplitScreenThread,
-): { ownerName: string; threadTitle: string } {
+): { ownerName: string; threadTitle: string; isRoom: boolean } {
   const group = state.groups.find((g) => g.id === thread.botId || g.threadId === thread.threadId || (g.tasks ?? []).some((task) => task.threadId === thread.threadId));
   const bot = group ? undefined : state.bots.find((b) => b.id === thread.botId || b.threadId === thread.threadId || (b.tasks ?? []).some((task) => task.threadId === thread.threadId));
   const owner = group ?? bot;
@@ -30,6 +32,7 @@ function resolveThreadLabels(
   return {
     ownerName: owner?.name ?? thread.botId,
     threadTitle: taskTitle ?? thread.threadId,
+    isRoom: Boolean(group),
   };
 }
 
@@ -44,14 +47,15 @@ function SplitScreenPane({
   className?: string;
   onOpenThread: (thread: SplitScreenThread) => void;
 }) {
-  const { ownerName, threadTitle } = useStoreSelector((s) => resolveThreadLabels(s, thread), sameFields);
+  const { ownerName, threadTitle, isRoom } = useStoreSelector((s) => resolveThreadLabels(s, thread), sameFields);
 
   return (
     <button
       type="button"
+      data-split-screen-pane
       onClick={() => onOpenThread(thread)}
       className={cn(
-        "flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden text-left hover:bg-raised/30 focus-visible:outline-2 focus-visible:outline-offset-[-2px] transition-colors",
+        "flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden text-left hover:bg-raised/30 focus-visible:outline-2 focus-visible:outline-offset-[-2px] transition-colors motion-reduce:transition-none",
         className,
       )}
     >
@@ -63,7 +67,10 @@ function SplitScreenPane({
           <span className="block mb-2 text-[11px] font-medium text-ink-secondary">{t("splitScreen.threadLabel")}</span>
           <span className="block text-sm font-medium text-ink truncate max-w-[240px] mx-auto">{threadTitle}</span>
           <span className="block mt-3 text-[11px] font-medium text-ink-secondary">{t("splitScreen.botLabel")}</span>
-          <span className="block text-sm font-medium text-ink truncate max-w-[240px] mx-auto">{ownerName}</span>
+          <span className="inline-flex max-w-[240px] items-center justify-center gap-1.5 text-sm font-medium text-ink">
+            <span className="truncate">{ownerName}</span>
+            {isRoom && <RoomAudienceMark />}
+          </span>
         </div>
       </div>
     </button>
@@ -77,9 +84,10 @@ function SplitScreenPane({
 export function SplitScreenView({ left, right, onClose, onSwap, onOpenThread }: SplitScreenViewProps) {
   const horizontal = useMediaQuery(TWO_SIDE_PANELS_FIT);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const returnFocusEl = useRef(useSplitScreenStore.getReturnFocusEl()).current;
   const titleId = useId();
 
-  useModalDialog(dialogRef, onClose);
+  useModalDialog(dialogRef, onClose, returnFocusEl);
 
   return (
     <div

@@ -2898,6 +2898,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const chat = () =>
         readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ cursor: asOf, home, bots, groups, sections, departmentMeta, computerControl, botQueuedMessages }) => {
           if (!alive) return;
+          const liveOwners = new Set([
+            ...bots.map((b) => b.id),
+            ...(groups ?? []).map((g) => g.id),
+            ...stateRef.current.bots.filter((b) => isPlaceId(b.id)).map((b) => b.id),
+          ]);
+          useSplitScreenStore.getState().reconcileOwners(liveOwners);
+          for (const group of groups ?? []) {
+            if (!Array.isArray(group.tasks)) continue;
+            const liveIds = group.tasks.map((task) => task.threadId);
+            if (group.threadId) liveIds.push(group.threadId);
+            useSplitScreenStore.getState().retainThreads(group.id, liveIds);
+          }
           rawDispatch({
             type: "hydrate", asOf, bots,
             groups: groups ?? [],
@@ -2999,6 +3011,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "group": {
           const group = frame.group as Partial<Group> & { id: string };
+          if (Array.isArray(group.tasks)) {
+            const prevGroup = stateRef.current.groups.find((candidate) => candidate.id === group.id);
+            const liveIds = group.tasks.map((task) => task.threadId);
+            const mainId = group.threadId ?? prevGroup?.threadId;
+            if (mainId) liveIds.push(mainId);
+            const liveSet = new Set(liveIds);
+            const removedIds = (prevGroup?.tasks ?? []).map((task) => task.threadId).filter((id) => !liveSet.has(id));
+            useSplitScreenStore.getState().retainThreads(group.id, liveIds, removedIds);
+          }
           markVisibleGroupThreadsRead(stateRef.current, group, document.hasFocus());
           rawDispatch({ type: "groupPatched", group });
           break;
@@ -3014,6 +3035,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           rawDispatch({ type: "notificationReceived", entry: frame.notification });
           break;
         case "group.deleted":
+          useSplitScreenStore.getState().removeOwner(frame.groupId);
           rawDispatch({ type: "groupDeleted", groupId: frame.groupId });
           break;
         case "runtime": {
@@ -3045,6 +3067,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           break;
         case "bot.deleted":
           botPatchQueue.cancel(frame.botId);
+          useSplitScreenStore.getState().removeOwner(frame.botId);
           rawDispatch({ type: "deleteBot", botId: frame.botId, asOf: frame.asOf });
           break;
         case "live.call": {

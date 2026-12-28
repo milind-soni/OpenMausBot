@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { shownChatIsUnread } from "@/lib/shown-chat-unread";
+import { useSplitScreenStore } from "@/lib/split-screen-store";
 import { shownChatHeldUnread } from "@/state/read-visible";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreSource } from "@/state/store-select";
@@ -17,7 +18,7 @@ export function useReadShownChatOnFocus(finderOpen = false): void {
       // Not `store.state()`, which is the state last drawn: a link may just have opened another chat as the Skills window closed.
       const state = latest.current.getState();
       const { selectedId, newChat } = state;
-      if (!state.skillsFinder && selectedId && newChat?.botId !== selectedId && shownChatIsUnread(state) && !shownChatHeldUnread(state)) {
+      if (!state.skillsFinder && !useSplitScreenStore.getState().isActive() && selectedId && newChat?.botId !== selectedId && shownChatIsUnread(state) && !shownChatHeldUnread(state)) {
         latest.current.store.dispatch({ type: "select", id: selectedId, keepPanel: true });
       }
     };

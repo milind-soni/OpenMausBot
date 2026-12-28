@@ -390,7 +390,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
 
   useThreadCycleKeys();
   usePanelKeys({ notifications: notificationTray, uncover: drawerOpen ? closeDrawer : hideDrawer });
-  useReadShownChatOnFocus(Boolean(skillsFinder));
+  useReadShownChatOnFocus(Boolean(skillsFinder) || splitScreenActive);
   useEffect(() => {
     if (window.ogb?.setUnreadCount) window.ogb.setUnreadCount(unreadCount);
     else showBrowserUnread(unreadCount);
