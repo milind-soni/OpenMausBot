@@ -1,3 +1,5 @@
+import { createServer, request as httpRequest } from "node:http";
+
 import { describe, expect, it } from "vitest";
 
 import { CalDavError, createCalDavClient, isICloudAddress } from "./caldav.ts";
@@ -115,6 +117,37 @@ describe("CalDAV client", () => {
       await expect(createCalDavClient(LOGIN, local(origin)).homeOf(stop.signal)).rejects.not.toBeInstanceOf(CalDavError);
     } finally {
       await close(server);
+    }
+  });
+});
+
+describe("CalDAV proxy transport", () => {
+  it("uses the configured proxy for discovery without changing the iCloud request", async () => {
+    const target = await fakeServer(icloud(() => target.origin));
+    let proxyRequests = 0;
+    const proxy = createServer((request, response) => {
+      proxyRequests += 1;
+      const destination = new URL(request.url ?? "");
+      const forwarded = httpRequest(destination, { method: request.method, headers: request.headers }, (answer) => {
+        response.writeHead(answer.statusCode ?? 502, answer.headers);
+        answer.pipe(response);
+      });
+      request.pipe(forwarded);
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    try {
+      const client = createCalDavClient(LOGIN, {
+        origin: target.origin,
+        trusted: (url) => url.hostname === "127.0.0.1",
+        proxy: `http://127.0.0.1:${(proxy.address() as import("node:net").AddressInfo).port}`,
+      });
+      const home = await client.homeOf();
+      expect(home.pathname).toBe("/1234/calendars/");
+      expect(proxyRequests).toBe(2);
+      expect(target.seen.map((one) => one.method)).toEqual(["PROPFIND", "PROPFIND"]);
+    } finally {
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      await close(target.server);
     }
   });
 });
