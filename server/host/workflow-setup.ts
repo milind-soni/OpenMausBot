@@ -1,7 +1,7 @@
 import { botMayWatchApp } from "../../shared/app-triggers.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { hasHiddenRoutineBots, routineRunVisible, type VisibleSet } from "../bot-visibility.ts";
-import { readAppOf } from "../read-and-draft.ts";
+import { isReadAndDraftEngine, readAppOf } from "../read-and-draft.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { routineEdits, type RoutineRouteDeps } from "../routes/routines.ts";
 import type { Store } from "../store.ts";
@@ -9,11 +9,12 @@ import type { SetupTarget } from "../workflows/setup.ts";
 import { WorkflowError } from "../workflows/store.ts";
 import { privateRoutine, type ExecutionHost } from "./workflow-execution.ts";
 
-type Source = Pick<SetupTarget, "botId"|"threadId"|"purpose"|"example"|"scope"|"deliveryAt"|"reviewer"|"audienceMembers">;
+type Source = Pick<SetupTarget, "botId"|"threadId"|"purpose"|"example"|"scope"|"deliveryAt"|"reviewer"|"reviewerKey"|"audienceMembers">;
 export type SetupHost = ExecutionHost & {
   store: Store;
   routineRoutes: RoutineRouteDeps;
   setupApps(): Promise<string[]>;
+  setupDriver(botId: string): string | undefined;
 };
 
 export function setupTarget(host: SetupHost, auth: RequestAuth, visible: VisibleSet, source: Source): SetupTarget | undefined {
@@ -31,7 +32,7 @@ export function setupTarget(host: SetupHost, auth: RequestAuth, visible: Visible
   const edits = routineEdits(deps, auth, visible, manager);
   return {
     ...source, botName: bot.name, destination: room?.name ?? task?.title ?? bot.name,
-    connections: host.setupApps,
+    connections: host.setupApps, fenced: isReadAndDraftEngine(host.setupDriver(botId)),
     occupied: id => !!manager.routineHeld(id),
     permits: slug => !!readAppOf(slug+"_") && botMayWatchApp(bot,slug) && canUseMcpServer(bot.toolScope,"composio"),
     routines: () => manager.listRoutines().filter(r =>

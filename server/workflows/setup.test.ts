@@ -25,11 +25,15 @@ async function fixture(team = false, shared = false) {
   const boardItem = { ...work, createdBy:{kind:"person",id:"A",name:"Alex"}, title:"Summarize leads",
     state:"done",updatedAt:101,handoff:{phase:"approved",target:{kind:"bot",id:"bot"},
       deliveries:[{by:"bot",at:100,text:answer.text}]}};
+  const task = {threadId:"thread",title:"Private",askedAt:1};
+  const room = {id:"room",name:"Leads",memberIds:["bot"]};
+  const setupDriver=vi.fn(()=>"claudeAgent");
+  const startGoal=vi.fn(async()=>{});
   const bot = {id:"bot",name:"Analyst"};
   const visible = new VisibleSet([], [], {kind:"all"});
   const routes = workflowState(dir,team);
   const manager = new RoutineManager({ file:join(dir,"routines.json"),botState:()=>"ready",goalState:()=>"ready",
-    createTask:()=>({threadId:"run"}),startTurn:async()=>{throw Error("live run")},isResultsThread:()=>true });
+    startGoal,createGoalTask:()=>({threadId:"goal"}),createTask:()=>({threadId:"run"}),startTurn:async()=>{throw Error("live run")},isResultsThread:()=>true });
   cleanup.push(()=>{routes.close();manager.close();rmSync(dir,{recursive:true,force:true});});
   const setupApps = vi.fn(async ():Promise<string[]> => []);
   let actor="A";
@@ -44,10 +48,10 @@ async function fixture(team = false, shared = false) {
     phonesRoutineAuthors:null,phonesRoutineEdited:()=>{},moveFrozen:()=>false,botsWorking:()=>false,
     recordOwnerStartedRun:()=>{},
   };
-  const handler = routes.routes({routineRoutes,setupApps,actor:()=>actor,
+  const handler = routes.routes({routineRoutes,setupApps,setupDriver,actor:()=>actor,
     store:{bot:()=>bot,botByThread:()=>bot,activePath:()=>[user,answer],messagesFor:()=>[user,answer],
-      taskByThread:()=>({threadId:"thread",title:"Private",askedAt:1}),
-      group:()=>({id:"room",name:"Leads",memberIds:["bot"]}),groupTaskByThread:()=>({})} as unknown as Store,
+      taskByThread:()=>task,
+      group:()=>room,groupTaskByThread:()=>({})} as unknown as Store,
     board:{onChange:()=>{},get:()=>boardItem} as unknown as Board, routines:()=>manager, visible:()=>visible,
     home:r=>team && !r.groupId ? r.resultsThreadId==="thread"?"A":"B" : null,
     privateTo:id=>team&&!shared?id==="thread"?"A":"B":null, shared:()=>false,confined:()=>false,lessonSkills:()=>[]});
@@ -63,14 +67,14 @@ async function fixture(team = false, shared = false) {
     expect(loaded.status).toBe(200);
     return loaded.body as unknown as SetupDraft;
   }
-  const preview = async (purpose="Summarize leads")=>{
+  const preview = async (purpose="Summarize leads",boundaries="Draft only")=>{
     const initial=await draft();
     const result=await call("try-setup",{version:initial.version,draft:{...initial.input,purpose,
-      time:"09:00",timeZone:"America/New_York",weekdays:[1],boundaries:"Draft only"}});
+      time:"09:00",timeZone:"America/New_York",weekdays:[1],boundaries}});
     expect(result.status).toBe(200);
     return result.body as unknown as SetupDraft;
   };
-  return {manager,view,call,preview,draft,visible,routes,setupApps,routineRoutes,boardItem,
+  return {manager,task,room,setupDriver,startGoal,view,call,preview,draft,visible,routes,setupApps,routineRoutes,boardItem,
     actAs(person:string){actor=person;}};
 }
 
@@ -131,14 +135,19 @@ it("confines matches to one audience and requires explicit exact reuse",async()=
   const base={botId:"bot", schedule:{type:"cron",expression:"0 9 * * 1",timeZone:draft.timeZone} as const,
     access:"read-and-draft" as const,sameConversation:false,resultsThreadId:"thread"};
   const other=f.manager.create({...base,name:"private marker",prompt:draft.purpose,resultsThreadId:"other"});
-  const existing=f.manager.create({...base,name:"Daily",prompt:draft.purpose+"\n\nBoundaries: "+draft.boundaries+"\nQuality example (reference only): "+JSON.stringify(draft.example)});
+  const existing=f.manager.create({...base,enabled:false,name:"Daily",prompt:draft.purpose+"\n\nBoundaries: "+draft.boundaries+"\nQuality example (reference only): "+JSON.stringify(draft.example)});
   const ready=await f.preview();
-  expect(ready.matches).toMatchObject([{routineId:existing.id,exact:true}]);
+  expect(ready.matches).toMatchObject([{routineId:existing.id,exact:true,paused:true}]);
+  expect(ready.nextRunAt).toBeUndefined();
   expect(JSON.stringify(ready)).not.toContain(other.name);
   expect((await f.call("activate",{version,draft})).status).toBe(409);
   expect((await f.call("activate",{version:ready.version,draft})).status).toBe(409);
   expect((await f.call("activate",{version:ready.version,draft:{...draft,reuseRoutineId:other.id}})).status).toBe(409);
-  expect((await f.call("activate",{version:ready.version,draft:{...draft,reuseRoutineId:existing.id}})).body.routineId).toBe(existing.id);
+  const linked=await f.call("activate",{version:ready.version,draft:{...draft,reuseRoutineId:existing.id}});
+  expect(linked.body).toMatchObject({routineId:existing.id,paused:true});
+  expect(linked.body.nextRunAt).toBeUndefined();
+  expect((await f.draft()).paused).toBe(true);
+  expect(f.manager.routineHeld(existing.id)?.enabled).toBe(false);
   expect(f.manager.listRoutines()).toHaveLength(2);
 });
 
@@ -149,13 +158,24 @@ it("pins an approved Work delivery, keeps drafts private and refuses a changed t
   expect((await f.draft()).input.boundaries).toBe("");
   f.actAs("A");
   expect((await f.call("activate",{version,draft,deliveryAt:99})).status).toBe(409);
-  f.routineRoutes.teamRoutines.bodyRefusal=()=>({status:403,error:"barred"});
-  expect((await f.call("activate",{version,draft})).status).toBe(403);
-  f.routineRoutes.teamRoutines.bodyRefusal=()=>null;
-  expect((await f.call("activate",{version,draft})).status).toBe(200);
-  expect(f.manager.listRoutines()).toMatchObject([{target:"room-goal",groupId:"room",enabled:true}]);
-  f.boardItem.handoff.deliveries[0].at=200;
+  expect((await f.call("activate",{version,draft})).status).toBe(422);
+  expect(f.manager.listRoutines()).toHaveLength(0);
+  f.room.name="Renamed";
+  f.boardItem.createdBy.name="New name";
+  expect((await f.draft()).version).toBe(version);
+  f.room.memberIds.push("another");
+  expect((await f.call("try-setup",{version,draft})).status).toBe(409);
+  const fresh=await f.draft();
+  expect(fresh.input.boundaries).toBe("");
+  expect(fresh.version).toBeGreaterThan(version);
+  expect((await f.call("try-setup",{version,draft})).status).toBe(409);
+  const newer=await f.preview("Private draft marker");
+  expect(newer.missing).toContain("room");
+  f.boardItem.handoff.deliveries.push({at:200,by:"bot",text:"New sample"});
   expect((await f.call("draft-setup")).status).toBe(409);
+  const delivery=await f.call("draft-setup",{deliveryAt:200});
+  expect(delivery.body).toMatchObject({status:"draft",input:{example:"New sample",boundaries:""}});
+  expect(JSON.stringify(delivery.body)).not.toContain("Private draft marker");
 });
 
 it("recovers a reservation before create but never recreates a deleted staged routine",async()=>{
@@ -180,4 +200,44 @@ it("never starts a job requiring a tool the scheduled reader cannot use",async()
   expect((await f.call("activate",{version,draft})).body.missing).toContain("connection");
   expect(f.setupApps).not.toHaveBeenCalled();
   expect(f.manager.listRoutines()).toHaveLength(0);
+});
+
+it("refreshes titles without losing an active receipt or activating twice", async()=>{
+  const f=await fixture();
+  const {version,input:draft}=await f.preview();
+  const started=await f.call("activate",{version,draft},"activate");
+  expect(started.status).toBe(200);
+  f.task.title="Updated title";
+  expect(await f.draft()).toMatchObject({status:"active",routineId:started.body.routineId,destination:f.task.title});
+  expect((await f.call("activate",{version,draft},"activate")).status).toBe(200);
+  expect(f.manager.listRoutines()).toHaveLength(1);
+});
+
+it("checks boundary-only sources and the actual engine after connection lookup", async()=>{
+  const f=await fixture();
+  const {version,input:draft,sources}=await f.preview("Summarize leads","Use only Gmail");
+  expect(sources).toBe("Gmail");
+  expect((await f.call("activate",{version,draft})).body.missing).toContain("connection");
+  f.setupApps.mockImplementation(async()=>{f.setupDriver.mockReturnValue("unfenced");return ["gmail"];});
+  expect((await f.call("activate",{version,draft})).status).toBe(422);
+  expect((await f.draft()).missing).toContain("engine");
+  expect(f.manager.listRoutines()).toHaveLength(0);
+});
+
+it("refuses a schedule that fails ordinary write authority",async()=>{
+  const f=await fixture(true);
+  const {version,input:draft}=await f.preview();
+  f.routineRoutes.teamRoutines.bodyRefusal=()=>({status:403,error:"barred"});
+  expect((await f.call("activate",{version,draft})).status).toBe(403);
+  expect(f.manager.listRoutines()).toHaveLength(0);
+});
+
+it("blocks older read-and-draft room jobs before handing off to the unfenced group runner",async()=>{
+  const f=await fixture(true,true);
+  const routine=f.manager.create({botId:"bot",target:"room-goal",groupId:"room",name:"Brief",prompt:"Brief",
+    schedule:{type:"daily",time:"09:00",weekdays:[1]},access:"read-and-draft"});
+  const run=f.manager.runNow(routine.id)!;
+  await f.manager.tick();
+  expect(f.startGoal).not.toHaveBeenCalled();
+  expect(f.manager.runById(run.id)?.status).toBe("failed");
 });

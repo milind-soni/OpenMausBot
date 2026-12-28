@@ -96,7 +96,7 @@ export function workflowState(dataDir:string, team:boolean) {
     if (!current || (!turn.runId && !turn.requestMessageId && !turn.groupId) || !existsSync(file)) return noInstruction;
     return prepareExecution(store, () => executionFor(current, store, team, turn));
   }
-  function routes(deps:Pick<SetupHost,"routineRoutes"|"setupApps"> & {
+  function routes(deps:Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
     visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
     privateTo(threadId:string):string|null;
@@ -161,6 +161,7 @@ export function workflowState(dataDir:string, team:boolean) {
         const setup = access && editable && botId && item.state === "done" && last && !last.feedback
           ? setupTarget(deps,auth,visible,{scope:access.scope,botId,threadId:origin.threadId,deliveryAt:last.at,
             purpose:item.title,example:last.text,audienceMembers:room.memberIds,
+            reviewerKey:item.createdBy.kind+"/"+item.createdBy.id,
             reviewer:item.createdBy.kind==="person" && item.createdBy.id!==actor ? item.createdBy.name : "you"}) : undefined;
         if (access) return {...access,setup,teaching,evidenceAllowed:human,seesUsage,source:{kind:"work",item}};
         return;

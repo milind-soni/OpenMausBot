@@ -17,6 +17,8 @@ export interface SetupTarget {
   purpose: string;
   example: string;
   reviewer: string;
+  reviewerKey?: string;
+  fenced: boolean;
   deliveryAt?: number;
   audienceMembers?: string[];
   permits(slug: string): boolean;
@@ -44,7 +46,7 @@ function hash(value: unknown) {
 
 function sourceKey(target: SetupTarget) {
   return hash([target.botId, target.threadId, target.deliveryAt, target.purpose, target.example,
-    target.destination, target.reviewer, target.audienceMembers]);
+    target.reviewerKey, target.audienceMembers?.toSorted()]);
 }
 
 function initial({ purpose, example }: SetupTarget): SetupInput {
@@ -53,9 +55,10 @@ function initial({ purpose, example }: SetupTarget): SetupInput {
     timeZone: "", example: rejectCredentials(example).trim().slice(0, 2000), boundaries: "" };
 }
 
-function requiredApps(purpose: string) {
+function requiredApps({purpose,boundaries}: SetupInput) {
   const named = new Set<string>();
-  for (const word of purpose.matchAll(/\b(?:Google\s+(?:Calendar|Drive|Docs|Sheets|Slides)|Microsoft\s+Teams|[a-z]+)\b/gi)) {
+  const instructions = purpose + "\n" + boundaries;
+  for (const word of instructions.matchAll(/\b(?:Google\s+(?:Calendar|Drive|Docs|Sheets|Slides)|Microsoft\s+Teams|[a-z]+)\b/gi)) {
     const slug = word[0].toLowerCase().replace(/\s+/g, "");
     if (appMeta(slug).domain) named.add(slug);
   }
@@ -96,9 +99,9 @@ function matches(target: SetupTarget, input: SetupInput) {
     const exact = exactMatch(r, body);
     const text = (r.name + " " + r.prompt).toLowerCase();
     const score = [...terms].filter(term => text.includes(term)).length / terms.size;
-    return exact || score >= 0.5 ? [{ routineId: r.id, name: r.name, exact, score }] : [];
+    return exact || score >= 0.5 ? [{ routineId: r.id, name: r.name, exact, paused: !r.enabled, score }] : [];
   }).sort((a,b) => Number(b.exact) - Number(a.exact) || b.score - a.score)
-    .slice(0,10).map(({routineId,name,exact}) => ({routineId,name,exact}));
+    .slice(0,10).map(({routineId,name,exact,paused}) => ({routineId,name,exact,paused}));
 }
 
 function previewKey(target: SetupTarget, input: SetupInput, revision: number) {
@@ -118,15 +121,23 @@ export function prepareSetup(target: SetupTarget, row: Row): SetupDraft {
     try { nextRunAt = nextCronRuns(schedule(input), Date.now(), 1)[0]; }
     catch { missing.push("timeZone"); }
   }
-  const apps = requiredApps(input.purpose);
+  if (target.scope.audience.kind === "room") missing.push("room");
+  else if (!target.fenced) missing.push("engine");
+  const apps = requiredApps(input);
   if (!apps.every(target.permits)) missing.push("connection");
   const status = row.active ? "active" : row.preview ? "preview" : "draft";
+  const linked = row.active ? target.routines().find(r=>r.id===row.routineId) ?? stale() : undefined;
+  const options = linked ? [] : matches(target, input).filter(m => m.routineId !== row.routineId);
+  const exact = options.filter(m => m.exact && (!input.reuseRoutineId || m.routineId === input.reuseRoutineId));
+  if (linked) nextRunAt = linked.enabled ? linked.nextRunAt ?? undefined : undefined;
+  else if (exact.length && exact.every(m=>m.paused)) nextRunAt = undefined;
   return {
-    version: row.version, input, status, missing, nextRunAt, botId: target.botId, botName: target.botName,
+    version: row.version, input, status, missing, ...(nextRunAt && {nextRunAt}),
+    ...(linked && {paused: !linked.enabled}), botId: target.botId, botName: target.botName,
     destination: target.destination, reviewer: target.reviewer, owner: "you", budget: "existing",
     sources: apps.map(slug => appMeta(slug).label).join(", ") || "existing",
     feedback: target.scope.audience.kind === "room" ? "work" : "chat", success: "example",
-    matches: status === "active" ? [] : matches(target, input).filter(m => m.routineId !== row.routineId),
+    matches: options,
     changes: ["reuse-bot", input.reuseRoutineId ? "reuse-routine" : "create-routine"],
     ...(row.preview && {sample: input.example}), ...(row.active && row.routineId && {routineId: row.routineId}),
   };
@@ -141,31 +152,29 @@ export async function setupCommand(store: WorkflowStore, id: string, resolve: ()
   const source = sourceKey(target);
   const key = [id,actor] as const;
   const intent = [scope,id,action,mutation] as const;
-  function current() {
+  function current(reopening = false) {
     const binding = store.requireBinding(scope,id);
     if (binding.revision !== mutation.expectedRevision || deliveryAt !== target.deliveryAt ||
         sourceKey(target) !== source || target.scope.actor !== actor || target.scope.tenant !== scope.tenant ||
         hash(target.scope.audience) !== hash(scope.audience)) stale();
     const row = store.db.prepare("SELECT * FROM workflow_setups WHERE workflowId=? AND actor=?")
       .get(...key) as Row | undefined;
-    if (row && row.source !== source) stale();
+    if (row && row.source !== source && !reopening) stale();
     return row;
   }
   function read() {
     const row = current() ?? stale();
-    if (row.active && !target.routines().some(r => r.id === row.routineId)) stale();
     return prepareSetup(target,row);
   }
   store.requireBinding(scope,id);
   store.db.prepare("DELETE FROM workflow_setups WHERE workflowId=? AND actor=? AND active=0 AND updatedAt<?")
     .run(...key, Date.now() - SETUP_RETENTION_MS);
-  current();
   if (action !== "activate") {
     if ((!draft && action !== "draft-setup") || !!draft !== !!version) invalid();
     const ref = store.command(...intent, (sql,now) => {
-      const old = current();
-      if (old && !draft) return String(old.version);
-      if (old?.version !== version || old?.routineId) stale();
+      const old = current(!draft);
+      if (old && !draft && old.source === source) return String(old.version);
+      if (draft && (old?.version !== version || old?.routineId)) stale();
       const base = initial(target);
       const input = draft ?? base;
       for (const field of [input.purpose,input.example,input.boundaries]) rejectCredentials(field);
@@ -178,7 +187,8 @@ export async function setupCommand(store: WorkflowStore, id: string, resolve: ()
         example: input.example === base.example ? undefined : input.example});
       sql.prepare(`INSERT INTO workflow_setups(workflowId,actor,source,version,draft,updatedAt,preview,matches)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(workflowId,actor) DO UPDATE SET
-        version=excluded.version,draft=excluded.draft,updatedAt=excluded.updatedAt,preview=excluded.preview,matches=excluded.matches`)
+        source=excluded.source,version=excluded.version,draft=excluded.draft,updatedAt=excluded.updatedAt,
+        preview=excluded.preview,matches=excluded.matches,routineId=NULL,stagedAt=NULL,active=0`)
         .run(...key,source,next,changes,now,preview,JSON.stringify(offered));
       return String(next);
     });
@@ -192,7 +202,8 @@ export async function setupCommand(store: WorkflowStore, id: string, resolve: ()
   if (seen.preview !== previewKey(target,draft,mutation.expectedRevision)) stale();
   if (receipt.status === "complete") return seen.active && receipt.resultRef === seen.routineId ? read() : stale();
   if (seen.active || seen.version !== version) stale();
-  const apps = requiredApps(draft.purpose);
+  if (!target.fenced || scope.audience.kind !== "private") invalid();
+  const apps = requiredApps(draft);
   const connected = apps.length && apps.every(target.permits) ? await target.connections() : [];
   target = resolve();
   const row = current() ?? stale();
@@ -201,7 +212,7 @@ export async function setupCommand(store: WorkflowStore, id: string, resolve: ()
   if (result.missing.includes("connection") || !apps.every(app => connected.includes(app))) {
     return {...result,missing:[...new Set([...result.missing, "connection"])]};
   }
-  if (!result.nextRunAt || result.missing.length) invalid();
+  if (result.missing.length) invalid();
   const body = definition(target,draft);
   target.check(body);
   const reuse = draft.reuseRoutineId;
@@ -209,6 +220,7 @@ export async function setupCommand(store: WorkflowStore, id: string, resolve: ()
   const offered: string[] = JSON.parse(row.matches ?? "[]");
   if (reuse ? row.routineId || !offered.includes(reuse) || !exact.some(m => m.routineId === reuse)
     : exact.length > 0) stale();
+  if (!result.nextRunAt && !reuse) invalid();
   const routineId = reuse ?? row.routineId ?? randomUUID();
   if (!reuse) {
     // The JSON schedule and the SQLite draft cannot commit atomically. Reserve the ID before creating anything.
@@ -223,6 +235,7 @@ export async function setupCommand(store: WorkflowStore, id: string, resolve: ()
       target.create(body,routineId);
     }
     target = resolve();
+    if (!target.fenced) invalid();
     current();
     const saved = target.routines().find(r => r.id === routineId);
     if (!saved || !exactMatch(saved,body) || (row.stagedAt !== null && row.stagedAt !== saved.createdAt)) stale();
