@@ -48,9 +48,9 @@ Accepted handoffs survive a failed source provider turn; explicit Stop,
 deleted conversations and revoked routes keep their existing cancellation
 behavior. This does not remove task capacity limits.
 
-In Simple mode, open the sidebar of the Chief's main conversation. Each
-delegated request appears once under Activity with the title already generated
-for its work and its current state. Ordinary chat and one-way notices do not
+On a phone in Simple mode, open the bot list from the Chief's main conversation.
+Each delegated request appears once under Activity with the title already
+generated for its work and its current state. Ordinary chat and one-way notices do not
 make topics. Recent finished work is folded. Open a topic to return to its
 original request in the same conversation without opening the worker's thread.
 A request made before its chat anchor was saved opens the Chief conversation
