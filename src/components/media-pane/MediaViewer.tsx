@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Film, ImageOff, LoaderCircle, Play, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { smallPictureBeneath } from "@/lib/small-picture";
 import { t } from "@/lib/i18n";
 import { loadMessageVideo } from "../AttachmentGallery";
 import { PREVIEW_ZOOM_MAX, wheelPixels, zoomAtPoint, type PreviewZoom } from "../preview-zoom";
@@ -54,7 +55,8 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
   const [zoom, setZoomRaw] = useState(FITTED);
   // A picture the chat already showed paints in the first frame; only a new one fades in.
   const [state, setState] = useState<"loading" | "ready" | "failed">(() => cached(src) ? "ready" : "loading");
-  const fades = useRef(state === "loading");
+  const beneath = state === "loading" ? smallPictureBeneath(src) : undefined;
+  const fades = useRef(state === "loading" && !beneath);
   const [attempt, setAttempt] = useState(0);
   const [moving, setMoving] = useState(false);
   const [swipe, setSwipe] = useState(0);
@@ -230,11 +232,11 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
           fetchPriority="high"
           onLoad={() => setState("ready")}
           onError={() => setState("failed")}
-          style={style}
+          style={beneath ? { ...style, ...beneath } : style}
           className={cn(
             "block max-h-full max-w-full object-contain",
             fades.current && "transition-opacity duration-150 motion-reduce:transition-none",
-            state === "ready" ? "opacity-100" : "opacity-0",
+            state === "ready" || beneath ? "opacity-100" : "opacity-0",
             // Only while a gesture runs: a resting picture stays crisp at every zoom.
             moving && "will-change-transform",
             !moving && swipe === 0 && zoom.scale === 1 && "transition-transform duration-200 motion-reduce:transition-none",

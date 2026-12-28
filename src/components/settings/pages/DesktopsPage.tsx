@@ -2,7 +2,7 @@ import { useState } from "react";
 import { t } from "@/lib/i18n";
 import { AdminOnly } from "../../AdminOnly";
 import { BrowserProfilesRow } from "../../AppSettingsRows";
-import { BrowserIdleTimeoutRow, BrowserProxyRow, BuiltInBrowserRow, NewBrowserSettings, ServerSitesRow } from "../../BrowserSettingsRows";
+import { BotBrowserRow, BrowserIdleTimeoutRow, BrowserProxyRow, BuiltInBrowserRow, NewBrowserSettings, ServerSitesRow } from "../../BrowserSettingsRows";
 import { LocalComputerSection } from "../../LocalComputerSection";
 import { SavedStepsRow } from "../../SavedStepsRow";
 import { SettingsDisclosureRow, SettingsGroup, SettingsRows } from "../../SettingsPrimitives";
@@ -15,7 +15,7 @@ export function DesktopsPage() {
   const [details, setDetails] = useState(anchor === "desktop-details");
   return <>
     <AdvancedPagePart anchor="browser"><SettingsGroup label={t("settings.desktops.browserSection")} block="browser">
-      <SettingsRows><BuiltInBrowserRow /><BrowserIdleTimeoutRow /><ServerSitesRow /><BrowserProxyRow />{ctx.advanced && <div data-settings-block="new-browser" className="contents"><NewBrowserSettings /></div>}</SettingsRows>
+      <SettingsRows><BuiltInBrowserRow /><BotBrowserRow /><BrowserIdleTimeoutRow /><ServerSitesRow /><BrowserProxyRow />{ctx.advanced && <div data-settings-block="new-browser" className="contents"><NewBrowserSettings /></div>}</SettingsRows>
     </SettingsGroup></AdvancedPagePart>
     <AdvancedPagePart anchor="desktops"><AdminOnly><DesktopKinds /></AdminOnly></AdvancedPagePart>
     <AdvancedPagePart anchor="browser"><BrowserProfilesRow /></AdvancedPagePart>

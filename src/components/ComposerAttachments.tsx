@@ -238,7 +238,7 @@ export function ComposerAttachments({
                   onClick={() => openPreview(a.id)}
                   disabled={!attachmentImageUrl(a.path) && !a.previewUrl}
                   aria-busy={a.uploading || undefined}
-                  className="relative flex h-[76px] w-full items-center justify-center overflow-hidden rounded-lg bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default"
+                  className="relative flex h-[76px] w-full items-center justify-center overflow-hidden rounded-lg bg-inset team-look:h-14 team-look:rounded-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default"
                   aria-label={t("attach.previewAria", { name: a.name })}
                 >
                   <img
@@ -246,7 +246,7 @@ export function ComposerAttachments({
                     alt={a.name}
                     loading="eager"
                     fetchPriority="high"
-                    className="max-h-[76px] max-w-full object-contain"
+                    className="max-h-[76px] max-w-full object-contain team-look:size-full team-look:object-cover"
                   />
                   {a.uploading && (
                     <span className="absolute bottom-1.5 right-1.5 flex size-6 items-center justify-center rounded-full bg-black/65 text-white shadow-sm">
@@ -254,16 +254,16 @@ export function ComposerAttachments({
                     </span>
                   )}
                 </button>
-                <div className="mt-1 truncate text-[11px] text-ink-tertiary">
+                <div className="mt-1 truncate text-[11px] text-ink-tertiary team-look:hidden">
                   {a.uploading ? t("composer.chip.uploading") : a.size ? sizeText(a.size) : a.name}
                 </div>
               </Chip>
             ) : (
               <Chip key={a.id} label="FILE" title={a.path} onRemove={() => onRemove(a.id)}>
-                <div className="flex h-[76px] items-center gap-2">
+                <div className="flex h-[76px] items-center gap-2 team-look:h-auto team-look:min-h-10">
                   <FileTypeIcon name={a.name} size={16} className="text-ink-secondary" />
                   <div className="min-w-0">
-                    <div className="truncate text-[12px] text-ink">{a.name}</div>
+                    <div className="truncate text-[12px] text-ink team-look:text-[13px]">{a.name}</div>
                     <div className="text-[11px] text-ink-tertiary">{sizeText(a.size)}</div>
                   </div>
                 </div>
@@ -289,7 +289,7 @@ function ChatChip({ chat, onRemove }: { chat: ChatContextOrigin; onRemove: () =>
   const title = chat.title ? localizedTaskTitle(chat.title) : t("task.untitledChat");
   return (
     <Chip label="CHAT" title={title} onRemove={onRemove}>
-      <div data-chat-context={chat.threadId} className="flex h-[76px] min-w-0 flex-col justify-center">
+      <div data-chat-context={chat.threadId} className="flex h-[76px] min-w-0 flex-col justify-center team-look:h-auto team-look:min-h-10">
         <div className="truncate text-[12px] font-medium text-ink">{title}</div>
         <div className="truncate text-[11px] text-ink-secondary">{chat.ownerName}</div>
         <div className="mt-1 text-[11px] text-ink-tertiary">{t(chat.messages === 1 ? "composer.chip.chatSummary.one" : "composer.chip.chatSummary.other", { count: chat.messages })}</div>
@@ -316,13 +316,15 @@ function Chip({
   return (
     <div
       title={title}
+      data-attachment={label}
       className={cn(
-        "group relative w-[172px] rounded-xl border border-hairline/40 bg-raised px-2.5 py-2",
+        "group relative w-[172px] rounded-xl border border-hairline/40 bg-raised px-2.5 py-2 team-look:rounded-[14px]",
         "transition-colors hover:border-hairline",
+        label === "IMAGE" ? "team-look:w-[58px] team-look:p-0" : label !== "PASTED" && "team-look:w-auto team-look:max-w-60 team-look:px-3 team-look:py-2",
       )}
     >
       {children}
-      <div className="mt-1 flex items-center gap-1">
+      <div data-attachment-kind="" className="mt-1 flex items-center gap-1 team-look:hidden">
         <Icon size={11} className="text-ink-tertiary" />
         <span className="rounded border border-hairline/60 px-1 py-px text-[10px] font-medium tracking-wide text-ink-secondary">
           {t(CHIP_LABEL[label])}

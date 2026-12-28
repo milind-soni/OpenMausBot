@@ -104,12 +104,6 @@ describe("BotAvatar's two avatar outcomes", () => {
     expect(markup).toContain("border-radius:50%");
   });
 
-  it("renders a flat cropped image for circle/rounded/square, with no mascot at all", () => {
-    const markup = renderBot({ avatarUrl: "/api/attachments/cat.webp", avatarCrop: "circle" });
-    expect(markup).toContain("<img");
-    expect(markup).not.toContain("<svg");
-  });
-
   it("shows the image as it is, with no mascot face painted on it", () => {
     const markup = renderBot({ avatarUrl: "/api/attachments/cat.webp", avatarCrop: "square" });
     expect(markup).toContain("border-radius:0");
@@ -147,6 +141,14 @@ describe("theme hooks on faces", () => {
     expect(picture("working")).toMatch(/data-avatar="picture"[^>]*data-bot-state="working"/);
     expect(picture("thinking")).toContain('data-bot-state="thinking"');
     expect(picture(), "a picture with no state is idle").toContain('data-bot-state="idle"');
+  });
+
+  it("puts nothing behind a bot's picture, so a transparent one sits on the page as a mascot does", () => {
+    for (const avatarCrop of ["circle", "rounded", "square"] as const) {
+      const [frame] = renderBot({ avatarUrl: "/api/attachments/a.png", avatarCrop }).split("<img");
+      expect(frame, avatarCrop).toContain("overflow-hidden");
+      expect(frame, avatarCrop).not.toMatch(/\bbg-|background/);
+    }
   });
 
   it("marks the person's picture and their initials", () => {

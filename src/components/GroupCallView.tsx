@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "@/lib/i18n";
-import { onHelper, speechBridge } from "@/lib/speech";
+import { onHelper, speechBridge, speechCapabilities } from "@/lib/speech";
 import { groupDisplayName } from "@/lib/group-name";
 import { useCallThread, useOnCall } from "@/lib/call";
 import { startMeeting } from "@/lib/meeting";
+import { useStoreSelector } from "@/state/store-select";
 import { useStoreRef } from "@/state/store-ref";
 import { track } from "@/lib/analytics";
 import type { Bot, Group } from "@/state/store";
@@ -64,9 +65,10 @@ export function GroupCallButton({ group, members, placement, fill, ink }: { grou
     return () => window.removeEventListener("focus", resume);
   });
   const cancel = () => { request.current++; setBlocked(null); setChecking(false); };
-  if (group.dm) return null;
+  const config = useStoreSelector((state) => state.config);
+  if (group.dm || config?.team || config?.hostedWorkspace) return null;
   const nativeRoom = Boolean(globalThis.window?.ogb?.roomSpeech);
-  if (ready && !nativeRoom && !capabilities.dictation.available) return null;
+  if (ready && !nativeRoom && !speechCapabilities(capabilities, config).dictation.available) return null;
   return (
     <>
     <CallTargetButton

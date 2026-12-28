@@ -101,6 +101,16 @@ it("shares a single owner's desktop folders only with the intended devices", asy
   expect((await call({ kind: "loopback", scopes: ["admin"] }))[0]).toBe(403);
 });
 
+it("gives the owner's paired phone, through the desktop's companion, the owner's folders", async () => {
+  const { call } = fixture(workspace(), true);
+  await call({ kind: "loopback", desktopViewer: true, scopes: ["admin"] }, move);
+  const phone = { kind: "loopback", companionDevice: "device-1", scopes: ["admin"] } as const;
+  expect(await call(phone)).toEqual([200, { folders: { "schedule:a": move.folder } }]);
+  expect(await call(phone, { ...move, folder: "Later", previous: move.folder })).toEqual([200, { folders: { "schedule:a": "Later" } }]);
+  expect((await call({ ...phone, trust: "service" }))[0]).toBe(403);
+  expect((await fixture(workspace(), false).call(phone))[0]).toBe(403);
+});
+
 it("reports a folder removal failure without interrupting other member cleanup", () => {
   const dir = workspace();
   const { folders } = fixture(dir);

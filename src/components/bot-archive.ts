@@ -5,6 +5,8 @@ import { api, openBot, type Action, type Bot } from "@/state/store";
 export interface ArchiveNotice {
   error: boolean;
   text: string;
+  /** What failed, for a layout that says it in its own words. */
+  cause?: unknown;
   restoreBot?: { id: string; name: string };
   /** Undo for something other than a bot, such as a conversation archived from the composer. */
   undo?: () => void;
@@ -64,6 +66,6 @@ export async function archiveBotWithNotice(bot: Bot, context: {
       restoreBot: { id: bot.id, name: bot.name },
     });
   } catch (cause) {
-    notify({ error: true, text: cause instanceof Error ? cause.message : String(cause) });
+    notify({ error: true, text: cause instanceof Error ? cause.message : String(cause), cause });
   }
 }

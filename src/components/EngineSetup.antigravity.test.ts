@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
 import { BotEditorStore, type InstanceInfo, type useStore } from "@/state/store";
+import { hostTimeout } from "../../server/testing/host-timeout.ts";
 import { EngineSetup } from "./EngineSetup";
 
 const antigravity: InstanceInfo = {
@@ -91,7 +92,7 @@ it("reads the engines and their models when the sign-in finishes by itself", asy
   const { store } = await startSignIn({ phase: "succeeded", flowId: "flow-1" });
   await vi.waitFor(() => expect(store.refreshModels).toHaveBeenCalledWith("antigravity"), { timeout: 6_000 });
   await vi.waitFor(() => expect(host.querySelector("[data-redirect-paste]")).toBeNull());
-}, 15_000);
+}, hostTimeout(15_000));
 
 // A Cloud's person saw Google's last page fail on 127.0.0.1 and read it as a broken sign-in: on a Cloud the card says up front
 // that this page won't load and that its address goes in the box, which it names for that.

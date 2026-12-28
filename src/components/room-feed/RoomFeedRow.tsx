@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { BellDot, MoreHorizontal, Pin } from "lucide-react";
-import type { RoomThreadLine, RoomThreadSpeaker } from "../../../shared/room-threads";
+import type { RoomThreadLine, RoomThreadSpeaker, RoomThreadSummary } from "../../../shared/room-threads";
 import { splitTranscriptCitations, withoutCutCitationMarker } from "@/lib/citations";
 import { cn } from "@/lib/cn";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
@@ -25,6 +25,8 @@ export interface FeedRowData {
   speaker: RoomThreadSpeaker;
   text: string;
   clipped?: boolean;
+  /** Nobody has said anything in it yet, so it has no first line to draw. */
+  unsaid?: true;
   at: number;
   replies: number;
   lastReplyAt: number | null;
@@ -33,6 +35,10 @@ export interface FeedRowData {
   latest?: RoomThreadLine[];
   /** Waiting for the person wins over unread. */
   mark: "waiting" | "unread" | null;
+  /** The person marked it unread themselves. */
+  held?: boolean;
+  /** What stands at its end in place of an answer. */
+  excuse?: RoomThreadSummary["excuse"];
   /** The bot answering in it now. */
   workingBotId: string | null;
   working: boolean;
@@ -48,6 +54,8 @@ export interface FeedRowData {
   owner?: RoomThreadOwner;
   /** Where its piece of work stands, when a bot split it off as one. */
   work?: WorkStatus | null;
+  /** Whom that work was given to. */
+  workFor?: string;
 }
 
 /** What a thread row's menu does, the same as the sidebar's room thread rows. */
@@ -118,7 +126,7 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   /** Renames the thread from a right-click when the row has no `actions` menu. */
   onRename?: (task: { threadId: string }, title: string) => void;
 }) {
-  const speaker = who(row.speaker, bots, you, yourPicture);
+  const speaker = row.unsaid ? null : who(row.speaker, bots, you, yourPicture);
   const [menu, setMenu] = useState<ThreadMenuAt | null>(null);
   const [renameMenu, setRenameMenu] = useState<ContextMenuAt | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -134,7 +142,8 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const task = useMemo(() => ({ threadId: row.threadId, title: renamableTitle ?? "", pinned: row.pinned, archivedAt: row.archived ? 0 : undefined, busy: row.working, closedBy: row.closedBy }),
     [row.threadId, renamableTitle, row.pinned, row.archived, row.working, row.closedBy]);
   // A name a person gave is shown as typed everywhere, the action labels included.
-  const actionTitle = row.named ? task.title : localizedTaskTitle(task.title);
+  const title = row.title ?? "";
+  const actionTitle = row.named ? title : localizedTaskTitle(title);
   const menuSheet = useThreadRowMenu({ task, displayTitle: actionTitle, ownerId: groupId, menu, setMenu, actionRef: moreRef,
     onStartRename: () => { setMenu(null); setRenaming(true); }, onDelete: actions?.onDelete ?? (() => {}), onPin: actions?.onPin, onArchive: actions?.onArchive, onSetClosed: actions?.onSetClosed,
     extra: actions && row.mark !== "unread" ? (close) => (
@@ -148,7 +157,8 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const text = useMemo(() => previewText(row, fromBot), [row, fromBot]);
   // A name a person gave shows as typed; one equal to the first line as drawn would only repeat it.
   const firstLine = text.split("\n", 1)[0]!;
-  const heading = row.named && row.title && row.title.trim() !== (fromBot ? plainPreviewText(firstLine) : firstLine).trim() ? row.title : undefined;
+  const heading = !speaker ? actionTitle || t("task.untitledChat")
+    : row.named && row.title && row.title.trim() !== (fromBot ? plainPreviewText(firstLine) : firstLine).trim() ? row.title : undefined;
   const long = text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
   const repliers = useMemo(() => {
     const seen = new Set<string>();
@@ -164,7 +174,7 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const markLabel = row.mark === "waiting" ? t("sidebar.preview.waiting") : row.mark === "unread" ? t("task.unread") : null;
   // A work status stands where "Closed" would; a bot working on it now is already said by the line under it.
   const work = row.work && !row.archived && !(row.work.kind === "working" && row.working) ? row.work : null;
-  const label = [heading, speaker.name, text || t("room.feed.attachment"), ...latest.map((line) => `${line.who.name}, ${line.text || t("room.feed.attachment")}`), row.replies > 0 ? replies : t("room.feed.noReplies"), row.owner ? t("room.thread.owner", { name: row.owner.name }) : null, work ? work.label : row.closedBy ? t("task.closed") : null, markLabel].filter(Boolean).join(", ");
+  const label = [heading, speaker?.name, speaker && (text || t("room.feed.attachment")), ...latest.map((line) => `${line.who.name}, ${line.text || t("room.feed.attachment")}`), row.replies > 0 ? replies : t("room.feed.noReplies"), row.owner ? t("room.thread.owner", { name: row.owner.name }) : null, work ? work.label : row.closedBy ? t("task.closed") : null, markLabel].filter(Boolean).join(", ");
   const quiet = row.archived || Boolean(row.closedBy);
   const openMenuAt = (x: number, y: number) => setMenu(threadMenuAt(x, y));
   const onRowContextMenu = (event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -196,10 +206,10 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
         onContextMenu={titled !== undefined || renamableTitle !== undefined ? onRowContextMenu : undefined}
         onKeyDown={titled !== undefined || renamableTitle !== undefined ? onRowKeyDown : undefined}
         className="absolute inset-0 z-[1] rounded-xl" />}
-      <span className="mt-0.5 flex shrink-0"><Face who={speaker} size={32} /></span>
+      {speaker && <span className="mt-0.5 flex shrink-0"><Face who={speaker} size={32} /></span>}
       <div inert={!renaming} className="min-w-0 flex-1">
         <div className={cn("flex min-w-0 items-baseline gap-2", titled === undefined ? "pe-5" : "pe-8")}>
-          <Name who={speaker} />
+          {speaker && <Name who={speaker} />}
           <time dateTime={new Date(row.at).toISOString()} title={new Date(row.at).toLocaleString(intlLocale())}
             className="shrink-0 text-[12px] font-medium leading-4 text-ink-tertiary tabular-nums">{threadUpdatedLabel(row.at, now)}</time>
           {row.pinned && <Pin size={11} data-feed-pinned="" className="shrink-0 self-center text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
@@ -212,12 +222,12 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
         </div>
         {renaming && renamableTitle !== undefined ? <ThreadRenameField title={renamableTitle} onDone={rename} className="mt-1 w-full" /> : (<>
           {heading && <div dir="auto" data-feed-title="" className="mt-0.5 truncate text-[15px] font-semibold leading-[22px] text-ink">{heading}</div>}
-          <div dir="auto" className={cn("chat-text mt-0.5 text-[15px] leading-[22px] text-ink [overflow-wrap:anywhere]",
+          {speaker && <div dir="auto" className={cn("chat-text mt-0.5 text-[15px] leading-[22px] text-ink [overflow-wrap:anywhere]",
             long && "max-h-[calc(5*var(--chat-text-line-height,22px))] overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]", !text && "text-ink-secondary", quiet && "text-ink-secondary")}>
             {!text ? t("room.feed.attachment")
               : fromBot ? <ChatMarkdown text={text} mentionPeers={bots} everyone />
                 : <div className="whitespace-pre-wrap"><ThreadRefText text={text} peers={bots} everyone /></div>}
-          </div>
+          </div>}
         </>)}
         {!renaming && latest.length > 0 && <ul data-feed-latest="" className="mt-1.5 flex flex-col gap-1 border-s-2 border-ink/[0.08] ps-2.5">
           {latest.map((line, index) => <li key={index} dir="auto" className="flex min-w-0 items-start gap-1.5 text-[13px] leading-[18px]">

@@ -15,7 +15,8 @@ class FakeApiError extends Error {
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api, ApiError: FakeApiError }));
 
-const { TeamFilesPage, changedLine, formatSize, refusalText, uploadFile } = await import("./TeamFilesPage");
+const { TeamFilesPage } = await import("./TeamFilesPage");
+const { changedLine, formatSize, refusalText, uploadFile } = await import("@/lib/team-files");
 
 const NOW = Date.parse("2026-11-17T12:00:00Z");
 const GB = 1024 ** 3;

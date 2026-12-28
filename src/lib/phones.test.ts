@@ -15,16 +15,18 @@ function phone(name: string, capabilities: PublicPhone["registration"]["capabili
 }
 
 describe("phone apps card decisions", () => {
-  it("lists eight rows and marks none on the phone when no phone is registered", () => {
+  it("lists nine rows and marks none on the phone when no phone is registered", () => {
     const rows = phoneAppRows({}, []);
-    expect(rows.map((r) => r.cap)).toEqual(["calendar", "reminders", "contacts", "location", "home", "messages", "alarms", "shortcuts"]);
-    expect(rows.every((r) => !r.onPhone && r.grant === "write")).toBe(true);
+    expect(rows.map((r) => r.cap)).toEqual(["calendar", "reminders", "contacts", "location", "home", "messages", "alarms", "shortcuts", "notifications"]);
+    expect(rows.every((r) => !r.onPhone && r.grant === (r.cap === "notifications" ? null : "write"))).toBe(true);
     expect(phoneAppRows({ phoneApps: {} }, []).every((r) => r.grant === null)).toBe(true);
   });
 
-  it("defaults every bot to every grant, the Chief or not; an explicit list wins", () => {
+  it("defaults every bot to every grant but Notifications, the Chief or not; an explicit list wins", () => {
     const chief = { chiefOfStaff: true, phoneApps: undefined };
     expect(Object.keys(effectivePhoneApps({}))).toHaveLength(8);
+    expect(effectivePhoneApps({}).notifications).toBeUndefined();
+    expect(nextPhoneApps({}, "notifications", "read")).toMatchObject({ calendar: "write", notifications: "read" });
     expect(effectivePhoneApps({}).home).toBe("write");
     expect(effectivePhoneApps(chief)).toEqual(effectivePhoneApps({}));
     expect(effectivePhoneApps({ phoneApps: {} })).toEqual({});

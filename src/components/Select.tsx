@@ -325,7 +325,7 @@ function MenuSelect({ look, props }: { look: Look; props: Omit<SelectProps, "var
 
   return (
     <div data-settings-select={look.settings ? "" : undefined} className={look.wrapper}>
-      <button ref={triggerRef} type="button" id={id} title={title} disabled={disabled}
+      <button ref={triggerRef} type="button" role="combobox" id={id} title={title} disabled={disabled}
         aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
         aria-label={ariaLabel} aria-labelledby={labelledBy} aria-describedby={describedBy} aria-invalid={invalid}
         data-look="select" data-select-trigger=""

@@ -119,6 +119,7 @@ Use only mapped, tested commands:
 - [Shared-workspace trust: loopback, card answerers, decision log](shared-workspace-trust.md)
 - [Shared-workspace governance: bot visibility and admin activity](shared-workspace-governance.md)
 - [Who can see, chat with and change each team bot](team-bot-access.md)
+- [The team layout](team-layout.md)
 - [The Team Board with a real model](team-board.md)
 - [Usage ledger](usage-ledger.md)
 - [Bounded built-in tool results](tool-results.md)
@@ -299,9 +300,9 @@ The [custom ACP model fixture](custom-acp-models.md) checks native model and
 thinking choices, independent bot defaults and thread overrides, and retained
 settings and catalogs after restart with an offline ACP engine.
 
-The [GitHub Copilot engine checks](copilot-engine.md) cover its ACP catalog,
-model and effort selection, sign-in detection, and moving a bot or conversation
-between Claude, Copilot and a custom ACP agent with fake engines.
+The [GitHub Copilot engine checks](copilot-engine.md) cover its models, account,
+sign-in, approvals and turns on a stand-in for Copilot's SDK, and moving a bot or
+conversation between Claude, Copilot and a custom ACP agent with fake engines.
 
 The [mobile generated-image checks](mobile-generated-images.md) cover native image
 attachments and message-scoped download authorization using isolated fixtures.

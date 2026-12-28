@@ -25,7 +25,7 @@ const onToggle = vi.fn();
 let onRename: ((name: string) => void) | undefined;
 function Header({ bot }: { bot: Bot }) {
   useThreadCycleKeys();
-  return createElement(ChatHeadPill, { bot, avatar: {} as never, privacy: null, onToggle, switcher: true, onRename });
+  return createElement(ChatHeadPill, { bot, avatar: {} as never, privacy: null, onToggle, switcher: true, onRename, allowPhoneHandoff: bot.messages.length > 0 });
 }
 const render = (bot: Bot, settingsOpen = false) => {
   store.state = { settingsOpen, pendingQueued: {}, bots: [bot], selectedId: bot.id, activeView: "chat", shortcutsOpen: false, newChat: null };
@@ -43,6 +43,12 @@ beforeEach(() => { dispatch.mockClear(); onToggle.mockClear(); onRename = undefi
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; });
 
 describe("the pill's conversations menu", () => {
+  it("offers handoff from a populated conversation in the simple desktop header", () => {
+    const bot = pepper(THREADS, "launch");
+    render({ ...bot, messages: [{ id: "sample", kind: "text", text: "Ready" } as Bot["messages"][number]] });
+    act(() => trigger().click());
+    expect(q('[data-menu-key="phone-handoff"]')?.textContent).toContain("Continue on my phone");
+  });
   it("names the open thread beside the bot, and the bot's face opens its panel", () => {
     render(pepper(THREADS, "launch"));
     expect(q("[data-chathead-conversation]")?.textContent).toBe("Launch plan");
@@ -329,10 +335,5 @@ describe("the pill's conversations menu", () => {
     act(() => { q("[data-chathead-pill] input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     expect(onRename).toHaveBeenCalledOnce();
     expect(q("[data-chathead-pill] input")).toBeNull();
-  });
-
-  it("has no pencil where the bot is not renamed from the header (Simple)", () => {
-    render(pepper(THREADS, "launch"));
-    expect(q("[data-chathead-rename]")).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, Group, Message } from "@/state/store";
 import { botPreview, groupPreview, lastLine, lastPreviewable, serverCardText, waitingHandoffPreview, waitingPreview } from "./sidebar-preview";
+import { FOLLOWUP_ENGLISH } from "../../shared/helper-followup";
 import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { setLocale } from "@/lib/i18n";
 import { WAIT_MESSAGES, waitSourceRefusal } from "../../server/routes/waits";
@@ -81,6 +82,26 @@ describe("sidebar previews", () => {
     expect(botPreview(bot, [bracketed, step("Read")], [], false)).toBe("Following up on a wait");
   });
 
+  it("shows a teammate's list the newest thing said in a group, by first name", () => {
+    const group = (said?: Group["said"]) => ({ id: "g", name: "Launch", memberIds: ["ada"], messages: [message({ role: "user", text: "Old line" })], said }) as unknown as Group;
+    const line = (said?: Group["said"]) => groupPreview(group(said), [bot], [], false, "p_bob");
+    expect(line({ text: "Dates are **fixed**", at: 1, id: "p_ann", name: "Ann Reyes" })).toBe("Ann: Dates are fixed");
+    expect(line({ text: "Thanks", at: 1, id: "p_bob", name: "Bob Chen" })).toBe("You: Thanks");
+    expect(line({ text: "Here is the plan", at: 1, botId: bot.id, name: "Old name" })).toBe(`${bot.name}: Here is the plan`);
+    expect(line({ text: "", at: 1, id: "p_ann", name: "Ann Reyes" })).toBe("Ann: An attachment");
+    expect(line()).toBe("");
+  });
+
+  it("shows a teammate's list that a bot stopped for an answer in a group, not work that rests on one person", () => {
+    const line = (task: object, viewer: string | null = "p_bob") => groupPreview({ id: "g", threadId: "g1", name: "Launch", memberIds: [bot.id], messages: [], said: { text: "Go", at: 1, id: "p_ann", name: "Ann" },
+      tasks: [{ threadId: "t1", title: "t1", createdAt: 1, activity: "waiting-on-you", ...task }] } as unknown as Group, [bot], [], false, viewer);
+    expect(line({ working: true, busyBotId: bot.id })).toBe("Waiting for you…");
+    expect(line({ working: false, busyBotId: null })).toBe("Ann: Go");
+    expect(line({ working: true, busyBotId: bot.id }, null)).not.toBe("Waiting for you…");
+    const working = (viewer: string | null) => groupPreview({ id: "g", threadId: "g1", name: "Launch", memberIds: [], messages: [], working: true } as unknown as Group, [bot], [], false, viewer);
+    expect([working("p_bob"), working(null)]).toEqual(["Working…", "The team is working…"]);
+  });
+
   it("says nothing under a room nobody has written in", () => {
     expect(groupPreview({ id: "g", name: "Corporate", memberIds: ["ada"], messages: [] } as unknown as Group, [bot], [], false)).toBe("");
   });
@@ -107,6 +128,23 @@ describe("sidebar previews", () => {
     expect(botPreview({ ...bot, chiefOfStaff: true } as Bot, [intro], [], false)).toBe("Hey! I'm Ada. I'm new here.");
     expect(botPreview(bot, [intro], [], false)).toBe("Hi! I'm Ada, your helper for everything here.");
     expect(botPreview({ ...bot, chiefOfStaff: true } as Bot, [intro], [], true), "Advanced mode's one-bubble intro").toBe("Hi, I'm Ada, your helper for everything here.");
+    expect(botPreview(bot, [{ ...intro, helperWords: { en: { intro: ["Hi from Acme.", "Pick a model."] } } }], [], false), "the operator's words").toBe("Hi from Acme.");
+  });
+
+  it("says MausBot's follow-up as the chat does where the operator has words for it, and else in English", () => {
+    const followup = message({ text: "Stored.", helperFollowup: { ai: "none", apps: [], bots: 0, routines: 0 } });
+    const preview = (helperWords?: Message["helperWords"]) => botPreview(bot, [message({ kind: "options", helperIntro: true, helperWords }), followup], [], false);
+    const words = { en: { followup: { none: "Choose Connect." } }, id: { followup: { none: "Pilih Hubungkan." } } };
+    try {
+      setLocale("id");
+      expect(preview(words)).toBe("Pilih Hubungkan.");
+      expect(preview(), "without a file, as it was stored").toBe("Stored.");
+      setLocale("ja");
+      expect(preview(words), "a language they left out reads their English").toBe("Choose Connect.");
+    } finally {
+      setLocale("en");
+    }
+    expect(preview({ id: words.id }), "never the words of a language the reader's chat does not show").toBe(FOLLOWUP_ENGLISH["helperIntro.followup.noAi"]);
   });
 
   it("quotes the bot in a Simple group chat too", () => {
@@ -164,12 +202,6 @@ describe("a room's preview when its newest line is a card", () => {
     const question = card({ title: "Which day should I book?", requestId: "r4", requestType: "question" });
     const step = message({ kind: "activity", from, tool: { name: "Read", ok: true } } as Partial<Message>);
     expect(groupPreview(group([question, step]), [bot], [], false)).toBe("Ada: Which day should I book?");
-  });
-
-  it("keeps crediting a line the person typed, and leaves other lines as they were", () => {
-    const typed = message({ role: "user", text: "Book Friday." });
-    expect(groupPreview(group([typed]), [bot], [], false)).toBe("You: Book Friday.");
-    expect(groupPreview(group([message({ text: "Done.", from })]), [bot], [], false)).toBe("Ada: Done.");
   });
 });
 

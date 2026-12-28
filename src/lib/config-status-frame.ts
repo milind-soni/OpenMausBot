@@ -3,13 +3,13 @@ import type { ConfigStatus } from "@/state/config-status";
 // A setting left out here is wiped from state.config whenever a config frame lands.
 export type ConfigStatusFrame = Pick<
   ConfigStatus,
-  "awakeLimit" | "pausedBots" | "pausedByPerson" | "heldBots" | "xai" | "mistral" | "minimax" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "xResearch" | "treg" | "postiz" | "hindsight" | "anthropic" | "openai" | "openrouter" | "openaiCompat" | "fleet" | "composio" | "box" | "vps" | "rooms" | "mcp" | "threads" | "threadTitles" | "automaticRecovery" | "cacheKeepWarm" | "teammateSkills" | "localVm" | "opencodeGo" | "tts" | "decider" | "helpers" | "imageGen" | "live" | "savedKeys" | "profile" | "ownProfile" | "everyBotRules" | "language" | "features" | "onboarding" | "browserEngine" | "browserProfiles" | "edition" | "budgets" | "billing" | "managedPolicy" | "cloudHome" | "hostedWorkspace" | "team" | "workspaceBanner" | "toolGroups" | "privacy"
+  "awakeLimit" | "pausedBots" | "pausedByPerson" | "heldBots" | "xai" | "mistral" | "minimax" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "xResearch" | "treg" | "postiz" | "hindsight" | "anthropic" | "openai" | "openrouter" | "openaiCompat" | "fleet" | "composio" | "box" | "vps" | "rooms" | "mcp" | "threads" | "threadTitles" | "automaticRecovery" | "cacheKeepWarm" | "teammateSkills" | "localVm" | "opencodeGo" | "tts" | "decider" | "helpers" | "imageGen" | "live" | "savedKeys" | "profile" | "ownProfile" | "everyBotRules" | "language" | "features" | "onboarding" | "browserEngine" | "browserProfiles" | "edition" | "budgets" | "billing" | "managedPolicy" | "cloudHome" | "hostedWorkspace" | "team" | "teamRules" | "workspaceBanner" | "toolGroups" | "privacy" | "customers"
 >;
 
 /** What the server says about the place itself. Its frames carry them as GET /api/config does, one left out meaning
  * unset (planTurns off Starter, routinesUnreadable once the routines read again); a frame with none of them (an older
  * server's) says nothing about them. */
-const PLACE_FIELDS = ["computerName", "newBots", "reliedOnEngines", "signIn", "membership", "cloudStarter", "waitingForRoom", "planTurns", "decisions", "safetyFloor", "routinesUnreadable", "botLimit"];
+const PLACE_FIELDS = ["computerName", "newBots", "reliedOnEngines", "signIn", "membership", "cloudStarter", "waitingForRoom", "planTurns", "decisions", "safetyFloor", "routinesUnreadable", "botLimit", "teamLimit"];
 
 function placeFields(frame: object, held: ConfigStatus | null | undefined): Partial<ConfigStatus> {
   const carried = PLACE_FIELDS.some((field) => field in frame);
@@ -59,6 +59,6 @@ export function configStatusFromFrame(frame: ConfigStatusFrame, held?: ConfigSta
     managedPolicy: frame.managedPolicy,
     privacy: frame.privacy,
     ...(frame.pausedByPerson ? { pausedByPerson: frame.pausedByPerson } : {}), ...(frame.heldBots ? { heldBots: frame.heldBots } : {}),
-    ...(frame.cloudHome ? { cloudHome: true } : {}), ...(frame.hostedWorkspace ? { hostedWorkspace: true } : {}), ...(frame.ownProfile ? { ownProfile: true as const } : {}), ...(frame.team ? { team: frame.team } : {}), ...(frame.awakeLimit !== undefined ? { awakeLimit: frame.awakeLimit } : {}), ...(frame.pausedBots ? { pausedBots: frame.pausedBots } : {}), ...(frame.workspaceBanner ? { workspaceBanner: frame.workspaceBanner } : {}),
+    ...(frame.cloudHome ? { cloudHome: true } : {}), ...(frame.customers ? { customers: true as const } : {}), ...(frame.hostedWorkspace ? { hostedWorkspace: true } : {}), ...(frame.ownProfile ? { ownProfile: true as const } : {}), ...(frame.team ? { team: frame.team } : {}), ...(frame.teamRules ? { teamRules: frame.teamRules } : {}), ...(frame.awakeLimit !== undefined ? { awakeLimit: frame.awakeLimit } : {}), ...(frame.pausedBots ? { pausedBots: frame.pausedBots } : {}), ...(frame.workspaceBanner ? { workspaceBanner: frame.workspaceBanner } : {}),
   };
 }

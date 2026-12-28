@@ -196,6 +196,33 @@ describe("reads", () => {
     }
   });
 
+  it("allows safe bot picture updates (with Undo) for a verified single-owner session on a service-trust server while blocking engines, secrets and shared service servers", async () => {
+    const singleOwnerService = { owner: false, ownerRefusal: "service" as const, afterPeer: true };
+    const fx = fixture(singleOwnerService);
+    const done = await fx.set("bots.picture", JSON.stringify({ botId: "clive", path: "/work/clive.png" }));
+    expect(done.status).toBe(200);
+    const second = await fx.set("bots.picture", JSON.stringify({ botId: "kiwi", path: "/work/kiwi.png" }));
+    expect(second.status).toBe(200);
+    expect(fx.botPatches).toEqual([
+      { botId: "clive", body: { avatarUrl: "/api/attachments/stored-1.png", avatarCrop: "circle", avatarZoom: 1, avatarFocusX: 0.5, avatarFocusY: 0.5 } },
+      { botId: "kiwi", body: { avatarUrl: "/api/attachments/stored-2.png", avatarCrop: "circle", avatarZoom: 1, avatarFocusX: 0.5, avatarFocusY: 0.5 } },
+    ]);
+    // Undoing an earlier teammate's picture after another bot's picture was updated still succeeds independently.
+    expect(await fx.host.undo({ threadId: fx.turn.threadId, requestId: String(fx.cards()[0]!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
+    expect(fx.botPatches[2]).toEqual({ botId: "clive", body: { avatarUrl: null, avatarCrop: "mascot", avatarZoom: 1, avatarFocusX: 0.5, avatarFocusY: 0.5 } });
+
+    expect((await fx.set("engines", JSON.stringify({ kind: "ollama", url: "http://127.0.0.1:11434" }))).status).toBe(403);
+    expect((await fx.set("keys.openaiApiKey")).status).toBe(403);
+    expect((await fx.set("profile.photo", JSON.stringify({ path: "/work/me.png" }))).status).toBe(403);
+    expect((await fx.host.handle({ action: "show_card", card: "ai-sign-in" }, fx.turn)).status).toBe(403);
+
+    const sharedService = fixture({ owner: false, ownerRefusal: "service", afterPeer: false });
+    const refused = await sharedService.set("bots.picture", JSON.stringify({ botId: "clive", path: "/work/clive.png" }));
+    expect(refused.status).toBe(403);
+    expect(String(refused.body.error)).toContain("set up as a shared or hosted server");
+    expect(sharedService.botPatches).toEqual([]);
+  });
+
   it("says why a turn is not the owner's own and what the person can do instead, and still changes nothing", async () => {
     const said = async (options: Parameters<typeof fixture>[0]) => {
       const { host, turn, set, saved } = fixture(options);

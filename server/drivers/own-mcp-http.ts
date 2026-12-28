@@ -35,6 +35,10 @@ export function loopbackUnproxied(env: Record<string, string | undefined>, http:
   return http;
 }
 
+/** Whether any of an engine's mounts is a URL at this server: a signed-in or a lent MCP server's, or one of its own. */
+export const mountsLoopback = (servers: Record<string, unknown>): boolean =>
+  Object.values(servers).some((server) => /^http:\/\/127\.0\.0\.1[:/]/.test(String((server as { url?: unknown } | null)?.url ?? "")));
+
 type StdioMount = { command?: unknown; args?: unknown; env?: unknown; alwaysLoad?: unknown };
 
 /** One --mcp-config entry as Claude Code's HTTP form when it is one of OpenMausBot's own stdio proxies (Claude Code 1.0.60,

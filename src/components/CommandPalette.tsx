@@ -19,6 +19,8 @@ import { landOnSearchHit } from "@/lib/focus-message";
 import { imeComposing } from "@/lib/send-key";
 import { readColorScheme } from "@/lib/color-scheme";
 import { applySkinChoice, THEME_SKINS } from "@/lib/skins";
+import { useTeamShell } from "@/lib/team-shell";
+import { LazyTeamSearch } from "./lazy-overlays";
 
 type PaletteEntry =
   | { kind: "bot"; bot: BotApartFromTurns }
@@ -28,6 +30,7 @@ type PaletteEntry =
   | { kind: "message"; hit: SearchHit };
 
 const OPEN_EVENT = "omb:open-command-palette";
+const AFTER_LAUNCH_MS = 2_000;
 
 export function openCommandPalette() {
   window.dispatchEvent(new Event(OPEN_EVENT));
@@ -56,7 +59,14 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
     onOpenChange?.(open);
   }, [onOpenChange, open]);
 
-  return open ? <PaletteContents onClose={() => setOpen(false)} /> : null;
+  const shell = useTeamShell();
+  useEffect(() => {
+    if (!shell) return;
+    const timer = setTimeout(() => void LazyTeamSearch.preload().catch(() => {}), AFTER_LAUNCH_MS);
+    return () => clearTimeout(timer);
+  }, [shell]);
+  if (!open) return null;
+  return shell ? <LazyTeamSearch onClose={() => setOpen(false)} /> : <PaletteContents onClose={() => setOpen(false)} />;
 });
 
 function PaletteContents({ onClose }: { onClose: () => void }) {

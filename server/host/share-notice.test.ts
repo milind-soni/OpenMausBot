@@ -44,4 +44,14 @@ describe("who is told a bot was shared with them", () => {
     notice({ kind: "loopback" } as unknown as RequestAuth, bot, only(), only({ [MARTA]: "chat" }));
     expect(delivered[0]![1]).toMatchObject({ from: { name: "An admin" }, text: "An admin shared Quotes with you." });
   });
+
+  it("leaves out someone who has not opened the team yet", () => {
+    const told: string[] = [];
+    const notice = createShareNotice({
+      people: () => PEOPLE, profileName: () => undefined, store: () => ({ tasks: () => [] }),
+      inbox: () => ({ deliver: (person) => { told.push(person); return null; } }), arrived: (email) => email !== MARTA,
+    });
+    notice({ kind: "loopback" } as unknown as RequestAuth, { id: "quotes", name: "Quotes" } as BotRecord, only(), only({ [MARTA]: "chat", [RUI]: "chat" }));
+    expect(told).toEqual([personKey({ id: "", email: RUI })]);
+  });
 });

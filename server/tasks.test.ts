@@ -309,6 +309,8 @@ describe("tasks", () => {
     expect(existsSync(join(EVENTS_DIR, `${first}.ndjson`))).toBe(true);
     expect(events.filter((e) => e.type === "bot")).toHaveLength(1);
     expect(events.filter((e) => e.type === "thread.deleted").map((e) => e.threadId)).toEqual([b.threadId, c.threadId]);
+    expect(events.map((e) => e.type)).toEqual(["thread.deleted", "thread.deleted", "threads.deleted", "bot"]);
+    expect(events[2]).toEqual({ type: "threads.deleted", threadIds: [b.threadId, c.threadId] });
     expect(store.bot(bot.id)!.threadId).toBe(d.threadId);
 
     const { Store } = await import("./store.ts");

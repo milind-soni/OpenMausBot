@@ -1,12 +1,36 @@
 // The operator's own sell prices, never a vendor rate card.
-export interface ModelPrice {
-  inputPerMillion: number;
-  outputPerMillion: number;
-  cachedInputPerMillion?: number;
-}
+import { z } from "zod";
+
+import { NO_CURRENCY } from "../shared/sell-prices.ts";
+
+const rate = z.number().min(0).max(1_000_000);
+const modelPriceSchema = z.object({
+  inputPerMillion: rate,
+  outputPerMillion: rate,
+  cachedInputPerMillion: rate.optional(),
+});
+const currencyCode = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/);
+
+/** `config.json` → `billing`: sell prices per million tokens by model id, `driver/model` or `default`. `currency` is
+ * USD when absent; in another one they never stand in for a cost, which is in US dollars. */
+export const sellPricesSchema = z.object({
+  currency: currencyCode.optional(),
+  prices: z.record(z.string().min(1).max(160), modelPriceSchema).optional(),
+});
+
+/** A currency that can't be read is not a missing one. */
+export const storedSellPricesSchema = sellPricesSchema.extend({ currency: currencyCode.optional().catch(NO_CURRENCY) });
+
+export type ModelPrice = z.output<typeof modelPriceSchema>;
 
 /** Keyed by `driver/model`, by model id, or `default`. */
 export type PriceList = Record<string, ModelPrice>;
+
+export interface SellPrices {
+  prices: PriceList;
+  /** ISO 4217. */
+  currency: string;
+}
 
 export interface PricedTurn {
   driverKind: string;

@@ -187,8 +187,7 @@ function limitStatement(env: Env, installationId: string, now: number) {
      VALUES (?, 'relay_token', ?, 1, ?)
      ON CONFLICT(installation_id, action) DO UPDATE SET
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END,
-       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
-       updated_at = excluded.updated_at
+       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END
      WHERE window_started_at <= ? OR attempts < ?`,
   ).bind(installationId, now, now, cutoff, cutoff, cutoff, RELAY_TOKEN_LIMIT);
 }

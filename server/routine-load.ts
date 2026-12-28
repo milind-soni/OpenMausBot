@@ -106,7 +106,8 @@ const instant = (value: unknown): number | undefined =>
 
 function withoutUndefined<T extends object>(record: T, keys: ReadonlyArray<keyof T>): T {
   for (const key of keys) if (record[key] === undefined) delete record[key];
-  return record;
+  // V8 keeps an object that lost a field in its slow form; every list copies each run again, so hand out a fresh one.
+  return { ...record };
 }
 
 /** Null when its schedule cannot load: the caller keeps it on disk, unscheduled. */

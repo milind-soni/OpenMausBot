@@ -1,6 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createRestartHold, RESTART_HOLD_MS, RESTARTING_REFUSAL, type RestartDecided } from "./restart-hold.ts";
+
+it("rechecks idle threads on release and expiry, including a renewed hold", () => {
+  vi.useFakeTimers();
+  try {
+    const onReleased = vi.fn();
+    const hold = createRestartHold({ busy: () => 0, holdMs: 100, onReleased, log: () => {} });
+    hold.take("update-all");
+    vi.advanceTimersByTime(90);
+    hold.take("update-all");
+    vi.advanceTimersByTime(99);
+    expect(onReleased).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onReleased).toHaveBeenCalledTimes(1);
+    expect(hold.held()).toBe(false);
+    hold.take("update-all");
+    expect(hold.release("update-all")).toBe(true);
+    expect(onReleased).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(200);
+    expect(onReleased).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 function fixture(busy = 0) {
   const clock = { at: 1_000, busy };

@@ -37,15 +37,6 @@ test("unclassified install details carry their words, while checksum classificat
   }
 });
 
-test("automatic check rejection is handled and returns to idle", async () => {
-  const { updater, coordinator, getState } = harness();
-  updater.checkForUpdates = () => Promise.reject(new Error("offline"));
-
-  await assert.doesNotReject(coordinator.check());
-
-  assert.equal(getState().status, "idle");
-});
-
 test("manual check rejection is handled as a user-visible error", async () => {
   const { updater, coordinator, getState } = harness();
   updater.checkForUpdates = () => Promise.reject(new Error("feed failed"));

@@ -1,0 +1,79 @@
+---
+title: Contribute
+description: Run MausBot from source, change it, and send it back.
+---
+
+MausBot is open source, and pull requests are welcome. You need Node.js 24, [pnpm](https://pnpm.io), and Claude Code or Codex signed in.
+
+```sh
+git clone https://github.com/milind-soni/OpenMausBot
+cd OpenMausBot && pnpm install
+OMB_DATA_DIR=~/mausbot-dev pnpm dev:server
+```
+
+In a second terminal, start the app and open http://127.0.0.1:5199:
+
+```sh
+pnpm dev
+```
+
+`OMB_DATA_DIR` gives this copy its own bots. Without it, the copy works on the bots of your installed app. Quit that app first, because both use port 8799. For the desktop app, keep both running and add `pnpm dev:desktop`.
+
+## Run the checks
+
+| Command | What it checks |
+|---|---|
+| `pnpm typecheck` | The types |
+| `pnpm test` | Everything, with throwaway data. `pnpm test:watch` runs what you change. |
+| `pnpm lint` | The style, also before each push |
+| `pnpm check:electron` | The desktop app |
+
+## Send a pull request
+
+- **One thing in each.** For something big, open an issue first and agree on how.
+- **Look for the same idea** in open issues and pull requests.
+- **Add a test** when you change the server. Wait for the event that proves it, never for a number of seconds.
+- **Show the screen.** For a change people can see, follow [DESIGN.md](https://github.com/milind-soni/OpenMausBot/blob/main/DESIGN.md) and add pictures from before and after, light and dark. `pnpm shots` takes them.
+- **Keep data readable.** What a new version saves, the version before it must be able to read.
+- **Leave out** `dist-server/` and lockfile changes you didn’t mean.
+
+The code is Apache-2.0. Only changes in `enterprise/` need a signed agreement. [CONTRIBUTING.md](https://github.com/milind-soni/OpenMausBot/blob/main/CONTRIBUTING.md) has the details.
+
+Found a security problem? Don’t open an issue: [report it in private](https://github.com/milind-soni/OpenMausBot/blob/main/SECURITY.md).
+
+## Find your way around
+
+| Path | What is there |
+|---|---|
+| `server/contracts.ts` | What an AI must do, in one file. Read it first. |
+| `server/drivers/` | One file or folder for each AI |
+| `server/index.ts` | The server and its live events |
+| `src/` | The app, in React |
+| `electron/` | The desktop app around it |
+| `server/testing/` | Pretend AIs for the tests |
+
+## Translate the app
+
+<Steps>
+<Step>
+Copy lines from `src/locales/en.json` into your language’s file, such as `src/locales/it.json`, and translate them. Keep the keys and anything in braces, like `{name}`.
+</Step>
+<Step>
+Is the language new? Add it to `src/locales/index.ts`.
+</Step>
+<Step>
+Run `pnpm i18n:check`, then choose the language in the app under **Settings** → **General**.
+</Step>
+</Steps>
+
+You don’t have to translate everything. Missing lines show in English.
+
+## Change these docs
+
+The pages are in `apps/docs/content/docs`. Start the site with `pnpm docs:dev` and open http://localhost:3000. A new page also goes in the `meta.json` next to it. Then check links, headings and button names:
+
+```sh
+cd apps/docs && node scripts/check.mjs
+```
+
+Describe only what people can already use.

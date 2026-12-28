@@ -143,6 +143,8 @@ export interface LimitClockOptions {
   loadUsage?: (accounts: PlanAccount[], refresh: boolean, background: boolean) => Promise<PlanUsageReport>;
   /** Claude's and Codex's readings through their own CLIs, for the default loadUsage. */
   cli?: PlanUsageCli;
+  /** Whether this engine's plan gives the model at no charge (ProviderInstance.freeOfPlanLimit): its meter never holds it. */
+  freeOfPlanLimit?: (engine: string, model: string) => boolean;
   /** Something is waiting on a reset time, so usage is checked again on its own. */
   waiting?: () => boolean;
   /** The known reset times changed. */
@@ -228,7 +230,7 @@ export class LimitResetClock {
    * reading the usage widget shows. A conversation moved off it at `since` may go back, whatever reset it was told. */
   roomSince(engine: string, model: string | undefined, since: number): boolean {
     if (this.blockedUntil(engine, model) !== null) return false;
-    const usage = this.meterFor(engine, model);
+    const usage = this.planReading(engine, model);
     return usage !== undefined && usage.usedPercent !== null && !usage.blocked && (this.fetchedAt.get(engine) ?? -Infinity) >= since;
   }
 
@@ -255,8 +257,14 @@ export class LimitResetClock {
   }
 
   /** The engine's usage reading when its meter covers `model` (every model when none is named): OpenCode's meter is
-   * the Go subscription's and never covers Zen's free models. */
+   * the Go subscription's and never covers Zen's free models or Go's own. */
   private meterFor(engine: string, model?: string): EngineLimit | undefined {
+    const usage = this.planReading(engine, model);
+    return usage?.driver === "opencode" && model && this.options.freeOfPlanLimit?.(engine, typedOpenCodeModel(model) ?? model) ? undefined : usage;
+  }
+
+  /** The engine's usage reading when `model` belongs to the plan it measures, at no charge or not. */
+  private planReading(engine: string, model?: string): EngineLimit | undefined {
     const usage = this.reading(engine);
     // A reading kept through a failed read (lastReading) is shown only: whether the engine is held is left to fresh ones.
     if (!usage || usage.checkedAt !== undefined || SHOWN_ONLY_DRIVERS.has(usage.driver)) return undefined;

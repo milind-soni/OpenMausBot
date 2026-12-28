@@ -76,6 +76,9 @@ export interface RoomMeetingsDeps {
   thread(groupId: string, title: string, key: string): { threadId: string } | null;
   /** Stops what still runs or waits in the meeting thread when it ends, its queued spoken lines included. */
   stopThread(groupId: string, threadId: string, meetingId: string): void;
+  /** Stops and removes the thread of a meeting that never got going; false when something is in it, or it is the room's
+   * only one. */
+  removeThread?(meeting: MeetingRecord): boolean;
   /** After the end is saved: start the work and write the record. Called again after a restart until both are done. */
   ended(meeting: MeetingRecord, auth?: RequestAuth): void;
   changed?(meeting: MeetingRecord): void;
@@ -147,7 +150,7 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
     if (!title) return refusal(400, "bad_title", "A meeting needs a title.");
     const made = deps.thread(input.groupId, title, input.startKey);
     if (!made) return refusal(500, "no_thread", "Couldn't make the meeting's thread.");
-    if (busy) end(busy.id, "hung_up", input.auth);
+    if (busy && !discard(busy.id)) end(busy.id, "hung_up", input.auth);
     const at = now();
     const meeting: MeetingRecord = {
       id: `meeting-${randomUUID()}`, groupId: input.groupId, threadId: made.threadId, title, startKey: input.startKey, starter: input.starter,
@@ -218,6 +221,17 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
     return meeting;
   }
 
+  /** Forgets an open meeting nobody spoke in, its thread with it. False: it ends the usual way. A question heard in it, or its answer, counts as used. */
+  function discard(id: string): boolean {
+    const meeting = byId(id);
+    if (meeting?.state !== "open" || meeting.spokenLines || meeting.items.length) return false;
+    if (meeting.blockers?.entries.some((entry) => entry.answer || (entry.presented && !entry.carried)) || !deps.removeThread?.(meeting)) return false;
+    meetings = meetings.filter((one) => one !== meeting);
+    meeting.state = "ended";
+    touch(meeting);
+    return true;
+  }
+
   function settle(meeting: MeetingRecord, auth?: RequestAuth): void {
     try {
       deps.ended(meeting, auth);
@@ -228,12 +242,14 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
     }
   }
 
-  /** Ends every meeting whose app has gone quiet, and finishes what failed before. */
+  /** Ends every meeting whose app has gone quiet, or forgets it when it was never used, and finishes what failed before. */
   function sweep(): void {
     if (unsaved) save();
     for (const [id, auth] of unsettled) settle(byId(id)!, auth);
     const cutoff = now() - MEETING_LOST_MS;
-    for (const meeting of meetings.filter((one) => one.state === "open" && one.lastBeatAt < cutoff)) end(meeting.id, "lost");
+    for (const meeting of meetings.filter((one) => one.state === "open" && one.lastBeatAt < cutoff)) {
+      if (!discard(meeting.id)) end(meeting.id, "lost");
+    }
   }
 
   /** After a restart: an open meeting gets one more wait for its app's beat; one caught closing ends now; an ended one
@@ -301,7 +317,7 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
   }
 
   return {
-    start, beat, admitLine, countLine, end, sweep, restore, take, drop, updateItem, markWrote,
+    start, beat, admitLine, countLine, end, discard, sweep, restore, take, drop, updateItem, markWrote,
     saveBlockers(meeting: MeetingRecord, round: BlockerRound) {
       if (meeting.state !== "open") return;
       meeting.blockers = round;

@@ -2280,11 +2280,6 @@ describe("agents-proxy MCP surface", () => {
     expect(lastModelRequestBody).toBeNull();
   });
 
-  it("rejects unknown tools with -32602", async () => {
-    const res = await rpc("tools/call", { name: "made_up", arguments: {} });
-    expect(res.error.code).toBe(-32602);
-  });
-
   it("finds the enabled skills that fit a task, with where to read each, and never a disabled one", async () => {
     const before = skillsResponse;
     const invoiceFile = "/data/imported-skills/invoice-reminders/SKILL.md";

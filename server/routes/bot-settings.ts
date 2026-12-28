@@ -36,6 +36,8 @@ export interface BotSettingsRouteDeps {
   supportsApprovalMode: ReturnType<typeof createApprovalModeSupport>;
   directTurnBots: { get(threadId: string): BotRecord | undefined };
   broadcast(payload: Record<string, unknown>): void;
+  /** The bot changed, and of its conversations only these. */
+  botChanged(bot: BotRecord, threadIds: readonly string[]): void;
   notificationListed: NotificationListed;
   wireBot(bot: BotRecord): WireBot;
   cloudOwnerSession(auth: RequestAuth): boolean;
@@ -67,7 +69,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
   const {
     store, cfg, registry, commandAllowlist,
     commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS, cloudHome: CLOUD_HOME, cloudOwnerProfileFields: CLOUD_OWNER_PROFILE_FIELDS,
-    hostedModels, supportsApprovalMode, directTurnBots, broadcast, notificationListed, wireBot, cloudOwnerSession, storedAvatarExists,
+    hostedModels, supportsApprovalMode, directTurnBots, broadcast, botChanged, notificationListed, wireBot, cloudOwnerSession, storedAvatarExists,
     requestedTaskBot, threadBusy, activeGroupTurnForBot, checkedModelSelection, engineSwitchNeedsAsk, readCursor,
     canManageCommandAllowlist, commandAllowlistResponse, cardAnswerRefusal,
   } = deps;
@@ -103,7 +105,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
         return json(res, 404, { error: "no such bot" });
       }
       const visible = wireBot(bot);
-      broadcast({ kind: "bot", bot: visible });
+      botChanged(bot, []);
       return json(res, 201, { avatarUrl, bot: visible });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/profile$/);
@@ -126,7 +128,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (beforeProfile) recordProfileChange(bot.id, "user", "api", beforeProfile, profileSnapshot(bot));
       const visible = wireBot(bot);
-      broadcast({ kind: "bot", bot: visible });
+      botChanged(bot, []);
       return json(res, 200, { bot: visible });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/model$/);
@@ -178,7 +180,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       const current = requestedTaskBot(m[1], body?.threadId);
       // "seen": the conversation is only on screen. A mark the person made with it open holds against that.
       if (body?.reason === "seen" && (deps.personHeldUnread?.(auth, current.threadId) ??
-        stillHeldUnread(store.activePath(current.threadId), store.taskByThread(current.id, current.threadId)?.heldUnread, store.messagesFor(current.threadId)))) {
+        stillHeldUnread(store.branchEnd(current.threadId), store.taskByThread(current.id, current.threadId)?.heldUnread))) {
         return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
       }
       sawThread(current.threadId);
@@ -191,9 +193,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       const changed = Boolean(task?.unread) || task?.heldUnread !== undefined || (cursor.lastReadMessageId !== undefined && task?.lastReadMessageId !== cursor.lastReadMessageId);
       if (changed) store.patchTask(current.id, current.threadId, { unread: false, ...cursor });
       readThreadNotifications(current.threadId, broadcast, notificationListed(auth));
-      const visible = wireBot(store.bot(current.id)!);
-      if (changed) broadcast({ kind: "bot", bot: visible });
-      return json(res, 200, { bot: visible });
+      return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/command-allowlist(?:\/([\w-]+))?$/);
     if (m && ["GET", "POST", "DELETE"].includes(method)) {
@@ -256,7 +256,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       if (live && liveAllow) live.alwaysAllow = liveAllow;
       const updated = store.bot(bot.id)!;
       const visible = wireBot(updated);
-      broadcast({ kind: "bot", bot: visible });
+      botChanged(updated, [bot.threadId]);
       return json(res, 200, { bot: visible });
     }
     return PASS;

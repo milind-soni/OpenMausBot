@@ -24,6 +24,8 @@ export interface PublishInput {
   post: (text: string, card: PublishedPageCard, bundle?: PageBundle) => string | null;
   /** The bot's tool call: nothing is sent to the pages service once its turn has ended or its request is gone. */
   call?: PagesCall;
+  /** Why whoever asks may not replace this page of another bot, or null. */
+  refusal?(page: PublishedPageRecord): string | null;
   /** Publish it again by itself whenever its folder changes; kept as it was for a page published before when omitted. */
   live?: boolean;
   /** Who may open it; kept as it was for a page published before when omitted, and public for a new page. */
@@ -113,6 +115,9 @@ export function createPagePublisher(deps: {
     async publish(input: PublishInput): Promise<PageOutcome> {
       if (!pageTitle(input.title)) return TITLE_REQUIRED;
       if (input.pageId !== undefined && !PAGE_ID.test(input.pageId)) return { status: 400, text: "page_id must be the id of a page you published, from its link." };
+      const named = input.pageId ? store.get(input.pageId) : null;
+      const refused = named && named.botId !== input.botId && input.refusal?.(named);
+      if (refused) return { status: 403, text: refused };
       let bundle, signature: string | null = null;
       try {
         // A live page's fingerprint is taken before its files are read, so a change made during the read is published next.
@@ -361,11 +366,15 @@ export function createPagePublisher(deps: {
       return changed;
     },
 
-    /** Takes a page down, by its id or the file or folder it came from (with the bot's folders). */
-    async unpublish(input: { pageId?: string; path?: string; botId?: string; roots?: readonly string[]; call?: PagesCall }): Promise<PageOutcome> {
+    /** Takes a page down, by its id or the file or folder it came from (with the bot's folders). `refusal`: why whoever
+     * asks may not take this one down, or null. */
+    async unpublish(input: { pageId?: string; path?: string; botId?: string; roots?: readonly string[]; call?: PagesCall; refusal?(page: PublishedPageRecord): string | null }): Promise<PageOutcome> {
       const pageId = input.pageId;
       if (pageId !== undefined && !PAGE_ID.test(pageId)) return { status: 400, text: "page_id must be the id of a page you published, from its link." };
-      const takeDown = (id: string) => serially(pageKey(id), () => unpublishNow(id, input.call));
+      const takeDown = (id: string) => serially(pageKey(id), async () => {
+        const page = store.get(id), refused = page && input.refusal?.(page);
+        return refused ? { status: 403, text: refused } : unpublishNow(id, input.call);
+      });
       if (!pageId && input.path && input.botId && input.roots) {
         const botId = input.botId;
         const notFound: PageOutcome = { status: 404, text: `No page was published from ${input.path}. Pass the page_id from its link instead.` };

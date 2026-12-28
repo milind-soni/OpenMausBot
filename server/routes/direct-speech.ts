@@ -120,7 +120,8 @@ export async function directSpeech(ctx: RouteContext, deps: BotMessageRouteDeps,
     return json(res, 200, confirmed);
   }
   if (body.audience !== confirmed.audience) return json(res, 409, { error: "speech destination changed", code: "speech_changed" });
-  const approved = deps.admitSpeech?.(body.grant, body.audience, body, auth.kind === "session" ? auth.session.id : undefined);
+  const approved = deps.ownCloudSpeech?.admit(auth, req) ??
+    deps.admitSpeech?.(body.grant, body.audience, body, auth.kind === "session" ? auth.session.id : undefined);
   if (!approved?.()) return json(res, 403, { code: "speech_approval_required", error: "call approval required" });
   try {
     const receipt = await deps.acceptDirectSend({

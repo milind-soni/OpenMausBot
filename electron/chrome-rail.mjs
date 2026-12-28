@@ -31,6 +31,8 @@
 // older release with no such button, so the rail hides only beside a document that offered one; a new document has a
 // few seconds to offer it, and the rail comes back beside one that doesn't, or that stops responding.
 
+import { warmWorkspaces } from "./warm-workspaces.mjs";
+import { PAGE_SETTLE_MS } from "./place-switch.mjs";
 import { fromPageOf, pageOf } from "./place-page.mjs";
 import { isKnownSkin } from "./skin-overlay.cjs";
 import { FRAME_BAR_HEIGHT, TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
@@ -65,7 +67,7 @@ export function readTabsRoom(value, zoom = 1) {
   return { x: Math.round(x * scale), width: Math.round(width * scale), height: Math.round(height * scale) };
 }
 /** What the rail's foot asks the page beside it to open: Plan & billing, Announcements, the keyboard shortcuts, About. */
-export const RAIL_ACTIONS = Object.freeze(["team-map", "plan", "announcements", "shortcuts", "about"]);
+export const RAIL_ACTIONS = Object.freeze(["team-map", "plan", "announcements", "shortcuts", "about", "usage"]);
 /** How long a rail the person hid stays hidden, and a framed window stays framed, for the page's next document. */
 export const RAIL_OFFER_GRACE_MS = 5_000;
 /** The most of those few seconds a document still loading gets, in all, to say where its tabs go and that it draws the
@@ -202,12 +204,12 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
   };
   const awaitTabs = (left = TABS_LOADING_GRACES) => {
     stopTabsGrace();
-    tabsGrace = setTimeout(() => (left > 1 && loading() ? awaitTabs(left - 1) : placeTabs(null)), RAIL_OFFER_GRACE_MS);
+    tabsGrace = setTimeout(() => (left > 1 && (loading() || finishPaint) ? awaitTabs(left - 1) : placeTabs(null)), RAIL_OFFER_GRACE_MS);
   };
   /** A framed window stays framed while the next document has its few seconds to say it draws the frame too. */
   const awaitFrame = (left = TABS_LOADING_GRACES) => {
     clearTimeout(frameGrace);
-    frameGrace = framed ? setTimeout(() => (left > 1 && loading() ? awaitFrame(left - 1) : frameDrawn(false)), RAIL_OFFER_GRACE_MS) : null;
+    frameGrace = framed ? setTimeout(() => (left > 1 && (loading() || finishPaint) ? awaitFrame(left - 1) : frameDrawn(false)), RAIL_OFFER_GRACE_MS) : null;
   };
   /** The page beside the rail has another document, or lost the one it had. */
   const nextDocument = () => {
@@ -224,6 +226,39 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
   };
   /** The page beside the rail asks: the window's place page, in its main frame (never a frame inside it). */
   const pageBeside = (event) => Boolean(page()) && fromPageOf(event, win);
+  const warm = warmWorkspaces();
+  let paintTicket = 0, finishPaint = null;
+  function pageSettled() {
+    finishPaint?.();
+    const contents = page();
+    if (!contents || (!shown && !loading())) return;
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        contents.removeListener("did-navigate", waitForDocument);
+        contents.removeListener("did-stop-loading", check);
+        contents.removeListener("destroyed", finish);
+        finishPaint = null;
+        resolve();
+      };
+      const check = () => {
+        if (!shown || contents !== page()) return finish();
+        try { contents.send("rail:check-paint", paintTicket); } catch { finish(); }
+      };
+      const waitForDocument = () => {
+        paintTicket++;
+        contents.removeListener("did-stop-loading", check);
+        if (loading()) contents.once("did-stop-loading", check);
+        else check();
+      };
+      const timer = setTimeout(finish, PAGE_SETTLE_MS);
+      timer.unref?.();
+      finishPaint = finish;
+      contents.once("destroyed", finish);
+      contents.on("did-navigate", waitForDocument);
+      waitForDocument();
+    });
+  }
   const load = (contents) => { void contents.loadURL(url()).catch((error) => log(`chrome rail: ${error?.message ?? error}`)); };
   const ensureView = () => {
     if (view) return view;
@@ -242,6 +277,9 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     return view;
   };
   const rail = {
+    pageSettled,
+    accountChanged: warm.accountChanged,
+    recent: warm.recent,
     /** The window the rail stands beside: its size moves the rail, and each of its documents gets the room again. */
     attach(next) {
       win = next;
@@ -262,12 +300,15 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
         if (shown) tellPage();
       });
       contents.on("did-navigate", nextDocument);
-      contents.on("render-process-gone", nextDocument);
+      const failed = () => { finishPaint?.(); nextDocument(); };
+      contents.on("render-process-gone", failed);
       // Electron 43 reports an error page that replaced the document here, not as did-navigate.
-      contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => { if (mainFrame && code !== ABORTED) nextDocument(); });
+      contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => { if (mainFrame && code !== ABORTED) failed(); });
       contents.on("unresponsive", () => { hung = true; rail.refresh(); });
       contents.on("responsive", () => { hung = false; rail.refresh(); });
       win.once("closed", () => {
+        warm.clear();
+        finishPaint?.();
         if (view && !view.webContents.isDestroyed()) view.webContents.close?.({ waitForBeforeUnload: false });
         stopGrace(); stopTabsGrace(); clearTimeout(frameGrace); frameGrace = null;
         view = null; win = null; shown = false; expanded = false; offered = false;
@@ -318,6 +359,10 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     /** The rail's page asks for the whole window while a sheet of its own is open, and gives it back after. The page
      * beside it offers the button that hides and shows it; asking is the offer, made again by each document. */
     install(ipcMain) {
+      warm.install(ipcMain, pageBeside);
+      ipcMain.on("rail:painted", (event, ticket) => {
+        if (ticket === paintTicket && pageBeside(event)) finishPaint?.();
+      });
       ipcMain.handle("rail:expand", (event, on) => {
         if (!rail.owns(event)) throw new Error("rail:expand is only available to the window's rail");
         rail.expand(on === true);

@@ -35,19 +35,35 @@ export interface RestartHold {
   onRestart(listener: (restart: RestartDecided) => void): () => void;
 }
 
-export function createRestartHold({ busy, now = Date.now, holdMs = RESTART_HOLD_MS, log = (line: string) => console.warn(line) }: {
+export function createRestartHold({ busy, onReleased, now = Date.now, holdMs = RESTART_HOLD_MS, log = (line: string) => console.warn(line) }: {
   /** The work running here that a restart would cut: chats answering, turns being set up, rooms, routine runs. */
   busy(): number;
+  onReleased?: () => void;
   now?: () => number;
   holdMs?: number;
   log?: (line: string) => void;
 }): RestartHold {
   let hold: RestartDecided | null = null;
   const listeners = new Set<(restart: RestartDecided) => void>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clear = () => {
+    hold = null;
+    clearTimeout(timer);
+    timer = undefined;
+    onReleased?.();
+  };
+  const arm = () => {
+    if (!hold || !onReleased) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (current()) arm();
+    }, Math.max(1, hold.until - now()));
+    timer.unref?.();
+  };
   const current = (): RestartDecided | null => {
     if (hold && now() >= hold.until) {
       log(`Restart hold: ${hold.by} did not restart this server in time; new turns start again.`);
-      hold = null;
+      clear();
     }
     return hold;
   };
@@ -58,11 +74,13 @@ export function createRestartHold({ busy, now = Date.now, holdMs = RESTART_HOLD_
       if (held && held.by !== by) return { held: false, heldBy: held.by };
       if (held) {
         held.until = now() + holdMs;
+        arm();
         return { held: true, until: held.until };
       }
       const running = busy();
       if (running > 0) return { held: false, busy: running };
       hold = { by, until: now() + holdMs };
+      arm();
       for (const listener of listeners) {
         try { listener({ ...hold }); } catch (error) { log(`Restart hold: a listener failed (${error instanceof Error ? error.message : String(error)})`); }
       }
@@ -71,7 +89,7 @@ export function createRestartHold({ busy, now = Date.now, holdMs = RESTART_HOLD_
     busy,
     release(by) {
       if (current()?.by !== by) return false;
-      hold = null;
+      clear();
       return true;
     },
     held: () => current() !== null,

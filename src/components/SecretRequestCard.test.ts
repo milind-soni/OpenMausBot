@@ -2,6 +2,7 @@ import { Children, createElement, isValidElement, type ReactElement, type ReactN
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@/state/store";
+import { inStore, treeInStore } from "@/testing/in-store";
 
 const dispatch = vi.fn();
 const fixture = vi.hoisted(() => ({ counting: false, values: [] as unknown[], index: 0, api: vi.fn(), track: vi.fn() }));
@@ -20,7 +21,6 @@ vi.mock("react", async (original) => {
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
   api: fixture.api,
-  useStore: () => ({ dispatch }),
 }));
 vi.mock("@/lib/analytics", () => ({ track: fixture.track }));
 
@@ -48,11 +48,15 @@ const secretCard = (secret: Record<string, unknown>): Message => ({
   },
 });
 
-const view = (secret: Record<string, unknown>) => renderToStaticMarkup(createElement(SecretRequestCard, {
-  botId: "bot-1",
-  threadId: "thread-1",
-  message: secretCard(secret),
-}));
+const draw = (message: Message, botName?: string) =>
+  renderToStaticMarkup(inStore(createElement(SecretRequestCard, { botId: "bot-1", botName, threadId: "thread-1", message }), { dispatch }));
+const view = (secret: Record<string, unknown>) => draw(secretCard(secret));
+/** The card's own tree, with each `useState` of it held in `fixture.values` from one call to the next. */
+const heldTree = (secret: Record<string, unknown>) => treeInStore(() => {
+  Object.assign(fixture, { counting: true, index: 0 });
+  try { return SecretRequestCard({ botId: "bot-1", threadId: "thread-1", message: secretCard(secret) }); }
+  finally { fixture.counting = false; }
+}, { dispatch });
 
 function namedCard(target: "greenferenceApiKey" | "geminiTtsKey", reason: string): Message {
   return secretCard({
@@ -153,7 +157,7 @@ describe("SecretRequestCard ask card", () => {
 describe("SecretRequestCard Greenference copy", () => {
   it("localizes the Greenference title, description and password field without changing the saved card", () => {
     const message = namedCard("greenferenceApiKey", "Para preparar o resumo solicitado.");
-    const render = () => renderToStaticMarkup(createElement(SecretRequestCard, { botId: "bot-1", threadId: "thread-1", message }));
+    const render = () => draw(message);
     const english = render();
     expect(english).toContain('aria-label="Greenference API key"');
     expect(english).toContain("Runs Greenference models with your own key.");
@@ -187,7 +191,7 @@ describe("SecretRequestCard Greenference copy", () => {
 describe("SecretRequestCard Gemini copy", () => {
   it("localizes the Gemini title, description and password field without changing the saved card", () => {
     const message = namedCard("geminiTtsKey", "Para preparar o resumo solicitado.");
-    const render = () => renderToStaticMarkup(createElement(SecretRequestCard, { botId: "bot-1", threadId: "thread-1", message }));
+    const render = () => draw(message);
     const english = render();
     expect(english).toContain('aria-label="Gemini speech API key"');
     expect(english).toContain(CREDENTIAL_TARGETS.geminiTtsKey.description);
@@ -266,15 +270,7 @@ describe("SecretRequestCard key analytics", () => {
   type Props = { children?: ReactNode; type?: string; onChange?: (event: { target: { value: string } }) => void; onSubmit?: (event: { preventDefault(): void }) => void };
   const nodes = (tree: ReactNode): Array<ReactElement<Props>> =>
     Children.toArray(tree).flatMap((child) => isValidElement<Props>(child) ? [child, ...nodes(child.props.children)] : []);
-  const card = (target: string, extra: Record<string, unknown> = {}) => {
-    fixture.counting = true;
-    fixture.index = 0;
-    try {
-      return nodes(SecretRequestCard({ botId: "bot-1", threadId: "thread-1", message: secretCard({ target, label: "Key", ...extra }) }));
-    } finally {
-      fixture.counting = false;
-    }
-  };
+  const card = (target: string, extra: Record<string, unknown> = {}) => nodes(heldTree({ target, label: "Key", ...extra }));
   const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
   async function submit(target: string, typed = KEY, extra: Record<string, unknown> = {}) {
     card(target, extra).find((node) => node.type === "input")!.props.onChange!({ target: { value: typed } });
@@ -373,7 +369,7 @@ describe("SecretRequestCard key analytics", () => {
 describe("SecretRequestCard custom secrets", () => {
   it.each(["file", "ref"] as const)("localizes the stopped %s delivery using its recorded author, not the saved description's words", (delivery) => {
     const message: Message = { ...secretCard({ target: "customSecret", reason: "To create test charges.", description: "Original saved description.", helpUrl: "", delivery, stopped: true }), from: { botId: "bot-1", name: "Scout", color: "green" } };
-    const render = () => renderToStaticMarkup(createElement(SecretRequestCard, { botId: "bot-1", threadId: "thread-1", message }));
+    const render = () => draw(message);
     expect(render()).toContain('title="Original saved description."');
     setLocale("pt-br");
     const html = render();
@@ -386,7 +382,7 @@ describe("SecretRequestCard custom secrets", () => {
 
   it.each(["file", "ref"] as const)("uses the direct chat's bot name for stopped %s delivery without a group author", (delivery) => {
     const message = secretCard({ target: "customSecret", stopped: true, description: "Saved direct chat description.", delivery });
-    const render = () => renderToStaticMarkup(createElement(SecretRequestCard, { botId: "bot-1", botName: "Scout", threadId: "thread-1", message }));
+    const render = () => draw(message, "Scout");
     expect(render()).toContain('title="Saved direct chat description."');
     setLocale("pt-br");
     expect(render()).toContain(delivery === "file" ? "Os comandos de Scout podem ler" : "Scout recebe uma referência de uso único");
@@ -414,9 +410,8 @@ describe("SecretRequestCard saved secrets", () => {
   const nodes = (tree: ReactNode): Array<ReactElement<Props>> =>
     Children.toArray(tree).flatMap((child) => isValidElement<Props>(child) ? [child, ...nodes(child.props.children)] : []);
   const offered = (secret: Record<string, unknown>) => {
-    Object.assign(fixture, { counting: true, index: 0, values: [] });
-    try { return nodes(SecretRequestCard({ botId: "bot-1", threadId: "thread-1", message: secretCard(secret) })).some((node) => node.type === VaultChoices); }
-    finally { fixture.counting = false; }
+    fixture.values = [];
+    return nodes(heldTree(secret)).some((node) => node.type === VaultChoices);
   };
 
   it("offers the Vault's secrets on a card for any other secret, never for a key the app keeps or a mailbox", () => {

@@ -1,4 +1,5 @@
-import { createServer, request, type Server } from "node:http";
+import { Agent as HttpAgent, createServer, request, type RequestOptions, type Server } from "node:http";
+import { Agent as HttpsAgent } from "node:https";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createConnection } from "node:net";
@@ -136,6 +137,20 @@ linuxBox("the credential broker", () => {
   it("refuses a grant name it cannot put in a URL", async () => {
     await start();
     expect(() => broker.mintForProcess({ grants: { "../x": { upstream: "http://127.0.0.1:9", headers: {} } } })).toThrow(/grant name/);
+  });
+
+  it("lets go of an idle upstream connection before a server that closes one after 5 s does", async () => {
+    dir = mkdtempSync(join(tmpdir(), "omb-broker-"));
+    upstream = createServer();
+    const agents: unknown[] = [];
+    const seam = ((options: RequestOptions) => { agents.push(options.agent); throw new Error("Fixture: nothing is sent"); }) as unknown as typeof request;
+    broker = await openCredentialBroker({ socketPath: join(dir, "b.sock"), request: seam });
+    for (const at of ["http://tools.test/mcp", "https://tools.test/mcp"]) {
+      const { token } = broker.mintForProcess({ grants: { docs: { upstream: at, headers: {} } } });
+      await call(broker.socketPath, "POST", `/b/${token}/docs`, {}, "{}");
+    }
+    expect(agents).toEqual([HttpAgent, HttpsAgent].map((kind) => expect.any(kind)));
+    for (const agent of agents) expect(agent).toMatchObject({ keepAlive: true, options: { timeout: 4_000 } });
   });
 
   it("forwards a request for the grant itself to the upstream exactly as given, and anything below it below the upstream", async () => {

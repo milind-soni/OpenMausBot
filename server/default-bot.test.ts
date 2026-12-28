@@ -57,6 +57,17 @@ describe("MausBot, every person's helper", () => {
     expect(canManage(own, fox)).toBe(false);
   });
 
+  it("shows a new MausBot as MausBot from its first frame, so no page takes it for one that was demoted", () => {
+    const store = new Store(selection);
+    store.seedIfEmpty({ defaultBot: false });
+    const shown: unknown[] = [], opened: unknown[] = [];
+    store.onChange((change) => { if (change.type === "bot") shown.push(store.bot(change.botId)?.defaultBot); });
+    ensureDefaultBot(store, { dataDir: DATA_DIR, person: "ada@acme.test", team: "Acme", opened: (bot) => opened.push(bot.defaultBot) });
+    expect(opened).toEqual([{ person: "ada@acme.test" }]);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown).toEqual(shown.map(() => ({ person: "ada@acme.test" })));
+  });
+
   it("gives an existing install without one a MausBot once on update, beside its Chief, which stays exactly as it was", () => {
     const store = new Store(selection);
     const chief = store.createBot({ name: "Pixel" });

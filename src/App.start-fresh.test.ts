@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { OPEN_TEAM_RULES } from "../shared/team-rules";
 import { initialState, type Action, type AppState, type Bot, type Message } from "./state/store";
 
 const text: Message = { id: "m1", role: "user", kind: "text", text: "hello", at: 1 };
@@ -140,4 +141,14 @@ it("leaves the shortcut alone while a modal dialog is open or focus is inside a 
   } finally {
     alertDialog.remove();
   }
+});
+
+it("⌘N makes a new bot, but not for a member of a team where only admins do", async () => {
+  await press({ key: "n", shiftKey: false });
+  expect(dispatched).toContainEqual({ type: "newBot" });
+  dispatched = [];
+  state = { ...state, config: { teamRules: { ...OPEN_TEAM_RULES, makeBots: "admins" } } as unknown as AppState["config"] };
+  rerender();
+  await press({ key: "n", shiftKey: false });
+  expect(dispatched).not.toContainEqual({ type: "newBot" });
 });

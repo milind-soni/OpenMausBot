@@ -339,14 +339,6 @@ it("while the bots move to My Cloud, says how the move goes, with nothing to ope
   f.values = []; view = await moving();
   all(view.html, ["data-plan-open-cloud", "Sign in there with your AI account"]); none(view.html, ["data-cloud-moving", "Moving", "Switch back to This computer"]);
 });
-it("this computer's Settings has no lending card: no switch, no Which Cloud, nothing to choose, whatever the Cloud's state", async () => {
-  for (const machine of [{ status: "ready", origin }, { status: "provisioning" }, { status: "stopped", origin }] as const) {
-    f.values = [];
-    await ready({ ...pro, machine });
-    const html = render().html;
-    none(html, ["data-cloud-lending", "data-lending-for", "data-lend-this-computer", "Let my bots use this", "Which Cloud", "role=\"switch\""]);
-  }
-});
 it("says why a ready Cloud can't be reached when the Admin knows, with no button that can't reach it", async () => {
   const since = Date.UTC(2026, 9, 16, 9);
   await ready({ ...pro, machine: { status: "ready", origin, unreachable: { cause: "host", since } } });
@@ -466,20 +458,6 @@ it("decides from the first snapshot after the link, and connects to a Ready Clou
 });
 
 const PHONE = "Use the Cloud on your phone";
-it("has no phone card: pairing with My Cloud is on Devices, whatever the Cloud's state", async () => {
-  for (const machine of [{ status: "ready", origin }, { status: "provisioning" }, { status: "stopped", origin }] as const) {
-    f.values = []; await ready({ ...pro, machine });
-    const html = render().html;
-    none(html, [PHONE, "data-cloud-phone", "is not ready yet"]);
-  }
-  expect(bridge.connectHomeForPhone).not.toHaveBeenCalled();
-});
-it("is not offered without a paid plan", async () => {
-  await ready(free); expect(render().html).not.toContain(PHONE);
-  push({ ...pro, entitlement: { plan: "pro", status: "inactive", expiresAt: null, version: 4 }, machine: { status: "stopped", origin } });
-  expect(render().html).not.toContain(PHONE);
-  push({ status: "signed-out" }); expect(render().html).not.toContain(PHONE);
-});
 it("on the Cloud itself, the plan card has no phone button: pairing a phone is on Devices", async () => {
   const plan = { state: vi.fn().mockResolvedValue({ status: "paid", tier: "pro" }), manage: vi.fn() };
   const view = () => { f.index = 0; f.effects = []; let tree: ReactNode; function Capture() { tree = CloudPlanOnCloud({ bridge: plan }); return tree; }

@@ -257,6 +257,39 @@ describe("the switch follows the conversation by the message box", () => {
     expect(stored.get("omb.team-side.team-acme.ada@acme.test")).not.toBe("team");
   });
 
+  it("goes back only once the Skills window over the chat is closed", () => {
+    const asked = { revealThread: { threadId: "ada-own", nonce: 1 } };
+    box(acme(asked), { bot: bot({ threadId: "ada-own" }) });
+    box(acme({ ...asked, skillsFinder: {} }), { bot: bot({ threadId: "scout-main" }) });
+    expect(fixture.dispatch, "a chat opened behind the window would close it").not.toHaveBeenCalled();
+    box(acme(asked), { bot: bot({ threadId: "scout-main" }) });
+    expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: "scout", threadId: "ada-own" });
+    expect(checked()).toBe("me");
+    expect(savedTeamSide()).toBe("me");
+  });
+
+  it("leaves the side chosen on a phone's list, which opens nothing, when the Skills window was only open for a while", () => {
+    const own = bot({ threadId: "ada-own" });
+    box(acme({ bots: [own, MINE] }), { bot: own });
+    act(() => setTeamSide("team"));
+    box(acme({ bots: [own, MINE], skillsFinder: {} }), { bot: own });
+    box(acme({ bots: [own, MINE] }), { bot: own });
+    expect(checked()).toBe("team");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("stays in a conversation that is shared while it is on screen, and shows its new side", () => {
+    const own = bot({ threadId: "ada-own" });
+    box(acme({ bots: [own, MINE] }), { bot: own });
+    expect(checked()).toBe("me");
+    const shared = bot({ threadId: "ada-own", tasks: [MAIN, task("ada-own", "Pricing notes", { shared: true, sharedWith: { name: "Bob", byYou: true } })] });
+    box(acme({ bots: [shared, MINE] }), { bot: shared });
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(fixture.calls, "no new private chat in its place").toEqual([]);
+    expect(checked()).toBe("team");
+    expect(savedTeamSide(), "following it is not the person's own choice").toBe("me");
+  });
+
   it("does not take the shared chat the app opened as it started, before it knew this is a team, for the person's choice", () => {
     setTeamChats(null);
     const starting = { ...initialState, bots: [bot({ threadId: "ada-own", switchingTo: "scout-main" }), MINE], revealThread: { threadId: "scout-main", nonce: 7 } } as unknown as AppState;

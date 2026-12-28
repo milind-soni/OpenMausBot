@@ -1,5 +1,6 @@
 // What one pass of Files does, worked out from three listings of one folder: this computer's (`pc`), My Cloud's
 // (`cloud`) and the base (each file as it was when both last matched). Pure: the engine carries the plan out.
+import { TOGETHER_BYTES, TOGETHER_FILES, TOGETHER_FILE_BYTES } from "./cloud-sync-rules.mjs";
 
 // This many files leaving a shared folder at once, and at least this share of it, waits for the person to say so.
 export const ASK_DELETES_AT = 10;
@@ -31,6 +32,27 @@ export function planShare({ base, pc, cloud, keptDirs = [] }) {
   }
   const ask = deletes.length > 0 && ((pc.size === 0 && base.size > 0) || (deletes.length >= ASK_DELETES_AT && deletes.length >= ASK_DELETES_SHARE * base.size));
   return { uploads, records, deletes, forgets, ask };
+}
+
+/** Files as requests, in the order given: small files share one while `room` (bytes free where they go) lasts. */
+export function groupTogether(files, room) {
+  const groups = [];
+  let open = null, bytes = 0;
+  for (const file of files) {
+    if (file.size > TOGETHER_FILE_BYTES || file.size >= room) {
+      groups.push({ together: false, files: [file] });
+      open = null;
+      continue;
+    }
+    if (!open || open.files.length === TOGETHER_FILES || bytes + file.size > TOGETHER_BYTES) {
+      groups.push(open = { together: true, files: [] });
+      bytes = 0;
+    }
+    open.files.push(file);
+    bytes += file.size;
+    room -= file.size;
+  }
+  return groups;
 }
 
 /**

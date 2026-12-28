@@ -57,8 +57,9 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
   const skipBot = new Map<string, number>();
   /** Items whose start was refused, until then. */
   const holdItem = new Map<string, number>();
-  /** Every dispatch waits until then: a spend or usage cap refused unattended work. */
-  let cappedUntil = 0;
+  /** A spend or usage cap refused this bot unattended work, and lifts by itself then. It is asked again before the next look
+   * is put off that far: raised first, it holds nothing. */
+  let cappedUntil = 0, cappedBot = "";
   let timer: DueTimer | null = null;
   let running = false;
   // A change only asks for a look: the run itself makes changes, so it never runs inside a listener.
@@ -86,11 +87,11 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
 
   /** Whether all dispatch must wait on a cap for this bot; the pause is the whole board's, and no attempt is counted. */
   function stoppedByCap(botId: string, t: number): boolean {
-    const cap = deps.capped(botId);
-    if (!cap) return false;
-    cappedUntil = Math.max(cap.resetsAt, t + BOARD_RETRY_MS);
-    log(`board: a spend or usage cap holds every item until ${new Date(cappedUntil).toISOString()}`);
-    return true;
+    const cap = deps.capped(botId), known = cappedUntil > t;
+    cappedUntil = cap ? Math.max(cap.resetsAt, t + BOARD_RETRY_MS) : 0;
+    cappedBot = botId;
+    if (cap && !known) log(`board: a spend or usage cap holds every item until ${new Date(cappedUntil).toISOString()}`);
+    return cap !== null;
   }
 
   function startTurn(item: BoardItem, botId: string, text: string, t: number): void {
@@ -168,7 +169,6 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
       const t = now();
       if (t < quietUntil) return;
       reconcile(t);
-      if (t < cappedUntil) return;
       if (!wake(t)) return;
       dispatch(t);
     } finally {
@@ -183,6 +183,7 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
     const open = deps.board.list().filter((item) => (item.state === "ready" && !item.forPerson) || item.state === "working");
     if (!open.length) return null;
     if (t < quietUntil) return quietUntil;
+    if (cappedUntil > t && !deps.capped(cappedBot)) cappedUntil = 0;
     let soonest = Infinity;
     for (const item of open) {
       const at = item.state === "ready" ? Math.max(cappedUntil, holdItem.get(item.threadId) ?? 0)

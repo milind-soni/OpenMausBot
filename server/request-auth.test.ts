@@ -206,7 +206,7 @@ describe("scopes", () => {
       ["PATCH", "/api/bots/x"], ["PATCH", "/api/bots/x/profile"], ["POST", "/api/attachments"], ["PUT", "/api/bots/order"],
       ["GET", "/api/attachments/a.png"], ["POST", "/api/routines"], ["POST", "/api/routines/r/run"],
       ["POST", "/api/routine-runs/seen-all"], ["POST", "/api/inbox/read-all"],
-      ["GET", "/api/bots"], ["GET", "/api/threads/t/messages"], ["GET", "/api/threads/t/goals"], ["GET", "/api/search"], ["GET", "/api/events"],
+      ["GET", "/api/bots"], ["GET", "/api/bots/x/threads/t"], ["GET", "/api/threads/t/messages"], ["GET", "/api/threads/t/goals"], ["GET", "/api/search"], ["GET", "/api/events"],
       ["GET", "/api/config"], ["GET", "/api/webhooks"], ["POST", "/api/tts/speak"],
       ["GET", "/api/auth/session"], ["POST", "/api/auth/stream-ticket"], ["POST", "/api/auth/logout"],
       ["GET", "/api/bots/x/slack-management"], ["GET", "/api/bots/x/library"],
@@ -231,7 +231,7 @@ describe("scopes", () => {
       ["POST", "/api/live/session"], ["POST", "/api/live/call/end"], ["GET", "/api/live/call"], ["PATCH", "/api/live/settings"],
       ["POST", "/api/live/device-revoked"],
       ["POST", "/api/auth/pair"],
-      ["GET", "/api/something-new"],
+      ["GET", "/api/something-new"], ["GET", "/api/bots/x/threads"], ["GET", "/api/bots/x/threads/unread"], ["GET", "/api/bots/x/threads/t/more"], ["DELETE", "/api/bots/x/threads/t"],
       ["POST", "/api/bots/x/sign-in-cards/m/provide"], ["POST", "/api/browser-engine/install"],
       ["GET", "/api/logins"], ["POST", "/api/logins"], ["PATCH", "/api/logins/l1"], ["DELETE", "/api/logins/l1"],
       ["POST", "/api/logins/1password"], ["POST", "/api/logins/1password/refresh"], ["DELETE", "/api/logins/1password"],
@@ -252,7 +252,7 @@ describe("scopes", () => {
   it("lets a Team Cloud member reach only their own connections; who connects what stays an admin's", () => {
     for (const [method, path] of [
       ["GET", "/api/team/my-connections"], ["POST", "/api/team/my-connections/apps/gmail/connect"], ["DELETE", "/api/team/my-connections/apps/gmail"],
-      ["POST", "/api/team/my-connections/mcp/mail/sign-in"], ["PUT", "/api/team/my-connections/mcp/mail/key"], ["DELETE", "/api/team/my-connections/mcp/mail"],
+      ["POST", "/api/team/my-connections/mcp/mail/sign-in"], ["PUT", "/api/team/my-connections/mcp/mail/key"], ["PUT", "/api/team/my-connections/mcp/mail/bound-key"], ["DELETE", "/api/team/my-connections/mcp/mail"],
       ["GET", "/api/vault"], ["DELETE", "/api/vault/secrets/s1"],
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("client");
     for (const [method, path] of [
@@ -335,16 +335,19 @@ describe("scopes", () => {
     expect(pairedDeviceGroupPatchViolation([])).toBe("body");
   });
 
-  it("lets the owner's paired phone change a bot's access and settings, never This computer, its tools or chain of command", () => {
+  it("lets the owner's paired phone change a bot's access and settings, its tools and where it reaches, never This computer or its chain of command", () => {
     expect(pairedDeviceBotPatchViolation({
       cwd: "/tmp", browser: true, recordBrowserSteps: true, xResearch: true, composio: true, connectorScopes: null,
       computer: "cloud", cloudBackend: "box", visibility: "admins", checkWork: null, memoryModel: null, cacheKeepWarm: null, maxThreads: 2,
     })).toBeNull();
+    // Set as main conversation: the bot route takes only one of this bot's open conversations, or null for the oldest.
+    expect(pairedDeviceBotPatchViolation({ mainThreadChoice: "th_1" })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ mainThreadChoice: null })).toBeNull();
     expect(pairedDeviceBotPatchViolation({ computer: null })).toBe("computer");
     expect(pairedDeviceBotPatchViolation({ cloudBackend: ["vps"] })).toBe("cloudBackend");
     expect(pairedDeviceBotPatchViolation({ computer: "local" })).toBe("computer");
-    expect(pairedDeviceBotPatchViolation({ browser: true, toolsOff: ["browser"] })).toBe("toolsOff");
-    expect(pairedDeviceBotPatchViolation({ vpsAlias: "gamma" })).toBe("vpsAlias");
+    expect(pairedDeviceBotPatchViolation({ browser: true, toolsOff: ["browser"], vpsAlias: "gamma", outbound: { policy: "ask" }, chiefOfStaff: false })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ chiefOfStaff: "yes" })).toBe("chiefOfStaff");
     expect(pairedDeviceBotPatchViolation({ reportsTo: "bot_other" })).toBe("reportsTo");
     expect(pairedDeviceBotPatchViolation([])).toBe("body");
   });
@@ -417,6 +420,21 @@ describe("resolveRequestAuth", () => {
     expect(check("", "test-relay")).toBeNull();
   });
 
+  it.each(["begin", "finish", "status", "challenge", "confirm"])("requires an email session and trusted device identity for %s", step => {
+    sessions = new SessionRegistry({ file: join(dir, "sessions.json"), emailScopes: () => ["client"] });
+    const { token } = sessions.issue({ label: "paired", email: "person@example.test", scopes: ["client"] });
+    const host = "desktop:" + "ab".repeat(16);
+    const check = (identity: string, proof = "test-relay", bearer = token) => resolveRequestAuth(request({
+      host: "companion-relay.invalid", authorization: "Bearer " + bearer, "x-openmausbot-companion-device": "mac-one",
+      "x-openmausbot-companion-auth": proof, "x-openmausbot-speech-host": identity,
+    }, "POST"), { sessions, cookieName, streamPath: "/api/events",
+      url: new URL("https://companion-relay.invalid/api/speech/devices/" + step), companionMutationToken: "test-relay" }).auth;
+    expect(check(host)).toMatchObject({ kind: "session", speechDevice: "mac-one", speechHost: host });
+    expect(check(host, "wrong")).toBeNull();
+    expect(check("http://server.ts.net")).toBeNull();
+    expect(check(host, "test-relay", sessions.issue({ label: "paired", scopes: ["client"] }).token)).toBeNull();
+  });
+
   it("accepts authenticated relay mutations without exposing the desktop owner capability", () => {
     const headers = {
       host: "127.0.0.1:8799",
@@ -439,6 +457,7 @@ describe("resolveRequestAuth", () => {
       ["GET", "/api/groups/g/threads/summary"],
     ]) expect(check(method, path).auth?.kind, path).toBe("loopback");
     expect(check("GET", "/api/phones/self/jobs").auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
+    expect(check("POST", "/api/local-apps").auth).toBeNull();
     expect(check("GET", "/api/bots/b/skills").auth?.kind).toBe("loopback");
     expect(check("POST", "/api/bots/b/skills").auth?.kind).toBe("loopback");
     expect(check("GET", "/api/bots/b/skills/research").auth).toBeNull();

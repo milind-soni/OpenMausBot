@@ -3,6 +3,7 @@ import type { PersonWaitKind } from "../shared/person-wait.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { serverLine } from "./server-lines.ts";
+import type { Store } from "./store.ts";
 
 type Resolved = Extract<RuntimeEvent, { type: "request.resolved" }>;
 
@@ -28,6 +29,41 @@ export function settledWaitingChip(name: string, kind: string, behavior: Resolve
  * and keeps waiting. */
 export const turnWaitedOnPerson = <T extends { activity?: string; busy?: boolean }>(waiting: T | null | undefined): waiting is T =>
   waiting?.activity === "waiting-on-you" && waiting.busy === true;
+
+export type TurnWaitStore = Pick<Store, "messagesFor" | "roomActivities" | "setActivity" | "setTaskActivity" | "taskByThread">;
+
+/** The requests each bot's running turn waits on the person for, per conversation or room thread. */
+const turnRequests = new WeakMap<object, Map<string, Set<string>>>();
+const turnOf = (store: TurnWaitStore, botId: string, threadId: string) => store.taskByThread(botId, threadId) ?? store.roomActivities.of(botId, threadId);
+const setTurn = (store: TurnWaitStore, botId: string, threadId: string, activity: "working" | "waiting-on-you") =>
+  store.taskByThread(botId, threadId) ? store.setTaskActivity(botId, threadId, activity) : store.setActivity(botId, activity, threadId);
+
+/** A card in this conversation or room asks the person, and the bot's turn waits. `running`: its engine just asked, so the
+ * turn runs whatever its activity says. */
+export function turnWaitsOnPerson(store: TurnWaitStore, botId: string, threadId: string, requestId: string, running = false): void {
+  const turn = turnOf(store, botId, threadId);
+  if (!turn.busy && !running) return;
+  const threads = turnRequests.get(store) ?? new Map<string, Set<string>>();
+  turnRequests.set(store, threads);
+  const key = `${botId}:${threadId}`;
+  // A turn that was working waited on nothing: what is left here is an earlier turn's.
+  const requests = turnWaitedOnPerson(turn) ? threads.get(key) ?? new Set<string>() : new Set<string>();
+  threads.set(key, requests.add(requestId));
+  setTurn(store, botId, threadId, "waiting-on-you");
+}
+
+/** That request no longer waits: the turn works again, unless another of its cards is still open. */
+export function turnRequestSettled(store: TurnWaitStore, botId: string, threadId: string, requestId: string): void {
+  const threads = turnRequests.get(store), key = `${botId}:${threadId}`;
+  const requests = threads?.get(key);
+  if (!threads || !requests?.delete(requestId)) return;
+  if (requests.size === 0) threads.delete(key);
+  if (!turnWaitedOnPerson(turnOf(store, botId, threadId))) return;
+  // Read from the cards too: a request the engine dropped closes its card without settling here.
+  const open = requests.size > 0 && store.messagesFor(threadId).some(({ card }) =>
+    card?.requestId !== undefined && requests.has(card.requestId) && !card.answered && !card.dismissed && !card.expired);
+  if (!open) setTurn(store, botId, threadId, "working");
+}
 
 export function queuedBehindPersonText(name: string, kind: PersonWaitKind, title: string, language?: string): string {
   return serverLine(language, kind === "question" ? "server.teammates.queuedBehind.answer" : kind === "approval" ? "server.teammates.queuedBehind.approval"

@@ -180,6 +180,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       approvalsReviewer: "auto_review",
       sandboxPolicy: { type: "readOnly" },
     });
+    await flushNativeLog("t-custom");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-custom.ndjson"), "utf8");
     expect(nativeLog).toContain("[effective config omitted]");
     expect(nativeLog).not.toContain("innocuous-config-secret-7a9c");
@@ -324,7 +325,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     ]);
     expect(JSON.stringify(seen)).not.toContain(attachments);
 
-    flushNativeLog("t-native-input-image");
+    await flushNativeLog("t-native-input-image");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-native-input-image.ndjson"), "utf8");
     expect(nativeLog).toContain('"type":"image"');
     expect(nativeLog).toContain("[inline image omitted");

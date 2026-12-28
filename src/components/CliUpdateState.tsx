@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CliUpdateRow, CliUpdatesAnswer } from "../../shared/cli-update";
-import { unlessRefused } from "@/lib/admin-scope";
+import { asAdmin } from "@/lib/admin-scope";
 import { api } from "@/state/store";
 import { useStoreActions } from "@/state/store-select";
 
@@ -37,7 +37,7 @@ function UpdateState({ children }: { children: ReactNode }) {
   const pending = useRef(new Set<string>());
   const read = useCallback((fresh: boolean) => {
     const id = ++revision.current;
-    void unlessRefused(ROUTE, () => api<CliUpdatesAnswer>(`${ROUTE}${fresh ? "?fresh=1" : ""}`, { background: !fresh }), { clis: [] })
+    void asAdmin(ROUTE, () => api<CliUpdatesAnswer>(`${ROUTE}${fresh ? "?fresh=1" : ""}`, { background: !fresh }), { clis: [] })
       .then((answer) => {
         if (id === revision.current && !pending.current.size) setRows(Array.isArray(answer?.clis) ? answer.clis : []);
       }, () => {});

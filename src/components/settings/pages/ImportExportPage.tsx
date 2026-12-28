@@ -34,13 +34,13 @@ function useBusyRoster(): BusyRoster {
 }
 
 export function ImportExportPage() {
-  const { place } = useSettingsShell();
+  const { place, ctx } = useSettingsShell();
   const roster = useBusyRoster();
   return <AdminOnly>
     <WorkspaceBackupSettings place={place} roster={roster} layout={({ importRow, exportRow }) => <>
-      <GrokConnectorPart />
+      {!ctx.teamLayout && <GrokConnectorPart />}
       <SettingsGroup label={t("settings.data.bringIn")} block="bring-in">
-        <ImportSettings>{importRow}</ImportSettings>
+        <ImportSettings aiApps={!ctx.teamLayout}>{importRow}</ImportSettings>
       </SettingsGroup>
       <SettingsGroup label={t("settings.data.takeOut")} block="take-out">
         <SettingsRows>{exportRow}</SettingsRows>

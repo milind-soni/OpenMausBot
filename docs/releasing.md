@@ -8,7 +8,8 @@ exact merge commit. Review and publish the draft when it is ready.
 The existing **Actions → Release → Run workflow** button remains available for
 reruns and recovery. It
 builds macOS (arm64 + x64, signed, notarized, stapled), Windows, and Ubuntu
-from a single pinned commit, verifies every artifact the way a user would
+from a single pinned commit (Apple notarizes the four macOS files at the same
+time, `scripts/notarize-mac.mjs`), verifies every artifact the way a user would
 receive it, and assembles the canonical draft in
 [OpenMausBot releases](https://github.com/milind-soni/OpenMausBot/releases).
 The exact same assets are also staged in the public legacy releases repo so
@@ -39,6 +40,11 @@ The workflow refuses to overwrite an already-published version. Manual Release
 runs still require `package.json`'s version to be bumped on the selected ref.
 A release is rejected if any installer, stable download
 name, updater feed, blockmap, size, or digest is absent or inconsistent.
+
+After publishing a stable desktop release, update `Casks/openmausbot.rb` with
+its version and the SHA-256 digests for the versioned arm64 and x64 DMGs. The
+cask serves new Homebrew installs. Installed copies receive updates through
+OpenMausBot's desktop updater.
 
 GitHub generates the release body from pull requests since the previous
 canonical tag. The docs changelog combines published canonical releases with

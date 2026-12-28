@@ -63,8 +63,14 @@ describe("what an admin reads of other people's records on a Team Cloud", () => 
       ["manual", "Not from a routine", 4], ["routine:private", "Private routine", 1], ["routine:r-ana", "Ana's digest", 1], ["routine:r-team", "Standup", 1],
     ]);
     expect(summarizeUsage(seen, "bot").groups.map((group) => [group.key, group.label, group.turns]).sort()).toEqual([["bot:private", "Private bot", 2], ["bot:quotes", "Quotes", 5]]);
-    expect(usageCsv(seen).split("\n")[2]).toBe(`2026-11-10T10:00:00.000Z,Quotes,claude-sonnet-5,claudeAgent,Private routine,10,5,0,0.01,reported,,Sales,${RUI}`);
+    expect(usageCsv(seen).split("\n")[2]).toBe(`2026-11-10T10:00:00.000Z,Quotes,claude-sonnet-5,claudeAgent,Private routine,10,5,0,0.01,reported,,Sales,${RUI},`);
     expect(seen[5], "a shared routine's row is untouched").toBe(rows[5]);
+  });
+
+  it("usage names the SDK tenant of a shared bot's work, and never the one of a bot that is someone else's alone", () => {
+    const read = records().usageRow(admin(ANA));
+    expect(read(row({ threadId: "rui-chat", tenant: "north" }))).toMatchObject({ botId: "quotes", tenant: "north", threadId: "" });
+    expect(read(row({ threadId: "rui-maus-chat", botId: "ruis-maus", botName: "Confidant", tenant: "north" }))).not.toHaveProperty("tenant");
   });
 
   it("the person themself reads their own rows whole, and everyone does off a team", () => {

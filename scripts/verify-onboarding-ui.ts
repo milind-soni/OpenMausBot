@@ -65,7 +65,13 @@ await evaluate("fetch('/api/config', {method:'PUT', headers:{'Content-Type':'app
 await evaluate("fetch('/api/bots').then(r => r.json()).then(data => Promise.all(data.bots.filter(bot => bot.defaultBot).map(bot => fetch('/api/bots/' + bot.id, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({welcomed:false})}).then(r => r.ok)))).then(oks => oks.length > 0 && oks.every(Boolean))");
 // A new install opens in Simple mode; this page's own writes after the clear would otherwise read as an earlier run.
 await evaluate("localStorage.clear(); sessionStorage.clear(); localStorage.setItem('omb-advanced-mode', '0'); setTimeout(() => { location.search = '?onboarding=1'; }, 0); true");
-// With an AI working (the fixture's fake engine), the first run shows no screen: it lands in MausBot's chat.
+await textVisible("Connect another AI");
+assert.equal(await evaluate("document.querySelectorAll('[data-goal]').length"), 0);
+await evaluate("document.querySelector('[data-first-ais] [data-sign-in=use]').click(); true");
+await textVisible("What do you want to do first?");
+assert.equal(await evaluate("document.querySelectorAll('[data-goal]').length"), 4);
+await screenshot("goals");
+await click("Start with a chat instead");
 const first = await evaluate("fetch('/api/bots').then(r => r.json()).then(data => data.bots.find(bot => bot.chiefOfStaff && !bot.hidden))");
 assert.ok(first?.name, "the Chief");
 const composer = `Message ${first.name}`;
@@ -85,7 +91,7 @@ await poll(async () => Boolean((await config()).onboarding.completedAt), true, "
 const hints: string[] = (await config()).onboarding.hintsSeen;
 assert.ok(hints.includes("met-chief-v1"), "the first chat is marked to stay quiet");
 assert.ok(hints.includes("whats-new-2026-12") && hints.includes("teams-2026-11b"), "someone new has no What's new to catch up on");
-console.log("PASS a first run with an AI lands straight in the Chief's chat with its first messages, and no What's new");
+console.log("PASS a first run with an AI offers goals before the Chief's chat with its first messages, and no What's new");
 
 const starter = await evaluate("fetch('/api/bots').then(r => r.json()).then(data => data.bots.find(bot => bot.name === 'Pepper'))");
 assert.ok(starter?.modelSelection?.instanceId && starter.modelSelection.model, "starter has a model without opening the picker");

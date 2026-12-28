@@ -42,8 +42,13 @@ describe("whose Jev decides in a meeting", () => {
     }
   });
 
+  it("offers the switch on My Cloud, naming the plans that include it, since its page can't tell which one it has", () => {
+    expect(meetingDecisionsView(config({ by: "plan", enabled: false }, { cloudHome: true }), null)).toEqual({ ready: true, line: "decider.meetings.byCloud", addKey: true });
+    expect(meetingDecisionsView(config({ by: "key", enabled: true }, { cloudHome: true }, true), null)).toEqual({ ready: true, line: "decider.meetings.byKey" });
+  });
+
   it("is left out where meetings don't run and with an older server", () => {
-    expect(meetingDecisionsView(config({ by: "plan", enabled: false }, { cloudHome: true }), null)).toBeNull();
+    expect(meetingDecisionsView(config({ by: "plan", enabled: false }, { cloudHome: true, team: { id: "team", name: "Team" } }), null)).toBeNull();
     expect(meetingDecisionsView(config({ by: "plan", enabled: false }, { hostedWorkspace: true }), null)).toBeNull();
     expect(meetingDecisionsView(config(undefined), null)).toBeNull();
     expect(meetingDecisionsView(null, null)).toBeNull();

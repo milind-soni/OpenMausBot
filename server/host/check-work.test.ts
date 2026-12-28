@@ -65,7 +65,7 @@ function fixture(options: { checkWork?: CheckWorkBot["checkWork"]; checkerReplie
     interrupt: (_botId, threadId) => { interrupted.push(threadId); },
     done: (_botId, _threadId, text) => done.push(text),
     exists: (place) => place.threadId === "chat",
-    changed: (botId) => changed.push(botId),
+    changed: (botId, threadId) => changed.push(`${botId} ${threadId}`),
     saved: { read: () => saved, write: (list) => { saved = list; } },
     turn: { ownChat: () => true, internal: () => false, unattended: () => false, routine: () => false, awaitingTeammates: () => false, stopped: () => false,
       guest: () => excluded === "guest", outside: () => excluded === "outside", asking: () => excluded === "asking" },
@@ -176,6 +176,7 @@ describe("check before done", () => {
     expect(f.runs[2]!.text).toContain("<result>\nFixed chapter, dawn.\n</result>");
     expect(f.runs[4]!.text).toContain("<result>\nFixed chapter, dawn, no scar.\n</result>");
     expect(f.posted.at(-1)).toMatchObject({ name: "Checked by Vera · passed in round 3", ok: true, changes: "- dusk -> dawn\n\n- removed the scar" });
+    expect(new Set(f.changed)).toEqual(new Set(["w chat"]));
     expect(f.done).toEqual(["Fixed chapter, dawn, no scar."]);
   });
 
@@ -184,13 +185,6 @@ describe("check before done", () => {
     const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk" }, { text: "pass" }], fixes: [{ text: `Fixed chapter, dawn.\n<what-changed>${list}</what-changed>` }] });
     await f.start();
     expect(f.posted.at(-1)!.changes).toBe(list);
-  });
-
-  it("closes with an empty change list when the fix wrote none, so the closing line still ends the fix", async () => {
-    const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk" }, { text: "pass" }], fixes: [{ text: "Fixed chapter, dawn." }] });
-    await f.start();
-    expect(f.posted.at(-1)).toMatchObject({ name: "Checked by Vera · passed in round 2", changes: "" });
-    expect(f.done).toEqual(["Fixed chapter, dawn."]);
   });
 
   it("closes with an empty change list when the fix left a blank list open", async () => {

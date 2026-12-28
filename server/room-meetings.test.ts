@@ -7,10 +7,11 @@ import { createRoomMeetings, MEETING_LIMITS, MEETING_LOST_MS, type MeetingRecord
 
 const starter = { actor: "owner", client: "window-aaaaaaaa" };
 
-function setup(dataDir = mkdtempSync(join(tmpdir(), "room-meetings-"))) {
+/** `removes`: a meeting's unused thread can be removed, as on a real server. */
+function setup(dataDir = mkdtempSync(join(tmpdir(), "room-meetings-")), removes = false) {
   let clock = 1_000_000;
   let threads = 0;
-  const calls: string[] = [];
+  const calls: string[] = [], removed: string[] = [];
   const ended = vi.fn((meeting: MeetingRecord, _auth?: unknown) => { calls.push(`ended:${meeting.state}`); });
   const thread = vi.fn((_groupId: string, _title: string, key: string): { threadId: string } | null => ({ threadId: `thread-${key}-${++threads}` }));
   const meetings = createRoomMeetings({
@@ -19,8 +20,9 @@ function setup(dataDir = mkdtempSync(join(tmpdir(), "room-meetings-"))) {
     thread,
     stopThread: (_groupId, threadId, meetingId) => { calls.push(`stop:${threadId}:${meetingId}`); },
     ended,
+    ...(removes ? { removeThread: (meeting) => { removed.push(meeting.threadId); return true; } } : {}),
   });
-  return { meetings, dataDir, calls, ended, thread, tick: (ms: number) => { clock += ms; } };
+  return { meetings, dataDir, calls, removed, ended, thread, tick: (ms: number) => { clock += ms; } };
 }
 
 function started(meetings: ReturnType<typeof setup>["meetings"], key = "start-key-1", who = starter) {
@@ -66,6 +68,54 @@ describe("room meetings", () => {
     const second = hold("two", entry("parked", { presented: true, answer: "Friday" }), entry("cut off", { presented: true, answer: null, carried: true }));
     meetings.end(second.id, "hung_up");
     expect(meetings.leftOpen("room-1").map(one => one.source.messageId)).toEqual(["cut off"]);
+  });
+
+  it("forgets an open meeting nobody spoke in once its thread is gone, and ends any other the usual way", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "room-meetings-"));
+    const removeThread = vi.fn(() => true), changed = vi.fn(), ended = vi.fn();
+    const meetings = createRoomMeetings({ dataDir, thread: (_group, _title, key) => ({ threadId: key }), stopThread: vi.fn(), ended, changed, removeThread });
+    const silent = started(meetings).meeting;
+    expect(meetings.discard(silent.id)).toBe(true);
+    expect(removeThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: "start-key-1" }));
+    expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ state: "ended" }));
+    expect([meetings.get(silent.id), meetings.openInRoom("room-1")]).toEqual([undefined, undefined]);
+    expect(JSON.parse(readFileSync(join(dataDir, "room-meetings.json"), "utf8")).meetings).toEqual([]);
+
+    const spoken = started(meetings, "spoken").meeting;
+    meetings.countLine(spoken.id);
+    const worked = started(meetings, "worked").meeting;
+    expect(meetings.discard(spoken.id), "already ended").toBe(false);
+    meetings.take(worked.threadId, "theo", { title: "Fix it", details: "" });
+    expect(meetings.discard(worked.id)).toBe(false);
+    removeThread.mockReturnValueOnce(false);
+    const kept = started(meetings, "kept").meeting;
+    expect(meetings.discard(kept.id)).toBe(false);
+    expect(meetings.get(kept.id)?.state).toBe("open");
+    expect(ended).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets a meeting that was never used when its app goes away, or starts another, and keeps a used one", () => {
+    const { meetings, ended, removed, tick } = setup(undefined, true);
+    const quit = started(meetings, "quit").meeting;
+    tick(MEETING_LOST_MS + 1);
+    meetings.sweep();
+    expect(meetings.get(quit.id)).toBeUndefined();
+    const again = started(meetings, "before-restart").meeting;
+    const next = started(meetings, "after-restart").meeting;
+    expect(meetings.get(again.id)).toBeUndefined();
+    expect(removed).toEqual([quit.threadId, again.threadId]);
+    expect(ended).not.toHaveBeenCalled();
+
+    meetings.saveBlockers(next, { token: "a", active: 0, entries: [{ botId: "r", question: "Which color?", choices: ["Red", "Blue"], presented: true, source: { threadId: "private", messageId: "q", requestId: "live" } }] });
+    tick(MEETING_LOST_MS + 1);
+    meetings.sweep();
+    expect(meetings.get(next.id), "a question was heard in it").toMatchObject({ state: "ended", endReason: "lost" });
+    const spoken = started(meetings, "spoken").meeting;
+    meetings.countLine(spoken.id);
+    tick(MEETING_LOST_MS + 1);
+    meetings.sweep();
+    expect(meetings.get(spoken.id)).toMatchObject({ state: "ended", endReason: "lost" });
+    expect(removed).toHaveLength(2);
   });
 
   it("starts once per send and makes its own thread", () => {
