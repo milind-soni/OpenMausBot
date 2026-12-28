@@ -397,6 +397,27 @@ it("lists an unreachable server as off only for the bots its Vault key lets use 
   expect(host.off(PAUL)).toEqual([{ name: "wiki", error: expect.stringContaining("kept to other bots"), key: true }]);
 });
 
+it("checks no server after a stopped reply whose Vault key is kept from the bot", async () => {
+  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
+  dirs.push(data);
+  const vault = new VaultStore({ dataDir: data });
+  const secret = vault.saveSecret({ name: "Wiki key", value: "wk_fake", source: "card", bots: ["iris"] });
+  vault.grantMcpKeys("wiki", [secret.id]);
+  const cfg = { mcpServers: { wiki: { type: "http", url: "https://wiki.example.test/mcp", headers: { "x-api-key": `vault:${secret.id}` }, enabled: true } } } as unknown as AppConfig;
+  const contacted: string[] = [];
+  const host = createMcpServersHost({
+    dataDir: data, cfg: () => cfg, persist: () => {}, bots: () => [IRIS, PAUL], startsServers: () => true, boxed: () => false, policy: (servers) => servers, tell: () => {},
+    keys: createMcpKeys({ store: vault, linked: { fresh: async () => {}, byId: () => null } }), connectsUrlMcp: () => true,
+    connects: async (url) => { contacted.push(`connection ${url}`); return true; }, probeUrl: async (server) => { contacted.push(`request ${server.url}`); return { ok: true }; },
+  });
+  host.turnEnded(PAUL, true);
+  await host.health.settled();
+  expect(contacted).toEqual([]);
+  host.turnEnded(IRIS, true);
+  await host.health.settled();
+  expect(contacted).toEqual(["connection https://wiki.example.test/mcp", "request https://wiki.example.test/mcp"]);
+});
+
 it("ties a saved grant to the server as config.json holds it: a restart or a new key value keeps it, a changed server ends it", async () => {
   const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
   dirs.push(data);
