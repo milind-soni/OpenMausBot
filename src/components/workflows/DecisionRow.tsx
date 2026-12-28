@@ -38,7 +38,7 @@ export function Decisions(){
     const stop=listenLiveFrames({
       onFrame:frame=>{
         if(["hello","team.people","group","group.deleted","bot.deleted","thread.deleted"].includes(frame.kind))clear();
-        else if(["board.item","request.closed","routine.run","message.patch"].includes(frame.kind))schedule();
+        else if(["board.item","routine.run","message.patch"].includes(frame.kind) || (frame.kind==="runtime" && (frame.event.type==="request.opened" || frame.event.type==="request.resolved")))schedule();
       },
       onMissedFrames:clear,
     });
