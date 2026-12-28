@@ -50,16 +50,19 @@ const REPEATABLE_READ_METHODS = new Set([
 ]);
 
 /** Raised when a request that may already have run (not a protocol read) gets HTTP 404 for its session. A new
- * session is opened for later calls, but this request is not repeated. */
+ * session is opened for later calls, but this request is not repeated. `recoveryError` keeps a failed reopen's
+ * error (for example HTTP 401) so the proxy can tell the person to sign in again. */
 export class McpSessionExpiredError extends McpHttpError {
   readonly reconnected: boolean;
+  readonly recoveryError: McpHttpError | undefined;
 
-  constructor(reconnected: boolean) {
+  constructor(reconnected: boolean, recoveryError?: McpHttpError) {
     super("status", reconnected
       ? "MCP session expired (HTTP 404). The request may have run and was not retried; the session was reopened for the next call."
       : "MCP session expired (HTTP 404). The request may have run and was not retried; reopening the session failed.", 404);
     this.name = "McpSessionExpiredError";
     this.reconnected = reconnected;
+    this.recoveryError = recoveryError;
   }
 }
 
@@ -336,6 +339,11 @@ function waitUnlessAborted(promise: Promise<void>, signal: AbortSignal): Promise
   });
 }
 
+interface WireState {
+  sessionId: string | null;
+  protocolVersion: string | null;
+}
+
 /** Every request this client sends carries the server's configured headers, so a redirect is never followed: the
  * headers would go to whatever address the server names. A 3xx answer is read as a plain HTTP status. */
 export class RemoteMcpClient {
@@ -345,6 +353,7 @@ export class RemoteMcpClient {
   private readonly onNotification: ((message: JsonRpcMessage) => void) | undefined;
   private sessionId: string | null = null;
   private protocolVersion: string | null = null;
+  private sessionEpoch = 0;
   private nextId = 1;
   private closed = false;
   private reopen: ((signal: AbortSignal) => Promise<void>) | null = null;
@@ -372,29 +381,54 @@ export class RemoteMcpClient {
     return result;
   }
 
+  /** A handshake keeps its candidate session and negotiated state private until `notifications/initialized`
+   * succeeds. A failure at any step (including that notification) leaves the committed state untouched, so the
+   * next call cannot use a session that never became ready. */
   private async handshake(clientName: string, signal: AbortSignal, options: { extensions?: Record<string, unknown> }): Promise<unknown> {
-    this.protocolVersion = null;
     const params = { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: clientName, version: "1" } };
+    const previousExtensions = this.extensions;
     let result: unknown;
-    if (options.extensions && Object.keys(options.extensions).length) {
-      try {
-        result = await this.request("initialize", { ...params, capabilities: { extensions: options.extensions } }, signal);
-        this.extensions = "ok";
-      } catch (error) {
-        if (signal.aborted || !(error instanceof McpRpcError || (error instanceof McpHttpError && error.status === 400))) throw error;
-        this.sessionId = null;
-        this.extensions = "refused";
-        result = await this.request("initialize", params, signal);
+    let candidateSession: string | null = null;
+    const negotiate = async (initializeParams: unknown): Promise<void> => {
+      if (this.target.type === "sse") {
+        result = await this.request("initialize", initializeParams, signal);
+        candidateSession = null;
+        return;
       }
-    } else {
-      result = await this.request("initialize", params, signal);
+      const id = this.nextId++;
+      const frame = { jsonrpc: "2.0", id, method: "initialize", params: initializeParams };
+      const outcome = await this.streamableCall(id, frame, signal, { sessionId: null, protocolVersion: null });
+      result = outcome.result;
+      candidateSession = outcome.sessionId;
+    };
+    try {
+      if (options.extensions && Object.keys(options.extensions).length) {
+        try {
+          await negotiate({ ...params, capabilities: { extensions: options.extensions } });
+          this.extensions = "ok";
+        } catch (error) {
+          if (signal.aborted || !(error instanceof McpRpcError || (error instanceof McpHttpError && error.status === 400))) throw error;
+          this.extensions = "refused";
+          await negotiate(params);
+        }
+      } else {
+        await negotiate(params);
+      }
+      // The session speaks the offered revision only: a server echoing a newer one must not put it on the wire.
+      let candidateVersion: string | null = null;
+      if (isRecord(result) && typeof result.protocolVersion === "string" && /^\d{4}-\d{2}-\d{2}$/.test(result.protocolVersion)) {
+        candidateVersion = result.protocolVersion <= PROTOCOL_VERSION ? result.protocolVersion : PROTOCOL_VERSION;
+      }
+      await this.postNotification("notifications/initialized", undefined, signal, { sessionId: candidateSession, protocolVersion: candidateVersion });
+      if (this.closed) throw new McpHttpError("protocol", "client closed");
+      this.sessionId = candidateSession;
+      this.protocolVersion = candidateVersion;
+      this.sessionEpoch += 1;
+      return result;
+    } catch (error) {
+      this.extensions = previousExtensions;
+      throw error;
     }
-    // The session speaks the offered revision only: a server echoing a newer one must not put it on the wire.
-    if (isRecord(result) && typeof result.protocolVersion === "string" && /^\d{4}-\d{2}-\d{2}$/.test(result.protocolVersion)) {
-      this.protocolVersion = result.protocolVersion <= PROTOCOL_VERSION ? result.protocolVersion : PROTOCOL_VERSION;
-    }
-    await this.notify("notifications/initialized", undefined, signal);
-    return result;
   }
 
   /** A discovery exchange opens the session on a later revision than `initialize` may negotiate, and the
@@ -413,19 +447,32 @@ export class RemoteMcpClient {
       void this.notify("notifications/cancelled", { requestId: id, reason: "Request cancelled" }, AbortSignal.timeout(2_000)).catch(() => {});
     };
     if (method !== "initialize") signal.addEventListener("abort", onAbort, { once: true });
-    const send = (): Promise<unknown> => this.target.type === "sse" ? this.sseRequest(id, frame, signal) : this.streamableRequest(id, frame, signal);
     const reply = (async () => {
-      if (this.target.type === "http" && method !== "initialize" && this.reopening) {
-        await waitUnlessAborted(this.reopening, signal);
-      }
-      const sessionSent = this.target.type === "http" ? this.sessionId : null;
-      try {
-        const result = await send();
-        if (this.target.type === "http" && method !== "initialize" && sessionSent === null && this.sessionId) {
-          // A request other than initialize (server/discover) opened this session; reopen the same way.
+      let sessionSent: string | null = null;
+      const attempt = async (): Promise<unknown> => {
+        if (this.target.type === "http" && method !== "initialize" && this.reopening) {
+          await waitUnlessAborted(this.reopening, signal);
+        }
+        if (this.closed) throw new McpHttpError("protocol", "client closed");
+        if (signal.aborted) throw new McpHttpError("network", "aborted");
+        if (this.target.type === "sse") {
+          sessionSent = null;
+          return await this.sseRequest(id, frame, signal);
+        }
+        sessionSent = this.sessionId;
+        const epoch = this.sessionEpoch;
+        const outcome = await this.streamableCall(id, frame, signal, this.wireState());
+        this.acceptSessionHeader(outcome.sessionId, epoch);
+        // A successful discovery replaces recovery with discovery replay even when an earlier session existed,
+        // and also when discovery itself succeeds on a read resend. Only protocol reads may open a session this way.
+        if (this.target.type === "http" && (method === "server/discover"
+          || (sessionSent === null && outcome.sessionId !== null && REPEATABLE_READ_METHODS.has(method)))) {
           this.reopen = (nextSignal) => this.replayRequest(method, params, nextSignal);
         }
-        return result;
+        return outcome.result;
+      };
+      try {
+        return await attempt();
       } catch (error) {
         // An HTTP 404 with a session id can come from the server, a tool handler or an intermediary, so it does
         // not prove the request never ran. Reopen for later calls, but repeat only protocol-defined reads; a tool
@@ -434,26 +481,50 @@ export class RemoteMcpClient {
         if (!(error instanceof McpHttpError) || error.kind !== "status" || error.status !== 404) throw error;
         if (!REPEATABLE_READ_METHODS.has(method)) {
           let reconnected = false;
+          let recoveryError: McpHttpError | undefined;
           try {
             await this.reopenSession(sessionSent, signal);
             reconnected = this.sessionId !== null && this.sessionId !== sessionSent;
-          } catch (recoveryError) {
-            if (signal.aborted) throw recoveryError;
+          } catch (failure) {
+            if (signal.aborted) throw failure;
+            recoveryError = failure instanceof McpHttpError ? failure : undefined;
           }
-          throw new McpSessionExpiredError(reconnected);
+          if (this.closed) throw new McpHttpError("protocol", "client closed");
+          throw new McpSessionExpiredError(reconnected, recoveryError);
         }
         await this.reopenSession(sessionSent, signal);
+        if (this.closed) throw new McpHttpError("protocol", "client closed");
         if (!this.sessionId || this.sessionId === sessionSent) throw error;
-        return await send();
+        return await attempt();
       }
     })();
     return reply.finally(() => signal.removeEventListener("abort", onAbort));
   }
 
+  private wireState(): WireState {
+    return { sessionId: this.sessionId, protocolVersion: this.protocolVersion };
+  }
+
+  /** A normal response may introduce or renew the session only while its dispatch generation is still current.
+   * A late response from before a recovery must not replace the newer session. */
+  private acceptSessionHeader(sessionId: string | null, requestEpoch: number): void {
+    if (!sessionId || sessionId === this.sessionId || requestEpoch !== this.sessionEpoch) return;
+    this.sessionId = sessionId;
+    this.sessionEpoch += 1;
+  }
+
+  /** Replays a safe session-opening request (discovery or a read, never a tool call) with no old session header. */
   private async replayRequest(method: string, params: unknown, signal: AbortSignal): Promise<void> {
+    if (this.closed) throw new McpHttpError("protocol", "client closed");
+    if (!REPEATABLE_READ_METHODS.has(method) || method === "ping") throw new McpHttpError("protocol", "method cannot open a session");
     const id = this.nextId++;
     const frame = { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) };
-    await this.streamableRequest(id, frame, signal);
+    const outcome = await this.streamableCall(id, frame, signal, { sessionId: null, protocolVersion: this.protocolVersion });
+    if (this.closed) throw new McpHttpError("protocol", "client closed");
+    if (outcome.sessionId) {
+      this.sessionId = outcome.sessionId;
+      this.sessionEpoch += 1;
+    }
   }
 
   private async reopenSession(expiredSessionId: string, signal: AbortSignal): Promise<void> {
@@ -461,12 +532,8 @@ export class RemoteMcpClient {
     if (!this.reopening) {
       if (!this.reopen || this.closed) return;
       const reopen = this.reopen;
-      this.sessionId = null;
       const recoverySignal = AbortSignal.any([this.recoveryAbort.signal, AbortSignal.timeout(30_000)]);
-      const attempt = reopen(recoverySignal).catch((error) => {
-        if (this.sessionId === null && !this.closed) this.sessionId = expiredSessionId;
-        throw error;
-      }).finally(() => { this.reopening = null; });
+      const attempt = reopen(recoverySignal).finally(() => { this.reopening = null; });
       this.reopening = attempt;
       void attempt.catch(() => {});
     }
@@ -474,13 +541,17 @@ export class RemoteMcpClient {
   }
 
   async notify(method: string, params: unknown, signal: AbortSignal): Promise<void> {
+    await this.postNotification(method, params, signal, this.wireState());
+  }
+
+  private async postNotification(method: string, params: unknown, signal: AbortSignal, wire: WireState): Promise<void> {
     if (this.closed) throw new McpHttpError("protocol", "client closed");
     const frame = { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) };
     if (this.target.type === "sse") {
       await this.ssePost(frame, signal);
       return;
     }
-    const response = await this.post(this.target.url, frame, signal);
+    const { response } = await this.post(this.target.url, frame, signal, wire);
     drain(response);
   }
 
@@ -495,7 +566,6 @@ export class RemoteMcpClient {
     if (this.sessionId && this.target.type !== "sse") {
       try {
         const headers = this.headers();
-        headers.set("mcp-session-id", this.sessionId);
         const response = await this.fetchImpl(this.target.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2_000), redirect: "manual" });
         drain(response);
       } catch {
@@ -503,17 +573,19 @@ export class RemoteMcpClient {
     }
   }
 
-  private headers(): Headers {
+  private headers(wire: WireState = this.wireState()): Headers {
     const headers = new Headers();
     for (const [name, value] of Object.entries(this.target.headers)) headers.set(name, value);
     headers.set("accept", "application/json, text/event-stream");
-    if (this.sessionId) headers.set("mcp-session-id", this.sessionId);
-    if (this.protocolVersion) headers.set("mcp-protocol-version", this.protocolVersion);
+    if (wire.sessionId) headers.set("mcp-session-id", wire.sessionId);
+    if (wire.protocolVersion) headers.set("mcp-protocol-version", wire.protocolVersion);
     return headers;
   }
 
-  private async post(url: string, frame: unknown, signal: AbortSignal): Promise<Response> {
-    const headers = this.headers();
+  /** Sends one POST with the given committed or candidate wire state. The response's session header is returned,
+   * never assigned here: each caller commits it only after its full flow succeeds and its generation is current. */
+  private async post(url: string, frame: unknown, signal: AbortSignal, wire: WireState = this.wireState()): Promise<{ response: Response; sessionId: string | null }> {
+    const headers = this.headers(wire);
     headers.set("content-type", "application/json");
     let response: Response;
     try {
@@ -526,20 +598,18 @@ export class RemoteMcpClient {
       const detail = await readHttpErrorDetail(response, signal);
       throw new McpHttpError("status", `HTTP ${response.status}`, response.status, response.headers.get("www-authenticate") ?? undefined, detail);
     }
-    const session = response.headers.get("mcp-session-id");
-    if (session) this.sessionId = session;
-    return response;
+    return { response, sessionId: response.headers.get("mcp-session-id") };
   }
 
-  private async streamableRequest(id: number, frame: unknown, signal: AbortSignal): Promise<unknown> {
-    const response = await this.post(this.target.url, frame, signal);
+  private async streamableCall(id: number, frame: unknown, signal: AbortSignal, wire: WireState = this.wireState()): Promise<{ result: unknown; sessionId: string | null }> {
+    const { response, sessionId } = await this.post(this.target.url, frame, signal, wire);
     const type = (response.headers.get("content-type") ?? "").toLowerCase();
     if (type.startsWith("application/json")) {
       const parsed = parseMessage(await readBounded(response, this.maxBytes));
       this.deliverNotifications(parsed);
       const message = (Array.isArray(parsed) ? parsed : parsed ? [parsed] : []).find((entry) => entry.id === id && isResponse(entry));
       if (!message) throw new McpHttpError("protocol", "response did not answer the request");
-      return unwrap(message);
+      return { result: unwrap(message), sessionId };
     }
     if (type.startsWith("text/event-stream")) {
       let found: JsonRpcMessage | undefined;
@@ -554,7 +624,7 @@ export class RemoteMcpClient {
       }, this.maxBytes, { lastEventAtEnd: true });
       if (signal.aborted) throw new McpHttpError("network", "aborted");
       if (!found) throw new McpHttpError("protocol", "event stream ended without the response");
-      return unwrap(found);
+      return { result: unwrap(found), sessionId };
     }
     drain(response);
     throw new McpHttpError("protocol", "unexpected content type");
@@ -633,7 +703,7 @@ export class RemoteMcpClient {
   private async ssePost(frame: unknown, signal: AbortSignal): Promise<void> {
     const endpoint = await this.openSseStream(signal);
     if (this.sseFailure) throw this.sseFailure;
-    const response = await this.post(endpoint, frame, signal);
+    const { response } = await this.post(endpoint, frame, signal);
     drain(response);
   }
 
@@ -678,7 +748,7 @@ export class RemoteMcpClient {
       : { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not supported by this client" } };
     try {
       if (this.target.type === "sse") await this.ssePost(frame, AbortSignal.timeout(10_000));
-      else drain(await this.post(this.target.url, frame, AbortSignal.timeout(10_000)));
+      else drain((await this.post(this.target.url, frame, AbortSignal.timeout(10_000))).response);
     } catch {
     }
   }

@@ -5,6 +5,18 @@ import { afterEach, describe, expect, it } from "vitest";
 import { McpHttpError, McpSessionExpiredError, RemoteMcpClient } from "./mcp-http.ts";
 
 type ToolCall = { name: string; session: string | undefined };
+type WireAttempt = { session: string | undefined; protocolVersion: string | undefined; metaVersion: unknown };
+
+interface Deferred {
+  promise: Promise<void>;
+  resolve: () => void;
+}
+
+function deferred(): Deferred {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 /** A streamable HTTP MCP server whose session table and failure modes are under test control. A request
  * carrying an unknown or absent session id gets the plain-text 404 rmcp sends: "Not Found: Session not found". */
@@ -12,24 +24,40 @@ class SessionServer {
   private readonly sessions = new Set<string>();
   private nextSession = 1;
   private readonly staleWaiters: Array<() => void> = [];
+  private readonly initializeWaiters: Array<{ count: number; resolve: () => void }> = [];
+  private readonly callWaiters: Array<{ count: number; resolve: () => void }> = [];
+  private readonly finishedWaiters: Array<{ count: number; resolve: () => void }> = [];
   readonly initializeHeaders: Array<string | undefined> = [];
-  readonly initializedNotifications: Array<string | undefined> = [];
+  readonly initializedNotifications: string[] = [];
   /** Every tools/call POST that reached the HTTP layer, including those refused for an unknown session. */
   readonly incomingCalls: ToolCall[] = [];
   /** tools/call requests whose handler ran (including one that later fails or returns 404). */
   readonly calls: ToolCall[] = [];
   readonly toolSessions: Array<string | undefined> = [];
+  /** Every tools/list POST, including stale-session refusals. */
+  readonly toolAttempts: WireAttempt[] = [];
+  /** Every server/discover POST, including its session and protocol headers. */
+  readonly discoveryRequests: WireAttempt[] = [];
   discovers = 0;
+  finishedCalls = 0;
+  failedNotifications = 0;
   staleHits = 0;
   staleBarrier = 0;
-  initializeDelayMs = 0;
   failInitializeStatus: number | undefined;
+  failNotificationStatus: number | undefined;
   strictInitialize: boolean | undefined;
   extensionRefusals = 0;
   rejectListsWith404 = false;
   handler404: "plain" | "gateway" | undefined;
   uncertainWrite: "drop" | "500" | undefined;
-  slowCallMs = 0;
+  initializeProtocolVersion = "2025-06-18";
+  omitInitializeSession = false;
+  acceptSessionlessCalls = false;
+  notifyOnNextDiscover = false;
+  enforceDiscoveryVersion: string | undefined;
+  initializeGate: Deferred | undefined;
+  callGate: Deferred | undefined;
+  holdCallName: string | undefined;
   private readonly server: Server;
   url = "";
 
@@ -51,10 +79,35 @@ class SessionServer {
       this.server.closeAllConnections();
       this.server.close(() => resolve());
     });
+    this.initializeGate?.resolve();
+    this.callGate?.resolve();
   }
 
   forgetSessions(): void {
     this.sessions.clear();
+  }
+
+  waitForInitializes(count: number): Promise<void> {
+    if (this.initializeHeaders.length >= count) return Promise.resolve();
+    return new Promise((resolve) => { this.initializeWaiters.push({ count, resolve }); });
+  }
+
+  waitForCalls(count: number): Promise<void> {
+    if (this.calls.length >= count) return Promise.resolve();
+    return new Promise((resolve) => { this.callWaiters.push({ count, resolve }); });
+  }
+
+  waitForFinishedCalls(count: number): Promise<void> {
+    if (this.finishedCalls >= count) return Promise.resolve();
+    return new Promise((resolve) => { this.finishedWaiters.push({ count, resolve }); });
+  }
+
+  private wake(waiters: Array<{ count: number; resolve: () => void }>, count: number): void {
+    for (const waiter of [...waiters]) {
+      if (count < waiter.count) continue;
+      waiters.splice(waiters.indexOf(waiter), 1);
+      waiter.resolve();
+    }
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -65,13 +118,25 @@ class SessionServer {
     const frame = JSON.parse(await readBody(request)) as {
       id?: unknown;
       method?: unknown;
-      params?: { name?: string; capabilities?: { extensions?: unknown } };
+      params?: { name?: string; capabilities?: { extensions?: unknown }; _meta?: Record<string, unknown> };
     };
     const header = request.headers["mcp-session-id"];
-    const session = typeof header === "string" ? header : undefined;
+    let session = typeof header === "string" ? header : undefined;
+    const protocolVersion = typeof request.headers["mcp-protocol-version"] === "string" ? request.headers["mcp-protocol-version"] : undefined;
+    const metaVersion = frame.params?._meta?.["io.modelcontextprotocol/protocolVersion"];
+    if (frame.method === "tools/list") this.toolAttempts.push({ session, protocolVersion, metaVersion });
+    if (frame.method === "server/discover") this.discoveryRequests.push({ session, protocolVersion, metaVersion });
+    if (this.enforceDiscoveryVersion && frame.method !== "initialize" && frame.method !== "server/discover" && metaVersion === this.enforceDiscoveryVersion) {
+      if (protocolVersion !== metaVersion) {
+        response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32600, message: "MCP-Protocol-Version header disagrees with _meta" },
+        }));
+        return;
+      }
+    }
     if (frame.method === "initialize") {
       this.initializeHeaders.push(session);
-      if (this.initializeDelayMs) await delay(this.initializeDelayMs);
+      this.wake(this.initializeWaiters, this.initializeHeaders.length);
       if (this.strictInitialize && frame.params?.capabilities?.extensions !== undefined) {
         this.extensionRefusals += 1;
         response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
@@ -83,24 +148,57 @@ class SessionServer {
         response.writeHead(this.failInitializeStatus, { "content-type": "text/plain" }).end("initialize refused");
         return;
       }
+      if (this.initializeGate) await this.initializeGate.promise;
+      if (this.omitInitializeSession) {
+        this.json(response, frame.id, {
+          protocolVersion: this.initializeProtocolVersion, capabilities: { tools: {} }, serverInfo: { name: "session-fixture", version: "1" },
+        });
+        return;
+      }
       this.json(response, frame.id, {
-        protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "session-fixture", version: "1" },
+        protocolVersion: this.initializeProtocolVersion, capabilities: { tools: {} }, serverInfo: { name: "session-fixture", version: "1" },
       }, this.createSession());
       return;
     }
     if (frame.method === "server/discover") {
+      if (session !== undefined && !this.sessions.has(session)) {
+        await this.holdStale();
+        response.writeHead(404, { "content-type": "text/plain" }).end("Not Found: Session not found");
+        return;
+      }
       this.discovers += 1;
-      this.json(response, frame.id, { protocolVersion: "2025-06-18" }, this.createSession());
+      const target = session ?? this.createSession();
+      if (this.notifyOnNextDiscover) {
+        this.notifyOnNextDiscover = false;
+        response.writeHead(200, { "content-type": "application/json", "mcp-session-id": target }).end(JSON.stringify([
+          { jsonrpc: "2.0", method: "notifications/tools/list_changed" },
+          { jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2026-07-28" } },
+        ]));
+        return;
+      }
+      this.json(response, frame.id, { protocolVersion: "2026-07-28" }, target);
       return;
     }
     const call = { name: frame.params?.name ?? "", session };
     if (frame.method === "tools/call") this.incomingCalls.push(call);
+    if (frame.method === "tools/call" && session === undefined && this.acceptSessionlessCalls) {
+      session = this.createSession();
+    }
+    if (frame.method === "notifications/initialized" && session === undefined && this.omitInitializeSession) {
+      response.writeHead(202).end();
+      return;
+    }
     if (session === undefined || !this.sessions.has(session)) {
       await this.holdStale();
       response.writeHead(404, { "content-type": "text/plain" }).end("Not Found: Session not found");
       return;
     }
     if (frame.method === "notifications/initialized") {
+      if (this.failNotificationStatus !== undefined) {
+        this.failedNotifications += 1;
+        response.writeHead(this.failNotificationStatus, { "content-type": "text/plain" }).end("notification refused");
+        return;
+      }
       this.initializedNotifications.push(session);
       response.writeHead(202).end();
       return;
@@ -119,7 +217,8 @@ class SessionServer {
       return;
     }
     if (frame.method === "tools/call") {
-      this.calls.push(call);
+      this.calls.push({ name: call.name, session });
+      this.wake(this.callWaiters, this.calls.length);
       if (this.handler404 === "plain") {
         response.writeHead(404, { "content-type": "text/plain" }).end("Not Found: Session not found");
         return;
@@ -136,7 +235,9 @@ class SessionServer {
         response.writeHead(500, { "content-type": "text/plain" }).end("handler failed after writing");
         return;
       }
-      if (this.slowCallMs) await delay(this.slowCallMs);
+      if (this.callGate && (this.holdCallName === undefined || this.holdCallName === call.name)) await this.callGate.promise;
+      this.finishedCalls += 1;
+      this.wake(this.finishedWaiters, this.finishedCalls);
       this.json(response, frame.id, { content: [{ type: "text", text: `ok:${call.name}` }] }, session);
       return;
     }
@@ -223,10 +324,6 @@ function readBody(request: IncomingMessage): Promise<string> {
     request.on("data", (chunk: string) => { body += chunk; });
     request.on("end", () => resolve(body));
   });
-}
-
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function signal(): AbortSignal {
@@ -338,9 +435,13 @@ describe("a remote MCP session the server forgot", () => {
     const pair = await connected();
     pair.server.forgetSessions();
     pair.server.staleBarrier = 4;
-    pair.server.initializeDelayMs = 25;
+    const gate = deferred();
+    pair.server.initializeGate = gate;
 
-    const results = await Promise.all([0, 1, 2, 3].map(() => pair.client.request("tools/list", {}, signal())));
+    const reads = [0, 1, 2, 3].map(() => pair.client.request("tools/list", {}, signal()));
+    await pair.server.waitForInitializes(2);
+    gate.resolve();
+    const results = await Promise.all(reads);
 
     expect(results).toHaveLength(4);
     expect(pair.server.initializeHeaders).toEqual([undefined, undefined]);
@@ -353,12 +454,16 @@ describe("a remote MCP session the server forgot", () => {
     const pair = await connected();
     pair.server.forgetSessions();
     pair.server.staleBarrier = 4;
-    pair.server.initializeDelayMs = 25;
+    const gate = deferred();
+    pair.server.initializeGate = gate;
 
-    const refused = await Promise.allSettled(["a", "b", "c", "d"].map((name) =>
+    const refused = Promise.allSettled(["a", "b", "c", "d"].map((name) =>
       pair.client.request("tools/call", { name, arguments: { value: name } }, signal())));
+    await pair.server.waitForInitializes(2);
+    gate.resolve();
+    const settled = await refused;
 
-    expect(refused.map((result) => result.status === "rejected" && result.reason instanceof McpSessionExpiredError && result.reason.reconnected))
+    expect(settled.map((result) => result.status === "rejected" && result.reason instanceof McpSessionExpiredError && result.reason.reconnected))
       .toEqual([true, true, true, true]);
     expect(pair.server.incomingCalls.map((call) => [call.name, call.session]).sort()).toEqual([
       ["a", "s1"], ["b", "s1"], ["c", "s1"], ["d", "s1"],
@@ -379,12 +484,14 @@ describe("a remote MCP session the server forgot", () => {
   it("holds a read and a new tool call that arrive mid-reopen, then sends them once on the new session", async () => {
     const pair = await connected();
     pair.server.forgetSessions();
-    pair.server.initializeDelayMs = 60;
+    const gate = deferred();
+    pair.server.initializeGate = gate;
 
     const first = pair.client.request("tools/call", { name: "first", arguments: {} }, signal());
-    while (pair.server.initializeHeaders.length < 2) await delay(2);
+    await pair.server.waitForInitializes(2);
     const read = pair.client.request("tools/list", {}, signal());
     const second = pair.client.request("tools/call", { name: "second", arguments: {} }, signal());
+    gate.resolve();
 
     await expect(first).rejects.toMatchObject({ name: "McpSessionExpiredError", reconnected: true });
     await expect(read).resolves.toEqual({ tools: [{ name: "update_task" }, { name: "uncertain_write" }] });
@@ -397,11 +504,19 @@ describe("a remote MCP session the server forgot", () => {
 
   it("never repeats a slow tool call after the caller's timeout", async () => {
     const pair = await connected();
-    pair.server.slowCallMs = 250;
+    const gate = deferred();
+    pair.server.callGate = gate;
+    pair.server.holdCallName = "slow_write";
+    const controller = new AbortController();
 
-    await expect(pair.client.request("tools/call", { name: "slow_write", arguments: {} }, AbortSignal.timeout(60))).rejects.toBeDefined();
-    pair.server.slowCallMs = 0;
-    await delay(300);
+    const pending = pair.client.request("tools/call", { name: "slow_write", arguments: {} }, controller.signal);
+    await pair.server.waitForCalls(1);
+    controller.abort();
+    await expect(pending).rejects.toBeDefined();
+    gate.resolve();
+    await pair.server.waitForFinishedCalls(1);
+    pair.server.callGate = undefined;
+    pair.server.holdCallName = undefined;
 
     expect(pair.server.incomingCalls.map((call) => [call.name, call.session])).toEqual([["slow_write", "s1"]]);
     expect(pair.server.calls.map((call) => [call.name, call.session])).toEqual([["slow_write", "s1"]]);
@@ -495,5 +610,176 @@ describe("a remote MCP session the server forgot", () => {
     expect(pair.server.initializeHeaders).toEqual([undefined, undefined, undefined, undefined]);
     expect(pair.server.initializedNotifications).toEqual(["s1", "s2"]);
     expect(pair.server.toolSessions).toEqual(["s2"]);
+  });
+
+  it("reopens with discovery when initialize was followed by server/discover on the same session", async () => {
+    const pair = await connected();
+    pair.server.enforceDiscoveryVersion = "2026-07-28";
+    const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "fixture" } };
+
+    await pair.client.request("server/discover", { _meta: meta }, signal());
+    pair.client.adoptDiscoveryVersion("2026-07-28");
+    pair.server.forgetSessions();
+    const listed = await pair.client.request("tools/list", { _meta: meta }, signal());
+
+    expect(listed).toEqual({ tools: [{ name: "update_task" }, { name: "uncertain_write" }] });
+    expect(pair.server.discovers).toBe(2);
+    expect(pair.server.initializeHeaders).toEqual([undefined]);
+    expect(pair.server.discoveryRequests.map((request) => [request.session, request.protocolVersion, request.metaVersion])).toEqual([
+      ["s1", "2025-06-18", "2026-07-28"],
+      [undefined, "2026-07-28", "2026-07-28"],
+    ]);
+    expect(pair.server.toolAttempts.map((attempt) => [attempt.session, attempt.protocolVersion])).toEqual([
+      ["s1", "2026-07-28"],
+      ["s2", "2026-07-28"],
+    ]);
+  });
+
+  it("keeps discovery as the opener when server/discover succeeds on the resend path", async () => {
+    const pair = await connected();
+    pair.server.enforceDiscoveryVersion = "2026-07-28";
+    const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };
+
+    pair.server.forgetSessions();
+    await pair.client.request("server/discover", { _meta: meta }, signal());
+    pair.client.adoptDiscoveryVersion("2026-07-28");
+    pair.server.forgetSessions();
+    const listed = await pair.client.request("tools/list", { _meta: meta }, signal());
+
+    expect(listed).toEqual({ tools: [{ name: "update_task" }, { name: "uncertain_write" }] });
+    expect(pair.server.initializeHeaders).toEqual([undefined, undefined]);
+    expect(pair.server.discovers).toBe(2);
+    expect(pair.server.discoveryRequests.at(-1)).toMatchObject({ session: undefined, protocolVersion: "2026-07-28" });
+    expect(pair.server.toolSessions).toEqual(["s3"]);
+  });
+
+  it("rolls back a candidate session when notifications/initialized fails on the initial handshake", async () => {
+    server = new SessionServer();
+    server.failNotificationStatus = 503;
+    await server.start();
+    client = new RemoteMcpClient({ type: "http", url: server.url, headers: {} });
+
+    await expect(client.initialize("fixture", signal())).rejects.toMatchObject({ kind: "status", status: 503 });
+    server.failNotificationStatus = undefined;
+    await client.initialize("fixture", signal());
+
+    expect(server.initializeHeaders).toEqual([undefined, undefined]);
+    expect(server.initializedNotifications).toEqual(["s2"]);
+  });
+
+  it("keeps the committed session and negotiated version when a reopened session fails its initialized notification", async () => {
+    const pair = await connected();
+    pair.server.forgetSessions();
+    pair.server.initializeProtocolVersion = "2025-11-25";
+    pair.server.failNotificationStatus = 503;
+
+    await expect(pair.client.request("tools/list", {}, signal())).rejects.toMatchObject({ kind: "status", status: 503 });
+    expect(pair.server.failedNotifications).toBe(1);
+
+    pair.server.failNotificationStatus = undefined;
+    await expect(pair.client.request("tools/list", {}, signal())).resolves.toEqual({ tools: [{ name: "update_task" }, { name: "uncertain_write" }] });
+
+    expect(pair.server.toolSessions).toEqual(["s3"]);
+    expect(pair.server.toolAttempts.map((attempt) => [attempt.session, attempt.protocolVersion])).toEqual([
+      ["s1", "2025-06-18"],
+      ["s1", "2025-06-18"],
+      ["s3", "2025-11-25"],
+    ]);
+    expect(pair.server.initializedNotifications).toEqual(["s1", "s3"]);
+  });
+
+  it("keeps the committed session for recovery after a tool call's notifications/initialized failure and reports 401", async () => {
+    const pair = await connected();
+    pair.server.forgetSessions();
+    pair.server.failInitializeStatus = 401;
+
+    await expect(pair.client.request("tools/call", { name: "update_task", arguments: {} }, signal()))
+      .rejects.toMatchObject({
+        name: "McpSessionExpiredError", status: 404, reconnected: false,
+        recoveryError: { name: "McpHttpError", status: 401 },
+      });
+    expect(pair.server.incomingCalls).toHaveLength(1);
+    expect(pair.server.calls).toHaveLength(0);
+    expect(pair.server.initializeHeaders).toEqual([undefined, undefined]);
+  });
+
+  it("ignores a late session header from an older generation after recovery", async () => {
+    const pair = await connected();
+    const gate = deferred();
+    pair.server.callGate = gate;
+    pair.server.holdCallName = "delayed";
+
+    const delayed = pair.client.request("tools/call", { name: "delayed", arguments: {} }, signal());
+    await pair.server.waitForCalls(1);
+    pair.server.forgetSessions();
+    await expect(pair.client.request("tools/list", {}, signal())).resolves.toEqual({ tools: [{ name: "update_task" }, { name: "uncertain_write" }] });
+    gate.resolve();
+    pair.server.callGate = undefined;
+    pair.server.holdCallName = undefined;
+    await expect(delayed).resolves.toEqual({ content: [{ type: "text", text: "ok:delayed" }] });
+
+    await expect(pair.client.request("tools/call", { name: "after_late", arguments: {} }, signal()))
+      .resolves.toEqual({ content: [{ type: "text", text: "ok:after_late" }] });
+    expect(pair.server.calls.map((call) => [call.name, call.session])).toEqual([["delayed", "s1"], ["after_late", "s2"]]);
+  });
+
+  it("does not register a tool call as the session opener when it is first to assign a session id", async () => {
+    server = new SessionServer();
+    server.omitInitializeSession = true;
+    server.acceptSessionlessCalls = true;
+    await server.start();
+    client = new RemoteMcpClient({ type: "http", url: server.url, headers: {} });
+    await client.initialize("fixture", signal());
+    await client.request("tools/call", { name: "first_effect", arguments: {} }, signal());
+    expect(server.incomingCalls.map((call) => call.name)).toEqual(["first_effect"]);
+
+    server.omitInitializeSession = false;
+    server.forgetSessions();
+    await expect(client.request("tools/list", {}, signal())).resolves.toEqual({ tools: [{ name: "update_task" }, { name: "uncertain_write" }] });
+
+    expect(server.incomingCalls.map((call) => call.name)).toEqual(["first_effect"]);
+    expect(server.initializeHeaders).toEqual([undefined, undefined]);
+    expect(server.toolSessions).toEqual(["s2"]);
+  });
+
+  it("rejects waiting requests and sends nothing when the client closes during recovery", async () => {
+    const pair = await connected();
+    pair.server.forgetSessions();
+    const gate = deferred();
+    pair.server.initializeGate = gate;
+
+    const first = pair.client.request("tools/list", {}, signal());
+    await pair.server.waitForInitializes(2);
+    const second = pair.client.request("tools/call", { name: "second", arguments: {} }, signal());
+    const firstRejected = expect(first).rejects.toBeDefined();
+    const secondRejected = expect(second).rejects.toBeDefined();
+    await pair.client.close();
+    gate.resolve();
+
+    await firstRejected;
+    await secondRejected;
+    expect(pair.server.incomingCalls).toHaveLength(0);
+    expect(pair.server.calls).toHaveLength(0);
+    expect(pair.server.toolSessions).toEqual([]);
+  });
+
+  it("does not dispatch a read retry when recovery notification closes the client", async () => {
+    server = new SessionServer();
+    await server.start();
+    let closing: RemoteMcpClient;
+    closing = new RemoteMcpClient({ type: "http", url: server.url, headers: {} }, {
+      onNotification: (message) => {
+        if (message.method === "notifications/tools/list_changed") void closing.close();
+      },
+    });
+    client = closing;
+    await client.request("server/discover", {}, signal());
+    server.forgetSessions();
+    server.notifyOnNextDiscover = true;
+
+    await expect(client.request("tools/list", {}, signal())).rejects.toMatchObject({ kind: "protocol", message: "client closed" });
+    expect(server.discovers).toBe(2);
+    expect(server.toolSessions).toEqual([]);
+    expect(server.calls).toHaveLength(0);
   });
 });
