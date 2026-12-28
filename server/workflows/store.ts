@@ -19,6 +19,8 @@ export class WorkflowError extends Error {
   }
 }
 
+export const REVIEW_RETENTION_MS = 90 * 86_400_000;
+
 const schema = `
   CREATE TABLE workflows (
     id TEXT PRIMARY KEY, tenant TEXT NOT NULL, audience TEXT NOT NULL, owner TEXT,
@@ -70,7 +72,7 @@ function atomic<T>(db: DatabaseSync, action: () => T): T {
   }
 }
 
-function open(path: string) {
+function open(path: string, now: number) {
   closeSync(openSync(path, "a", 0o600));
   const db = new DatabaseSync(path);
   try {
@@ -79,6 +81,9 @@ function open(path: string) {
       const version = db.prepare("PRAGMA user_version").get()!.user_version;
       if (version === 0) db.exec(schema);
       else if (version !== 1) throw new WorkflowError(503, "Unsupported workflow schema");
+      const cutoff = now - REVIEW_RETENTION_MS;
+      db.prepare("UPDATE workflows SET hasGaps=1 WHERE id IN (SELECT workflowId FROM workflow_results WHERE at<?)").run(cutoff);
+      db.prepare("DELETE FROM workflow_results WHERE at<?").run(cutoff);
     });
     return db;
   } catch (error) {
@@ -110,7 +115,7 @@ function conflict(): never {
 
 export function createWorkflowStore(path: string, now = Date.now) {
   let connection: DatabaseSync | undefined;
-  const db = () => connection ??= open(path);
+  const db = () => connection ??= open(path, now());
 
   function transaction<T>(action: (sql: DatabaseSync, time: number) => T) {
     return atomic(db(), () => action(db(), now()));
