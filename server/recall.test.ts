@@ -148,6 +148,16 @@ describe("recall from memory files", () => {
     expect(labels("ขอดู วันจันทร์ หน่อย")).toEqual(["memory/health.md"]);
     expect(labels(`which ${"café".normalize("NFD")} was it`)).toEqual(["memory/friends.md"]);
     expect(recallMatchTerm("है")).toBeNull();
+    // The small words of a question are not searched, so they do not raise how many matches it needs.
+    expect(labels("दिल्ली में कहाँ पर है")).toEqual(["memory/travel.md"]);
+    expect(recallMatchTerm("cafés".normalize("NFD"))).toBe('"café"*');
+  });
+
+  it("does not take the letters of a word, spread over other words, for the word", () => {
+    writeMemoryTopic(BOT, "lunch.md", "आज दाल ली\n");
+    expect(memoryPassages(BOT, "दिल्ली कब")).toEqual([]);
+    writeMemoryTopic(BOT, "both.md", "दिल्ली में दाल ली\n");
+    expect(memoryPassages(BOT, "दिल्ली कब").map((p) => p.label)).toEqual(["memory/both.md"]);
   });
 
   it("recalls a topic by its name, title or alias even when its text never says the word", () => {
