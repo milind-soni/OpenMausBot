@@ -516,7 +516,7 @@ requester (see the top of this page).
 Limits (docs/runtime-contract.md §6; `DEFAULT_LIMITS` in `server/runtime/types.ts`
 and the coordinator's overrides): depth 4; per root, 24 requests, 48 executions
 and 48 wakes since its last durable progress; a queued assignment that never
-started within 24 hours expires; four hours without durable progress fails the
+started within two hours expires; four hours without durable progress fails the
 tree; a turn with no activity for 24 hours is stalled; a question to the person
 waits 30 minutes, then the assignment expires, never approved. Failures return
 to the sender, not a false success. Model quality and
