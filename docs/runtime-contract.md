@@ -58,6 +58,11 @@ The same assignment gets at most one read-only turn with MCP and web search disa
 match and the new reply must contain the read result. A missing result or interrupted retry ends in failure.
 This check suits short literal reads. It cannot verify a summary or delivery to another person.
 
+`OMB_RECOVER_READS_ADVICE=1` also considers a final missing input after successful reads of other requested files.
+The enabled decision helper gets a count and two flags, with a 2.5-second timeout. Only a strong recommendation
+to check proceeds to the same file and access checks. Earlier values must appear in the first or final reply.
+The included relay never handles this request.
+
 ## 3. One level rule
 
 `level = max(own, inherited)` in the order `ask < edits < auto < full`. `custom` never travels.

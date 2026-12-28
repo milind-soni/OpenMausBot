@@ -104,20 +104,21 @@ const ended = (w: World, generation: string, ok = true) =>
   w.coordinator.endTurn(generation, { ok, text: ok ? "" : "The originating turn ended before its teammates returned." });
 
 describe.skipIf(process.platform === "win32")("recovering a missing input", () => {
-  function fixture(cwd: string) {
-    const file = join(cwd, "result.txt"), command = `cat ${file}`;
+  function fixture(cwd: string, advisor?: Parameters<typeof readRecovery>[1]) {
+    const file = join(cwd, "result.txt");
     const source: Message = { role: "user", id: "request", text: `Read ${file}`, kind: "text", at: 1, requestPending: true };
     const messages = [source];
     const host = fakeHost(() => "hold");
-    const open = () => new RuntimeCoordinator({ dataDir: cwd, host, readRecovery: readRecovery(() => ({ cwd, scope: "same", messages })) });
+    const open = () => new RuntimeCoordinator({ dataDir: cwd, host, readRecovery: readRecovery(() => ({ cwd, scope: "same", messages }), advisor) });
     const coordinator = open();
     coordinator.beginTurn({ id: "root", address: chief, brief: source.text!, level: "ask", origin: userOrigin, sourceMessageId: source.id });
-    function read(ok: boolean, output = ok ? "42" : `cat: ${file}: No such file or directory`) {
-      const id = String(messages.length);
-      messages.push({ role: "bot", id, kind: "activity", at: Date.now(), requestMessageId: source.id, tool: {
+    function read(ok: boolean, output = ok ? "42" : `cat: ${file}: No such file or directory`, target = file) {
+      const id = String(messages.length), command = `cat ${target}`;
+      if (ok && target === file) messages.push({ role: "bot", id: "notice", kind: "activity", at: Date.now(), requestMessageId: source.id, tool: { name: "notice: Session rebuilt", ok: true } });
+      messages.push({ role: "bot", id, kind: "activity", at: ok && target === file ? Date.now() : source.at, requestMessageId: source.id, tool: {
         itemId: id, name: command, ok, input: JSON.stringify({ command, cwd }), output: JSON.stringify({ output, exitCode: ok ? 0 : 1 }),
       } });
-      return { ok: true, text: ok ? "42" : "I couldn't read it", evidence: { toolCalls: 1, errors: ok ? [] : [output] } };
+      return { ok: true, text: ok ? "42" : "I couldn't read it", evidence: { toolCalls: ok ? 1 : messages.length - 1, errors: ok ? [] : [output] } };
     }
     return { coordinator, open, host, source, file, read };
   }
@@ -149,13 +150,32 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
     } finally { if (scenario !== "interrupted") after.close(); await removeTempDir(cwd); }
   });
 
-  it.each(["sending", "unknown", "permission denied", "cancelled"])("leaves %s alone", async reason => {
+  it.each([[0.51, ""], [0.99, "42"], [0.99, "private 42"]] as const)("checks partial results at confidence %s, reply %s", async (pTop, text) => {
+    const cwd = mkdtempSync(join(tmpdir(), "read-"));
+    const choose = vi.fn().mockResolvedValue({ ok: true, answers: { choice: "check", margin: 0.95, pTop } });
+    const { coordinator, source, file, read, host } = fixture(cwd, () => ({ choose }));
+    try {
+      source.text += ` and ${file}.old`;
+      read(true, "private", `${file}.old`);
+      coordinator.endTurn("root", read(false));
+      writeFileSync(file, "42");
+      coordinator.tick();
+      await vi.waitFor(() => expect(host.runs.length || coordinator.node("root")?.status === "failed").toBeTruthy());
+      expect(choose.mock.calls[0]?.[1]).toEqual({ successfulReads: 1, replyNamesMissingFile: false, replyOmitsReadValues: true });
+      expect(host.runs).toHaveLength(pTop > 0.9 ? 1 : 0);
+      if (text) await host.release("root", { ...read(true), text });
+      expect(coordinator.node("root")?.status).toBe(text === "private 42" ? "completed" : "failed");
+    } finally { coordinator.close(); await removeTempDir(cwd); }
+  });
+
+  it.each(["outward", "permission denied", "cancelled", "path prefix"])("leaves %s alone", async reason => {
     const cwd = mkdtempSync(join(tmpdir(), "read-"));
     const { coordinator, source, read } = fixture(cwd);
     try {
       if (reason === "cancelled") source.requestCancelled = true;
+      if (reason === "path prefix") source.text += ".old";
       const result = read(false, reason === "permission denied" ? reason : undefined);
-      const outward = ["sending", "unknown"].includes(reason) ? ["send"] : [];
+      const outward = reason === "outward" ? ["send"] : [];
       coordinator.endTurn("root", { ...result, evidence: { ...result.evidence, outward } });
       expect(coordinator.node("root")?.continuation).toBeUndefined();
     } finally { coordinator.close(); await removeTempDir(cwd); }
