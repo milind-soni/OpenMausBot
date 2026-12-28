@@ -64,7 +64,7 @@ export interface Sender {
   /** What was sent, by the app's own answer. */
   sent(out: Outgoing, answer: unknown): SentMail;
   /** Whether the app's own error is surely one from before anything went out. */
-  refused(error: string): boolean;
+  refused(error: unknown): boolean;
   /** The line when nobody knows whether it went out. */
   unknown: ServerLineKey;
   /** The line that says what the app adds to the answer. */

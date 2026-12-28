@@ -111,6 +111,13 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 export class ToolAnswerError extends Error {}
 /** The whole call answered so without the tool's own failure, which says nothing sure about that tool. */
 export class BatchAnswerError extends ToolAnswerError {}
+/** Words of an error that may have come after the email went out, whatever else it says. */
+const UNSURE = /\b(?:sent|delivered|dispatched|posted|submitted|queued|accepted|created|saved|completed?|done|success\w*|succeed\w*|(?:gone|went) out|on its way|but)\b|time[ds]?[ -]?out|deadline|gateway|\b5\d\d\b|internal|unavailable|network|hang up|abort|\breset\b|ECONN/i;
+/** Only in its first sentence: one that begins with something else tells of a later step. */
+const REFUSED = /^[^.,;\n]*(?:\b(?:401|403|429)\b|\binvalid[ _](?:argument|request|parameter|value|thread|recipient|to header|cc header)|requested entity was not found|\bthread\b.*\bnot found|\binsufficient (?:permission|authentication scope)|\bpermission[ _]denied\b)/i;
+/** Whether Gmail surely refused before it sent anything. After any other error of a send the email may have gone out. */
+export const gmailRefused = (error: unknown): boolean =>
+  error instanceof ToolAnswerError && !(error instanceof BatchAnswerError) && REFUSED.test(error.message) && !UNSURE.test(error.message);
 /** The connected-apps service sends an answer past its size limit as a short preview with no data: the read must ask for less. */
 export class ShortenedAnswerError extends Error {}
 
@@ -696,26 +703,27 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       requireFinite("gmail", sinceMs);
       const ids = new Set<string>();
       let page: string | undefined, size = GMAIL_IDS_PAGE, whole = true;
-      for (let pages = 0; pages < THREAD_PAGES;) {
+      const list = async (): Promise<void> => {
         const data = await call(GMAIL_FETCH_TOOL, {
           user_id: "me", query: `in:anywhere -in:drafts after:${seconds(sinceMs)}`, include_spam_trash: true, ids_only: true, max_results: size, ...(page ? { page_token: page } : {}),
         }, { shortened: size > GMAIL_PAGE_MIN, pin });
         if (data === SHORTENED) {
           size = Math.max(GMAIL_PAGE_MIN, Math.floor(size / 2));
-          continue;
+          return list();
         }
-        pages++;
-        const list = listIn(data, ["messages"]);
-        if (!list) throw new SourceError("gmail", "the Gmail answer had no message list");
-        for (const item of list.map(record)) {
+        const items = listIn(data, ["messages"]);
+        if (!items) throw new SourceError("gmail", "the Gmail answer had no message list");
+        for (const item of items.map(record)) {
           const id = messageId(item);
           if (!id || typeof item?.threadId !== "string") whole = false;
           else if (item.threadId === threadId) ids.add(id);
         }
         page = nextPageOf(data);
-        if (!page) break;
-      }
-      const messages = await inParallel([...ids], THREAD_READS_AT_ONCE, async (id) => {
+      };
+      for (let pages = 0; pages < THREAD_PAGES && (pages === 0 || page); pages++) await list();
+      if (page) whole = false;
+      const known = [...ids];
+      const messages = await inParallel(known, THREAD_READS_AT_ONCE, async (id) => {
         try {
           const data = await call(GMAIL_MESSAGE_TOOL, { user_id: "me", message_id: id, format: "metadata" }, { gone: messageGone, pin });
           if (data === GONE) return null;
@@ -725,7 +733,11 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
         whole = false;
         return null;
       });
-      return { messages: messages.filter((message) => message !== null), whole: whole && !page };
+      // The newest once more, as one may have come during those reads.
+      page = undefined;
+      await list().catch(() => { whole = false; });
+      if (ids.size > known.length) whole = false;
+      return { messages: messages.filter((message) => message !== null), whole };
     }
 
     async function outlookFolder(folder: "inbox" | "sentitems", sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }> {

@@ -1,7 +1,6 @@
 // What the person can do with a message of a bot that watches an app: send the answer it prepared, have it changed, leave it
 // alone, or say that it was not useful. Nothing goes out without that press, and one press sends at most once.
 import { createAgentCard, showsWidget } from "../chat-widgets.ts";
-import { BatchAnswerError, ToolAnswerError } from "../connected-reads.ts";
 import { clip } from "../host/text-clip.ts";
 import { clean, recordsText } from "../records-block.ts";
 import { redactSecretsInText } from "../redact.ts";
@@ -153,7 +152,7 @@ export function createPresses(ctx: Context, { sent, unfollow }: { sent(botId: st
     } catch (error) {
       if (!gone) more = error instanceof NotSent ? { note: error.note, ...(error.out ? { out: error.out } : {}), ...(ANSWERED.includes(error.note.key) ? { done: true } : {}) } : { note: UNCHECKED };
       // The app's own clear no. After anything else it may have gone out, so it is never tried again.
-      else if (error instanceof ToolAnswerError && !(error instanceof BatchAnswerError) && sender.refused(error.message)) more = { note: { key: "watch.card.refused", params: { app: appOf(row).name(row.app) } } };
+      else if (sender.refused(error)) more = { note: { key: "watch.card.refused", params: { app: appOf(row).name(row.app) } } };
       else {
         lastSent.set(talk, { at: ctx.now() });
         more = { done: true, note: { key: sender.unknown } };

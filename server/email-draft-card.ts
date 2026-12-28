@@ -8,7 +8,7 @@ import { z } from "zod";
 import { EMAIL_DRAFT_LIMITS, EMAIL_DRAFT_PATH, type EmailDraftCardData, type EmailDraftEdit } from "../shared/email-draft.ts";
 import type { ConnectorCall } from "../shared/outbound.ts";
 import { RelayResponseTooLarge } from "./composio-relay-body.ts";
-import { ShortenedAnswerError, ToolAnswerError, toolData } from "./connected-reads.ts";
+import { gmailRefused, ShortenedAnswerError, ToolAnswerError, toolData } from "./connected-reads.ts";
 import { parseMcpResponse } from "./connector-tools-list.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/table.ts";
@@ -391,8 +391,8 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
           data = await run(call, () => { stillHere(); if (asked.action === "send") sendWentOut = true; });
         } catch (error) {
           if (error instanceof DraftRefused) return json(res, error.status, error.refusal);
-          // A send has no safe retry: anything but Gmail's own refusal may mean it already went out.
-          if (sendWentOut && !(error instanceof ToolAnswerError)) return json(res, 502, userError("serverError.emailDraft.sendUnknown"));
+          // A send has no safe retry: anything but Gmail's own clear refusal may mean it already went out.
+          if (sendWentOut && !gmailRefused(error)) return json(res, 502, userError("serverError.emailDraft.sendUnknown"));
           const known = userErrorFields(error);
           const message = error instanceof Error ? error.message : String(error);
           return json(res, 502, known.errorKey ? { error: message, ...known } : userError("serverError.emailDraft.refused", { detail: message.slice(0, 300) }));

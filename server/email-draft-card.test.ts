@@ -430,6 +430,34 @@ describe("POST /api/email-draft", () => {
     expect(errorKey(sent)).toBe("serverError.emailDraft.sendUnknown");
   });
 
+  const UNKNOWN = "serverError.emailDraft.sendUnknown", REFUSED = "serverError.emailDraft.refused";
+  it.each([
+    ["Request timed out (504)", UNKNOWN], ["Message sent, but reading it back failed: 403", UNKNOWN], ["403 Forbidden", REFUSED],
+  ])("after a send that Gmail answers with %s it says %s, however the service passes that on", async (error, says) => {
+    const connection = (wrap: (slug: string, id: unknown) => Record<string, unknown>): DraftConnection => ({
+      ok: true,
+      relay: async (payload, _session, _signal, beforeSend) => {
+        const frame = payload as { id?: unknown; method: string; params?: { arguments?: { tools?: Array<{ tool_slug: string }> } } };
+        if (frame.method === "initialize") return { status: 200, bytes: new Uint8Array(), transportSessionId: "s1" };
+        const slug = frame.params!.arguments!.tools![0]!.tool_slug;
+        if (slug === "GMAIL_SEND_DRAFT") beforeSend?.();
+        return { status: 200, bytes: new TextEncoder().encode(JSON.stringify(slug === "GMAIL_SEND_DRAFT" ? wrap(slug, frame.id) : answer(slug, heldAnswer(shownDraft), frame.id))) };
+      },
+    });
+    const response = { successful: false, error };
+    const whole = (isError: boolean) => (tool_slug: string, id: unknown) =>
+      ({ jsonrpc: "2.0", id, result: { isError, content: [{ type: "text", text: JSON.stringify({ successful: false, error, data: { results: [{ tool_slug, response }] } }) }] } });
+    const keys = [];
+    for (const wrap of [(slug: string, id: unknown) => answer(slug, response, id), whole(false), whole(true)]) {
+      const { row, route, store } = setup({}, connection(wrap));
+      const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
+      await route(context);
+      keys.push(errorKey(sent));
+      expect(store.rows[0]!.emailDraft?.sentAt).toBeUndefined();
+    }
+    expect(keys).toEqual([says, says, says]);
+  });
+
   it("reports what a Send sent, with Gmail's answer, and neither a Save nor a refused Send", async () => {
     const told: unknown[] = [];
     const reports = { sent: (...what: unknown[]) => { told.push(what); } };

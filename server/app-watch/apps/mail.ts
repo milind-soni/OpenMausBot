@@ -1,5 +1,5 @@
 import { GMAIL_APP, GMAIL_NEW_MESSAGE } from "../../../shared/app-triggers.ts";
-import { addressesOf, addressIn, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL, type EmailHeader, type ReplyHeaders } from "../../connected-reads.ts";
+import { addressesOf, addressIn, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, gmailRefused, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL, type EmailHeader, type ReplyHeaders } from "../../connected-reads.ts";
 import { bodyText } from "../../email-code.ts";
 import { automatedSender } from "../../host/check-plan.ts";
 import { clip } from "../../host/text-clip.ts";
@@ -63,10 +63,6 @@ export function replyRecipients({ from, replyTo, to, cc }: ReplyHeaders, own: re
 /** Whether the person's account wrote it. Their other addresses do not tell: a website's form may send from them. */
 const isMine = ({ from, sent }: { from: string; sent?: boolean }, own: readonly string[]) => sent === true || isOneOf(addressIn(from), own.slice(0, 1));
 
-/** An error that names one of these may have come after the email went out, whatever else it says. */
-const UNSURE = /\b(?:sent|delivered|queued|accepted|created|successfully|but)\b|time[ds]?[ -]?out|deadline|gateway|\b5\d\d\b|internal|unavailable|network|hang up|abort|\breset\b|ECONN/i;
-const REFUSED = /\b(?:401|403|429)\b|\binvalid[ _](?:argument|request|parameter|value|thread|recipient|to header|cc header)|requested entity was not found|\bthread\b.*\bnot found|\binsufficient (?:permission|authentication scope)|\bpermission[ _]denied\b/i;
-
 const gmailSender: Sender = {
   tool: "GMAIL_REPLY_TO_THREAD",
   async people(reads, itemId, own) {
@@ -87,7 +83,7 @@ const gmailSender: Sender = {
     const { conversationId = subjectId, messageId } = mailIds(answer);
     return { app: "gmail", account: accountId, to: [...to, ...cc], subject: title, conversationId, ...(messageId ? { messageId } : {}) };
   },
-  refused: (error) => REFUSED.test(error) && !UNSURE.test(error),
+  refused: gmailRefused,
   unknown: "watch.card.emailUnknown",
   adds: "watch.card.emailQuoted",
 };

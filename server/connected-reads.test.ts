@@ -419,13 +419,13 @@ describe("a check's reads", () => {
 
     /** One the service cannot give, in a mailbox with this many other messages since. */
     async function large(others: number, more: { messages?: unknown[]; message?: (id: unknown) => Answer; size?: number } = {}) {
-      const box = [...Array.from({ length: others }, (_, i) => ({ messageId: `o${i}`, threadId: "t2" })), { messageId: "new", threadId: "t1" }, { messageId: "spam", threadId: "t1" }, ...more.messages ?? []];
+      const box = () => [...more.messages ?? [], ...Array.from({ length: others }, (_, i) => ({ messageId: `o${i}`, threadId: "t2" })), { messageId: "new", threadId: "t1" }, { messageId: "spam", threadId: "t1" }];
       const { deps, frames } = relay({
         GMAIL_FETCH_MESSAGE_BY_THREAD_ID: () => ({ successful: true, data_preview: {} }),
         GMAIL_FETCH_EMAILS: ({ page_token: token, max_results: size }) => {
           if (Number(size) > (more.size ?? 500)) return { successful: true, data_preview: {} };
           const from = Number(token ?? 0), to = from + Number(size);
-          return { successful: true, data: { messages: box.slice(from, to), ...(to < box.length ? { nextPageToken: String(to) } : {}) } };
+          return { successful: true, data: { messages: box().slice(from, to), ...(to < box().length ? { nextPageToken: String(to) } : {}) } };
         },
         GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: ({ message_id: id }) => more.message?.(id) ?? { successful: true, data: { messageId: id, threadId: "t1", labelIds: [id === "spam" ? "SPAM" : "SENT"], sender: "a@x.test" } },
       });
@@ -437,11 +437,23 @@ describe("a check's reads", () => {
       const { found, whole, frames } = await large(1_300);
       expect([found, whole]).toEqual([[["new", true], ["spam", undefined]], true]);
       const lists = frames.filter((frame) => frame.slug === "GMAIL_FETCH_EMAILS");
-      expect(lists).toHaveLength(3);
+      // Three pages, and the newest once more at the end.
+      expect(lists.map((frame) => frame.args!.page_token)).toEqual([undefined, "500", "1000", undefined]);
       // Only a list of ids is sure to leave nothing out.
       expect(lists[0]!.args).toMatchObject({ query: "in:anywhere -in:drafts after:9", ids_only: true, include_spam_trash: true });
-      expect(frames.at(-1)!.args).toMatchObject({ format: "metadata" });
+      expect(frames.at(-2)!.args).toMatchObject({ format: "metadata" });
       expect((await large(1_300, { size: 200 })).whole).toBe(true);
+    });
+
+    it("that is too large to come back is not whole when more of it came while it was read", async () => {
+      const messages: unknown[] = [];
+      const arrives = (threadId?: string) => (id: unknown) => {
+        if (id === "new") messages.unshift({ messageId: "late", ...(threadId ? { threadId } : {}) });
+        return undefined!;
+      };
+      expect((await large(700, { messages, message: arrives("t1") })).whole).toBe(false);
+      messages.length = 0;
+      expect((await large(700, { messages, message: arrives("t2") })).whole).toBe(true);
     });
 
     it.each<[string, Parameters<typeof large>]>([

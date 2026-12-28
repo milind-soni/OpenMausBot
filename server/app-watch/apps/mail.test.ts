@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { EmailHeader, ReplyHeaders, ThreadMail } from "../../connected-reads.ts";
+import { BatchAnswerError, ToolAnswerError, type EmailHeader, type ReplyHeaders, type ThreadMail } from "../../connected-reads.ts";
 import type { AppReads, Happening } from "../types.ts";
 import { watchedApp } from "./index.ts";
 import { mailFacts, replyRecipients } from "./mail.ts";
@@ -218,9 +218,10 @@ describe("who an answer goes to", () => {
   });
 
   it("only what is surely refused before sending counts as refused", () => {
-    const { refused } = mail.sender("gmail")!;
+    const refused = (text: string) => mail.sender("gmail")!.refused(new ToolAnswerError(text));
+    expect([new BatchAnswerError("403 Forbidden"), new Error("403 Forbidden")].some(mail.sender("gmail")!.refused)).toBe(false);
     for (const text of ["Invalid thread_id value", "400 INVALID_ARGUMENT", "Invalid argument: to", "Requested entity was not found.", "Thread abc not found", "403 Forbidden", "HTTP 401", "Error code: 429, rate limit", "Insufficient Permission", "PERMISSION_DENIED"]) expect(refused(text), text).toBe(true);
-    for (const text of ["Request timed out (504)", "500 Internal error", "Bad gateway: 403 from upstream", "Something went wrong", "", "socket hang up", "429 but the deadline was exceeded", "id 14290 failed", "Message sent, but reading it back failed: 403", "The email was delivered. Labels: 403 Forbidden", "Reply created (id 9) but 401 on refresh", "Successfully queued; 429"]) expect(refused(text), text).toBe(false);
+    for (const text of ["Request timed out (504)", "500 Internal error", "Bad gateway: 403 from upstream", "Something went wrong", "", "socket hang up", "429 but the deadline was exceeded", "id 14290 failed", "Message sent, but reading it back failed: 403", "The email was delivered. Labels: 403 Forbidden", "Reply created (id 9) but 401 on refresh", "Successfully queued; 429", "Email send successful. Reading labels failed: 403", "Send succeeded; 401 on refresh", "Reply has gone out, 403 on read back", "Reply is on its way: 403 on read back", "All done: 403 on labels"]) expect(refused(text), text).toBe(false);
   });
 
   it("is nobody when an address cannot be read, none is left, or there are too many to show", () => {
