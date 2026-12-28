@@ -68,7 +68,7 @@ export { codexUpdateCommand };
 import { customApprovalParams, namedApprovalParams, permissionProfileUnsupported, withResolvedSandbox, type CodexApprovalParams } from "./codex-approval-config.ts"; import { CodexConnection, codexConfigDigest, codexContractDiff, codexIdentityInputs, codexOwnLoginNow, codexSpawnContract, codexWarmSessions, type CodexIdentityInputs } from "./codex-warm.ts"; import { codexCompactSession } from "./codex-compact.ts"; import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts"; import { COMPUTER_PROXY_TIMEOUT_MS } from "../harness-budget.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
-import { appMountFor, gateServer, mcpStdioServer } from "../mcp-gate-config.ts"; import { SERVER_ENV_PREFIX } from "../mcp-server-env.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
+import { appMountFor, gateServer, mcpStdioServer } from "../mcp-gate-config.ts"; import { withoutStartProgram } from "../mcp-inline-start.ts"; import { SERVER_ENV_PREFIX } from "../mcp-server-env.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, directoryCallTarget } from "../mcp-directory.ts"; import { codexToolSearch } from "./codex-tool-search.ts"; import { noteToolUse } from "../tool-usage.ts"; import { codexCommandOutput, codexPatchProgress } from "./tool-progress.ts";
 
 export { decodeCodexSelection, readCodexModelCatalog } from "./codex-catalog.ts";
@@ -141,7 +141,7 @@ function codexNativeLogMessage(message: unknown): unknown {
   const params = record.params;
   if (!params || typeof params !== "object" || Array.isArray(params)) return message;
   if (record.method === "thread/start" || record.method === "thread/resume") {
-    return { ...record, params: { ...params, developerInstructions: "[developer instructions omitted]" } };
+    return { ...record, params: { ...withoutStartProgram(params), developerInstructions: "[developer instructions omitted]" } };
   }
   if (record.method === "thread/inject_items") {
     return { ...record, params: { ...params, items: "[developer instruction update omitted]" } };

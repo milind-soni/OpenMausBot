@@ -1,6 +1,7 @@
 import type { StdioMcpSpec } from "../contracts.ts";
 import { BOX_NO_PROXY_ENV, BOX_PROXY_ENV, botBox } from "../bot-box/box.ts";
 import { boxEnvironmentAllows } from "../bot-box/env.ts";
+import { START_ENV_PREFIX, directStart } from "../mcp-inline-start.ts";
 import { withOwnEnvNames } from "../mcp-server-env.ts";
 import { tomlInlineTable } from "./codex-process.ts";
 import { ownMcpHttpEnabled, withLoopbackNoProxy } from "./own-mcp-http.ts";
@@ -53,12 +54,18 @@ export function mountMcpServer(
   const set = configSetter(target);
   if (mountOwnOverHttp(set, env, prefix, mounted, approval, written)) return null;
   const alone = (personal && Object.keys(mounted.env).length > 0) || Object.entries(mounted.env).some(([key, value]) => env[key] !== undefined && env[key] !== value);
-  const server = alone ? withOwnEnvNames(name, personal ? withinBox(mounted, forward) : mounted) : mounted;
+  const own = alone && personal ? withinBox(mounted, forward) : mounted;
+  // The program goes in the thread's config, where its arguments would have been, and never on Codex's own command line.
+  const start = Array.isArray(target) ? own : directStart(own);
+  const fromFile = start !== own;
+  const program = fromFile ? Object.fromEntries(Object.entries(start.env).filter(([key]) => key.startsWith(START_ENV_PREFIX))) : {};
+  const asNode: Record<string, string> = fromFile ? { ELECTRON_RUN_AS_NODE: "1" } : {};
+  const server = alone ? withOwnEnvNames(name, { ...start, env: { ...own.env, ...asNode } }) : { ...start, env: own.env };
   Object.assign(env, server.env);
   for (const name of Object.keys(server.env)) written.add(name);
   // Names only, so credentials never appear in process listings or the thread's config.
   const given: MountedCommand = { command: server.command, args: server.args, env_vars: [...new Set([...Object.keys(server.env), ...forward])],
-    env: alone ? { ...literalEnv, ELECTRON_RUN_AS_NODE: "1" } : literalEnv };
+    env: { ...literalEnv, ...program, ...asNode, ...(alone ? { ELECTRON_RUN_AS_NODE: "1" } : {}) } };
   set(`${prefix}.command`, given.command);
   set(`${prefix}.args`, given.args);
   set(`${prefix}.env_vars`, given.env_vars);
