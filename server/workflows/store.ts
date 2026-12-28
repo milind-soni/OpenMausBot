@@ -60,6 +60,18 @@ const schema = `
   PRAGMA user_version = 1;
 `;
 
+const lessonSchema = `
+  CREATE TABLE workflow_lessons (
+    id TEXT PRIMARY KEY, workflowId TEXT NOT NULL, revision INTEGER NOT NULL,
+    actor TEXT NOT NULL, deliveryAt INTEGER, botId TEXT, destination TEXT, baseDigest TEXT NOT NULL,
+    draft TEXT, status TEXT NOT NULL CHECK(status IN ('suggested','saved','discarded')),
+    createdAt INTEGER NOT NULL,
+    FOREIGN KEY(workflowId, revision) REFERENCES workflow_revisions(workflowId, revision) ON DELETE CASCADE
+  );
+  CREATE INDEX workflow_lessons_by_workflow ON workflow_lessons(workflowId,createdAt DESC);
+  PRAGMA user_version = 2;
+`;
+
 function atomic<T>(db: DatabaseSync, action: () => T): T {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -80,7 +92,8 @@ function open(path: string, now: number) {
     atomic(db, () => {
       const version = db.prepare("PRAGMA user_version").get()!.user_version;
       if (version === 0) db.exec(schema);
-      else if (version !== 1) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (version === 0 || version === 1) db.exec(lessonSchema);
+      else if (version !== 2) throw new WorkflowError(503, "Unsupported workflow schema");
       const cutoff = now - REVIEW_RETENTION_MS;
       db.prepare("UPDATE workflows SET hasGaps=1 WHERE id IN (SELECT workflowId FROM workflow_results WHERE at<?)").run(cutoff);
       db.prepare("DELETE FROM workflow_results WHERE at<?").run(cutoff);
@@ -227,6 +240,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
       if ("personKey" in source) {
         sql.prepare("DELETE FROM workflows WHERE tenant=? AND audience=?")
           .run(tenant, canonical({ kind: "private", personKey: source.personKey }));
+        sql.prepare("DELETE FROM workflow_lessons WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
+          .run(source.personKey, tenant);
         sql.prepare("UPDATE workflows SET owner=NULL WHERE tenant=? AND owner=?").run(tenant, source.personKey);
         sql.prepare("DELETE FROM workflow_commands WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare(`UPDATE workflow_outcomes SET actor=NULL WHERE actor=? AND resultId IN
@@ -241,6 +256,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
         const bot = "botId" in source;
         const id = bot ? source.botId : source.threadId;
         sql.prepare(`DELETE FROM workflows WHERE tenant=? AND ${bot ? "botId" : "json_extract(origin,'$.threadId')"}=?`).run(tenant, id);
+        if (bot) sql.prepare("DELETE FROM workflow_lessons WHERE botId=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
+          .run(id, tenant);
         sql.prepare(`DELETE FROM workflow_results WHERE ${bot ? "botId" : "threadId"}=?
           AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(id, tenant);
       }

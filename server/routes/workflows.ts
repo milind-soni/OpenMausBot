@@ -3,6 +3,7 @@ import type { WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { UsageRow } from "../usage-ledger.ts";
 import type { WorkflowAccess } from "../workflows/access.ts";
+import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
 import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
 import { WorkflowError, type WorkflowStore, type WorkflowBinding, type WorkflowScope } from "../workflows/store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -21,7 +22,13 @@ const outcome = mutation(z.strictObject({
   resultId:key, version:z.number().int().positive(), verdict:z.enum(["accepted","changes","rejected","reversed"]),
   reasonCode:z.string().regex(/^[a-z0-9_-]{1,48}$/).optional(), activeMs:z.number().int().min(0).max(86_400_000).optional(),
 }));
-type Resolved = WorkflowAccess & {source:OutcomeSource; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
+const field = z.string().trim().min(1).max(2000);
+const lesson = mutation(z.strictObject({
+  draft: z.strictObject({ when: field, doThis: field, except: z.string().trim().max(2000).optional(), reason: field }),
+  mode: z.enum(["preview", "save", "once"]), shared: z.boolean().optional(), deliveryAt: z.number().int().positive().optional(),
+}));
+const discard = mutation(z.strictObject({ lessonId: key }));
+type Resolved = WorkflowAccess & {source:OutcomeSource; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
@@ -33,11 +40,12 @@ function missing():never { throw new WorkflowError(404, "Workflow unavailable");
 
 export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
   return async ({req,res,path,url,method,auth,readBody,json}) => {
-    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(results|outcomes))?)?$/.exec(path);
+    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(results|outcomes|lessons|discard-lesson))?)?$/.exec(path);
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
-    if (post ? (id && action !== "outcomes") : method !== "GET" || (action && action !== "results")) return PASS;
+    const teaching = action === "lessons" || action === "discard-lesson";
+    if (post ? (id && action !== "outcomes" && !teaching) : method !== "GET" || (action && action !== "results")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
       const request = !id && post ? bind.parse(raw) : undefined;
@@ -66,7 +74,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       const source = request?.origin ?? deps.store().lookupOrigin(deps.tenant,id!) ?? missing();
       if (!deps.resolve(auth,source)) missing();
       const spend = auth.scopes.includes("admin") && !(auth.kind === "loopback" && auth.companionDevice);
-      const rows = spend && source.kind !== "work" ? await deps.usage() : [];
+      const rows = !teaching && spend && source.kind !== "work" ? await deps.usage() : [];
       // Membership and source visibility can change while the ledger is being read.
       const access = deps.resolve(auth,source) ?? missing();
       const {scope,canEdit} = access;
@@ -74,6 +82,14 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       const binding = id ? store.get(scope,id) ?? missing() : store.bind(scope,source,{
         owner:scope.actor,botId:access.botId,requestId:request?.requestId,
       });
+      const teacher = access.teaching && {scope,canEdit,teaching:access.teaching};
+      if (teaching) {
+        if (!teacher) throw new WorkflowError(403, "Teaching unavailable");
+        const result = action === "lessons"
+          ? proposeLesson(store,teacher,binding,lesson.parse(raw))
+          : discardLesson(store,teacher,binding,discard.parse(raw));
+        return json(res,200,result);
+      }
       reconcile(store,scope,binding,access.source);
       deps.recover?.(auth,scope,binding);
       const usage = access.seesUsage ? rows.filter(access.seesUsage) : [];
@@ -82,6 +98,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
         recordOutcome(store,scope,binding,outcome.parse(raw));
       }
       const view:WorkflowView = {id:binding.id,origin:binding.origin,revision:binding.revision,canEdit,
+        ...(teacher && !action && {lessons:listLessons(store,teacher,binding.id)}),
         ...readOutcomes(store,scope,binding,usage,offset,limit)};
       return json(res,200,view);
     } catch (error) {

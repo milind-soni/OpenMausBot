@@ -8,8 +8,16 @@ import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
 import type { Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { workflowAccess } from "../workflows/access.ts";
+import type { LessonSkill } from "../workflows/lessons.ts";
 import { reconcile, recordDownstream } from "../workflows/outcomes.ts";
 import { createWorkflowStore, type WorkflowScope, type WorkflowStore, type WorkflowBinding } from "../workflows/store.ts";
+
+function humanSession(auth: RequestAuth) {
+  if (auth.kind === "loopback") return !auth.trust && Boolean(auth.desktopViewer || auth.companionDevice);
+  const { session } = auth;
+  return session.audience !== "guest" && !session.token && !session.fixedTerm && !session.moveIn &&
+    !auth.speechDevice && auth.via !== "ticket";
+}
 
 function humanReply(message:Message) {
   return message.replyToId && message.role==="user" && message.kind==="text" &&
@@ -83,6 +91,8 @@ export function workflowState(dataDir:string, team:boolean) {
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
     visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
     privateTo(threadId:string):string|null;
+    confined(threadId:string):boolean;
+    lessonSkills(botId:string):readonly LessonSkill[];
   }) {
     deps.board.onChange(({threadId,groupId,item})=>{
       if (!item) return forget({threadId});
@@ -110,13 +120,28 @@ export function workflowState(dataDir:string, team:boolean) {
         return {...access,botId:routine.botId,seesUsage,source:{kind:"routine",runs}};
       }
       if (!visible.thread(origin.threadId)) return;
+      const human = humanSession(auth) && !deps.confined(origin.threadId);
       if (origin.kind==="work") {
         const room=deps.store.group(origin.groupId);
         if (!team || !room || room.dm || !visible.group(room.id)) return;
         const item=deps.board.get(origin.threadId);
         if (!item || item.groupId!==room.id || !deps.store.groupTaskByThread(room.id,origin.threadId)) return;
-        const access=workflowAccess({...base,privateOwner:null,groupId:room.id,editable:false});
-        if (access) return {...access,seesUsage,source:{kind:"work",item}};
+        const target = item.handoff?.target;
+        const botId = target?.kind === "bot" ? target.id : undefined;
+        const admin = auth.scopes.includes("admin") && !visible.member;
+        const reviewer = admin || (item.createdBy.kind === "person" && item.createdBy.id === actor);
+        const levels = room.memberIds.map(id => visible.level(id));
+        const writable = !levels.includes("view");
+        const editable = human && (room.memberIds.length > 0 || admin) && levels.every(level => level === "edit")
+          && (!botId || room.memberIds.includes(botId));
+        const access=workflowAccess({...base,privateOwner:null,groupId:room.id,editable});
+        const last = item.handoff?.deliveries.at(-1);
+        const returned = item.handoff?.phase === "returned" && last?.feedback && last.reviewer != null
+          ? { at: last.at, feedback: last.feedback } : undefined;
+        const teaching = human && (editable || (reviewer && writable)) ? {
+          botId, returned, skills: () => editable && botId ? deps.lessonSkills(botId) : [],
+        } : undefined;
+        if (access) return {...access,teaching,seesUsage,source:{kind:"work",item}};
         return;
       }
       if (!visible.bot(origin.botId) || deps.store.botByThread(origin.threadId)?.id!==origin.botId) return;
@@ -124,7 +149,11 @@ export function workflowState(dataDir:string, team:boolean) {
       if (!line || line.role!=="bot" || line.kind!=="text") return;
       const access=workflowAccess({...base,privateOwner:team?deps.privateTo(origin.threadId):null,
         editable:["edit","chat"].includes(visible.level(origin.botId))});
-      if (access) return {...access,seesUsage,botId:origin.botId,source:{kind:"message",at:line.at,turnId:line.turnId}};
+      // A private Team correction has no route to a common skill, even for its owner.
+      const teaching = human && access?.canEdit ? {
+        botId: origin.botId, skills: () => team ? [] : deps.lessonSkills(origin.botId),
+      } : undefined;
+      if (access) return {...access,teaching,seesUsage,botId:origin.botId,source:{kind:"message",at:line.at,turnId:line.turnId}};
     };
     return createWorkflowRoutes({resolve,tenant,store:()=>store,
       recover(auth,scope,binding) {
