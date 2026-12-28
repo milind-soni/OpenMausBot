@@ -20,7 +20,7 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 export function mailIds(data: unknown): { conversationId?: string; messageId?: string } {
   const bodies = [record(data), record(record(data)?.response_data)];
   const first = (...keys: string[]) => bodies.flatMap((body) => keys.map((key) => text(body?.[key]))).find((value) => value !== undefined);
-  return { conversationId: first("threadId", "thread_id", "conversationId", "conversation_id"), messageId: first("id", "message_id", "messageId") };
+  return { conversationId: first("threadId", "thread_id", "conversationId", "conversation_id"), messageId: first("message_id", "messageId", "id") };
 }
 
 const addressesIn = (...fields: unknown[]): string[] => [...new Set(fields.flat()

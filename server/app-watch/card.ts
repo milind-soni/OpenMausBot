@@ -1,5 +1,5 @@
 import type { WidgetNode, WidgetRoot } from "../../shared/widget.ts";
-import { cardWords, column } from "../bot-suggestions/card.ts";
+import { column, suggestionWords } from "../bot-suggestions/card.ts";
 import { caption, root, text, words, type BuiltCard } from "../host/brief-cards.ts";
 import { oneLine } from "../host/text-clip.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
@@ -67,4 +67,4 @@ export function settledCard({ root: { confirm: _confirm, cancel: _cancel, ...kep
 }
 
 /** What a card says, without the app's own small lines and buttons. */
-export const watchWords = (card: WidgetRoot | undefined): string => [card?.title, cardWords(card)].filter((part) => typeof part === "string" && part).join("\n\n");
+export const watchWords = (card: WidgetRoot | undefined): string => [card?.title, suggestionWords(card)].filter((part) => typeof part === "string" && part).join("\n\n");

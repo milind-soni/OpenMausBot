@@ -389,14 +389,19 @@ describe("what changes during the AI call", () => {
     expect([w.allSaid(), w.saved().items]).toEqual([[], []]);
   });
 
-  it("a chat with a model on another account is not shown to the bot's own", async () => {
+  it("in a chat with a model on another account nothing written on the bot's own appears, only the plain line", async () => {
     w.watcher();
     w.say("mailer-main", "A private line");
     w.bots[0]!.tasks![0]!.modelSelection = { instanceId: "codex", model: "m" };
     w.arrive("Van price");
     await w.seconds(10);
-    expect(w.prompt("write")).not.toContain("A private line");
-    expect(titles("mailer-main")).toEqual(["About Van price"]);
+    expect(w.count("write")).toBe(0);
+    expect(titles("mailer-main")).toEqual(["New email from Dana: Van price"]);
+  });
+
+  it("the chat moves to another account: the text written for it is not posted there", async () => {
+    await during(() => { w.bots[0]!.tasks![0]!.modelSelection = { instanceId: "codex", model: "m" }; });
+    expect(titles("mailer-main")).toEqual(["New email from Dana: Van price"]);
   });
 });
 
@@ -442,7 +447,7 @@ describe("a restart", () => {
     const real = w.engine;
     w.onRead = (name) => (name === "thread" && w.cards("mailer-main").length === 1 && w.engine === real ? new Promise<void>(() => { writes += 1; }) : undefined);
     void w.seconds(10);
-    for (let i = 0; i < 20; i += 1) await w.settle();
+    await w.settle();
     expect([titles("mailer-main"), writes]).toEqual([["About One"], 1]);
     w.restart();
     await w.until("10:02");
@@ -525,5 +530,70 @@ describe("a file that cannot be written", () => {
     expect(w.saved().followed).toEqual([]);
     // Nobody follows it any more, so it is ordinary mail for the email bot.
     expect(titles("mailer-main")).toEqual(["About Re: Offer"]);
+  });
+});
+
+describe("one bot whose AI hangs", () => {
+  it("does not hold up another bot, and never has two batches at once", async () => {
+    w.watcher("mailer");
+    w.watcher("second", "ca_2");
+    let release = () => {};
+    w.onCall = (kind, botId) => (kind === "decide" && botId === "mailer" && w.count("decide", "mailer") === 1 ? new Promise<void>((done) => { release = done; }) : undefined);
+    w.arrive("Stuck");
+    await w.seconds(10);
+    expect(w.allSaid()).toEqual([]);
+    w.arrive("Other", {}, "ca_2");
+    w.arrive("Next");
+    await w.seconds(10);
+    expect(titles("second-main")).toEqual(["About Other"]);
+    await w.until("10:03");
+    expect([w.count("decide", "mailer"), w.engine.working(), w.said("mailer-main")]).toEqual([1, true, []]);
+    release();
+    await w.settle();
+    expect(titles("mailer-main")).toEqual(["About Stuck", "About Next"]);
+    expect(w.engine.working()).toBe(false);
+  });
+});
+
+describe("what counts as an answer of the person", () => {
+  const away = { from: ME, folder: "sent" as const, headers: [{ name: "Auto-Submitted", value: "auto-replied" }] };
+  it("is not the automatic answer of their own account", async () => {
+    w.watcher();
+    w.arrive("Van price", { threadId: "t5" });
+    await w.seconds(1);
+    w.mail("Re: Van price", { threadId: "t5", ...away });
+    await w.seconds(10);
+    expect(titles("mailer-main")).toEqual(["About Van price"]);
+  });
+
+  it("is not a later email of a bot, also one from a chat that is not followed", async () => {
+    await mailerAndScout();
+    w.time("22:00");
+    w.arrive("Re: Offer", { threadId: "t1" });
+    w.arrive("Van price", { threadId: "t5" });
+    await w.until("22:30");
+    await w.send("scout", "offer", "t1");
+    w.forbidden.add("scout-main");
+    await w.send("scout", "scout-main", "t5");
+    w.restart();
+    await w.until("2026-12-29T09:01");
+    expect(w.said("offer").at(-1)).toMatch(/^About Re: Offer/);
+    expect(titles("mailer-main")).toEqual(["About Van price"]);
+  });
+});
+
+describe("what waits for a bot that may not work", () => {
+  it("is dropped at once when the bot may no longer use the account, and after 30 days while it is paused", async () => {
+    w.watcher("mailer");
+    w.watcher("second", "ca_2");
+    w.arrive("One");
+    w.arrive("Two", {}, "ca_2");
+    w.noAccess.add("mailer");
+    w.paused.add("second");
+    await w.engine.tick();
+    expect(w.saved().items.map((item) => item.happening.title)).toEqual(["Two"]);
+    w.time("2027-01-28T10:00");
+    await w.engine.tick();
+    expect(w.saved().items).toEqual([]);
   });
 });

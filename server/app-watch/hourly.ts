@@ -1,5 +1,8 @@
 // The check that finds what no event told of, and all there is for an app without events.
-import { appOf, errorName, sameAccount, type Context, type Row } from "./context.ts";
+import { isDeepStrictEqual } from "node:util";
+
+import { appOf, sameAccount, type Context, type Row } from "./context.ts";
+import { errorName } from "./state.ts";
 import type { Check, Happening } from "./types.ts";
 
 const HOUR = 60 * 60_000;
@@ -16,7 +19,7 @@ export async function checkAccounts(ctx: Context, take: (found: readonly Happeni
     try {
       const { happenings, more } = await appOf(row).since(ctx.reads(row), check.app, check.accountId, Math.max(check.began, Math.min(good, now) - OVERLAP_MS), AT_ONCE, page?.until);
       // Switched off, or nobody listens there any more.
-      if (!ctx.deps.on() || !ctx.state.get().checks.includes(check)) return;
+      if (!ctx.deps.on() || !ctx.state.get().checks.some((one) => isDeepStrictEqual(one, check))) return;
       const { page: _page, ...rest } = check, startedAt = page?.startedAt ?? now;
       const oldest = Math.min(...happenings.map((one) => one.at));
       take(happenings, more && happenings.length

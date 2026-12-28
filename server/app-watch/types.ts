@@ -15,6 +15,7 @@ export interface SentMail {
 export const FOLLOW_MS = 30 * 24 * 60 * 60_000;
 export const MAX_FOLLOWED_PER_ACCOUNT = 200;
 export const MAX_SEEN = 2000;
+export const MAX_BOT_SENT = 1000;
 
 /** Something that happened in any app. `subjectId`: the conversation, pull request or payment it is about. `bulk`
  *  (sent to many) and `automatic` (an autoresponder's answer) are absent when the event does not say. */
@@ -37,7 +38,8 @@ export interface Sending extends Settles { id: string; threadId: string }
 
 /** The reads of one connected account. */
 export type AppReads = MailWatchSession;
-export interface Said { id: string; at: number; mine: boolean }
+/** `mine`: written by the person, or by a bot for them. */
+export interface Said { happening: Happening; mine: boolean }
 
 /** All the base knows about one app. */
 export interface WatchedApp {
@@ -63,8 +65,9 @@ export interface WatchedApp {
   own(reads: AppReads, app: string): Promise<string[]>;
   /** The whole item as text, and what the event may not have said about it. Null when it is gone. */
   read(reads: AppReads, happening: Happening): Promise<{ body: string; bulk?: boolean; automatic?: boolean } | null>;
-  /** What was written in a conversation; at least everything since `since`. */
-  conversation(reads: AppReads, app: string, subjectId: string, since: number): Promise<Said[]>;
+  /** What was written in a conversation since `since`, and perhaps before, without drafts and the person's own automatic
+   *  answers. `whole`: nothing since then is missing. */
+  conversation(reads: AppReads, about: Pick<Happening, "app" | "accountId" | "subjectId">, since: number, own: readonly string[]): Promise<{ said: Said[]; whole: boolean }>;
   /** What happened between two times, the newest `limit`; `more` when there was more. */
   since(reads: AppReads, app: string, accountId: string, since: number, limit: number, until?: number): Promise<{ happenings: Happening[]; more: boolean }>;
 }

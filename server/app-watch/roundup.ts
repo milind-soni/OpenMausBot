@@ -4,6 +4,7 @@ import { appOf, keyOf, rowOf, type Context, type Row } from "./context.ts";
 import { awake, nextSlot } from "./hours.ts";
 import { listenerFor } from "./sift.ts";
 import { lineOf } from "./tell.ts";
+import { errorName } from "./state.ts";
 import type { Item } from "./types.ts";
 
 const LINES = 10;
@@ -20,7 +21,8 @@ export async function tellRoundups(ctx: Context): Promise<void> {
     chats.set(key, [...(chats.get(key) ?? []), { item, row }]);
   }
   for (const listed of chats.values()) {
-    if (nextSlot(Math.min(...listed.map(({ item }) => item.since)), ctx.zone()) <= ctx.now()) await tellRoundup(ctx, listed);
+    if (nextSlot(Math.min(...listed.map(({ item }) => item.since)), ctx.zone()) > ctx.now()) continue;
+    try { await tellRoundup(ctx, listed); } catch (error) { console.warn(`app watch: a roundup waits: ${errorName(error)}`); }
   }
 }
 

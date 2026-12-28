@@ -51,8 +51,13 @@ export interface ThreadMessage {
   /** The sender's lower-case address, or "" when the answer named none. */
   from: string;
   unread?: boolean;
-  /** Not sent: a draft kept in the thread. */
+}
+
+/** A thread's message for a bot that watches a mailbox. `headers` is left out when the answer carried none. */
+export interface ThreadMail extends EmailHeader {
+  sent?: true;
   draft?: true;
+  headers?: unknown[];
 }
 
 const SIGNED_OUT = /\b(?:unauthori[sz]ed|unauthenticated|invalid[_ ]grant|expired|re-?connect|not connected|no connected account|not active|initiated|initializing|permission denied|forbidden|401|403)\b/i;
@@ -399,17 +404,19 @@ export function outlookMailFromData(data: unknown): WholeMail {
   return { body: typeof content === "string" ? content : "", headers: Array.isArray(item?.internetMessageHeaders) ? item.internetMessageHeaders : [] };
 }
 
-export function threadFromData(data: unknown): ThreadMessage[] {
+export function threadMailFromData(data: unknown): ThreadMail[] {
   const list = listIn(data, ["messages"]);
   if (!list) throw new Error("the Gmail thread had no message list");
-  const messages = list.flatMap((raw): ThreadMessage[] => {
-    const item = record(raw);
-    const id = messageId(item);
-    return item && id ? [{ id, at: sentAt(item), from: addressIn(senderOf(item)), ...gmailUnread(item), ...(Array.isArray(item.labelIds) && item.labelIds.includes("DRAFT") ? { draft: true as const } : {}) }] : [];
+  const messages = list.flatMap((raw): ThreadMail[] => {
+    const header = emailHeader(raw), item = record(raw), labels: unknown[] = Array.isArray(item?.labelIds) ? item.labelIds : [], headers = record(item?.payload)?.headers;
+    return header ? [{ ...header, ...(labels.includes("SENT") ? { sent: true } : {}), ...(labels.includes("DRAFT") ? { draft: true } : {}), ...(Array.isArray(headers) ? { headers } : {}) }] : [];
   });
   if (list.length > 0 && messages.length === 0) throw new Error("none of the thread's messages could be read");
   return messages;
 }
+
+export const threadFromData = (data: unknown): ThreadMessage[] =>
+  threadMailFromData(data).map(({ id, at, from, unread }) => ({ id, at, from: addressIn(from), ...(unread === undefined ? {} : { unread }) }));
 
 export function profileFromData(data: unknown): string {
   const address = [record(data), record(record(data)?.response_data)].map((body) => body?.emailAddress).find((value) => typeof value === "string");
@@ -498,8 +505,8 @@ export interface MailWatchSession extends MailBodySession {
   emails(sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }>;
   /** Null only when Gmail says the message is gone. */
   gmailMail(messageId: string): Promise<WholeMail | null>;
-  /** The thread's messages; of one too long to come back whole, only what the person sent since `sinceMs`. */
-  gmailThread(threadId: string, sinceMs: number): Promise<{ messages: ThreadMessage[]; sent: EmailHeader[] }>;
+  /** The thread's messages; of one too long to come back at once, those since `sinceMs`, `whole` when that is all of them. */
+  gmailThread(threadId: string, sinceMs: number): Promise<{ messages: ThreadMail[]; whole: boolean }>;
   /** One Outlook folder between two times, newest first; `more` when there may be more than that. */
   outlookFolder(folder: "inbox" | "sentitems", sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }>;
   /** Null only when Outlook says the message is gone. */
@@ -697,9 +704,10 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       },
       async gmailThread(threadId, sinceMs) {
         const data = await call(GMAIL_THREAD_TOOL, { user_id: "me", thread_id: threadId }, { shortened: true });
-        if (data !== SHORTENED) return { messages: parsed("gmail", () => threadFromData(data)), sent: [] };
-        const { emails } = await gmailSearch("sent", sinceMs, GMAIL_PAGE * GMAIL_PAGES);
-        return { messages: [], sent: emails.filter((email) => email.threadId === threadId) };
+        if (data !== SHORTENED) return { messages: parsed("gmail", () => threadMailFromData(data)), whole: true };
+        const [inbox, sent] = await Promise.all((["inbox", "sent"] as const).map((folder) => gmailSearch(folder, sinceMs, GMAIL_PAGE * GMAIL_PAGES)));
+        const messages = [...inbox!.emails, ...sent!.emails.map((email): ThreadMail => ({ ...email, sent: true }))];
+        return { messages: messages.filter((email) => email.threadId === threadId), whole: !inbox!.more && !sent!.more };
       },
       async thread(threadId) {
         const data = await call(GMAIL_THREAD_TOOL, { user_id: "me", thread_id: threadId });

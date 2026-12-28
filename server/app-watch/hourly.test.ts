@@ -136,4 +136,15 @@ describe("the hourly check", () => {
     await w.until("11:05");
     expect([w.saved().items, w.saved().seen, w.allSaid()]).toEqual([[], [], []]);
   });
+  it("of four accounts due together takes one read each, whatever is saved meanwhile", async () => {
+    for (const id of ["1", "2", "3", "4"]) {
+      w.watcher(`bot${id}`, `ca_${id}`);
+      w.mail(`Missed ${id}`, { at: at("10:20") }, `ca_${id}`);
+    }
+    w.onRead = (name) => { if (name.startsWith("list")) w.arrive(`Event ${w.reads.length}`); };
+    await w.until("11:01");
+    expect(lists()).toHaveLength(4);
+    expect(w.saved().checks.map((check) => check.good)).toEqual(Array.from({ length: 4 }, () => at("11:00")));
+    for (const id of ["2", "3", "4"]) expect(titles(`bot${id}-main`)).toEqual([`About Missed ${id}`]);
+  });
 });

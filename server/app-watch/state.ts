@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { OwnedFile } from "../atomic.ts";
 import { keepNewest } from "../host/check-plan.ts";
-import { FOLLOW_MS, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Check, type Followed, type Happening, type Item, type Sending, type Watch } from "./types.ts";
+import { FOLLOW_MS, MAX_BOT_SENT, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Check, type Followed, type Happening, type Item, type Sending, type Watch } from "./types.ts";
 
 export interface WatchData {
   version: 1;
@@ -13,6 +13,10 @@ export interface WatchData {
   items: Item[];
   checks: Check[];
   sending?: Sending;
+  /** `seenKey`s of the emails bots sent, oldest first: from the person's address, but not written by them. */
+  botSent: { key: string; at: number }[];
+  /** Accounts found disconnected at night, to be said in the morning. */
+  lost: string[];
   /** `seenKey`s of handled items, oldest first. */
   seen: string[];
   /** AI calls by bot, on `day` in the person's time zone. */
@@ -53,12 +57,19 @@ const stateSchema: z.ZodType<WatchData> = z.object({
   })),
   checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), page: z.object({ until: z.number(), startedAt: z.number() }).optional() })),
   sending: z.object({ id: z.string(), threadId: z.string(), items: keys, answered: keys, offered: keys }).optional(),
+  botSent: z.array(z.object({ key: z.string(), at: z.number() })),
+  lost: keys,
   seen: keys,
   counts: z.record(z.string(), z.object({ day: z.string(), decide: z.number(), write: z.number() })),
 });
 
 const textOf = (state: WatchData) => `${JSON.stringify(state)}\n`;
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Its name only: an error's text may quote what a stranger wrote. */
+export function errorName(error: unknown): string {
+  if (!(error instanceof Error)) return "error";
+  return "code" in error && typeof error.code === "string" ? error.code : error.name;
+}
 
 /** Drops conversations past their time and closes those over an account's limit: answered ones first, then the oldest. */
 function tidy(followed: readonly Followed[], now: number): Followed[] {
@@ -88,7 +99,7 @@ function heldBy(current: WatchData, next: WatchData): string | undefined {
 }
 
 export function createWatchState(file: string, now: () => number = Date.now): WatchState {
-  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], seen: [], counts: {} };
+  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], botSent: [], lost: [], seen: [], counts: {} };
   let disk: OwnedFile | undefined = new OwnedFile(file, { mode: 0o600 });
   try {
     state = stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -96,20 +107,20 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
     state = { ...state, followed: tidy(state.followed, now()) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      const aside = `${file}.unreadable-${now()}`;
+      const aside = `${file}.unreadable`;
       try {
         renameSync(file, aside);
-        console.warn(`app watch: could not read ${file}, kept as ${aside}: ${message(error)}`);
+        console.warn(`app watch: could not read ${file}, kept as ${aside}: ${errorName(error)}`);
       } catch (moveError) {
         // It stays where it is, so nothing is written over it.
         disk = undefined;
-        console.warn(`app watch: could not read or move ${file}: ${message(moveError)}`);
+        console.warn(`app watch: could not read or move ${file}: ${errorName(moveError)}`);
       }
     }
   }
 
   function save(next: WatchData): void {
-    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), seen: keepNewest(next.seen, MAX_SEEN) });
+    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), botSent: next.botSent.filter((one) => now() - one.at <= FOLLOW_MS).slice(-MAX_BOT_SENT), seen: keepNewest(next.seen, MAX_SEEN) });
     if (!disk) throw new Error(`app watch: ${file} could not be read, so nothing is saved over it`);
     disk.write(textOf(saved));
     state = saved;

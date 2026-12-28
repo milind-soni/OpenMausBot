@@ -18,7 +18,7 @@ const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 export const ME = "me@x.com";
 
-export interface Mail { id: string; threadId: string; at: number; from: string; subject: string; body: string; headers: { name: string; value: string }[]; folder: "inbox" | "sent" | "drafts" }
+export interface Mail { id: string; threadId: string; at: number; from: string; subject: string; body: string; headers: { name: string; value: string }[]; folder: "inbox" | "sent" | "drafts" | "archive" }
 type Verdict = "now" | "roundup" | "nothing" | { verdict: "now"; due: string };
 type Kind = "decide" | "write" | "quiet";
 
@@ -56,11 +56,14 @@ export function world(options: { start?: string; zone?: string } = {}) {
     /** How often the service was told that what is watched changed. */
     changes: 0,
     loseTimers: false,
+    /** Every page of a list says that there is more. */
+    crowded: false,
     verdict: (_title: string): Verdict => "now",
     /** What the AI answers; undefined: the usual. A throw is a failed call. */
     answer: (_kind: Kind, _prompt: string, _botId: string): string | undefined => undefined,
     /** Runs in the middle of a call, or of a read. */
     during: (_kind: Kind): void => {},
+    onCall: (_kind: Kind, _botId: string): void | Promise<void> => {},
     onRead: (_name: string): void | Promise<void> => {},
     engine: undefined as unknown as ReturnType<typeof createAppWatch>,
     store: undefined as unknown as AppWatchDeps["store"],
@@ -118,14 +121,15 @@ export function world(options: { start?: string; zone?: string } = {}) {
     async send(botId: string, threadId: string, conversationId: string | undefined, more: Partial<SentMail> & { accountId?: string } = {}) {
       const { accountId = "ca_1", ...mail } = more;
       const sent = { app: "gmail" as const, account: accountId, to: ["dana@x.com"], subject: "Offer", ...(conversationId ? { conversationId } : {}), ...mail };
-      w.mail(sent.subject, { threadId: conversationId ?? "unknown", from: ME, folder: "sent" }, accountId);
-      w.engine.sent(botId, threadId, [sent]);
+      const { id: messageId } = w.mail(sent.subject, { threadId: conversationId ?? "unknown", from: ME, folder: "sent" }, accountId);
+      w.engine.sent(botId, threadId, [{ messageId, ...sent }]);
       await w.settle();
     },
     /** The person writes in a conversation from the mail app itself. */
     writes: (threadId: string, accountId = "ca_1") => w.mail("Re: mine", { threadId, from: ME, folder: "sent" }, accountId),
 
-    settle: async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); },
+    /** Until everything that does not hang is done: the fakes answer at once. */
+    settle: async () => { for (let i = 0; i < 3; i += 1) await new Promise((done) => { setImmediate(done); }); },
     /** Lets time pass with the engine's own timers only. */
     async pass(ms: number) {
       const end = Date.now() + ms;
@@ -135,6 +139,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
         timers = timers.filter((one) => one !== next);
         if (next.due > Date.now()) vi.setSystemTime(next.due);
         await next.run();
+        await w.settle();
       }
       vi.setSystemTime(Math.max(end, Date.now()));
     },
@@ -145,6 +150,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
       while (Date.now() < end) {
         await w.pass(Math.min(MINUTE, end - Date.now()));
         await w.engine.tick();
+        await w.settle();
       }
     },
     /** What the person reads in a chat that they did not write. */
@@ -180,7 +186,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     };
     const listed = (folder: Mail["folder"], since: number, limit: number, until = Infinity) => {
       const found = box().filter((mail) => mail.folder === folder && mail.at >= since && mail.at <= until).sort((a, b) => b.at - a.at);
-      return { emails: found.slice(0, limit).map(header), more: found.length > limit };
+      return { emails: found.slice(0, limit).map(header), more: w.crowded || found.length > limit };
     };
     const whole = (id: string) => {
       const mail = box().find((one) => one.id === id);
@@ -191,7 +197,8 @@ export function world(options: { start?: string; zone?: string } = {}) {
       gmailMail: (id: string) => read("mail", () => whole(id)),
       outlookMail: (id: string) => read("mail", () => whole(id)),
       gmailThread: (threadId: string) => read("thread", () => ({
-        messages: box().filter((mail) => mail.threadId === threadId).map((mail) => ({ id: mail.id, at: mail.at, from: mail.from.replace(/^.*<|>$/g, ""), ...(mail.folder === "drafts" ? { draft: true as const } : {}) })), sent: [],
+        whole: true,
+        messages: box().filter((mail) => mail.threadId === threadId).map((mail) => ({ ...header(mail), headers: mail.headers, ...(mail.folder === "drafts" ? { draft: true as const } : mail.folder === "sent" ? { sent: true as const } : {}) })),
       })),
       emails: (since: number, limit: number, until?: number) => read(`list since ${new Date(since).toISOString()}`, () => { if (w.down.has("list")) throw new Error("list is down"); return listed("inbox", since, limit, until); }),
       outlookFolder: (folder: "inbox" | "sentitems", since: number, limit: number, until?: number) => read(folder, () => listed(folder === "inbox" ? "inbox" : "sent", since, limit, until)),
@@ -229,7 +236,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
       given.signal?.throwIfAborted();
       const kind = kindOf(prompt);
       w.calls.push({ botId, account: bots.find((one) => one.id === botId)!.modelSelection.instanceId, kind, prompt });
-      await Promise.resolve();
+      await w.onCall(kind, botId);
       const answer = w.answer(kind, prompt, botId) ?? usual(kind, prompt);
       w.during(kind);
       return answer;

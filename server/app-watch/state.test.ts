@@ -1,14 +1,14 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createWatchState, seenKey, type WatchData } from "./state.ts";
 import type { Followed, Watch } from "./types.ts";
 
 const NOW = Date.parse("2026-12-28T12:00:00Z");
 const DAY = 24 * 60 * 60_000;
-const empty: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], seen: [], counts: {} };
+const empty: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], botSent: [], lost: [], seen: [], counts: {} };
 const watch = (id: string, more: Partial<Watch> = {}): Watch => ({ id, botId: "a", threadId: "a1", app: "gmail", accountId: "ca_1", state: "on", rules: [], ...more });
 const followed = (id: string, more: Partial<Followed> = {}): Followed => ({ id, botId: "a", threadId: "a1", app: "gmail", accountId: "ca_1", subjectId: id, to: ["ana@x.com"], title: "Offer", startedAt: NOW, ...more });
 
@@ -54,6 +54,25 @@ describe("watch state", () => {
     const aside = readdirSync(dir).filter((name) => name !== "app-watch.json");
     expect(aside).toHaveLength(1);
     expect(readFileSync(join(dir, aside[0]!), "utf8")).toBe("{broken");
+  });
+
+  it("keeps one unreadable copy at most, and never logs what is in it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeFileSync(file, "Offer for Dana");
+    open();
+    writeFileSync(file, "Van price");
+    open();
+    const aside = readdirSync(dir);
+    expect(aside.map((name) => readFileSync(join(dir, name), "utf8"))).toEqual(["Van price"]);
+    expect(warn.mock.calls.join()).toContain("SyntaxError");
+    expect(warn.mock.calls.join()).not.toMatch(/Offer|Dana|Van/);
+    warn.mockRestore();
+  });
+
+  it("keeps the newest thousand emails bots sent, for 30 days", () => {
+    const state = open();
+    state.set({ ...empty, botSent: [{ key: "old", at: NOW - 31 * DAY }, ...Array.from({ length: 1_001 }, (_, i) => ({ key: `m${i}`, at: NOW }))] });
+    expect([state.get().botSent.length, state.get().botSent[0]!.key]).toEqual([1_000, "m1"]);
   });
 
   it("keeps a file that has a field from a newer version", () => {

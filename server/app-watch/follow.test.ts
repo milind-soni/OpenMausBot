@@ -47,12 +47,17 @@ describe("an email a bot sent", () => {
     expect([w.said("offer"), w.engine.state.get().followed, w.changes]).toEqual([[], [], 0]);
   });
 
-  it("does not break the bot's turn when it cannot be saved", async () => {
+  it("does not break the bot's turn when it cannot be saved, and is followed once it can", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     w.unwritable();
     await w.send("scout", "offer", "t1");
     expect(w.said("offer")).toEqual([]);
     expect(warn).toHaveBeenCalledTimes(1);
+    await w.until("10:02");
+    w.writable();
+    await w.until("10:03");
+    expect(w.said("offer")).toEqual([LINE]);
+    expect(w.saved().followed).toMatchObject([{ subjectId: "t1", startedAt: at("10:00") }]);
   });
 });
 
@@ -103,6 +108,22 @@ describe("an account that is no longer connected", () => {
     w.engine.lost("ca_1");
     w.engine.lost("ca_other");
     expect([w.said("scout-main"), w.said("offer")]).toEqual([[LINE, LOST], [LINE]]);
+  });
+
+  it("is said at 9:00 when that was found out at night, unless it is connected again by then", async () => {
+    w.watcher("mailer");
+    w.watcher("second", "ca_2");
+    w.time("23:00");
+    w.engine.lost("ca_1");
+    w.engine.lost("ca_2");
+    w.down.add("ca_1");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    w.restart();
+    expect(w.engine.nextWakeAt()).toBe(at("2026-12-29T09:00"));
+    await w.until("2026-12-29T08:59");
+    expect([w.allSaid(), w.alerts]).toEqual([[], []]);
+    await w.until("2026-12-29T09:02");
+    expect([w.said("mailer-main"), w.said("second-main"), w.alerts.length]).toEqual([[LOST], [], 1]);
   });
 
   it("is not said while the setting is off", async () => {

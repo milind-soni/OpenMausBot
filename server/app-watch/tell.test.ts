@@ -63,9 +63,11 @@ describe("the hours", () => {
     const local = (ms: number) => new Date(ms + 60 * 60_000).toISOString().slice(0, 16);
     w.time(local(Date.parse(morning) - 60_000));
     await w.engine.tick();
+    await w.settle();
     expect(w.allSaid()).toEqual([]);
     w.time(local(Date.parse(morning)));
     await w.engine.tick();
+    await w.settle();
     expect(titles()).toEqual(["About Van price"]);
   });
 });

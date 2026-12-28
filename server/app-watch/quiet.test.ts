@@ -65,6 +65,17 @@ describe("an email nobody answered", () => {
     expect([w.cards("offer").length, w.cards("other-main").length]).toEqual([1, 1]);
   });
 
+  it("keeps a Cloud awake while its text is written", async () => {
+    await w.send("scout", "offer", "t1");
+    let release = () => {};
+    w.onCall = () => new Promise<void>((done) => { release = done; });
+    await passTo("2026-12-30T09:01");
+    expect([w.count("quiet"), w.engine.working()]).toEqual([1, true]);
+    release();
+    await w.settle();
+    expect([w.cards("offer").length, w.engine.working()]).toEqual([1, false]);
+  });
+
   it("names who has not answered when the AI fails or has none", async () => {
     await w.send("scout", "offer", "t1");
     w.answer = () => { throw new Error("down"); };
@@ -107,11 +118,12 @@ describe("a conversation that is not quiet", () => {
     expect(w.said("offer").at(-1)).toMatch(/^No answer yet from dana@x\.com and 1 more/);
   });
 
-  it("one answered during the AI call is left out, and with none left there is no message", async () => {
+  it("one answered during the AI call is not offered: the answer is told instead", async () => {
     await w.send("scout", "offer", "t1");
     w.during = () => { w.mail("Re: Offer", { threadId: "t1", at: Date.now() }); };
     await passTo("2026-12-30T09:05");
-    expect([w.count("quiet"), w.cards("offer")]).toEqual([1, []]);
+    expect(w.count("quiet")).toBe(1);
+    expect(w.said("offer").slice(1).map((said) => said.split("\n")[0])).toEqual(["About Re: Offer"]);
   });
 
   it.each([
@@ -155,4 +167,78 @@ describe("a conversation that is not quiet", () => {
     await w.until("2026-12-30T10:00");
     expect(w.cards("offer")).toHaveLength(1);
   });
+
+  it("an answer nobody was told of is told, and ends it", async () => {
+    await w.send("scout", "offer", "t1");
+    w.time("2026-12-30T08:59");
+    // Archived by a filter: neither an event nor the inbox has it.
+    w.mail("Re: Offer", { threadId: "t1", folder: "archive" });
+    await w.until("2026-12-30T09:02");
+    expect(w.said("offer").at(-1)).toMatch(/^About Re: Offer/);
+    expect(w.saved().followed[0]).toHaveProperty("answeredAt");
+    expect([w.count("quiet"), w.engine.nextWakeAt()]).toEqual([0, null]);
+  });
+
+  it("one whose mailbox is too full to tell is not offered yet", async () => {
+    w.bot("post");
+    await w.send("post", "post-main", "c1", { app: "outlook", accountId: "ca_9" });
+    w.crowded = true;
+    await passTo("2026-12-30T09:05");
+    expect(w.cards("post-main")).toEqual([]);
+    w.crowded = false;
+    await w.until("2026-12-30T10:00");
+    expect(w.cards("post-main")).toHaveLength(1);
+  });
+
+  it("the person's automatic answer in it does not start the days again", async () => {
+    await w.send("scout", "offer", "t1");
+    w.time("2026-12-29T10:00");
+    w.mail("Re: Offer", { threadId: "t1", from: "me@x.com", folder: "sent", headers: [{ name: "Auto-Submitted", value: "auto-replied" }] });
+    await passTo("2026-12-30T09:01");
+    expect(w.cards("offer")).toHaveLength(1);
+  });
+});
+
+describe("chats on another AI account than their bot's", () => {
+  const elsewhere = (threadId: string) => { w.bots[0]!.tasks!.find((one) => one.threadId === threadId)!.modelSelection = { instanceId: "codex", model: "m" }; };
+
+  it("get the plain message, with their own conversations only", async () => {
+    w.say("scout-main", "Secret plan");
+    await w.send("scout", "offer", "t1", { subject: "Offer 1" });
+    await w.seconds(60);
+    await w.send("scout", "scout-main", "t2", { subject: "Offer 2" });
+    elsewhere("offer");
+    await passTo("2026-12-30T09:01");
+    expect(w.said("offer").at(-1)).toBe("No answer yet from dana@x.com\n\ndana@x.com: Offer 1");
+    expect(w.count("quiet")).toBe(0);
+    await passTo("2026-12-31T09:01");
+    expect(w.said("scout-main").at(-1)).toContain("Any news on Offer 2?");
+  });
+
+  it("are not named in a chat on the bot's own", async () => {
+    await w.send("scout", "scout-main", "t2", { subject: "Offer 2" });
+    await w.seconds(60);
+    await w.send("scout", "offer", "t1", { subject: "Offer 1" });
+    elsewhere("offer");
+    await passTo("2026-12-30T09:01");
+    expect(w.said("scout-main").at(-1)).toContain("Offer 2");
+    expect(w.said("scout-main").at(-1)).not.toContain("Offer 1");
+    expect(w.prompt("quiet")).not.toContain("Offer 1");
+  });
+
+  it("nothing prepared is posted when the chat moves during the call", async () => {
+    await w.send("scout", "offer", "t1");
+    w.during = () => elsewhere("offer");
+    await passTo("2026-12-30T09:31");
+    expect(w.said("offer").at(-1)).toBe("No answer yet from dana@x.com\n\ndana@x.com: Offer");
+  });
+});
+
+it("without a known recipient the title names the conversation, and with neither there is no offer", async () => {
+  await w.send("scout", "offer", "t1", { to: [] });
+  await w.send("scout", "scout-main", "t2", { to: [], subject: "" });
+  await passTo("2026-12-30T09:01");
+  expect(w.said("offer").at(-1)).toBe("No answer yet from Offer\n\nOffer\n\nAny news on Offer?");
+  await passTo("2027-01-04T09:01");
+  expect([w.cards("scout-main"), w.engine.nextWakeAt()]).toEqual([[], null]);
 });

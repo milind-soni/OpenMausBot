@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { at, world, type World } from "./testing/world.ts";
 
@@ -100,5 +100,19 @@ it("goes out all the same when a conversation cannot be read", async () => {
   await w.seconds(10);
   w.down.add("thread");
   await w.until("09:00");
+  expect(titles()).toEqual(["New in Gmail: 1"]);
+});
+
+it("one chat that cannot be posted in does not stop the others", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  w.watcher("second", "ca_2");
+  w.arrive("One");
+  w.arrive("Two", {}, "ca_2");
+  const { appendMessage } = w.store;
+  w.store.appendMessage = (threadId, message) => { if (threadId === "mailer-main") throw new Error("locked"); return appendMessage(threadId, message); };
+  await w.until("09:00");
+  expect(titles("second-main")).toEqual(["New in Gmail: 1"]);
+  w.store.appendMessage = appendMessage;
+  await w.until("09:01");
   expect(titles()).toEqual(["New in Gmail: 1"]);
 });

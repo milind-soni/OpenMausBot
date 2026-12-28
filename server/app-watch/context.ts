@@ -14,7 +14,7 @@ import { holdsSecret } from "./check.ts";
 import type { WatchChatLine } from "./prompts.ts";
 import { nowText } from "./hours.ts";
 import { listenerFor } from "./sift.ts";
-import { createWatchState, seenKey, type WatchData } from "./state.ts";
+import { createWatchState, errorName, seenKey, type WatchData } from "./state.ts";
 import { FOLLOW_MS, type AppReads, type Followed, type Happening, type Item, type Listener, type Settles, type Watch, type WatchedApp } from "./types.ts";
 
 const LIMITS = { decide: 40, write: 15 };
@@ -59,12 +59,6 @@ export const rowOf = (listener: Listener): Row => ("watch" in listener ? listene
 export const sameAccount = (one: Account, other: Account) => one.app === other.app && one.accountId === other.accountId;
 export const keyOf = (item: Item) => seenKey(item.happening);
 export const appOf = ({ app }: { app: string }): WatchedApp => watchedApp(app)!;
-/** Its name only: an error of the reads or the AI may quote what a stranger wrote. */
-export function errorName(error: unknown): string {
-  if (!(error instanceof Error)) return "error";
-  return "code" in error && typeof error.code === "string" ? error.code : error.name;
-}
-
 export type Context = ReturnType<typeof createContext>;
 
 /** What every part of the engine stands on. After any await the bots, the setting and the state may all be others. */
@@ -86,6 +80,15 @@ export function createContext(deps: AppWatchDeps) {
   const live = (): WatchData => ({ ...state.get(), watches: state.get().watches.filter(there), followed: state.get().followed.filter(there) });
   const open = (one: Followed) => !one.closed && now() - one.startedAt <= FOLLOW_MS;
   const readsOf = (row: Row) => deps.reads(row.botId, row.app, row.accountId);
+  /** The person's own addresses in this account, read once. */
+  async function own(row: Row): Promise<string[]> {
+    const key = JSON.stringify([row.app, row.accountId]);
+    const found = ownOf.get(key) ?? (await appOf(row).own(readsOf(row), row.app)).map((one) => one.toLowerCase());
+    ownOf.set(key, found);
+    return found;
+  }
+  const conversation = async (row: Row, subjectId: string, since: number) =>
+    appOf(row).conversation(readsOf(row), { app: row.app, accountId: row.accountId, subjectId }, since, await own(row));
 
   function settle({ items, answered = [], offered = [] }: Pick<Settles, "items"> & Partial<Settles>): void {
     change(({ sending: _sending, ...data }) => ({
@@ -110,7 +113,7 @@ export function createContext(deps: AppWatchDeps) {
   }
 
   return {
-    deps, state, now, zone, today, botOf, accountOf, change, there, able, live, open, settle, recover, tellPerson,
+    deps, state, now, zone, today, botOf, accountOf, change, there, able, live, open, settle, recover, tellPerson, own, conversation,
     reads: readsOf,
     nowText: () => nowText(now(), zone()),
     language(): string {
@@ -127,27 +130,21 @@ export function createContext(deps: AppWatchDeps) {
       .filter((one) => sameAccount(one, happening) && one.startedAt <= happening.at && (one.subjectId === happening.subjectId || one.id === followed?.id)).map((one) => one.id),
 
     knownOwn: (account: Account) => ownOf.get(JSON.stringify([account.app, account.accountId])) ?? [],
-    /** The person's own addresses in this account, read once. */
-    async own(row: Row): Promise<string[]> {
-      const key = JSON.stringify([row.app, row.accountId]);
-      const found = ownOf.get(key) ?? (await appOf(row).own(readsOf(row), row.app)).map((one) => one.toLowerCase());
-      ownOf.set(key, found);
-      return found;
-    },
     /** Whether the person wrote in the conversation after this happened. */
-    async answered(row: Row, { app, subjectId, at }: Happening): Promise<boolean> {
-      const said = await appOf(row).conversation(readsOf(row), app, subjectId, at);
-      return said.some((one) => one.mine && one.at > at);
+    async answered(row: Row, { subjectId, at }: Happening): Promise<boolean> {
+      const { said } = await conversation(row, subjectId, at);
+      return said.some(({ happening, mine }) => mine && happening.at > at && !state.get().botSent.some((one) => one.key === seenKey(happening)));
     },
     stillHears: (happening: Happening, row: Row): boolean => {
       const listener = listenerFor(live(), happening);
       return listener !== null && rowOf(listener).id === row.id && able(row);
     },
 
-    /** Security invariant: a chat with a model on another account is not shown to the bot's own. */
-    chat({ botId, threadId }: Chat): readonly WatchChatLine[] {
+    /** Security invariant: a chat is read, and written in, only on the AI account its bot runs on. In one with a model of
+     *  its own on another account, only the server's own lines appear. */
+    ownAi({ botId, threadId }: Chat): boolean {
       const account = accountOf(botId);
-      return (store.taskByThread(botId, threadId)?.modelSelection?.instanceId ?? account) === account ? deps.chat(botId, threadId) : [];
+      return (store.taskByThread(botId, threadId)?.modelSelection?.instanceId ?? account) === account;
     },
     /** One more call of the day, counted before it is made; false when there is none left. */
     spend(botId: string, kind: keyof typeof LIMITS): boolean {
@@ -167,11 +164,11 @@ export function createContext(deps: AppWatchDeps) {
       }
     },
 
-    /** What a line of the server's may show of a stranger's words; "" for a title that holds a secret. */
-    safe(happening: Happening, body: string): { who: string; title: string } {
+    /** What a line of the server's may show of a stranger's words; "" for a title that holds a secret, `nobody` for such a name or none. */
+    safe(happening: Happening, body: string, nobody = appOf(happening).name(happening.app)): { who: string; title: string } {
       const source = { title: happening.title, body: body || happening.preview };
       const line = (text: string) => { const whole = clean(text, Infinity); return holdsSecret(whole, source) ? "" : clip(whole, LINE_CHARS); };
-      return { who: line(appOf(happening).who(happening.from)) || appOf(happening).name(happening.app), title: line(happening.title) };
+      return { who: line(appOf(happening).who(happening.from)) || nobody, title: line(happening.title) };
     },
 
     /** Saved as going out, then the message, then what it settles, then its alert: a stop in between can lose the alert, never repeat the message. */

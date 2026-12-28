@@ -146,7 +146,7 @@ async function tellOne(ctx: Context, one: Loaded): Promise<void> {
   if (answered) ctx.settle({ items: [keyOf(item)], answered: ctx.answeredBy(happening, heard.followed) });
   if (answered || !still(ctx, one)) return;
   const safe = ctx.safe(heard.followed?.title ? { ...happening, title: heard.followed.title } : happening, body);
-  const card = written
+  const card = written && ctx.ownAi(row)
     ? watchCard({ ...written, language })
     : plainCard({ key: appOf(row).line(heard.followed !== undefined, safe.title !== ""), params: { who: safe.who, title: safe.title }, language });
   ctx.post(row, card, true, settles(ctx, [one]));
@@ -156,9 +156,9 @@ async function tellOne(ctx: Context, one: Loaded): Promise<void> {
 async function write(ctx: Context, one: Loaded): Promise<Written | null> {
   const { heard: { followed }, row, happening, body } = one;
   const writer = ctx.deps.writer(row.botId);
-  if (!writer || !ctx.spend(row.botId, "write")) return null;
+  if (!writer || !ctx.ownAi(row) || !ctx.spend(row.botId, "write")) return null;
   const answer = await ctx.ask(row.botId, writer, writePrompt({
-    happening, body, chat: ctx.chat(row), memory: ctx.deps.memory(row.botId), language: ctx.language(), now: ctx.nowText(),
+    happening, body, chat: ctx.deps.chat(row.botId, row.threadId), memory: ctx.deps.memory(row.botId), language: ctx.language(), now: ctx.nowText(),
     ...(followed ? { why: `"${followed.title}", sent to ${followed.to.join(", ")}` } : {}),
   }), () => still(ctx, one));
   return answer === null ? null : readWritten(answer, { title: happening.title, body: body || happening.preview });

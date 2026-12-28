@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { EmailHeader } from "../../connected-reads.ts";
+import type { EmailHeader, ThreadMail } from "../../connected-reads.ts";
 import type { AppReads, Happening } from "../types.ts";
 import { watchedApp } from "./index.ts";
 import { mailFacts } from "./mail.ts";
@@ -24,6 +24,10 @@ describe("the mail app", () => {
       .toEqual({ eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t1", from: "Ana <ana@x.com>", title: "Offer", preview: "Hello there", at: Date.parse("2026-12-28T10:00:00Z") });
     expect(event({ id: "m2" })).toMatchObject({ itemId: "m2", subjectId: "m2", at: 50 });
     expect(event({ subject: "no id" })).toBeNull();
+  });
+
+  it("takes the field that names the message over a plain id, as the list of new mail does", () => {
+    expect(event({ id: "e-7", message_id: "m7" })!.itemId).toBe("m7");
   });
 
   it("cuts a long preview without halving a character", () => {
@@ -112,22 +116,47 @@ describe("the mail app", () => {
     expect(await mail.read(reads({ gmailMail: async () => null }), happening())).toBeNull();
   });
 
-  it("knows the person's own messages in a Gmail thread, and leaves drafts out", async () => {
-    const gmail = reads({
-      address: async () => "me@x.com",
-      gmailThread: async () => ({ messages: [{ id: "a", at: 1, from: "ana@x.com" }, { id: "b", at: 2, from: "me@x.com" }, { id: "c", at: 3, from: "me@x.com", draft: true }], sent: [header("d", { threadId: "t1", at: 4 })] }),
-    });
-    expect(await mail.own(gmail, "gmail")).toEqual(["me@x.com"]);
-    expect(await mail.conversation(gmail, "gmail", "t1", 0)).toEqual([{ id: "a", at: 1, mine: false }, { id: "b", at: 2, mine: true }, { id: "d", at: 4, mine: true }]);
+  const talk = (id: string, more: Partial<ThreadMail> = {}): ThreadMail => ({ ...header(id, { threadId: "t1" }), headers: [{ name: "Subject", value: "Offer" }], ...more });
+  const about = (app: string) => ({ app, accountId: "ca_1", subjectId: "t1" });
+  const heard = async (session: Partial<AppReads>, app = "gmail") => {
+    const { said, whole } = await mail.conversation(reads(session), about(app), 0, app === "gmail" ? ["me@x.com"] : []);
+    return { said: said.map(({ happening: { itemId }, mine }) => (mine ? `me ${itemId}` : itemId)), whole };
+  };
+  const vacation = [{ name: "Auto-Submitted", value: "auto-replied" }];
+
+  it("knows the person's own messages in a Gmail thread, an alias's by its label, and leaves drafts and automatic ones out", async () => {
+    const messages = [talk("a"), talk("b", { from: "Me <me@x.com>" }), talk("c", { from: "me@x.com", draft: true }), talk("d", { from: "sales@x.com", sent: true }), talk("e", { from: "me@x.com", sent: true, headers: vacation }), talk("f", { headers: vacation })];
+    expect(await heard({ gmailThread: async () => ({ messages, whole: true }) })).toEqual({ said: ["a", "me b", "me d", "f"], whole: true });
+    const { said } = await mail.conversation(reads({ gmailThread: async () => ({ messages, whole: true }) }), about("gmail"), 0, []);
+    expect(said[0]!.happening).toEqual({ eventId: "check:a", ...about("gmail"), itemId: "a", from: "Ana <ana@x.com>", title: "Offer", preview: "Hello", at: 5, bulk: false, automatic: false });
   });
 
-  it("puts an Outlook conversation together from the inbox and the sent folder", async () => {
-    const outlook = reads({ outlookFolder: async (folder) => ({ emails: folder === "inbox" ? [header("in", { threadId: "c1" }), header("other")] : [header("out", { threadId: "c1", at: 6 })], more: false }) });
-    expect(await mail.conversation(outlook, "outlook", "c1", 0)).toEqual([{ id: "in", at: 5, mine: false }, { id: "out", at: 6, mine: true }]);
-    expect(await mail.own(outlook, "outlook")).toEqual([]);
+  it("reads the headers of the person's own message when the thread came without them", async () => {
+    const asked: string[] = [];
+    const session = {
+      gmailThread: async () => ({ messages: ["a", "b", "c"].map((id) => talk(id, { headers: undefined, ...(id === "c" ? {} : { sent: true as const }) })), whole: false }),
+      gmailMail: async (id: string) => { asked.push(id); return { body: "", headers: id === "a" ? vacation : [{ name: "Subject", value: "Offer" }] }; },
+    };
+    expect(await heard(session)).toEqual({ said: ["me b", "c"], whole: false });
+    expect(asked).toEqual(["a", "b"]);
+  });
+
+  it("puts an Outlook conversation together from the inbox and the sent folder, and says when there was more than it read", async () => {
+    let pages = 0;
+    const folder = (last: number): AppReads["outlookFolder"] => async (name, _since, _limit, until = 1_000) => {
+      if (name === "sentitems") return { emails: [header("out", { threadId: "t1", at: 6 })], more: false };
+      pages += 1;
+      return { emails: [header(pages === 2 ? "in" : `other${pages}`, { ...(pages === 2 ? { threadId: "t1" } : {}), at: until - 1 })], more: pages < last };
+    };
+    expect(await heard({ outlookFolder: folder(2) }, "outlook")).toEqual({ said: ["in", "me out"], whole: true });
+    pages = 0;
+    expect((await heard({ outlookFolder: folder(99) }, "outlook")).whole).toBe(false);
+    expect(pages).toBe(5);
   });
 
   it("lists new mail for the hourly check, and says that its headers are not known", async () => {
+    expect(await mail.own(reads({ address: async () => "me@x.com" }), "gmail")).toEqual(["me@x.com"]);
+    expect(await mail.own(reads({}), "outlook")).toEqual([]);
     const asked: unknown[][] = [];
     const page = async (...args: unknown[]) => { asked.push(args); return { emails: [header("m1")], more: true }; };
     const found = await mail.since(reads({ emails: page }), "gmail", "ca_1", 1, 10, 9);

@@ -84,7 +84,6 @@ const joined = (node: WidgetNode, depth = 0): string =>
   node.type === "Text" ? String(node.value) : childrenOf(node).map((child) => joined(child, depth + 1)).join(CUTS[depth]?.joint ?? "");
 
 /** The texts as they were written, without the card's own small lines and buttons. For a suggestion: the offer and the prepared text. */
-export function cardWords(root: WidgetRoot | undefined): string {
+export function suggestionWords(root: WidgetRoot | undefined): string {
   return childrenOf(root).filter((node) => node.type === "Text" || node.type === "Col").map((node) => joined(node)).filter(Boolean).join("\n\n");
 }
-export { cardWords as suggestionWords };
