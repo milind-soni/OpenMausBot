@@ -247,6 +247,13 @@ it("rolls back an unbound Work start on invalid budgets, stale versions and unsu
   expect(f.read().batch).toBeUndefined();
 });
 
+it("lets an authorized reviewer use Work after an unrelated viewer leaves",()=>{
+  const f=workFixture();
+  f.store.bind({...f.scope,actor:"viewer"},f.source,{owner:"viewer"});
+  f.store.forget("team",{personKey:"viewer"});
+  expect(f.read().canStart).toBe(true);
+});
+
 it("purges the original reviewer's Work input after an admin retries failed items",async()=>{
   const f=workFixture();
   f.store.bind(f.scope,f.source,{owner:"admin"});

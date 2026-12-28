@@ -67,14 +67,21 @@ async function exercise(origin: WorkflowOrigin, check: (f: {
     privateTo: () => state.owner, home: () => state.owner, actor: () => state.actor,
     shared: (id: string) => state.shared === id, confined: () => false,
     visible: () => ({ everything: true, mayChangeRoutine: () => true, hides: () => false,
-      thread: () => true, group: () => true, bot: () => true, level: () => "edit" }),
+      thread: () => true, group: () => true, bot: () => true, level: () => state.actor === "viewer" ? "view" : "edit" }),
     lessonSkills: () => [],
     compareModel: () => ({ fingerprint: "fake", costUsd: null,
       generate: async () => JSON.stringify([calls++ ? "downrank" : "keep", "keep", "ask", "exclude"]) }),
   } as unknown as Parameters<typeof host.routes>[0]);
   const auth = { kind: "loopback", scopes: ["admin"], desktopViewer: true } as const;
   try {
-    const bound = await callRoute(routes, { method: "POST", path: "/api/workflows", auth, body: { origin } });
+    const bind = () => callRoute(routes, { method: "POST", path: "/api/workflows", auth, body: { origin } });
+    if (origin.kind === "work") {
+      state.actor = "viewer";
+      expect((await bind()).body.canEdit).toBe(false);
+      host.forget({personKey: state.actor});
+      state.actor = "me";
+    }
+    const bound = await bind();
     expect(bound.body.teaching).toBe("edit");
     const path = "/api/workflows/" + bound.body.id;
     const post = (action: string, input: unknown, requestId: string) => callRoute(routes, {
@@ -140,7 +147,7 @@ it("matches a single authorized private routine and both of its threads", () =>
     expect((await read()).body.lessons).toBeUndefined();
   }));
 
-it("pins Work only for the assigned bot while it holds this room's item", () =>
+it("pins an editor’s rule to the assigned bot holding the Work after its first viewer leaves", () =>
   exercise({ kind: "work", groupId: "room", threadId: "task" }, async ({ before, item, read }) => {
     const turn = { botId: "bot", threadId: "task", groupId: "room" };
     expect(before(turn).prompt).toBe("");

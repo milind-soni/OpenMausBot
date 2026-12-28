@@ -54,12 +54,12 @@ export function executionFor(host: ExecutionHost, store: WorkflowStore, team: bo
       const routine=host.routines().listRoutines().find(r=>r.id===run.routineId);
       if (!routine || routine.groupId!==groupId || routine.botId!==botId || host.privateTo(threadId)) return;
       const binding=store.find(scope,{kind:"routine",routineId:run.routineId});
-      if (binding?.owner && binding.botId===botId) return {binding,scope,botId,threadId,key:runId,
+      if (binding?.botId===botId) return {binding,scope,botId,threadId,key:runId,
         step:routine.name+" "+routine.prompt};
       return;
     }
     const binding = store.find(scope, { kind: "work", groupId, threadId });
-    if (!binding?.owner) return;
+    if (!binding) return;
     const item = host.board.get(threadId);
     const target = item?.handoff?.target;
     if (!item?.handoff || item.groupId !== groupId || target?.kind !== "bot" || target.id !== botId) return;

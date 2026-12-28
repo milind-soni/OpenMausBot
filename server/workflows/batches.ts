@@ -208,7 +208,8 @@ export function batch(store:WorkflowStore,resolve:Resolve,action:BatchAction,inp
   if(!access) throw new WorkflowError(404,"Batch unavailable");
   const {scope,origin,botId}=access;
   const existing=store.find(scope,origin);
-  if(existing && (existing.botId && existing.botId!==botId || !existing.owner)) stale();
+  if(existing?.botId && existing.botId!==botId) stale();
+  if(existing && scope.audience.kind!=="room" && existing.owner!==scope.actor) stale();
   if(action==="batch") return store.transaction((db,now)=>{
     recover(db,access,now);
     return view(store,access,existing);

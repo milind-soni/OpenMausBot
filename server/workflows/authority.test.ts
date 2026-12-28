@@ -227,6 +227,35 @@ it("holds a quote at submission and approval, and releases streaming guards on t
     expectedAt:submitted.updatedAt}},{kind:"person",person:person.id})).toThrow(/source/i);
 });
 
+it("still holds a room routine for disputed sources after the first reader leaves",()=>{
+  const f=fixture(true);
+  const dir=mkdtempSync(join(tmpdir(),"authority-room-"));
+  const store=createWorkflowStore(join(dir,"workflows.sqlite"));
+  const host=workflowState(dir,true);
+  cleanups.push(()=>{host.close();store.close();rmSync(dir,{recursive:true,force:true});});
+  const botId=f.botId,groupId="room",threadId="run";
+  const routine={id:"one",groupId,botId,name:"Quote",prompt:"Check the price"};
+  const run={threadId,id:"attempt",routineId:routine.id,groupId,status:"running",botId};
+  const origin={kind:"routine",routineId:routine.id} as const;
+  const scope={...f.scope,tenant:"team",actor:"viewer"};
+  const binding=store.bind(scope,origin,{owner:scope.actor,botId});
+  host.forget({personKey:scope.actor});
+  expect(store.bind({...scope,actor:"editor"},origin,{owner:"editor",botId})).toMatchObject({id:binding.id,owner:null});
+  host.routes({
+    board:{onChange:()=>{}},confined:()=>false,privateTo:()=>null,
+    routines:()=>({listRoutines:()=>[routine],runById:()=>run}),
+    jobMemory:{teamMemory:f.memory.teamMemory,saves:f.memory.saves,enabled:()=>true},
+    store:{bot:()=>({id:botId,name:"Scout",section:f.section}),group:()=>({id:groupId,memberIds:[botId]}),
+      groupTaskByThread:()=>({})},
+  } as unknown as Parameters<typeof host.routes>[0]);
+  const turn={botId,threadId,groupId,runId:run.id};
+  f.write("- price: USD 10\n- price: EUR 12");
+  expect(()=>host.beforeTurn(turn)).toThrow(/source/i);
+  f.write("- price: USD 10");
+  expect(host.beforeTurn(turn).prompt).toContain("USD 10");
+  expect(host.beforeTurn({...turn,groupId:"other"}).prompt).toBe("");
+});
+
 it("checks a personal routine report again after its execution thread ends",()=>{
   const f=fixture();
   const dir=mkdtempSync(join(tmpdir(),"authority-report-"));
