@@ -50,6 +50,7 @@
   "server/host/mcp-chat.ts",
   "server/host/meetings-host.ts",
   "server/host/member-own-bot.ts",
+  "server/host/name-lookup-process.ts",
   "server/host/phone-integration.ts",
   "server/host/quota-switch.ts",
   "server/host/relayed-turn.ts",
