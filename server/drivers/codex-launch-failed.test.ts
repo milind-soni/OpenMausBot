@@ -55,10 +55,10 @@ describe("a Codex launch that throws", () => {
     expect(codexLaunchesStarting()).toBe(0);
   });
 
-  // Linux starts nothing with more than about 2 MB of arguments and environment; macOS stops at 1 MB.
+  // Linux starts nothing with more than 2 to 6 MB of arguments and environment, by its stack limit; macOS stops at 1 MB.
   it.skipIf(process.platform === "win32")("ends the turn when its tool servers are more than a process may be given", async () => {
     await fx.create({ mode: "happy" });
-    const custom = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`tool${index}`, {
+    const custom = Object.fromEntries(Array.from({ length: 50 }, (_, index) => [`tool${index}`, {
       command: "python3", args: [], env: Object.fromEntries(Array.from({ length: 10 }, (_, key) => [`TOOL${index}_${key}`, "x".repeat(16_000)])),
     }]));
     const { done, events } = await run({ integrations: { custom } });
