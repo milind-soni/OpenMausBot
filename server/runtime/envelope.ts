@@ -261,15 +261,22 @@ function faultLine(faults: readonly ResumeFault[], person: string): string {
 }
 
 /** Settled work a teammate's AI refused on its usage limit: the teammate, when that limit resets (in words), and whether
- * this conversation is woken by itself once it has. */
+ * this conversation is woken by itself once it has (left out where that is not known). */
 export interface ResumeLimit { who: string; resetsAt?: string; wakes?: boolean }
 
+/** One line for each of what happens after the reset, with all its teammates. */
 function limitLine(limits: readonly ResumeLimit[], person: string): string {
-  const who = [...new Set(limits.map(l => `@${label(l.who, "a teammate")}${l.resetsAt ? ` (resets ${l.resetsAt})` : ""}`))];
-  const meanwhile = limits.some(l => l.wakes)
+  return [true, undefined, false].flatMap(wakes => {
+    const who = [...new Set(limits.filter(l => l.wakes === wakes).map(l => `@${label(l.who, "a teammate")}${l.resetsAt ? ` (resets ${l.resetsAt})` : ""}`))].join(", ");
+    return who ? [limitLineFor(who, wakes, person)] : [];
+  }).join(" ");
+}
+
+function limitLineFor(who: string, wakes: boolean | undefined, person: string): string {
+  const meanwhile = wakes
     ? `otherwise this conversation picks it up again by itself once that limit resets, so tell ${person} plainly that it waits until then`
-    : `otherwise tell ${person} plainly that it waits for that reset`;
-  return `Work that stopped on a teammate's AI usage limit, not on the work: ${who.join(", ")}. Sent to that teammate again before its limit resets, it is refused the same way. If a teammate on another AI can do it, hand them the rest with coordinate_bots and say what is already done; ${meanwhile}.`;
+    : wakes === undefined ? `otherwise tell ${person} plainly that it waits for that reset` : `otherwise tell ${person} to choose a time to continue`;
+  return `Work that stopped on a teammate's AI usage limit, not on the work: ${who}.${wakes === false ? " No automatic pickup was scheduled for this work." : ""} Sent to that teammate again before its limit resets, it is refused the same way. If a teammate on another AI can do it, hand them the rest with coordinate_bots and say what is already done; ${meanwhile}.`;
 }
 
 /** `faults`: the settled work that failed for a reason outside the work itself; `limits`: the settled work a teammate's

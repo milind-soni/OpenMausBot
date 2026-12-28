@@ -94,7 +94,7 @@ import { createCardAnswering } from "./card-answering.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
 import { atLeast } from "../shared/bot-access.ts";
 import { captureSpeechTarget, refuseSpeech } from "./direct-speech.ts";
-import { DirectSendRefused, deliverDirect, priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
+import { DirectSendRefused, createDirectDelivery, priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
 import { chosenPlace, pickComputer } from "./computer-selection.ts";
 import * as boat from "./boat.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
@@ -6524,8 +6524,8 @@ bus.subscribe((event: RuntimeEvent) => {
       const facts = { ...turnStops.read(event.threadId, event.turnId)?.flags, stopReason: directRequestOwners.get(event.threadId)?.stopped ? "cancelled" : event.stopReason };
       const held = facts.limit ?? (signedOutStop(facts.stopReason, failureDetail) ? "signed-out" as const : undefined); // a limit or a sign-out: one incident a stretch, the person told by its own notice
       cloudSignIn.turnEnded(event.threadId, failed && bot && held === "signed-out" ? (store.projectBotForTask(bot.id, event.threadId) ?? bot).modelSelection.instanceId : null);
-      const fileIncident = () => { if (broken && (!held || limitTakeover.firstIncident(broken.id, broken.modelSelection, held, facts.limitResetsAt))) reportIncident({ kind: "failed", bot: broken, threadId: event.threadId, detail: failureDetail, facts, notified: Boolean(held) }); }; if (failed && bot && !coordinator.assignerOf(event.threadId)) continueAfterLimit.turnStopped(bot.id, event.threadId, facts);
-      let directSettled = () => {}; const settledDirect = new Promise<void>((resolve) => { directSettled = resolve; }); const resumeWait = failed && bot && held === "signed-out" && event.unsent && ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? signInWait(store, bot.id, event.threadId, directRequestOwners.get(event.threadId)?.messageId, turnTriggers.get(event.threadId), Date.now()) : null; if (failed && bot) { const settledAll = Promise.all([settledDirect, directTurnDispatchClaims.released(event.threadId)]); const switched = quotaSwitch.turnFailed(bot, event, internal, settledAll); if (resumeWait) void Promise.all([settledAll, switched]).then(() => signInResume.waiting(resumeWait)); }
+      const fileIncident = () => { if (broken && (!held || limitTakeover.firstIncident(broken.id, broken.modelSelection, held, facts.limitResetsAt))) reportIncident({ kind: "failed", bot: broken, threadId: event.threadId, detail: failureDetail, facts, notified: Boolean(held) }); };
+      let directSettled = () => {}; const settledDirect = new Promise<void>((resolve) => { directSettled = resolve; }); const resumeWait = failed && bot && held === "signed-out" && event.unsent && ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? signInWait(store, bot.id, event.threadId, directRequestOwners.get(event.threadId)?.messageId, turnTriggers.get(event.threadId), Date.now()) : null; if (failed && bot) { const settledAll = Promise.all([settledDirect, directTurnDispatchClaims.released(event.threadId)]); const switched = quotaSwitch.turnFailed(bot, event, internal, settledAll); if (!coordinator.assignerOf(event.threadId)) void continueAfterLimit.turnStopped(bot.id, event.threadId, facts, ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? activityNotice : undefined, switched.then(message => message !== null)); if (resumeWait) void Promise.all([settledAll, switched]).then(() => signInResume.waiting(resumeWait)); }
       else if (bot && event.ok) { quotaSwitch.turnSucceeded(bot, event.threadId); setupRecovery.succeeded(bot.id, event.threadId, { replayed, stopped }); }
       if (bot && event.ok && !stopped && completedTurnId && !routineRun && !coordinator.assignerOf(event.threadId)) askCards.ownQuestion(bot.id, event.threadId, completedTurnId);
       const lastReported = turnUsage.get(event.threadId);
@@ -6918,18 +6918,12 @@ function drainQueuedSendsNow() {
   );
 }
 
-function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp, mentions?: string[], apps?: string[], tagAnswers?: true, immediate = false) {
-  return deliverDirect({
-    state: {
-      atCapacity: botAtThreadCapacity(botId, threadId),
-      threadBusy: threadBusy(botId, threadId),
-      groupTurn: roomTurnHolds(activeGroupTurnForBot(botId, threadId), threadId, true),
-      parksBehindCoordination: parksBehindCoordination(botId, threadId),
-    },
-    start: startTurn, why: waitWords.queued,
-    prompt: () => (app?.context ?? "") + appMentionPrompt(apps) + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))),
-  }, { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers }, immediate);
-}
+const { directDelivery, startOrQueueDirectMessage } = createDirectDelivery({
+  atCapacity: botAtThreadCapacity, threadBusy, parksBehindCoordination,
+  groupTurn: (botId, threadId) => roomTurnHolds(activeGroupTurnForBot(botId, threadId), threadId, true),
+  start: startTurn, why: waitWords.queued,
+  prompt: ({ app, apps, threadId, sender, text, dataContext, replyTo }) => (app?.context ?? "") + appMentionPrompt(apps) + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))),
+});
 
 function directSendRefusal(botId: string, threadId: string, alreadyStored = false): DirectSendRefused | null { const restarting = alreadyStored ? null : restartHold.refusal(); if (restarting) return new DirectSendRefused(409, { error: restarting, code: "restarting" }); const standIn = store.standIns.get(botId); if (standIn) return new DirectSendRefused(409, { error: botMoveRefusal(standIn)!, code: "moved" });
   try {
@@ -7265,6 +7259,7 @@ async function beginTurn(
     dataContext?: DataContext; mentions?: string[]; /** Slugs of the connected apps the person @-tagged in this message. */ apps?: string[];
     /** The person let the teammates this message tags answer in this one-to-one chat themselves. */ tagAnswers?: true;
     app?: DirectApp;
+    onDispatch?: (accepted: boolean) => void;
     onDispatchError?: (message: string) => void;
     compactOnly?: boolean;
     attemptedRecoveryModels?: ModelSelection[]; recoveryLimits?: RecoveryLimit[];
@@ -7406,6 +7401,7 @@ async function beginTurn(
     store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), "server.teammates.answerPassed"), ok: true } });
     opts?.onTurnSettled?.();
     queueMicrotask(drainQueuedSends);
+    opts?.onDispatch?.(false);
     return userMessage;
   }
   const setupLine = takeSetupRequest(store, { botId: bot.id, threadId, line: userMessage, person: personLine, editedFrom: opts?.editedMessageId, mounted: instance.adapter.capabilities.agentsMcp === true }); if (setupLine) { userMessage = setupLine; providerText = setupTurnText(setupLine, usesNativeImageInput); } if (quickModel && !opts?.cardContinuation && userMessage.quickModel !== quickModel) userMessage = store.patchMessage(threadId, userMessage.id, { quickModel }) ?? userMessage;
@@ -7484,7 +7480,7 @@ async function beginTurn(
   turnUsage.delete(threadId);
   turnContext.delete(threadId);
 
-  void (async () => { let promptDispatched = false;
+  void (async () => { let promptDispatched = false, forwarded = false;
     try {
       if (startsRoot) opts?.onGoalRoot?.(dispatchClaimId);
       const setup = perf.setupClock(); await foreignTurns.get(dispatchClaimId)?.noted;
@@ -8319,6 +8315,7 @@ async function beginTurn(
             await startTurn(bot.id, text, { ...opts, threadId, userMessage, editedMessageId: undefined,
               recoveryLimits: policy.limits, attemptedRecoveryModels: recoveryAttempts(opts?.attemptedRecoveryModels, failedSelection, backup) });
             // The backup now owns these callbacks: publish no failed result and release no queued receipt in between.
+            forwarded = true;
             directFollowupSettlers.delete(dispatchClaimId);
             return;
           } catch (failure) {
@@ -8335,7 +8332,7 @@ async function beginTurn(
         turnSucceeded: false,
         tool: cloudSignIn.refusedAtStart(failedTurnTool(message, { ...(promptDispatched ? {} : { unsent: true }), ...(e instanceof PlaceUnavailableError ? { place: e.row } : e instanceof TurnUsageLimitRefusedError ? { limitResetsAt: e.resetsAt } : e instanceof TurnAuthenticationRefusedError ? { setup: true } : {}), text: startFailureText(e) }), e, instanceId),
       });
-      const personTurn = opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation; if (personTurn && refusedFlags && !opts?.coordination && !directRequestOwners.get(threadId)?.stopped) continueAfterLimit.turnStopped(bot.id, threadId, refusedFlags); const told = personTurn && takeoverScope === "signed-out" ? limitTakeover.tell(bot, bot.modelSelection, { scope: "signed-out" }) : null; // a limit or a sign-out is heard once a stretch, not once a turn
+      const personTurn = opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation; if (personTurn && refusedFlags && !opts?.coordination && !directRequestOwners.get(threadId)?.stopped) void continueAfterLimit.turnStopped(bot.id, threadId, refusedFlags, ownRequest(directRequestOwners.get(threadId), undefined, false) ? activityNotice : undefined); const told = personTurn && takeoverScope === "signed-out" ? limitTakeover.tell(bot, bot.modelSelection, { scope: "signed-out" }) : null; // a limit or a sign-out is heard once a stretch, not once a turn
       if (told) { const row = store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${told}`, ok: true, setup: true } }); void signInResume.noticed({ instanceId: bot.modelSelection.instanceId, threadId, messageId: row.id, at: row.at }); }
       if (personTurn && (!takeoverScope || limitTakeover.firstIncident(bot.id, bot.modelSelection, takeoverScope, e instanceof TurnUsageLimitRefusedError ? e.resetsAt : undefined))) {
         if (!told) notify(
@@ -8348,6 +8345,8 @@ async function beginTurn(
       opts?.onDispatchError?.(message);
       // A dispatch failure emits no turn.completed, so drain here or the queue behind this turn strands.
       drainQueuedSends(); if (waits) void signInResume.waiting(waits);
+    } finally {
+      if (!forwarded) opts?.onDispatch?.(promptDispatched);
     }
   })();
   return userMessage;
@@ -8507,7 +8506,7 @@ const automationDestinations = createAutomationDestinations({ store, mainThread:
   cloud: CLOUD_HOME ? { owner: CLOUD_OWNER_KEY!, personal: !CLOUD_TEAM, opener: (id, routine) => (routine && teamRoutines.opener(routine)) || routineOpener(id), reportFromOthers: cloudReportFromOthers, opened: (threadId, person) => threadStarters.set(threadId, person) } : null });
 const routineModelChecks: RoutineModelChecks = { check: (raw) => checkedModelSelection(raw), bot: (botId) => store.bot(botId), engineSwitchNeedsAsk };
 routines = new RoutineManager({
-  restartCut: restartCutStop({ dataDir: DATA_DIR, lines: (threadId) => store.activePath(threadId) }), emit: (payload) => { broadcast(payload); starterRoutineWake?.emitted(payload); }, limitResetAt: (engine) => limitClock.resetAt(engine),
+  restartCut: restartCutStop({ dataDir: DATA_DIR, lines: (threadId) => store.activePath(threadId) }), emit: (payload) => { broadcast(payload); starterRoutineWake?.emitted(payload); }, limitResetAt: (engine) => limitClock.resetAt(engine), limitResetWarning: engine => runsOnOwnSubscription(engine) ? serverLine(appLanguage(), "server.routines.personalReset") : undefined,
   checks: routineScriptChecks(proactive.checks, {
     port: PORT, begin: (threadId) => beginInternalCapabilityGeneration(threadId), revoke: revokeInternalCapabilityGeneration, release: releaseTurnResources,
     mint: mintInternalCapability, browserIntegration, bot: (id) => store.bot(id), workspaceDir, team: CLOUD_TEAM !== null, toolkits: async () => Object.keys(await composio.connectedServices(cfg)),
@@ -9252,7 +9251,7 @@ const approvalBus: YourComputerBus = { store, notify };
 
 // A bot resets a stuck cloud computer: its own, or as a Chief one of a bot it manages; Settings' reset, at once.
 const cloudComputerResets = createCloudComputerResetAsks({ language: threadLanguage, store, refusal: (from, target) => target.id !== from.id && !(chiefLevel(from) && canManage(from, target)) ? "You can ask to reset only your own cloud computer; a Chief of Staff can also ask for a bot in a department it manages." : noOwnCloudComputer(target, boat.boatConfigured(cfg), Boolean(inheritedTeamComputer(target))), computer: async (botId) => (await ownCloudComputer(cfg, botId, managedBoatOwners()))?.boxId ?? null, reset: async (botId, boxId) => { if (boatLifecycleBusyBots.has(botId)) throw Object.assign(new Error("this bot's cloud computer is being changed — wait for it to finish"), { status: 409 }); return resetBotCloudComputer(cfg, botId, managedBoatOwners(), (instance) => { if (computerProviderConfigTransitions.has("box")) throw Object.assign(new Error(providerTransitionMessage("box")), { status: 409 }); workspaceMaintenance.assertAvailable(); return claimManagedBoatMutation(instance); }, boxId); } });
-const { quotaSwitch, harnessCardOutcome } = createQuotaSwitchHost({ signedOutNotice: (threadId, instanceId, row) => void signInResume.noticed({ instanceId, threadId, messageId: row.id, at: row.at }), store, coordinator, registry, turnStops, hostedModels, providerConfigs, policyModelRefusal, checkedTaskModelSwitch, threadBusy, directRequestOwners, startOrQueueDirectMessage, takeover: limitTakeover, ownCards: (requestId, behavior) => computerAsks?.asks.answer(requestId, behavior) ?? false });
+const { quotaSwitch, harnessCardOutcome } = createQuotaSwitchHost({ signedOutNotice: (threadId, instanceId, row) => void signInResume.noticed({ instanceId, threadId, messageId: row.id, at: row.at }), store, coordinator, registry, turnStops, hostedModels, providerConfigs, policyModelRefusal, checkedTaskModelSwitch, threadBusy, directRequestOwners, directDelivery, takeover: limitTakeover, ownCards: (requestId, behavior) => computerAsks?.asks.answer(requestId, behavior) ?? false });
 
 // Consent cards live only in memory: settle every card still open on disk, or it locks the composer forever.
 {

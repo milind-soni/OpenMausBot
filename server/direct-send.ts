@@ -142,9 +142,10 @@ export class DirectSendRefused extends Error {
   }
 }
 
-type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "app" | "mentions" | "apps" | "tagAnswers"> & {
+export type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "app" | "mentions" | "apps" | "tagAnswers"> & {
   replyTo?: ReplyTarget;
   trigger?: UsageTrigger;
+  onDispatch?: (accepted: boolean) => void;
 };
 
 interface DirectHost {
@@ -173,6 +174,33 @@ export async function deliverDirect(host: DirectHost, line: DirectLine, immediat
     });
     return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, reason: decision.reason, why: host.why(threadId, decision.reason) };
   }
-  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, allowRoomTurnElsewhere: true });
+  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, onDispatch: line.onDispatch, allowRoomTurnElsewhere: true });
   return { ok: true as const, threadId, message };
+}
+
+export function createDirectDelivery(host: Pick<DirectHost, "start" | "why"> & {
+  atCapacity(botId: string, threadId: string): boolean;
+  threadBusy(botId: string, threadId: string): boolean;
+  groupTurn(botId: string, threadId: string): boolean;
+  parksBehindCoordination(botId: string, threadId: string): boolean;
+  prompt(line: DirectLine): string;
+}) {
+  function directDelivery(line: DirectLine, immediate = false) {
+    const { botId, threadId } = line;
+    return deliverDirect({
+      state: {
+        atCapacity: host.atCapacity(botId, threadId),
+        threadBusy: host.threadBusy(botId, threadId),
+        groupTurn: host.groupTurn(botId, threadId),
+        parksBehindCoordination: host.parksBehindCoordination(botId, threadId),
+      },
+      start: host.start, why: host.why,
+      prompt: () => host.prompt(line),
+    }, line, immediate);
+  }
+
+  function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp, mentions?: string[], apps?: string[], tagAnswers?: true, immediate = false) {
+    return directDelivery({ botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers }, immediate);
+  }
+  return { directDelivery, startOrQueueDirectMessage };
 }
