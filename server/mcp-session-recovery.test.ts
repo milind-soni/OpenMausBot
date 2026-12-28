@@ -103,9 +103,10 @@ class SessionServer {
   }
 
   private wake(waiters: Array<{ count: number; resolve: () => void }>, count: number): void {
-    for (const waiter of [...waiters]) {
+    for (let index = waiters.length - 1; index >= 0; index -= 1) {
+      const waiter = waiters[index]!;
       if (count < waiter.count) continue;
-      waiters.splice(waiters.indexOf(waiter), 1);
+      waiters.splice(index, 1);
       waiter.resolve();
     }
   }
