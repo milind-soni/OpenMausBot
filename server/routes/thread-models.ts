@@ -16,6 +16,7 @@ export interface ThreadModelRouteDeps {
   } | null | undefined;
   busy(botId: string, threadId: string): boolean;
   follow(botId: string, threadIds: string[]): string[];
+  forgetRestores(threadIds: readonly string[]): void;
   /** On a Cloud home, only its owner. */
   mayChangeModel(auth: RequestAuth): boolean;
   reply(botId: string): unknown;
@@ -46,6 +47,7 @@ export function createThreadModelRoutes(deps: ThreadModelRouteDeps): RouteHandle
       task.modelSelection !== undefined && !sameModelSelection(task.modelSelection, bot.modelSelection));
     const busy = own.filter((task) => deps.busy(bot.id, task.threadId));
     const switched = deps.follow(bot.id, own.filter((task) => !busy.includes(task)).map((task) => task.threadId));
+    if (switched.length) deps.forgetRestores(switched);
     return json(res, 200, { switched: switched.length, busy: busy.length, bot: deps.reply(bot.id) });
   };
 }

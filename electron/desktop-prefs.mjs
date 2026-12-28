@@ -79,7 +79,6 @@ function parse(raw) {
     ...(updatesConsent ? { updatesConsent } : {}),
     ...(typeof record.talkShortcut === "boolean" ? { talkShortcut: record.talkShortcut } : {}),
     ...(isTalkKey(record.talkKey) ? { talkKey: record.talkKey } : {}),
-    ...(typeof record.railHidden === "boolean" ? { railHidden: record.railHidden } : {}),
     ...(typeof record.windowFrame === "boolean" ? { windowFrame: record.windowFrame } : {}),
     ...(isZoomStep(record.zoom) ? { zoom: record.zoom } : {}),
     ...(typeof record.autoUpdates === "boolean" ? { autoUpdates: record.autoUpdates } : {}),
@@ -200,12 +199,6 @@ export function createDesktopPrefs({ read, write }) {
     setQuickAsksChat(server, chat) {
       const parsed = typeof server === "string" ? parseChat(chat) : null;
       if (parsed) save({ ...current(), quickAsks: { ...current().quickAsks, [server]: parsed } });
-    },
-    /** The window's rail of places is shown until the person hides it. */
-    railHidden: () => current().railHidden === true,
-    setRailHidden(hidden) {
-      const railHidden = hidden === true;
-      if ((current().railHidden === true) !== railHidden) save({ ...current(), railHidden });
     },
     /** The window draws its own frame until the person turns it off. */
     windowFrame: () => current().windowFrame !== false,

@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud ตรวจไม่ได้ว่าขีดจำกัด Claude ส่วนตัวของคุณจะรีเซ็ตเมื่อใด โปรดเลือกเวลา",
   "settings.remoteShortcut.unavailable": "Mac เครื่องนี้ไม่สามารถเปลี่ยนปุ่มลัดนี้ผ่านการเชื่อมต่อปัจจุบันได้",
   "native.update.restartDeferred": "พักการเริ่มใหม่ไว้ รอให้แชตเสร็จก่อนเริ่มแอปใหม่เพื่อลองอีกครั้ง",
   "chat.emailDraft.openInGmail": "เปิดใน Gmail",
@@ -13216,7 +13217,7 @@
   "githubSignIn.source.token": "ใช้ token ที่คุณวาง",
   "githubSignIn.orgs": "องค์กร: {orgs}",
   "githubSignIn.manage": "จัดการบน GitHub",
-  "githubSignIn.cliReason": "นี่คือการลงชื่อเข้าใช้ GitHub CLI ของคุณเอง ออกจากระบบในเทอร์มินัลด้วย gh auth logout",
+  "githubSignIn.cliReason": "นี่คือการลงชื่อเข้าใช้ GitHub CLI ของคุณเอง ออกจากระบบในเทอร์มินัลด้วย gh auth logout บอทที่เรียกใช้ gh อาจต้องลงชื่อเข้าใช้แยกต่างหาก",
   "githubSignIn.invalid": "การลงชื่อเข้าใช้ GitHub ใช้ไม่ได้แล้ว บอทจะ push ไม่ได้จนกว่าคุณจะเชื่อมต่ออีกครั้ง",
   "githubSignIn.refused": "เริ่มการลงชื่อเข้าใช้ GitHub ใหม่ที่นี่ไม่ได้",
   "githubSignIn.pasteInstead": "วาง token แทน",

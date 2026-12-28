@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud не може визначити час скидання вашого особистого ліміту Claude. Виберіть час.",
   "settings.remoteShortcut.unavailable": "На цьому Mac не можна змінити це сполучення клавіш через поточне з’єднання.",
   "native.update.restartDeferred": "Перезапуск відкладено. Дочекайтеся завершення чатів, а потім перезапустіть застосунок і спробуйте ще раз.",
   "room.topics": "Теми",
@@ -5485,7 +5486,7 @@
   "githubSignIn.source.token": "Використовується вставлений вами токен",
   "githubSignIn.orgs": "Організації: {orgs}",
   "githubSignIn.manage": "Керувати на GitHub",
-  "githubSignIn.cliReason": "Це вхід вашого власного GitHub CLI. Вийти з нього можна в терміналі командою gh auth logout.",
+  "githubSignIn.cliReason": "Це вхід вашого власного GitHub CLI. Вийти з нього можна в терміналі командою gh auth logout. Боту, який запускає gh, може знадобитися окремий вхід.",
   "githubSignIn.invalid": "Вхід у GitHub перестав працювати. Боти не зможуть надсилати зміни, доки ви не підключитеся знову.",
   "githubSignIn.refused": "Тут не можна почати новий вхід у GitHub.",
   "githubSignIn.pasteInstead": "Вставити токен",

@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud では個人の Claude の利用上限がリセットされる時刻を検出できません。時刻を指定してください。",
   "settings.remoteShortcut.unavailable": "現在の接続では、このMacでこのショートカットを変更できません。",
   "native.update.restartDeferred": "再起動を保留しました。チャットが終わってからアプリを再起動して、もう一度お試しください。",
   "native.voice.missing": "音声入力を停止しました。設定で詳細モードをオンにしてから、音声設定で別の認識エンジンを選んでください。",
@@ -13538,7 +13539,7 @@
   "githubSignIn.source.token": "貼り付けたトークンを使用",
   "githubSignIn.orgs": "組織: {orgs}",
   "githubSignIn.manage": "GitHub で管理",
-  "githubSignIn.cliReason": "これはあなた自身の GitHub CLI のサインインです。ターミナルで gh auth logout を実行してサインアウトしてください。",
+  "githubSignIn.cliReason": "これはあなた自身の GitHub CLI のサインインです。ターミナルで gh auth logout を実行してサインアウトしてください。gh を実行するボットには別途サインインが必要な場合があります。",
   "githubSignIn.invalid": "GitHub のサインインが無効になりました。もう一度接続するまで、ボットはプッシュできません。",
   "githubSignIn.refused": "ここでは新しい GitHub サインインを開始できません。",
   "githubSignIn.pasteInstead": "代わりにトークンを貼り付ける",

@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud 無法偵測個人 Claude 用量上限何時重設。請選擇具體時間。",
   "settings.remoteShortcut.unavailable": "在目前的連線下，這台 Mac 無法更改此快速鍵。",
   "native.update.restartDeferred": "已暫緩重新啟動。請等聊天結束後再重新啟動應用程式並重試。",
   "native.voice.missing": "聽寫已停止。請在設定中開啟進階模式，再到語音設定選擇其他辨識引擎。",
@@ -11036,7 +11037,7 @@
   "githubSignIn.source.token": "使用你貼上的權杖",
   "githubSignIn.orgs": "組織：{orgs}",
   "githubSignIn.manage": "在 GitHub 上管理",
-  "githubSignIn.cliReason": "這是你自己的 GitHub CLI 登入。請在終端機執行 gh auth logout 登出。",
+  "githubSignIn.cliReason": "這是你自己的 GitHub CLI 登入。請在終端機執行 gh auth logout 登出。執行 gh 的機器人可能需要另外登入。",
   "githubSignIn.invalid": "GitHub 登入已失效。重新連線之前，機器人無法推送。",
   "githubSignIn.refused": "無法在此處開始新的 GitHub 登入。",
   "githubSignIn.pasteInstead": "改為貼上權杖",

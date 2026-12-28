@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud không thể xác định khi nào hạn mức Claude cá nhân của bạn được đặt lại. Hãy chọn giờ.",
   "settings.remoteShortcut.unavailable": "Máy Mac này không thể thay đổi phím tắt này qua kết nối hiện tại.",
   "native.update.restartDeferred": "Đã hoãn khởi động lại. Hãy đợi các cuộc trò chuyện kết thúc rồi khởi động lại ứng dụng để thử lại.",
   "room.topics": "Chủ đề",
@@ -7364,7 +7365,7 @@
   "githubSignIn.source.token": "Đang dùng token bạn đã dán",
   "githubSignIn.orgs": "Tổ chức: {orgs}",
   "githubSignIn.manage": "Quản lý trên GitHub",
-  "githubSignIn.cliReason": "Đây là phiên đăng nhập GitHub CLI của riêng bạn. Đăng xuất trong terminal bằng gh auth logout.",
+  "githubSignIn.cliReason": "Đây là phiên đăng nhập GitHub CLI của riêng bạn. Đăng xuất trong terminal bằng gh auth logout. Bot chạy gh có thể cần đăng nhập riêng.",
   "githubSignIn.invalid": "Đăng nhập GitHub đã ngừng hoạt động. Bot không thể đẩy cho đến khi bạn kết nối lại.",
   "githubSignIn.refused": "Không thể bắt đầu đăng nhập GitHub mới tại đây.",
   "githubSignIn.pasteInstead": "Dán token thay thế",

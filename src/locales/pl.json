@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud nie wykrywa momentu odnowienia Twojego osobistego limitu Claude. Wybierz godzinę.",
   "settings.remoteShortcut.unavailable": "Na tym Macu nie można zmienić tego skrótu przy obecnym połączeniu.",
   "native.update.restartDeferred": "Wstrzymano ponowne uruchomienie. Poczekaj na zakończenie czatów, a potem uruchom aplikację ponownie i spróbuj jeszcze raz.",
   "room.topics": "Tematy",
@@ -8339,7 +8340,7 @@
   "githubSignIn.source.token": "Używa wklejonego tokena",
   "githubSignIn.orgs": "Organizacje: {orgs}",
   "githubSignIn.manage": "Zarządzaj na GitHubie",
-  "githubSignIn.cliReason": "To logowanie Twojego własnego GitHub CLI. Wyloguj się w terminalu poleceniem gh auth logout.",
+  "githubSignIn.cliReason": "To logowanie Twojego własnego GitHub CLI. Wyloguj się w terminalu poleceniem gh auth logout. Bot uruchamiający gh może wymagać osobnego logowania.",
   "githubSignIn.invalid": "Logowanie do GitHuba przestało działać. Boty nie mogą wysyłać zmian, dopóki nie połączysz ponownie.",
   "githubSignIn.refused": "Tutaj nie można rozpocząć nowego logowania do GitHuba.",
   "githubSignIn.pasteInstead": "Wklej token",

@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { json, readBody } from "../harness/http.ts";
@@ -71,6 +72,30 @@ it("registers, uploads in parts, lists, serves a range, deletes and restores", a
   expect((await call("POST", "/api/sync/trash/restore", { entryId: entry.id })).body).toEqual({ folderId: id, path: "a.txt" });
   expect((await call("DELETE", `/api/sync/folders/${id}?keepCloudCopy=1`)).status).toBe(204);
   expect((await call("GET", "/api/sync")).body.folders).toEqual([]);
+});
+
+it("restores a deleted file only from a folder the session may see", async () => {
+  const id = (await call("POST", "/api/sync/folders", { computerId: PC, computerName: "PC", pcPath: "/p", name: "P" })).body.folder.id;
+  const upload = async (text: string) => {
+    const { uploadId } = (await call("POST", `/api/sync/folders/${id}/uploads`, { path: "a.txt", size: text.length, sha256: sha(text), baseSha256: null })).body;
+    await call("PUT", `/api/sync/uploads/${uploadId}?offset=0`, new TextEncoder().encode(text));
+    return call("POST", `/api/sync/uploads/${uploadId}/commit`);
+  };
+  await upload("one");
+  expect((await call("POST", `/api/sync/folders/${id}/ops`, { ops: [{ op: "delete", path: "a.txt", baseSha256: sha("one") }] })).body).toEqual({ results: [{ ok: true }] });
+  const [entry] = (await call("GET", "/api/sync/trash")).body.entries;
+  routes.showFolders(() => (folder) => folder !== id);
+  expect((await call("GET", "/api/sync/trash")).body.entries).toEqual([]);
+  expect(await call("POST", "/api/sync/trash/restore", { entryId: entry.id })).toEqual({ status: 404, body: { error: "no such deleted file" }, headers: expect.anything() });
+  routes.showFolders(() => () => true);
+  expect((await call("GET", "/api/sync/trash")).body.entries.map((one: { id: string }) => one.id)).toEqual([entry.id]);
+  // The list shows the newest 200. An older one still comes back by its id.
+  const db = new DatabaseSync(join(home, ".openmausbot", "sync", "index.db"));
+  const add = db.prepare("INSERT INTO trash (id, folder, path, size, deleted_at) VALUES (?, ?, ?, 1, ?)");
+  for (let n = 0; n < 200; n += 1) add.run(`newer-${n}`, id, `newer-${n}.txt`, entry.deletedAt + 1 + n);
+  db.close();
+  expect((await call("GET", "/api/sync/trash")).body.entries.map((one: { id: string }) => one.id)).not.toContain(entry.id);
+  expect((await call("POST", "/api/sync/trash/restore", { entryId: entry.id })).body).toEqual({ folderId: id, path: "a.txt" });
 });
 
 it("a bot's folder of someone else's chat answers as missing under any spelling of its id, and follows who may see it", async () => {

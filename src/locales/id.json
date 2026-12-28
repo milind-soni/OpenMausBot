@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "Team Cloud tidak dapat mendeteksi kapan batas Claude pribadi Anda direset. Pilih waktu.",
   "settings.remoteShortcut.unavailable": "Mac ini tidak bisa mengubah pintasan ini melalui koneksi saat ini.",
   "native.update.restartDeferred": "Mulai ulang dijeda. Tunggu hingga obrolan selesai sebelum memulai ulang aplikasi untuk mencoba lagi.",
   "routines.eventSchedule": "Saat ada peristiwa",
@@ -14302,7 +14303,7 @@
   "githubSignIn.source.token": "Menggunakan token yang Anda tempel",
   "githubSignIn.orgs": "Organisasi: {orgs}",
   "githubSignIn.manage": "Kelola di GitHub",
-  "githubSignIn.cliReason": "Ini adalah sesi masuk CLI GitHub milik Anda sendiri. Keluar dari sesi ini di terminal dengan gh auth logout.",
+  "githubSignIn.cliReason": "Ini adalah sesi masuk CLI GitHub milik Anda sendiri. Keluar dari sesi ini di terminal dengan gh auth logout. Bot yang menjalankan gh mungkin perlu masuk secara terpisah.",
   "githubSignIn.invalid": "Proses masuk GitHub berhenti berfungsi. Bot tidak dapat push sampai Anda menghubungkannya lagi.",
   "githubSignIn.refused": "Proses masuk GitHub baru tidak dapat dimulai di sini.",
   "githubSignIn.pasteInstead": "Tempel token sebagai gantinya",
