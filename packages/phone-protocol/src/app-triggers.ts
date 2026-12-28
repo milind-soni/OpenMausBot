@@ -39,6 +39,8 @@ export interface AppTrigger {
   botId: string;
   runOn: RoutineRunOn;
   enabled: boolean;
+  /** A guided recipe stays off until its first test event is delivered. */
+  verificationPending?: boolean;
   /** Composio toolkit slug, e.g. `gmail`. */
   app: string;
   appName: string;

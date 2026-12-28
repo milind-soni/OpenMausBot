@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 
+import { openBackLayer } from "@/lib/phone-back";
 import { imeComposing } from "@/lib/send-key";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]';
@@ -51,7 +52,9 @@ export function useModalDialog(dialogRef: RefObject<HTMLElement | null>, onClose
       }
     };
     dialog.addEventListener("keydown", onKey);
+    const leave = openBackLayer({ steps: 1, back: () => onCloseRef.current() });
     return () => {
+      leave();
       dialog.removeEventListener("keydown", onKey);
       previousFocus?.focus();
     };

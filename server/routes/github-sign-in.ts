@@ -2,19 +2,23 @@
 //   - off a Team Cloud, the server's one, for its owner or an admin (ownerOrAdmin): a client session gets 403;
 //   - on a Team Cloud, the session's own member's (sessionMember → personKey of their address), so these paths are in
 //     CLIENT_ALLOW; the loopback, a device session and anyone without a membership get 403, and no request ever reaches
-//     another person's or the team's.
+//     another person's or the team's. Where only admins add apps, a member without a sign-in starts none; one who has
+//     one may renew it.
 // No answer ever carries a token. Changes must come from this server's own page.
 import { GITHUB_SIGN_IN_PATH } from "../../shared/github-sign-in.ts";
 import { GithubSignInError, type GithubSignIn } from "../github/sign-in.ts";
 import { personKey } from "../person-key.ts";
 import { fromBrowser, isSameOrigin, ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import type { RuleRefusal } from "../team-rules.ts";
 import { sessionMember } from "./team-phone.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface GithubSignInRouteDeps {
-  signIn: Pick<GithubSignIn, "status" | "start" | "cancel" | "saveToken" | "signOut">;
+  signIn: Pick<GithubSignIn, "status" | "start" | "cancel" | "saveToken" | "signOut" | "signedIn">;
   /** This server is a Team Cloud: each member signs in for themselves. */
   team: boolean;
+  /** Why the team's rules let this person add no new app, or null. */
+  addAppRefusal?(person: string, app: string): RuleRefusal | null;
 }
 
 const ACTIONS = new Set(["start", "cancel", "token", "sign-out"]);
@@ -39,6 +43,8 @@ export function createGithubSignInRoutes(deps: GithubSignInRouteDeps): RouteHand
       return json(res, 403, { error: deps.team ? "Sign in to this team's Cloud to connect your own GitHub." : "Only the owner or an admin of this server can connect GitHub." });
     }
     if (action !== null && fromBrowser(req) && !isSameOrigin(req)) return json(res, 403, { error: "forbidden: cross-origin request" });
+    const refused = (action === "start" || action === "token") && !deps.signIn.signedIn(audience) ? deps.addAppRefusal?.(audience, "GitHub") : null;
+    if (refused) return json(res, 403, refused);
     try {
       switch (action) {
         case null: return json(res, 200, await deps.signIn.status(audience, { check: url.searchParams.get("check") === "1" }));

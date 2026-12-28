@@ -32,6 +32,18 @@ export class WorkspaceBackupMaintenance {
     return () => { this.requests--; };
   }
 
+  /** For a counted request that only waits: `wait` holds no backup or restore up, and one that began meanwhile refuses the
+   * request afterwards as it refuses a new one. */
+  async aside(wait: () => Promise<void>): Promise<void> {
+    this.requests--;
+    try {
+      await wait();
+    } finally {
+      this.requests++;
+    }
+    this.assertAvailable();
+  }
+
   async run<T>(work: () => Promise<T>, hooks: Hooks, keepLocked = false): Promise<T> {
     this.assertAvailable();
     if (this.requests || !hooks.idle()) throw busyRefusal("Wait for bot turns, approvals, sign-ins, and computer actions to finish before backing up or restoring.", hooks);

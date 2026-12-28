@@ -151,3 +151,16 @@ describe("notification routes", () => {
     expect(deps.markRead).not.toHaveBeenCalled();
   });
 });
+
+it("returns only a fresh unread reply visible to this reader, without marking it read", async () => {
+  const reply = { ...sample, at: Date.now(), body: "The result" };
+  const { base, deps } = await serve([reply, { ...reply, id: "n2", threadId: "private" },
+    { ...reply, id: "n3", read: true }, { ...reply, id: "n4", kind: "approval" }, { ...reply, id: "n5", at: 1 }],
+    () => thread => thread !== "private");
+  const read = (id: string) => fetch(`${base}/api/notifications?preview=${id}`);
+  const answer = await read("n1");
+  expect(answer.headers.get("cache-control")).toContain("no-store");
+  expect(await answer.json()).toEqual({ id: "n1", botId: "b1", threadId: "t1", preview: "The result" });
+  for (const id of ["n2", "n3", "n4", "n5", "missing", ""]) expect((await read(id)).status).toBe(404);
+  expect(deps.markRead).not.toHaveBeenCalled();
+});

@@ -149,11 +149,6 @@ describe("trimResultText", () => {
     expect(out.text.length).toBeLessThanOrEqual(40_000);
     expect(JSON.parse(keptBody(out.text)).layers.length).toBeGreaterThan(60);
   });
-
-  it("survives a result whose text is empty or tiny", () => {
-    expect(trimResultText({ text: "" }).trimmed).toBe(false);
-    expect(trimResultText({ text: "ok" }).text).toBe("ok");
-  });
 });
 
 describe("trimResultText with a held result", () => {

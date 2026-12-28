@@ -1,9 +1,11 @@
 import { CURSOR_STATES, type CursorState } from "@/components/CursorAvatar";
 import { botShowsUnread } from "./bot-unread";
 import { lastNonReceipt } from "./receipts";
+import { MAUS_COLORS } from "../../shared/maus-colors";
 import type { MausColor } from "../../shared/wire";
 import type { LocaleKey } from "@/locales";
 
+export { MAUS_COLORS } from "../../shared/maus-colors";
 export { MAUS_COLOR_NAMES, type MausColor } from "../../shared/wire";
 
 export type MausState = CursorState;
@@ -46,21 +48,6 @@ export const STATE_GROUPS = {
     "powering-down",
   ],
 } satisfies Record<string, MausState[]>;
-
-export const MAUS_COLORS = {
-  green: "#009957",
-  blue: "#377FE6",
-  red: "#D94B52",
-  orange: "#E78531",
-  purple: "#8057C8",
-  cyan: "#0EA5C6",
-  pink: "#D84F8B",
-  yellow: "#D8A729",
-  teal: "#01A492",
-  coral: "#E5634E",
-  silver: "#A8ADB4",
-  chrome: "#B3BAC4",
-} satisfies Record<MausColor, string>;
 
 export const MAUS_COLOR_LABEL = {
   green: "mascotColor.green", blue: "mascotColor.blue", red: "mascotColor.red", orange: "mascotColor.orange",

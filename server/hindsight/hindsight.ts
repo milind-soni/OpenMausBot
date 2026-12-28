@@ -34,7 +34,7 @@ type Settings = AppConfig["hindsight"];
 type Fetch = typeof fetch;
 
 /** Beside the key's own saved status: whether it is on, whether it replaces the built-in memory, the bank mode (each only when not the default), and whether Hindsight refused the saved key. */
-export interface HindsightStatus { enabled: boolean; replacesMemory?: true; bank?: "shared"; rejected?: true }
+export interface HindsightStatus { enabled: boolean; configured?: true; replacesMemory?: true; bank?: "shared"; rejected?: true }
 export type HindsightBankMode = "perBot" | "shared";
 /** What a turn needs to call Hindsight: the key, which bank, and whether Hindsight stands in for the bot's own memory. */
 export interface HindsightUse { key: string; bank: HindsightBankMode; replacesMemory: boolean }
@@ -58,22 +58,36 @@ export const bankFor = (botId: string) => `mausbot-${botId.replace(/[^A-Za-z0-9_
 export const HINDSIGHT_SHARED_BANK = "mausbot_shared";
 const bankOf = (use: HindsightUse, botId: string) => (use.bank === "shared" ? HINDSIGHT_SHARED_BANK : bankFor(botId));
 
-/** The key to call Hindsight with: none while it is off, has no key, or Hindsight refused the key. */
+// A keyless bank can only be selected by the server operator, never through a paired client's config.
+function localBank(): string | null {
+  const value = process.env.OMB_HINDSIGHT_LOCAL_URL?.trim();
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (!LOOPBACK.has(url.hostname) || !["http:", "https:"].includes(url.protocol) ||
+      url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+    return url.origin;
+  } catch { return null; }
+}
+
+/** Empty for an explicitly keyless loopback bank, null when unavailable. */
 export function activeHindsightKey(settings: Settings): string | null {
   const key = settings?.key?.trim();
+  if (process.env.OMB_HINDSIGHT_LOCAL_URL !== undefined) return settings?.enabled === true && !key && localBank() ? "" : null;
   return settings?.enabled === true && key && !keyRejected(hindsightApi(), key) ? key : null;
 }
 
 /** How to call Hindsight now, or null while it is off, has no key, or the key was refused. Replacing the built-in memory only counts while Hindsight itself is usable. */
 export function hindsightUse(settings: Settings): HindsightUse | null {
   const key = activeHindsightKey(settings);
-  return key ? { key, bank: settings?.bank === "shared" ? "shared" : "perBot", replacesMemory: settings?.replaceMemory === true } : null;
+  return key !== null ? { key, bank: settings?.bank === "shared" ? "shared" : "perBot", replacesMemory: settings?.replaceMemory === true } : null;
 }
 
 export function hindsightStatus(settings: Settings): HindsightStatus {
   const key = settings?.key?.trim();
   return {
     enabled: settings?.enabled === true,
+    ...(localBank() && !key ? { configured: true as const } : {}),
     ...(settings?.replaceMemory === true ? { replacesMemory: true as const } : {}),
     ...(settings?.bank === "shared" ? { bank: "shared" as const } : {}),
     ...(key && keyRejected(hindsightApi(), key) ? { rejected: true as const } : {}),
@@ -81,14 +95,17 @@ export function hindsightStatus(settings: Settings): HindsightStatus {
 }
 
 async function call(key: string, path: string, init: { method: "GET" | "POST"; body?: unknown }, ms: number, fetchImpl: Fetch): Promise<Response> {
-  const response = await fetchImpl(`${hindsightApi()}${path}`, {
+  const local = process.env.OMB_HINDSIGHT_LOCAL_URL !== undefined;
+  const endpoint = local ? localBank() : hindsightApi();
+  if (!endpoint || (local ? Boolean(key) : !key)) throw new Error("Invalid Hindsight server credentials");
+  const response = await fetchImpl(`${endpoint}${path}`, {
     method: init.method,
-    headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
+    headers: { ...(key && { authorization: `Bearer ${key}` }), accept: "application/json", ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     redirect: "manual",
     signal: AbortSignal.timeout(ms),
   });
-  if (response.status === 401 || response.status === 403) noteKeyRejected(hindsightApi(), key);
+  if (key && (response.status === 401 || response.status === 403)) noteKeyRejected(endpoint, key);
   return response;
 }
 
@@ -179,6 +196,7 @@ function toolReady(use: HindsightUse | null, bot: ToolBot): HindsightToolResult 
 }
 
 function toolFailure(what: string, status: number): HindsightToolResult {
+  if ((status === 401 || status === 403) && localBank()) return { ok: false, error: "The local Hindsight server requires authentication. Ask the server operator to check its configuration." };
   if (status === 401 || status === 403) return { ok: false, error: "Hindsight didn't accept the saved key. Ask the person to add a new one in Settings → Features → External memory." };
   if (status === 402) return { ok: false, error: "Hindsight is out of credits for this account." };
   return { ok: false, error: `Hindsight couldn't ${what} (HTTP ${status}). Try again shortly.` };

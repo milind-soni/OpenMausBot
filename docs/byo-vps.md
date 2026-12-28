@@ -27,7 +27,7 @@ host. To move the whole server to a VPS, use [Deploy on a VPS](deploy-vps.md).
   and never fall back to this computer's own desktop when the VPS cannot be reached.
 - Interactive **Take control** locally or from a paired desktop client: the Computer panel's picture becomes the
   live desktop. The host binds noVNC only to a random `127.0.0.1` port, closes the tunnel soon after you hand control
-  back, and never publishes VNC on the VPS. A paired client
+  back, and never publishes VNC on a public address of the VPS. A paired client
   receives a short-lived, device-scoped relay through managed HTTPS or Tailscale only after **Cloud desktop
   access** is enabled for that device on the host.
 
@@ -36,7 +36,9 @@ host. To move the whole server to a VPS, use [Deploy on a VPS](deploy-vps.md).
 - **Locally:** a `docker` CLI, version 18.09 or newer (that is when `docker -H ssh://` shipped). The Docker
   daemon does not need to run locally — only the CLI is used; install it with the one line for your platform
   below.
-- **On the VPS:** a running Docker daemon (`dockerd`) on x86_64 or arm64 Linux.
+- **On the VPS:** a running Docker daemon (`dockerd`) on x86_64 or arm64 Linux. An SSH server that forwards only to
+  `127.0.0.1`, such as a Docker cloud sandbox's, needs Docker Engine 28 or newer for the live desktop (see
+  [Security](#security)).
 - **The SSH user** must be in the `docker` group on the VPS, so `docker info` works without sudo.
 
 Be clear-eyed about that last point: membership in the `docker` group is root-equivalent on that machine.
@@ -176,9 +178,14 @@ internet, so firewall the machine: its SSH and Docker ports should accept connec
 
 ## Security
 
-- **No public ports.** The managed container is created with no published ports, and OpenMausBot refuses to
-  use a container that publishes any — the check runs before every attach, not just at creation. Live view
-  reaches the container's private bridge address through SSH and is loopback-only on your computer.
+- **No public ports.** OpenMausBot refuses to use a container that publishes a port, except the noVNC viewer's on the
+  VPS's own `127.0.0.1` — the check runs before every attach, not just at creation. With Docker Engine 28 or newer on
+  the VPS, a new container publishes the viewer there, on a random port, and the live view forwards over SSH to it.
+  Older engines let other machines on the VPS's network segment reach such a port, so there, and with a container
+  created before, nothing is published and the forward goes to the container's private bridge address. Either way the
+  live view is loopback-only on your computer. If the SSH server refuses to forward to the private address, remove the
+  desktop and create it again on Docker 28 or newer; that deletes the files in it, so copy them out first. OpenMausBot
+  0.1.218 and older refuse a container that publishes the viewer.
 - **Firewall the VPS to SSH only**, ideally from your IP. Nothing OpenMausBot does needs any other inbound
   port open, so anything else open is pure attack surface.
 - **Nothing sensitive is stored.** The only thing OpenMausBot persists is the alias name itself

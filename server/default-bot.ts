@@ -98,13 +98,13 @@ export type DefaultBotIntro = (bot: BotRecord) => Omit<Message, "id" | "at">;
 export function createDefaultBot(store: DefaultBotStore, options: { person?: string; team?: string | null; chief?: (id: string) => void; intro?: DefaultBotIntro; opened?: (bot: BotRecord) => void } = {}): BotRecord {
   const person = options.person?.trim().toLowerCase() ?? "";
   const taken = new Set(person ? [] : store.bots.map((bot) => bot.name.trim().toLowerCase()));
-  const created = store.createBot({
+  const mark = person ? { person } : {};
+  const bot = store.createBot({
     name: takeImportName(DEFAULT_BOT_NAME, taken),
     color: DEFAULT_BOT_COLOR,
     ...(person ? { visibility: { people: [person] } } : {}),
-  }, { seedMessages: false, beforeShown: (made) => options.opened?.({ ...made, defaultBot: person ? { person } : {} }) });
-  options.chief?.(created.id);
-  const bot = store.patchBot(created.id, { defaultBot: person ? { person } : {} }) ?? created;
+  }, { seedMessages: false, settle: (made) => { made.defaultBot = mark; }, beforeShown: (made) => options.opened?.(made) });
+  options.chief?.(bot.id);
   store.appendMessage(bot.threadId, options.intro?.(bot) ?? helperIntroMessage(bot, options.team));
   return bot;
 }

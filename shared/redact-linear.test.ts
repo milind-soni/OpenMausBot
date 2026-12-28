@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
+import { expectLinearGrowth } from "../server/testing/growth.ts";
 import { maskValueAtEnd, redactSecretsInPrefix, redactSecretsInText } from "./redact.ts";
 
 const MB = 1_048_576;
@@ -31,6 +32,12 @@ describe("redactSecretsInText on large text", () => {
       expect(out.length).toBeGreaterThan(0);
     });
   }
+
+  it("takes time in proportion to the text: many secrets of different kinds", () => {
+    // Each pattern adds its spans between the ones before it, which moved the whole list for every span.
+    const line = "--token abc a_key=v http://u:p@h token=abcdefgh1 ";
+    expectLinearGrowth(redactSecretsInText, (size) => line.repeat(size / line.length), 150_000);
+  });
 
   it("still masks what it masked before, the blob around it unchanged", () => {
     const blob = plainBlob(300_000);

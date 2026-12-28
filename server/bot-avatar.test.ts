@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   avatarCropRadius,
   botAvatarProfile,
-  botAvatarCropSchema,
   botAvatarUrlFromStoredPath,
   botAvatarUrlSchema,
   clampAvatarFocus,
@@ -11,13 +10,6 @@ import {
 } from "../shared/bot-avatar.ts";
 
 describe("bot avatar profile schema", () => {
-  it("accepts the four supported display shapes", () => {
-    for (const crop of ["mascot", "circle", "rounded", "square"]) {
-      expect(botAvatarCropSchema.parse(crop)).toBe(crop);
-    }
-    expect(botAvatarCropSchema.safeParse("hexagon").success).toBe(false);
-  });
-
   it("only accepts app-owned raster attachments", () => {
     expect(botAvatarUrlSchema.parse("/api/attachments/123e4567-e89b-12d3-a456-426614174000.webp"))
       .toContain("/api/attachments/");

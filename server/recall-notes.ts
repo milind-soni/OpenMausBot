@@ -185,11 +185,16 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
     .map(({ note, matched, tokens, score }) => ({ note, matched, tokens, score }));
 }
 
+export function recallSlice(text: string, start: number, end: number): string {
+  const splitsPair = (at: number) => (text.codePointAt(at - 1) ?? 0) > 0xffff;
+  return text.slice(splitsPair(start) ? start + 1 : start, splitsPair(end) ? end - 1 : end);
+}
+
 export function noteSnippet(text: string, terms: readonly string[]): string {
   if (text.length <= SNIPPET_CHARS) return text;
   const folded = text.toLowerCase();
   const first = Math.min(...terms.map((term) => folded.indexOf(term.slice(0, 4))).filter((at) => at >= 0), text.length);
   const start = Math.max(0, Math.min(first - 40, text.length - SNIPPET_CHARS));
   const end = start + SNIPPET_CHARS;
-  return `${start ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
+  return `${start ? "…" : ""}${recallSlice(text, start, end).trim()}${end < text.length ? "…" : ""}`;
 }

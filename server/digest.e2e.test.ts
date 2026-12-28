@@ -21,7 +21,7 @@ interface Msg {
   text?: string;
   turnId?: string;
   tool?: { name: string };
-  digest?: { turnId: string; tools: Array<{ name: string; count: number }>; files?: { added: string[]; changed: string[] }; hookCoverage: string };
+  digest?: { turnId: string; tools: Array<{ name: string; count: number }>; files?: { added: string[]; changed: string[]; kept?: boolean }; hookCoverage: string };
 }
 
 /** One row per engine family with a fake in server/testing; `tools` is what that fake's default turn emits. */
@@ -38,6 +38,7 @@ posixOnly("work digest e2e (every fake engine)", () => {
   let stderr = "";
   const gate = () => join(home, "acp.gate");
   const started = () => join(home, "acp.started");
+  const heldGc = () => join(home, "git.gc-held");
 
   const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
     const res = await fetch(`${BASE}${path}`, {
@@ -83,7 +84,19 @@ posixOnly("work digest e2e (every fake engine)", () => {
     writeFileSync(join(home, ".openmausbot", "config.json"), JSON.stringify({ instances }));
 
     const env: NodeJS.ProcessEnv = { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), HOME: home, USERPROFILE: home, OMB_PORT: String(PORT) };
-    if (process.env.PATH) env.PATH = process.env.PATH;
+    // While `git.gc-held` exists, every snapshot leaves a collection due and that collection runs until the file goes.
+    const git = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    mkdirSync(join(home, "bin"));
+    writeFileSync(join(home, "bin", "git"), `#!/bin/sh
+if [ -e "${heldGc()}" ]; then
+  case "$1" in
+    count-objects) printf 'count: 7000\\nsize: 0\\nsize-pack: 0\\n'; exit 0;;
+    gc) : > "${heldGc()}.started"; while [ -e "${heldGc()}" ]; do sleep 0.05; done;;
+  esac
+fi
+exec "${git}" "$@"
+`, { mode: 0o755 });
+    env.PATH = `${join(home, "bin")}:${process.env.PATH ?? ""}`;
     child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
       cwd: join(SERVER_DIR, ".."),
       env,
@@ -194,6 +207,26 @@ posixOnly("work digest e2e (every fake engine)", () => {
     await waitFor(async () => (await getBot(created.id)).messages.some((m: Msg) => m.kind === "digest"), "digest with files");
     const digest: Msg = (await getBot(created.id)).messages.find((m: Msg) => m.kind === "digest");
     expect(digest.digest?.files).toMatchObject({ added: ["retry.ts"], changed: [] });
+    await removeTempDir(project);
+  }, 60_000);
+
+  it("finishes a turn with its version kept while the clean-up of the folder's checkpoints is still running", async () => {
+    for (const left of [gate(), started()]) rmSync(left, { force: true });
+    const project = mkdtempSync(join(tmpdir(), "omb-digest-kept-"));
+    writeFileSync(join(project, "README.md"), "hello");
+    writeFileSync(heldGc(), "");
+    const created = (await api("POST", "/api/bots")).body.bot;
+    expect((await api("PATCH", `/api/bots/${created.id}`, { cwd: project })).status).toBe(200);
+    expect((await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "gated", model: "fake-model" } })).status).toBe(200);
+    expect((await api("POST", `/api/bots/${created.id}/messages`, { text: "raise the retry limit" })).status).toBe(202);
+    await waitFor(async () => existsSync(started()), "the gated turn to reach the engine");
+    writeFileSync(join(project, "retry.ts"), "export const RETRY_LIMIT = 5;");
+    writeFileSync(gate(), "go");
+    await waitFor(() => settled(created.id), "the gated turn to settle");
+    const digest: Msg = (await getBot(created.id)).messages.find((m: Msg) => m.kind === "digest");
+    expect(digest.digest?.files).toMatchObject({ added: ["retry.ts"], kept: true });
+    await waitFor(async () => existsSync(`${heldGc()}.started`), "the clean-up to run after the turn");
+    rmSync(heldGc());
     await removeTempDir(project);
   }, 60_000);
 });

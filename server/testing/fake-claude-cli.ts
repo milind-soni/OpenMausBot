@@ -59,8 +59,8 @@
 //   FAKE_CLAUDE_REPLIES  JSON array of replies (string, or string[] for several items) used in order
 //   FAKE_CLAUDE_REPLY_STATE  counter file keeping FAKE_CLAUDE_REPLIES in order across processes
 //   FAKE_CLAUDE_MARKERS_LATEST  1: reply and tool-call markers match only the prompt after its history block
-//   FAKE_CLAUDE_TOOL_CALLS  JSON [{name, input?, ok?, hold?}] each turn calls before its reply (unset: one Bash call). A call
-//     with `hold` keeps running until FAKE_CLAUDE_RELEASE exists, sending a tool_progress every FAKE_CLAUDE_TOOL_PROGRESS_MS
+//   FAKE_CLAUDE_TOOL_CALLS  JSON [{name, input?, ok?, hold?, release?}] each turn calls before its reply (unset: one Bash call). A call
+//     with `hold` keeps running until its `release` file (default FAKE_CLAUDE_RELEASE) exists, sending a tool_progress every FAKE_CLAUDE_TOOL_PROGRESS_MS
 //     (default 30000) as 2.1.306 does; hold "busy" | "idle" | "network" also keeps a stand-in child process that burns CPU,
 //     sleeps, or holds a loopback TCP connection, as the call's command would
 //   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none, or {"marker": [calls]} picked by the prompt
@@ -199,7 +199,7 @@ const scriptedReplies = (() => {
   }
 })();
 type ScriptedHold = true | "busy" | "idle" | "network";
-type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold };
+type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold; release?: string };
 const HOLDS = new Set<unknown>([true, "busy", "idle", "network"]);
 const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
   if (raw === undefined) return null;
@@ -207,7 +207,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
     return parsed
-      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown } => typeof call?.name === "string")
+      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown; release?: unknown } => typeof call?.name === "string")
       .map((call) => ({
         name: call.name,
         ...(typeof call.id === "string" ? { id: call.id } : {}),
@@ -215,7 +215,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
         ok: call.ok !== false,
         output: call.output,
         ...(typeof call.server === "string" ? { server: call.server } : {}),
-        ...(HOLDS.has(call.hold) ? { hold: call.hold as ScriptedHold } : {}),
+        ...(HOLDS.has(call.hold) ? { hold: call.hold as ScriptedHold, ...(typeof call.release === "string" ? { release: call.release } : {}) } : {}),
       }));
   } catch {
     return null;
@@ -1052,7 +1052,7 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
           elapsed_time_seconds: Math.round(elapsed / 1000), heartbeat: true });
         beats += 1;
       }
-      const release = process.env.FAKE_CLAUDE_RELEASE;
+      const release = call.release ?? process.env.FAKE_CLAUDE_RELEASE;
       if (!release || !existsSync(release)) return;
       clearInterval(poll);
       standIn?.kill();

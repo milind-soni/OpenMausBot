@@ -1,6 +1,8 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInThisContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { keepUnreadableAside, readRoutineFile } from "./routine-file.ts";
@@ -29,6 +31,25 @@ describe("reading routines.json", () => {
     writeFileSync(file, JSON.stringify({ version: 1, routines: [], runs: [], noStartOffsChecked: true, oneConversationDefaulted: true }));
     expect(readRoutineFile(file, 0)).toMatchObject({ state: "ok", noStartOffsChecked: true, oneConversationDefaulted: true, startupLaunchId: undefined });
   });
+});
+
+/** V8 keeps an object that lost a field as a dictionary, which is several times slower to copy: every list copies each held run. */
+function hasFastProperties(record: object): boolean {
+  setFlagsFromString("--allow-natives-syntax");
+  return runInThisContext("(record) => %HasFastProperties(record)")(record) as boolean;
+}
+
+it("hands out what it loaded in V8's fast form, without the fields that are not set", () => {
+  const file = tempFile();
+  writeFileSync(file, JSON.stringify({ version: 1,
+    routines: [{ id: "r1", name: "Report", prompt: "Report.", botId: "b1", enabled: true, createdAt: 1, schedule: { type: "interval", everyMinutes: 60, anchorAt: 1 } }],
+    runs: [{ id: "run1", routineId: "r1", routineName: "Report", prompt: "Report.", botId: "b1", scheduledFor: 1, status: "completed", manual: false, createdAt: 1 }] }));
+  const read = readRoutineFile(file, 0);
+  if (read.state !== "ok") throw new Error(read.state);
+  for (const record of [read.routines[0]!, read.runs[0]!]) {
+    expect(hasFastProperties(record)).toBe(true);
+    expect(record).not.toHaveProperty("computer");
+  }
 });
 
 describe("an unreadable routines.json", () => {

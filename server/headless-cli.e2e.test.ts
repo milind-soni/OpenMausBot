@@ -6,8 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
-
-const ENTRY = join(import.meta.dirname, "openmausbot.ts");
+import { cliEntry } from "./testing/server-bundle.ts";
 
 interface Ran { code: number | null; stdout: string; stderr: string }
 
@@ -16,7 +15,7 @@ let dir: string;
 
 function cli(args: string[], env: NodeJS.ProcessEnv = {}): Promise<Ran> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--experimental-strip-types", ENTRY, ...args], {
+    const child = spawn(process.execPath, ["--experimental-strip-types", cliEntry(), ...args], {
       env: { ...process.env, OPENMAUSBOT_TOKEN: "", OMB_PORT: "", OPENMAUSBOT_URL: session.info.url, ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -30,7 +29,8 @@ function cli(args: string[], env: NodeJS.ProcessEnv = {}): Promise<Ran> {
   });
 }
 const json = (ran: Ran) => JSON.parse(ran.stdout);
-const botsNow = async () => json(await cli(["bots", "--json"])).bots as any[];
+/** Without when each was read, which moves on with every live event. */
+const botsNow = async () => (json(await cli(["bots", "--json"])).bots as any[]).map((bot) => ({ ...bot, asOf: undefined }));
 
 beforeAll(async () => {
   // A port range of its own (19975-19999), and a scripted fake engine.

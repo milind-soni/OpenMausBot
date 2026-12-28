@@ -7,7 +7,7 @@ import { effectiveToolName, isOutboundMcpTool } from "../shared/outbound.ts";
 const BUILTIN_SERVERS: ReadonlySet<string> = new Set(["composio", "own_apps", "agents", "browser", "data", "device", "email", "icloudcalendar", "dweb"]);
 /** Tools that drive a computer or a phone: each use is asked, never remembered. */
 const CONTROLS_A_DEVICE: ReadonlySet<string> = new Set(["computer", "phone", "openmausbot_phone"]);
-const CONTROL_TOOLS: ReadonlySet<string> = new Set(["agents:shared_computer"]);
+export const CONTROL_TOOLS: ReadonlySet<string> = new Set(["agents:shared_computer"]);
 
 /** Engines that ask about servers from their own config, which the app cannot read (Hermes: its config.yaml). */
 const OWN_MCP_CONFIG: ReadonlySet<string> = new Set(["hermesAgent"]);
@@ -31,6 +31,12 @@ export function providerMcpTool(name: string): ProviderMcpTool | null {
   const parts = name.split("__");
   if (parts.length < 3 || parts[0] !== "mcp" || !parts[1] || !parts.slice(2).join("__")) return null;
   return { server: parts[1], tool: parts.slice(2).join("__") };
+}
+
+/** Whether `name` sends something through a server that will not hold it back, as the app's own bridges do for themselves. */
+export function sendsUnguarded(name: string): boolean {
+  const call = providerMcpTool(name);
+  return call !== null && !BUILTIN_SERVERS.has(call.server) && isOutboundMcpTool(call.server, call.tool);
 }
 
 /** The MCP tool a request names, including a generic ACP ask that names it only in its summary ("Run mcp_<server>_<tool>")

@@ -32,7 +32,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
-const FILE_TOOLS = ["list_files", "read_file", "write_file", "make_folder"];
+const FILE_TOOLS = ["list_files", "read_file", "write_file", "edit_file", "search_text", "make_folder"];
 
 async function controlServer() {
   const state = { held: false, asked: [] as string[] };
@@ -121,8 +121,18 @@ describe("file tools on this computer, through its bridge", () => {
         .toEqual({ text: `Saved 4 bytes to ${written} (replaced the file that was there).`, error: false });
       expect(readdirSync(dirname(written))).toEqual(["resumo.md"]);
 
-      expect(await computer.call("read_file", { path: target })).toEqual({ text: `${written} (4 bytes):\nnovo`, error: false });
-      expect((await computer.call("read_file", { path: target, encoding: "base64" })).text).toContain(Buffer.from("novo").toString("base64"));
+      const found = await computer.call("search_text", { path: join(home, "OneDrive", "Documentos"), pattern: "novo" });
+      expect(computer.asked.at(-1)).toContain("files=1");
+      expect(found).toEqual({ text: `${join(real, "OneDrive", "Documentos")} (1 match):\nMy Agents/Vendas/resumo.md:1: novo`, error: false });
+
+      const edited = await computer.call("edit_file", { path: target, old_text: "novo", new_text: "novíssimo" });
+      expect(computer.asked.at(-1)).toContain("files=1");
+      expect(edited).toEqual({ text: `Edited ${written}: replaced 1 occurrence (4 bytes → 10 bytes).`, error: false });
+      expect((await computer.call("edit_file", { path: target, old_text: "absent", new_text: "x" })).text).toMatch(/not found/);
+
+      expect(await computer.call("read_file", { path: target })).toEqual({ text: `${written} (10 bytes):\nnovíssimo`, error: false });
+      expect((await computer.call("read_file", { path: target, encoding: "base64" })).text).toContain(Buffer.from("novíssimo").toString("base64"));
+      expect(await computer.call("read_file", { path: target, start_line: 1 })).toEqual({ text: `${written} (lines 1-1 of 1):\nL1: novíssimo`, error: false });
       writeFileSync(join(home, "Desktop", "image.bin"), Buffer.from([0xff, 0xfe, 0x00]));
       expect((await computer.call("read_file", { path: join(home, "Desktop", "image.bin") })).text).toMatch(/encoding base64/);
 

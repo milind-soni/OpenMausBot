@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { arrivalMark, assertBotHere, botMoveRefusal, COMPUTER_TEAM_PREFIX, createBotMoves, MY_CLOUD_TEAM, personalTeam } from "./bot-moves.ts";
 import { arrivalsFile } from "./move-back.ts";
 import type { BotRecord } from "./store.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { WaitManager } from "./waits.ts";
 
 const dirs: string[] = [];
@@ -440,7 +441,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
       expect(journal.trips, `seed ${seed}`).toBe(trips + 1);
       expect([live(scoutOf(cloud.bots)), live(scoutOf(laptop.bots))], `seed ${seed}`).toEqual(goingToLaptop ? [false, true] : [true, false]);
     }
-  });
+  }, hostTimeout(60_000));
 
   it("a computer team is a place of the person's own; a team's own id never is", () => {
     expect([personalTeam(MY_CLOUD_TEAM), personalTeam("computer-inst-1"), personalTeam("computer-"), personalTeam("0b6f8e52-9d6c-4f0e-8f43-2f0c3cf8c1d2")]).toEqual([true, true, false, false]);

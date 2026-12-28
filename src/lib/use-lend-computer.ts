@@ -17,7 +17,11 @@ export function lendLine(view: LendView, app = productName()): string {
   if (!view.lendable) {
     switch (view.why) {
       case "team": return t("lend.why.team", { name });
-      case "cloud": return t("lend.why.cloud", { name, app });
+      case "cloud":
+        // `paused` comes only with the button under this line, so the line says nothing about the icon's menu then.
+        if (view.paused === undefined) return t("lend.why.cloud", { name, app });
+        if (view.paused) return t("computerSharing.paused");
+        return view.home ? t("lend.why.home", { name, app }) : t("lend.why.cloudHere", { name });
       case "shared": return t("lend.why.shared", { name });
       case "not-owner": return t("lend.why.notOwner", { name });
       case "old": return t("lend.why.old", { name });
@@ -72,5 +76,7 @@ export function useLendComputer(id: string | null, enabled = true) {
     error,
     set: (on: boolean) => run((lend) => lend.set(id, on), on),
     allowScreen: () => run((lend) => lend.allowScreen(id), null),
+    canPause: Boolean(bridge?.pause && bridge.resume),
+    setPaused: (paused: boolean) => run((lend) => (paused ? lend.pause! : lend.resume!)(id), paused),
   };
 }

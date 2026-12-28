@@ -78,7 +78,7 @@ async function streamOf(token: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-holes", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-holes", name: "Acme", alone: true } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   admin = (await team.pair(ADMIN)).token!;
@@ -114,7 +114,7 @@ afterAll(async () => {
 
 it("usage tells an Admin and the Owner how much Rui used, never on what", async () => {
   for (const [who, token] of [["an Admin", admin], ["the Owner", owner]] as const) {
-    for (const groupBy of ["bot", "model", "user", "day", "engine", "routine", "department"]) {
+    for (const groupBy of ["bot", "model", "user", "day", "engine", "routine", "department", "customer"]) {
       const answer = await team.as(token, "GET", `/api/usage?groupBy=${groupBy}`);
       expect(answer.status).toBe(200);
       expect(leaksIn(JSON.stringify(answer.body)), `${who}: usage by ${groupBy}`).toEqual([]);
@@ -122,9 +122,9 @@ it("usage tells an Admin and the Owner how much Rui used, never on what", async 
     const csv = await text(token, "/api/usage.csv");
     expect(csv.status).toBe(200);
     expect(leaksIn(csv.text), `${who}: the export`).toEqual([]);
-    const ruiRows = csv.text.trim().split("\n").filter((line) => line.endsWith(`,${RUI.email}`));
+    const ruiRows = csv.text.trim().split("\n").filter((line) => line.endsWith(`,${RUI.email},`));
     expect(ruiRows, "each of his turns is still a row with his address").toHaveLength(3);
-    for (const row of ruiRows) expect(row.split(",").at(-3), "and names no conversation").toBe("");
+    for (const row of ruiRows) expect(row.split(",").at(-4), "and names no conversation").toBe("");
     expect(ruiRows.filter((row) => row.includes(",Private routine,")), "his routine's run says only that").toHaveLength(1);
 
     const byRoutine = await usage(token, "routine");
@@ -278,6 +278,30 @@ it("a routine made with no audience named is its writer's alone; one sent to the
   expect((await team.as(rui, "PATCH", `/api/routines/${unsaid.body.routine.id}`, { name: `Unsaid still ${MARK}` })).status).toBe(200);
   expect(JSON.stringify(await routinesOf(marta))).not.toContain(unsaid.body.routine.id);
 }, hostTimeout(180_000));
+
+it("filing a bot in a department answers each person with only the conversations they may see", async () => {
+  const own = (await team.as(marta, "POST", `/api/bots/${quotes.id}/tasks`, { title: "Marta's own question" })).body.task.threadId as string;
+  const ari = (await botsOf(admin)).find((bot) => bot.id === quotes.id)!.tasks!.find((task) => task.private)!.threadId;
+  const answered = async (token: string, method: string, path: string, body: unknown) => {
+    const answer = await team.as(token, method, path, body);
+    expect(answer.status, `${method} ${path}: ${JSON.stringify(answer.body)}`).toBe(200);
+    expect(leaksIn(JSON.stringify(answer.body)), `${method} ${path} names nothing of Rui's`).toEqual([]);
+    const filed = (answer.body.bots as Bot[]).find((bot) => bot.id === quotes.id)!, shown = filed.tasks!.map((task) => task.threadId);
+    expect(shown, "the same conversations as this person's list").toEqual((await botsOf(token)).find((bot) => bot.id === quotes.id)!.tasks!.map((task) => task.threadId));
+    return shown;
+  };
+  const byAdmin = await answered(admin, "POST", "/api/sidebar-sections", { name: "Field", botIds: [quotes.id], people: [{ name: "Marta", email: MARTA.email, lead: true }] });
+  expect(byAdmin).toContain(ari);
+  expect(byAdmin).not.toContain(own);
+  // Marta leads the department, so she may move its bots; she is no admin.
+  const byLead = await answered(marta, "PUT", "/api/sidebar-sections/bots?section=Field", { addBotIds: [], removeBotIds: [quotes.id] });
+  expect(byLead).toContain(own);
+  expect(byLead).not.toContain(ari);
+  const again = await answered(owner, "PUT", "/api/sidebar-sections?section=Field", { addBotIds: [quotes.id], removeBotIds: [] });
+  expect(again).not.toContain(own);
+  expect(again).not.toContain(ari);
+  await answered(owner, "PUT", "/api/sidebar-sections?section=Field", { addBotIds: [], removeBotIds: [quotes.id] });
+}, hostTimeout(60_000));
 
 it("when Rui leaves, the Cloud itself still finds and deletes his MausBot", async () => {
   const left = await team.signed("POST", "/api/cloud/team/member-left", { email: RUI.email });

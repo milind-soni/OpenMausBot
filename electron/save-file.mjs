@@ -186,39 +186,6 @@ export async function revealInFolder(rawPath, { reveal, fsp = fs.promises, pathA
   return "shown";
 }
 
-/** The only kinds of file a chat link may open in their default app: documents, pictures and media. Never a program,
- * script, shortcut (.lnk, .url), installer, web page, SVG, Office file that can hold macros (.docm, and the older
- * .doc, .xls, .ppt) or a Windows file stream (a:b). */
-export const OPENABLE_FILE = /^[^:]*\.(?:pdf|txt|md|csv|tsv|log|rtf|docx|xlsx|pptx|odt|ods|odp|pages|numbers|key|png|jpe?g|gif|webp|bmp|heic|avif|tiff?|mp3|m4a|aac|wav|ogg|flac|mp4|mov|m4v|webm)$/i;
-
-// shell.openPath runs whatever it is given, so a file reaches it only when it is a plain local file of an openable kind,
-// judged by its real path, so a link named report.pdf that points at a program opens nothing.
-// As in openFolder, an open still pending after openMs counts as done: xdg-open can keep running after the app shows the file.
-export async function openFileInApp(rawPath, { open, fsp = fs.promises, pathApi = path, checkMs = 3_000, openMs = 10_000 }) {
-  const target = localTarget(rawPath, pathApi);
-  if (!target) return "invalid";
-  if (!OPENABLE_FILE.test(pathApi.basename(target))) return "blocked";
-  const checked = await settleWithin(plainFile(target, fsp, pathApi), checkMs, { problem: "failed" });
-  if (checked.problem) return checked.problem;
-  let error = "";
-  try { error = await settleWithin(Promise.resolve(open(checked.real)), openMs, ""); } catch (failure) { error = failure?.message ?? String(failure); }
-  return error ? "failed" : "opened";
-}
-
-async function plainFile(target, fsp, pathApi) {
-  let real;
-  let stats;
-  try {
-    real = await fsp.realpath(target);
-    if (/^[\\/]{2}/.test(real)) return { problem: "invalid" };
-    stats = await fsp.stat(real);
-  } catch {
-    return { problem: "missing" };
-  }
-  if (!stats.isFile()) return { problem: "invalid" };
-  return OPENABLE_FILE.test(pathApi.basename(real)) ? { real } : { problem: "blocked" };
-}
-
 // shell.openPath runs whatever it is given, so only a plain folder may reach it: never a file, a Mac app bundle
 // (Name.app, or a folder with Contents/Info.plist), a network share, or a link to any of them.
 // A dead network mount can leave these checks pending: past checkMs the link falls back, and a late answer opens nothing.

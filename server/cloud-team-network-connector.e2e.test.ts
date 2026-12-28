@@ -17,7 +17,7 @@ let program: ChildProcess | null = null, output = "";
 const dirs: string[] = [];
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-network", team: { id: "team-acme-network", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-network", team: { id: "team-acme-network", name: "Acme", alone: true } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   ada = (await team.pair(ADA)).token!;
@@ -58,7 +58,7 @@ it("an owner adds a connector with the Cloud's public address in its command, a 
   expect(power.status, JSON.stringify(power.body)).toBe(200);
 
   // Removed: the program stops, and its code never works again.
-  const exited = new Promise<number | null>((resolve) => program!.once("exit", resolve));
+  const exited = new Promise<number | null>((resolve) => program!.once("close", resolve));
   expect((await team.as(owner, "DELETE", `/api/network-connectors/${made.body.connector.id}`)).status).toBe(200);
   expect(await exited).toBe(1);
   expect(output).toContain("An admin removed this connector");

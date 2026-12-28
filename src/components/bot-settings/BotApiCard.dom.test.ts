@@ -64,6 +64,11 @@ describe("the Bot API card", () => {
     await mount();
     expect(find("bot-api-switch")!.hasAttribute("disabled")).toBe(true);
     for (const gone of ["bot-api-curl", "bot-api-copy", "bot-api-new-key", "bot-api-key-note", "bot-api-as-owner"]) expect(find(gone), gone).toBeNull();
+    expect(find("bot-api-customer")!.textContent).toBe("This bot serves a customer. Its access is managed in Settings → Customers.");
+    unmount();
+    fixture.view = { ...fixture.view, tenantBound: undefined };
+    await mount();
+    expect(find("bot-api-customer")).toBeNull();
   });
 
   it("shows its own words, not the server's, when a bot was bound to a tenant after the card opened", async () => {

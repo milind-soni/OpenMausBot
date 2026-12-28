@@ -1,6 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
 import { IMAGE_MAX_BYTES } from "./attachments.ts";
+import type { TelegramEntity } from "./telegram-format.ts";
 import type { TelegramIssue } from "../shared/telegram.ts";
 
 export const telegramToken = z.string().trim().regex(/^\d{5,16}:[a-zA-Z0-9_-]{30,80}$/);
@@ -14,14 +15,32 @@ const response = z.object({
 const update = z.object({ update_id: z.number().int().nonnegative(), message: z.unknown().optional() });
 export type TelegramUpdate = z.infer<typeof update>;
 
+type LinkFault = "neverSent" | "brokeOff" | "timedOut";
+
 export class TelegramError extends Error {
   issue: TelegramIssue;
   retryMs?: number;
-  constructor(issue: TelegramIssue, retryMs?: number) {
+  noAnswer?: LinkFault;
+  constructor(issue: TelegramIssue, retryMs?: number, noAnswer?: LinkFault) {
     super(issue);
     this.issue = issue;
     this.retryMs = retryMs;
+    this.noAnswer = noAnswer;
   }
+}
+
+function neverConnected(cause: unknown): boolean {
+  if (cause instanceof AggregateError) return cause.errors.length > 0 && cause.errors.every(neverConnected);
+  if (!(cause instanceof Error)) return false;
+  // EHOSTUNREACH and ETIMEDOUT also end a connection that already carried the request; only the system call tells them apart.
+  const { syscall, code } = cause as NodeJS.ErrnoException;
+  return syscall === "connect" || syscall === "getaddrinfo" || code === "UND_ERR_CONNECT_TIMEOUT";
+}
+
+function linkFault(error: unknown): LinkFault {
+  if (!(error instanceof Error)) return "brokeOff";
+  if (error.name === "TimeoutError") return "timedOut";
+  return neverConnected(error.cause) ? "neverSent" : "brokeOff";
 }
 
 export function telegramChunks(text: string) {
@@ -69,12 +88,12 @@ export function telegramMarkdown(text: string) {
 }
 
 export function telegramApi(token: string, signal: AbortSignal, request = fetch) {
-  async function call(method: string, body: Record<string, unknown> | FormData, timeout = 12_000) {
+  async function call(method: string, body: Record<string, unknown> | FormData, timeout = 12_000, cancelled?: AbortSignal) {
     try {
       const res = await request("https://api.telegram.org/bot" + token + "/" + method, {
         method: "POST", redirect: "error", headers: body instanceof FormData ? undefined : { "content-type": "application/json" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]), body: body instanceof FormData ? body : JSON.stringify(body),
-      });
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout), ...(cancelled ? [cancelled] : [])]), body: body instanceof FormData ? body : JSON.stringify(body),
+      }).catch((error: unknown) => { throw new TelegramError("network", undefined, linkFault(error)); });
       const parsed = response.safeParse(await res.json());
       if (!parsed.success) throw new TelegramError("network");
       if (res.ok && parsed.data.ok) return parsed.data.result;
@@ -123,8 +142,8 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
         return Buffer.concat(chunks);
       } catch { throw new TelegramError("delivery"); }
     },
-    async poll(offset: number) {
-      return z.array(update).parse(await call("getUpdates", { offset, timeout: 30, limit: 20, allowed_updates: ["message"] }, 40_000));
+    async poll(offset: number, holdSeconds = 30) {
+      return z.array(update).parse(await call("getUpdates", { offset, timeout: holdSeconds, limit: 20, allowed_updates: ["message"] }, 40_000));
     },
     async speak(chatId: number, audio: { bytes: Uint8Array; mime: string }) {
       const data = new FormData();
@@ -146,11 +165,14 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
         throw error;
       }
     },
-    async send(chatId: number, text: string, topic?: number) {
-      await call("sendMessage", { chat_id: chatId, text, message_thread_id: topic, link_preview_options: { is_disabled: true } });
+    async send(chatId: number, text: string, topic?: number, entities?: TelegramEntity[]) {
+      await call("sendMessage", { chat_id: chatId, text, entities, message_thread_id: topic, link_preview_options: { is_disabled: true } });
     },
-    async typing(chatId: number, topic?: number) {
-      await call("sendChatAction", { chat_id: chatId, message_thread_id: topic, action: "typing" });
+    async draft(chatId: number, id: number, text: string, entities: TelegramEntity[] | undefined, cancelled: AbortSignal) {
+      await call("sendMessageDraft", { chat_id: chatId, draft_id: id, text, entities }, 4_000, cancelled);
+    },
+    async typing(chatId: number, topic: number | undefined, cancelled: AbortSignal) {
+      await call("sendChatAction", { chat_id: chatId, message_thread_id: topic, action: "typing" }, 4_000, cancelled);
     },
   };
 }

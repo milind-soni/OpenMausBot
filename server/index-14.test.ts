@@ -261,6 +261,131 @@ describe("harness HTTP API", () => {
     }
   });
 
+  async function withConnectCard(run: (at: Awaited<ReturnType<typeof connectCard>>) => Promise<void>, aliases = ["work"]) {
+    const at = await connectCard(aliases);
+    try {
+      await run(at);
+    } finally {
+      fx.connectorAccountsGate = null;
+      fx.connectorAccounts = [];
+      await api("DELETE", `/api/bots/${at.botId}`);
+      await api("PUT", "/api/config", { composio: { apiKey: "" } });
+    }
+  }
+
+  async function connectCard(aliases: string[]) {
+    expect((await api("PUT", "/api/config", { composio: { apiKey: "ak_good" } })).status).toBe(200);
+    const { id: botId, threadId } = (await api("POST", "/api/bots")).body.bot;
+    const token = await mintTestCapability(BASE, botId, threadId, { kind: "connectors" });
+    const requested = await fetch(`${BASE}/api/internal/connectors/request`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ botId, threadId, resumeKey: "connect-card-races", items: aliases.map((alias) => ({ slug: "gmail", alias })) }),
+    });
+    const [cardId, otherCardId] = ((await requested.json()) as { messageIds: string[] }).messageIds;
+    const card = `/api/bots/${botId}/connector-cards/${cardId}`;
+    const composioSays = (status: string, alias = "work") => {
+      fx.connectorAccounts = [...fx.connectorAccounts.filter((account) => account.alias !== alias), { id: `ca_${alias}`, alias, status, toolkit: { slug: "gmail" } }];
+    };
+    return {
+      botId, cardId, composioSays,
+      check: () => api("GET", `${card}/status?threadId=${threadId}`),
+      checkOther: () => api("GET", `/api/bots/${botId}/connector-cards/${otherCardId}/status?threadId=${threadId}`),
+      resume: () => api("POST", `${card}/resume`, { threadId }),
+      authorize: (alias?: string) => api("POST", `${card}/authorize`, { threadId, alias }),
+      dismiss: () => api("POST", `${card}/dismiss`, { threadId }),
+      connector: async () => ((await api("GET", `/api/threads/${threadId}/messages`)).body.messages as any[]).find((message) => message.id === cardId).connector,
+      async whileWaiting(request: () => ReturnType<typeof api>, during: () => Promise<void>) {
+        const gate = deferredGate();
+        fx.connectorAccountsGate = gate;
+        const pending = request();
+        try {
+          await Promise.race([gate.entered, pending.then(({ status }) => { throw new Error(`answered ${status} before Composio was asked`); })]);
+          await during();
+        } finally {
+          gate.release();
+        }
+        return pending;
+      },
+    };
+  }
+
+  it("keeps a connect card dismissed when a check that began earlier answers", () => withConnectCard(async (at) => {
+    expect((await at.authorize()).status).toBe(200);
+    at.composioSays("FAILED");
+    const checked = await at.whileWaiting(at.check, async () => { expect((await at.dismiss()).status).toBe(200); });
+    expect(checked).toMatchObject({ status: 200, body: { connected: false, pending: false, status: "FAILED" } });
+    expect(await at.connector()).toMatchObject({ status: "authorizing", dismissed: true });
+  }));
+
+  it.each(["INITIATED", "FAILED"])("keeps a connect card connected when an older check answers %s after the one that connected it", (older) => withConnectCard(async (at) => {
+    expect((await at.authorize()).status).toBe(200);
+    await at.whileWaiting(at.check, async () => {
+      at.composioSays("ACTIVE");
+      expect((await at.check()).body.connected).toBe(true);
+      at.composioSays(older);
+    });
+    expect((await at.connector()).status).toBe("connected");
+  }));
+
+  it("does not continue the task on a connect card whose account was revoked before the other card connected", () => withConnectCard(async (at) => {
+    at.composioSays("ACTIVE");
+    expect((await at.check()).body.connected).toBe(true);
+    at.composioSays("REVOKED");
+    expect((await at.check()).body).toEqual({ connected: false, pending: false, status: "REVOKED" });
+    expect(await at.connector()).toMatchObject({ status: "failed", error: "Connection REVOKED" });
+    at.composioSays("ACTIVE", "personal");
+    expect((await at.checkOther()).body.connected).toBe(true);
+    expect((await at.resume()).status).toBe(409);
+    at.composioSays("ACTIVE");
+    expect((await at.check()).body.connected).toBe(true);
+    expect((await at.resume()).body).toEqual({ resumed: true });
+  }, ["work", "personal"]));
+
+  it("keeps a connect card dismissed when the sign-in it was starting fails", () => withConnectCard(async (at) => {
+    at.composioSays("ACTIVE");
+    const refused = await at.whileWaiting(at.authorize, async () => { expect((await at.dismiss()).status).toBe(200); });
+    expect(refused.status).toBe(409);
+    const connector = await at.connector();
+    expect(connector).toMatchObject({ status: "authorizing", dismissed: true });
+    expect(connector.error).toBeUndefined();
+  }));
+
+  it("keeps a connect card's new account label when a check for the old one answers", () => withConnectCard(async (at) => {
+    expect((await at.authorize()).status).toBe(200);
+    const checked = await at.whileWaiting(at.check, async () => {
+      expect((await at.authorize("personal")).status).toBe(200);
+      at.composioSays("ACTIVE");
+    });
+    expect(checked).toMatchObject({ status: 200, body: { connected: false, pending: true, status: "authorizing" } });
+    expect(await at.connector()).toMatchObject({ alias: "personal", status: "authorizing" });
+    at.composioSays("ACTIVE", "personal");
+    expect((await at.check()).body.connected).toBe(true);
+    expect(await at.connector()).toMatchObject({ alias: "personal", status: "connected" });
+  }));
+
+  it("tells clients about a connect card only when a check changed it", () => withConnectCard(async (at) => {
+    const sse = await openSse(`${BASE}/api/events`);
+    try {
+      const patches = () => sse.frames.filter((frame) => frame.kind === "message.patch" && frame.message?.id === at.cardId);
+      const shown = (status: string) => sse.until((frame) => patches().includes(frame) && frame.message.connector.status === status);
+      expect((await at.authorize()).status).toBe(200);
+      at.composioSays("INITIATED");
+      for (let check = 0; check < 10; check++) expect((await at.check()).body).toEqual({ connected: false, pending: true, status: "INITIATED" });
+      at.composioSays("FAILED");
+      expect((await at.check()).body).toEqual({ connected: false, pending: false, status: "FAILED" });
+      await shown("failed");
+      at.composioSays("ACTIVE");
+      expect((await at.check()).body).toEqual({ connected: true, pending: false, status: "ACTIVE" });
+      await shown("connected");
+      expect(patches().map((frame) => [frame.message.connector.status, frame.message.connector.error])).toEqual([
+        ["authorizing", undefined], ["failed", "Connection FAILED"], ["connected", undefined],
+      ]);
+    } finally {
+      sse.close();
+    }
+  }));
+
   it.each([
     ["direct", false], ["room", false], ["direct", true], ["room", true],
   ] as const)("rechecks memory policy after connector validation when a %s turn starts (enabled=%s)", async (kind, enabled) => {
@@ -313,6 +438,62 @@ describe("harness HTTP API", () => {
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
       await api("PUT", "/api/config", { composio: { apiKey: "" } });
       rmSync(fakeClaudeDump, { force: true });
+    }
+  });
+
+  it("tells the person when an oversized connector allowlist leaves tools/list unfiltered", async () => {
+    let botId = "";
+    try {
+      expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
+      const created = await api("POST", "/api/bots", { name: "Oversized app grants", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+      expect(created.status).toBe(201);
+      const bot = created.body.bot;
+      botId = bot.id;
+      const names = Array.from({ length: 500 }, (_, index) => "GMAIL_TOOL_" + String(index).padStart(3, "0") + "_WITH_" + "A_LONG_DESCRIPTOR_".repeat(6));
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "off", composio: true, connectorTools: { gmail: { tools: names } } })).status).toBe(200);
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello" })).status).toBe(202);
+      await expect.poll(async () => {
+        const messages = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=100`)).body.messages;
+        return messages.filter((message: { tool?: { name?: string } }) => message.tool?.name?.includes("app allowlist is too large"));
+      }, { timeout: 15_000 }).toHaveLength(1);
+      const messages = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=100`)).body.messages;
+      const warning = messages.find((message: { tool?: { name?: string } }) => message.tool?.name?.includes("app allowlist is too large"));
+      expect(warning.tool).toMatchObject({ ok: true, nameCode: "chat.notice.appAllowlistOversized" });
+      expect(warning.tool.name).toContain(bot.name);
+      expect(warning.tool.name).toContain("permissions are still enforced on every call");
+    } finally {
+      if (botId) {
+        await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
+        await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
+      }
+      await api("PUT", "/api/config", { composio: { apiKey: "" } });
+    }
+  });
+
+  it("says nothing about an oversized allowlist when the tool selection refuses the app server", async () => {
+    let botId = "";
+    try {
+      expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
+      const created = await api("POST", "/api/bots", { name: "Refused app grants", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+      expect(created.status).toBe(201);
+      const bot = created.body.bot;
+      botId = bot.id;
+      const names = Array.from({ length: 500 }, (_, index) => "GMAIL_TOOL_" + String(index).padStart(3, "0") + "_WITH_" + "A_LONG_DESCRIPTOR_".repeat(6));
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "off", composio: true, connectorTools: { gmail: { tools: names } }, toolScope: { deny: ["mcp:composio:*", "mcp:own_apps:*"] } })).status).toBe(200);
+      rmSync(fakeClaudeDump, { force: true });
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello" })).status).toBe(202);
+      // The engine is launched after the notice is written, so its launch settles the question.
+      const launched = await readJsonFileWhenReady<{ mcpConfig?: { mcpServers?: Record<string, unknown> } }>(fakeClaudeDump, 15_000);
+      expect(Object.keys(launched.mcpConfig?.mcpServers ?? {})).not.toContain("composio");
+      const messages = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=100`)).body.messages;
+      expect(messages.filter((message: { tool?: { name?: string } }) => message.tool?.name?.includes("app allowlist is too large"))).toEqual([]);
+    } finally {
+      if (botId) {
+        await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
+        await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
+      }
+      rmSync(fakeClaudeDump, { force: true });
+      await api("PUT", "/api/config", { composio: { apiKey: "" } });
     }
   });
 

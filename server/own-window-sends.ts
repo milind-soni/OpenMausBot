@@ -53,10 +53,10 @@ export function settingsSessionLine(threadId: string, sendId: string, text: stri
   return settingsSends.has(key) || inFlight.has(key);
 }
 
-type Line = { role?: string; text?: string; sendId?: string; sender?: unknown; peerAsk?: unknown; relayed?: boolean; via?: string; aside?: unknown };
+type Line = { role?: string; text?: string; sendId?: string; sender?: unknown; peerAsk?: unknown; relayed?: boolean; via?: string; aside?: unknown; fromApp?: unknown };
 
 function noted(from: OwnSendFrom, threadId: string, line: Line | undefined): boolean {
-  if (!line || line.role !== "user" || line.sender || line.peerAsk || line.relayed || line.via !== undefined || line.aside) return false;
+  if (!line || line.role !== "user" || line.sender || line.peerAsk || line.relayed || line.via !== undefined || line.aside || line.fromApp) return false;
   if (line.sendId === undefined || line.text === undefined) return false;
   const key = proof(from, threadId, line.sendId, line.text);
   return sends[from].has(key) || inFlight.has(key);

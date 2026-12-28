@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { BoardItem, BoardItemCreator, BoardItemState } from "../../shared/board.ts";
 import { BOARD_LIMITS } from "../../shared/board.ts";
 import {
-  applyMove, boardLabels, boardNeeds, boardResult, boardTitle, BoardError, isOpen, promote, startState, withoutItems,
+  applyMove, boardDetails, boardLabels, boardNeeds, boardResult, boardTitle, BoardError, isOpen, promote, startState, withoutItems,
   type BoardActor, type BoardMove,
 } from "./state.ts";
 import { BOARD_FILE, readBoardFile, writeBoardFile, type BoardFile } from "./store.ts";
@@ -27,6 +27,8 @@ export interface NewBoardItem {
   decision?: string;
   groupId: string;
   title: unknown;
+  /** What its new thread opens with. */
+  text?: string;
   needs?: unknown;
   labels?: unknown;
   forBotId?: unknown;
@@ -175,9 +177,9 @@ export function createBoard(deps: BoardDeps) {
       const needs = boardNeeds(input.needs, items, { threadId: input.threadId ?? "", groupId: input.groupId });
       if (!input.threadId && !openThread) throw new BoardError(400, "board_bad_input", "Name the thread the item is on.");
       const threadId = input.threadId ?? openThread!(title);
-      const at = now();
+      const at = now(), details = input.threadId || input.decision ? undefined : boardDetails(input.text, title);
       const item: BoardItem = {
-        threadId, groupId: input.groupId, title, state: input.decision ? "done" : startState({ needs }, items), needs, labels,
+        threadId, groupId: input.groupId, title, ...(details ? { details } : {}), state: input.decision ? "done" : startState({ needs }, items), needs, labels,
         ...(input.handoff ? { handoff: structuredClone(input.handoff) } : {}),
         ...(input.decision ? { decision: true, result: input.decision } : {}),
         ...(forBotId ? { forBotId } : input.forPerson ? { forPerson: { key: input.forPerson.key, name: input.forPerson.name.slice(0, 200) } }

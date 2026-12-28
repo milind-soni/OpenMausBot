@@ -184,3 +184,49 @@ it("a switch moves no tab: each name keeps the room it takes in the chosen tab's
   }
   expect(tab("home")!.getAttribute("aria-label"), "a screen reader hears the name once").toBe("My Cloud: needs you, Cloud");
 });
+
+it("a slow wake shows elapsed time and Back cancels the pending switch", async () => {
+  workspaces.open.mockImplementationOnce(() => new Promise(() => {}));
+  await mount();
+  vi.useFakeTimers();
+  try {
+    await act(async () => tab("home")!.click());
+    const back = () => host.querySelector<HTMLButtonElement>("[data-rail-back]");
+    expect(back()).toBeNull();
+    rail = { ...rail, switching: { id: "home", waking: true } };
+    await act(async () => { await refreshPlaces(); vi.advanceTimersByTime(1000); });
+    expect(host.querySelector("[data-rail-veil] [role=status]")?.textContent).toContain("Waking My Cloud");
+    expect(back()?.textContent).toBe("Back to This computer");
+    await act(async () => { vi.advanceTimersByTime(9000); });
+    expect(host.querySelector("[data-rail-veil]")?.textContent).toContain("Taking a little longer than usual. 10s");
+    await act(async () => back()!.click());
+    expect(workspaces.open.mock.calls).toEqual([["home"], ["local"]]);
+    expect(host.querySelector("[data-rail-veil]")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a late list from an earlier switch cannot put the busy mark back", async () => {
+  await mount();
+  let release!: (state: RailState) => void;
+  workspaces.places.mockImplementationOnce(() => new Promise<RailState>(resolve => { release = resolve; }));
+  const pending = refreshPlaces();
+  const earlier: RailState = { ...rail, switching: { id: "home", waking: true } };
+  rail = { ...rail, places: TWO.map<RailPlace>(place => ({ ...place, active: place.id === "home" ? true : undefined })) };
+  await act(async () => { await refreshPlaces(); });
+  await act(async () => { release(earlier); await pending; });
+  expect(tab("home")!.getAttribute("aria-current")).toBe("page");
+  expect(tab("home")!.getAttribute("aria-busy")).not.toBe("true");
+});
+
+it("keeps the hit targets aligned as the native view shrinks, before its next resize event", async () => {
+  let finish!: () => void;
+  workspaces.open.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  await mount();
+  const nav = host.querySelector<HTMLElement>("[data-rail-tabs]")!;
+  await act(async () => tab("home")!.click());
+  expect(nav.style.left).toBe("80px");
+  await act(async () => finish());
+  expect(nav.style.left).toBe("0px");
+});

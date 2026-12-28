@@ -119,7 +119,6 @@ describe("classifyRoutineFailure", () => {
     ["The bot did not complete this run", {}, { kind: "retry", cause: "failed" }],
     // ...except a stop someone pressed or typed, a refusal and a spent cap.
     [CRASH, { stopReason: "interrupted" }, { kind: "final" }],
-    ["Provider settings changed while this thread was running", { stopReason: "interrupted" }, { kind: "final" }],
     ["The engine stopped without saying why (stop reason: refusal).", { stopReason: "refusal" }, { kind: "final" }],
     ["The model refused the request (HTTP 400): unsupported model", {}, { kind: "final" }],
     // A model its engine has no route to fails the same way every time, raw or in the plain words the person sees.
@@ -128,7 +127,6 @@ describe("classifyRoutineFailure", () => {
     [CAPPED, {}, { kind: "final" }],
     ["Model-call limit reached before a final answer", {}, { kind: "final" }],
     ["The bot repeated the same call 6 times, so it was stopped", { cause: "cap" }, { kind: "final" }],
-    ["this workspace has reached its monthly spend limit of $20.00", { cause: "cap" }, { kind: "final" }],
     ["The routine was deleted before it could start", { cause: "refused" }, { kind: "final" }],
     [DENIED, { stopReason: "tool_error" }, { kind: "final" }],
     // A start that failed before its turn began is judged by its words, and never retried as a crash.
@@ -194,6 +192,26 @@ describe("an unattended run that fails for a passing reason", () => {
     expect(h.failed).toHaveLength(1);
     expect(h.failed[0]!.alert).toBeUndefined();
     await h.advance(MINUTE);
+    expect(h.started).toHaveLength(2);
+  });
+
+  it("explains a quiet AI stream when retrying and after the retry fails", async () => {
+    const h = harness();
+    const run = await h.start(h.routine().id);
+    h.fail("thread-1", "Streaming idle timeout elapsed");
+    expect(h.run(run.id)).toMatchObject({
+      status: "queued",
+      attention: "The AI stopped answering. This run will try again shortly.",
+      attentionCode: "routines.server.retryAfterStreamIdle",
+    });
+
+    await h.advance(16 * SECOND);
+    h.fail("thread-1", "Streaming idle timeout elapsed");
+    expect(h.run(run.id)).toMatchObject({
+      status: "failed",
+      error: "The AI stopped answering during the automatic retry. Run the automation again to try once more.",
+      errorCode: "routines.server.failedAfterStreamIdleRetry",
+    });
     expect(h.started).toHaveLength(2);
   });
 

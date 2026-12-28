@@ -25,12 +25,17 @@ export function scrollParent(element: Element): HTMLElement | null {
 }
 
 /** Centres `target` in its nearest scrolling ancestor only, within that scroller's scroll-padding (the docked
- * composer's room), so the page and the app's frames stay where they are. */
-export function scrollToCenter(target: HTMLElement, behavior: ScrollBehavior): void {
+ * composer's room), so the page and the app's frames stay where they are. False when it is as near as it gets and
+ * nothing moves. */
+export function scrollToCenter(target: HTMLElement, behavior: ScrollBehavior): boolean {
   const scroller = scrollParent(target);
-  if (!scroller) return;
+  if (!scroller) return false;
   const style = getComputedStyle(scroller);
   const padTop = parseFloat(style.scrollPaddingTop) || 0;
   const visible = scroller.clientHeight - padTop - (parseFloat(style.scrollPaddingBottom) || 0);
-  scroller.scrollTo({ top: Math.max(0, topIn(scroller, target) - padTop - (visible - target.offsetHeight) / 2), behavior });
+  const centred = topIn(scroller, target) - padTop - (visible - target.offsetHeight) / 2;
+  const top = Math.max(0, Math.min(centred, scroller.scrollHeight - scroller.clientHeight));
+  if (Math.abs(top - scroller.scrollTop) < 1) return false;
+  scroller.scrollTo({ top, behavior });
+  return true;
 }

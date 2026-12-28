@@ -26,6 +26,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "darwin" }, localComputer: { available: true } }, ready: true }),
   useCaptionChrome: () => ({}),
 }));
+vi.mock("@/lib/shared-session", () => ({ readSharedSessionState: async () => ({ kind: "loopback" }) }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => null }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 
@@ -375,8 +376,11 @@ describe("the bars", () => {
     await wait(HOVER_MS);
     expect(document.querySelector("[data-usage-card]")).toBeNull();
     hover(spot, "mouse");
-    await wait(HOVER_MS);
-    const card = document.querySelector<HTMLElement>("[data-usage-card]")!;
+    const card = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>("[data-usage-card]");
+      expect(element).not.toBeNull();
+      return element!;
+    });
     expect(card.querySelector("[data-usage-rows] > div")?.textContent).toBe("Claude usagechecked just now");
     expect([...card.querySelectorAll("[data-usage-row]")].map((row) => row.textContent)).toEqual(["5-hour62% left · resets 3:40 PM", "Weekly20% left · resets Mon 9:00 AM"]);
     expect([...card.querySelectorAll<HTMLElement>("[data-usage-track]")].map((track) => track.style.width)).toEqual(["38%", "80%"]);

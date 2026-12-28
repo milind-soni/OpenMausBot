@@ -69,7 +69,8 @@ selection, even with conversational quick replies enabled.
 
 If the director cannot take a line, named bots can answer directly and save
 work with `meeting_work`. For ambiguous speech, the lead's selected model
-can choose speakers. A failed warm-up or two failed lines in a row suspend
+can choose speakers. With **Who answers in meetings** on, Jev chooses speakers
+for an open question instead. A failed warm-up or two failed lines in a row suspend
 the director for one minute. The next line after that tries the director again.
 
 Saved work waits until the meeting ends, then starts in a new thread in the
@@ -84,12 +85,17 @@ meeting gets one more 90-second wait for that beat; a meeting caught while
 ending finishes ending, and an ended meeting whose work or record was not
 finished is taken up again. A line spoken after the end is refused
 (`meeting_over`).
-Meetings run on This computer only; a Cloud refuses with `meetings_local_only`.
+An app whose microphone never opened ends its meeting with `unopened`: with no
+line, work or message in it, the meeting and its thread are removed. The same
+happens to an unused meeting whose app went away, or whose window starts another.
+
+Meetings run on This computer and personal My Cloud. Team Cloud and hosted team
+workspaces still refuse with `meetings_local_only`.
 
 ```sh
 pnpm exec vitest run server/room-meetings.test.ts server/meeting-turn.test.ts server/meeting-router.test.ts server/meeting-work.test.ts
 pnpm exec vitest run server/meeting-record.test.ts server/meeting-open-items.test.ts server/meeting-address.test.ts server/routes/room-meeting.test.ts
-pnpm exec vitest run server/room-meeting.e2e.test.ts
+pnpm exec vitest run server/room-meeting.e2e.test.ts server/decider-rooms.e2e.test.ts
 pnpm exec vitest run server/drivers/agents-catalog-wire.test.ts server/drivers/agents-bridge-wire.test.ts
 pnpm exec vitest run server/meeting-clarification.test.ts server/meeting-facilitator.test.ts src/components/GroupCallBody.test.ts
 pnpm exec vitest run src/lib/meeting.test.ts src/lib/meeting-seats.test.ts src/components/MeetingSeats.test.ts src/lib/call.test.ts
@@ -98,6 +104,41 @@ pnpm exec vitest run server/meeting-blockers.test.ts server/meeting-blocker-voic
 pnpm exec vitest run server/side-jobs.test.ts server/drivers/claude-background.test.ts server/drivers/codex-background-text.test.ts server/drivers/acp/background-text.test.ts
 pnpm exec vitest run src/lib/meeting-gallery.test.ts src/lib/call-keys.test.ts src/lib/tts/captions.test.ts src/lib/tts/index.test.ts src/components/TurnsCallBar.test.ts
 ```
+
+## Speech from the Mac app to My Cloud
+
+In a meeting and in a Take turns call with one bot, the Mac app asks before each
+call whether it may send your words to that destination. The owner of a personal
+My Cloud needs nothing more: `GET /api/auth/session` answers
+`speechApproval: "none"` for them, and the app skips the emailed 8-digit code
+that a customer's Cloud has no mail server for. `server/own-cloud-speech.ts`
+decides it from how the server was started and from its own record of the
+session, for each line again. Guests, teammates, access tokens, copies of
+MausBot, move-ins, bearers and every other kind of server keep the emailed
+approval; there a Cloud answers `speechApproval: "mac"`. A session whose token was
+handed over in an answer (a terminal, an operator, a phone) is saved as `bearer`,
+so sending that token as a cookie changes nothing.
+
+The app asks that question only of a Cloud of the account signed in to it
+(`ownCloudPage` in `electron/main.mjs`), since any other server could claim it. If
+the question can't be answered, the app says the connection failed.
+
+No request stays open during the call: while the microphone is on, the
+app asks for the destination every 10 seconds, and a session that has ended
+closes the call.
+
+An older Mac app has no `roomSpeech.ownCloud` in its bridge, so the Cloud's page
+asks for an update instead of starting a call. A newer app on an older Cloud says
+that My Cloud needs an update.
+
+```sh
+pnpm exec vitest run server/own-cloud-speech.test.ts server/own-cloud-speech.e2e.test.ts
+pnpm exec vitest run server/cloud-home-server.test.ts server/cloud-team-bot-access.e2e.test.ts src/components/CallView.journeys.test.ts
+node --test electron/room-speech-main.node-test.mjs electron/room-speech-wiring.node-test.mjs electron/room-speech-session.node-test.mjs
+```
+
+Only a real Mac against a real Cloud shows that macOS opens the microphone and
+that the host's proxy passes these requests.
 
 ## Pause and reply timing
 
@@ -382,6 +423,24 @@ folder. A meeting open at the kill is still open after it. A meeting caught
 ending (its saved state set to `closing` while the server is down) is ended
 at the next start: one work thread, one brief, one end line, one card. A
 further restart repeats none of them.
+
+The decision-model fixture checks that a spoken line offers only participants
+and the nobody option. Typed Auto room messages keep their own question, and
+their own switch.
+
+Whose Jev decides, under **Settings › AI › Routing and extraction › Who answers
+in meetings**. After a meeting, one tip under its thread says the same until
+**Set up** or **Not now** is pressed.
+
+| Person on This computer | What the row says | Switch |
+| --- | --- | --- |
+| Own Jev key saved | Uses your Jev key | With Jev on, follows **Who answers in rooms** until it is set here; off here stays off |
+| Signed in to paid Pro or Max | Included with your Cloud plan, no key | Theirs to turn on |
+| Starter, Personal or a trial | Comes with paid Pro and Max; add a key | Off, needs a key |
+| No plan, or signed out | Add a key, compare plans or sign in | Off, needs either |
+| Invited to a team, or in a browser | Add a key | Off, needs a key |
+
+Run `pnpm exec vitest run src/lib/meeting-decisions.test.ts src/components/MeetingDecisions.test.ts server/decider/meeting-routing.test.ts`.
 
 Run `pnpm exec vitest run src/components/CallView.journeys.test.ts` for the
 four-person picker and permission recovery. On macOS also try a fresh

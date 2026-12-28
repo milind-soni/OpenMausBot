@@ -53,7 +53,7 @@ const draw = () => {
   flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot: scout }) })));
 };
 const rowOf = (id: string) => container.querySelector(`[data-mid="${id}"]`);
-const hoverTime = (id: string) => rowOf(id)?.querySelector(".group-hover\\:opacity-100") ?? null;
+const hoverTime = (id: string) => rowOf(id)?.querySelector("[data-message-time-side]") ?? null;
 
 describe.each([["Simple", false], ["Advanced", true]])("%s mode", (_name, advanced) => {
   it("shows the time under the last bubble of each sender's run, with the full date on hover", () => {
@@ -65,11 +65,31 @@ describe.each([["Simple", false], ["Advanced", true]])("%s mode", (_name, advanc
       expect(stamp?.getAttribute("title"), id).toContain(new Date(atOf(id)).toLocaleString(intlLocale()));
       expect(hoverTime(id), id).toBeNull();
     }
-    for (const id of ["u1", "b1"]) {
-      expect(rowOf(id)?.querySelector("[data-message-time]"), id).toBeNull();
-      expect(hoverTime(id)?.textContent, id).toBe(formatTime(atOf(id)));
-    }
+    expect(rowOf("u1")?.querySelector("[data-message-time]")).toBeNull();
+    expect(hoverTime("u1")?.textContent).toBe(formatTime(atOf("u1")));
+
+    const interior = rowOf("b1");
+    expect(interior?.querySelector("[data-message-time]")).toBeNull();
+    expect(hoverTime("b1")).toBeNull();
+    expect(interior?.querySelector("[data-chat-bubble]")?.getAttribute("title")).toBe(new Date(atOf("b1")).toLocaleString(intlLocale()));
+    const tray = interior?.querySelector("[data-message-actions]");
+    expect(tray?.classList.contains("touch:absolute")).toBe(true);
+    expect(tray?.querySelector("span.touch\\:inline")?.textContent).toBe(formatTime(atOf("b1")));
   });
+});
+
+it("retains the standalone time separator after a quiet spell", () => {
+  mode.advanced = false;
+  const afterGap = line("gap", "bot", 20);
+  scout.messages = [transcript[2]!, transcript[3]!, afterGap];
+  try {
+    draw();
+    expect(rowOf("b2")?.querySelector("[data-message-time]")?.textContent).toBe(formatTime(atOf("b2")));
+    expect(rowOf("gap")?.querySelector("[data-day-line]")?.textContent).toContain(formatTime(afterGap.at));
+    expect(rowOf("gap")?.querySelector("[data-message-time]")?.textContent).toBe(formatTime(afterGap.at));
+  } finally {
+    scout.messages = transcript;
+  }
 });
 
 it("ends a run where another person's bubble follows, where several people write", () => {

@@ -12,6 +12,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync } 
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import { applyPendingWorkspaceRestore, type WorkspaceRestoreResult } from "./workspace-backup.ts";
+import { hashFile } from "./workspace-backup-common.ts";
 import { SET_ASIDE_REQUEST_PREFIX } from "./workspace-backup-policy.ts";
 import { diskErrorText } from "./workspace-backup-transfer.ts";
 
@@ -111,7 +112,15 @@ export function startPendingWorkspaceRestore(dataDir: string, { limit = RESTORE_
     return { restored: false };
   };
   if (before && before.starts >= limit) return setAside("unfinished");
-  const manifestHash = () => { try { return job !== null ? createHash("sha256").update(readFileSync(join(job, "staged", "manifest.json"))).digest("hex") : null; } catch { return null; } };
+  const manifestHash = () => {
+    try {
+      if (job === null) return null;
+      const hash = createHash("sha256").update(readFileSync(join(job, "staged", "manifest.json")));
+      const entries = join(job, "staged", "entries.ndjson");
+      if (existsSync(entries)) hash.update(hashFile(entries));
+      return hash.digest("hex");
+    } catch { return null; }
+  };
   const hash = before?.checked ? manifestHash() : null;
   const checked = before?.checked === true && hash !== null && before.manifest === hash;
   const attempt: Attempts = { id, starts, limit, startedAt: now().toISOString(), ...(checked ? { checked: true, manifest: hash } : {}) };

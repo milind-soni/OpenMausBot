@@ -5,6 +5,7 @@ import { brand, productName } from "@/lib/brand";
 import { ConnectAiPlaceContext, useConnectAiSteps } from "@/lib/connect-ai-events";
 import { DEFAULT_BOT_NAME, myDefaultBot, useViewerEmail } from "@/lib/default-bot";
 import { PRIVACY_DOCS_URL } from "@/lib/app-links";
+import { engineDisplayName } from "@/lib/engine-name";
 import { t } from "@/lib/i18n";
 import { aiChoices, aiWorks, firstAis, type FirstAiKind } from "@/lib/onboarding";
 import type { InstanceInfo } from "@/state/store";
@@ -24,13 +25,19 @@ export const aiReadyForChat = (instance: InstanceInfo): boolean => aiRuns(instan
  * ways to connect, Set up later, and the usage-data box (none while the server's environment holds usage data off).
  * `onConnected` once an AI has answered its test message. */
 export function FirstAiScreen({ onConnected, onLater, usageData, onUsageData }: {
-  onConnected: () => void; onLater: () => void; usageData: boolean | null; onUsageData: (on: boolean) => void;
+  onConnected: (instance: InstanceInfo) => void; onLater: () => void; usageData: boolean | null; onUsageData: (on: boolean) => void;
 }) {
   const state = useStoreSelector((s) => ({ bots: s.bots, instances: s.instances }), sameFields);
   const maus = myDefaultBot(state.bots, useViewerEmail());
   // OpenCode's free model counts only once picked here.
   const [chosen, setChosen] = useState<string | null>(null);
-  const tested = useWelcomeAi(state.instances, true, chosen, "meet");
+  const [dialog, setDialog] = useState(false);
+  const [known] = useState(() => new Set(state.instances.filter(engineReady).map((entry) => entry.instanceId)));
+  // A ready account found on launch must never win a race with the provider the person chose.
+  const candidates = state.instances.filter((entry) => chosen
+    ? entry.instanceId === chosen
+    : entry.aiTest === "failed" || (dialog && !known.has(entry.instanceId)));
+  const tested = useWelcomeAi(candidates, true, chosen, "meet");
   const ready = aiWorks(tested);
   const step = useConnectAiSteps("meet");
   useEffect(() => {
@@ -38,27 +45,27 @@ export function FirstAiScreen({ onConnected, onLater, usageData, onUsageData }: 
     step("opened", { aiReady: ready, ...(tested ? { driverKind: tested.instance.driverKind } : {}), ...(tested?.state === "failed" ? { reason: tested.reason ?? "other" } : {}) });
   }, [state.instances.length, ready, tested, step]);
   useEffect(() => {
-    if (ready) onConnected();
-  }, [ready, onConnected]);
+    if (ready && tested) onConnected(tested.instance);
+  }, [ready, tested, onConnected]);
   const works = (instance: InstanceInfo) => aiRuns(instance) && !freeFallback(instance);
   // Picked and installed, still listing its models: its pill waits until its test message.
   const settling = (instance: InstanceInfo | undefined) => Boolean(instance && instance.instanceId === chosen && engineReady(instance) && !aiRuns(instance));
-  const first = firstAis(state.instances, works).filter(({ instance }) => !works(instance) && (instance.install || engineReady(instance)));
+  const first = firstAis(state.instances, works).filter(({ instance }) => instance.install || engineReady(instance) || instance.authentication);
+  const connected = state.instances.filter((entry) => works(entry) && !first.some(({ instance }) => instance.instanceId === entry.instanceId));
   const { recommended } = aiChoices(state.instances.filter((instance) => instance.install && !engineReady(instance)));
   const choice = (kind: FirstAiKind) => first.find((entry) => entry.kind === kind)?.instance;
-  const lead = first.length ? undefined : recommended;
+  const lead = first.length || connected.length ? undefined : recommended;
   const pills = {
     claude: useSignInPill(choice("claude") ?? lead, "meet"),
     chatgpt: useSignInPill(choice("chatgpt"), "meet"),
     opencode: useSignInPill(choice("opencode"), "meet"),
   };
-  const shown = first.length ? first : [{ kind: "claude" as const, instance: lead }];
-  const [dialog, setDialog] = useState(false);
-
+  const shown = first.length || connected.length ? first : [{ kind: "claude" as const, instance: lead }];
   const logo = brand().logo;
   const testing = tested?.state === "testing" ? tested.instance.instanceId : null;
-  const waitsFor = shown.some(({ instance }) => instance?.instanceId === testing) ? testing : shown[0]?.instance?.instanceId;
-  const failure = shown.map(({ kind }) => pills[kind].error).find(Boolean)
+  const waitsFor = testing;
+  const active = shown.find(({ instance }) => instance?.instanceId === chosen)?.kind;
+  const failure = (active && pills[active].error)
     ?? (tested?.state === "failed" ? tested.error ?? t("onboarding.engines.noAnswer", { name: tested.instance.displayName }) : null);
   return (
     <ConnectAiPlaceContext.Provider value="meet">
@@ -84,9 +91,16 @@ export function FirstAiScreen({ onConnected, onLater, usageData, onUsageData }: 
               waiting={(testing !== null && instance?.instanceId === waitsFor) || settling(instance)}
               onDialog={() => setDialog(true)} onPick={instance && (() => setChosen(instance.instanceId))} />
           ))}
+          {connected.map((entry, index) => (
+            <button type="button" key={entry.instanceId} className="ui-button ui-button-pill ui-button-lg w-[288px] max-w-full"
+              data-primary={!shown.length && index === 0 ? "" : undefined} disabled={testing === entry.instanceId}
+              onClick={() => setChosen(entry.instanceId)}>
+              {t(testing === entry.instanceId ? "onboarding.meet.waiting" : "onboarding.meet.continueWith", { name: engineDisplayName(entry) })}
+            </button>
+          ))}
         </div>
         <p className="mt-3 text-[13px] leading-[18px] text-ink-secondary">
-          <button type="button" onClick={() => setDialog(true)} className="rounded transition-colors hover:text-ink">{t("onboarding.meet.otherWays")}</button>
+          <button type="button" onClick={() => { setChosen(null); setDialog(true); }} className="rounded transition-colors hover:text-ink">{t("onboarding.meet.otherProvider")}</button>
           <span aria-hidden="true"> · </span>
           <button type="button" data-welcome-later="" onClick={() => { step("later"); onLater(); }} className="rounded transition-colors hover:text-ink">{t("onboarding.meet.setupLater")}</button>
         </p>

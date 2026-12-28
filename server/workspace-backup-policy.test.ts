@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { backupScopeExcluded, canOmitRuntimeLink, coreOnlyKeptDir, dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWorkspaceAuthPath, legacyVmAppProfilePath, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
+import type { Stats } from "node:fs";
+import { backupScopeExcluded, canOmitRuntimeLink, coreOnlyKeptDir, dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWalkPath, excludedWorkspaceAuthPath, legacyVmAppProfilePath, installedDependencyFolder, nestedCacheFolder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
 
 describe("workspace backup data boundary", () => {
   it("keeps platform journals and their SQLite sidecars on the installation", () => {
@@ -125,6 +126,11 @@ describe("workspace backup data boundary", () => {
     for (const path of ["hook-tokens.md", "workspaces/bot/hook-tokens/notes.md", "attachments/api.token", "sessions.json.opened", "workspaces/bot/sessions.json.open"]) expect(ephemeralWorkspaceTokenPath(path)).toBe(false);
   });
 
+  it("leaves out the temp file of a save wherever it is, and no other file that ends in .tmp", () => {
+    for (const path of ["registry-history.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "workspaces/bot/MEMORY.md.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWalkPath(path)).toBe(true);
+    for (const path of ["notes.tmp", "workspaces/bot/render.4242.tmp", "workspaces/bot/05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWalkPath(path)).toBe(false);
+  });
+
   it("leaves out only the Organization library files Electron main downloads again", () => {
     for (const path of ["org-library/catalog.json", "org-library/catalog.json.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "org-library/blobs",
       `org-library/blobs/${"a".repeat(64)}.json`, `org-library/blobs/${"a".repeat(64)}.json.05a7b3e0-1234-4abc-8def-0123456789ab.tmp`]) {
@@ -190,5 +196,19 @@ describe("workspace backup data boundary", () => {
     ]) expect(excludedSymlinkTargetPath(target, false)).toBe(true);
     expect(excludedSymlinkTargetPath("vm-homes/bot/notes/readme.md", false)).toBe(false);
     expect(excludedSymlinkTargetPath("vm-homes/bot/notes/readme.md", true)).toBe(true);
+  });
+
+  it("skips nested .cache, .pnpm-store, and Linux VM runtime cache/trash directories without touching ordinary user folders", () => {
+    const dirStat = { isDirectory: () => true, isSymbolicLink: () => false } as unknown as Stats;
+    const fileStat = { isDirectory: () => false, isSymbolicLink: () => false } as unknown as Stats;
+    expect(installedDependencyFolder("/tmp/nope", ".pnpm-store", dirStat)).toBe(true);
+    expect(installedDependencyFolder("/tmp/nope", ".pnpm-store", fileStat)).toBe(false);
+    expect(nestedCacheFolder("workspaces/bot/.cache", ".cache", dirStat)).toBe(true);
+    expect(nestedCacheFolder("task-workspaces/bot/t1/app/.cache", ".cache", dirStat)).toBe(true);
+    expect(nestedCacheFolder("vm-homes/vm1/.cache", ".cache", dirStat)).toBe(true);
+    expect(nestedCacheFolder("vm-homes/vm1/.dbus", ".dbus", dirStat)).toBe(true);
+    expect(nestedCacheFolder("vm-homes/vm1/.local/share/Trash", "Trash", dirStat)).toBe(true);
+    expect(nestedCacheFolder("workspaces/bot/.cache", ".cache", fileStat)).toBe(false);
+    expect(nestedCacheFolder("workspaces/bot/notes", "notes", dirStat)).toBe(false);
   });
 });

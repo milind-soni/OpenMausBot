@@ -12,6 +12,9 @@ import type { McpOAuthRecord, McpOAuthStore } from "./mcp-oauth-store.ts";
 /** What a refresh did, told to the cards that show it. */
 export type McpRefreshOutcome = "refreshed" | "rejected" | "expired" | "unreachable";
 
+/** `unconnected`: no connection to the token endpoint opened, so nothing was sent. */
+export interface McpRefreshResult { token: string | null; outcome: McpRefreshOutcome | null; unconnected?: true }
+
 /** How the server at a sign-in's token endpoint treats the refresh token it issued. */
 export type RefreshTokenPolicy = "replaces" | "keeps";
 
@@ -38,7 +41,7 @@ export function sentTokenState(policy: RefreshTokenPolicy, sentAt: number | unde
 
 /** The sign-in as the token exchange cares about: a diagnosis a probe writes while the request is out changes no token,
  * so it does not make the answer belong to another sign-in. */
-const sameSignIn = (stored: McpOAuthRecord | undefined, started: McpOAuthRecord): boolean => stored !== undefined
+export const sameSignIn = (stored: McpOAuthRecord | undefined, started: McpOAuthRecord): boolean => stored !== undefined
   && isDeepStrictEqual({ ...stored, refused: undefined }, { ...started, refused: undefined });
 
 export interface RefreshDeps {
@@ -57,7 +60,7 @@ export interface RefreshDeps {
 }
 
 /** One refresh of a sign-in's access token, and what became of the refresh token it presented. */
-export async function renewSignIn({ name, record, forced, store, google, backoff, resource, post, recordClient, markNeedsSignIn }: RefreshDeps): Promise<{ token: string | null; outcome: McpRefreshOutcome | null }> {
+export async function renewSignIn({ name, record, forced, store, google, backoff, resource, post, recordClient, markNeedsSignIn }: RefreshDeps): Promise<McpRefreshResult> {
   const tokens = record.tokens!;
   const stillValid = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
   const client = recordClient(record);
@@ -96,9 +99,10 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
     // because the server may have rotated it; but not through the relay, which keeps a replaced refresh token valid for
     // ten minutes. A server that keeps its token needs no clearing: its mark only holds until the attempt that sent it
     // is over, and then the token is presented again.
-    if (relay || neverSent(error)) store.clearSpentRefresh(name, sent);
+    const unconnected = !relay && neverSent(error);
+    if (relay || unconnected) store.clearSpentRefresh(name, sent);
     if (!sameSignIn(store.get(name, record.url), record)) return { token: null, outcome: null };
-    return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
+    return { token: stillValid ? tokens.access : null, outcome: "unreachable", ...(unconnected ? { unconnected } : {}) };
   }
   if (!sameSignIn(store.get(name, record.url), record)) return { token: null, outcome: null };
   if (answer.status >= 200 && answer.status < 300 && (answer.tooLarge || answer.unreadable)) {

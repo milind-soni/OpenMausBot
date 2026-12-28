@@ -24,8 +24,9 @@ export function VoiceSection({
   const live = state.config?.live;
   const advanced = useAdvancedMode();
   const override = bot.liveOverride;
+  const ownerOrAdmin = useOwnerOrAdmin() === true;
   // Simple mode still shows a choice already made, so it can be undone there.
-  const canChooseService = useOwnerOrAdmin() === true && (advanced || override !== undefined);
+  const canChooseService = ownerOrAdmin && (advanced || override !== undefined);
   const provider = override?.provider ?? live?.provider;
   const liveVoicePicker = (override || live?.configured) && provider !== "fish" && provider !== "elevenlabs";
   const fishAgentId = override?.provider === "fish" ? override.fishAgentId ?? "" : "";
@@ -86,6 +87,20 @@ export function VoiceSection({
           }}
         />
       </div>
+
+      {!draft && ownerOrAdmin && state.config?.phoneRing && (
+        <div data-may-call-phone className="flex items-center justify-between gap-4 rounded-xl bg-card p-4">
+          <div>
+            <div className="text-[15px] font-medium text-ink">{t("voice.mayCallPhone.title")}</div>
+            <div className="mt-0.5 text-[13px] text-ink-secondary">{t("voice.mayCallPhone.help")}</div>
+          </div>
+          <Switch
+            checked={bot.mayCallPhone !== false}
+            aria-label={t("voice.mayCallPhone.title")}
+            onClick={() => patch({ mayCallPhone: bot.mayCallPhone === false })}
+          />
+        </div>
+      )}
     </div>
   );
 }

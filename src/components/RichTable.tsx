@@ -9,6 +9,7 @@ import { tableHtml } from "@/lib/table-html";
 import { columnMinimums, fitsColumns } from "@/lib/table-fit";
 import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { useBackLayer } from "@/hooks/use-back-layer";
 
 export interface TableCell { text: string; content?: ReactNode; align?: TableAlign; vAlign?: "top" | "middle" | "bottom" }
 export type TableAlign = "left" | "center" | "right" | "start" | "end";
@@ -33,6 +34,7 @@ export interface RichTableProps {
 export function TableDialog({ title, onClose, children, returnFocus }: { title: string; onClose: () => void; children: ReactNode; returnFocus: HTMLElement | null }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  useBackLayer(1, onClose);
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -193,7 +195,9 @@ function TableViewport({ columns, rows, order, name, wrap, large, sort, onSort, 
   useEffect(() => {
     const element = scroll.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => setAvailable(element.clientWidth || null));
+    // A classic scrollbar shrinks clientWidth, and `fit` decides whether that scrollbar exists, so measuring the
+    // content box would feed back and oscillate; the border box stays put when the scrollbar appears.
+    const observer = new ResizeObserver(() => setAvailable(element.getBoundingClientRect().width || null));
     observer.observe(element);
     return () => observer.disconnect();
   }, []);

@@ -27,7 +27,7 @@ import { executeTool, personUrl, readsDuringHold, toolFailure, type ToolContext 
 import type { DesktopTarget } from "./desktop/views.ts";
 import { PERSON_HOLDS_TAB } from "./pane/endpoint.ts";
 import { fillDisplay, resizeDisplay } from "./desktop/window.ts";
-import { installedExtensions } from "./extensions.ts";
+import { type ExtensionsOptions, installedExtensions, pinExtension } from "./extensions.ts";
 import { HealthShown, pageHealthLine } from "./health.ts";
 import type { HoldLimits } from "./hold.ts";
 import { loginFrames } from "./login-frames.ts";
@@ -133,6 +133,9 @@ export class ProfileState {
   }
 }
 
+/** OMB reads and pins extensions only in profiles it keeps; My Chrome and CDP profiles are not ours to read. */
+const ownExtensions = (key: string) => !["mychrome", "cdp"].includes(profileKind(key));
+
 function toolNameOf(params: unknown): string | undefined {
   const name = (params as { name?: unknown } | null)?.name;
   return typeof name === "string" ? name : undefined;
@@ -164,6 +167,8 @@ const PERSON_COOKIE_SETTLE_MS = 5_000;
 export class BrowserService {
   readonly #options: Required<Pick<BrowserServiceOptions, "callBudgetMs" | "laneWaitMs" | "takeoverMs" | "capacityWaitMs">> & BrowserServiceOptions;
   readonly #profiles = new Map<string, ProfileState>();
+  /** The profile each session drives now: it moves to another when a different browser is chosen. */
+  readonly #sessionKeys = new Map<string, string>();
   readonly #lanes = new BrowserLanes();
   readonly #holds = new SecretHolds((session, clear) => {
     const profile = this.#bySession(session);
@@ -179,6 +184,7 @@ export class BrowserService {
   }
 
   profile(target: BrowserTarget): ProfileState {
+    this.#sessionKeys.set(target.session, target.key);
     let profile = this.#profiles.get(target.key);
     if (!profile) {
       profile = new ProfileState(target, this.#options.dataDir, (state) => new ViewerHub(this.#hubHost(state)), this.#options.takeoverMs);
@@ -188,8 +194,12 @@ export class BrowserService {
   }
 
   #bySession(session: string): ProfileState | undefined {
-    for (const profile of this.#profiles.values()) if (profile.session === session) return profile;
-    return undefined;
+    return this.#profiles.get(this.#sessionKeys.get(session) ?? "");
+  }
+
+  /** Several sessions can share one profile. */
+  #forgetSessions(key: string): void {
+    for (const [session, owner] of this.#sessionKeys) if (owner === key) this.#sessionKeys.delete(session);
   }
 
   profiles(): ProfileState[] {
@@ -420,6 +430,7 @@ export class BrowserService {
     if (this.#profiles.get(profile.key) !== profile) return;
     this.#eraseFiles(profile.key);
     this.#profiles.delete(profile.key);
+    this.#forgetSessions(profile.key);
   }
 
   #eraseFiles(key: string): void {
@@ -435,6 +446,7 @@ export class BrowserService {
     idleTemps.sort((a, b) => a.lastUsed - b.lastUsed);
     for (const stale of idleTemps.slice(0, idleTemps.length - MAX_CLOSED_TEMP_PROFILES)) {
       this.#profiles.delete(stale.key);
+      this.#forgetSessions(stale.key);
     }
   }
 
@@ -459,6 +471,10 @@ export class BrowserService {
       if (Date.now() >= until) throw new Error(`${others.length} browsers are already open on this computer, the most it runs at once. Wait for another bot to finish with its browser, then try again.`);
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
+  }
+
+  anyRunning(): boolean {
+    return this.profiles().some((profile) => profile.run || profile.starting || profile.stopping);
   }
 
   runs(session: string): boolean {
@@ -927,7 +943,8 @@ export class BrowserService {
         profile.hub.tabsChanged();
       },
       download: (id: string): Download | undefined => profile.run?.browser.downloads?.list().find((download) => download.id === id),
-      extensions: () => (["mychrome", "cdp"].includes(profileKind(profile.key)) ? [] : installedExtensions(profileDir(this.#options.dataDir, profile.key))),
+      extensions: async (options?: ExtensionsOptions) => (ownExtensions(profile.key) ? installedExtensions(profileDir(this.#options.dataDir, profile.key), options) : []),
+      pinExtension: async (id: string, pinned: boolean, allowed?: () => boolean) => { if (ownExtensions(profile.key)) await pinExtension(profileDir(this.#options.dataDir, profile.key), id, pinned, allowed); },
     };
   }
 }

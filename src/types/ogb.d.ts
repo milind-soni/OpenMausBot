@@ -29,7 +29,8 @@ const __APP_VERSION__: string;
    * from being lent there. `screen`: why its apps and screen don't work yet while it is on (screen-status.mjs). */
   type DesktopLendView =
     | { name: string; lendable: true; on: boolean; connected: boolean; paused: boolean; screen?: "starting" | "permissions" | "blocked" | "off" | "not-running" | "unsupported" }
-    | { name: string; lendable: false; why: "team" | "cloud" | "not-owner" | "shared" | "old" | "off" | "unreachable" | "settings" };
+    /** `paused`: only when this computer is lent there by the Cloud rules. `home`: the server the person's bots moved to. */
+    | { name: string; lendable: false; why: "team" | "cloud" | "not-owner" | "shared" | "old" | "off" | "unreachable" | "settings"; paused?: boolean; home?: boolean };
 
   type DesktopCapabilities = {
     host: {
@@ -119,7 +120,7 @@ const __APP_VERSION__: string;
     keepAwake: boolean;
     /** a power assertion is held right now */
     hold: boolean;
-    /** "due" | "running" while held; "off" | "battery" | "idle" | "stopped" otherwise */
+    /** "due" | "running" | "finishing" (the minute after the last work) while held; "off" | "battery" | "idle" | "stopped" otherwise */
     reason: string;
     /** the due routine's time, when the hold is for a due routine */
     at: number | null;
@@ -150,6 +151,8 @@ const __APP_VERSION__: string;
       /** Point and ask's captures in the foreground on the local page or the owner's My Cloud. */
       pointCaptures?: import("../../shared/point-and-ask").PointCapturesBridge;
       softwareRendering?: boolean;
+      /** Main-process alarm for reconnects while Chromium throttles hidden windows. */
+      retryDelay?(ms: number): Promise<void>;
       /** This app's own version, and whether this page is this app's own: false on a server added in the Server menu,
        * whose page carries that server's version. Absent in desktop builds before it. */
       app?: { version: string; ownPage: boolean; ownHomePage?: boolean };
@@ -197,6 +200,8 @@ const __APP_VERSION__: string;
        * the page beside it comes from main), and the button on the page beside it that hides and shows it. */
       rail?: import("../../electron/chrome-rail.mjs").ChromeRailBridge;
       workspaces?: {
+        /** The current origin's in-memory snapshot. Reading requires a server-confirmed key and content digest. */
+        warm?: (action: "validator" | "read" | "save" | "drop", key?: string, value?: string) => Promise<string | null>;
         /** `color`: a saved server's colour name (its owner chose it while setting the Cloud up); `home`: this window's
          * home is this Cloud, so there is nothing to switch to; `localPath`: a local workspace's folder, absent for This
          * computer's own; `profile`: this computer's page is a profile of its own (This Mac), by its id, and
@@ -351,6 +356,9 @@ const __APP_VERSION__: string;
         set(id: string | null, on: boolean): Promise<DesktopLendView>;
         /** macOS: asks for Accessibility and Screen Recording, the one step the system itself requires. */
         allowScreen(id: string | null): Promise<DesktopLendView>;
+        /** For a place the Cloud rules lend to: every Cloud and server stops, and Resume (a server's page asks first). */
+        pause?(id: string | null): Promise<DesktopLendView>;
+        resume?(id: string | null): Promise<DesktopLendView>;
         /** Opens This computer's Settings with that server's folders and terminal, once it is lent; false when it isn't. */
         choose?(id: string | null): Promise<boolean>;
         /** The add form's switch (this app's own page only): lend to the server about to be paired at `address` if it
@@ -406,6 +414,15 @@ const __APP_VERSION__: string;
         status(): Promise<AndroidDeviceStatus>;
         frame(serial: string): Promise<{ serial: string; dataUrl: string }>;
         input(serial: string, payload: AndroidDeviceInput): Promise<void>;
+      };
+      roomSpeech?: {
+        /** This app speaks on the person's own My Cloud with no emailed approval. Absent on an older app, which can't. */
+        ownCloud?: true;
+        begin(key: string, room: string, thread: string, direct?: boolean, meetingId?: string): Promise<boolean>;
+        listen(key: string, endpointMs: number): Promise<boolean>;
+        pause(key: string): Promise<boolean>;
+        stop(key: string): Promise<boolean>;
+        subscribe(key: string, report: (status: "sent" | "busy" | "address" | "ended", reason?: string) => void): () => void;
       };
       meetingAccess?(): Promise<"mic" | "speech" | "dictation" | "ready" | null>;
       /** Calls supply endpointMs. Default Mac meetings can also use measured quiet.
@@ -547,8 +564,6 @@ const __APP_VERSION__: string;
       /** Points this computer's file manager at a file a bot linked outside
        * its workspace, without opening or reading it. Local app only. */
       revealInFolder?(filePath: string): Promise<"shown" | "missing" | "invalid">;
-      /** Opens a local document, picture or media file in its default app; any other kind is "blocked". */
-      openFileInApp?(filePath: string): Promise<"opened" | "missing" | "invalid" | "blocked" | "failed">;
       /** Opens a folder (never a file) in Finder or Explorer; "not-folder" means keep the page's own handling. */
       openFolder?(folderPath: string): Promise<"opened" | "not-folder" | "missing" | "invalid" | "failed">;
       /** Opens this app's logs folder in Explorer or Finder and says where it is. */

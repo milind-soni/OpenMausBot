@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "@/state/store";
 import {
-  ALL_PHONE_APPS,
+  DEFAULT_PHONE_APPS,
   PHONE_CAPABILITIES,
   type PhoneApps,
   type PhoneCapability,
@@ -35,9 +35,9 @@ export interface PhoneAppRow {
 
 const PHONES_POLL_MS = 15_000;
 
-/** Mirrors the server: an unset grant list means every app, for every bot. */
+/** Mirrors the server: an unset grant list means every app except Notifications, for every bot. */
 export function effectivePhoneApps(bot: { phoneApps?: PhoneApps }): PhoneApps {
-  return bot.phoneApps ?? ALL_PHONE_APPS;
+  return bot.phoneApps ?? DEFAULT_PHONE_APPS;
 }
 
 export function nextPhoneApps(

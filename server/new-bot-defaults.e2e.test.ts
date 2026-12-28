@@ -25,7 +25,7 @@ it("applies independent creation templates through the real isolated HTTP routes
         schedule: { type: "daily", time: "09:00", weekdays: [1] } }],
     };
     await api("PATCH", "/api/config", { newBotDefaults: defaults });
-    expect((await api("GET", "/api/bots")).bots).toEqual(original);
+    expect((await api("GET", "/api/bots")).bots).toEqual(original.map((bot: any) => ({ ...bot, asOf: expect.any(String) })));
     expect((await api("GET", "/api/bot-defaults")).defaults).toEqual(defaults);
     const first = (await api("POST", "/api/bots", {}, 201)).bot;
     const second = (await api("POST", "/api/bots", { name: "Second" }, 201)).bot;

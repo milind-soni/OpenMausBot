@@ -1,5 +1,6 @@
 import { localizedTaskTitle } from "@/lib/task-title";
-import { Archive, Check, ChevronDown, ChevronRight, Lock, Pencil, Pin, PinOff, SquarePen, UserRound, Users } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronRight, Lock, Pencil, Pin, PinOff, Smartphone, SquarePen, UserRound, Users } from "lucide-react";
+import { openConversationDialog } from "./conversation-share/conversation-share";
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { cn } from "@/lib/cn";
@@ -27,9 +28,10 @@ import { RenameTitle } from "./RenameTitle";
 /** The factory title a new conversation starts with. */
 const UNTITLED = "New thread";
 const COMPOSER_GLANCE = { x: 0, y: 0.36 } as const;
-/** The face's own disc, so it reads as the button it is. */
-const DISC = "flex shrink-0 rounded-full bg-ink/[0.06] p-0.5 shadow-[0_0_0_0.5px_var(--color-edge)] transition-colors duration-(--motion-pill-hover) ease-out motion-reduce:transition-none";
+const FACE = "flex shrink-0 rounded-full p-0.5";
 const NAVIGATION_KEYS = new Set(["Tab", "Enter", " ", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+
+export type HeadAvatar = Pick<ComponentProps<typeof BotAvatar>, "state" | "motion" | "motionKey" | "animated">;
 
 export type ChatHeadPrivacy = { kind: "private" } | { kind: "ownHelper" } | { kind: "shared"; team: string; onlyPeopleAdded?: boolean; department?: string; plusPeople?: boolean; sharedWith?: string } | null;
 
@@ -86,8 +88,8 @@ function landOnOpenThread(pill: HTMLElement | null) {
 }
 
 /**
- * The chat header's pill, the same in Simple and Advanced, on a desktop and a phone: the bot's face on a disc of its
- * own, which opens and closes the bot panel, and beside it the bot's name with a chevron, which opens a menu of the
+ * The chat header's pill, the same in Simple and Advanced, on a desktop and a phone: the bot's face,
+ * which opens and closes the bot panel, and beside it the bot's name with a chevron, which opens a menu of the
  * bot's conversations, Archive for the open side one, a new one and the bot panel again. Away from the bot's main
  * conversation it names the one on screen; while the bot works it says so. A dot says another of the bot's
  * conversations needs a look; a red mark says its memory is past the limit it loads; a team chat says who can read it
@@ -96,10 +98,11 @@ function landOnOpenThread(pill: HTMLElement | null) {
  * Without `switcher` (a forked conversation's panel) there is nothing to switch to: the same pill, with no chevron, is
  * one button that opens the bot panel. With `onRename` (Advanced) a pencil beside the pill renames the bot in place.
  */
-export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false, memoryAlert = null, activityDot = true, onRename }: {
+export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false, memoryAlert = null, activityDot = true, onRename, allowPhoneHandoff }: {
   bot: Bot;
+  allowPhoneHandoff?: boolean;
   switcher?: boolean;
-  avatar: Pick<ComponentProps<typeof BotAvatar>, "state" | "motion" | "motionKey" | "animated">;
+  avatar: HeadAvatar;
   privacy: ChatHeadPrivacy;
   onToggle: () => void;
   memoryAlert?: string | null;
@@ -144,7 +147,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
   };
 
   const face = <BotAvatar bot={bot} size={28} {...avatar} glance={glance} />;
-  // At its narrowest the pill keeps the face, three letters of the name and the chevron: the disc (39px with its margin),
+  // At its narrowest the pill keeps the face, three letters of the name and the chevron: the face (39px with its margin),
   // the menu button's padding (4px and 12px), the gap and the chevron (8px and 14px) make the 77px.
   // What the pill says after the face, in the order it gives way on a narrow header: "working" first, then the
   // conversation's name, the bot's name last. The two that give way first start from no width (the conversation from
@@ -189,7 +192,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
       <>
         {nameField ? (
           <div data-chathead-pill className={cn("flex h-[39px] touch:h-10 min-w-0 max-w-full items-center rounded-full ps-[3.5px]", ELEVATED_FLOAT)}>
-            <span className={DISC}>{face}</span>
+            <span className={FACE}>{face}</span>
             {nameField}
           </div>
         ) : (
@@ -197,7 +200,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
             aria-label={[profileLabel, conversation, working, privacyLabel, memoryAlert, elsewhereLabel].filter(Boolean).join(", ")}
             aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}
             className={cn("group flex h-[39px] touch:h-10 min-w-[calc(55px+3ch)] max-w-full items-center rounded-full ps-[3.5px] pe-3 text-[14px] text-ink/85 hover:text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}>
-            <span data-chathead-avatar className={cn(DISC, "group-hover:bg-ink/[0.13] group-aria-expanded:bg-ink/[0.13]")}>{face}</span>
+            <span data-chathead-avatar className={cn(FACE, "transition-opacity duration-[120ms] group-hover:opacity-80 touch:opacity-100 motion-reduce:transition-none")}>{face}</span>
             <span className="flex min-w-0 items-center gap-2 ps-[7.5px]">{details}</span>
           </button>
         )}
@@ -234,6 +237,10 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
     items.push(...folder.items);
   }
   const pinnable = canWrite && current && !current.draft && !bot.switchingTo && !isPlaceId(bot.id) ? current : undefined;
+  if (allowPhoneHandoff && current && !current.draft) {
+    items.push({ key: "phone-handoff", separatorBefore: true, label: t("result.phone"), icon: <Smartphone size={16} />,
+      onSelect: () => openConversationDialog({ kind: "phone", botId: bot.id, threadId: bot.threadId }) });
+  }
   if (pinnable) {
     items.push({ key: "pin-thread", separatorBefore: true, label: t(pinnable.pinned ? "chat.unpinThread" : "chat.pinThread"),
       icon: pinnable.pinned ? <PinOff size={16} /> : <Pin size={16} />, onSelect: () => threadRowActions(bot.id, dispatch).onPin(pinnable, !pinnable.pinned) });
@@ -269,7 +276,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
             tour's "open its panel" step lights the whole pill, face included, rather than the menu button alone. */}
         <button type="button" data-chathead-avatar onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")} aria-label={[profileLabel, memoryAlert].filter(Boolean).join(", ")}
           aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}
-          className={cn("m-[3.5px] touch:m-0 touch:size-10 touch:items-center touch:justify-center", DISC, "hover:bg-ink/[0.13] focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.13]")}>
+          className={cn("m-[3.5px] touch:m-0 touch:size-10 touch:items-center touch:justify-center", FACE, "transition-opacity duration-[120ms] hover:opacity-80 focus-visible:outline-2 focus-visible:outline-focus motion-reduce:transition-none")}>
           {face}
         </button>
         {nameField || (

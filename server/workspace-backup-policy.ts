@@ -1,5 +1,6 @@
 import { cpSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { ATOMIC_TEMP } from "./atomic.ts";
 import { parseStoredConfig } from "./config.ts";
 import { inSecretFolder } from "./secret-folder.ts";
 
@@ -78,6 +79,9 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   // MCP sign-ins, in plain text or sealed under a key only this computer's credential store holds, and the copies set
   // aside: a sealed file another key wrote, a plain file that did not parse.
   if (/^mcp-oauth\.(?:json(?:\.unparsed-\d+)?|sealed(?:\.unreadable-\d+)?)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // Who uploaded each stored file (host/member-uploads.ts): it names private conversations' uploads, and a restored file is
+  // a new file with a new time, which that record no longer fits.
+  if (/^upload-senders\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A "Sign in with Boat" connection kept by an app run from source: like the pasted key, it never leaves this computer.
   if (/^boat-sign-in\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Bot API keys saved for teammates on other servers stay on the server they were saved on, like any other credential.
@@ -132,9 +136,10 @@ export function backupScopeExcluded(path: string, coreOnly?: boolean): boolean {
   return Boolean(coreOnly) && /^(?:task-workspaces|vm-home|vm-homes)(?:\/|$)/i.test(path);
 }
 
-/** True when a walk path (archive-relative or physical source-relative) is excluded from export. */
+/** True when a walk path (archive-relative or physical source-relative) is excluded from export. The server keeps saving
+ * small files of its own while an export runs: a save's temp file is gone a moment after the walk lists it. */
 export function excludedWalkPath(path: string, coreOnly?: boolean): boolean {
-  return excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) ||
+  return ATOMIC_TEMP.test(path) || excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) ||
     backupScopeExcluded(path, coreOnly) || ephemeralWorkspaceTokenPath(path) ||
     redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path);
 }
@@ -228,13 +233,20 @@ export function managedTaskSkillLink(source: string, path: string, roots: string
   });
 }
 
-/** A folder a project installs and can install again, never carried: node_modules, and a Python virtual environment (any
- * folder holding pyvenv.cfg, as `python -m venv`, virtualenv, uv and Poetry make them), whose bin/python links to the
- * Python it was made with, outside the workspace. Either may itself be a link. */
+/** A folder a project installs and can install again, never carried: node_modules, conversation-local .pnpm-store, and a
+ * Python virtual environment (any folder holding pyvenv.cfg, as `python -m venv`, virtualenv, uv and Poetry make them),
+ * whose bin/python links to the Python it was made with, outside the workspace. Either may itself be a link. */
 export function installedDependencyFolder(source: string, name: string, stat: Stats): boolean {
   if (!stat.isDirectory() && !stat.isSymbolicLink()) return false;
-  if (name === "node_modules") return true;
+  if (name === "node_modules" || name === ".pnpm-store") return true;
   try { return lstatSync(join(source, "pyvenv.cfg")).isFile(); } catch { return false; }
+}
+
+/** Disposable cache directories nested inside bot, conversation, or Linux VM home trees (top-level `.cache` is in EXCLUDED). */
+export function nestedCacheFolder(path: string, name: string, stat: Stats): boolean {
+  if (!stat.isDirectory() && !stat.isSymbolicLink()) return false;
+  if (name === ".cache" && /^(?:workspaces|task-workspaces|vm-home|vm-homes)\//.test(path)) return true;
+  return /^(?:vm-home|vm-homes\/[^/]+)\/(?:\.dbus|\.local\/share\/Trash)(?:\/|$)/.test(path);
 }
 
 /** A Chromium browser's own profile folder (it holds "Local State"), as a bot's project may keep one: its sign-ins and
@@ -290,7 +302,7 @@ export function topLevelLinksOut(root: string): FollowedTopLevelLink[] {
   const links: FollowedTopLevelLink[] = [];
   for (const name of readdirSync(root)) {
     const source = join(root, name);
-    if (!lstatSync(source).isSymbolicLink()) continue;
+    if (!lstatSync(source, { throwIfNoEntry: false })?.isSymbolicLink()) continue;
     let target: string;
     try { target = realpathSync(source); } catch { continue; }
     if (pathUnder(root, target) === undefined && pathUnder(target, root) === undefined) links.push({ name, target });

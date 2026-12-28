@@ -10,7 +10,6 @@ const EXACT: ReadonlySet<string> = new Set([
   "GET /api/internal/tool-result",
   "POST /api/internal/tool-result",
   "POST /api/internal/options-card",
-  "POST /api/internal/escalate",
   // In its own conversation, where a place's inbox labels a guest's words and keeps them from the owner's; a team refuses it.
   "POST /api/internal/people/message",
   "POST /api/internal/attach-file",
@@ -73,6 +72,8 @@ const EXACT: ReadonlySet<string> = new Set([
 const ASKED_MCP_PREFIX = "/api/internal/mcp-http/";
 
 export const OUTSIDE_REFUSAL = "This work came in from outside, so it can't do that here. Finish what you can in this conversation and say plainly what a person would need to do.";
+/** The list itself, so a test can hold it to the routes the server still serves. */
+export const OUTSIDE_FENCE_EXACT: ReadonlySet<string> = EXACT;
 
 export function outsideRouteRefused(method: string, path: string): boolean {
   return !EXACT.has(`${method.toUpperCase()} ${path}`) && !path.startsWith(ASKED_MCP_PREFIX);

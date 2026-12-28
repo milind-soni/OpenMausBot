@@ -2,7 +2,7 @@ import { botShowsUnread } from "@/lib/bot-unread";
 import type { Bot, BotAnnouncement } from "./store";
 
 /** A bot frame that carries only its changed threads (`tasksPartial`), made whole against the bot as it is known here:
- * each carried thread replaces the known one, and every other thread is kept. */
+ * each carried thread replaces the known one, every other thread is kept, and new ones come first, as in a whole frame. */
 export function wholeBotFrame(known: Pick<Bot, "tasks"> | undefined, bot: BotAnnouncement): BotAnnouncement {
   const changed = new Map((bot.tasks ?? []).map((task) => [task.threadId, task]));
   if (!known?.tasks) return bot;
@@ -11,7 +11,7 @@ export function wholeBotFrame(known: Pick<Bot, "tasks"> | undefined, bot: BotAnn
     changed.delete(task.threadId);
     return next ?? task;
   });
-  return { ...bot, tasks: [...tasks, ...changed.values()] };
+  return { ...bot, tasks: [...changed.values(), ...tasks] };
 }
 
 /** After the visible thread of a partial frame was marked read, the bot still shows unread if a thread the frame did

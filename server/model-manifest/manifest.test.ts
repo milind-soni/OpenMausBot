@@ -11,6 +11,7 @@ import {
   MANIFEST_TTL_MS,
   ModelManifestStore,
   modelManifestCachePath,
+  replacementForRetired,
   withCliVersionGate,
 } from "./manifest.ts";
 import { CLAUDE_MODEL_ID, parseModelManifest, type ModelManifestData } from "./schema.ts";
@@ -278,6 +279,33 @@ describe("the picker list", () => {
   it("never marks the default older, and a context-size variant is its own line", () => {
     expect([...olderModelIds(["m-2", "m-1", "m-1[1m]"], "m-1")]).toEqual([]);
     expect([...olderModelIds(["m-2", "m-1-5", "m-1-5[1m]", "m-1"], "m-2")]).toEqual(["m-1-5", "m-1"]);
+  });
+});
+
+describe("models a vendor shut down", () => {
+  const row = { on: "2026-12-11", models: ["old-model", "old-model-2025-08-07"], replacement: "new-model", source: "https://example.test/deprecations" };
+  const subject = store({ bundled: manifest("2026-11-01T00:00:00Z", ["bundled-model"], { retired: [row] }) }).manifest;
+  const on = (model: string, day: string) => replacementForRetired(model, new Date(`${day}T00:00:00Z`), subject);
+
+  it("names the replacement from the day of the shutdown, for the dated name too", () => {
+    expect(on("old-model", "2026-12-10")).toBeNull();
+    expect(on("old-model", "2026-12-11")).toBe("new-model");
+    expect(on(" Old-Model-2025-08-07 ", "2027-01-01")).toBe("new-model");
+    expect(on("new-model", "2027-01-01")).toBeNull();
+  });
+
+  it("reads the bundled table while the saved list, kept by an earlier release, has none", () => {
+    const { dir, manifest: subject } = store();
+    writeCache(dir, manifest("2026-11-09T00:00:00Z"));
+    expect(subject.current().retired).toBeUndefined();
+    expect(replacementForRetired("gpt-5", new Date("2026-12-25T00:00:00Z"), subject)).toBe("gpt-6.2-sol");
+  });
+
+  it("the bundled table has each model once and names no replacement that is itself shut down", () => {
+    const { retired } = BUNDLED_MODEL_MANIFEST;
+    const models = retired!.flatMap((entry) => entry.models);
+    expect(new Set(models).size).toBe(models.length);
+    expect(retired!.filter((entry) => models.includes(entry.replacement))).toEqual([]);
   });
 });
 

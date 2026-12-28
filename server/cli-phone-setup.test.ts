@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CliOptions } from "./cli.ts";
 import { SetupCancelled, type SetupIo } from "./cli-prompts.ts";
-import { normalizePhoneOrigin, phonePairingInstructions, runPhoneSetup, type PhoneSetupDependencies } from "./cli-phone-setup.ts";
+import { normalizePhoneOrigin, runPhoneSetup, type PhoneSetupDependencies } from "./cli-phone-setup.ts";
 
 const options: CliOptions = {
   command: "start", port: 18799, dataDir: "/fixture/phone-home", tailscale: false,
@@ -21,6 +21,10 @@ function prompts(script: { choices?: Array<number | Error>; confirms?: boolean[]
     return next;
   };
   const io: SetupIo = {
+    open: vi.fn(),
+    close: vi.fn(),
+    working: async (_words, task) => task(),
+    outside: async (task) => task(),
     log: vi.fn((line: string) => { lines.push(line); }),
     choose: vi.fn(async (question: string, choicesOffered: readonly string[]) => {
       lines.push(question, ...choicesOffered);
@@ -76,7 +80,7 @@ describe("optional phone setup", () => {
     const result = await runPhoneSetup(options, ui.io, deps);
     expect(result).toEqual({ options });
     expect(result.options).toBe(options);
-    expect(ui.io.choose).toHaveBeenCalledWith("Use OpenMausBot on your phone?", expect.any(Array), 0);
+    expect(ui.io.choose).toHaveBeenCalledWith("Use MausBot on your phone too?", expect.any(Array), 0);
     expect(deps.accountReady).not.toHaveBeenCalled();
     expect(deps.login).not.toHaveBeenCalled();
     ui.consumed();
@@ -124,7 +128,7 @@ describe("optional phone setup", () => {
     const ui = prompts({ choices: [1, 0], confirms: [true] });
     expect(await runPhoneSetup(options, ui.io, deps)).toEqual({ options });
     expect(ui.lines.join("\n")).not.toContain("secret-token-never-print");
-    expect(ui.lines.join("\n")).toContain("provider setup is still saved");
+    expect(ui.lines.join("\n")).toContain("Your AI is still saved");
     ui.consumed();
   });
 
@@ -190,7 +194,7 @@ describe("optional phone setup", () => {
     const ui = prompts({ choices: [1, 4] });
     const input = { ...options, publicUrl: "http://127.0.0.1:18799" };
     expect(await runPhoneSetup(input, ui.io, deps)).toEqual({ options: input });
-    expect(ui.lines.join("\n")).toContain("localhost or LAN-IP link will not connect");
+    expect(ui.lines.join("\n")).toContain("your phone needs a way in");
     ui.consumed();
   });
 
@@ -208,40 +212,5 @@ describe("optional phone setup", () => {
     const ui = prompts({ choices: [1, 0], confirms: [true] });
     await expect(runPhoneSetup(options, ui.io, deps)).rejects.toBeInstanceOf(SetupCancelled);
     expect(options.tunnel).toBe(false);
-  });
-});
-
-describe("phone pairing instructions", () => {
-  it.each(["ios", "android"] as const)("refuses phone instructions for an unready %s route", (phone) => {
-    const text = phonePairingInstructions(phone, { origin: "https://maus.example", ready: false }).join("\n");
-    expect(text).toContain("not ready");
-    expect(text).not.toContain("https://maus.example");
-    expect(text).not.toContain("already connected");
-  });
-
-  it.each(["https://localhost", "https://maus.example/#code=secret", null])("never repeats a local or credential-bearing origin: %s", (origin) => {
-    const text = phonePairingInstructions("ios", { origin, ready: true }).join("\n");
-    expect(text).toContain("not ready");
-    expect(text).not.toContain("secret");
-    expect(text).not.toContain("localhost");
-  });
-
-  it("describes iOS browser/native options without claiming an app-store release", () => {
-    const text = phonePairingInstructions("ios", { origin: "https://maus.example", ready: true }).join("\n");
-    expect(text).toContain("Safari");
-    expect(text).toContain("already have");
-    expect(text).toContain("https://maus.example/pair");
-    expect(text).toContain("does not mean the phone is paired");
-    expect(text).toContain("not settings or pairing administration");
-    expect(text).not.toMatch(/apps\.apple|testflight|play\.google/);
-  });
-
-  it("sends an Android phone to the app first, and still offers the browser", () => {
-    const text = phonePairingInstructions("android", { origin: "https://maus.example", ready: true }).join("\n");
-    expect(text).toContain("open the OpenMausBot app and scan the QR with its pairing scanner");
-    expect(text).toContain("Camera will not open it in a browser");
-    expect(text).toContain("https://maus.example/pair");
-    expect(text).not.toContain("not the Android native pairing scanner");
-    expect(text).toContain("10 minutes");
   });
 });

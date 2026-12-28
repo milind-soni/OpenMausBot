@@ -6,6 +6,8 @@ import { openCodeModelId } from "../../../shared/opencode-model-id.ts";
 import { writeFileAtomic } from "../../atomic.ts";
 import { DATA_DIR } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
+import { modelReadHasFailed, modelReadIsUnconfirmed, notedStartupModelCheckedAt, readStartupModelCacheEntry, startupRefreshNow } from "../../startup-model-catalog.ts";
+import { modelReadBeganAt } from "./model-catalog.ts";
 import { declareOpenCodeModels } from "./opencode-typed-model.ts";
 
 export interface LiveModelList {
@@ -174,18 +176,146 @@ export interface OpenCodeModelSources {
 export interface OpenCodeRefreshSchedule extends OpenCodeModelSources {
   everyMs?: number;
   checkMs?: number;
+  /** mtime of the engine's model config. A newer file re-reads the catalog without waiting out `everyMs`. */
+  configMtimeMs?: () => number | undefined;
 }
 
-/** Reads the instance's models again past every cache once they are `everyMs` old: checked once its start-up read is
- * done and every `checkMs` after, on the wall clock, which keeps counting while a Cloud is suspended. */
-export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: string, schedule: OpenCodeRefreshSchedule = {}): void {
+const CONFIG_REFRESH_RETRY_MS = 60_000;
+
+type ConfigCatalogRead = { done: Promise<void>; coversThrough: number };
+
+function catalogConfirmed(instance: ProviderInstance): boolean {
+  const models = instance.models;
+  return instance.modelsUnconfirmed !== true && !modelReadHasFailed(models) && !modelReadIsUnconfirmed(models);
+}
+
+/** Reads the instance's models again past every cache once they are `everyMs` old, and when `configMtimeMs` is newer
+ * than the list already saved. Checked once its start-up read is done and every `checkMs` after, on the wall clock,
+ * which keeps counting while a Cloud is suspended. Returns the check a model list runs, so an unchanged file does not
+ * discover again. */
+export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: string, schedule: OpenCodeRefreshSchedule = {}): () => Promise<void> {
   const now = schedule.now ?? Date.now;
+  const everyMs = schedule.everyMs ?? OPENCODE_MODEL_REFRESH_MS;
   let disposed = false;
-  const refreshWhenDue = () => {
-    if (!disposed && now() - openCodeCatalogRefreshedAt(instanceId) >= (schedule.everyMs ?? OPENCODE_MODEL_REFRESH_MS)) {
-      void instance.refreshModels?.().catch(() => {});
-    }
+  let catalogCoveredThrough: number | null = null;
+  let coveredConfigMtime: number | null = null;
+  let inflight: ConfigCatalogRead | null = null;
+  let retryAt = 0;
+  let startupAwaited = false;
+  let startupPending: Promise<void> | null = null;
+  let startupCoverage = Number.NEGATIVE_INFINITY;
+
+  const mtime = () => schedule.configMtimeMs?.() ?? Number.NEGATIVE_INFINITY;
+
+  let diskCheckedAt: number | null | undefined;
+  const savedCheckedAt = () => {
+    const noted = notedStartupModelCheckedAt(instanceId);
+    if (noted === undefined && diskCheckedAt === undefined) diskCheckedAt = readStartupModelCacheEntry(instanceId)?.checkedAt ?? null;
+    const checkedAt = noted !== undefined ? noted : diskCheckedAt;
+    return typeof checkedAt === "number" && checkedAt > 0 ? checkedAt : null;
   };
+
+  const includeSavedReadTime = () => {
+    const saved = savedCheckedAt();
+    if (saved !== null && (catalogCoveredThrough === null || saved > catalogCoveredThrough)) catalogCoveredThrough = saved;
+  };
+
+  const readCoverageThrough = (configMtime: number) => {
+    const readStart = modelReadBeganAt(instanceId);
+    return readStart !== undefined && readStart < configMtime ? readStart : configMtime;
+  };
+
+  const refreshCatalog = (configMtimeAtStart: number): ConfigCatalogRead => {
+    const entry = { coversThrough: configMtimeAtStart, done: Promise.resolve() };
+    entry.done = (async () => {
+      let confirmed = false;
+      try {
+        const calledAt = Date.now();
+        const priorReadStart = modelReadBeganAt(instanceId);
+        const pending = instance.refreshModels?.();
+        const readStart = modelReadBeganAt(instanceId);
+        const startedHere = readStart !== undefined && readStart !== priorReadStart && readStart >= calledAt;
+        entry.coversThrough = readCoverageThrough(configMtimeAtStart);
+        await pending;
+        confirmed = catalogConfirmed(instance);
+        // A later save can have an earlier mtime than a future-dated file.
+        if (confirmed && startedHere) coveredConfigMtime = mtime() === configMtimeAtStart ? configMtimeAtStart : null;
+      } catch {}
+      if (inflight === entry) inflight = null;
+      if (confirmed) {
+        if (catalogCoveredThrough === null || entry.coversThrough > catalogCoveredThrough) catalogCoveredThrough = entry.coversThrough;
+        retryAt = 0;
+      } else retryAt = now() + CONFIG_REFRESH_RETRY_MS;
+    })();
+    inflight = entry;
+    return entry;
+  };
+
+  const followUpIfEdited = async (running: ConfigCatalogRead, allowFollowUp: boolean): Promise<void> => {
+    await running.done;
+    if (allowFollowUp && running.coversThrough < mtime() && !disposed) return refreshIfEdited(false, running.coversThrough);
+  };
+
+  const refreshIfEdited = async (allowFollowUp = true, priorReadThrough?: number): Promise<void> => {
+    if (disposed) return;
+    const edited = mtime();
+    if (!Number.isFinite(edited)) return;
+    const running = inflight;
+    if (running) return followUpIfEdited(running, allowFollowUp);
+    if (coveredConfigMtime !== null && edited === coveredConfigMtime) return;
+    includeSavedReadTime();
+    // A save dated on the read's own stamp can still be newer than the mtime that read began with.
+    const changedSinceRead = priorReadThrough !== undefined && edited > priorReadThrough;
+    if (catalogCoveredThrough !== null && edited <= catalogCoveredThrough && !changedSinceRead && !(startupPending && edited > startupCoverage)) return;
+    if (startupPending) {
+      const readThrough = priorReadThrough ?? startupCoverage;
+      await startupPending;
+      if (disposed) return;
+      return refreshIfEdited(allowFollowUp, readThrough);
+    }
+    if (now() < retryAt) return;
+    if (!startupAwaited && instance.startupModelRefresh) {
+      // The start-up read is not in `inflight`: judge it by when it began. A list inside that read waits on the
+      // gate the refresh itself waits on, so a queued refresh starts before this await.
+      startupAwaited = true;
+      const startupReadThrough = readCoverageThrough(edited);
+      startupCoverage = startupReadThrough;
+      const pending = startupRefreshNow(instance.startupModelRefresh).catch(() => {});
+      startupPending = pending;
+      try {
+        await pending;
+      } finally {
+        if (startupPending === pending) startupPending = null;
+      }
+      if (disposed) return;
+      // The start-up read may have saved a newer list. A save during it is newer than `edited`, and the completion
+      // may already be reading that mtime: join that read instead of returning the list it began with.
+      includeSavedReadTime();
+      const seenNow = mtime();
+      const started = inflight;
+      if (started) return followUpIfEdited(started, allowFollowUp);
+      if (coveredConfigMtime !== null && seenNow === coveredConfigMtime) return;
+      // A save dated on this read's own stamp can still be newer than the mtime the wait began with.
+      const changedSinceStartup = startupReadThrough < seenNow;
+      if (catalogCoveredThrough !== null && !(seenNow > catalogCoveredThrough) && !changedSinceStartup) return;
+      if (!catalogConfirmed(instance)) retryAt = now() + CONFIG_REFRESH_RETRY_MS;
+      if (now() < retryAt) return;
+      if (changedSinceStartup && allowFollowUp) return refreshIfEdited(false, startupReadThrough);
+    }
+    if (now() < retryAt) return;
+    return followUpIfEdited(refreshCatalog(mtime()), allowFollowUp);
+  };
+
+  const refreshWhenDue = () => {
+    if (disposed) return;
+    if (now() - openCodeCatalogRefreshedAt(instanceId) >= everyMs) {
+      if (inflight) return;
+      void refreshCatalog(mtime());
+      return;
+    }
+    void refreshIfEdited();
+  };
+
   const timer = setInterval(refreshWhenDue, schedule.checkMs ?? REFRESH_CHECK_MS);
   timer.unref?.();
   void (instance.startupModelRefresh ?? Promise.resolve()).then(refreshWhenDue, refreshWhenDue);
@@ -195,4 +325,5 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     clearInterval(timer);
     await dispose();
   };
+  return refreshIfEdited;
 }

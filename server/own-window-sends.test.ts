@@ -24,6 +24,7 @@ describe("lines the desktop app's own window sent", () => {
     expect(ownWindowLine(threadId, { ...line, peerAsk: { botId: "b" } })).toBe(false);
     expect(ownWindowLine(threadId, { ...line, relayed: true })).toBe(false);
     expect(ownWindowLine(threadId, { ...line, via: "api" })).toBe(false);
+    expect(ownWindowLine(threadId, { ...line, fromApp: { messageId: "card" } })).toBe(false);
     expect(ownWindowLine(threadId, { ...line, aside: true })).toBe(false);
     expect(ownWindowLine(threadId, { ...line, role: "bot" })).toBe(false);
   });
@@ -49,6 +50,7 @@ describe("lines the desktop app's own window sent", () => {
     ownWindowSendStarting(threadId, sendId, text, "companion")(true);
     expect(ownersLine(threadId, line)).toBe(true);
     expect(ownWindowLine(threadId, line)).toBe(false);
+    expect(ownersLine(threadId, { ...line, fromApp: { messageId: "card" } })).toBe(false);
     expect(ownersLine(threadId, { ...line, sender: { name: "Guest", id: "p_guest" } })).toBe(false);
     const windowSend = randomUUID();
     ownWindowSendStarting(threadId, windowSend, text)(true);

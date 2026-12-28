@@ -7,7 +7,7 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 
 let fx: CloudSendFixture, team: CloudTeamFixture;
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", alone: true } });
   team = fx.team!;
 }, hostTimeout(120_000));
 afterAll(async () => { await fx?.close(); });

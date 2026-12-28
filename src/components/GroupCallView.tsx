@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "@/lib/i18n";
-import { onHelper, speechBridge } from "@/lib/speech";
+import { onHelper, speechBridge, speechCapabilities } from "@/lib/speech";
 import { groupDisplayName } from "@/lib/group-name";
 import { useCallThread, useOnCall } from "@/lib/call";
 import { startMeeting } from "@/lib/meeting";
+import { useStoreSelector } from "@/state/store-select";
 import { useStoreRef } from "@/state/store-ref";
 import { track } from "@/lib/analytics";
 import type { Bot, Group } from "@/state/store";
 import { CallTargetButton, type CallButtonPlacement } from "./CallView";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
+import { MeetingJevTip } from "./MeetingDecisions";
 
 import { GroupCall } from "./lazy-views";
+import { turnsCallKey } from "./TurnsCallGuard";
 
 const ACCESS_NEEDED = {
   mic: "call.group.allowMic", speech: "call.group.allowSpeech", dictation: "call.group.allowDictation", error: "call.turns.micFailed",
@@ -62,8 +65,10 @@ export function GroupCallButton({ group, members, placement, fill, ink }: { grou
     return () => window.removeEventListener("focus", resume);
   });
   const cancel = () => { request.current++; setBlocked(null); setChecking(false); };
-  if (group.dm) return null;
-  if (ready && !capabilities.dictation.available) return null;
+  const config = useStoreSelector((state) => state.config);
+  if (group.dm || config?.team || config?.hostedWorkspace) return null;
+  const nativeRoom = Boolean(globalThis.window?.ogb?.roomSpeech);
+  if (ready && !nativeRoom && !speechCapabilities(capabilities, config).dictation.available) return null;
   return (
     <>
     <CallTargetButton
@@ -71,6 +76,7 @@ export function GroupCallButton({ group, members, placement, fill, ink }: { grou
       placement={placement}
       fill={fill}
       ink={ink}
+      nativeRoom={nativeRoom}
       targetId={group.id}
       targetName={groupDisplayName(group)}
       voices={members.map((member) => member.voice)}
@@ -101,6 +107,6 @@ export function RoomHeaderCallButton({ group, members }: { group: Group; members
 /** Shown only in the view of the meeting's thread: a room's feed and the thread beside it must not both run the call. */
 export function GroupCallOverlay({ group, members }: { group: Group; members: Bot[] }) {
   const onCall = useOnCall(), thread = useCallThread();
-  if (onCall !== group.id || thread !== group.threadId) return null;
-  return <GroupCall key={group.threadId ?? "turns"} group={group} members={members} />;
+  if (onCall !== group.id || thread !== group.threadId) return <MeetingJevTip key={group.threadId} threadId={group.threadId} />;
+  return <GroupCall key={turnsCallKey(group.id, group.threadId)} group={group} members={members} />;
 }

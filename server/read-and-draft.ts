@@ -78,7 +78,7 @@ export interface ReadAndDraftDeps {
   adapter(instanceId: string): Adapter | undefined;
   stale(event: RequestOpened): boolean;
   decide(row: Omit<DecisionRow, "at">): void;
-  release(threadId: string): void;
+  release(threadId: string, requestId: string | undefined): void;
   /** The run holding these checked items may draft a reply in this thread, to this address. */
   mayDraft(checkKey: string, threadId: string, to: string | undefined): boolean;
   drafted(checkKey: string, threadId: string): void;
@@ -181,7 +181,7 @@ export function createReadAndDraft(deps: ReadAndDraftDeps) {
       } catch {
         if (event.turnId && !deps.stale(event)) await adapter?.interruptTurn(event.threadId, event.turnId).catch(() => {});
       }
-      if (!deps.stale(event)) deps.release(event.threadId);
+      if (!deps.stale(event)) deps.release(event.threadId, event.requestId);
     })().catch(() => console.error("[read-and-draft] Could not refuse a request."));
     return true;
   }

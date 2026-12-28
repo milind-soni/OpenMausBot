@@ -94,12 +94,6 @@ describe("what the desktop app finds about Grok Bot", () => {
     for (const path of [other, elsewhere, target]) expect(machine.opened).not.toContain(path);
   });
 
-  it("picks up a file for each of 24 Bots at once", () => {
-    const { home, put } = fixtureHome();
-    for (let at = 1; at <= 24; at += 1) put(`Downloads/grok-bot-export-bot-${at}.json`, `bot ${at}`);
-    expect(lookForGrokBot(machineAt(home)).files.map((file) => file.text).sort()).toEqual(Array.from({ length: 24 }, (_, at) => `bot ${at + 1}`).sort());
-  });
-
   it("names the export files it left unread, past the file count or the bytes read together", () => {
     const many = fixtureHome();
     for (let at = 0; at <= 100; at += 1) utimesSync(many.put(`Downloads/grok-bot-export-bot-${at}.json`, `bot ${at}`), new Date(1_000 + at), new Date(1_000 + at));

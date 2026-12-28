@@ -14,7 +14,7 @@ describe("createGracefulShutdown", () => {
     const shutdown = createGracefulShutdown({
       cleanup: [capabilityCleanup, providerCleanup],
       exit,
-      timeoutMs: 5_000,
+      timeoutMs: 60_000,
     });
 
     shutdown();

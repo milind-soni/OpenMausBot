@@ -1,3 +1,6 @@
+import { admit, type AdmissionState } from "./admission.ts";
+import { refuseSpeech } from "./direct-speech.ts";
+import type { ReplyTarget } from "./replies.ts";
 // What a one-to-one send carries into acceptDirectSend (server/index.ts), and the receipt it answers with.
 import type { FollowUp } from "../shared/follow-up.ts";
 import type { ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
@@ -8,7 +11,7 @@ import { newId, type SteerOutcome } from "./contracts.ts";
 import { spokenLineFields } from "./live-call-record.ts";
 import { cancelledChatFollowup, dispatchingBotFollowup, saveChatFollowup, settleChatFollowups, type FollowupPayload } from "./message-db.ts";
 import { acceptedSendMatch } from "./send-idempotency.ts";
-import { queuedSteeredMessage } from "./steer-queue.ts";
+import { queueSteeredMessage, queuedSteeredMessage } from "./steer-queue.ts";
 
 /** What came with the person's words for the bot to read, ahead of them in the turn. */
 export interface DirectApp {
@@ -29,6 +32,9 @@ export interface DirectSendInput {
   replyTo?: Message;
   sender?: ResolvedSender;
   trigger: UsageTrigger;
+  /** Server-only revalidation of a remote call and its confirmed audience. */
+  remoteSpeechAllowed?: () => boolean;
+  remotePointAllowed?: () => boolean;
   via?: "call";
   callId?: string;
   dataContext?: DataContext;
@@ -124,4 +130,49 @@ export function recordDirectSteer(store: Pick<Store, "appendMessage">, threadId:
     ...(!confirmed ? { steerUnconfirmed: true } : {}), ...spokenLineFields(via, callId),
     ...(dataContext ? { dataContext } : {}), ...(fromApp ? { fromApp } : {}), ...(pointedRefs ? { pointed: pointedRefs } : {}),
   });
+}
+
+export class DirectSendRefused extends Error {
+  readonly status: number;
+  readonly body: Record<string, unknown>;
+  constructor(status: number, body: Record<string, unknown>) {
+    super(typeof body.error === "string" ? body.error : "send refused");
+    this.status = status;
+    this.body = body;
+  }
+}
+
+type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "app" | "mentions" | "apps" | "tagAnswers"> & {
+  replyTo?: ReplyTarget;
+  trigger?: UsageTrigger;
+};
+
+interface DirectHost {
+  state: AdmissionState;
+  prompt(): string;
+  why(threadId: string, reason: SteerQueueReason | undefined): string | undefined;
+  start(botId: string, text: string, options: Omit<DirectLine, "botId" | "text"> & { allowRoomTurnElsewhere: true }): Promise<Message>;
+}
+
+export async function deliverDirect(host: DirectHost, line: DirectLine, immediate = false) {
+  const { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers } = line;
+  const decision = admit("direct", {}, host.state);
+  if (decision.action === "queue") {
+    if (immediate) refuseSpeech();
+    const queued = queueSteeredMessage(botId, threadId, text, {
+      replyToId: replyTo?.id,
+      sendId,
+      dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers,
+      reason: decision.reason,
+      prompt: host.prompt(),
+      sender,
+      trigger,
+      via,
+      callId,
+      reaction: replyTo?.reactedWith,
+    });
+    return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, reason: decision.reason, why: host.why(threadId, decision.reason) };
+  }
+  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, allowRoomTurnElsewhere: true });
+  return { ok: true as const, threadId, message };
 }

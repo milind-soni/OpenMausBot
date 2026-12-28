@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Lightbulb, Loader2, LogIn, RefreshCw, Search, Settings, Sparkles, Star, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, EyeOff, Lightbulb, Loader2, LogIn, RefreshCw, Search, Settings, Sparkles, Star, X } from "lucide-react";
 import type { Bot, InstanceInfo } from "@/state/store";
 import type { EffortLevel } from "../../shared/wire";
 import { nameBesideMark, type MenuGroup, type MenuModelRow, type SimpleMenu } from "@/lib/simple-model-menu";
 import { FavoriteStar } from "./FavoriteStar";
+import { HideModelButton } from "./HideModelButton";
 import { modelOptionLabel } from "@/lib/model-label";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -77,7 +78,7 @@ function MenuModel({ instance, row, onPick }: { instance: InstanceInfo; row: Men
       title={[modelOptionLabel(option), option.provider, row.detail, reason].filter(Boolean).join(" · ")}
       tabIndex={-1}
       onClick={() => onPick(instance, row.model ?? option.id, row.variant)}
-      className={cn(SIMPLE_MENU_ROW, "peer/row pe-8")}
+      className={cn(SIMPLE_MENU_ROW, "peer/row pe-14")}
     >
       <Gutter />
       <RowLines label={row.label}>
@@ -88,6 +89,7 @@ function MenuModel({ instance, row, onPick }: { instance: InstanceInfo; row: Men
       {row.current && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
     </button>
     <FavoriteStar instanceId={instance.instanceId} model={option.id} name={modelOptionLabel(option)} />
+    <HideModelButton instanceId={instance.instanceId} model={row.option.nativeModel ?? option.id} name={modelOptionLabel(option)} current={row.current} />
     </div>
   );
 }
@@ -254,6 +256,7 @@ function Thinking({ thinking, labelId }: { thinking: SimpleThinking; labelId: st
 /** Every listed AI's models in one list: the selected model on top, then each AI's under its heading. */
 export function SimpleModelList(props: SimpleModelListProps) {
   const { menu, query, idPrefix, headings = true } = props;
+  const [showHidden, setShowHidden] = useState(false);
   const current = menu.current;
   const top = Boolean(current || menu.follow);
   return (
@@ -357,6 +360,19 @@ export function SimpleModelList(props: SimpleModelListProps) {
           )}
           {menu.empty === "none" && <p className={cn(MENU_NOTE, !top && "pt-2")}>{t("model.noProviders")}</p>}
           {menu.results === 0 && <p className={cn(MENU_NOTE, "py-2")}>{t("model.noMatch", { query: menu.query })}</p>}
+          {menu.hidden.length > 0 && (
+            <div data-model-hidden className="mt-1 flex flex-col gap-0.5">
+              <button type="button" data-menu-row data-simple-hidden-toggle aria-expanded={showHidden}
+                onClick={() => setShowHidden((shown) => !shown)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
+                <Gutter><EyeOff size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
+                <span className="min-w-0 flex-1 truncate">{t("model.hidden", { count: menu.hidden.length })}</span>
+                {showHidden ? <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" /> : <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />}
+              </button>
+              {showHidden && menu.hidden.map(({ instance, row }) => (
+                <MenuModel key={`${instance.instanceId}\n${row.option.id}`} instance={instance} row={row} onPick={props.onPick} />
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -466,7 +482,7 @@ function ModelPage(props: SimpleModelMenuProps) {
   return (
     <>
       <PageHead title={ai ? t("model.simple.modelsOf", { name: ai.label }) : t("model.simple.model")} onPage={props.onPage} />
-      <SimpleModelList {...props} menu={{ ...menu, groups, favorites: [], results, empty: null }} headings={false} thinking={null} onResetVariant={undefined} onManage={undefined} />
+      <SimpleModelList {...props} menu={{ ...menu, groups, favorites: [], hidden: menu.hidden.filter(({ instance }) => instance === ai?.instance), results, empty: null }} headings={false} thinking={null} onResetVariant={undefined} onManage={undefined} />
     </>
   );
 }

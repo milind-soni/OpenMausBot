@@ -9,6 +9,7 @@ import { t } from "@/lib/i18n";
 const NONE: RailState = { places: [], add: { cloud: false, link: false, address: false } };
 let current: RailState = NONE;
 let started = false;
+let requested = 0, applied = 0;
 const listeners = new Set<(state: RailState) => void>();
 
 function bridge() {
@@ -20,7 +21,10 @@ function bridge() {
 export function refreshPlaces(): Promise<void> {
   const workspaces = bridge();
   if (!workspaces?.places) return Promise.resolve();
+  const request = ++requested;
   return workspaces.places().then((next) => {
+    if (request < applied) return;
+    applied = request;
     current = next && Array.isArray(next.places) ? next : NONE;
     for (const listener of listeners) listener(current);
   }, () => {});

@@ -3,7 +3,7 @@ import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/dec
 // Never throws into a turn: every failure comes back as { ok: false, reason }. The included relay
 // token goes only to the relay's URL, and only with requests the relay accepts.
 import type { AppConfig, ConfigPatch } from "../config.ts";
-import { deciderCredential } from "../included-services.ts";
+import { deciderCredential, desktopMeetingCredential, desktopMeetingRefused } from "../included-services.ts";
 import {
   customAccount, geminiAccount, helpersOn, includedAccount, jevAccount, openrouterAccount, sharedOpenRouterKey, workersAiAccount, type HelperAccount,
 } from "./accounts.ts";
@@ -53,10 +53,39 @@ export function deciderApi(cfg: AppConfig): OpenRouterApi {
  * key, their own Workers AI key (Clef), Cloud's included relay (only for seams it accepts), the OpenRouter LLM fallback,
  * a Gemini key saved for speech or images, nothing. */
 export function deciderAccount(cfg: AppConfig, seam?: DeciderSeam): HelperAccount | null {
-  if (cfg.decider?.provider === "custom") return customAccount(cfg);
   const jev = jevAccount(cfg);
+  if (seam === "meetingRouting") {
+    const desktop = desktopMeetingCredential();
+    return jev ?? (desktop ? { ...desktop, provider: "jev" } : includedAccount());
+  }
+  if (cfg.decider?.provider === "custom") return customAccount(cfg);
   const candidates = [jev, workersAiAccount(cfg), jev?.included ? null : includedAccount(), openrouterAccount(cfg), geminiAccount(cfg)];
   return candidates.find((account): account is HelperAccount => Boolean(account) && !(account!.included && seam && !relaySeam(seam))) ?? null;
+}
+
+export interface MeetingDecisions {
+  enabled: boolean;
+  /** Whose Jev decides in a meeting: the person's own key or their Cloud plan. Absent: neither is here. */
+  by?: "key" | "plan";
+  /** Cloud said this computer's sign-in gets none. */
+  refused?: true;
+}
+
+/** A plan's access covers meetings only, so it has a switch of its own and does not wait on the helper models' one.
+ * Undefined with every decision turned off (`provider: "off"`), which Settings has no control for. */
+export function describeMeetingDecisions(cfg: AppConfig): MeetingDecisions | undefined {
+  const { provider, enabled, jobs } = cfg.decider ?? {};
+  if (provider === "off") return undefined;
+  const account = deciderAccount(cfg, "meetingRouting");
+  if (!account) return { enabled: false, ...(desktopMeetingRefused() ? { refused: true as const } : {}) };
+  if (account.included) return { by: "plan", enabled: jobs?.meetingRouting === true };
+  // Room routing chosen for a custom endpoint is no word about Jev.
+  const jevInRooms = provider !== "custom" && jobs?.roomRouting === true;
+  return { by: "key", enabled: enabled === true && (jobs?.meetingRouting ?? jevInRooms) };
+}
+
+export function meetingReady(cfg: AppConfig): boolean {
+  return describeMeetingDecisions(cfg)?.enabled === true;
 }
 
 export function deciderConfigured(cfg: AppConfig): boolean {
@@ -273,6 +302,7 @@ export function createDecider(deps: DeciderDeps): Decider {
   function gate(cfg: AppConfig, seam: DeciderSeam): DeciderFailure | null {
     if (cfg.decider?.provider === "off") return "disabled";
     if (seam === "keyCheck") return null;
+    if (seam === "meetingRouting") return meetingReady(cfg) ? null : "disabled";
     if (!deciderConfigured(cfg)) return cfg.decider?.enabled === true ? "no_key" : "disabled";
     if (!deciderEnabled(cfg)) return "disabled";
     if (isJob(seam) && !deciderJobOn(cfg, seam)) return "job_off";
