@@ -2,7 +2,7 @@
 import { MAX_QUESTION_TEXT } from "../shared/ask-question.ts";
 import { HELD_SECRET_MASK, redactSecrets, redactSecretsInText } from "./redact.ts";
 
-export function toolDetailPreview(value: unknown): string | undefined {
+export function toolDetailPreview(value: unknown, literalOutput = false): string | undefined {
   if (value === undefined) return undefined;
   let budget = 200;
   let textBudget = 256_000;
@@ -83,6 +83,13 @@ export function toolDetailPreview(value: unknown): string | undefined {
     return result;
   };
   const safe = redactSecrets(bounded(value));
+  if (literalOutput) {
+    const raw = fieldsOf(value)?.output, fields = fieldsOf(safe);
+    if (typeof raw === "string" && raw.length <= 6_000 && fields?.output && typeof fields.output === "object") {
+      const compact = raw.replace(/"(?:[^"\\]|\\.)*"|\s+/g, token => token.startsWith('"') ? token : "");
+      if (compact === JSON.stringify(fields.output)) fields.output = redactSecretsInText(raw);
+    }
+  }
   const text = typeof safe === "string" ? safe : JSON.stringify(safe, null, 2);
   if (!text?.trim() || text === "{}" || text === "[]") return undefined;
   return text.length > 6_000 ? `${text.slice(0, 6_000)}\n[… preview shortened]` : text;

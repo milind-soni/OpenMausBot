@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 
 import type { BeginTurnRequest, ComposedTurn, CoordinatorHost, HandoffLimit, HandoffOpener, HandoffOptions, HandoffView, HostTurnResult } from "./coordinator.ts";
@@ -12,6 +13,7 @@ import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/ty
 import { createHandedClose, type HandedCloseDeps, STOP_GRACE_MS, SYSTEM_STOP } from "./host/finished-work.ts";
 import type { Message, TaskRecord } from "./store.ts";
 import { readRecovery } from "./host/read-recovery.ts";
+import { toolDetailPreview } from "./tool-summary.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -103,8 +105,9 @@ const send = (w: World, source: RoomAddress, generation: string, parentId: strin
 const ended = (w: World, generation: string, ok = true) =>
   w.coordinator.endTurn(generation, { ok, text: ok ? "" : "The originating turn ended before its teammates returned." });
 
+vi.mock("node:timers/promises", { spy: true });
 describe.skipIf(process.platform === "win32")("recovering a missing input", () => {
-  function fixture(cwd: string, advisor?: Parameters<typeof readRecovery>[1]) {
+  function fixture(cwd: string, advisor?: Parameters<typeof readRecovery>[1], program = "cat") {
     const file = join(cwd, "result.txt");
     const source: Message = { role: "user", id: "request", text: `Read ${file}`, kind: "text", at: 1, requestPending: true };
     const messages = [source];
@@ -113,17 +116,31 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
     const coordinator = open();
     coordinator.beginTurn({ id: "root", address: chief, brief: source.text!, level: "ask", origin: userOrigin, sourceMessageId: source.id });
     function read(ok: boolean, output = ok ? "42" : `cat: ${file}: No such file or directory`, target = file) {
-      const id = String(messages.length), command = `cat ${target}`;
+      const id = String(messages.length), command = `${program} ${target}`;
       if (ok && target === file) messages.push({ role: "bot", id: "notice", kind: "activity", at: Date.now(), requestMessageId: source.id, tool: { name: "notice: Session rebuilt", ok: true } });
       messages.push({ role: "bot", id, kind: "activity", at: ok && target === file ? Date.now() : source.at, requestMessageId: source.id, tool: {
-        itemId: id, name: command, ok, input: JSON.stringify({ command, cwd }), output: JSON.stringify({ output, exitCode: ok ? 0 : 1 }),
+        itemId: id, name: command, ok, input: JSON.stringify({ command, cwd }), output: toolDetailPreview({ output, exitCode: ok ? 0 : 1 }, ok && target === file),
       } });
       return { ok: true, text: ok ? "42" : "I couldn't read it", evidence: { toolCalls: ok ? 1 : messages.length - 1, errors: ok ? [] : [output] } };
     }
     return { coordinator, open, host, source, file, read };
   }
 
-  it.each(["answer", "wrong answer", "cancel", "interrupted"])("rechecks one queued read after restart: %s", async scenario => {
+  it.each([["head", '{"answer": 42}'], ["tail", "[1,2]"]])("waits for an empty file and verifies literal GNU %s output", async (program, text) => {
+    const cwd = mkdtempSync(join(tmpdir(), "read-"));
+    const { coordinator, file, read, host } = fixture(cwd, undefined, program);
+    try {
+      coordinator.endTurn("root", read(false, `${program}: cannot open '${file}' for reading: No such file or directory`));
+      writeFileSync(file, "");
+      vi.mocked(delay).mockImplementationOnce(async () => writeFileSync(file, text));
+      coordinator.tick();
+      await vi.waitFor(() => expect(host.runs).toHaveLength(1));
+      await host.release("root", { ...read(true, text), text });
+      expect(coordinator.node("root")?.status).toBe("completed");
+    } finally { coordinator.close(); await removeTempDir(cwd); }
+  });
+
+  it.each(["answer", "wrong answer", "redacted", "partial", "cancel", "interrupted"])("rechecks one queued read after restart: %s", async scenario => {
     const cwd = mkdtempSync(join(tmpdir(), "read-"));
     const { coordinator, open, host, file, read } = fixture(cwd);
     coordinator.endTurn("root", read(false));
@@ -142,7 +159,10 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
         next.close();
       } else {
         if (scenario === "cancel") after.cancelDirect(chief.threadId);
-        else await host.release("root", read(true, scenario === "answer" ? "42" : "41"));
+        else {
+          const text = scenario === "redacted" ? '{"token":"private"}' : scenario === "partial" ? JSON.stringify(Array(41).fill(1)) : "42";
+          await host.release("root", { ...read(true, scenario === "wrong answer" ? "41" : text), text });
+        }
         after.tick();
         expect(after.node("root")?.status).toBe(scenario === "cancel" ? "cancelled" : scenario === "answer" ? "completed" : "failed");
       }

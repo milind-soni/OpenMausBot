@@ -17,12 +17,14 @@ function readOf(tool: NonNullable<Message["tool"]>, context: Context, source: Me
   if (!tool.itemId || ok === undefined || previewIsPartial(input) || previewIsPartial(output)) return;
   const args = JSON.parse(input), result = JSON.parse(output);
   const command = /^\/bin\/(?:zsh|bash|sh) -lc '([^']+)'$/.exec(name)?.[1] ?? name;
-  const file = /^(?:cat|head|tail) (\/[\w./-]+)$/.exec(command)?.[1];
+  const [, program, file] = /^(cat|head|tail) (\/[\w./-]+)$/.exec(command) ?? [];
+  const value = typeof result?.output === "string" && result.output.trim();
   if (!file || !isAbsolute(file) || normalize(file) !== file || dirname(file) !== context.cwd || !source.text?.match(/\/[\w./-]+/g)?.includes(file) ||
-      args?.command !== name || args.cwd !== context.cwd || typeof result?.output !== "string" || !result.output.trim()) return;
-  if (ok ? result.exitCode !== 0 : result.exitCode !== 1 || result.output.trim() !== `${command.split(" ")[0]}: ${file}: No such file or directory`) return;
+      args?.command !== name || args.cwd !== context.cwd || !value || result.exitCode !== (ok ? 0 : 1)) return;
+  if (!ok && value !== `${program}: ${file}: No such file or directory` &&
+      (program === "cat" || value !== `${program}: cannot open '${file}' for reading: No such file or directory`)) return;
   const key = createHash("sha256").update(JSON.stringify([source.id, source.text, context.scope, context.cwd, command])).digest("hex");
-  return { key, file, value: ok ? result.output.trim() : undefined };
+  return { key, file, value: ok ? value : undefined };
 }
 
 export const READ_AGAIN = "Resume the original request once. Retry only the failed read with the same input. Use its result to answer the original question. Do not write, send, or delegate.";
@@ -82,7 +84,8 @@ export function readRecovery(contextFor: (assignment: Assignment) => Context | u
       }
       for (let attempt = 0; ; attempt++) {
         const info = await lstat(check.file).catch(() => undefined);
-        if (info) return info.isFile() && info.size > 0 && !signal.aborted && current()?.key === check.key;
+        if (info && !info.isFile()) return false;
+        if (info?.size) return !signal.aborted && current()?.key === check.key;
         if (attempt >= 15 || signal.aborted) return false;
         await delay(1000, undefined, { signal });
       }
