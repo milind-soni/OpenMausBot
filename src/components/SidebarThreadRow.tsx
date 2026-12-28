@@ -31,6 +31,33 @@ import { SubagentBadge } from "./SubagentBadge";
 import { readAheadIntent } from "@/state/use-thread-prefetch";
 import { useSplitScreenStore } from "@/lib/split-screen-store";
 
+
+
+/** Menu item for split-screen thread selection. Extracted to keep SidebarThreadRow clean. */
+function SplitScreenMenuItem({ task, ownerId, setMenu }: { task: ThreadRowTask; ownerId: string; setMenu: Dispatch<SetStateAction<ThreadMenuAt | null>> }) {
+  const handleSplit = () => {
+    const store = useSplitScreenStore.getState();
+    if (store.left === null) {
+      store.setLeft({ botId: ownerId, threadId: task.threadId });
+    } else if (store.right === null && store.left?.threadId !== task.threadId) {
+      store.setRight({ botId: ownerId, threadId: task.threadId });
+    } else {
+      store.clear();
+    }
+    setMenu(null);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleSplit}
+      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"
+    >
+      <Split size={16} />Split screen
+    </button>
+  );
+}
+
 export { isSnoozed, orderedThreadList };
 
 type ThreadRowTask = Pick<Task, "threadId" | "title" | "routineRunId" | "sharedChat" | "private" | "shared" | "sharedWith" | "projectId" | "busy" | "activity" | "unread" | "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil" | "waitingForTeammates" | "link" | "turnStartedAt" | "modelSelection"> & {
@@ -546,7 +573,7 @@ export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = 
       {advanced && webLink && <button type="button" onClick={() => { setMenu(null); void copyText(webLink); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")} (HTTP{webLink.startsWith("https:") ? "S" : ""})</button>}
       {!task.sharedChat && <button type="button" onClick={onStartRename} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><TextCursorInput size={16} />{t("task.renameAria")}</button>}
       {onMemory && <button type="button" data-thread-memory="" onClick={() => { setMenu(null); onSelect?.(task); onMemory(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Brain size={16} />{t("memory.title")}</button>}
-      <button type="button" onClick={() => { setMenu(null); const store = useSplitScreenStore.getState(); if (store.left === null) { store.setLeft({ botId: ownerId, threadId: task.threadId }); } else if (store.right === null && store.left?.threadId !== task.threadId) { store.setRight({ botId: ownerId, threadId: task.threadId }); } else { store.clear(); } }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Split size={16} />Split screen</button>}
+      <SplitScreenMenuItem task={task} ownerId={ownerId} setMenu={setMenu} />}
       {advanced && <ShareRowItems botId={ownerId} task={task} onPicked={() => setMenu(null)} />}
       {advanced && onRegenerateTitle && !task.sharedChat && <button type="button" disabled={regenerating} aria-busy={regenerating} onClick={regenerateTitle} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40">{regenerating ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}{regenerating ? t("task.regeneratingTitle") : t("task.regenerateTitle")}</button>}
       {advanced && onMove && Boolean(folders?.length) && <label className="block rounded-md px-2 py-1.5 text-[13px] text-ink"><span className="mb-1 flex items-center gap-2 text-ink-secondary"><FolderInput size={16} />{t("folder.move")}</span>
