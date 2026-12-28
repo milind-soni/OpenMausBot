@@ -9,7 +9,35 @@ import type { Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { workflowAccess } from "../workflows/access.ts";
 import { reconcile, recordDownstream } from "../workflows/outcomes.ts";
-import { createWorkflowStore, type WorkflowScope } from "../workflows/store.ts";
+import { createWorkflowStore, type WorkflowScope, type WorkflowStore, type WorkflowBinding } from "../workflows/store.ts";
+
+function humanReply(message:Message) {
+  return message.replyToId && message.role==="user" && message.kind==="text" &&
+    !message.peerAsk && !message.aside && !message.from && !message.threadPost;
+}
+
+// Recover explicit replies posted before the first review or while the projection was offline.
+export function recoverReplies(store:WorkflowStore,scope:WorkflowScope,binding:WorkflowBinding,
+  visibleMessages:(threadId:string)=>readonly Message[]) {
+  store.requireBinding(scope,binding.id);
+  const targets = new Map<string,Map<string,{id:string;at:number}>>();
+  const rows=store.db.prepare(`SELECT id,at,threadId,messageId FROM workflow_results r
+    WHERE workflowId=? AND messageId IS NOT NULL AND threadId IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM workflow_outcomes WHERE resultId=r.id AND downstream='replied')`).all(binding.id);
+  for (const row of rows) {
+    const thread=String(row.threadId);
+    if (!targets.has(thread)) targets.set(thread,new Map());
+    targets.get(thread)!.set(String(row.messageId),{id:String(row.id),at:Number(row.at)});
+  }
+  for (const [thread,results] of targets) {
+    for (const line of visibleMessages(thread)) {
+      if (!humanReply(line)) continue;
+      const result=results.get(line.replyToId!);
+      if (!result || line.at<result.at || line.at>Date.now()) continue;
+      recordDownstream(store,scope,binding,{resultId:result.id,eventId:line.id,state:"replied",at:line.at});
+    }
+  }
+}
 
 // A workspace owns a separate data directory. No external tenant selectors.
 export function workflowState(dataDir:string, team:boolean) {
@@ -38,8 +66,7 @@ export function workflowState(dataDir:string, team:boolean) {
     });
   }
   function reply(threadId:string, message:Message) {
-    if (!message.replyToId || message.role !== "user" || message.kind !== "text" ||
-        message.peerAsk || message.aside || message.from || message.threadPost) return;
+    if (!humanReply(message)) return;
     project(()=>{
       const rows=store.db.prepare(`SELECT r.id, w.id workflow, w.audience FROM workflow_results r
         JOIN workflows w ON w.id=r.workflowId WHERE w.tenant=? AND r.threadId=? AND r.messageId=?
@@ -99,7 +126,11 @@ export function workflowState(dataDir:string, team:boolean) {
         editable:["edit","chat"].includes(visible.level(origin.botId))});
       if (access) return {...access,seesUsage,botId:origin.botId,source:{kind:"message",at:line.at,turnId:line.turnId}};
     };
-    return createWorkflowRoutes({resolve,tenant,store:()=>store,usage:()=>readUsage(dataDir,{
+    return createWorkflowRoutes({resolve,tenant,store:()=>store,
+      recover(auth,scope,binding) {
+        const visible=deps.visible(auth);
+        recoverReplies(store,scope,binding,id=>visible.thread(id)?deps.store.activePath(id):[]);
+      },usage:()=>readUsage(dataDir,{
       from:new Date(Date.now()-90*86400000),to:new Date(),
     }).catch(()=>[])});
   }

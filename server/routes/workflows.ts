@@ -4,7 +4,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { UsageRow } from "../usage-ledger.ts";
 import type { WorkflowAccess } from "../workflows/access.ts";
 import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
-import { WorkflowError, type WorkflowStore } from "../workflows/store.ts";
+import { WorkflowError, type WorkflowStore, type WorkflowBinding, type WorkflowScope } from "../workflows/store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 const key = z.string().min(1).max(256);
@@ -25,6 +25,7 @@ type Resolved = WorkflowAccess & {source:OutcomeSource; botId?:string; seesUsage
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
+  recover?(auth:RequestAuth,scope:WorkflowScope,binding:WorkflowBinding):void;
   tenant:string;
   usage():Promise<readonly UsageRow[]>;
 }
@@ -74,6 +75,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
         owner:scope.actor,botId:access.botId,requestId:request?.requestId,
       });
       reconcile(store,scope,binding,access.source);
+      deps.recover?.(auth,scope,binding);
       const usage = access.seesUsage ? rows.filter(access.seesUsage) : [];
       if (action === "outcomes") {
         if (!canEdit || source.kind === "work") throw new WorkflowError(403,"Review this result in Work");

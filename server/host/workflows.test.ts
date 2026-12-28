@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect,it } from "vitest";
 import { createWorkflowStore } from "../workflows/store.ts";
 import { readOutcomes, reconcile } from "../workflows/outcomes.ts";
-import { workflowState } from "./workflows.ts";
+import { recoverReplies, workflowState } from "./workflows.ts";
 
 it("counts exact replies to linked messages separately, never guesses from other chat turns",()=>{
   const dir=mkdtempSync(join(tmpdir(),"workflows-"));
@@ -19,7 +19,8 @@ it("counts exact replies to linked messages separately, never guesses from other
     host.reply("other",reply);
     host.reply("thread",{...reply,role:"bot"});
     expect(readOutcomes(store,scope,binding).results[0].downstream).toBeUndefined();
-    host.reply("thread",reply);
+    recoverReplies(store,scope,binding,id=>id==="thread" ? [reply] : []);
+    expect(readOutcomes(store,scope,binding).results[0].downstream).toBe("replied");
     host.reply("thread",reply);
     const history=readOutcomes(store,scope,binding);
     expect(history.results[0].downstream).toBe("replied");
