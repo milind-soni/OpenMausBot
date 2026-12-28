@@ -153,6 +153,22 @@ it("a list of conversations is read for the person who asked alone, and refused 
   expect(done.body.read).toBe(2);
   expect(await unreadOf(ada)).toEqual([]);
   expect((await unreadOf(cleo)).toSorted(), "Cleo's own marks stay").toEqual([scout.mainThreadId, cleos].toSorted());
+
+  await turn(owner, "One more for everybody.");
+  const shared = await privateChat(ada, "For the team");
+  expect((await team.as(ada, "POST", `/api/bots/${scout.id}/tasks/${shared}/share`, { with: "team" })).status).toBe(200);
+  const adasStream = await listen(ada), cleosStream = await listen(cleo);
+  try {
+    expect((await read(ada, { threadId: shared, threadIds: [shared, scout.mainThreadId] })).status).toBe(200);
+    await until(() => adasStream.frames().some((frame) => frame.kind === "bot"), 10_000);
+    await settle();
+    expect(adasStream.frames().filter((frame) => frame.kind === "bot"), "one frame for the whole list").toHaveLength(1);
+    expect(cleosStream.frames().filter((frame) => frame.kind === "bot")).toEqual([]);
+    expect(await unreadOf(ada)).toEqual([]);
+  } finally {
+    await adasStream.close();
+    await cleosStream.close();
+  }
 }, hostTimeout(120_000));
 
 it("reading a notification of the Shared chat is each person's own, and only their streams hear it", async () => {

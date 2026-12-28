@@ -23,7 +23,7 @@ import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { sawThread } from "../thread-presence.ts";
 import { stillHeldUnread } from "../host/room-reads.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
-import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
+import { readThreadsNotifications, type NotificationListed } from "./notifications.ts";
 
 export interface BotSettingsRouteDeps {
   store: Store;
@@ -193,7 +193,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
           if (changed) cursors.set(threadId, cursor);
         }
         store.readThreads(botId, cursors);
-        for (const threadId of reading) readThreadNotifications(threadId, broadcast, notificationListed(auth));
+        readThreadsNotifications(reading, broadcast, notificationListed(auth));
       };
       if (several !== undefined) {
         if (!Array.isArray(several) || !several.length || several.length > MAX_READ_THREADS) return json(res, 400, { error: `threadIds must be 1 to ${MAX_READ_THREADS} of the bot's conversations` });
