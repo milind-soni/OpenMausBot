@@ -9,7 +9,7 @@ const name=(c:ModelChoice)=>[c.provider,c.model,c.instanceId,c.effort].filter(Bo
 const usd=(n:number)=>n.toLocaleString(intlLocale(),{style:"currency",currency:"USD",maximumFractionDigits:6});
 function Score({score:s}:{score:ModelScore}){
   return <div className="min-w-0 border-t border-hairline pt-2 tabular-nums">
-    <strong className="text-ink">{name(s.choice)}{s.version?" · "+s.version:""}{s.actualModel?" → "+s.actualModel:""}</strong>
+    <strong className="text-ink">{name(s.choice)}{s.version?" · CLI "+s.version:""}{s.actualModel?" → "+s.actualModel:""}</strong>
     <p>{t("modelTest.score",{accepted:s.accepted,total:s.total,retries:s.retries,failures:s.failures})}</p>
     <p>{t("modelTest.time",{median:s.medianMs,p90:s.p90Ms})}</p>
     {s.tokens!==null && <p>{t("modelTest.tokens",{count:s.tokens})}</p>}

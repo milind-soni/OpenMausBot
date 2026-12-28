@@ -46,3 +46,16 @@ it("does not run for a viewer or accept a mismatched result",async()=>{
   expect(node.textContent).not.toContain("Second");
   expect(node.textContent).not.toContain("Run comparison");
 });
+it("identifies the CLI separately and restores an inherited selection",async()=>{
+  const changed=vi.fn();
+  const score={choice:current,version:"1.2.3",actualModel:"unknown",accepted:0,total:20,failures:1,retries:0,tokens:null,costUsd:null,perAcceptedUsd:null,medianMs:10,p90Ms:10,cases:[]};
+  api.mockResolvedValueOnce({...report,canUndo:true,results:[score]});
+  root=createRoot(node);
+  await act(async()=>root.render(createElement(ModelComparison,{routineId:"daily",onChanged:changed})));
+  await click("Compare on examples");
+  expect(node.textContent).toContain("CLI 1.2.3");
+  expect(node.textContent).not.toContain("per correct result");
+  api.mockResolvedValueOnce({...report,override:null});
+  await click("Undo model change");
+  expect(changed).toHaveBeenCalledWith(null);
+});
