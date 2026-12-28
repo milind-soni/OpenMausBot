@@ -1,0 +1,21 @@
+export type WorkflowAudience = {kind:"private";personKey:string} | {kind:"room";groupId:string} | {kind:"department";sectionKey:string};
+export type WorkflowOrigin = {kind:"message";botId:string;threadId:string;messageId:string}
+  | {kind:"routine";routineId:string;runId?:string}
+  | {kind:"work";groupId:string;threadId:string;deliveryAt?:number};
+export type WorkflowMutation<T> = {expectedRevision:number;requestId:string;input:T};
+export type Verdict = "accepted" | "changes" | "rejected" | "reversed";
+export interface OutcomeInput {resultId:string;version:number;verdict:Verdict;reasonCode?:string;activeMs?:number}
+export interface WorkflowResult {
+  id:string; version:number; status:string; at:number; verdict?:Verdict;
+  activeMs?:number; costUsd:number|null; runId?:string; deliveryAt?:number; reasonCode?:string;
+  downstream?:string; revision?:number; previousResultId?:string;
+}
+export interface WorkflowSummary {
+  accepted:number; reviewed:number; firstPass:number; unreviewed:number;
+  activeMs:number; costUsd:number|null; priced:number;
+  metered?:number; subscription?:number; local?:number; unknown?:number; hasGaps?:boolean; revisions?:number;
+}
+export interface WorkflowResults {results:WorkflowResult[];summary:WorkflowSummary;total:number}
+export interface WorkflowView extends WorkflowResults {
+  id:string; revision:number; canEdit:boolean; origin:WorkflowOrigin;
+}
