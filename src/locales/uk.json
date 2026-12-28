@@ -6072,6 +6072,8 @@
   "places.health.offlineSeen": "Не в мережі · остання поява {when}",
   "places.health.signedOut": "Ви вийшли із системи. Відкрийте {name}, щоб увійти знову.",
   "places.health.outdated": "Потрібне оновлення, щоб показувати його ботів тут. Відкрийте «Пристрої», щоб оновити {name}.",
+  "native.menu.chatBubble": "Бульбашка чату",
+  "native.bubble.hide": "Сховати бульбашку",
   "browser.extensions.pin": "Закріпити {name} на панелі інструментів",
   "browser.extensions.unpin": "Відкріпити {name} від панелі інструментів",
   "browser.extensions.pinned": "Закріплені розширення",

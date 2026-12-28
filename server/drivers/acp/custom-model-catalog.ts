@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
-import type { ModelCatalog, ModelListProblem, ProviderErrorCode } from "../../contracts.ts";
+import { isModelVariant, type ModelCatalog, type ModelListProblem, type ProviderErrorCode } from "../../contracts.ts";
 import type { AcpConfig } from "./core.ts";
 import { killCliTree, spawnCli } from "../../procs.ts";
 import { acpModelOption, acpVariantOption } from "./config-options.ts";
@@ -367,9 +367,9 @@ async function runDiscovery<T>(
           if (failure || error instanceof AcpDiscoveryTimeoutError) stoppedEarly = true;
         }
       }
-      const variants = confirmed ? (acpVariantOption(confirmed)?.options.flatMap((variant) => usableDiscoveredId(variant.id)
+      const variants = Array.isArray(record(confirmed)?.configOptions) ? (acpVariantOption(confirmed)?.options ?? []).flatMap((variant) => isModelVariant(variant.id) && !Array.from(variant.id).some(char => BIDI_CONTROLS.has(char.codePointAt(0)!))
         ? [{ ...variant, label: usableDiscoveredLabel(variant.label) ? variant.label : variant.id }]
-        : []) ?? []) : undefined;
+        : []) : undefined;
       const named = discovery.label ? discovery.label(model, initial) : model.label;
       const label = usableDiscoveredLabel(named) ? named : model.id;
       const provider = usableDiscoveredLabel(model.provider) ? model.provider : undefined;

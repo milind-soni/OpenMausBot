@@ -2221,7 +2221,7 @@ function requestedTaskBot(botId: string, rawThreadId: unknown): BotRecord {
 }
 
 async function interruptDirectThread(botId: string, threadId: string, cause?: string, keepSkillBatches = false): Promise<void> {
-  if (store.taskByThread(botId, threadId)?.activity === "parked.computer") store.setTaskActivity(botId, threadId, "idle");
+  cancelIncidentRetry(threadId); if (store.taskByThread(botId, threadId)?.activity === "parked.computer") store.setTaskActivity(botId, threadId, "idle");
   const requestOwner = directRequestOwners.get(threadId);
   if (requestOwner) {
     requestOwner.stopped = true;
@@ -2550,24 +2550,18 @@ function checkedModelSelection(
   const named: ModelSelection = { instanceId: value.instanceId.trim(), model: value.model.trim() }, selection = namedByBot ? withAntigravityThinking(registry.get(named.instanceId), named, value.effort !== undefined || value.variant !== undefined) : named;
   if (hostedModels && !hostedModels.allows(selection)) return { ok: false, status: 400, error: hostedModels.error() };
   if (value.effort !== undefined) {
-    if (!isEffortLevel(value.effort)) {
-      return { ok: false, status: 400, error: `effort "${String(value.effort)}" is not recognized` };
-    }
+    if (!isEffortLevel(value.effort)) return { ok: false, status: 400, error: `effort "${String(value.effort)}" is not recognized` };
     selection.effort = value.effort;
   }
   if (value.variant !== undefined) {
-    if (!isModelVariant(value.variant)) {
-      return { ok: false, status: 400, error: "variant must be a non-empty model variant ID" };
-    }
+    if (!isModelVariant(value.variant)) return { ok: false, status: 400, error: "variant must be a non-empty model variant ID" };
     if (value.effort !== undefined) {
       return { ok: false, status: 400, error: "choose either a model variant or an effort level" };
     }
     selection.variant = value.variant;
   }
   const modelChanged = current && (selection.instanceId !== current.selection.instanceId || selection.model !== current.selection.model);
-  if (current?.busy && modelChanged) {
-    return { ok: false, status: 409, ...userError("serverError.model.botBusy") };
-  }
+  if (current?.busy && modelChanged) return { ok: false, status: 409, ...userError("serverError.model.botBusy") };
   const target = registry.get(selection.instanceId);
   if (providerInstancesChanging.has(selection.instanceId)) {
     return { ok: false, status: 409, ...userError("serverError.model.accountUpdating") };
@@ -2594,6 +2588,11 @@ function checkedModelSelection(
   }
   if (target && selection.variant !== undefined && !target.adapter.capabilities.modelVariants) {
     return { ok: false, status: 400, error: "model variants are not offered by this bot's engine" };
+  }
+  const model = target?.models.options.find((option) => option.id === selection.model);
+  if (selection.variant !== undefined && !target?.modelsUnconfirmed && model && !model.variantsUnconfirmed && (model.variants !== undefined || !target?.adapter.capabilities.sessionModelVariants) && !model.variants?.some((variant) => variant.id === selection.variant)) {
+    const variants = model.variants ?? [];
+    return { ok: false, status: 400, error: `variant "${selection.variant}" is not offered for model "${selection.model}"${variants.length ? `; choose ${variants.map((variant) => variant.id).join(", ")}` : "; this model has no advertised variants"}` };
   }
   return { ok: true, selection };
 }
@@ -6737,13 +6736,13 @@ function handoffOpener(capability: Pick<InternalCapability, "botId" | "threadId"
 /** Read before the runtime settles the run's turn (the fold runs ahead of settleDirectCoordination), so its children tell. */
 function runtimeWorkPending(threadId: string): boolean { return coordinator.workPending(threadId); }
 
-const { reportIncident, incidentRefused, retryThread } = createChiefNotices({
+const { reportIncident, incidentRefused, retryThread, cancelIncidentRetry } = createChiefNotices({
   store, notify, threadBusy, botAtThreadCapacity, startTurn, quietThread: (_botId, threadId) => proactive.fence.confines(threadId) || botApiThread(threadId), privateThread: (threadId) => teamHost.ownTurn(threadId), confined: outsideLineage.confinedWork, threadLanguage,
-  assignerOf: (threadId) => coordinator.assignerOf(threadId), failedRequester: (threadId) => failedRequester(coordinator, threadId),
+  assignerOf: (threadId) => coordinator.assignerOf(threadId), failedRequester: (threadId) => failedRequester(coordinator, threadId), handedOffWorkPending: runtimeWorkPending,
   threadSettling: (threadId) => settlingTurns.has(threadId), threadQueued: (botId, threadId) => queuedThreadPosition(botId, threadId) !== null,
   groupTurnActive: (botId) => Boolean(activeGroupTurnForBot(botId)),
   ...(teamOwners.noticeRouting ? { routing: teamOwners.noticeRouting } : {}),
-  continueRequest: (botId, threadId, text) => startTurn(botId, text, { threadId, unattended: true, cardContinuation: true, requestMessageId: directRequestOwners.get(threadId)?.messageId }),
+  reserveRetry: (botId, threadId, incidentRetryFor) => Boolean(store.patchTask(botId, threadId, { incidentRetryFor })), continueRequest: (botId, threadId, text, onDispatchError) => startTurn(botId, text, { threadId, onDispatchError, unattended: true, incidentRetry: true, cardContinuation: true, requestMessageId: directRequestOwners.get(threadId)?.messageId }),
 });
 
 function turnAnswers(threadId: string, opts?: {
@@ -7268,7 +7267,7 @@ async function beginTurn(
     /** The turn's outcome, for a caller that runs it outside any coordinated work. */
     onSettled?: (outcome: HostTurnResult) => void;
     /** A one-on-one goal step (goalRunId) or a bot's own check-back (ownRoot): a card continuation that is still its own turn, as a room goal step is. */
-    goalRunId?: string; ownRoot?: boolean;
+    goalRunId?: string; ownRoot?: boolean; incidentRetry?: boolean;
     onGoalRoot?: (id: string) => void;
     coordination?: { id: string; resumed: boolean; settle: (outcome: HostTurnResult) => void };
     /** Carries on a run already started (a hand-off's result, an answered card, a restart): usage caps never refuse it (usage-caps.ts). */ continuesRun?: boolean;
@@ -7459,13 +7458,13 @@ async function beginTurn(
   directTurnBots.set(threadId, bot);
   beginInternalCapabilityGeneration(threadId, dispatchClaimId);
   const startsRoot = !opts?.coordination && !opts?.compactOnly && (!opts?.cardContinuation || opts.goalRunId || opts.ownRoot);
-  if (startsRoot) {
+  const startRoot = () => {
     const opener = handoffOpener({ botId: bot.id, threadId }, threadId);
     coordinator.beginTurn({ id: dispatchClaimId, address: { botId: bot.id, threadId }, brief: resolvedImages.text,
       level: approvalModeForTurn(bot, commsDepth > 0, threadId), ...(opener ? { opener } : {}), origin: requestOrigin,
       ...(requestMessageId ? { sourceMessageId: requestMessageId } : {}), ...(opts?.goalRunId ? { goalRunId: opts.goalRunId } : {}) });
     opts?.onGoalRoot?.(dispatchClaimId);
-  }
+  }; if (startsRoot && !opts?.incidentRetry) startRoot();
   if (!opts?.computerSelectionContinuation && !opts?.cardContinuation && !opts?.automationSource && !opts?.unattended &&
       !opts?.commsDepth && !opts?.coordination && !inheritedTeamComputer(bot) && bot.computer !== "off" && agentsMounted && !botDrivenConversation(task)) {
     const source = store.activePath(threadId).findLast(message => message.id === userMessage?.id && message.role === "user" && !message.peerAsk);
@@ -7482,7 +7481,7 @@ async function beginTurn(
 
   void (async () => { let promptDispatched = false, forwarded = false;
     try {
-      if (startsRoot) opts?.onGoalRoot?.(dispatchClaimId);
+      if (opts?.incidentRetry) startRoot(); else if (startsRoot) opts?.onGoalRoot?.(dispatchClaimId);
       const setup = perf.setupClock(); await foreignTurns.get(dispatchClaimId)?.noted;
       const engineRead = registry.engineRead(instance.instanceId);
       if (engineRead) {
