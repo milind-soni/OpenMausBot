@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHECK_BACK_LIMITS, type CheckBackLine } from "../../shared/check-back.ts";
 import { BUSY_RETRY_MS, CHECK_BACK_FILE, START_RETRY_MS, START_TRIES, checkBackPrompt, createCheckBacks, type CheckBackDeps, type NewCheckBack } from "./check-backs.ts";
+import { cancelSteeredMessage, hasQueuedSteeredMessages, onSteeredQueueChange, queueSteeredMessage } from "../steer-queue.ts";
 
 const T0 = Date.UTC(2026, 10, 19, 14, 0);
 const MIN = 60_000;
@@ -270,7 +271,6 @@ describe("check-backs", () => {
     h.clock += 5 * MIN;
     manager.start();
     try {
-      await new Promise((done) => setTimeout(done, 5));
       h.busy.clear();
       manager.botChanged();
       await vi.waitFor(() => expect(started).toEqual(["t1"]));
@@ -282,6 +282,44 @@ describe("check-backs", () => {
       manager.botChanged();
       await vi.waitFor(() => expect(started).toEqual(["t1", "t2"]));
     } finally {
+      manager.stop();
+    }
+  });
+
+  it("starts when the last message that waits in its free conversation is taken back", async () => {
+    const { h, manager } = harness({ messagesWait: hasQueuedSteeredMessages, onMessagesWaiting: onSteeredQueueChange });
+    manager.create(asked());
+    h.busy.add("scout:t1");
+    h.clock += 5 * MIN;
+    manager.start();
+    const queued = queueSteeredMessage("scout", "t1", "one more thing");
+    try {
+      h.busy.clear();
+      manager.botChanged();
+      await manager.tick();
+      expect(h.started).toEqual([]);
+      cancelSteeredMessage("scout", queued.id);
+      await vi.waitFor(() => expect(h.started).toHaveLength(1));
+    } finally {
+      cancelSteeredMessage("scout", queued.id);
+      manager.stop();
+    }
+  });
+
+  it("looks no more for one whose conversation went away while it waited", () => {
+    const { h, manager } = harness();
+    manager.create(asked());
+    h.busy.add("scout:t1");
+    h.clock += 5 * MIN;
+    manager.start();
+    h.alive.clear();
+    expect(manager.list("scout", "t1")).toEqual([]);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      manager.botChanged();
+      expect(timers).not.toHaveBeenCalled();
+    } finally {
+      timers.mockRestore();
       manager.stop();
     }
   });

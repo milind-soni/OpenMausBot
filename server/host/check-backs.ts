@@ -59,6 +59,8 @@ export interface CheckBackDeps {
   busy(botId: string, threadId: string): boolean;
   /** Messages wait in the conversation: when it gets free, they go before a check-back that waited for the same turn. */
   messagesWait?(botId: string, threadId: string): boolean;
+  /** Tells `changed` whenever a waiting message comes or goes; returns how to stop listening. */
+  onMessagesWaiting?(changed: () => void): () => void;
   /** Writes or rewrites the record's line; returns the line's message id. */
   line(record: CheckBackRecord, line: CheckBackLine, messageId: string | undefined): string | undefined;
   /** Asks for the turn; rejects when the server refused to start it. */
@@ -92,6 +94,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
   const behindChat = new Set<string>();
   let chatLook: ReturnType<typeof setTimeout> | null = null;
   let timer: DueTimer | null = null;
+  let stopListening: (() => void) | undefined;
   let running = false;
   let recovered = false;
 
@@ -133,18 +136,25 @@ export function createCheckBacks(deps: CheckBackDeps) {
     }
   }
 
+  function drop(gone: readonly CheckBackRecord[]): void {
+    commit(() => { records = records.filter((record) => !gone.includes(record)); });
+    for (const { id } of gone) {
+      waitUntil.delete(id);
+      behindChat.delete(id);
+    }
+  }
+
   function close(record: CheckBackRecord, line: CheckBackLine): void {
-    commit(() => { records = records.filter((other) => other.id !== record.id); });
-    waitUntil.delete(record.id);
-    behindChat.delete(record.id);
+    drop(records.filter((other) => other.id === record.id));
     drawLine(record, line);
   }
 
   /** Pending ones whose bot and chat are still here; the others are dropped, so nothing of a gone chat stays on disk. */
   function live(): CheckBackRecord[] {
-    const here = records.filter((record) => deps.alive(record.botId, record.threadId));
-    if (here.length !== records.length) {
-      try { commit(() => { records = records.filter((record) => here.includes(record)); }); } catch (error) { log(`check-back: could not drop gone ones: ${String(error)}`); }
+    const here: CheckBackRecord[] = [], gone: CheckBackRecord[] = [];
+    for (const record of records) (deps.alive(record.botId, record.threadId) ? here : gone).push(record);
+    if (gone.length) {
+      try { drop(gone); } catch (error) { log(`check-back: could not drop gone ones: ${String(error)}`); }
     }
     return here;
   }
@@ -211,6 +221,12 @@ export function createCheckBacks(deps: CheckBackDeps) {
     }
   }
 
+  function botChanged(): void {
+    if (chatLook || behindChat.size === 0) return;
+    chatLook = setTimeout(() => { chatLook = null; if (records.some(chatFreed)) timer?.poke(); }, 0);
+    chatLook.unref?.();
+  }
+
   return {
     create(input: NewCheckBack): CreateResult {
       const at = now();
@@ -272,16 +288,14 @@ export function createCheckBacks(deps: CheckBackDeps) {
         retryMs: BUSY_RETRY_MS,
         onError: (error) => log(`check-back tick failed: ${String(error)}`),
       });
+      stopListening = deps.onMessagesWaiting?.(botChanged);
     },
     /** Call when a bot changed or a turn let go of its conversation. Changes made together get one look, once they have settled. */
-    botChanged(): void {
-      if (chatLook || behindChat.size === 0) return;
-      chatLook = setTimeout(() => { chatLook = null; if (records.some(chatFreed)) timer?.poke(); }, 0);
-      chatLook.unref?.();
-    },
+    botChanged,
     stop(): void {
       if (chatLook) clearTimeout(chatLook);
       chatLook = null;
+      stopListening?.();
       timer?.stop();
       timer = null;
     },
