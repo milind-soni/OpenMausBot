@@ -1,0 +1,131 @@
+// app-watch.json: what each bot watches, the conversations bots follow, the events already handled and the day's AI calls.
+import { readFileSync, renameSync } from "node:fs";
+import { z } from "zod";
+
+import { OwnedFile } from "../atomic.ts";
+import { keepNewest } from "../host/check-plan.ts";
+import { FOLLOW_MS, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Followed, type Watch } from "./types.ts";
+
+export interface WatchData {
+  version: 1;
+  watches: Watch[];
+  followed: Followed[];
+  /** Item ids, oldest first. */
+  seen: string[];
+  /** AI calls by bot, on `day` in the person's time zone. */
+  counts: Record<string, { day: string; decide: number; write: number }>;
+}
+
+export interface WatchState {
+  get(): WatchData;
+  /** Saves `next`. When it gives a second bot an account one already watches, nothing is saved and that bot's id is
+   *  returned. */
+  set(next: WatchData): string | undefined;
+  forgetBot(botId: string): void;
+  forgetThread(threadId: string): void;
+  /** Whether this item was handled before; from now on it was. */
+  seen(itemId: string): boolean;
+  /** Counts one more call and returns how many that makes on `day`. */
+  count(botId: string, kind: "decide" | "write", day: string): number;
+}
+
+const row = { id: z.string(), botId: z.string(), threadId: z.string(), app: z.string(), accountId: z.string() };
+const stateSchema: z.ZodType<WatchData> = z.object({
+  version: z.literal(1),
+  watches: z.array(z.object({ ...row, state: z.enum(["offered", "on", "stopped"]), rules: z.array(z.string()), startedAt: z.number().optional() })),
+  followed: z.array(z.object({
+    ...row, subjectId: z.string().optional(), to: z.array(z.string()), title: z.string(), startedAt: z.number(),
+    answeredAt: z.number().optional(), followUpAt: z.number().optional(), closed: z.literal(true).optional(),
+  })),
+  seen: z.array(z.string()),
+  counts: z.record(z.string(), z.object({ day: z.string(), decide: z.number(), write: z.number() })),
+});
+
+const textOf = (state: WatchData) => `${JSON.stringify(state)}\n`;
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Drops conversations past their time and closes those over an account's limit: answered ones first, then the oldest. */
+function tidy(followed: readonly Followed[], now: number): Followed[] {
+  const kept = followed.filter((one) => now - one.startedAt <= FOLLOW_MS);
+  const open = new Map<string, Followed[]>();
+  for (const one of kept) {
+    if (one.closed) continue;
+    const account = JSON.stringify([one.app, one.accountId]);
+    open.set(account, [...(open.get(account) ?? []), one]);
+  }
+  const over = new Set([...open.values()].flatMap((list) => list
+    .sort((a, b) => Number(b.answeredAt !== undefined) - Number(a.answeredAt !== undefined) || a.startedAt - b.startedAt)
+    .slice(0, Math.max(0, list.length - MAX_FOLLOWED_PER_ACCOUNT))));
+  return kept.map((one) => (over.has(one) ? { ...one, closed: true as const } : one));
+}
+
+/** The bot already holding an account that `next` turns on, or offers, for another. */
+function heldBy(current: WatchData, next: WatchData): string | undefined {
+  const wasOn = (watch: Watch) => current.watches.some((one) => one.id === watch.id && one.state === "on");
+  const on = next.watches.filter((watch) => watch.state === "on").sort((a, b) => Number(wasOn(b)) - Number(wasOn(a)));
+  for (const watch of next.watches) {
+    if (watch.state === "stopped" || (watch.state === "offered" && current.watches.some((one) => one.id === watch.id))) continue;
+    const holder = on.find((one) => one.app === watch.app && one.accountId === watch.accountId);
+    if (holder && holder.botId !== watch.botId) return holder.botId;
+  }
+  return undefined;
+}
+
+export function createWatchState(file: string, now: () => number = Date.now): WatchState {
+  let state: WatchData = { version: 1, watches: [], followed: [], seen: [], counts: {} };
+  let disk: OwnedFile | undefined = new OwnedFile(file, { mode: 0o600 });
+  try {
+    state = stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+    disk.loaded(textOf(state));
+    state = { ...state, followed: tidy(state.followed, now()) };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      const aside = `${file}.unreadable-${now()}`;
+      try {
+        renameSync(file, aside);
+        console.warn(`app watch: could not read ${file}, kept as ${aside}: ${message(error)}`);
+      } catch (moveError) {
+        // It stays where it is, so nothing is written over it.
+        disk = undefined;
+        console.warn(`app watch: could not read or move ${file}: ${message(moveError)}`);
+      }
+    }
+  }
+
+  function save(next: WatchData): void {
+    state = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), seen: keepNewest(next.seen, MAX_SEEN) });
+    try {
+      disk?.write(textOf(state));
+    } catch (error) {
+      console.warn(`app watch: could not save ${file}: ${message(error)}`);
+    }
+  }
+
+  const forget = (gone: (row: { botId: string; threadId: string }) => boolean, counts = state.counts) =>
+    save({ ...state, watches: state.watches.filter((one) => !gone(one)), followed: state.followed.filter((one) => !gone(one)), counts });
+
+  return {
+    get: () => state,
+    set(next) {
+      const holder = heldBy(state, next);
+      if (holder === undefined) save(next);
+      return holder;
+    },
+    forgetBot(botId) {
+      const { [botId]: _gone, ...counts } = state.counts;
+      forget((one) => one.botId === botId, counts);
+    },
+    forgetThread: (threadId) => forget((one) => one.threadId === threadId),
+    seen(itemId) {
+      if (state.seen.includes(itemId)) return true;
+      save({ ...state, seen: [...state.seen, itemId] });
+      return false;
+    },
+    count(botId, kind, day) {
+      const today = state.counts[botId]?.day === day ? state.counts[botId] : { day, decide: 0, write: 0 };
+      const next = { ...today, [kind]: today[kind] + 1 };
+      save({ ...state, counts: { ...state.counts, [botId]: next } });
+      return next[kind];
+    },
+  };
+}
