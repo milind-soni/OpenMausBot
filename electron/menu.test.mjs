@@ -337,7 +337,7 @@ describe("buildApplicationMenu", () => {
     installPlacePage({ window: () => null });
   });
 
-  it("leaves the chat bubble's fixed-size page out of Zoom In and Zoom Out", () => {
+  it.each([["the focused page's zoom", false], ["the app's own zoom", true]])("leaves the chat bubble's fixed-size page out of Zoom In and Zoom Out with %s", (_name, own) => {
     const made = [];
     class FakeBrowserWindow {
       constructor() { this.webContents = { on: () => {}, setWindowOpenHandler: () => {}, zoomLevel: 0 }; made.push(this); }
@@ -350,12 +350,30 @@ describe("buildApplicationMenu", () => {
     const page = made[0].webContents;
     page.zoomLevel = 0.5;
     installPlacePage({ window: () => null, webContents: { getFocusedWebContents: () => page, getAllWebContents: () => [page] } });
-    const view = Object.fromEntries(build("linux").find((entry) => entry.role === "viewMenu").submenu.filter((entry) => entry.id).map((entry) => [entry.id, entry]));
-    view.zoomIn.click(); view.zoomInEquals.click(); view.zoomOut.click();
+    const zoom = own ? { zoomIn: vi.fn(), zoomOut: vi.fn(), reset: vi.fn() } : null;
+    const view = Object.fromEntries(build("linux", { zoom }).find((entry) => entry.role === "viewMenu").submenu.filter((entry) => entry.id).map((entry) => [entry.id, entry]));
+    for (const item of [view.zoomIn, view.zoomInEquals, view.zoomOut]) item.click(item, made[0]);
     expect(page.zoomLevel).toBe(0.5);
-    view.resetZoom.click();
+    view.resetZoom.click(view.resetZoom, made[0]);
     expect(page.zoomLevel).toBe(0);
+    if (zoom) expect(Object.values(zoom).flatMap((call) => call.mock.calls)).toEqual([]);
     installPlacePage({ window: () => null });
+  });
+
+  it.each([["win32", true], ["linux", true], ["darwin", false]])("routes the View menu's zoom through the app's own zoom on %s, with the roles' keys", (platform, extra) => {
+    const zoom = { zoomIn: vi.fn(), zoomOut: vi.fn(), reset: vi.fn() };
+    const view = build(platform, { zoom }).find((entry) => entry.role === "viewMenu").submenu;
+    const items = view.filter((entry) => entry.click && ["Actual Size", "Zoom In", "Zoom Out"].includes(entry.label));
+    expect(items.map(({ label, accelerator, visible }) => ({ label, accelerator, ...(visible === false ? { visible } : {}) }))).toEqual([
+      { label: "Actual Size", accelerator: "CommandOrControl+0" },
+      { label: "Zoom In", accelerator: "CommandOrControl+Plus" },
+      ...(extra ? [{ label: "Zoom In", accelerator: "CommandOrControl+=", visible: false }] : []),
+      { label: "Zoom Out", accelerator: "CommandOrControl+-" },
+    ]);
+    expect(view.filter((entry) => ["resetZoom", "zoomIn", "zoomOut"].includes(entry.role))).toEqual([]);
+    const focused = { id: "focused window" };
+    for (const item of items) item.click(item, focused);
+    expect([zoom.reset.mock.calls, zoom.zoomIn.mock.calls, zoom.zoomOut.mock.calls]).toEqual([[[focused]], extra ? [[focused], [focused]] : [[focused]], [[focused]]]);
   });
 
   it("keeps Electron's English labels for every role item in English", () => {
