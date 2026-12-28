@@ -38,8 +38,10 @@ function Setup({origin,onClose}:Props){
       if(seq!==serial.current) return;
       setJob(bound);
       setDraft({...result,input:{...result.input,timeZone:result.input.timeZone||Intl.DateTimeFormat().resolvedOptions().timeZone}});
-      setEditing(result.status==="draft" || result.missing.length>0);
+      setEditing(result.status==="draft" || result.missing.some(code=>!["engine","room","connection"].includes(code)));
       if(!load && action==="draft-setup") setNote(t("repeat.saved"));
+      else if(result.missing.includes("room")) setNote(t("repeat.room"));
+      else if(result.missing.includes("engine")) setNote(t("repeat.engine"));
       else if(!load && result.missing.length) setNote(t(result.missing.includes("connection")?"repeat.connection":"repeat.missing"));
     }catch{
       if(seq===serial.current){setDraft(undefined);setJob(undefined);setNote(t("repeat.error"))}
@@ -54,9 +56,10 @@ function Setup({origin,onClose}:Props){
     setDraft({...draft,input});setNote("");
   };
   const active=draft?.status==="active";
+  const paused=draft?.matches.some(m=>m.exact && m.paused && (!value?.reuseRoutineId || m.routineId===value.reuseRoutineId));
   return <section className="grid min-w-0 gap-2 rounded-xl bg-panel p-3 text-[13px] text-ink-secondary [overflow-wrap:anywhere]" aria-label={t("repeat.open")} aria-busy={busy}>
     <strong className="font-medium text-ink">{t("repeat.open")}{draft?" · "+draft.botName:""}</strong>
-    {draft && value && (active?<p>{t(value.reuseRoutineId?"repeat.reused":"repeat.ready")}</p>:<>
+    {draft && value && (active?<p>{t(draft.paused?"repeat.linkedPaused":value.reuseRoutineId?"repeat.reused":"repeat.ready")}</p>:<>
       {editing?<fieldset disabled={busy} className="grid min-w-0 gap-3">
         {(["purpose","example","boundaries"] as const).map(k=><label key={k}>{t(k==="purpose"?"repeat.purpose":k==="example"?"repeat.example":"repeat.boundaries")}
           <textarea className={field} rows={2} maxLength={2000} value={value[k]} onChange={e=>patch({[k]:e.target.value})}/></label>)}
@@ -83,8 +86,8 @@ function Setup({origin,onClose}:Props){
           [t("repeat.success"),draft.success==="example"?t("repeat.quality"):draft.success],[t("repeat.budget"),draft.budget==="existing"?t("repeat.limit"):draft.budget]
         ].map(([label,text])=><div key={label} className="flex flex-wrap justify-between gap-x-2"><dt>{label}</dt><dd className="text-ink">{text}</dd></div>)}</dl>
         <p>{value.weekdays.map(day=>new Date(2024,0,7+day).toLocaleDateString(intlLocale(),{weekday:"short"})).join(", ")} · {value.time} · {value.timeZone}</p>
-        {draft.nextRunAt && <p>{t("repeat.next",{when:new Date(draft.nextRunAt).toLocaleString(intlLocale(),{timeZone:value.timeZone})})}</p>}
-        {draft.matches.length>0 && <div><p>{t("repeat.similar")}</p>{draft.matches.map(m=><div key={m.routineId}>{m.name}
+        {!paused && draft.nextRunAt && <p>{t("repeat.next",{when:new Date(draft.nextRunAt).toLocaleString(intlLocale(),{timeZone:value.timeZone})})}</p>}
+        {draft.matches.length>0 && <div><p>{t("repeat.similar")}</p>{draft.matches.map(m=><div key={m.routineId}>{m.name}{m.paused?" · "+t("repeat.paused"):""}
           {m.exact && <button type="button" className={button} disabled={busy} aria-pressed={value.reuseRoutineId===m.routineId} onClick={()=>patch({reuseRoutineId:m.routineId})}>{value.reuseRoutineId===m.routineId?"✓ ":""}{t("repeat.choose")}</button>}</div>)}
 </div>}
       </>}

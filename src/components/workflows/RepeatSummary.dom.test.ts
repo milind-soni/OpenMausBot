@@ -61,3 +61,15 @@ it("requires explicit reuse for an exact duplicate",async()=>{
   await click("Use existing schedule");
   expect(JSON.parse(api.mock.calls[3]![1].body).input.draft.reuseRoutineId).toBe("old");
 });
+it("never promises a next run for a paused match",async()=>{
+  api.mockResolvedValueOnce(view).mockResolvedValueOnce(draft)
+    .mockResolvedValueOnce({...draft,version:2,status:"preview",matches:[{exact:true,paused:true,routineId:"old",name:"Buyers"}],nextRunAt:Date.now()+3600000})
+    .mockResolvedValueOnce({...draft,version:3,status:"active",paused:true,routineId:"old"});
+  await mount();
+  await click("Preview schedule");
+  expect(node.textContent).toContain("Paused");
+  await click("Select schedule");
+  expect(node.textContent).not.toContain("Next run");
+  await click("Use existing schedule");
+  expect(node.textContent).toContain("remains paused");
+});
