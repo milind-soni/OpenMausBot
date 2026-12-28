@@ -202,7 +202,7 @@ export function doesPhrase(instructions: string, english = activeLocale().starts
   if (!clause) return t("automations.does.default");
   if (english) {
     // Not inside an address: "my.example.com" stays as it is.
-    clause = clause.replace(/\S+/g, (word) => /[.:/@]\w/.test(word) ? word
+    clause = clause.replace(/\S+/g, (word) => /[.:@][\p{L}\p{N}]|:\/\//u.test(word) ? word
       : word.replace(/\bme\b/gi, "you").replace(/\bmy\b/gi, "your").replace(/\bmine\b/gi, "yours").replace(/\bI\b/g, "you"));
     const [first = "", ...rest] = clause.split(/\s+/);
     clause = keepsCase(first) ? clause : /^[A-Za-z]+$/.test(first) && !NOT_A_VERB.has(first.toLowerCase())
