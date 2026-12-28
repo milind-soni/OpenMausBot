@@ -308,3 +308,28 @@ it("holds the first matching reply on a private job without a rule or prior sour
   expect(()=>host.beforeTurn({...turn,step:"Quote this"})).toThrow();
   host.beforeTurn({...turn,step:"Research prospects"}).dispatch();
 });
+
+it("refreshes both unsubmitted Work records on retake even if the board change was missed",()=>{
+  const f=fixture(true);
+  const threadId="retaken",botId=f.botId;
+  const binding=f.store.bind(f.scope,{kind:"work",groupId:"room",threadId},{owner:"editor"});
+  const key=JSON.stringify([1,botId]);
+  let holderSince=10;
+  const prepare=()=>prepareExecution(f.store,()=>({scope:f.scope,binding,threadId,botId,key,
+    memory:f.memory,step:"quote",holderSince}));
+  f.write("- price: USD 10");
+  const old=prepare();
+  old.dispatch();
+  f.write("- price: EUR 12");
+  expect(()=>old.checkDelivery()).toThrow();
+  holderSince=20;
+  const fresh=prepare();
+  expect(fresh.prompt).toContain("EUR 12");
+  fresh.dispatch();
+  fresh.checkDelivery();
+  expect(()=>old.dispatch()).toThrow();
+  expect(f.store.db.prepare("SELECT holderSince FROM workflow_uses WHERE workflowId=?").all(binding.id))
+    .toEqual([{holderSince}]);
+  expect(f.store.db.prepare("SELECT attempt FROM workflow_source_uses WHERE workflowId=?").all(binding.id))
+    .toEqual([{attempt:key}]);
+});

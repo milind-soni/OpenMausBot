@@ -75,6 +75,12 @@ export function prepareExecution(store: WorkflowStore, resolve: () => Execution 
     dispatch() {
     const live=refresh();
     store.transaction((db, time) => {
+      if (binding.origin.kind==="work" && holderSince!==undefined) {
+        const retaken=db.prepare(`DELETE FROM workflow_uses WHERE workflowId=? AND attempt=? AND botId=? AND threadId=?
+          AND resultId IS NULL AND holderSince<?`).run(id,key,botId,threadId,holderSince);
+        if (retaken.changes && plan) db.prepare("DELETE FROM workflow_source_uses WHERE workflowId=? AND attempt=?")
+          .run(id,key);
+      }
       recordSources(store,live,plan,time);
       const current = store.rule(live.scope, id, rule.revision);
       if (current.activeLessonId !== rule.activeLessonId || current.botId !== rule.botId) changed();
