@@ -43,6 +43,20 @@ describe("a link to where a person connects their own account", () => {
     expect(shown()).toEqual({ text: words, link: false, button: true });
   });
 
+  it("never turns a foreign link that merely ends in a team path into a Connect button", async () => {
+    const button = await ConnectHere.preload();
+    const preload = vi.spyOn(ConnectHere, "preload").mockResolvedValue(button);
+    for (const href of ["https://evil.example/team/acme/apps", "https://evil.example/x/team/acme", "javascript:alert(1)//team/acme/apps", "/team/acme/apps"]) {
+      await act(async () => {
+        const state = { ...initialState, config: { team: { id: "acme", name: "Acme", cloudPage: "https://cloud.test" }, features: { teamLayout: true } } } as unknown as AppState;
+        const value = { state, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+        root.render(createElement(BotEditorStore, { value, children: createElement("p", null, withConnect(href, createElement("a", { href }, "your apps"))) }));
+      });
+      expect(shown(), href).toMatchObject({ link: true, button: false });
+    }
+    expect(preload).not.toHaveBeenCalled();
+  });
+
   it("stays a link when that code can't be loaded, and outside the team layout", async () => {
     vi.spyOn(ConnectHere, "preload").mockRejectedValue(new TypeError("Failed to fetch dynamically imported module"));
     await say();
