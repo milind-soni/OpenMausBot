@@ -29,7 +29,7 @@ export interface PlainFolderHost {
 /** `find` opens no file, and reports a folder that is itself a placeholder before listing it, which would download its
  * names. macOS marks both with SF_DATALESS, which Node does not show. */
 async function hasDataless(folder: string, signal: AbortSignal): Promise<boolean> {
-  const { stdout } = await promisify(execFile)("/usr/bin/find", ["-x", folder, "-flags", "+dataless", "-print", "-quit"], { signal, timeout: FIND_TIMEOUT_MS });
+  const { stdout } = await promisify(execFile)("/usr/bin/find", ["-x", folder, "-flags", "+dataless", "-print", "-quit"], { signal, timeout: FIND_TIMEOUT_MS, windowsHide: true });
   return stdout !== "";
 }
 
