@@ -9,14 +9,14 @@ type Receipt={id:string;evidence:EvidenceView};
 const option="rounded-lg px-2 py-2 text-[13px] font-medium hover:bg-raised disabled:opacity-60";
 async function read(props:Props):Promise<Receipt|undefined>{
   if("routineId" in props){
-    const view=await openWorkflow({kind:"routine",routineId:props.routineId});
+    const view=await openWorkflow({kind:"routine",routineId:props.routineId,runId:props.runId});
     const evidence=view.results.find(row=>row.runId===props.runId)?.evidence;
     return evidence?{id:view.id,evidence}:undefined;
   }
   const query="messageId" in props?new URLSearchParams({threadId:props.threadId,messageId:props.messageId}):undefined;
   const id="workflowId" in props?props.workflowId:(await api<{workflows:{id:string}[]}>("/api/workflows?"+query)).workflows[0]?.id;
   if(!id) return;
-  const page=await api<WorkflowResults>("/api/workflows/"+encodeURIComponent(id)+"/results"+(query?"?messageId="+encodeURIComponent(query.get("messageId")!):""));
+  const page=await api<WorkflowResults>("/api/workflows/"+encodeURIComponent(id)+"/results"+("messageId" in props?"?messageId="+encodeURIComponent(props.messageId):"?resultId="+encodeURIComponent(props.resultId)));
   const evidence=page.results.find(row=>"resultId" in props?row.id===props.resultId:row.messageId===props.messageId)?.evidence;
   if(evidence) return {id,evidence};
 }
@@ -39,6 +39,17 @@ function Details({target,close}:{target:Props;close:()=>void}){
     return ()=>{current=false};
   },[initial]);
   const evidence=receipt?.evidence;
+  async function expand(){
+    if(version){showVersion(false);return}
+    if(!receipt || state==="busy") return;
+    const old=state;
+    setState("busy");
+    const fresh=await read(initial).catch(()=>undefined);
+    if(!fresh || fresh.id!==receipt.id || fresh.evidence.revision!==receipt.evidence.revision){
+      setReceipt(undefined);setState("empty");return;
+    }
+    setReceipt(fresh);showVersion(true);setState(old);
+  }
   async function undo(){
     if(!receipt || !evidence?.canUndo || !evidence.lessonId || state!=="ready") return;
     setState("busy");
@@ -50,7 +61,7 @@ function Details({target,close}:{target:Props;close:()=>void}){
   return <div className="w-full min-w-0 break-words px-2 text-[13px]" aria-live="polite">
     {state==="loading"?"…":state==="empty"?t("evidence.empty"):null}
     {evidence && <>
-      <p className="font-medium text-ink">{t(evidence.check==="failed"?"evidence.failed":evidence.status==="changed"?"evidence.changed":evidence.status==="checked"?"evidence.checked":"evidence.available")} · <button type="button" className={option} aria-expanded={version} onClick={()=>showVersion(!version)}>{t("evidence.version",{revision:evidence.revision})}</button></p>
+      <p className="font-medium text-ink">{t(evidence.check==="failed"?"evidence.failed":evidence.status==="changed"?"evidence.changed":evidence.status==="checked"?"evidence.checked":"evidence.available")} · <button type="button" className={option} aria-expanded={version} disabled={state==="busy"} onClick={()=>void expand()}>{t("evidence.version",{revision:evidence.revision})}</button></p>
       {version && evidence.rule && <p>{[evidence.rule.when,evidence.rule.doThis,evidence.rule.except && t("lesson.except")+" "+evidence.rule.except,evidence.rule.reason].filter(Boolean).join(" · ")}</p>}
       {evidence.source && <p>{t(evidence.source.kind==="message"?"evidence.message":evidence.source.kind==="work"?"evidence.work":"evidence.routine")}</p>}
       {state==="undone"?t("evidence.undone"):evidence.canUndo && evidence.lessonId && <button type="button" className={option} disabled={state==="busy"} onClick={()=>void undo()}>{t("compare.undo")}</button>}

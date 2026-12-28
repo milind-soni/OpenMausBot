@@ -38,3 +38,10 @@ it("opens the exact version behind a report copy",async()=>{
   expect(node.textContent).toContain("old rule");
   expect(node.textContent).not.toContain("wrong rule");
 });
+it("authorizes the exact version again before revealing text",async()=>{
+  api.mockResolvedValueOnce({id:"job",results:[{id:"today",evidence:{revision:2,status:"available",rule:{doThis:"hidden"}}}]}).mockRejectedValueOnce({status:403});
+  await show();
+  await act(async()=>node.querySelector("button")!.click());
+  expect(node.textContent).not.toContain("hidden");
+  expect(api.mock.calls[1]?.[0]).toBe("/api/workflows/job/results?resultId=today");
+});
