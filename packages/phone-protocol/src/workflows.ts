@@ -182,3 +182,10 @@ export interface SourceChange {
   field:string; version:string; action:"resolve"|"clear"|"flag";
   scope?:"once"|"job"|"department"; id?:string; revision?:string; expiresAt?:number;
 }
+
+export interface DecisionRow {
+  id:string; version:string; kind:"review"|"source"|"dependency"|"question"; title:string;
+  owner?:string; backup?:string; dueAt?:number; botId?:string; threadId?:string;
+  groupId?:string; routineId?:string; workflowId?:string;
+}
+export interface SnoozeDecision {id:string; version:string; until:number}
