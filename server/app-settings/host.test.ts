@@ -751,6 +751,9 @@ describe("every other setting applies at once with Undo, Full access or not", ()
     expect((await set("ai.routing", JSON.stringify({ provider: "custom", customModel: "m-1", customApi: "decisions" }))).status).toBe(200);
     expect(saved).toEqual([{ decider: { provider: "custom", customModel: "m-1", customApi: "decisions" } }]);
     expect((await set("ai.routing", JSON.stringify({ customBaseUrl: "https://elsewhere.example.com" }))).status).toBe(400);
+    for (const field of ["baseUrl", "openrouterBaseUrl", "workersAiBaseUrl"]) {
+      expect((await set("ai.routing", JSON.stringify({ [field]: "https://elsewhere.example.com" }))).status, field).toBe(400);
+    }
     expect(saved).toHaveLength(1);
   });
 
