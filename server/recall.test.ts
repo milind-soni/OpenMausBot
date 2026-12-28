@@ -163,6 +163,9 @@ describe("recall from memory files", () => {
     expect(memoryPassages(BOT, "दिल्ली कब")).toEqual([]);
     // "काम" is not in the note, but "कम", with the same letters, is asked for too.
     expect(memoryPassages(BOT, "काम कम है").map((p) => p.label)).toEqual(["memory/budget.md"]);
+    // "दिल्ली" ends a longer word here, which the index does not match; only "दाल ली" is.
+    writeMemoryTopic(BOT, "joined.md", "नईदिल्ली और दाल ली\n");
+    expect(memoryPassages(BOT, "दिल्ली कब")).toEqual([]);
     writeMemoryTopic(BOT, "both.md", "दिल्ली में दाल ली\n");
     expect(memoryPassages(BOT, "दिल्ली कब").map((p) => p.label)).toEqual(["memory/both.md"]);
   });

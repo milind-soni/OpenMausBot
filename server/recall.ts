@@ -67,26 +67,22 @@ export function recallQuery(text: string): string | null {
 /** FTS5 brackets the matched terms in a snippet; overlapping CJK bigrams share one bracket, so those count by term. */
 const plain = (snippet: string) => snippet.replace(/\[([^[\]]+)\]/g, "$1");
 const lettersOf = (text: string) => text.normalize("NFD").replace(/[^\p{L}\p{N}]+/gu, "");
-/** FTS5 splits a word at its vowel signs and drops them, so "दिल्ली" also matches "दाल ली": the letters of such words when the snippet holds no searched word with them. */
-function onlyLettersOf(terms: readonly string[], snippet: string): Set<string> {
-  const text = plain(snippet).toLowerCase().normalize("NFC");
+/** The bracketed matches. FTS5 splits a word at its vowel signs and drops them, so "दिल्ली" also matches "दाल ली": a match that has the letters of such a word but does not begin with a searched word is left out. */
+function matchedRegions(terms: readonly string[], snippet: string): { regions: string[]; leftOut: boolean } {
   const words = terms.map((term) => term.normalize("NFC"));
-  const held = new Set(words.filter((word) => text.includes(word)).map(lettersOf));
-  return new Set(words.filter((word) => /\p{M}/u.test(word)).map(lettersOf).filter((letters) => !held.has(letters)));
-}
-function matchedTerms(terms: readonly string[], snippet: string, notWords: ReadonlySet<string>): number {
-  const bigrams = terms.filter(hasCjk);
-  const regions = [...snippet.matchAll(/\[([^[\]]+)\]/g)].map((m) => m[1]!.toLowerCase()).filter((region) => !notWords.has(lettersOf(region)));
-  return new Set(regions.flatMap((region) => (hasCjk(region) ? bigrams.filter((term) => region.includes(term)) : [region]))).size;
+  const signed = new Set(words.filter((word) => /\p{M}/u.test(word)).map(lettersOf));
+  const all = [...snippet.toLowerCase().matchAll(/\[([^[\]]+)\](\p{M}*)/gu)];
+  const kept = all.filter(([, region, signs]) => !signed.has(lettersOf(region!)) || words.some((word) => `${region}${signs}`.normalize("NFC").startsWith(word)));
+  return { regions: kept.map((match) => match[1]!), leftOut: kept.length < all.length };
 }
 
 /** A Chinese word spans about two overlapping bigrams, so bigrams count half toward the content words of a question. */
 export function enoughMatches(query: string, snippet: string): boolean {
   const terms = recallTerms(query).filter((term) => recallMatchTerm(term) !== null);
-  const bigrams = terms.filter(hasCjk).length;
-  const notWords = onlyLettersOf(terms, snippet);
-  const needed = terms.length - bigrams + Math.ceil(bigrams / 2) >= MIN_TERMS_FOR_TWO ? 2 : notWords.size ? 1 : 0;
-  return !needed || matchedTerms(terms, snippet, notWords) >= needed;
+  const bigrams = terms.filter(hasCjk);
+  const { regions, leftOut } = matchedRegions(terms, snippet);
+  const needed = terms.length - bigrams.length + Math.ceil(bigrams.length / 2) >= MIN_TERMS_FOR_TWO ? 2 : leftOut ? 1 : 0;
+  return new Set(regions.flatMap((region) => (hasCjk(region) ? bigrams.filter((term) => region.includes(term)) : [region]))).size >= needed;
 }
 
 function day(at?: number): string {
