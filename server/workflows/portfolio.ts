@@ -75,7 +75,13 @@ function assess(access:Reader,source:PortfolioSource,start:number) {
     cycles.add(run.scheduledFor);
     if (graded) reviewedCycles.add(run.scheduledFor);
   }
+  const reported=new Set(rows.map(row=>row.runId));
+  const interrupted=runs.some(run=>{
+    const at=run.finishedAt ?? run.scheduledFor;
+    return at>=start && at<end && (run.status!=="completed" || run.partial || run.denials?.length || !reported.has(run.id));
+  });
   const blockers:string[]=[];
+  if (incomplete || interrupted) blockers.push("Incomplete run history this week");
   if (!binding.owner || !owner) blockers.push("Owner unavailable");
   const inUse=busy(access,source);
   if (inUse) blockers.push("Run in progress");
@@ -106,12 +112,11 @@ function assess(access:Reader,source:PortfolioSource,start:number) {
   } else if (seasonal) {
     job.status="seasonal"; job.reason="Occasional schedule";
   } else if (kept) job.reason="Kept this week";
+  else if (incomplete || interrupted) job.reason="Incomplete run history this week";
   else if (enough && !blockers.length && r.enabled) {
     job.status="review"; job.reason="At least four reviewed cycles without acceptance or follow-up";
   }
-  const interrupted=runs.some(run=>run.scheduledFor>=start && run.scheduledFor<end &&
-    (run.status!=="completed" || run.partial || run.denials?.length));
-  const full=!incomplete && !interrupted && reviewed===rows.length && reviewedCycles.size===cycles.size;
+  const full=reviewed===rows.length && reviewedCycles.size===cycles.size;
   const eligible=canEdit && r.enabled && enough && full && !blockers.length && !kept && !quiet && !seasonal &&
     !r.checks?.length && !r.script && !r.heldFor && !r.sameConversation && !r.continuity && !r.useLentComputer &&
     !r.computer && !r.attachments?.length && !r.botIds?.length && !access.manager.routineHeld(r.id)?.installedPackage;

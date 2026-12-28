@@ -255,9 +255,28 @@ it("rejects different prompt headers and any missing, denied, partial or ungrade
   delete b.runs[1]!.denials;
   b.runs[1]!.partial=true;
   expect(weekly()).toEqual([]);
-  delete b.runs[1]!.partial;
-  access.store.db.prepare("UPDATE workflows SET hasGaps=1 WHERE id=?").run(b.binding.id);
-  expect(weekly()).toEqual([]);
+});
+
+it("keeps a week with missing accepted evidence or an interrupted run out of retirement suggestions",()=>{
+  const a=add("Report","rejected");
+  const extra={...a.runs[0]!,id:"extra",createdAt:now-5000,finishedAt:now-5000,scheduledFor:now-5000};
+  a.runs.push({...extra,status:"missed"});
+  expect(view().jobs[0]?.status).toBe("unknown");
+  a.runs.pop();
+  reconcile(access.store,scope,a.binding,{kind:"routine",runs:[extra],partial:true});
+  const row=readOutcomes(access.store,scope,a.binding).results[0]!;
+  recordOutcome(access.store,scope,a.binding,{requestId:"extra",expectedRevision:1,
+    input:{resultId:row.id,version:1,verdict:"accepted"}});
+  expect(view().jobs[0]).toMatchObject({status:"unknown",accepted:0,reviewed:4});
+});
+
+it("allows a fully reviewed week after 90-day retention removed old history",()=>{
+  const a=add("Report","rejected");
+  add("Report","rejected");
+  const old={...a.runs[0]!,id:"old",createdAt:now-100*day,finishedAt:now-100*day,scheduledFor:now-100*day};
+  reconcile(access.store,scope,a.binding,{kind:"routine",runs:[old,...a.runs]});
+  expect(readOutcomes(access.store,scope,a.binding).summary.hasGaps).toBe(true);
+  expect(view().pairs).toHaveLength(1);
 });
 
 it("recovers standalone pause and lets the owner retry a failed resume after reconnect",()=>{

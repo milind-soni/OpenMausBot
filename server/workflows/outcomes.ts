@@ -250,8 +250,7 @@ export function routineResults(store:WorkflowStore,scope:WorkflowScope,id:string
   const binding=store.requireBinding(scope,id);
   const period=history(store.db,id).filter(row=>row.at>=start && row.at<end);
   const rows=period.filter(row=>row.runId && runs.has(row.runId));
-  const incomplete=period.length!==rows.length ||
-    !!store.db.prepare("SELECT hasGaps FROM workflows WHERE id=?").get(id)?.hasGaps;
+  const incomplete=period.length!==rows.length;
   const summary=emptySummary(false);
   allocate(rows,binding,usage,summary);
   return {rows,incomplete,costUsd:summary.unknown ? null : summary.costUsd};
