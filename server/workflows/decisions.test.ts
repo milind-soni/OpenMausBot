@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import type { DecisionRow } from "../../shared/workflows.ts";
+import { layerId, roomAudience } from "../audience.ts";
+import type { DecisionRow, AuthorityResult } from "../../shared/workflows.ts";
 import { createBoard } from "../board/host.ts";
 import { workflowState } from "../host/workflows.ts";
 import { callRoute } from "../routes/call-route.ts";
@@ -26,24 +27,26 @@ function fixture(team = true) {
   const board = createBoard({dataDir:dir, alive:()=>true, roomBots:()=>room.memberIds});
   const parked: TodaySources["parked"][number][] = [];
   const runs: RoutineRun[] = [];
-  const routine = {id:"daily", name:"Quote", botId:bot.id, target:"bot", resultsThreadId:bot.threadId};
-  const state = { actor:team ? "ada" : "local", shared:false, denied:"", readOnly:false, people:["ada","ben","cyd","dee"] };
+  const routine = {id:"daily", name:"Quote",prompt:"", botId:bot.id, target:"bot", resultsThreadId:bot.threadId};
+  const request={id:"ask",kind:"text",role:"user",at:Date.now(),text:"Summarize the report"};
+  const answer={id:"answer",kind:"text",role:"bot",at:Date.now(),text:"Summary",requestMessageId:request.id};
+  const state = { threadGone:false, title:"Daily", viewer:"", actor:team ? "ada" : "local", shared:false, denied:"", readOnly:false, people:["ada","ben","cyd","dee"] };
   const visible = (id:string) => ({
-    member:id==="ada" || id==="ben", everything:true, bot:()=>true, level:()=>"edit",
+    member:id==="ada" || id==="ben", everything:true, bot:()=>true, level:()=>state.viewer===id?"view":"edit",
     thread:(thread:string)=>state.denied!==id && (thread!==bot.threadId || !team || id==="ada"),
     group:()=>state.denied!==id, mayChangeRoutine:()=>true, hides:()=>false,
   });
   const routes = host.routes({
-    actor:()=>state.actor, board, visible:()=>({...visible(state.actor),level:()=>state.readOnly?"view":"edit"}), reviewers:()=>state.people.map(id=>({id,name:id.toUpperCase(),visible:visible(id)})),
+    actor:()=>state.actor, board, visible:()=>({...visible(state.actor),level:()=>state.readOnly || state.viewer===state.actor?"view":"edit"}), reviewers:()=>state.people.map(id=>({id,name:id.toUpperCase(),visible:visible(id)})),
     store:{ bots:store.bots, groups:[], groupByThread:()=>undefined, group:()=>room, groupTaskByThread:()=>({}), bot:()=>bot,
-      activePathBackTo:()=>[], taskByThread:()=>({title:"Daily"}), botByThread:()=>bot },
+      activePath:()=>[request,answer],messagesFor:()=>[request,answer],activePathBackTo:()=>[], taskByThread:()=>state.threadGone?undefined:{title:state.title}, botByThread:()=>bot },
     privateTo:(thread:string)=>team && thread===bot.threadId ? "ada" : null,
     askedPerson:()=>"ada", parked:()=>parked, shared:()=>state.shared, confined:()=>false, home:()=>team ? "ada" : null,
     jobMemory:{teamMemory:new TeamMemory(join(dir,"memory.json")),saves:createTeamMemorySaves({dataDir:dir}),enabled:()=>true},
-    routineRoutes:{moveFrozen:()=>false}, routines:()=>({listRoutines:()=>[routine],listRuns:()=>runs}),
-    lessonSkills:()=>[],
+    routineRoutes:{moveFrozen:()=>false,routines:()=>({})}, routines:()=>({listRoutines:()=>[routine],listRuns:()=>runs}),
+    lessonSkills:()=>[],managesGroup:()=>true,setupDriver:()=>undefined,
   } as unknown as Parameters<typeof host.routes>[0]);
-  cleanup.push(()=>{host.close(); for(const path of [dir,workspaceDir(bot.id)]) rmSync(path,{recursive:true,force:true});});
+  cleanup.push(()=>{host.close(); for(const path of [dir,workspaceDir(bot.id),workspaceDir(layerId(bot.id,roomAudience(room.id)))]) rmSync(path,{recursive:true,force:true});});
   const call = (path:string, body?:unknown) => callRoute(routes,{path:"/api/workflows"+path,method:body?"POST":"GET",body,
     auth:{kind:"loopback",desktopViewer:true,scopes:visible(state.actor).member?["client"]:["client","admin"]}});
   async function read(query="") {
@@ -57,7 +60,7 @@ function fixture(team = true) {
     board.move(threadId,{move:"take",botId:bot.id},{kind:"dispatcher"});
     return board.move(threadId,{move:"done",result:"private delivery"},{kind:"bot",botId:bot.id});
   }
-  return {host,bot,board,read,review,call,state,parked,runs};
+  return {host,bot,board,read,review,call,state,parked,runs,routine,request,answer,store};
 }
 
 it("ranks by due time before limiting, filters before the cap, and routes one reminder to a current backup",async()=>{
@@ -166,4 +169,114 @@ it("projects current linked failures and unresolved fields without exposing stor
   f.state.shared=false;
   writeMemoryDoc(f.bot.id,"MEMORY.md","- price: USD 50");
   expect(await f.read()).toEqual([]);
+});
+
+it("uses only the affected routine steps even when multiple jobs share bot memory",async()=>{
+  const f=fixture(false);
+  f.routine.name="Summarize policies";
+  const result=await f.call("",{origin:{kind:"routine",routineId:f.routine.id}});
+  expect(result.status).toBe(200);
+  writeMemoryDoc(f.bot.id,"MEMORY.md","- price: USD 50\n- price: EUR 30");
+  expect(await f.read()).toEqual([]);
+  expect(f.host.briefDecisions(f.bot.threadId,[],Date.now())?.decisions).toEqual([]);
+  f.routine.prompt="Include a quote";
+  expect(await f.read()).toMatchObject([{kind:"source",workflowId:result.body.id}]);
+  expect(f.host.briefDecisions(f.bot.threadId,[],Date.now())?.decisions).toMatchObject([{kind:"source"}]);
+});
+
+it("matches only the saved request in an untitled chat, never the bot name or its reply",async()=>{
+  const f=fixture(false);
+  f.state.title="";
+  f.bot.name="Price checker";
+  f.answer.text="Here is a quote";
+  const result=await f.call("",{origin:{kind:"message",threadId:f.bot.threadId,botId:f.bot.id,messageId:f.answer.id}});
+  expect(result.status).toBe(200);
+  writeMemoryDoc(f.bot.id,"MEMORY.md","- price: USD 50\n- price: EUR 30");
+  expect(await f.read()).toEqual([]);
+  f.request.text="Quote the confidential order";
+  const rows=await f.read();
+  expect(rows).toMatchObject([{kind:"source",title:"Price checker"}]);
+  expect(JSON.stringify(rows)).not.toContain("confidential");
+  expect(f.host.briefDecisions(f.bot.threadId,[],Date.now())?.decisions).toEqual(rows);
+  f.answer.requestMessageId="gone";
+  expect(await f.read()).toEqual([]);
+  f.state.title="Daily quotes";
+  expect(await f.read()).toMatchObject([{kind:"source"}]);
+});
+
+it.each(["done","cancel","failed"] as const)("omits terminal Work from source choices after %s",async(move)=>{
+  const f=fixture(), threadId="task",groupId="room";
+  f.state.actor="cyd";
+  f.board.create({groupId,threadId,title:"Quote",createdBy:{kind:"person",id:"ada",name:"Ada"},
+    forBotId:f.bot.id,handoff:{target:{kind:"bot",id:f.bot.id},phase:"assigned",review:false,deliveries:[]}});
+  f.board.move(threadId,{move:"take",botId:f.bot.id},{kind:"dispatcher"});
+  if (move==="cancel") f.board.patch(threadId,{work:{action:"cancel",expectedAt:f.board.get(threadId)!.updatedAt,
+    actor:{person:"ada",name:"Ada",admin:false}}},{kind:"person",person:"ada"});
+  else f.board.move(threadId,{move,result:"Complete"},{kind:"bot",botId:f.bot.id});
+  const result=await f.call("",{origin:{kind:"work",groupId,threadId}});
+  expect(result.status).toBe(200);
+  writeMemoryDoc(layerId(f.bot.id,roomAudience(groupId)),"MEMORY.md","- price: USD 50\n- price: EUR 30");
+  expect(await f.read()).toEqual([]);
+});
+
+it("keeps an explicit flag actionable even if the title doesn't mention that field",async()=>{
+  const f=fixture(), threadId="task",groupId="room";
+  f.state.actor="cyd";
+  f.board.create({groupId,threadId,title:"Prepare report",createdBy:{kind:"person",id:"cyd",name:"Cyd"},
+    forBotId:f.bot.id,handoff:{target:{kind:"bot",id:f.bot.id},phase:"assigned",review:false,deliveries:[]}});
+  const result=await f.call("",{origin:{kind:"work",groupId,threadId}});
+  expect(result.status).toBe(200);
+  writeMemoryDoc(layerId(f.bot.id,roomAudience(groupId)),"MEMORY.md","- price: USD 50");
+  expect(await f.read()).toEqual([]);
+  const path="/"+result.body.id;
+  const context=await f.call(path+"/context");
+  const [price]=context.body.authorities as AuthorityResult[];
+  expect((await f.call(path+"/resolve-source",{requestId:"flag",expectedRevision:1,
+    input:{action:"flag",field:"price",version:price.version}})).status).toBe(200);
+  expect(await f.read()).toMatchObject([{kind:"source",threadId}]);
+});
+
+it("notifies each eligible replacement once when the first backup leaves",()=>{
+  const f=fixture(),send=vi.fn();
+  const now=Date.now();
+  f.review("review",now-1000);
+  f.host.reviewReminders(now,send);
+  f.state.people=["ben","dee"];
+  f.host.reviewReminders(now+100,send);
+  f.host.reviewReminders(now+200,send);
+  expect(send.mock.calls.map(([,id])=>id)).toEqual(["cyd","dee"]);
+});
+
+it("keeps a blocked owner notice only for a reviewer who can still read the Work",async()=>{
+  const f=fixture(),send=vi.fn();
+  f.review("locked",Date.now()-1);
+  f.state.people=["ada","ben"];
+  f.state.viewer="ada";
+  expect(await f.read()).toMatchObject([{kind:"review",blocked:true,owner:"ADA"}]);
+  f.host.reviewReminders(Date.now(),send);
+  expect(send).not.toHaveBeenCalled();
+  f.state.actor="ben";
+  expect(await f.read()).toEqual([]);
+  f.state.actor="ada";
+  f.state.denied="ada";
+  expect(await f.read()).toEqual([]);
+});
+
+it("shows a live personal permission request through the existing question projection",async()=>{
+  const f=fixture(false);
+  f.store.appendMessage(f.bot.threadId,{role:"bot",kind:"options",card:{title:"Send draft",subtitle:"",
+    requestType:"permission",requestId:"permission",options:["Allow","Deny"]}});
+  expect(await f.read()).toMatchObject([{kind:"question",title:"Approve: Send draft"}]);
+});
+
+it("keeps the original failure in the brief when a linked run has no openable chat",async()=>{
+  const f=fixture(false);
+  const now=Date.now();
+  f.runs.push({id:"bad",botId:f.bot.id,routineId:"daily",routineName:"Quote",
+    target:"bot",manual:false,runOn:"maus",createdAt:now,scheduledFor:now,status:"failed"});
+  expect((await f.call("",{origin:{kind:"routine",routineId:"daily"}})).status).toBe(200);
+  f.state.threadGone=true;
+  const projection=f.host.briefDecisions(f.bot.threadId,[],now);
+  expect(projection?.decisions).toEqual([]);
+  expect(projection?.linked.has(f.routine.id)).toBe(false);
 });

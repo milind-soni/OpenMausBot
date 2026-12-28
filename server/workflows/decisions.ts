@@ -9,25 +9,27 @@ export type DecisionAccess = {
   rows: DecisionRow[];
   existing?: WorkflowStore;
 };
-export type Reviewer = {id:string; name:string; admin:boolean};
+export type Reviewer = {id:string; name:string; admin:boolean; writable:boolean};
 export type ReviewReminder = (threadId:string, key:string, title:string)=>void;
 export type Review = {row: DecisionRow; owner:Reviewer; backup?:Reviewer; replacement:boolean};
 
 const priority = { review:0, source:1, dependency:2, question:3 };
 export const decisionKey = (...parts:unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
-export function reviewFor(item:BoardItem, writers:Reviewer[]):Review|undefined {
+export function reviewFor(item:BoardItem, readers:Reviewer[]):Review|undefined {
   const flow=item.handoff;
   if (item.state!=="ready" || flow?.phase!=="review" || !flow.deliveries.length || item.createdBy.kind!=="person") return;
+  const writers=readers.filter(person=>person.writable);
   const creator=writers.find(person=>person.id===item.createdBy.id);
   const admins=writers.filter(person=>person.admin && person.id!==creator?.id).sort((a,b)=>a.id.localeCompare(b.id));
-  const owner=creator ?? admins.shift();
+  const owner=creator ?? admins.shift() ?? readers.find(person=>person.id===item.createdBy.id)
+    ?? readers.filter(person=>person.admin).sort((a,b)=>a.id.localeCompare(b.id))[0];
   if (!owner) return;
   const backup=admins[0];
   const {threadId,groupId,title}=item;
   return {owner,backup,replacement:!creator,row:{
     id:decisionKey("review",groupId,threadId),version:String(item.updatedAt),kind:"review",title,threadId,groupId,
-    owner:owner.name,backup:backup?.name,dueAt:flow.dueAt,
+    owner:owner.name,backup:backup?.name,dueAt:flow.dueAt,...(!owner.writable && {blocked:true}),
   }};
 }
 
@@ -83,10 +85,10 @@ export function remindReviews(store:WorkflowStore, tenant:string, reviews:Review
   let next=Infinity;
   for (const {row,backup,owner,replacement} of reviews) {
     const recipient=replacement ? owner : backup;
-    if (!recipient || !row.threadId || (!replacement && row.dueAt===undefined)) continue;
+    if (row.blocked || !recipient || !row.threadId || (!replacement && row.dueAt===undefined)) continue;
     const at=replacement ? now : row.dueAt!;
     if (at>now) { next=Math.min(next,at); continue; }
-    const key=[tenant,row.id,row.version] as const;
+    const key=[tenant,decisionKey(row.id,recipient.id),row.version] as const;
     if (store.db.prepare("SELECT 1 FROM workflow_reminders WHERE tenant=? AND decision=? AND version=?").get(...key)) continue;
     const until=sleeping(store,tenant,recipient.id,row);
     if (until>now || !send) { next=Math.min(next,Math.max(at,until)); continue; }

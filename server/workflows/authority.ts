@@ -187,8 +187,12 @@ export function sourceStep(step:string) {
   return fields.some(row=>row.match.test(step));
 }
 
+export function sourceFields(step:string) {
+  return fields.filter(row=>row.match.test(step)).map(row=>row.field);
+}
+
 export function sourcePlan(access:Access,binding:WorkflowBinding,step:string,required?:string[]) {
-  const relevant=required ?? fields.filter(row=>row.match.test(step)).map(row=>row.field);
+  const relevant=required ?? sourceFields(step);
   if (!relevant.length) return;
   const selected=authorities(access,binding).filter(row=>relevant.includes(row.field));
   if (!selected.length && !required) return;

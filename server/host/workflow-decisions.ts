@@ -1,6 +1,7 @@
 import { isCountedSkip } from "../../shared/routines.ts";
 import type { NeedsYouItem } from "../../shared/today.ts";
 import type { DecisionRow, WorkflowOrigin } from "../../shared/workflows.ts";
+import { isOpen } from "../board/state.ts";
 import type { Board } from "../board/host.ts";
 import { routineVisible, type VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -9,7 +10,7 @@ import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
 import { sectionContextKey } from "../section-context.ts";
 import type { Store } from "../store.ts";
 import { needsYouNow, type TodaySources } from "../today.ts";
-import { authorities } from "../workflows/authority.ts";
+import { authorities, sourceFields } from "../workflows/authority.ts";
 import type { MemoryAccess } from "../workflows/context-facts.ts";
 import { decisionKey, decisionPage, remindReviews, reviewFor, type DecisionAccess, type ReviewReminder } from "../workflows/decisions.ts";
 import { WorkflowError, type WorkflowScope, type WorkflowStore } from "../workflows/store.ts";
@@ -41,10 +42,9 @@ function reviews(host:DecisionHost, current?:People) {
     const room=host.store.group(groupId);
     if (!room || room.dm || host.privateTo(threadId) || host.confined(threadId) ||
         !host.store.groupTaskByThread(groupId,threadId)) return [];
-    const writers=people.filter(({visible})=>visible.thread(threadId) && visible.group(groupId) &&
-      writable(visible,room.memberIds))
-      .map(({id,name,visible})=>({id,name,admin:!visible.member}));
-    return reviewFor(item,writers) ?? [];
+    const readers=people.filter(({visible})=>visible.thread(threadId) && visible.group(groupId))
+      .map(({id,name,visible})=>({id,name,admin:!visible.member,writable:writable(visible,room.memberIds)}));
+    return reviewFor(item,readers) ?? [];
   });
 }
 
@@ -76,6 +76,19 @@ function privateJob(host:DecisionHost,scope:WorkflowScope,origin:WorkflowOrigin,
   return {scope,memory,canEdit:true};
 }
 
+function jobStep(host:DecisionHost, origin:WorkflowOrigin, routine?:Routine) {
+  if (origin.kind==="routine") return routine && [routine.name,routine.prompt].join(" ");
+  if (origin.kind==="work") {
+    const item=host.board.get(origin.threadId);
+    if (!item || item.groupId!==origin.groupId || !isOpen(item.state)) return;
+    return [item.title,item.details].join(" ");
+  }
+  const lines=host.store.activePath(origin.threadId);
+  const answer=lines.find(line=>line.id===origin.messageId);
+  const request=lines.find(line=>line.id===answer?.requestMessageId && line.role==="user" && line.kind==="text");
+  return request?.text?.trim() || host.store.taskByThread(origin.botId,origin.threadId)?.title || "";
+}
+
 function jobs(host:DecisionHost, access:DecisionAccess, people?:People, resolve?: (origin:WorkflowOrigin)=>ReturnType<WorkflowDeps["resolve"]>) {
   const {existing:store,tenant,actor,rows}=access;
   const linked=new Set<string>();
@@ -103,10 +116,13 @@ function jobs(host:DecisionHost, access:DecisionAccess, people?:People, resolve?
     const groupId=scope.audience.kind==="room" ? scope.audience.groupId : undefined;
     const threadId=origin.kind!=="routine" ? origin.threadId : run?.threadId ?? routine?.resultsThreadId ?? routine?.sourceThreadId;
     if (threadId && (host.confined(threadId) || (!groupId && host.shared(threadId)))) continue;
-    if (routine) linked.add(routine.id);
+    const step=jobStep(host,origin,routine);
+    if (step===undefined) continue;
+    const relevant=sourceFields(step);
+    if (routine && threadId && host.store.taskByThread(memory.botId,threadId)) linked.add(routine.id);
     const link={workflowId,botId:memory.botId,threadId,routineId:routine?.id,groupId};
     const missing=memory.enabled && authorities({store,scope,memory,canEdit:true},binding)
-      .filter(field=>field.canEdit && (field.status!=="resolved" || field.flagged));
+      .filter(field=>field.canEdit && (field.flagged || (field.status!=="resolved" && relevant.includes(field.field))));
     if (missing && missing.length) {
       rows.push({...link,id:decisionKey("source",workflowId),version:decisionKey(binding.revision,missing.map(field=>field.version)),
         title:memory.title,kind:"source"});
@@ -143,7 +159,7 @@ export function decisionHost(host:DecisionHost, team:boolean, tenant:string, sto
       };
       const needs=needsYouNow({bots:host.store.bots,groups:host.store.groups,engines:[],routines:host.routines(),
         parked:host.parked?.() ?? [],activePathBackTo:(thread,ids)=>host.store.activePathBackTo(thread,ids)},
-        {admin:false,thread:id=>visible.thread(id),routine:run=>routineVisible(run,visible),...(team ? {asks} : {})},now);
+        {admin:false,thread:id=>visible.thread(id),routine:run=>routineVisible(run,visible),asks},now);
       const rows=questions(needs,(botId,id)=>!host.confined(id) && visible.thread(id) &&
         visible.bot(botId) && ["chat","edit"].includes(visible.level(botId)) && asks(botId,id));
       for (const row of rows) {
@@ -152,7 +168,7 @@ export function decisionHost(host:DecisionHost, team:boolean, tenant:string, sto
       }
       if (team) for (const {owner,backup,row} of reviews(host,people)) {
         const room=host.store.group(row.groupId!);
-        if (!room || !visible.group(room.id) || !visible.thread(row.threadId!) || !writable(visible,room.memberIds)) continue;
+        if (!room || !visible.group(room.id) || !visible.thread(row.threadId!) || (!row.blocked && !writable(visible,room.memberIds))) continue;
         if ((owner.id===actor && (admin || !owner.admin)) ||
             (admin && backup?.id===actor && row.dueAt!==undefined && row.dueAt<=now)) rows.push(row);
       }
