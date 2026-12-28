@@ -49,7 +49,7 @@ To limit what a customer uses, and not only see it, read on.
 
 ## Limit what a customer uses
 
-On servers after 0.1.219, the operator SDK after 0.2.0-rc.4 gives a customer a limit for all its bots together: for a day, a month or both, in dollars, tokens or both.
+From server version 0.1.220, the operator SDK 0.2.0-rc.5 gives a customer a limit for all its bots together: for a day, a month or both, in dollars, tokens or both.
 
 ```ts
 await admin.usage.setLimits("north", { monthlyUsd: 50, monthlyTokens: 20_000_000 })
