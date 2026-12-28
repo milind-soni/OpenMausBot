@@ -45,7 +45,6 @@ import {
 import { createApprovalModeSupport } from "./harness-capabilities.ts";
 import { escapeAttribute } from "../src/lib/composer-attachments.ts";
 import { signInCardResumePrompt, signInCardWaits, signInOutcome } from "../shared/sign-in-request.ts"; import { createHandoffRequests } from "./host/handoff-requests.ts";
-
 import { createRoomTurnLevels } from "./room-turn-level.ts";
 import { createSignInSettle } from "./host/sign-in-settle.ts"; import { createNoTerminal } from "./host/no-terminal.ts"; import { createPlaceMoves, type ComputerSelection } from "./host/place-move.ts"; import { createPersonLanguages, THIS_COMPUTER } from "./host/person-languages.ts"; import "./server-line-packs.ts"; import { conversationLanguage, serverLine, setConversationLanguage } from "./server-lines.ts";
 import { RoomMemberLock } from "./room-member-lock.ts";
@@ -236,7 +235,6 @@ import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import { createGoalTurns } from "./host/goal-turns.ts"; import { createGrokHandoff } from "./host/grok-handoff.ts";
 import { createGoalCards, type LiveGoalRun } from "./host/goal-cards.ts";
 import { createOneOnOneGoals } from "./host/one-on-one-goals.ts";
-
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { attachmentNamesReady, forgetNotificationReader, liveAppRows, openCardRows, closeMessageSearch, closeMessageDb, chatFollowups, settleChatFollowups, threadsReferencing, logNotification, threadsWithCardsSince } from "./message-db.ts"; import { cardRowsSince, signInCardsSince } from "./open-card-path.ts"; import { closeThreadRows, startThreadRows } from "./registry-dual.ts";
@@ -663,12 +661,10 @@ import { connectorFileDeps, connectorFileScope, prepareConnectorFiles, withMissi
 import { createConnectorCards } from "./host/connector-cards.ts";
 import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { startEngineSessionSweep } from "./host/engine-session-sweep.ts"; import { createLateToolResults } from "./host/late-tool-results.ts"; import { internalBodyRefusal } from "./host/internal-body-ids.ts"; import { InternalCapabilities } from "./internal-auth.ts";
 import { onThreadMade, onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { bearerForGrants, bearerHolder, createEnginePrestart, prestartClosed } from "./engine-prestart.ts"; import { createPreparedThreads } from "./prepared-threads.ts"; import { prestartAllowed } from "./drivers/session-idle.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
-
 const PORT = Number(process.env.OMB_PORT || process.env.OGB_PORT || 8799);
 const WEBHOOK_PORT = Number(process.env.OMB_WEBHOOK_PORT || PORT + 1);
 const WEBHOOK_PUBLIC_URL = process.env.OMB_WEBHOOK_PUBLIC_URL || undefined;
 const STATIC_DIR = process.env.OMB_STATIC_DIR || null; let limitResetDeps: LimitResetRouteDeps | undefined; const continueAfterLimit = createContinueAfterLimit({ cfg: () => cfg, limits: () => limitResetDeps, botOfThread: (threadId) => store.botByThread(threadId)?.id, botName: (botId) => store.bot(botId)?.name, engineOf: (botId, threadId) => runningTurnEngines.get(threadId)?.instanceId ?? turnSelection(botId, threadId)?.instanceId }); // limitResetDeps: set once the routines are up
-
 dataFormatAtStart("check", DATA_DIR, serverVersion()); ensureDirs(); roomFeedSince(DATA_DIR); // when this place first had the room feed, stamped at start
 // Acquire before any durable identity, sessions, config or Store state is loaded.
 const dataDirLease = acquireDataDirLeaseForProcess(DATA_DIR); void startEngineRecords(DATA_DIR); const cacheSweeper = createCacheSweepHost(DATA_DIR); // stops what an earlier server left; the cache cap (cache-sweep/), off unless OMB_CACHE_SWEEP
@@ -702,6 +698,7 @@ const deviceLinks = new DeviceLinks(); const sharedComputers = new SharedCompute
 const CLOUD_SECRETS = BOOT_CLOUD_SECRETS;
 const CLOUD_ENV: NodeJS.ProcessEnv = { ...process.env, ...CLOUD_SECRETS };
 const CLOUD_HOME = cloudHomeConfiguration(CLOUD_ENV);
+import { workflowState } from "./host/workflows.ts";
 const CLOUD_TEAM = CLOUD_HOME?.team ?? null, CLOUD_PERSONAL = CLOUD_HOME !== null && CLOUD_TEAM === null;
 /** What this place is called: a Team Cloud by its team, a personal Cloud as the desktop shows one nobody renamed, else the host's name. */
 const PLACE_NAME = CLOUD_TEAM ? { label: CLOUD_TEAM.name } : CLOUD_PERSONAL ? { cloudName: "My Cloud" } : {};
@@ -976,6 +973,7 @@ const automationFolders = createAutomationFolders({
   sources: () => ({ schedules: routines!.listRoutines(), webhooks: webhooks.list(), apps: appTriggers.manager.list() }),
 });
 const groupMakers = CLOUD_TEAM ? createGroupMakers({ dataDir: DATA_DIR, bot: (id) => store.bot(id), group: (id) => store.group(id), starter: (threadId) => threadStarters.get(threadId), visibleFor: (auth) => visibleTo(viewerFor(auth)), sessionLive: (id) => sessions.isLive(id), announce: (groupId, person) => { const group = store.group(groupId); if (group) broadcast({ kind: "group", group: publicGroupState(group) }, { person }); } }) : null; const personRooms = createPersonRooms({ managedBy: (person, group) => groupMakers?.managedBy(person, group) === true, joinedAt: (person) => teamOwners.people?.member(person)?.firstSeenAt, reads: CLOUD_TEAM ? createRoomReads(DATA_DIR, (person) => { groupMakers?.forgetPerson(person); automationFolders.forgetPerson(person); botOrders?.forgetPerson(person); forgetNotificationReader(person); }) : null, store: () => store, newestMessageId: (threadId) => readCursor(threadId).lastReadMessageId, publicGroupState, broadcast, shared: (threadId) => teamHost.privateTo(threadId) === null || conversationShares.readers(threadId) !== null, wireBot: (botId) => { const bot = store.bot(botId); return bot ? wireBot(bot) : null; } });
+const workflows = workflowState(DATA_DIR, Boolean(CLOUD_TEAM));
 const botOrders = CLOUD_TEAM ? createPersonBotOrder(DATA_DIR) : null; const teamRoutines = createTeamRoutines({ team: Boolean(CLOUD_TEAM), privateTo: teamHost.privateTo, task: (botId, threadId) => store.taskByThread(botId, threadId), routines: () => routines, authors: cloudRoutineAuthors, withWriter: withRoutineWriter, ownBot: (botId) => { const person = store.bot(botId)?.defaultBot?.person; return person ? personKey({ id: "", email: person }) : null; }, tasks: (botId) => store.tasks(botId), roomBots: (id) => store.group(id)?.memberIds, threadRefusal: cloudThreadRefusal, openChat: (botId, title, person) => { const threadId = store.createTask(botId, title, false)?.threadId; if (threadId) threadStarters.set(threadId, person); return threadId; } });
 
 function actorKey(auth: RequestAuth & { kind: "session" }): string {
@@ -4449,7 +4447,7 @@ const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecrets
       broadcast({ kind: "thread", threadId: change.threadId, activeLeafId: change.activeLeafId });
       for (const botId of computerControl.recheck([change.threadId])) announceControl(botId);
       break;
-    case "thread.deleted":
+    case "thread.deleted": workflows.forget({threadId:change.threadId});
       threadPages.noted(change);
       automaticTitles.drop(change.threadId); directRequestOwners.delete(change.threadId);
       for (const botId of computerControl.forgetThread(change.threadId)) announceControl(botId);
@@ -4473,7 +4471,7 @@ const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecrets
     }
     case "bots.order": broadcast({ kind: "bots.order", botIds: store.bots.map((bot) => bot.id) }); break;
     case "groups.order": broadcast({ kind: "groups.order", groupIds: store.groups.map((group) => group.id) }); break;
-    case "bot.deleted":
+    case "bot.deleted": workflows.forget({botId:change.botId});
       sentThreads.delete(change.botId);
       try { commandAllowlist.clear(change.botId); mcpServersHost.botDeleted(change.botId); logins.forgetBot(change.botId); }
       catch { console.error("[command-allowlist] Could not remove deleted bot's saved rules."); }
@@ -4486,7 +4484,7 @@ const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecrets
       if (group) for (const botId of computerControl.recheck([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)])) announceControl(botId);
       break;
     }
-    case "group.deleted":
+    case "group.deleted": workflows.forget({groupId:change.groupId});
       sentThreads.delete(change.groupId); broadcast({ kind: "group.deleted", groupId: change.groupId });
       roomPlans.removeGroup(change.groupId);
       break;
@@ -8507,7 +8505,7 @@ const automationDestinations = createAutomationDestinations({ store, mainThread:
   cloud: CLOUD_HOME ? { owner: CLOUD_OWNER_KEY!, personal: !CLOUD_TEAM, opener: (id, routine) => (routine && teamRoutines.opener(routine)) || routineOpener(id), reportFromOthers: cloudReportFromOthers, opened: (threadId, person) => threadStarters.set(threadId, person) } : null });
 const routineModelChecks: RoutineModelChecks = { check: (raw) => checkedModelSelection(raw), bot: (botId) => store.bot(botId), engineSwitchNeedsAsk };
 routines = new RoutineManager({
-  restartCut: restartCutStop({ dataDir: DATA_DIR, lines: (threadId) => store.activePath(threadId) }), emit: (payload) => { broadcast(payload); starterRoutineWake?.emitted(payload); }, limitResetAt: (engine) => limitClock.resetAt(engine),
+  restartCut: restartCutStop({ dataDir: DATA_DIR, lines: (threadId) => store.activePath(threadId) }), emit: (payload) => { workflows.emitted(payload); broadcast(payload); starterRoutineWake?.emitted(payload); }, limitResetAt: (engine) => limitClock.resetAt(engine),
   checks: routineScriptChecks(proactive.checks, {
     port: PORT, begin: (threadId) => beginInternalCapabilityGeneration(threadId), revoke: revokeInternalCapabilityGeneration, release: releaseTurnResources,
     mint: mintInternalCapability, browserIntegration, bot: (id) => store.bot(id), workspaceDir, team: CLOUD_TEAM !== null, toolkits: async () => Object.keys(await composio.connectedServices(cfg)),
@@ -11926,7 +11924,7 @@ const taskRoutes = createTaskRoutes({
   revokeInternalCapabilitiesForThread,
   stagedSkillCleanupsForThread,
   rejectDeletedThreadSkillStages,
-}); ROUTES.push(taskRoutes); preparedThreads.restore(); setInterval(() => preparedThreads.sweep(), 60_000).unref(); const leaveTeam = CLOUD_TEAM ? createTeamMemberLeft({ dataDir: DATA_DIR, store, openedBy: (person) => threadStarters.threadsOf(person, 50_000), privateTo: teamHost.privateTo, sharesLeft: conversationSharing.personLeft, prepareFolderRemoval: automationFolders.prepareFolderRemoval, revokeSessions: (email) => { const ended = sessions.revokeMember(email); try { botApi.manager.revokeMintedBy(personKey({ id: "", email })); } catch { /* asked again once the rest is done */ } return ended; }, busy: threadBusy, stop: (botId, threadId) => interruptDirectThread(botId, threadId, "The person left the team"), deleteTasks: taskRoutes.deleteTasks, stopBot: (botId) => memberOwnBot.stopWork(botId, "The person left the team"), deleteBot: memberOwnBot.remove, references: attachmentReferences, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), eraseBrowsers: eraseAudienceBrowsers, forgetConnections: (person) => { connectionHealth.forgetPerson(person); personRooms.reads?.forgetPerson(person); return teamConnections.forgetPerson(person); }, forgetSecrets: (person) => { logins.forgetPerson(person); githubSignIn.forgetPerson(person); telegram.forgetPerson(person); }, ...teamRoutines.leaving, forgetOnBots: (email) => forgetMember(store, email, (bot, access) => writeAccess({ store, publicGroupState, broadcast, sharingChange: () => audienceChanged }, bot, access)).length, record: (row) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: "MausBot Cloud" } }) }) : null; const messaging: TeamSlackHostDeps = { cloudHome: CLOUD_HOME, dataDir: DATA_DIR, ...(personalSlackMessages ? { messages: personalSlackMessages } : {}), owner: (auth) => (cloudOwnerSession(auth) ? CLOUD_OWNER_KEY : null), store, visibleFor: (auth) => visibleTo(viewerFor(auth)), sender: messageSender, trigger: usageTriggerFor, actor: runActor, audienceOf: teamHost.audienceOf, starters: threadStarters, shareFromChat: (threadId, person, app) => void conversationShares.share(threadId, person, "team", Date.now(), app), discard: (botId, threadId) => void taskRoutes.deleteTasks(botId, [threadId]), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, request: (threadId) => directRequestOwners.get(threadId), stopRefusal: (threadId, by) => runOwners.stopRefusal(threadId, by), removeRefusal: (threadId, sender, by) => runOwners.removeRefusal(threadId, sender, by), stopThread: stopThreadForPerson, language: personLanguages.forLine }; const teamSlack = createTeamSlackHost(messaging); ROUTES.push(createTeamSlackRoutes({ host: teamSlack }));
+}); ROUTES.push(taskRoutes); preparedThreads.restore(); setInterval(() => preparedThreads.sweep(), 60_000).unref(); const leaveTeam = CLOUD_TEAM ? createTeamMemberLeft({ forgetWorkflows: (personKey) => workflows.forget({personKey}), dataDir: DATA_DIR, store, openedBy: (person) => threadStarters.threadsOf(person, 50_000), privateTo: teamHost.privateTo, sharesLeft: conversationSharing.personLeft, prepareFolderRemoval: automationFolders.prepareFolderRemoval, revokeSessions: (email) => { const ended = sessions.revokeMember(email); try { botApi.manager.revokeMintedBy(personKey({ id: "", email })); } catch { /* asked again once the rest is done */ } return ended; }, busy: threadBusy, stop: (botId, threadId) => interruptDirectThread(botId, threadId, "The person left the team"), deleteTasks: taskRoutes.deleteTasks, stopBot: (botId) => memberOwnBot.stopWork(botId, "The person left the team"), deleteBot: memberOwnBot.remove, references: attachmentReferences, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), eraseBrowsers: eraseAudienceBrowsers, forgetConnections: (person) => { connectionHealth.forgetPerson(person); personRooms.reads?.forgetPerson(person); return teamConnections.forgetPerson(person); }, forgetSecrets: (person) => { logins.forgetPerson(person); githubSignIn.forgetPerson(person); telegram.forgetPerson(person); }, ...teamRoutines.leaving, forgetOnBots: (email) => forgetMember(store, email, (bot, access) => writeAccess({ store, publicGroupState, broadcast, sharingChange: () => audienceChanged }, bot, access)).length, record: (row) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: "MausBot Cloud" } }) }) : null; const messaging: TeamSlackHostDeps = { cloudHome: CLOUD_HOME, dataDir: DATA_DIR, ...(personalSlackMessages ? { messages: personalSlackMessages } : {}), owner: (auth) => (cloudOwnerSession(auth) ? CLOUD_OWNER_KEY : null), store, visibleFor: (auth) => visibleTo(viewerFor(auth)), sender: messageSender, trigger: usageTriggerFor, actor: runActor, audienceOf: teamHost.audienceOf, starters: threadStarters, shareFromChat: (threadId, person, app) => void conversationShares.share(threadId, person, "team", Date.now(), app), discard: (botId, threadId) => void taskRoutes.deleteTasks(botId, [threadId]), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, request: (threadId) => directRequestOwners.get(threadId), stopRefusal: (threadId, by) => runOwners.stopRefusal(threadId, by), removeRefusal: (threadId, sender, by) => runOwners.removeRefusal(threadId, sender, by), stopThread: stopThreadForPerson, language: personLanguages.forLine }; const teamSlack = createTeamSlackHost(messaging); ROUTES.push(createTeamSlackRoutes({ host: teamSlack }));
 const telegram = createTelegramHost({ ...messaging, ensureOwnBot: email => ensureDefaultBot(store, { dataDir: DATA_DIR, person: email, team: CLOUD_TEAM?.name ?? null, opened: made => void mausbotOwnChat.claim(made) }), config: () => cfg, cloudOwner: CLOUD_OWNER_KEY ?? null, session: id => sessions.record(id), shareTelegram: (id, person) => conversationShares.share(id, person, "team", Date.now(), "telegram"), available: () => (!!CLOUD_HOME || (!HOSTED_WORKSPACE && !!ownHome.ownServer())) && !moveFreeze.frozen() && !companyShutdown, personal: auth => CLOUD_PERSONAL ? cloudOwnerSession(auth) : ownHome.owner(auth) || (auth.kind === "loopback" && auth.trust !== "service" && auth.scopes.includes("admin")), claim: () => { moveFreeze.assertTurns(); return workspaceMaintenance.request(); } }); ROUTES.push(telegram.route); addHeldSecretScrubber(telegram.scrub, { source: "telegram", count: telegram.heldCount });
 ROUTES.push(createTeamRoutes({
   store,
@@ -12168,6 +12166,8 @@ ROUTES.push(createLiveRoutes({
   },
 }));
 ROUTES.push(
+  workflows.routes({ board: teamBoard.board, store, routines: () => routines!, home: teamRoutines.home, visible: (auth) => visibleTo(viewerFor(auth)), privateTo: teamHost.privateTo,
+    actor: (auth) => auth.kind === "session" && !sessions.isLive(auth.session.id) ? null : CLOUD_TEAM ? auth.kind === "session" && auth.session.email ? personKey(auth.session) : null : ownerOrAdmin(auth) ? "local" : null }),
   automationFolders.route,
   createRoutineRoutes({
     routines: () => routines!,

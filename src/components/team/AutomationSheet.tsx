@@ -1,3 +1,4 @@
+import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { automationStatus, isDue, runLine, type Automation } from "@/lib/automations";
@@ -95,7 +96,7 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
         {runs.length > 0 && <section aria-label={t("automations.panel.recent")}>
           <h3 className={cn(FIELD_LABEL, "font-normal")}>{t("automations.panel.recent")}</h3>
           <ul className="mt-1 flex flex-col">
-            {runs.map((run) => <li key={run.id}><Run run={run} onOpen={run.threadId ? () => { onClose(); actions.openRun(automation, run); } : undefined} /></li>)}
+            {runs.map((run) => <li key={run.id}><Run run={run} onOpen={run.threadId ? () => { onClose(); actions.openRun(automation, run); } : undefined} />{run.status === "completed" && <OutcomeRow origin={{ kind: "routine", routineId: run.routineId }} runId={run.id} />}</li>)}
           </ul>
         </section>}
       </div>

@@ -1,0 +1,47 @@
+import {expect,it} from "vitest";
+import {callRoute} from "./call-route.ts";
+import {createWorkflowRoutes} from "./workflows.ts";
+const auth={kind:"loopback",scopes:["admin"],desktopViewer:true} as const;
+const route=createWorkflowRoutes({resolve:()=>undefined,store:()=>{throw new Error("hidden source opened database")},tenant:"local",usage:async()=>[]});
+it("never binds an invisible origin",async()=>{
+ expect((await callRoute(route,{auth,method:"POST",path:"/api/workflows",body:{origin:{kind:"routine",routineId:"r"}}})).status).toBe(404);
+});
+it("rejects injected audience or malformed origins",async()=>{
+ expect((await callRoute(route,{auth,method:"POST",path:"/api/workflows",body:{origin:{kind:"routine",routineId:"r"},audience:"team"}})).status).toBe(422);
+});
+it("never permits unfiltered enumeration",async()=>{
+ expect((await callRoute(route,{auth,method:"GET",path:"/api/workflows"})).status).toBe(422);
+});
+
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {createWorkflowStore} from "../workflows/store.ts";
+import type {WorkflowView} from "../../shared/workflows.ts";
+it("binds one recurring job, limits history, rechecks authority after I/O and rejects stale ratings",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"reviews-"));
+  const store=createWorkflowStore(join(dir,"workflows.sqlite"));
+  const scope={tenant:"local",actor:"one",audience:{kind:"private",personKey:"one"}} as const;
+  const origin={kind:"routine",routineId:"job"} as const;
+  let visible=true, revoke=false;
+  const source={kind:"routine",runs:[{id:"r",routineId:"job",botId:"b",status:"completed",createdAt:Date.now()}]} as const;
+  const handler=createWorkflowRoutes({resolve:()=>visible?{scope,canEdit:true,source}:undefined,
+    store:()=>store,tenant:"local",usage:async()=>{if(revoke) visible=false;return []}});
+  const call=(path:string,body?:unknown)=>callRoute(handler,{method:body?"POST":"GET",auth,path:"/api/workflows"+path,body});
+  try {
+    const bound=await call("",{origin});
+    expect(bound.status).toBe(200);
+    const view=bound.body as unknown as WorkflowView;
+    expect((await call("",{origin:{...origin,runId:"r"}})).body.id).toBe(view.id);
+    expect((await call("?routineId=job")).body.workflows).toHaveLength(1);
+    expect((await call("/"+view.id+"/results?limit=51")).status).toBe(422);
+    const mutation={expectedRevision:1,requestId:"q",input:{resultId:view.results[0].id,version:1,verdict:"accepted"}};
+    const path="/"+view.id+"/outcomes";
+    expect((await call(path,{...mutation,expectedRevision:2})).status).toBe(409);
+    expect((await call(path,mutation)).body.summary).toMatchObject({accepted:1});
+    expect((await call(path,mutation)).body.summary).toMatchObject({accepted:1});
+    revoke=true;
+    expect((await call(path,mutation)).status).toBe(404);
+    expect((await call("?routineId=job")).body.workflows).toEqual([]);
+  } finally { store.close();rmSync(dir,{recursive:true,force:true}); }
+});

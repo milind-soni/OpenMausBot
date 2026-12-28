@@ -501,6 +501,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/tts\/prepare$/ },
   { methods: ["POST"], path: /^\/api\/tts\/speak$/ },
   { methods: ["GET", "POST"], path: /^\/api\/automation-folders$/ },
+  { methods: ["GET"], path: /^\/api\/workflows(?:\/[\w-]+(?:\/results)?)?$/ },
+  { methods: ["POST"], path: /^\/api\/workflows(?:\/[\w-]+\/outcomes)?$/ },
   // routines: the input carries no cwd or permission field
   { methods: ["GET", "POST"], path: /^\/api\/routines$/ },
   { methods: ["PATCH", "DELETE"], path: /^\/api\/routines\/[\w-]+$/ },

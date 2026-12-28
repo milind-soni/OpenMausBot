@@ -1,0 +1,92 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { Board } from "../board/host.ts";
+import { hasHiddenRoutineBots, routineRunVisible, routineVisible, type VisibleSet } from "../bot-visibility.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { createWorkflowRoutes, type WorkflowDeps } from "../routes/workflows.ts";
+import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
+import type { Store } from "../store.ts";
+import { readUsage, type UsageRow } from "../usage-ledger.ts";
+import { workflowAccess } from "../workflows/access.ts";
+import { reconcile } from "../workflows/outcomes.ts";
+import { createWorkflowStore, type WorkflowScope } from "../workflows/store.ts";
+
+// A workspace owns a separate data directory. No external tenant selectors.
+export function workflowState(dataDir:string, team:boolean) {
+  const file = join(dataDir,"workflows.sqlite");
+  const store = createWorkflowStore(file);
+  const tenant = team ? "team" : "personal";
+  function project(work:()=>void) {
+    if (!existsSync(file)) return;
+    try { work(); } catch { console.warn("Workflow projection unavailable. Will reconcile on next read."); }
+  }
+  function forget(source:Parameters<typeof store.forget>[1]) {
+    project(()=>store.forget(tenant,source));
+  }
+  function emitted(event:Record<string,unknown>) {
+    if (event.kind==="routine.deleted" && typeof event.routineId==="string") forget({routineId:event.routineId});
+    const run = event.run as RoutineRun | undefined;
+    if (event.kind!=="routine.run" || !run || !["completed","failed"].includes(run.status)) return;
+    project(()=>{
+      const rows = store.db.prepare("SELECT id,audience FROM workflows WHERE tenant=? AND json_extract(origin,'$.routineId')=?").all(tenant,run.routineId);
+      for (const row of rows) {
+        const audience:WorkflowScope["audience"] = JSON.parse(String(row.audience));
+        const scope = {tenant,audience,actor:audience.kind==="private"?audience.personKey:"system"};
+        const binding = store.get(scope,String(row.id));
+        if (binding) reconcile(store,scope,binding,{kind:"routine",runs:[run],partial:true});
+      }
+    });
+  }
+  function routes(deps:{
+    board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
+    visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
+    privateTo(threadId:string):string|null;
+  }) {
+    deps.board.onChange(({threadId,groupId,item})=>{
+      if (!item) return forget({threadId});
+      project(()=>{
+        const scope:WorkflowScope={tenant,actor:"system",audience:{kind:"room",groupId}};
+        const binding=store.find(scope,{kind:"work",threadId,groupId});
+        if (binding) reconcile(store,scope,binding,{kind:"work",item});
+      });
+    });
+    const resolve:WorkflowDeps["resolve"] = (auth,origin)=>{
+      const actor = deps.actor(auth);
+      if (!actor) return;
+      const visible = deps.visible(auth);
+      const seesUsage = (row:UsageRow)=>visible.bot(row.botId) && visible.thread(row.threadId);
+      const base = {team,tenant,actor,visible:true};
+      if (origin.kind==="routine") {
+        const routine = deps.routines().listRoutines().find(r=>r.id===origin.routineId);
+        if (!routine || !routineVisible(routine,visible) || hasHiddenRoutineBots(routine,visible)) return;
+        const access=workflowAccess({...base,privateOwner:deps.home(routine),groupId:routine.groupId,
+          editable:visible.mayChangeRoutine(routine)});
+        if (!access) return;
+        const runs=deps.routines().listRuns().filter(run=>run.routineId===routine.id);
+        // An incomplete history must never reveal cached outcomes from another audience.
+        if (runs.some(run=>!routineRunVisible(run,visible)) || (origin.runId && !runs.some(run=>run.id===origin.runId))) return;
+        return {...access,botId:routine.botId,seesUsage,source:{kind:"routine",runs}};
+      }
+      if (!visible.thread(origin.threadId)) return;
+      if (origin.kind==="work") {
+        const room=deps.store.group(origin.groupId);
+        if (!team || !room || room.dm || !visible.group(room.id)) return;
+        const item=deps.board.get(origin.threadId);
+        if (!item || item.groupId!==room.id || !deps.store.groupTaskByThread(room.id,origin.threadId)) return;
+        const access=workflowAccess({...base,privateOwner:null,groupId:room.id,editable:false});
+        if (access) return {...access,seesUsage,source:{kind:"work",item}};
+        return;
+      }
+      if (!visible.bot(origin.botId) || deps.store.botByThread(origin.threadId)?.id!==origin.botId) return;
+      const line=deps.store.activePath(origin.threadId).find(row=>row.id===origin.messageId);
+      if (!line || line.role!=="bot" || line.kind!=="text") return;
+      const access=workflowAccess({...base,privateOwner:team?deps.privateTo(origin.threadId):null,
+        editable:["edit","chat"].includes(visible.level(origin.botId))});
+      if (access) return {...access,seesUsage,botId:origin.botId,source:{kind:"message",at:line.at,turnId:line.turnId}};
+    };
+    return createWorkflowRoutes({resolve,tenant,store:()=>store,usage:()=>readUsage(dataDir,{
+      from:new Date(Date.now()-90*86400000),to:new Date(),
+    }).catch(()=>[])});
+  }
+  return {forget,emitted,routes};
+}

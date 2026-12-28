@@ -1,3 +1,4 @@
+import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useEffect, useState } from "react";
 import { Check, Copy, Laptop, Pause, Pencil, Play, RotateCw, Trash2, X } from "lucide-react";
 
@@ -175,6 +176,7 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
                     <span className={cn("shrink-0 font-semibold", line.mark === "✓" ? "text-success" : line.mark === "✗" ? "text-danger" : "text-warning")}>{line.mark}</span>{run.useLentComputer && <span role="img" aria-label={t("routines.lentComputer.run")} title={t("routines.lentComputer.run")} className="flex shrink-0"><Laptop size={12} className="text-ink-secondary" aria-hidden="true" /></span>}
                     <span className="min-w-0 truncate text-ink">{line.text}</span>
                   </button>
+                  {run.status === "completed" && <OutcomeRow origin={{ kind: "routine", routineId: run.routineId }} runId={run.id} />}
                 </li>
               );
             })}</ul>}

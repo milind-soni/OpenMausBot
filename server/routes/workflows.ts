@@ -1,0 +1,90 @@
+import { z } from "zod";
+import type { WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import type { UsageRow } from "../usage-ledger.ts";
+import type { WorkflowAccess } from "../workflows/access.ts";
+import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
+import { WorkflowError, type WorkflowStore } from "../workflows/store.ts";
+import { PASS, type RouteHandler } from "./table.ts";
+
+const key = z.string().min(1).max(256);
+const origin = z.discriminatedUnion("kind", [
+  z.strictObject({kind:z.literal("routine"), routineId:key, runId:key.optional()}),
+  z.strictObject({kind:z.literal("work"), groupId:key, threadId:key, deliveryAt:z.number().int().optional()}),
+  z.strictObject({kind:z.literal("message"), botId:key, threadId:key, messageId:key}),
+]);
+const bind = z.strictObject({origin, requestId:key.optional()});
+export const mutation = <T extends z.ZodType>(input:T) => z.strictObject({
+  requestId:key, expectedRevision:z.number().int().positive(), input,
+});
+const outcome = mutation(z.strictObject({
+  resultId:key, version:z.number().int().positive(), verdict:z.enum(["accepted","changes","rejected","reversed"]),
+  reasonCode:z.string().regex(/^[a-z0-9_-]{1,48}$/).optional(), activeMs:z.number().int().min(0).max(86_400_000).optional(),
+}));
+type Resolved = WorkflowAccess & {source:OutcomeSource; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
+export interface WorkflowDeps {
+  resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
+  store(): WorkflowStore;
+  tenant:string;
+  usage():Promise<readonly UsageRow[]>;
+}
+function missing():never { throw new WorkflowError(404, "Workflow unavailable"); }
+
+export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
+  return async ({req,res,path,url,method,auth,readBody,json}) => {
+    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(results|outcomes))?)?$/.exec(path);
+    if (!match) return PASS;
+    const [,id,action] = match;
+    const post = method === "POST";
+    if (post ? (id && action !== "outcomes") : method !== "GET" || (action && action !== "results")) return PASS;
+    try {
+      const raw = post ? await readBody(req) : undefined;
+      const request = !id && post ? bind.parse(raw) : undefined;
+      const offset = z.coerce.number().int().nonnegative().max(100000).parse(url.searchParams.get("offset") ?? 0);
+      const limit = z.coerce.number().int().min(1).max(50).parse(url.searchParams.get("limit") ?? 50);
+      if (!id && !post) {
+        const routine = url.searchParams.get("routineId"), thread = url.searchParams.get("threadId");
+        if (!!routine === !!thread) throw new WorkflowError(422,"Choose one source");
+        const field = routine ? "routineId" : "threadId";
+        const store = deps.store();
+        const refs = store.db.prepare("SELECT id FROM workflows WHERE tenant=? AND json_extract(origin,?)=? ORDER BY createdAt DESC")
+          .iterate(deps.tenant, "$."+field, key.parse(routine || thread));
+        const workflows = [];
+        let skipped = 0;
+        for (const row of refs) {
+          const ref = String(row.id);
+          const source = store.lookupOrigin(deps.tenant,ref);
+          const access = source && deps.resolve(auth,source);
+          if (!access) continue;
+          const found = store.get(access.scope,ref);
+          if (found && skipped++ >= offset) workflows.push({id:ref,revision:found.revision,origin:source,canEdit:access.canEdit});
+          if (workflows.length === limit) break;
+        }
+        return json(res,200,{workflows});
+      }
+      const source = request?.origin ?? deps.store().lookupOrigin(deps.tenant,id!) ?? missing();
+      if (!deps.resolve(auth,source)) missing();
+      const rows = await deps.usage();
+      // Membership and source visibility can change while the ledger is being read.
+      const access = deps.resolve(auth,source) ?? missing();
+      const {scope,canEdit} = access;
+      const store = deps.store();
+      const binding = id ? store.get(scope,id) ?? missing() : store.bind(scope,source,{
+        owner:scope.actor,botId:access.botId,requestId:request?.requestId,
+      });
+      reconcile(store,scope,binding,access.source);
+      const usage = access.seesUsage ? rows.filter(access.seesUsage) : [];
+      if (action === "outcomes") {
+        if (!canEdit || source.kind === "work") throw new WorkflowError(403,"Review this result in Work");
+        recordOutcome(store,scope,binding,outcome.parse(raw));
+      }
+      const view:WorkflowView = {id:binding.id,origin:binding.origin,revision:binding.revision,canEdit,
+        ...readOutcomes(store,scope,binding,usage,offset,limit)};
+      return json(res,200,view);
+    } catch (error) {
+      if (error instanceof z.ZodError) return json(res,422,{error:"Invalid workflow request"});
+      if (error instanceof WorkflowError) return json(res,error.status,{error:error.message});
+      return json(res,503,{error:"Workflows unavailable"});
+    }
+  };
+}

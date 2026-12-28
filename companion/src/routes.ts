@@ -553,6 +553,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // dropped.
   { method: "POST", path: /^\/api\/presence\/active$/ },
 
+  { method: "GET", path: /^\/api\/workflows(?:\/[\w-]+(?:\/results)?)?$/ },
+  { method: "POST", path: /^\/api\/workflows(?:\/[\w-]+\/outcomes)?$/ },
   { method: "GET", path: /^\/api\/routines$/ },
   { method: "POST", path: /^\/api\/routines$/ },
   { method: "PATCH", path: /^\/api\/routines\/[\w-]+$/ },
