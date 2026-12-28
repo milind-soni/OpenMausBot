@@ -166,6 +166,9 @@ leaves the server this way.
 - A connected phone that never sent `watch` gets the live `notify` frame as
   `done`, without `urgent`: phone app 3.1.0 and older hide an alert's words only
   on a finished reply. An app that knows the kind sends the field, on or off.
+  Browsers and desktop windows get the frame as it is, however they signed in:
+  their stream has a cookie or asks for `window=1`, which a phone app never
+  should.
 
 **A routine's own line.** The routine editor has an optional field, "Words for
 the phone alert" (under More options in the simple editor). Only a person can
