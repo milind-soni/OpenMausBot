@@ -239,10 +239,15 @@ export async function getTriggerType(slug: string, env: Env) {
 }
 
 export async function setRemoteEnabled(env: Env, triggerId: string, enabled: boolean): Promise<RemoteResult> {
-  const response = await composioRequest(env, `/trigger_instances/manage/${encodeURIComponent(triggerId)}`, {
-    method: "PATCH",
-    body: JSON.stringify({ status: enabled ? "enable" : "disable" }),
-  });
+  let response: Response;
+  try {
+    response = await composioRequest(env, `/trigger_instances/manage/${encodeURIComponent(triggerId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: enabled ? "enable" : "disable" }),
+    });
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
   // 409: the instance is already in that state.
   if (response.ok || response.status === 409) {
     await response.body?.cancel();
@@ -256,7 +261,12 @@ export async function setRemoteEnabled(env: Env, triggerId: string, enabled: boo
 }
 
 export async function deleteRemote(env: Env, triggerId: string): Promise<RemoteResult> {
-  const response = await composioRequest(env, `/trigger_instances/manage/${encodeURIComponent(triggerId)}`, { method: "DELETE" });
+  let response: Response;
+  try {
+    response = await composioRequest(env, `/trigger_instances/manage/${encodeURIComponent(triggerId)}`, { method: "DELETE" });
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
   if (response.ok || response.status === 404) {
     await response.body?.cancel();
     return response.ok ? "done" : "missing";

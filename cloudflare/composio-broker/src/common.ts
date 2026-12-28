@@ -155,12 +155,24 @@ export async function upstreamError(response: Response, fallback: string) {
   return (await upstreamMessage(response, fallback)).slice(0, 240);
 }
 
+/** Workers rejects `redirect: "error"` without the `fetch_redirect_error` compatibility flag, so every call that
+ * carries our API key asks for `manual` and a 3xx answer is refused here: a redirect would replay the key to another
+ * address, and following it is never wanted. */
+export async function upstreamFetch(input: string, init: RequestInit): Promise<Response> {
+  const response = await fetch(input, { ...init, redirect: "manual" });
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel();
+    throw new Error(`upstream redirected (${response.status})`);
+  }
+  return response;
+}
+
 export function composioRequest(env: Env, path: string, init?: RequestInit) {
   const headers = new Headers(init?.headers);
   headers.set("accept", "application/json");
   headers.set("x-api-key", env.COMPOSIO_API_KEY);
   if (init?.body) headers.set("content-type", "application/json");
-  return fetch(`${env.COMPOSIO_API_BASE}${path}`, {
+  return upstreamFetch(`${env.COMPOSIO_API_BASE}${path}`, {
     ...init,
     headers,
     signal: init?.signal ?? AbortSignal.timeout(30_000),

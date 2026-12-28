@@ -560,6 +560,27 @@ describe("hourly job", () => {
     expect(h.d1.rows("SELECT triggers_swept_at FROM installations WHERE id = ?", idle.owner.id)).toEqual([{ triggers_swept_at: null }]);
   });
 
+  it("keeps sweeping the rest of the idle triggers when one upstream answers with a redirect", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse("2026-10-01T12:00:00Z");
+    vi.setSystemTime(start);
+    const refused = await withTrigger({ query: "label:refused" });
+    await pollBody(refused.owner);
+    const other = await withTrigger({ query: "label:other" });
+    await pollBody(other.owner);
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith(`/trigger_instances/manage/${refused.triggerId}`) && init?.method === "PATCH") {
+        return new Response(null, { status: 302, headers: { location: "https://elsewhere.example/toolkits" } });
+      }
+      return h.composio.fetchImpl(input, init);
+    });
+
+    await expect(runHourly(h.env as never, start + 14 * DAY_MS + 60_000)).resolves.toBeUndefined();
+    expect(h.composio.instances.get(other.triggerId)?.disabled_at).not.toBeNull();
+    expect(h.composio.instances.get(refused.triggerId)?.disabled_at).toBeNull();
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("disabling an idle installation's trigger failed"));
+  });
+
   it("disables a shared trigger once every listener has been idle for 14 days, and leaves it while one still polls", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-10-01T12:00:00Z");
