@@ -80,6 +80,9 @@ export class WatchTriggers {
   /** What the service confirmed each trigger passes on, since this server started. */
   private readonly filters = new Map<string, string>();
   private readonly refusedUntil = new Map<string, number>();
+  /** When each account was last seen working. */
+  private readonly workingAt = new Map<string, number>();
+  private readonly away = new Set<string>();
 
   constructor(options: WatchTriggersOptions) {
     this.options = options;
@@ -107,9 +110,23 @@ export class WatchTriggers {
     for (const [key, triggerId] of this.ids) if (missing(triggerId)) this.ids.delete(key);
   }
 
-  /** Forgets every trigger the service was told to remove. */
-  forgetReleased(kept: ReadonlySet<string>): void {
-    for (const [key, triggerId] of this.ids) if (!kept.has(triggerId)) this.ids.delete(key);
+  /** Forgets the triggers the service removed. One this pass neither wanted nor tried to remove was made after the
+   *  inventory was read, so a pass soon removes it. */
+  forgetReleased(removed: ReadonlySet<string>, considered: ReadonlySet<string>): void {
+    for (const [key, triggerId] of this.ids) {
+      if (removed.has(triggerId)) this.ids.delete(key);
+      else if (!considered.has(triggerId)) this.options.retrySoon();
+    }
+  }
+
+  /** Asks again for what the service refused. */
+  retryRefused(): void {
+    this.refusedUntil.clear();
+  }
+
+  /** A create that failed in passing may still have been applied, to a trigger its answer would have named. */
+  createFailed(error: unknown): void {
+    if (!(error instanceof BrokerError) || error.transient) this.filters.clear();
   }
 
   /** A create without conversations: the service passes on everything. */
@@ -124,8 +141,8 @@ export class WatchTriggers {
   }
 
   /** Makes the triggers the watches need and matches what each one passes on. `accountActive` is null when the
-   *  accounts could not be read. */
-  async reconcile(bindings: Map<string, BrokerInventory["triggers"][number]>, accountActive: (app: string, accountId: string) => boolean | null): Promise<void> {
+   *  accounts, read at `readAt`, do not list it. */
+  async reconcile(bindings: Map<string, BrokerInventory["triggers"][number]>, readAt: number, accountActive: (app: string, accountId: string) => boolean | null): Promise<void> {
     const live = this.live();
     for (const accountId of this.lostAccounts) if (!live.some((watch) => watch.accountId === accountId)) this.lostAccounts.delete(accountId);
     const working: AppEventWatch[] = [];
@@ -133,7 +150,13 @@ export class WatchTriggers {
       const active = accountActive(watch.app, watch.accountId);
       if (active === false) this.quietly(() => this.lose(watch.accountId));
       else working.push(watch);
-      if (active) this.lostAccounts.delete(watch.accountId);
+      if (!active) {
+        this.away.add(watch.accountId);
+        continue;
+      }
+      this.lostAccounts.delete(watch.accountId);
+      this.workingAt.set(watch.accountId, readAt);
+      if (this.away.delete(watch.accountId)) this.retryRefused();
     }
     const uncovered = new Set<string>();
     for (const [key, watches] of groupBy(working, sourceKey)) {
@@ -154,7 +177,10 @@ export class WatchTriggers {
       ? watch.accountId === event.event.data?.connected_account_id
       : event.triggerId !== null && this.ids.get(sourceKey(watch)) === event.triggerId);
     if (event.kind === "account_expired" || event.kind === "trigger_disabled") {
-      for (const watch of reached) this.lose(watch.accountId);
+      for (const watch of reached) {
+        const reconnected = event.kind === "account_expired" && event.receivedAt < (this.workingAt.get(watch.accountId) ?? 0);
+        if (!reconnected) this.lose(watch.accountId);
+      }
       return;
     }
     if (event.kind === "test") return;
@@ -219,6 +245,8 @@ export class WatchTriggers {
   private async follow(triggerId: string, source: TriggerSource, conversations: string[] | null): Promise<string> {
     const filter = JSON.stringify(conversations);
     if (this.filters.get(triggerId) === filter) return triggerId;
+    // A call that fails may still have been applied.
+    this.filters.delete(triggerId);
     if (await this.options.broker.follow(triggerId, conversations) === "done") {
       this.filters.set(triggerId, filter);
       return triggerId;
@@ -236,6 +264,9 @@ export class WatchTriggers {
       // The list there has no room for these too: opened, it can be given this one instead.
       if (conversations && error instanceof BrokerError && error.status === 409) return broker.create(input);
       throw error;
+    }).catch((error: unknown) => {
+      this.createFailed(error);
+      throw error;
     });
     if (!conversations || !made.followOnly) this.opened(made.triggerId);
     else if (existed(made.triggerId)) this.filters.delete(made.triggerId);
@@ -249,8 +280,7 @@ export class WatchTriggers {
 
   private failed(keys: string[], conversations: string[] | null, error: unknown): void {
     this.options.log(`could not watch ${keys.join(", ")}: ${text(error)}`);
-    const refused = error instanceof BrokerError && (!error.transient || (conversations !== null && error.status === 503));
-    if (!refused) return this.options.retrySoon();
+    if (!(error instanceof BrokerError) || error.transient) return this.options.retrySoon();
     for (const key of keys) {
       this.ids.delete(key);
       this.refusedUntil.set(this.refusalKey(key, conversations), this.options.now() + REFUSED_RETRY_MS);

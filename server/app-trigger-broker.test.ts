@@ -28,9 +28,12 @@ describe("follow", () => {
   });
 
   it("an older service answers unsupported, not an error", async () => {
-    for (const status of [404, 503]) {
+    for (const status of [404, 501]) {
       await expect(answering(status).client.follow("ti_1", null)).resolves.toBe("unsupported");
     }
-    await expect(answering(500).client.follow("ti_1", null)).rejects.toMatchObject({ status: 500 });
+    for (const status of [429, 500, 503]) {
+      await expect(answering(status).client.follow("ti_1", null)).rejects.toMatchObject({ status, transient: true });
+    }
+    await expect(answering(501).client.create({ slug: "S", connectedAccountId: "ca_1", config: {}, conversations: [] })).rejects.toMatchObject({ status: 501, transient: false });
   });
 });

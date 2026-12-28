@@ -97,7 +97,7 @@ Composio --signed POST--> /v1/composio/webhook --> D1 queue per installation <--
 | `GET /v1/trigger-types/:slug` | installation token | One event type with its config and payload schemas. |
 | `POST /v1/triggers` `{slug, connectedAccountId, config, conversations?}` | installation token | Checks that the account is this installation's, then `POST /trigger_instances/{slug}/upsert` and saves the binding. An identical config returns the same `triggerId`, so local triggers can share one. With `conversations` (at most 200 ids, see the follow route) a new or disabled binding is follow-only from the start. A create never narrows an enabled binding: an unfiltered one stays so, a filtered one gains the ids, and it answers 409, adding none, when the list would pass 200. Without `conversations` the binding takes everything. The answer's `followOnly` says which it is. |
 | `PATCH /v1/triggers/:triggerId` `{enabled}` | installation token | Enables or disables the instance at Composio (only disabled once no other binding wants it). A config change is a new `POST` plus a `DELETE` of the old instance. |
-| `PUT /v1/triggers/:triggerId/follow` `{conversations}` | installation token | Replaces the followed conversations: a follow-only binding queues trigger messages of those conversations and drops every other one without a log line or count; `null` takes everything again. Only keyed hashes are stored (`FOLLOW_HASH_KEY`; 503 until it is set). |
+| `PUT /v1/triggers/:triggerId/follow` `{conversations}` | installation token | Replaces the followed conversations: a follow-only binding queues trigger messages of those conversations and drops every other one without a log line or count; `null` takes everything again. Only keyed hashes are stored (`FOLLOW_HASH_KEY`; 501 until it is set). |
 | `DELETE /v1/triggers/:triggerId` | installation token | Removes the binding, its queued events and drop counts, and the Composio instance once nothing else binds it. Also deletes an unbound instance of this installation's Composio user. |
 | `GET /v1/triggers` | installation token | Bindings beside Composio's view (`remote.state`: `enabled`, `disabled` or `missing`), `unbound` instances, drop counts per trigger, limits and today's usage: everything the server's reconciliation needs. |
 | `GET /v1/events?after=<seq>&wait=<0-25>&limit=<1-50>` + header `x-omb-poller` | installation token | Acks every event at or below `after`, then returns the next events in arrival order, holding up to `wait` seconds. One poller at a time per installation: another `x-omb-poller` gets 409 until the 90 s lease runs out. |
@@ -211,7 +211,7 @@ changes nothing.
    fleet counter). Without them, `PUT /v1/installation/cloud` answers 503 and
    the stats route 404.
    `FOLLOW_HASH_KEY` (the same way) keys the hashes of followed conversations;
-   without it, following answers 503. Apply `0008_follow_only.sql` (step 1)
+   without it, following answers 501. Apply `0008_follow_only.sql` (step 1)
    before the code that uses it reaches `main`: a manual deploy without it
    stops all app events (creating triggers and delivering mail), not only
    following.

@@ -261,7 +261,7 @@ it("a watch of the whole account opens the trigger another one follows", async (
   expect(bots.subjects()).toEqual([]);
 });
 
-it.each([400, 503])("an unsupported service (%i) creates no trigger for a follow-only watch", async (status) => {
+it.each([400, 501])("an unsupported service (%i) creates no trigger for a follow-only watch", async (status) => {
   const real = vi.mocked(client.create).getMockImplementation()!;
   vi.mocked(client.create).mockImplementation(async (input) => {
     if (input.conversations) throw new BrokerError("not here", status);
@@ -381,7 +381,7 @@ it("an expired account calls lost once", async () => {
   expect(instances()).toHaveLength(1);
   connected.gmail!.accounts[0]!.status = "ACTIVE";
   await triggers.reconcile();
-  connected.gmail!.accounts = [];
+  connected.gmail!.accounts[0]!.status = "EXPIRED";
   await triggers.reconcile();
   await triggers.reconcile();
   expect(bots.lost).toEqual([gmail, gmail]);
@@ -567,4 +567,174 @@ it("replaces an old list it no longer remembers", async () => {
   bots.wanted[0] = watch(["new"]);
   await manager(bots.watches).reconcile();
   expect(broker.harness.d1.rows("SELECT * FROM followed_conversations")).toHaveLength(1);
+});
+
+it("widens for a resumed automation when a narrowing's answer never came", async () => {
+  const bots = watching(watch(["t1"]));
+  const triggers = manager(bots.watches);
+  const saved = await automation(triggers);
+  await triggers.reconcile();
+  const follow = vi.mocked(client.follow).getMockImplementation()!;
+  vi.mocked(client.follow).mockImplementationOnce(async (id, conversations) => {
+    await follow(id, conversations);
+    throw new BrokerError("timed out", 0);
+  });
+  await triggers.update(saved.id, { enabled: false });
+  await triggers.reconcile();
+  await triggers.update(saved.id, { enabled: true });
+  await mail(saved.remote.triggerId!, "Other", "t2");
+  await drain(triggers);
+  expect(triggers.get(saved.id)?.received).toBe(1);
+});
+
+it("widens for a resumed automation when a follow-only create's answer never came", async () => {
+  const bots = watching(watch(["t1"]));
+  const triggers = manager(bots.watches);
+  const paused = await automation(triggers, false);
+  const create = vi.mocked(client.create).getMockImplementation()!;
+  vi.mocked(client.create).mockImplementationOnce(async (input) => {
+    await create(input);
+    throw new BrokerError("timed out", 0);
+  });
+  await triggers.reconcile();
+  await triggers.update(paused.id, { enabled: true });
+  await mail(paused.remote.triggerId!, "Other", "t2");
+  await drain(triggers);
+  expect(triggers.get(paused.id)?.received).toBe(1);
+});
+
+it("narrows again when a deleted automation's create had opened the trigger unanswered", async () => {
+  const bots = watching(watch(["t1"]));
+  const triggers = manager(bots.watches);
+  await triggers.reconcile();
+  const create = vi.mocked(client.create).getMockImplementation()!;
+  vi.mocked(client.create).mockImplementationOnce(async (input) => {
+    await create(input);
+    throw new BrokerError("timed out", 0);
+  });
+  const saved = await automation(triggers);
+  expect(saved.remote.state).toBe("pending");
+  await triggers.remove(saved.id);
+  await triggers.reconcile();
+  await mail(bots.bound.get("sales")!, "Other", "t2");
+  expect(broker.harness.d1.rows("SELECT * FROM events")).toEqual([]);
+});
+
+it("keeps a working watch's trigger through a passing 503", async () => {
+  const bots = watching(watch(["t1"]));
+  const triggers = manager(bots.watches);
+  await triggers.reconcile();
+  const id = bots.bound.get("sales")!;
+  bots.wanted[0] = watch(["t1", "t2"]);
+  vi.mocked(client.follow).mockRejectedValueOnce(new BrokerError("service unavailable", 503));
+  await triggers.reconcile();
+  expect(instances()).toMatchObject([{ id, disabled_at: null }]);
+  await triggers.reconcile();
+  expect(bots.bound.get("sales")).toBe(id);
+  await mail(id, "Second", "t2");
+  await drain(triggers);
+  expect(bots.subjects()).toEqual(["Second"]);
+});
+
+it("asks again soon when making a trigger met a passing 503", async () => {
+  const bots = watching(watch(["t1"]));
+  vi.mocked(client.create).mockRejectedValueOnce(new BrokerError("service unavailable", 503));
+  const triggers = manager(bots.watches);
+  await triggers.reconcile();
+  expect(bots.bound.get("sales")).toBeNull();
+  await triggers.reconcile();
+  expect(bots.bound.get("sales")).toBeTruthy();
+});
+
+it("an answer without the account calls nothing and keeps the trigger", async () => {
+  const bots = watching(watch(["t1"]));
+  const triggers = manager(bots.watches);
+  await triggers.reconcile();
+  const id = bots.bound.get("sales")!;
+  connected = { gmail: { connected: true, accounts: [] } };
+  await triggers.reconcile();
+  connected = {};
+  await triggers.reconcile();
+  expect(bots.lost).toEqual([]);
+  expect(instances()).toMatchObject([{ id, disabled_at: null }]);
+  await mail(id, "Still here", "t1");
+  await drain(triggers);
+  expect(bots.subjects()).toEqual(["Still here"]);
+});
+
+it("removes a trigger whose watch went away while it was being made", async () => {
+  const bots = watching(watch(null));
+  const create = vi.mocked(client.create).getMockImplementation()!;
+  vi.mocked(client.create).mockImplementationOnce(async (input) => {
+    const made = await create(input);
+    bots.wanted.length = 0;
+    return made;
+  });
+  let removedAt = 0;
+  const triggers = manager(bots.watches, {
+    broker: { ...client, remove: async (id) => { removedAt = now; await client.remove(id); } },
+    sleep: async (ms) => { now += ms; await new Promise((resolve) => setImmediate(resolve)); },
+  });
+  const started = now;
+  triggers.start();
+  try {
+    await expect.poll(() => removedAt, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(removedAt - started).toBeLessThanOrEqual(90_000);
+    await expect.poll(() => instances(), { timeout: 10_000 }).toEqual([]);
+  } finally {
+    await triggers.stop();
+  }
+});
+
+it("does not log mail that comes only for a watch against an automation that is off", async () => {
+  const bots = watching(watch(null));
+  let allowed: string[] | undefined;
+  const triggers = manager(bots.watches, { accountLimit: (botId) => (botId === "helper" ? allowed : undefined) });
+  const saved = await automation(triggers);
+  await triggers.reconcile();
+  const id = saved.remote.triggerId!;
+  await triggers.update(saved.id, { enabled: false });
+  await mail(id, "While paused", "t1");
+  await drain(triggers);
+  await triggers.update(saved.id, { enabled: true });
+  allowed = [];
+  await mail(id, "Without Access", "t1");
+  await drain(triggers);
+  expect(outcomes(triggers, saved.id)).toEqual([]);
+  expect(bots.subjects()).toEqual(["While paused", "Without Access"]);
+  bots.wanted.length = 0;
+  await mail(id, "No watch", "t1");
+  await drain(triggers);
+  expect(outcomes(triggers, saved.id)).toEqual(["rejected"]);
+});
+
+it("asks a service that refused again when the watches change or the account works again, not on every pass", async () => {
+  vi.mocked(client.create).mockRejectedValue(new BrokerError("unrecognized key", 400));
+  const bots = watching(watch(["t1"]));
+  const triggers = manager(bots.watches);
+  const asked = () => vi.mocked(client.create).mock.calls.length;
+  await triggers.reconcile();
+  await triggers.reconcile();
+  expect(asked()).toBe(1);
+  triggers.watchesChanged();
+  await triggers.reconcile();
+  await triggers.reconcile();
+  expect(asked()).toBe(2);
+  connected.gmail!.accounts[0]!.status = "EXPIRED";
+  await triggers.reconcile();
+  connected.gmail!.accounts[0]!.status = "ACTIVE";
+  await triggers.reconcile();
+  await triggers.reconcile();
+  expect(asked()).toBe(3);
+});
+
+it("an expiry that waited while the server was off is old news once the account works", async () => {
+  const bots = watching(watch(["t1"]));
+  await manager(bots.watches).reconcile();
+  await broker.expire(gmail);
+  now = Date.now() + HOUR;
+  const restarted = manager(bots.watches);
+  await restarted.reconcile();
+  await drain(restarted);
+  expect(bots.lost).toEqual([]);
 });

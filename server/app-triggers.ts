@@ -539,6 +539,11 @@ export class AppTriggerManager {
 
   /** The bots' watches changed: their triggers are matched now. */
   watchesChanged(): void {
+    this.watches?.retryRefused();
+    this.reconcileNext();
+  }
+
+  private reconcileNext(): void {
     this.nextReconcileAt = this.now();
     this.wake();
   }
@@ -607,9 +612,10 @@ export class AppTriggerManager {
       return;
     }
     const data = event.event.data ?? {};
+    const onlyForWatches = event.kind === "message" && this.onlyForWatches(event.triggerId);
     for (const trigger of this.bound(event.triggerId)) {
       if (!trigger.enabled && event.kind !== "test") {
-        this.record(trigger, event, "skipped", { reason: "paused" });
+        if (!onlyForWatches) this.record(trigger, event, "skipped", { reason: "paused" });
         continue;
       }
       if (this.options.botState(trigger.botId) === "missing") {
@@ -617,7 +623,7 @@ export class AppTriggerManager {
         continue;
       }
       if (!this.botMayUse(trigger.botId, trigger.app, trigger.accountId)) {
-        this.record(trigger, event, "rejected", { reason: "its bot may no longer use this account" });
+        if (!onlyForWatches) this.record(trigger, event, "rejected", { reason: "its bot may no longer use this account" });
         continue;
       }
       if (!matchesFilter(trigger.app, trigger.filter, data)) {
@@ -712,6 +718,7 @@ export class AppTriggerManager {
     if (!this.options.service().available) return;
     const inventory = await this.options.broker.inventory();
     this.usage = { plan: inventory.limits.plan, eventsPerDay: inventory.limits.eventsPerDay, eventsToday: inventory.usage.eventsToday };
+    const accountsReadAt = this.now();
     const accounts = await this.options.connectedApps().catch(() => null);
     const bindings = new Map(inventory.triggers.map((binding) => [binding.triggerId, binding]));
     this.watches?.forgetMissing(bindings);
@@ -726,7 +733,10 @@ export class AppTriggerManager {
       this.noteDrops(trigger, trigger.remote.triggerId ? bindings.get(trigger.remote.triggerId)?.dropped : undefined);
       if (JSON.stringify(trigger) !== before) changed.add(trigger);
     }
-    await this.watches?.reconcile(bindings, (app, accountId) => accounts && active(accounts[app]?.accounts.find((account) => account.id === accountId)?.status ?? ""));
+    await this.watches?.reconcile(bindings, accountsReadAt, (app, accountId) => {
+      const account = accounts?.[app]?.accounts.find((candidate) => candidate.id === accountId);
+      return account ? active(account.status) : null;
+    });
     const wanted = new Set(this.triggers.map((trigger) => trigger.remote.triggerId).filter((id): id is string => Boolean(id)));
     for (const triggerId of this.watches?.triggerIds() ?? []) wanted.add(triggerId);
     for (const triggerId of wanted) {
@@ -738,17 +748,17 @@ export class AppTriggerManager {
     }
     const orphans = [...inventory.triggers.map((binding) => binding.triggerId), ...(inventory.unbound ?? []).map((instance) => instance.triggerId)]
       .filter((triggerId) => !wanted.has(triggerId));
-    let removed = true;
-    const kept = new Set(wanted);
+    const removed = new Set(orphans);
+    let allRemoved = true;
     for (const triggerId of new Set(orphans)) {
       await this.options.broker.remove(triggerId).catch((error) => {
-        removed = false;
-        kept.add(triggerId);
+        allRemoved = false;
+        removed.delete(triggerId);
         this.log(`could not remove ${triggerId}: ${String(error)}`);
       });
     }
-    if (removed && inventory.unbound !== null) this.releasePending = false;
-    this.watches?.forgetReleased(kept);
+    if (allRemoved && inventory.unbound !== null) this.releasePending = false;
+    this.watches?.forgetReleased(removed, new Set([...wanted, ...orphans]));
     this.save();
     for (const trigger of changed) this.emitTrigger(trigger);
     this.options.emit?.({ kind: "app-trigger.service", service: this.service() });
@@ -834,7 +844,10 @@ export class AppTriggerManager {
 
   private async bind(trigger: StoredTrigger): Promise<void> {
     if (this.serviceOutOfReach()) return;
-    const { triggerId } = await this.options.broker.create({ slug: trigger.event, connectedAccountId: trigger.accountId, config: trigger.config });
+    const { triggerId } = await this.options.broker.create({ slug: trigger.event, connectedAccountId: trigger.accountId, config: trigger.config }).catch((error: unknown) => {
+      this.watches?.createFailed(error);
+      throw error;
+    });
     this.watches?.opened(triggerId);
     trigger.remote = { triggerId, state: "active", syncedAt: this.now() };
     if (trigger.problem?.kind === "error") delete trigger.problem;
@@ -859,7 +872,7 @@ export class AppTriggerManager {
     if (!triggerId || this.serviceOutOfReach()) return;
     const listening = this.bound(triggerId).find((trigger) => this.listens(trigger));
     if (listening) await this.watches?.widen(triggerId, listening);
-    else if (this.watches?.triggerIds().has(triggerId)) this.watchesChanged();
+    else if (this.watches?.triggerIds().has(triggerId)) this.reconcileNext();
     await this.options.broker.setEnabled(triggerId, alsoEnabled || this.wantsEnabled(triggerId));
   }
 
@@ -871,6 +884,10 @@ export class AppTriggerManager {
 
   private wantsEnabled(triggerId: string): boolean {
     return this.bound(triggerId).some((trigger) => this.listens(trigger)) || Boolean(this.watches?.triggerIds().has(triggerId));
+  }
+
+  private onlyForWatches(triggerId: string | null): boolean {
+    return triggerId !== null && Boolean(this.watches?.triggerIds().has(triggerId)) && !this.bound(triggerId).some((trigger) => this.listens(trigger));
   }
 
   private listens(trigger: StoredTrigger): boolean {

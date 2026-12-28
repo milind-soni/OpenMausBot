@@ -325,7 +325,7 @@ async function otherBoundTriggerIds(env: Env, installationId: string, triggerIds
   return found;
 }
 
-const followUnavailable = () => json({ error: "following conversations is not configured" }, 503);
+const followUnavailable = () => json({ error: "following conversations is not configured" }, 501);
 
 /** Replaces a binding's followed conversations; run inside the batch that sets `follow_only`. One statement inserts
  *  them all, so a full list stays within the free plan's 50 D1 queries per request. */

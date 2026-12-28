@@ -18,7 +18,7 @@ export class BrokerError extends Error {
 
   /** The service or the network failed; the same call can work later. */
   get transient(): boolean {
-    return this.status === 0 || this.status === 429 || this.status >= 500;
+    return this.status === 0 || this.status === 429 || (this.status >= 500 && this.status !== 501);
   }
 }
 
@@ -146,7 +146,7 @@ export function brokerClient(access: () => BrokerAccess | null, fetchImpl: typeo
         await (await call(`/v1/triggers/${encodeURIComponent(triggerId)}/follow`, { method: "PUT", body: JSON.stringify({ conversations }) })).body?.cancel();
         return "done";
       } catch (error) {
-        if (error instanceof BrokerError && (error.status === 404 || error.status === 503)) return "unsupported";
+        if (error instanceof BrokerError && (error.status === 404 || error.status === 501)) return "unsupported";
         throw error;
       }
     },

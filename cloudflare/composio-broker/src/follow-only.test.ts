@@ -214,13 +214,13 @@ describe("follow-only triggers", () => {
     expect(followedRows()).toHaveLength(1);
   });
 
-  it("answers 503 and creates nothing without FOLLOW_HASH_KEY", async () => {
+  it("answers 501 and creates nothing without FOLLOW_HASH_KEY", async () => {
     const { owner, accountId, triggerId } = await withTrigger(null);
     h.env.FOLLOW_HASH_KEY = undefined;
     const before = h.composio.calls.length;
-    expect((await follow(owner, triggerId, [FOLLOWED])).status).toBe(503);
+    expect((await follow(owner, triggerId, [FOLLOWED])).status).toBe(501);
     const other = await h.install();
-    expect((await create(other, h.account(other), [])).response.status).toBe(503);
+    expect((await create(other, h.account(other), [])).response.status).toBe(501);
     expect(h.composio.calls.slice(before).filter((call) => call.method === "POST")).toEqual([]);
     expect(h.d1.rows("SELECT * FROM trigger_bindings WHERE installation_id = ?", other.id)).toEqual([]);
     expect((await create(owner, accountId)).response.status).toBe(201);
