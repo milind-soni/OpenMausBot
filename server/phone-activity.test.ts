@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
 
-function harness(options: { enabled?: boolean; available?: boolean; live?: Set<string>; sees?: (botId: string, key: string) => boolean; answers?: Array<{ status: number; error?: string }> } = {}) {
+function harness(options: { enabled?: boolean; available?: boolean; live?: Set<string>; sees?: (key: string, botId: string, threadId?: string) => boolean; answers?: Array<{ status: number; error?: string }> } = {}) {
   const calls: Call[] = [];
   const answers = [...(options.answers ?? [])];
   let clock = 1_000_000;
@@ -67,9 +67,9 @@ function harness(options: { enabled?: boolean; available?: boolean; live?: Set<s
     else if (to.ask === null) open.delete(botId);
   };
   /** The bot works, waits or stops, a frame says so, and its frames settle. */
-  const step = async (to: Parameters<typeof change>[0], payload: Record<string, unknown> = { kind: "bot", bot: { id: to.bot ?? "bot_1" } }, reaches: (key: string) => boolean = () => true) => {
+  const step = async (to: Parameters<typeof change>[0], payload: Record<string, unknown> = { kind: "bot", bot: { id: to.bot ?? "bot_1" } }) => {
     change(to);
-    activity.offer(payload, reaches);
+    activity.offer(payload);
     await activity.flushNow();
   };
   return { push, activity, calls, activityCalls, live, change, step, remove: (botId: string) => bots.delete(botId), tick: (ms: number) => { clock += ms; } };
@@ -94,9 +94,9 @@ describe("registering a phone's activities", () => {
     const { activity, calls, step } = harness({ available: false, live: new Set() });
     expect(await activity.register(IPHONE, registration({ startToken: START, activities: [{ botId: "bot_1", token: ACT }] }))).toBe("off");
     expect(activity.registration(IPHONE)).toBeNull();
-    await step({ ask: waits("w1") }, notify("approval"), everyone);
-    await step({ busy: true }, runtime("turn.started"), everyone);
-    await step({ busy: false, ask: null }, runtime("turn.completed"), everyone);
+    await step({ ask: waits("w1") }, notify("approval"));
+    await step({ busy: true }, runtime("turn.started"));
+    await step({ busy: false, ask: null }, runtime("turn.completed"));
     expect(calls).toEqual([]);
   });
 
@@ -168,13 +168,15 @@ describe("pushing a bot's activity while the app is closed", () => {
   });
 
   it("leaves a connected phone to its own app, and a phone that may not see the bot alone", async () => {
-    const { activity, activityCalls, live, step } = harness();
+    let shownTo = false;
+    const { activity, activityCalls, live, step } = harness({ sees: () => shownTo });
     await activity.register(IPHONE, registration({ activities: [{ botId: "bot_1", token: ACT }] }));
     live.add(IPHONE);
     await step({ busy: true });
     live.delete(IPHONE);
-    await step({}, undefined, () => false);
+    await step({});
     expect(activityCalls()).toEqual([]);
+    shownTo = true;
     await step({});
     expect(activityCalls()).toHaveLength(1);
     await step({}, { kind: "runtime", event: { type: "content.delta", threadId: "th_1" } });
@@ -220,8 +222,8 @@ describe("pushing a bot's activity while the app is closed", () => {
 
   it("never throws into the server", () => {
     const { activity } = harness();
-    expect(() => activity.offer({ kind: "bot", bot: null }, everyone)).not.toThrow();
-    expect(() => activity.offer({ kind: "notify", notification: "x" }, everyone)).not.toThrow();
+    expect(() => activity.offer({ kind: "bot", bot: null })).not.toThrow();
+    expect(() => activity.offer({ kind: "notify", notification: "x" })).not.toThrow();
   });
 
   it("ends what the app drew for a bot that went quiet after the phone's stream closed, once", async () => {
@@ -413,16 +415,29 @@ describe("an iPhone's one island", () => {
   it("reads every bot before it takes the phone's activity for one nobody needs", async () => {
     const waiting = harness();
     waiting.change({ bot: "bot_2", ask: waits("w1") });
-    waiting.activity.offer({ kind: "bot", bot: { id: "bot_2" } }, everyone);
+    waiting.activity.offer({ kind: "bot", bot: { id: "bot_2" } });
     await waiting.activity.register(IPHONE, registration({ activities: [{ botId: "bot_2", token: ACT }] }));
     await waiting.step({});
     expect(waiting.activityCalls().map(shown).map((row) => row.slice(0, 4))).toEqual([[ACT, "update", "bot_2", "needsYou"]]);
 
-    const hidden = harness({ sees: (botId) => botId !== "bot_2" });
+    const hidden = harness({ sees: (_key, botId) => botId !== "bot_2" });
     hidden.change({ bot: "bot_2", ask: waits("w1") });
     await hidden.activity.register(IPHONE, registration({ activities: [{ botId: "bot_1", token: ACT }] }));
     await hidden.step({});
     expect(hidden.activityCalls().map(shown).map((row) => row.slice(0, 3))).toEqual([[ACT, "end", "bot_1"]]);
+  });
+
+  it("shows nothing of a conversation the phone's person isn't shown, though they see the bot", async () => {
+    const { push, activity, activityCalls, step } = harness({ sees: (_key, _botId, threadId) => threadId !== "room_1" });
+    await push.register(ANDROID, { platform: "fcm", token: FCM });
+    await activity.register(ANDROID, registration({ ongoing: true }));
+    await activity.register(IPHONE, registration({ startToken: START, activities: [{ botId: "bot_1", token: ACT }], statuses: STATUSES, answers: true }));
+    await step({ busy: true });
+    await step({ ask: asks("req_1", ["Pay it", "Wait"], { threadId: "room_1" }) }, notify("question"));
+    expect(activityCalls().map(shown).map((row) => row.slice(0, 4))).toEqual([
+      [FCM, "update", "bot_1", "working"], [ACT, "update", "bot_1", "working"],
+      [FCM, "end", "bot_1", "working"], [ACT, "end", "bot_1", "working"],
+    ]);
   });
 
   it("shows no bot that is gone", async () => {

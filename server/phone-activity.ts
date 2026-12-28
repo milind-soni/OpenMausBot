@@ -142,8 +142,8 @@ export interface PhoneActivityOptions {
   ask: (botId: string) => PhoneAsk | undefined;
   /** Every bot here now. */
   botIds: () => readonly string[];
-  /** Whether the phone behind `key` is shown this bot, asked for a bot no frame has passed for. */
-  sees: (botId: string, key: string) => boolean;
+  /** Security invariant: whether the phone behind `key` is shown this bot and, where one is named, this conversation. */
+  sees: (key: string, botId: string, threadId?: string) => boolean;
   /** The bot as it is now: its name, whether any of its conversations is working, and which. */
   bot: (botId: string) => { name: string; busy: boolean; threadId: string } | undefined;
   /** The bot a conversation belongs to. */
@@ -193,7 +193,6 @@ export class PhoneActivity {
   private readonly told = new Map<string, Set<string>>();
   private queue: Promise<unknown> = Promise.resolve();
   private readonly pending = new Map<string, unknown>();
-  private readonly reach = new Map<string, (key: string) => boolean>();
 
   constructor(options: PhoneActivityOptions) {
     this.options = options;
@@ -297,10 +296,10 @@ export class PhoneActivity {
 
   /**
    * A `bot`, `notify` or `runtime` frame left the server. After its bot's frames settle, what the bot is doing is read
-   * again and, for each registered phone with no live stream that would have seen the frame, the change is pushed.
-   * Never throws, and does nothing while phone push is off.
+   * again and, for each registered phone with no live stream that is shown it, the change is pushed. Never throws, and
+   * does nothing while phone push is off.
    */
-  offer(payload: Record<string, unknown>, reaches: (key: string) => boolean): void {
+  offer(payload: Record<string, unknown>): void {
     try {
       if (!this.phones.length || this.options.push.status() !== "on" || this.options.available?.() === false) {
         this.complete = false;
@@ -308,7 +307,6 @@ export class PhoneActivity {
       }
       const botId = this.botOf(payload);
       if (!botId) return;
-      this.reach.set(botId, reaches);
       if (this.pending.has(botId)) return;
       const timers = this.options.timers ?? { set: (run: () => void, ms: number) => setTimeout(run, ms).unref(), clear: (handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>) };
       this.pending.set(botId, timers.set(() => {
@@ -362,8 +360,10 @@ export class PhoneActivity {
     });
   }
 
-  private isShown(botId: string, key: string): boolean {
-    return this.reach.get(botId)?.(key) ?? this.options.sees(botId, key);
+  /** What the bot does now, as far as this phone may see it. */
+  private stateFor(key: string, botId: string): BotState | undefined {
+    const state = this.bots.get(botId);
+    return state && this.options.sees(key, botId, state.threadId) ? state : undefined;
   }
 
   /** Reads what the bot is doing now and pushes each phone the change, if any. */
@@ -382,7 +382,7 @@ export class PhoneActivity {
           this.told.delete(phone.key);
           continue;
         }
-        if (!this.isShown(botId, phone.key)) continue;
+        if (!this.options.sees(phone.key, botId)) continue;
         if (phone.registration.ongoing) this.settleOngoing(phone, botId);
         else this.settleIsland(phone);
       }
@@ -396,7 +396,7 @@ export class PhoneActivity {
     const { key, registration } = phone;
     const kinds = registration.kinds ?? ["needsYou", "working"];
     const shown = [...this.bots]
-      .filter(([botId, bot]) => kinds.includes(bot.kind) && this.isShown(botId, key))
+      .filter(([botId, bot]) => kinds.includes(bot.kind) && this.stateFor(key, botId))
       .sort(([, left], [, right]) => pressing(left, right));
     const waiting = shown.filter(([, bot]) => bot.ask).length;
     const [botId, state] = shown[0] ?? [];
@@ -417,7 +417,7 @@ export class PhoneActivity {
     this.told.set(phone.key, told);
     const firstNews = !told.has(botId);
     told.add(botId);
-    const state = this.bots.get(botId);
+    const state = this.stateFor(phone.key, botId);
     const wanted = state && (phone.registration.kinds ?? ["needsYou", "working"]).includes(state.kind) ? state.kind : undefined;
     const was = shown.get(botId);
     if (wanted === was) {
