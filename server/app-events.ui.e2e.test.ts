@@ -77,7 +77,7 @@ it.skipIf(!ready)("sets one up from chat and from + New, shows its sentence and 
   await card.waitFor({ timeout: 30_000 });
   await expect.poll(() => card.textContent(), { timeout: 15_000 }).toContain("When you get an email from acme.com, Scout drafts a reply to the email");
   expect(await card.textContent()).not.toContain("event data");
-  expect(await card.textContent()).toContain("Checks every 15 minutes · waiting for the first email");
+  expect(await card.textContent()).toContain("Can take up to 15 minutes · waiting for the first email");
   await shot("chat-card-set-up.png");
 
   // 2. An email from Acme arrives at Composio; the card shows the run.

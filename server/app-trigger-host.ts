@@ -9,7 +9,7 @@ import { appEventCatalog, appLabel } from "./app-event-catalog.ts";
 import { brokerClient, type AppTriggerBroker, type BrokerAccess } from "./app-trigger-broker.ts";
 import { AppTriggerRequestService, type AppTriggerRequestStore } from "./app-trigger-requests.ts";
 import { eventRouter } from "./routine-events.ts";
-import { AppTriggerError, AppTriggerManager, type AppTriggerPatch } from "./app-triggers.ts";
+import { AppTriggerError, AppTriggerManager, type AppEventWatches, type AppTriggerPatch } from "./app-triggers.ts";
 import { managedComposioBrokerOff } from "./composio-broker-access.ts";
 import type { RosterMember } from "./peer-roster.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -43,6 +43,7 @@ export interface AppTriggerHostDeps {
   emit: (frame: Record<string, unknown>) => void;
   audit: (row: { threadId: string; requestId: string; botId: string; botName: string; tool: string; summary: string }) => void;
   broker?: AppTriggerBroker;
+  watches?: AppEventWatches;
 }
 
 export interface InternalTriggerContext {
@@ -88,6 +89,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       cancelQueued: (triggerId, message) => deps.routines().cancelQueuedWebhook(triggerId, message),
     },
     emit: deps.emit,
+    watches: deps.watches,
   });
   const requests = new AppTriggerRequestService({ store: deps.store, triggers: manager, botName: (botId) => deps.store.bot(botId)?.name ?? "the bot" });
 
@@ -254,5 +256,6 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     stop: () => manager.stop(),
     /** Access to the service changed (the desktop handed its token over, or a Cloud registered). */
     wake: () => manager.wake(),
+    watchesChanged: () => manager.watchesChanged(),
   };
 }

@@ -441,7 +441,7 @@ describe("createAppTriggerHost", () => {
     expect(answers.at(-1)).toMatchObject({ status: 201, body: { state: "applied", action: "create" } });
     const card = messages.get("thread-1")!.at(-1)!.card;
     expect(card).toMatchObject({ autoApplied: true, answered: "allow", tool: "create_trigger", appTriggerRequest: { operation: { action: "create" } } });
-    expect(card.subtitle).toBe("When an email arrives in Gmail (sales) from acme.com (it checks every 15 minutes), Scout follows: Draft a reply.");
+    expect(card.subtitle).toBe("When an email arrives in Gmail (sales) from acme.com (it can take up to 15 minutes), Scout follows: Draft a reply.");
     const id = card.appTriggerRequest.resultId as string;
     await host.submit({} as never, json, { ...context(bots.scout), operation: { action: "update", triggerId: id, changes: { filter: { from: "globex.com" } } } });
     const updateCard = messages.get("thread-1")!.at(-1)!.card;

@@ -492,7 +492,7 @@ receipts.
 a reply"). The bot finds the app's events with `trigger_info` (`action: "events"`) and calls `trigger` with
 `action: "create"` and `when: "app_event"`; the person can also choose **New → Set it up yourself → When something happens in an app**.
 Composio sends each event to OpenMausBot's connected-apps service, which queues it; the app collects the queue
-with a long poll, so a desktop needs no public address and events wait while it is closed. Gmail is checked every
+with a long poll, so a desktop needs no public address and events wait while it is closed. Gmail can take up to
 15 minutes; Slack, GitHub and other push apps arrive at once. A desktop keeps up to 500 events a day and a paid
 Cloud 2,000; what is skipped shows on the automation. App events need the included connected apps: a server
 using its own Composio key cannot watch apps yet. Details: [docs/composio.md](docs/composio.md#app-events).

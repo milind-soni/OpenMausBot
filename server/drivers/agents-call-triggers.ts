@@ -483,7 +483,7 @@ async function listEvents(args: Json, context: ToolCallContext): Promise<ToolCal
     : "";
   if (!apps.length) return { text: `No connected app this bot may use offers events.${connect}` };
   return {
-    text: `Events you can watch (delivery "poll" checks every 15 minutes; "instant" arrives at once). Filter at the source with filter for Gmail; put other required settings in event_config:\n${JSON.stringify(apps, null, 2)}${connect}`,
+    text: `Events you can watch (delivery "poll" can take up to 15 minutes; "instant" arrives at once). Filter at the source with filter for Gmail; put other required settings in event_config:\n${JSON.stringify(apps, null, 2)}${connect}`,
   };
 }
 

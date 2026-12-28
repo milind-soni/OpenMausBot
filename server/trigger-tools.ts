@@ -154,7 +154,7 @@ export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun, bot
     runOn: trigger.runOn,
     eventsReceived: trigger.received,
     lastEventAt: timestamp(trigger.lastEventAt),
-    ...(trigger.lastEventAt ? {} : { waiting: trigger.delivery === "poll" ? "Waiting for the first event; it checks every 15 minutes." : "Waiting for the first event." }),
+    ...(trigger.lastEventAt ? {} : { waiting: trigger.delivery === "poll" ? "Waiting for the first event; it can take up to 15 minutes." : "Waiting for the first event." }),
     ...(skipped ? { skippedToday: skipped } : {}),
     ...(problem ? { problem } : {}),
     latestRun: latestRun ? agentRun(latestRun, botId) : null,
