@@ -1,0 +1,38 @@
+{
+  "mausbotTheme": 1,
+  "id": "mulberry",
+  "theme": {
+    "name": "Mulberry",
+    "light": {
+      "canvas": "#fffafd",
+      "accent": "#a52664",
+      "colors": {
+        "panel": "#f6eaf2",
+        "frame": "#f6eaf2",
+        "composer": "#ffffff",
+        "composer-ring": "#dcc3d3",
+        "bubble-user": "#f5dfed",
+        "bubble-user-ink": "#451d38",
+        "ink": "#311f31",
+        "ink-secondary": "#62495c",
+        "ink-tertiary": "#75576d"
+      }
+    },
+    "dark": {
+      "canvas": "#1d1722",
+      "accent": "#f095c3",
+      "colors": {
+        "panel": "#16111b",
+        "frame": "#16111b",
+        "composer": "#302537",
+        "composer-ring": "#59435a",
+        "bubble-user": "#462b44",
+        "bubble-user-ink": "#fff1fa",
+        "ink": "#faf1fa",
+        "ink-secondary": "#dfcfe1",
+        "ink-tertiary": "#bfaac3"
+      }
+    },
+    "css": ":root[data-theme] [data-look=sidebar] { --color-panel: inherit; --color-raised: inherit; --color-ink: inherit; --color-ink-secondary: inherit; }\n:is([data-look=sidebar-thread], [data-look=sidebar-bot])[aria-current=page] { background-color: color-mix(in srgb, var(--color-accent) 14%, transparent); color: var(--color-ink); border-radius: var(--radius-lg); }\n[data-look=bot-bubble] { background: transparent; box-shadow: none; }\n[data-look=chat] [data-look=message-user] [data-look=user-bubble] { background-color: var(--color-bubble-user); color: var(--color-bubble-user-ink); border-radius: var(--radius-2xl); }\n[data-look=code-block] { border: 1px solid var(--color-hairline); }\n[data-look=composer] { background-color: var(--color-composer); border-radius: var(--radius-3xl); box-shadow: 0 0 0 1px var(--color-composer-ring), 0 8px 24px color-mix(in srgb, var(--color-panel) 55%, transparent); }\n[data-look=composer]:focus-within { box-shadow: 0 0 0 2px var(--color-focus); }"
+  }
+}
