@@ -67,7 +67,7 @@ it("preserves conversations and scheduled work when deletion cannot save, then s
     faultInstalled = true;
     const failure = await api("DELETE", `/api/bots/${bot.id}`, undefined, 500);
     expect(failure.error).toBeTruthy();
-    expect((await api("GET", "/api/bots?messages=0")).bots.find((item: any) => item.id === bot.id)).toEqual(beforeBot);
+    expect((await api("GET", "/api/bots?messages=0")).bots.find((item: any) => item.id === bot.id)).toEqual({ ...beforeBot, asOf: expect.any(String) });
     expect((await control("messages", "--bot", bot.id, "--limit", "20")).messages).toEqual(beforeMessages);
     const afterFailure = await schedules();
     expect(afterFailure).toEqual(before);

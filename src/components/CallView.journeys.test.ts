@@ -423,6 +423,24 @@ describe("calling a bot off the Mac", () => {
     expect(callButton()?.getAttribute("aria-label"), "another server").toBe("Call Standup");
   });
 
+  it("starts a self-hosted room meeting from a secure browser with a transcription key", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("AudioContext", class {});
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    roomHeader(SERVER);
+    expect(callButton()).toBeNull();
+    flushSync(() => root.render(null));
+    meetingStarts = true;
+    const config = { ...SERVER, savedKeys: { fishAudioKey: { configured: true } } } as AppState["config"];
+    roomHeader(config);
+    expect(callButton()?.getAttribute("aria-label")).toBe("Call Standup");
+    expect(getUserMedia).not.toHaveBeenCalled();
+    press(callButton());
+    await vi.waitFor(() => expect([currentCall(), callThread()]).toEqual(["room", "thread-meeting"]));
+    expect(pageState.error).toBeNull();
+    endCall();
+  });
+
   it("hides remote room calls without a speech bridge and asks for a Fish Audio key on Linux", () => {
     roomHeader(CLOUD);
     expect(callButton()).toBeNull();

@@ -209,6 +209,16 @@ describe("routine calendar projection", () => {
     expect(projectedRoutineItems([{ ...monthly, enabled: false }], [], at, Date.UTC(2026, 10, 2))).toEqual([]);
   });
 
+  it("matches only the same routine's receipts less than a minute away, even outside the view", () => {
+    const at = monthly.nextRunAt!;
+    const once: Routine = { ...monthly, schedule: { type: "once", at } };
+    const run: RoutineRun = { id: "run", routineId: once.id, routineName: once.name,
+      target: "bot", botId: "b1", runOn: "maus", scheduledFor: at - 59_999, status: "completed", manual: false, createdAt: at };
+    const other = { ...once, id: "other" };
+    expect(projectedRoutineItems([once, other], [run], at, at + 1).map(item => item.routine?.id)).toEqual(["other"]);
+    expect(projectedRoutineItems([once], [{ ...run, scheduledFor: at - 60_000 }], at, at + 1)).toHaveLength(1);
+  });
+
   it("bounds dense cron projections and refuses to silently drag-convert an expression", () => {
     const from = monthly.nextRunAt!;
     const dense: Routine = { ...monthly, schedule: { type: "cron", expression: "* * * * *", timeZone: "UTC" } };

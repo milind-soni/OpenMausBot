@@ -673,6 +673,7 @@ describe("team export", () => {
       expect(exported.result).toMatchObject({ skills: 2, skipped });
       expect(parseYaml(readFileSync(out, "utf8")).notExported).toEqual(skipped);
       expect(exported.human).toContain(`not exported: skill "missing-notes" for "Room Lead": the server can't read its text (changed after review, or gone)`);
+      expect(exported.view!.of()).toMatchObject({ next: expect.arrayContaining([`Not exported: ${skipped[0]}`]) });
     } finally {
       await removeTempDir(dir);
     }

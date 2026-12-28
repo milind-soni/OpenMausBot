@@ -53,6 +53,20 @@ Nothing here needs a real MausBot Cloud account, a payment or the Electron app.
   spot, even one back to the place on screen. Main ends what the earlier click
   had under way; a server restart that can't stop leaves the window on the place
   the person chose last, and the rail stays up through it.
+- Delay the first render of a team after its document finishes loading. The
+  shell should stay visible until the team renders. While My Cloud wakes,
+  check that elapsed time and Back appear after a second. Go back or select
+  another team and let the first wake finish. The latest choice must stick.
+- Return to a recently opened workspace. A compatible server can answer the
+  initial `GET /api/bots` with 204 and a fresh event cursor when the authorized
+  snapshot is unchanged. Edit a conversation in the meantime and expect a
+  full 200 response. Revoke the session and check that no old data appears.
+  Older servers continue to send the full snapshot.
+- Use four different origins to check eviction. The desktop holds at most
+  three snapshots in memory, up to 1 MiB each, expiring after three idle
+  minutes. A low-memory check, account switch, or window close clears them.
+  The cache creates no background pages or polling. On an explicit return to
+  a recent awake Cloud, the session and health checks can run together.
 - Buying another Cloud sends the plan, a name and a swatch to the Admin, which
   answers with a checkout this app opens in the browser; the sheet then follows
   the payment and the setup. An Admin that sells one Cloud per account (no

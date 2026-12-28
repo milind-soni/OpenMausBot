@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -43,7 +44,7 @@ async function serve(store: Store, overrides: Partial<ThreadRouteDeps> = {}): Pr
   const routes = [createThreadRoutes(deps)];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const auth = { kind: "loopback", scopes: ["admin"] } as RequestAuth;
+    const auth = { kind: "loopback", scopes: ["admin"], desktopViewer: true } as RequestAuth;
     const handled = await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody });
     if (!handled) json(res, 404, { from: "inline routes" });
   });
@@ -173,4 +174,33 @@ describe("GET /api/bots with a tail for the rooms not open", () => {
     expect(app.groups).toEqual((await get(`messages=200&tail=20&rooms=tail&open=${groups[1]!.id}`)).groups);
     expect(app.bots).toEqual((await get("messages=200&tail=20&runs=active")).bots);
   });
+});
+
+it("confirms only an unchanged workspace and gives the current live cursor, falling back to a full reply on edits", async () => {
+  const { store, made } = fleet(2, 25);
+  let seq = 1;
+  const base = await serve(store, { streamCursor: () => "run:" + seq });
+  const get = (tag?: string) => fetch(base + "/api/bots?messages=200&tail=20&runs=active&rooms=tail", {
+    headers: tag ? { "x-omb-warm": tag } : {},
+  });
+  const plain = await get();
+  expect(plain.headers.has("x-omb-warm")).toBe(false);
+  const first = await get("v1");
+  const data = await first.text();
+  expect(data).toBe(await plain.text());
+  const key = first.headers.get("x-omb-warm")!;
+  expect(key).toMatch(/^[a-f0-9]{64}$/);
+  const validator = createHash("sha256").update(key).digest("hex");
+  seq++;
+  const same = await get(validator);
+  expect(same.status).toBe(204);
+  expect(same.headers.get("cache-control")).toContain("no-store");
+  expect(same.headers.get("x-omb-cursor")).toBe("run:2");
+  expect(same.headers.get("x-omb-digest")).toBe(createHash("sha256").update(data.slice(data.indexOf(",") + 1)).digest("hex"));
+  expect(await same.text()).toBe("");
+  made[0]!.name = "Edited while away";
+  const changed = await get(validator);
+  expect(changed.status).toBe(200);
+  expect(changed.headers.get("x-omb-warm")).not.toBe(key);
+  expect(await changed.text()).toContain("Edited while away");
 });

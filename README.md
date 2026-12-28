@@ -352,6 +352,17 @@ It does **not** expose approval grants, deletion, arbitrary settings, credential
 
 See [MCP server setup and tool reference](docs/mcp-server.md).
 
+### Chat with your bots in a terminal
+
+`openmausbot chat` puts every bot, room and conversation in one terminal window,
+live. Write to a bot, add to what it is doing, and approve or answer what it
+asks, without leaving the keyboard. [How it works](docs/headless-cli.md#chat).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/site/terminal-chat-dark.webp">
+  <img src="docs/screenshots/site/terminal-chat-light.webp" alt="openmausbot chat: every bot on the left, a conversation on the right, and a reply being typed under it" width="900">
+</picture>
+
 ### Run it from scripts and CI
 
 The `openmausbot` command drives a running workspace without a screen: set a
@@ -540,8 +551,11 @@ openmausbot
 Or use `npx openmausbot` without a global install. First launch guides you with
 arrow-key choices: choose AI access, sign in or paste a hidden API key, choose
 a model, and optionally connect a phone. Next time, the same command reuses your
-saved setup and opens OpenMausBot on this computer. Keep the terminal open; Ctrl-C stops
-the server, not your saved work. Use `--no-open` to skip opening the browser.
+saved setup and opens OpenMausBot on this computer. Keep the terminal open: Ctrl-C,
+closing the window or a dropped SSH connection stops the server, not your saved
+work. In a second window,
+[`openmausbot chat`](#chat-with-your-bots-in-a-terminal) talks to your bots. Use
+`--no-open` to skip opening the browser.
 
 Phone access is optional and defaults to skipping. Choose an explicitly
 approved managed public HTTPS endpoint protected by pairing, an existing

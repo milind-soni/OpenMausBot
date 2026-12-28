@@ -1,17 +1,22 @@
 import type { RuntimeEvent } from "../contracts.ts";
-import type { BotFrameForm } from "./bot-frames.ts";
 import type { StreamCursor } from "./event-stream-cursor.ts";
 
-export interface ReplayFrame {
-  seq: number;
-  kind: string;
+/** What a frame says, and how it is written for an admin's stream and for any other. */
+export interface FrameBody {
   json: string | null;
   clientJson: string | null;
   payload: Record<string, unknown> | null;
+}
+
+export interface ReplayFrame extends FrameBody {
+  seq: number;
+  kind: string;
   /** Only this person's streams get it (a Team Cloud's room as they read it). */
   person?: string;
-  /** Only streams that take this form of bot frame get it. */
-  frames?: BotFrameForm;
+  /** The same change for streams that get the whole bot for it, which are not sent the body above; null when it was not
+   * built. `oneThread`: which streams those are (BotFrameForm). */
+  whole?: FrameBody | null;
+  oneThread?: boolean;
 }
 
 /** A replayed frame, and where the stream is once it has it. */
@@ -34,10 +39,10 @@ export const REPLAY_LONG_GAP_MAX_MS = 5 * 60_000;
 export const numberedJson = (payload: Record<string, unknown>, seq: number) => JSON.stringify({ ...payload, seq });
 
 /** A frame's payload is kept beside its serialization and costs about as much again. */
-function retainedChars(entry: ReplayFrame): number {
+function retainedChars(entry: FrameBody & Pick<ReplayFrame, "whole">): number {
   const chars = entry.json?.length ?? 0;
   const clientChars = entry.clientJson !== entry.json ? entry.clientJson?.length ?? 0 : 0;
-  return chars + clientChars + (entry.payload ? chars : 0);
+  return chars + clientChars + (entry.payload ? chars : 0) + (entry.whole ? retainedChars(entry.whole) : 0);
 }
 
 /** Kinds that mean something only live: the buffer keeps their sequence slot, so resume-gap detection still works, and
@@ -50,7 +55,7 @@ type TextDelta = Extract<RuntimeEvent, { type: "content.delta" }>;
 
 /** The frame's words, when every stream that may read their conversation gets the same frame. */
 function textDelta(frame: ReplayFrame): TextDelta | null {
-  if (frame.kind !== "runtime" || frame.json === null || frame.clientJson !== frame.json || frame.person || frame.frames) return null;
+  if (frame.kind !== "runtime" || frame.json === null || frame.clientJson !== frame.json || frame.person || frame.whole !== undefined) return null;
   const event = frame.payload?.event as RuntimeEvent | undefined;
   return event?.type === "content.delta" ? event : null;
 }

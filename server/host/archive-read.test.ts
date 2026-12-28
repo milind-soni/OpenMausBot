@@ -31,7 +31,7 @@ function fixture() {
   } as unknown as Store;
   const { prepareArchiveRead, recover } = createArchiveRead({
     journal, recoverOwner, teamViewer: () => false, shared: () => false, archiveRecipient: () => undefined, inbox: { archiveItems: () => [], archiveSeen: vi.fn() },
-    store, pending, place: { archiveItems: () => ["original"], archiveSeen: seen }, personRooms: { reads: null }, team: false, live: () => true,
+    store, pending, place: { ownerArchiveItems: () => ["original"], archiveItems: () => ["original"], archiveSeen: seen }, personRooms: { reads: null, broadcastRead: vi.fn() }, team: false, live: () => true,
     soleViewer: () => true, privateTo: () => null,
   });
   const commit = prepareArchiveRead({ kind: "loopback", desktopViewer: true, scopes: [] }, "task")!;
@@ -73,13 +73,13 @@ function teamFixture(reads: ReturnType<typeof createRoomReads>) {
     groupByThread: () => ({ id: "room" }),
     groupTaskByThread: () => ({ archivedAt: 123, archiveReadId: "room-generation" }),
   } as unknown as Store;
-  const prepare = vi.fn(() => "room-generation");
-  const { prepareArchiveRead } = createArchiveRead({
-    journal: { prepare, finish: vi.fn(), recover: () => 0 }, recoverOwner: () => false, teamViewer: () => true, shared: () => true, archiveRecipient: () => reader, store, pending: () => false, place: { archiveItems: () => [], archiveSeen: seen }, inbox: { archiveItems, archiveSeen },
-    personRooms: { reads, personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
+  const prepare = vi.fn(() => "room-generation"), broadcastRead = vi.fn();
+  const { prepareArchiveRead, prepareAutomationRead } = createArchiveRead({
+    journal: { prepare, finish: vi.fn(), recover: () => 0 }, recoverOwner: () => false, teamViewer: () => true, shared: () => true, archiveRecipient: () => reader, store, pending: () => false, place: { ownerArchiveItems: () => ["original"], archiveItems: () => [], archiveSeen: seen }, inbox: { archiveItems, archiveSeen },
+    personRooms: { reads, broadcastRead, personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
     team: true, live: () => true, soleViewer: () => false, privateTo: () => null,
   });
-  return { prepareArchiveRead, auth, ids, archiveItems, archiveSeen, seen, reader, prepare };
+  return { prepareArchiveRead, prepareAutomationRead, auth, ids, archiveItems, archiveSeen, seen, reader, prepare, broadcastRead };
 }
 
 it("allows a manual archive without a read update if the room file cannot load", () => {
@@ -152,4 +152,17 @@ it("recovers a saved archive only while the owner and message still match", () =
   recover();
   expect(patchTask).toHaveBeenCalledTimes(1);
   expect(seen).toHaveBeenCalledOnce();
+});
+
+it("marks only the verified automation reader and skips a newer line", () => {
+  const markRead = vi.fn();
+  const { reader, prepareAutomationRead, archiveSeen, broadcastRead } = teamFixture({ unreadRevision: () => undefined, markRead } as never);
+  expect(prepareAutomationRead(reader, "source", "earlier")).toBeUndefined();
+  expect(markRead).not.toHaveBeenCalled();
+  const commit = prepareAutomationRead(reader, "source", "report")!;
+  expect(commit.archiveReadId).toBe("room-generation");
+  commit();
+  expect(broadcastRead).toHaveBeenCalledExactlyOnceWith(reader, "source", { id: "room" });
+  expect(markRead).toHaveBeenCalledExactlyOnceWith("room", reader, "source", "report");
+  expect(archiveSeen).toHaveBeenCalledExactlyOnceWith(reader, "source", ["original"]);
 });

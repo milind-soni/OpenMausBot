@@ -395,7 +395,7 @@ async function listBoatPages(
   let cursor: string | null = null;
 
   for (let page = 0; page < MAX_BOAT_INVENTORY_PAGES; page += 1) {
-    const path = `/sandboxes?limit=${BOAT_INVENTORY_PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const path = `/sandboxes?limit=${BOAT_INVENTORY_PAGE_SIZE}&namePrefix=ogb-${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
     let listed: Awaited<ReturnType<typeof boatJson>>;
     try {
       listed = await boatRead(cfg, path);

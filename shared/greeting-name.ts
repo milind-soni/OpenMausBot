@@ -3,5 +3,5 @@
 export function greetingName(name: string | null | undefined): string {
   const full = (name ?? "").trim();
   const words = full.split(/\s+/);
-  return words.length > 1 && /^[\p{Script=Latin}'’.-]+$/u.test(words.join("")) ? words[0]! : full;
+  return words.length > 1 && /^[\p{Script=Latin}\p{M}'’.-]+$/u.test(words.join("")) ? words[0]! : full;
 }

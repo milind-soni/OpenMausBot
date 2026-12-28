@@ -54,6 +54,30 @@ Deploy order: apply `0007_app_sandbox.sql` first (additive), then the code; the 
 On a database without it the sandbox is refused all the same, and each Worker instance replaces an installation's
 Session at most once. The first request of each installation after the deploy makes one new Session.
 
+## What is kept between requests
+
+A request needs the installation's Session, and the project's own auth configs to tell whether that Session still
+fits. Asking Composio for both every time would more than double the requests to it, so both are kept: in the Worker
+instance, and in Cloudflare's cache of its data center (`src/kept.ts`), which all instances there share.
+
+| | In a data center | In one instance |
+| --- | --- | --- |
+| An installation's Session: id, MCP address, Composio user, account cap, and the auth configs it was accepted under | 60 minutes after Composio confirmed it | 5 minutes, never past those 60 |
+| The project's own auth configs | 10 minutes. While Composio refuses the list, the last good one serves for up to a day, and one request a minute asks again | The same |
+
+- The installation's D1 row, read on every request, says which Session it has and for which Composio user. A kept
+  Session counts only if it names both, carries the Worker's signature (an HMAC with the project key over the entry and
+  its address) and is young enough. A disabled or erased installation is refused before anything is looked up.
+- Never in the data center's cache: a token, the project key, a header of Composio's answer (a Session that comes with
+  headers of its own stays in its instance), or a Session that may still have the apps' sandbox.
+- A 404 or 410 from Composio drops the Session: it is looked up again and the request sent once more. A 408 or 429 says
+  nothing about a Session. After a 5xx or a broken connection an instance looks it up again at most once in five
+  minutes, after any other refusal on the next request.
+- Until the auth configs have been read once, no Session is made or replaced: the one there is serves, and an
+  installation without one gets 503. A project key that may not read them counts as a project that has none.
+- Cloudflare promises this cache for custom domains only. Without it, or when it fails or takes longer than 300 ms, each
+  instance asks Composio itself. Changing `VERSION` in `src/kept.ts` makes everything kept before count as nothing.
+
 ## App events (Composio triggers)
 
 The broker also receives Composio trigger events for every installation and
@@ -294,8 +318,11 @@ Kept without an erase:
 | `app_event_days` | 90 days. Counts only. |
 | `user_shares` | Until used; an expired code, until the next code is minted. Hash only. |
 | Composio connected accounts and triggers | Until disconnected or deleted. A trigger is only paused after 14 days without a poll. |
+| Its Session in Cloudflare's cache (see [What is kept between requests](#what-is-kept-between-requests)) | At most 60 minutes, in each data center it was used from. |
 
 An erase does not reach Composio's tool router Sessions (the broker has no call
-that deletes one), the `''` row of `app_event_days` (deliveries no installation
+that deletes one), the installation's Session in the caches of data centers other
+than the one that serves the erase (no request can use it, and it is gone within
+60 minutes), the `''` row of `app_event_days` (deliveries no installation
 owned), Worker logs (which carry installation ids), or a copy of the token on
 the customer's side.

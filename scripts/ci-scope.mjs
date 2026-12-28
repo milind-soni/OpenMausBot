@@ -10,14 +10,14 @@ import { CODE, importGraph } from "./ci-import-graph.mjs";
 // where the event runs it), and the subsets in VITEST_SUBSETS.
 export const SELECTABLE_JOBS = [
   "build", "vitest", "packaged-server", "windows-cua", "electron-smokes", "cloudflared-linux-arm64",
-  "foss", "control-plane", "ui-smoke", "browser-identity", "package-linux", "browser-driver", "relay",
+  "foss", "control-plane", "ui-smoke", "browser-identity", "package-linux", "browser-driver", "relay", "perf-counters",
 ];
 
 // The server imports Electron and renderer modules, and the macOS smokes run
 // the packaged server inside Electron, so a server change and a desktop change
 // can affect the same checks.
 const SERVER_CHECKS = [
-  "build", "linux-tests", "host-tests", "packaged-server", "foss", "electron-smokes", "browser-identity", "browser-driver",
+  "build", "linux-tests", "host-tests", "packaged-server", "foss", "electron-smokes", "browser-identity", "browser-driver", "perf-counters",
 ];
 // The packaged Linux app and the renderer smoke start the desktop app's pages and packaging: a pull request runs them for
 // those, a server change on main and in the full lane.
@@ -29,13 +29,13 @@ export const AREA_CHECKS = {
   docs: ["docs-tests"],
   locales: ["build", "locale-tests"],
   // A renderer change runs the renderer's tests (the "web-tests" subset) on two shards, not the whole Linux suite.
-  web: ["build", "web-tests", "ui-smoke"],
+  web: ["build", "web-tests", "ui-smoke", "perf-counters"],
   // English and the language loader every test's setup runs: the server's lines and its tests read them too.
-  "web-shared": ["build", "linux-tests", "ui-smoke"],
+  "web-shared": ["build", "linux-tests", "ui-smoke", "perf-counters"],
   // A test runs in the shards and in any job that names it (JOB_TESTS), nowhere else: no other code loads a test file.
   "script-tests": ["linux-tests", "host-tests"],
-  server: SERVER_CHECKS,
-  desktop: DESKTOP_CHECKS,
+  "perf-gate": ["linux-tests", "perf-counters"],
+  server: SERVER_CHECKS, desktop: DESKTOP_CHECKS,
   // The Windows CUA job starts these the way the installed app does, then lends the PC's screen through them.
   "windows-computer-control": [...DESKTOP_CHECKS, "windows-cua"],
   "control-plane": ["control-plane"],
@@ -57,7 +57,7 @@ export const AREA_CHECKS = {
 /** Tests outside src/, scripts/ and electron/ that load a renderer file (beyond SRC_OUTSIDE_RENDERER) or read one by its
  * path; with them in "web-tests", a renderer change runs every test that can see it. */
 export const RENDERER_TESTS_ELSEWHERE = [
-  "server/app-settings/places.test.ts",
+  "server/app-settings/places.test.ts", "server/bot-change-frames.e2e.test.ts",
   "server/browser/chrome/host-setup.test.ts",
   "server/built-in-instances.test.ts",
   "server/cancelled-turn.e2e.test.ts",
@@ -289,7 +289,7 @@ export const VITEST_SUBSETS = {
   },
   "docs-tests": {
     part: "docs tests",
-    files: ["scripts/testing/analytics-docs.test.ts", "server/model-providers-docs.test.ts", "src/locales/vocabulary.test.ts"],
+    files: ["scripts/testing/analytics-docs.test.ts", "scripts/testing/rollback-docs.test.ts", "server/model-providers-docs.test.ts", "src/locales/vocabulary.test.ts"],
     shards: 1,
     nodeTests: false,
   },
@@ -319,9 +319,9 @@ export const DOCS = /^(?:[^/]+\.md|docs\/.+\.md|\.github\/FUNDING\.yml)$/;
 // The first matching rule names a path's area; a path no rule names can affect
 // anything. English is the source every test reads, so en.json is web.
 const AREAS = [
-  [DOCS, "docs"],
-  [/^(?:apps\/)?docs\//, "docs"],
+  [DOCS, "docs"], [/^(?:apps\/)?docs\//, "docs"],
   [/^scripts\/.+\.test\.[cm]?[jt]sx?$/, "script-tests"],
+  [/^scripts\/(?:perf-gate\/|bench-desktop\.ts$|testing\/bench-)/, "perf-gate"],
   [/^scripts\/ci-(?:scope|import-graph|linux-lanes)\.mjs$/, "ci-selection"],
   [/^\.github\/(?:workflows\/(?!ci\.yml$)[^/]+\.ya?ml|ISSUE_TEMPLATE\/[^/]+|CODEOWNERS|pull_request_template\.md|release\.yml)$/, "github"],
   [/^src\/locales\/(?:(?!en\.json$)[^/]+\.json|[^/]+\.test\.ts)$/, "locales"],
@@ -574,17 +574,13 @@ export function laneOf(event) {
   return "full";
 }
 
-// The slowest shard sets the run's length. Windows and macOS run only the e2e files that depend on their OS. A macOS
-// shard runs one file at a time: four took 24 minutes each on average in November 2026, and about one in eight hit
-// the 30-minute cap, so macOS runs five. The account runs five macOS jobs at a time; the full lane's other macOS jobs
-// (the smokes, browser identity and the browser driver) wait for a free one.
 export const VITEST_SHARDS = { "macos-latest": 5, "ubuntu-latest": 8, "windows-latest": 4 };
 
 // Test files at once on each platform's runner (OMB_VITEST_WORKERS, vite.config.ts): one for each of the 4 vCPU of a
 // Linux or Windows runner, which one file at a time leaves mostly idle. More Windows shards of fewer files would take
 // more of the account's runners for longer, since each job spends a minute and a half setting up, and the queue for a
 // runner is most of what a run waits for.
-export const VITEST_WORKERS = { "macos-latest": 1, "ubuntu-latest": 4, "windows-latest": 4 };
+export const VITEST_WORKERS = { "macos-latest": 2, "ubuntu-latest": 4, "windows-latest": 4 };
 const VITEST_WORKERS_LINUX = VITEST_WORKERS["ubuntu-latest"];
 
 /** The tests that only read the source, as vitest filters: static runs them on every run, before any runner is asked
@@ -593,7 +589,7 @@ export const SOURCE_GUARDS = [
   "src/locales/", "scripts/testing/file-size-ratchet.test.ts", "scripts/testing/index-route-ratchet.test.ts", "scripts/testing/store-read-ratchet.test.ts",
   "scripts/testing/tighten-ratchets.test.ts", "scripts/testing/comment-history.test.ts", "scripts/testing/lazy-server-modules.test.ts",
   "scripts/testing/duration-sequencer.test.ts", "scripts/testing/host-e2e.test.ts", "scripts/testing/ci-retry-list.test.ts",
-  "scripts/testing/workflow-permissions.test.ts", "scripts/testing/source-coverage-map.test.ts", "scripts/testing/dependency-advisories.test.ts", "src/lib/copy-text.guard.test.ts", "src/components/Select.guard.test.ts",
+  "scripts/testing/workflow-permissions.test.ts", "scripts/testing/source-coverage-map.test.ts", "scripts/testing/dependency-advisories.test.ts", "scripts/testing/phone-route-coverage.test.ts", "src/lib/copy-text.guard.test.ts", "src/components/Select.guard.test.ts",
 ];
 /** The tests of how CI picks its jobs, which static runs on every run too (its "Verify CI selection" step). */
 export const CI_TESTS = [

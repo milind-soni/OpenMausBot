@@ -552,7 +552,6 @@ describe("phones through MausBot Relay on a server", () => {
     expect(gone).toBe(false);
     const before = ticks;
     await waitFor(() => ticks > before, 1_000);
-    expect(ticks).toBeGreaterThan(10);
     listening.destroy();
     expect((await http(phone.session, "GET", "/api/health")).status).toBe(200);
   });

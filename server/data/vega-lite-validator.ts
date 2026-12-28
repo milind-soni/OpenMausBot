@@ -53,6 +53,23 @@ function refuseInlineData(node: unknown, path: string): void {
   }
 }
 
+/** `usermeta.embedOptions` is embedder input: vega-embed merges it over the options the app passes, so a spec could
+ * turn off `ast: true` and have its expressions compiled to code. */
+function refuseEmbedOptions(node: unknown, path: string): void {
+  if (Array.isArray(node)) {
+    node.forEach((item, i) => refuseEmbedOptions(item, `${path}[${i}]`));
+    return;
+  }
+  if (!isRecord(node)) return;
+  for (const [key, value] of Object.entries(node)) {
+    const here = path ? `${path}.${key}` : key;
+    if (key === "usermeta" && isRecord(value) && "embedOptions" in value) {
+      fail(`${here}.embedOptions: embedder options are not allowed in a chart spec`, 'Remove usermeta.embedOptions; the app sets its own embed options');
+    }
+    refuseEmbedOptions(value, here);
+  }
+}
+
 const silent = logger(None);
 
 export const validateVegaLite: VegaLiteValidator = async (input) => {
@@ -63,6 +80,7 @@ export const validateVegaLite: VegaLiteValidator = async (input) => {
   if (("mark" in spec || "layer" in spec) && spec.width === undefined) spec.width = "container";
 
   refuseInlineData(spec, "");
+  refuseEmbedOptions(spec, "");
 
   const validate = schemaValidator();
   if (!validate(spec)) fail(firstProblem(validate.errors));

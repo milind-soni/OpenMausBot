@@ -59,6 +59,7 @@ interface RoomTextMessageProps {
   /** Drawn again in a new language. */
   locale: string;
   localVoice: boolean;
+  timestampBelow: boolean;
 }
 
 /** Members are drawn by name and look, and spoken in their voice. */
@@ -86,6 +87,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
   canReact,
   phone,
   localVoice,
+  timestampBelow,
 }: RoomTextMessageProps) {
   const m = useLiveRow(threadId, row);
   const dispatch = useStoreDispatch(), store = useStoreRef();
@@ -144,6 +146,14 @@ export const RoomTextMessage = memo(function RoomTextMessage({
       {botText && viewRaw && <RawToggleAction active onToggle={() => setViewRaw(false)} className={messageActionClass} />}
       {botText && (speaking || speakReady(tts, speakerBot?.voice, localVoice)) && <SpeakButton text={botText} botId={speakerBot?.id} messageId={m.id} voiceId={speakerBot?.voice} playbackRate={speakerBot?.voicePlaybackRate ?? tts?.playbackRate ?? 1} tts={tts} localVoice={localVoice} className={cn(messageActionClass, speaking && "text-accent")} />}
     </MessageActions>
+  );
+  const timestamp = (
+    <span data-room-message-time
+      className={cn("select-none text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
+        timestampBelow ? "mt-0.5 px-1" : "self-end pb-1")}
+    >
+      {formatTime(m.at)}
+    </span>
   );
   return (
     <div {...{ [MESSAGE_ROW]: "" }} data-look={user ? "message-user" : "message-bot"} className={cn("group flex w-full flex-col has-[[data-shown=true]]:relative has-[[data-shown=true]]:z-20", user ? "items-end" : "items-start")}>
@@ -241,10 +251,9 @@ export const RoomTextMessage = memo(function RoomTextMessage({
           )}
         </div>
         {!tabled && botActions}
-        <span className="select-none self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden">
-          {formatTime(m.at)}
-        </span>
+        {!timestampBelow && timestamp}
       </div>
+      {timestampBelow && timestamp}
       {user && m.id.startsWith("optimistic-") && <SendStatus message={m} />}
       <ReactionChips threadId={threadId} message={m} bots={members} align={user ? "end" : "start"} canReact={canReact} />
       <ForkLinks kind="group" ownerId={groupId} threadId={threadId} messageId={m.id} phone={phone} />

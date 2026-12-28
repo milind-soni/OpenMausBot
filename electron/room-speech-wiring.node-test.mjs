@@ -16,7 +16,7 @@ function between(from, to) {
   assert.ok(start > 0 && end > start, from);
   return main.slice(start, end);
 }
-const wiring = between("const talk = installTalk({", 'ipcMain.handle("companion:state"');
+const wiring = between("const voicePrompt =", 'ipcMain.handle("companion:state"');
 const pages = between("function myCloud() {", "const updaterPageOffered =");
 /** How the home window opens a place (its `go`): My Cloud as home, and the window of another Cloud of the person's own. */
 const opening = between("function activateCloud(origin) {", "// Per-server microphone consent");

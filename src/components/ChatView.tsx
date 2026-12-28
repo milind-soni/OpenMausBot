@@ -3,12 +3,14 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { Monitor, Square, Webhook } from "lucide-react";
+import { AppWindow, Monitor, RotateCcw, Square } from "lucide-react";
+import { WebhookBubble } from "./WebhookBubble";
+import { Comparison } from "./comparison/Comparison";
 import { WorkingDots } from "@/components/WorkingIndicator";
 import { ChatBusyContext, CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "@/components/MessageActions";
 import { SendStatus } from "./SendStatus";
 import { ReactAction, ReactionChips } from "@/components/Reactions";
-import { QuickActionsInMenuContext, shareWorkItems, replyAndCopy, useBotMessageMenu, userMessageMenu } from "@/components/message-menu";
+import { ChangeAlerts } from "./routines/ChangeAlerts"; import { QuickActionsInMenuContext, shareWorkItems, replyAndCopy, useBotMessageMenu, userMessageMenu } from "@/components/message-menu";
 import { forkMessageItem, ForkLinks, useForkedMessages } from "@/components/ForkMessage";
 import { VersionSwitch } from "@/components/VersionSwitch";
 import { savesToTeamMemory, TEAM_MEMORY_ITEM, TeamMemorySavesContext } from "@/components/conversation-share/conversation-share";
@@ -17,18 +19,7 @@ import { localSystemVoiceActive } from "@/lib/local-voice";
 import { computerStartLine, useScreensWhile } from "@/lib/computer-start";
 import { rememberComputerPanelOpen } from "@/lib/computer-panel-focus";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
-import {
-  api,
-  currentTaskBot,
-  formatTime,
-  openThread,
-  visibleMessages,
-  type Bot,
-  type InstanceInfo,
-  type Message,
-  awayFromMainThread,
-  openBot,
-} from "@/state/store";
+import { api, currentTaskBot, formatTime, openThread, visibleMessages, type Bot, type InstanceInfo, type Message, awayFromMainThread, openBot } from "@/state/store";
 import { failedTurnCause } from "@/lib/failed-turn";
 import { ErrorRow, FailedTurnRow } from "./FailedTurnRow";
 import { isPureLeakedSystemHarnessMessage, stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard.ts"; import { splitChangeList } from "../../shared/check-work.ts";
@@ -44,6 +35,7 @@ import { lastRequests } from "@/lib/automation-note"; import { useRunAgain, type
 import { regenerateTarget, showWorkingDots } from "@/lib/turn-tail";
 import { lastNonReceipt } from "@/lib/receipts";
 import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, StreamingReplyContext, streamedReply, useHasLiveReply, useLiveRow, useLiveTranscriptLayout } from "@/state/live-reply"; import { useTurnNow } from "./NowCard"; import { RoutineExecutionBanner } from "./RoutineExecutionBanner";
+import { laterBotText } from "@/lib/steer-caption"; import { SteerNote } from "./SteerNote";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { LiveToolsContext, useLiveToolIds } from "@/hooks/use-live-tool-ids";
 import { VoiceNoteBubble, type VoiceNoteAttachment } from "./VoiceNoteBubble";
@@ -81,6 +73,8 @@ import { ModelPicker } from "./ModelPicker"; import { UpgradeCardSlot } from "./
 import { useHeaderFade } from "@/lib/use-header-fade"; import { ChatHeaderMenu, ChatMoreMenu } from "./ChatMoreMenu"; import { sharedDepartmentName, TeamOwnHelperHeader, TeamPrivateFirstLine, TeamPrivateHeader, TeamSharedHeader } from "./TeamPrivateChatsLine"; import { ownChatStarted } from "@/state/team-chats"; import { teamsBot } from "@/state/team-side"; import { isNewChatThread } from "@/state/new-chat"; import { NewChatUnsent } from "./NewChatUnsent";
 import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { CitationSelectionToolbar, SentCitations } from "./CitationUI";
+import { ProgressVoice } from "./ProgressVoice";
+import { turnMilestones } from "@/lib/turn-milestones";
 import { SpeakButton, speakReady } from "./SpeakButton";
 import { CallOverlay } from "./CallView";
 import { LiveCallBar } from "./LiveCallBar";
@@ -107,7 +101,7 @@ import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import 
 import { useUnreadDivider } from "@/hooks/use-unread-divider"; import { useTabsFrameOnRoot } from "@/hooks/use-tabs-frame-on-root";
 import { NewMessagesDivider } from "./NewMessagesDivider";
 import { unreadMessageIds } from "@/lib/unread-divider"; import { UnreadContextOverlay } from "./UnreadContextOverlay";
-import { addCitationToDraft, useReplyDraft } from "@/lib/drafts";
+import { addCitationToDraft, appendComposerDraft, useReplyDraft } from "@/lib/drafts";
 import { botLineText, localDay, transcriptLookups, type TranscriptLookups } from "@/lib/transcript-derivations"; import { DaySeparator } from "./DaySeparator"; import { MediaRow } from "./MediaCard"; import { workingFileStrips } from "@/lib/media-card"; import { TranscriptImageQueueProvider } from "./TranscriptImageQueue";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
 import { useTeamShell } from "@/lib/team-shell"; import { useOnline } from "@/lib/use-online"; import { TeamChatHeader } from "./team/TeamChatHeader"; import { TeamGreeting } from "./team/TeamGreeting"; import { BotPaused } from "./team/BotPaused"; import { TeamLimit } from "./team/TeamLimit"; import { useTeamLimit } from "@/lib/team-limit"; import { isBotHeld } from "@/lib/bot-pause"; import { botSpeaker, Said, saidLines, voiceOf } from "./team/Said"; import { EmptyChat } from "./ChatEmptyState"; import { ChatWelcomeHead, ChatWelcomeStarters, NO_ROWS, useChatWelcome, WELCOME_DOCK } from "./ChatWelcome";
@@ -143,11 +137,11 @@ const Bubble = memo(function Bubble({
   onRegenerate,
   replyTarget,
   onReply,
-  forked = false, earlierRound, fixListOpen, fileGroup,
+  forked = false, earlierRound, fixListOpen, fileGroup, steerContinued = false,
 }: {
   message: Message;
   /** A conversation was forked from this message. */
-  forked?: boolean; /** Check before done sent this answer back for fixing in this round: it shows as one line until opened. */ earlierRound?: number; /** Set on a line of that fix, whose list of changes is hidden: whether an earlier line left the list open. */ fixListOpen?: boolean; /** The files-only lines this one draws as one card, itself first. */ fileGroup?: readonly Message[];
+  forked?: boolean; /** Check before done sent this answer back for fixing in this round: it shows as one line until opened. */ earlierRound?: number; /** Set on a line of that fix, whose list of changes is hidden: whether an earlier line left the list open. */ fixListOpen?: boolean; /** The files-only lines this one draws as one card, itself first. */ fileGroup?: readonly Message[]; steerContinued?: boolean;
   emerging?: boolean;
   eagerAttachments?: boolean;
   /** Simple mode: this bubble meets the one above (or below) in its sender's group. */
@@ -190,7 +184,7 @@ const Bubble = memo(function Bubble({
     voiceId, playbackRate,
     tts,
     localVoice,
-    canSpeak: message.kind === "text" && !peer && !shell,
+    canSpeak: message.kind === "text" && !peer && !shell, canWatch: message.kind === "text" && message.role === "bot" && !peer,
     viewRaw,
     onToggleRaw: () => setViewRaw((raw) => !raw),
     onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at },
@@ -254,6 +248,16 @@ const Bubble = memo(function Bubble({
   };
   const togglePin = () =>
     dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } });
+  const draftId = `bot:${botId}:${threadId}`;
+  if (!user && !peer && !shell && onReply && canReact && message.kind === "text" && !isLiveReply(message) && text.trim()) {
+    botMenu.push({
+      key: "result-page", label: t("result.page"), icon: <AppWindow size={17} />, idleOnly: true,
+      onSelect: () => {
+        onReply(message);
+        appendComposerDraft(draftId, t("result.pageDraft"));
+      },
+    });
+  }
   const botActions = !user && (
     <MessageActions side="bot" time={shell || !timeBelow ? formatTime(message.at) : undefined} forceOpen={viewRaw || speaking} menu={[...(quickInMenu ? quick(text) : []), ...botMenu, ...shareWork, ...forkAction]} contextItems={quickInMenu ? undefined : quick(text)}>
       {!quickInMenu && onReply && <ReplyAction onReply={() => onReply(message)} />}
@@ -275,6 +279,10 @@ const Bubble = memo(function Bubble({
             side={mine ? "user" : "bot"} className={mine ? undefined : "order-1"} time={shell ? formatTime(message.at) : undefined} contextItems={quickInMenu ? undefined : quick(visibleText)}
             menu={[
               ...(quickInMenu ? quick(visibleText) : []),
+              ...(!team && mine && onReply && canReact && !webhookView && message.kind === "text" && visibleText.trim() ? [{
+                key: "reuse-text", label: t("result.reuse"), icon: <RotateCcw size={17} />,
+                onSelect: () => appendComposerDraft(draftId, visibleText),
+              }] : []),
               ...userMessageMenu({
                 messageId: message.id, save: botMenu.filter((item) => item.key === TEAM_MEMORY_ITEM),
                 onEdit: onStartEdit && !speaker && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
@@ -321,19 +329,7 @@ const Bubble = memo(function Bubble({
             </div>
           )}
           {user && webhookView ? (
-            <div className="min-w-[300px] max-w-[520px]">
-              <div className="flex items-center gap-2 border-b border-accent/15 bg-accent/[0.055] px-4 py-2.5 text-[12px] font-medium text-accent">
-                <Webhook size={13} />
-                <span>{webhookView.app ? t("chat.appTask", { source: webhookView.app }) : t("chat.webhookTask")}</span>
-              </div>
-              <div className="chat-text px-4 py-3 whitespace-pre-wrap">{webhookView.task}</div>
-              {webhookView.payload && (
-                <details className="border-t border-hairline/30 bg-inset/25 px-4 py-2.5 text-[12px] text-ink-secondary">
-                  <summary className="cursor-pointer select-none hover:text-ink">{t("chat.viewPayload")}</summary>
-                  <pre className="mt-2 max-h-48 overflow-auto rounded-lg border border-hairline/25 bg-black/25 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-secondary">{webhookView.payload}</pre>
-                </details>
-              )}
-            </div>
+            <WebhookBubble webhookView={webhookView} />
           ) : user ? (
             <>
               {attachments && attachments.images.length + attachments.files.length > 0 && <AttachmentGallery images={attachments.images} files={attachments.files} message={{ threadId, messageId: message.id }} wholePictures={pickPictures(message.pointed)} eager={eagerAttachments} className={!visibleText ? "mb-0" : undefined} />}
@@ -348,6 +344,7 @@ const Bubble = memo(function Bubble({
                   <ThreadRefText text={visibleText} peers={mentionPeers} />
                 </div>
               )}
+              {mine && visibleText.includes("| Stay | Check-in |") && <Comparison text={visibleText} draftId={onReply && canReact ? draftId : undefined} />}
               {cited && <SentCitations
                 citations={cited.citations}
                 onNavigate={async (citation: CitationAttachment) => {
@@ -357,9 +354,7 @@ const Bubble = memo(function Bubble({
                 }}
               />}
               {message.steered && (!shell || message.steerUnconfirmed) && (
-                <div className="mt-1 text-[12px] leading-4 text-ink-tertiary">
-                  {message.steerUnconfirmed ? t("chat.notice.steerUnconfirmed") : t("chat.sentMidTurn")}
-                </div>
+                <SteerNote message={message} continued={steerContinued} />
               )}
               {message.quickModel && <QuickModelNote model={message.quickModel} />}
               <UserLineNote message={message} />
@@ -384,6 +379,7 @@ const Bubble = memo(function Bubble({
                 </div>
               )}
               {fileGroup ? <AttachedFilesCard threadId={threadId} messages={fileGroup} eager={eagerAttachments} /> : !group && generatedPaths.length + linkedFiles.length > 0 && <AttachmentGallery images={generatedPaths} files={linkedFiles} originals={attached.originals} message={{ threadId, messageId: message.id }} className={text ? undefined : "mb-0"} eager={eagerAttachments} />}
+              {!peer && !viewRaw && !isLiveReply(message) && /stay|hotel|lodging/i.test(text) && <Comparison text={text} draftId={onReply && canReact && !shell ? draftId : undefined} />}
               {split ? (
                 <ConversationalReply simple={simple} join={join} segments={reply.segments} firstNew={reply.firstNew} citation={{ messageId: message.id, botId, threadId }}
                   renderSegment={(segment, start) => <ChatMarkdown text={segment} sourceStart={start} mentionPeers={mentionPeers} mentionPerson={mentionPerson} message={{ threadId, messageId: message.id }} delivered={group?.delivered} originals={group?.originals} />} />
@@ -579,6 +575,7 @@ const MessagesList = memo(function MessagesList({
                   onRegenerate={m.id === lastBotTextId && !m.automation && canRetryLast ? onRegenerate : undefined}
                   replyTarget={lookups.replyTarget(m)}
                   onReply={onReply} forked={forked.has(m.id)} earlierRound={earlier.get(m.id)} fixListOpen={fixes.get(m.id)} fileGroup={item.kind === "files" ? item.messages : undefined}
+                  steerContinued={m.steered ? laterBotText(transcript, m.id) : false}
                 />
               ));
             }
@@ -706,7 +703,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
 
   const lastMessage = lastNonReceipt(messages);
   const live = useTurnLive(bot.threadId), now = useTurnNow(bot, messages, lastMessage, live, advanced), awaiting = useAwaitingTurn(bot.threadId, lastMessage, Boolean(bot.busy));
-  const toolInFlight = (lastMessage?.kind === "activity" && lastMessage.tool?.ok === undefined) || Boolean(live.status && live.status.activity !== "thinking" && live.status.activity !== "reply");
+  const progress = useMemo(() => turnMilestones(messages, live.turnId, live.status, lastMessage), [messages, live.turnId, live.status, lastMessage]);
   // The mascot and its status line show from the send and stay for the whole turn; only its end hides them, never a timer.
   const waiting = bot.busy ? bot.activity !== "waiting-on-you" && showWorkingDots(bot.busy, lastMessage, undefined, live.ended) : awaiting;
   const wasWaiting = useRef(false);
@@ -720,7 +717,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     poppingTimer.current = null;
     wasWaiting.current = false;
     setPopping(null);
-  }, [bot.id]);
+  }, [bot.id, bot.threadId]);
   useEffect(() => {
     wasWaiting.current = waiting;
   }, [waiting]);
@@ -793,6 +790,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           {/* One pill everywhere: Advanced keeps its rename pencil, its memory mark that opens Memory and the Chief badge
               beside it, where a button may sit that could not sit inside the pill's own button. */}
           <ChatHeadPill
+            allowPhoneHandoff={!isNewChatThread(bot.threadId) && simpleDesktop && !remoteClient && messages.length > 0 && !bot.switchingTo && !isPlaceId(bot.id)}
             bot={bot} switcher={!inForkPanel} memoryAlert={advanced ? null : memoryAlert} activityDot={simpleHead}
             avatar={headAvatar}
             privacy={!simpleHead ? null : privateChat ? { kind: "private" } : ownHelper ? { kind: "ownHelper" } : sharedChat && team ? { kind: "shared", team: team.name, onlyPeopleAdded: bot.onlyPeopleAdded, department: sharedDepartmentName(bot), plusPeople: bot.departmentPlusPeople, sharedWith: currentTask?.sharedWith?.name } : null}
@@ -894,7 +892,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
           ) : null}
           {!welcome && windowedMessages.length === 0 && !bot.busy && (!shell ? <EmptyChat bot={bot} /> : !bot.awaitingThreadSnapshot && (sharedChat ? <Said who={botSpeaker(bot, { botId: bot.id, name: bot.name })} opens><TeamGreeting botId={bot.id} canAsk={mayWrite} /></Said> : <TeamGreeting botId={bot.id} canAsk={mayWrite} onlyYou={privateChat && teamsBot(bot)} />))}
-          <ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}><TranscriptImageQueueProvider threadId={bot.threadId} messages={chatMessages}>
+          <ChangeAlerts bot={bot} enabled={mayWrite && !remoteClient && !shell}><ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}><TranscriptImageQueueProvider threadId={bot.threadId} messages={chatMessages}>
             <MessagesList
               messages={welcome ? NO_ROWS : windowedMessages} drawFrom={drawFrom} named={shell && sharedChat}
               transcript={messages}
@@ -917,7 +915,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               onRegenerate={regenerate}
               onReply={stopped ? undefined : selectReply}
             />
-          </TranscriptImageQueueProvider></PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider><InboxFoot bot={bot} />
+          </TranscriptImageQueueProvider></PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider></ChangeAlerts><InboxFoot bot={bot} />
           {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
           {laterCount > 0 && (
             <div className="flex justify-center">
@@ -941,7 +939,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             avatar={
               <BotAvatar
                 bot={bot}
-                state={shell || toolInFlight ? "working" : "thinking"}
+                state={popping && lastMessage?.turnTerminal ? "happy" : shell ? "working" : progress.face}
                 size={advanced ? 36 : 28}
                 forward={false}
                 lookAround={1}
@@ -953,9 +951,11 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             label={teammatesWorking ? t("chat.teammatesWorking") : sharedRun.label}
             visible={presenceVisible} threadId={bot.threadId}
             {...now}
+            milestones={waiting && !shell ? progress.summary : undefined}
+            voice={waiting && !shell && mayWrite && speakReady(tts, bot.voice, localVoice) ? <ProgressVoice key={bot.threadId} bot={bot} text={progress.speech} tts={tts} localVoice={localVoice} /> : undefined}
             phrases={teammatesWorking ? undefined : now.phrases}
             seed={`${bot.id}:${bot.threadId ?? ""}:${busySince ?? ""}`}
-            answering={popping !== null}
+            answering={popping !== null && (!waiting || lastMessage?.turnTerminal === true)}
             since={busySince} reserve={shell || windowedMessages.length > 0}
           />{presenceVisible && sharedRun.line}{isNewChatThread(bot.threadId) && <NewChatUnsent botId={bot.id} />}
         </div>
