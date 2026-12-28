@@ -11961,7 +11961,7 @@ const privateRecords = createPrivateRecords({ visibleFor: (auth) => visibleTo(vi
   canSee: (auth) => { const visible = visibleTo(viewerFor(auth)); return (threadId) => visible.thread(threadId); }, rowFor: privateRecords.usageRow,
 }));
 ROUTES.push(createThreadModelRoutes({
-  bot: (id) => store.bot(id),
+  bot: (id) => store.bot(id), forgetRestores: (ids) => limitFailovers.forget(ids),
   busy: (botId, threadId) => threadBusy(botId, threadId),
   follow: (botId, threadIds) => store.followBotModel(botId, threadIds, (from, to) => hostedModels?.resetTask(from, to) ?? {}),
   mayChangeModel: (auth) => !CLOUD_HOME || cloudOwnerSession(auth),

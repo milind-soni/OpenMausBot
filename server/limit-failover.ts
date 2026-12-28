@@ -241,8 +241,9 @@ export class LimitFailovers {
     return changed;
   }
 
-  forget(threadId: string): false {
-    const kept = this.rows.filter((row) => row.threadId !== threadId);
+  forget(threadIds: string | readonly string[]): false {
+    const ids = new Set(typeof threadIds === "string" ? [threadIds] : threadIds);
+    const kept = this.rows.filter((row) => !ids.has(row.threadId));
     if (kept.length !== this.rows.length) {
       this.rows = kept;
       this.save();

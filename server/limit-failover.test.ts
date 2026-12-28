@@ -98,6 +98,22 @@ describe("LimitFailovers", () => {
     return { failovers, deps, notes, switched, state, at: (next: number) => { now = next; } };
   }
 
+  it("keeps a switch to the bot default even when it later matches the retry target", () => {
+    const f = fixture();
+    for (const threadId of ["t", "other", "busy"]) {
+      f.failovers.record({ botId: "scout", threadId, from, to, resetsAt: NOW + HOUR, at: NOW });
+    }
+    const next = { instanceId: "third", model: "other" };
+    f.failovers.retarget("scout", "t", to, next);
+    f.failovers.forget(["t", "other"]);
+    f.state.current = next;
+    f.at(NOW + HOUR + 1);
+    const restarted = new LimitFailovers(f.deps);
+    expect(restarted.restore("scout", "t")).toBe(false);
+    expect(restarted.list().map(row => row.threadId)).toEqual(["busy"]);
+    expect(f.switched).toEqual([]);
+  });
+
   it("restores the original engine after a generic startup retry and restart", () => {
     const f = fixture();
     f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
