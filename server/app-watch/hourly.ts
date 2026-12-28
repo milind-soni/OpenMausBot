@@ -1,0 +1,60 @@
+// The check that finds what no event told of, and all there is for an app without events.
+import { appOf, errorName, sameAccount, type Context, type Row } from "./context.ts";
+import type { Check, Happening } from "./types.ts";
+
+const HOUR = 60 * 60_000;
+const OVERLAP_MS = 10 * 60_000;
+const AT_ONCE = 100;
+
+/** `take` stores what was found together with how far that got. */
+export async function checkAccounts(ctx: Context, take: (found: readonly Happening[], next: Check) => void): Promise<void> {
+  const rows = accountsNow(ctx);
+  await Promise.all(ctx.state.get().checks.map(async (check) => {
+    const { good, page } = check, now = ctx.now();
+    const row = rows.find((one) => sameAccount(one, check) && ctx.able(one));
+    if (!row || !(page || good > now || now - good >= HOUR)) return;
+    try {
+      const { happenings, more } = await appOf(row).since(ctx.reads(row), check.app, check.accountId, Math.max(check.began, Math.min(good, now) - OVERLAP_MS), AT_ONCE, page?.until);
+      // Switched off, or nobody listens there any more.
+      if (!ctx.deps.on() || !ctx.state.get().checks.includes(check)) return;
+      const { page: _page, ...rest } = check, startedAt = page?.startedAt ?? now;
+      const oldest = Math.min(...happenings.map((one) => one.at));
+      take(happenings, more && happenings.length
+        // At least a second further back each time, however many came in that second.
+        ? { ...rest, page: { until: Math.min(oldest, (page?.until ?? Infinity) - 1_000), startedAt } }
+        : { ...rest, good: startedAt });
+    } catch (error) {
+      console.warn(`app watch: checking ${check.app} failed: ${errorName(error)}`);
+    }
+  }));
+}
+
+/** Who listens now, and their accounts. */
+function listening(ctx: Context) {
+  const { watches, followed } = ctx.live();
+  const rows: Row[] = [...watches.filter((one) => one.state === "on"), ...followed.filter(ctx.open)];
+  return { rows, accounts: rows.filter((row, i) => rows.findIndex((other) => sameAccount(row, other)) === i) };
+}
+
+function saveChecks(ctx: Context, next: Check[]): void {
+  const { checks } = ctx.state.get();
+  if (next.length !== checks.length || next.some((one) => !checks.includes(one))) ctx.change((data) => ({ ...data, checks: next }));
+}
+
+/** Every account that is listened to gets its check. */
+function accountsNow(ctx: Context): Row[] {
+  const { rows, accounts } = listening(ctx), now = ctx.now();
+  saveChecks(ctx, accounts.map(({ app, accountId }): Check => {
+    const known = ctx.state.get().checks.find((one) => sameAccount(one, { app, accountId }));
+    if (known?.good) return known;
+    const began = known ? now : Math.min(now, ...rows.filter((row) => sameAccount(row, { app, accountId })).map((row) => row.startedAt ?? now));
+    return { app, accountId, began, good: began };
+  }));
+  return rows;
+}
+
+/** While the setting is off: what comes now is never read, also later. */
+export function pauseChecks(ctx: Context): void {
+  const { checks } = ctx.state.get();
+  saveChecks(ctx, listening(ctx).accounts.map(({ app, accountId }) => checks.find((one) => sameAccount(one, { app, accountId }) && !one.good) ?? { app, accountId, began: 0, good: 0 }));
+}

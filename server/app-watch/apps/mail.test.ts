@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Happening } from "../types.ts";
+import type { EmailHeader } from "../../connected-reads.ts";
+import type { AppReads, Happening } from "../types.ts";
 import { watchedApp } from "./index.ts";
 import { mailFacts } from "./mail.ts";
 
@@ -94,5 +95,44 @@ describe("the mail app", () => {
   it("neverNews: an automated sender or list mail inside a followed conversation is news", () => {
     expect(mail.neverNews(happening({ from: "no-reply@shop.com" }), [], true)).toBe(false);
     expect(mail.neverNews(happening({ bulk: true }), [], true)).toBe(false);
+  });
+
+  const header = (id: string, more: Partial<EmailHeader> = {}): EmailHeader => ({ id, threadId: `t-${id}`, at: 5, from: "Ana <ana@x.com>", subject: "Offer", preview: "Hello", ...more });
+  const reads = (more: Partial<AppReads>) => more as AppReads;
+
+  it("names the app, and who wrote", () => {
+    expect([mail.name("gmail"), mail.name("outlook")]).toEqual(["Gmail", "Outlook"]);
+    expect(['"Dana, Acme" <d@x.com>', "Dana <d@x.com>", "<d@x.com>", "d@x.com"].map(mail.who)).toEqual(["Dana, Acme", "Dana", "d@x.com", "d@x.com"]);
+  });
+
+  it("reads a message as text, with what its headers say only when there are any", async () => {
+    const list = [{ name: "List-Id", value: "<news>" }];
+    expect(await mail.read(reads({ gmailMail: async () => ({ body: "<p>Hi <b>you</b></p>", headers: list }) }), happening())).toMatchObject({ body: expect.stringMatching(/Hi\s+you/), bulk: true, automatic: false });
+    expect(await mail.read(reads({ outlookMail: async () => ({ body: "Hi", headers: [] }) }), happening({ app: "outlook" }))).toEqual({ body: "Hi" });
+    expect(await mail.read(reads({ gmailMail: async () => null }), happening())).toBeNull();
+  });
+
+  it("knows the person's own messages in a Gmail thread, and leaves drafts out", async () => {
+    const gmail = reads({
+      address: async () => "me@x.com",
+      gmailThread: async () => ({ messages: [{ id: "a", at: 1, from: "ana@x.com" }, { id: "b", at: 2, from: "me@x.com" }, { id: "c", at: 3, from: "me@x.com", draft: true }], sent: [header("d", { threadId: "t1", at: 4 })] }),
+    });
+    expect(await mail.own(gmail, "gmail")).toEqual(["me@x.com"]);
+    expect(await mail.conversation(gmail, "gmail", "t1", 0)).toEqual([{ id: "a", at: 1, mine: false }, { id: "b", at: 2, mine: true }, { id: "d", at: 4, mine: true }]);
+  });
+
+  it("puts an Outlook conversation together from the inbox and the sent folder", async () => {
+    const outlook = reads({ outlookFolder: async (folder) => ({ emails: folder === "inbox" ? [header("in", { threadId: "c1" }), header("other")] : [header("out", { threadId: "c1", at: 6 })], more: false }) });
+    expect(await mail.conversation(outlook, "outlook", "c1", 0)).toEqual([{ id: "in", at: 5, mine: false }, { id: "out", at: 6, mine: true }]);
+    expect(await mail.own(outlook, "outlook")).toEqual([]);
+  });
+
+  it("lists new mail for the hourly check, and says that its headers are not known", async () => {
+    const asked: unknown[][] = [];
+    const page = async (...args: unknown[]) => { asked.push(args); return { emails: [header("m1")], more: true }; };
+    const found = await mail.since(reads({ emails: page }), "gmail", "ca_1", 1, 10, 9);
+    expect(found).toEqual({ more: true, happenings: [{ eventId: "check:m1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t-m1", from: "Ana <ana@x.com>", title: "Offer", preview: "Hello", at: 5 }] });
+    await mail.since(reads({ outlookFolder: page as AppReads["outlookFolder"] }), "outlook", "ca_2", 1, 10);
+    expect(asked).toEqual([[1, 10, 9], ["inbox", 1, 10, undefined]]);
   });
 });

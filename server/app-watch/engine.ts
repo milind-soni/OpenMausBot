@@ -1,0 +1,249 @@
+import { randomUUID } from "node:crypto";
+
+import type { AppEventWatch, AppEventWatches } from "../app-trigger-watches.ts";
+import { clip } from "../host/text-clip.ts";
+import { serverLine } from "../server-lines.ts";
+import { watchedApp } from "./apps/index.ts";
+import { appOf, createContext, errorName, keyOf, rowOf, type AppWatchDeps, type Row } from "./context.ts";
+import { checkAccounts, pauseChecks } from "./hourly.ts";
+import { nextMorning } from "./hours.ts";
+import { createFollowUps, nextFollowUp } from "./quiet.ts";
+import { tellRoundups } from "./roundup.ts";
+import { listenerFor } from "./sift.ts";
+import { seenKey, type WatchState } from "./state.ts";
+import { goesOut, tellBatch, type Heard } from "./tell.ts";
+import type { Check, Followed, Happening, Item, SentMail } from "./types.ts";
+
+export type { AppWatchDeps } from "./context.ts";
+
+const GATHER_MS = 10_000;
+const BATCH = 10;
+const WORDS_MAX = 300;
+
+export interface AppWatchEngine extends AppEventWatches {
+  readonly state: WatchState;
+  sent(botId: string, threadId: string, mails: SentMail[]): void;
+  /** Once a minute. */
+  tick(): Promise<void>;
+  /** Whether a bot watches this whole account. */
+  watches(app: string, accountId: string): boolean;
+  /** Something is on its way to the person: a Cloud must stay awake. */
+  working(): boolean;
+  /** When a sleeping Cloud is needed again. */
+  nextWakeAt(): number | null;
+  forgetBot(botId: string): void;
+  forgetThread(threadId: string): void;
+}
+
+/** Tells a person what matters in the apps their bots watch. It never sends anything itself. */
+export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
+  const ctx = createContext(deps);
+  const { state, now } = ctx;
+  const followUps = createFollowUps(ctx);
+  let running: Promise<void> | undefined;
+  let again = false;
+  let timerAt: number | undefined;
+
+  const warn = (what: string, error: unknown) => console.warn(`app watch: ${what}: ${errorName(error)}`);
+
+  function arm(): void {
+    if (timerAt !== undefined && timerAt > now() && timerAt <= now() + GATHER_MS) return;
+    timerAt = now() + GATHER_MS;
+    deps.schedule(GATHER_MS, () => { timerAt = undefined; return pass(); });
+  }
+
+  /** The one way in, for events and for the hourly check: throws, with nothing stored, when it cannot be saved. */
+  function take(found: readonly Happening[], checked?: Check): void {
+    const live = ctx.live(), keys: string[] = [], items: Item[] = [];
+    for (const raw of found) {
+      const happening = { ...raw, at: raw.at || now(), from: clip(raw.from, WORDS_MAX), title: clip(raw.title, WORDS_MAX) };
+      const key = seenKey(happening), listener = listenerFor(live, happening);
+      if (!listener || state.seen(happening) || keys.includes(key)) continue;
+      const row = rowOf(listener);
+      // An event for a bot that may not work now is left to the hourly check, which goes on from where it stopped.
+      if (checked ? "watch" in listener && happening.at < (row.startedAt ?? 0) : !ctx.able(row)) continue;
+      keys.push(key);
+      if (!appOf(row).neverNews(happening, ctx.knownOwn(row), "followed" in listener)) items.push({ happening, stage: "waiting", since: now() });
+    }
+    if (!keys.length && !checked) return;
+    ctx.change((data) => ({
+      ...data, items: [...data.items, ...items], seen: [...data.seen, ...keys],
+      checks: checked ? data.checks.map((one) => (one.app === checked.app && one.accountId === checked.accountId ? checked : one)) : data.checks,
+    }));
+    if (items.length) arm();
+  }
+
+  const gathered = (item: Item) => item.since + GATHER_MS <= now() || item.since > now();
+
+  /** What is to be handled now, by watch or by the chat whose conversations it belongs to. */
+  function groups(skip: (item: Item, group: string) => boolean = () => false): Map<string, Heard[]> {
+    const live = ctx.live(), all = new Map<string, Heard[]>();
+    for (const item of live.items) {
+      if (item.stage === "roundup" || (item.stage === "held" && !goesOut(ctx, item.due))) continue;
+      const listener = listenerFor(live, item.happening);
+      if (!listener || !ctx.able(rowOf(listener))) continue;
+      const row = rowOf(listener), group = "watch" in listener ? row.id : JSON.stringify([row.threadId, row.app]);
+      if (!skip(item, group)) all.set(group, [...(all.get(group) ?? []), { item, ...listener }]);
+    }
+    return all;
+  }
+
+  async function tellNews(): Promise<void> {
+    const tried = new Set<string>(), silent = new Set<string>(), turns = new Map<string, number>();
+    for (;;) {
+      const ready = [...groups((item, group) => tried.has(keyOf(item)) || silent.has(group))]
+        .filter(([, heard]) => heard.some(({ item }) => item.stage === "held" || gathered(item)))
+        .map(([group, heard]) => ({ group, heard, botId: (heard[0]!.watch ?? heard[0]!.followed)!.botId }))
+        .sort((a, b) => (turns.get(a.botId) ?? 0) - (turns.get(b.botId) ?? 0));
+      if (!ready.length) return;
+      const { group, heard, botId } = ready[0]!, batch = heard.slice(0, BATCH);
+      for (const { item } of batch) tried.add(keyOf(item));
+      turns.set(botId, (turns.get(botId) ?? 0) + 1);
+      try {
+        if (await tellBatch(ctx, batch) === "unanswered") silent.add(group);
+      } catch (error) {
+        warn(`news for ${botId} waits`, error);
+      }
+    }
+  }
+
+  /** The person's setting is off: what waited is dropped, and what comes meanwhile is never told. */
+  function rest(): void {
+    if (state.get().items.length || state.get().sending) ctx.change(({ sending: _sending, ...data }) => ({ ...data, items: [] }));
+    pauseChecks(ctx);
+  }
+
+  /** Drops what belongs to a bot or a chat that is gone, and items nobody listens for any more. */
+  function sweep(): void {
+    const data = state.get(), live = ctx.live();
+    const items = live.items.filter((item) => listenerFor(live, item.happening));
+    if (live.watches.length === data.watches.length && live.followed.length === data.followed.length && items.length === data.items.length) return;
+    ctx.change((current) => ({ ...current, watches: live.watches, followed: live.followed, items }));
+  }
+
+  async function work(): Promise<void> {
+    if (!deps.on()) return rest();
+    ctx.recover();
+    sweep();
+    for (const [what, step] of [["news", tellNews], ["roundups", () => tellRoundups(ctx)], ["the hourly check", () => checkAccounts(ctx, take)], ["follow-ups", followUps]] as const) {
+      if (!deps.on()) return;
+      try { await step(); } catch (error) { warn(`${what} failed`, error); }
+    }
+    if ([...groups().values()].flat().some(({ item }) => item.stage === "waiting" && !gathered(item))) arm();
+  }
+
+  /** One at a time: a call during a pass makes it go round once more. */
+  function pass(): Promise<void> {
+    if (running) {
+      again = true;
+      return running;
+    }
+    running = (async () => {
+      do {
+        again = false;
+        try { await work(); } catch (error) { warn("a pass stopped", error); }
+      } while (again);
+    })().finally(() => { running = undefined; });
+    return running;
+  }
+
+  /** Stores or renews one follow; undefined when this email is not followed. */
+  function follow(botId: string, threadId: string, mail: SentMail): Followed | undefined {
+    const accountId = deps.accountId(botId, mail.app, mail.account);
+    if (accountId === null) return undefined;
+    const { app, to, subject: title, conversationId: subjectId } = mail;
+    const row = { botId, threadId, app, accountId, ...(subjectId ? { subjectId } : {}), to, title: clip(title, WORDS_MAX), startedAt: now() };
+    if (onlyMine(to, ctx.knownOwn({ app, accountId }))) return undefined;
+    const known = state.get().followed.find((one) => one.botId === botId && one.app === app && one.accountId === accountId && one.subjectId === subjectId
+      && (subjectId !== undefined || (one.title === row.title && one.to.join() === to.join())));
+    const next: Followed = { ...row, id: known?.id ?? randomUUID(), ...(known?.followUpAt === undefined ? {} : { followUpAt: known.followUpAt }), ...(known && !to.length ? { to: known.to } : {}), ...(known && !title ? { title: known.title } : {}) };
+    ctx.change((data) => ({ ...data, followed: [...data.followed.filter((one) => one.id !== next.id), next] }));
+    return next;
+  }
+  const onlyMine = (to: readonly string[], own: readonly string[]) => to.length > 0 && to.every((address) => own.includes(address));
+
+  /** Says once in a chat that its emails are followed. */
+  async function greet(one: Followed): Promise<void> {
+    const own = await ctx.own(one).catch(() => []);
+    if (onlyMine(one.to, own)) {
+      ctx.change((data) => ({ ...data, followed: data.followed.filter((other) => other.id !== one.id) }));
+      deps.watchesChanged();
+      return;
+    }
+    if (!ctx.able(one) || !state.get().followed.some((other) => other.id === one.id) || deps.store.messagesFor(one.threadId).some((message) => message.appFollow)) return;
+    deps.store.appendMessage(one.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(), "watch.card.following"), ok: true }, appFollow: { id: one.id } });
+  }
+
+  const forgets = (forget: () => void) => {
+    try {
+      forget();
+    } catch (error) {
+      // The next pass drops what is left, once it can be saved.
+      warn("not forgotten yet", error);
+    }
+  };
+
+  return {
+    state,
+    tick: pass,
+
+    wanted() {
+      if (!deps.on()) return [];
+      const { watches, followed } = ctx.live(), wanted: AppEventWatch[] = [];
+      const add = ({ botId, app, accountId }: Row, conversations: string[] | null) => {
+        for (const { event, config } of watchedApp(app)?.events(app) ?? []) wanted.push({ botId, app, event, accountId, config, conversations });
+      };
+      const whole = watches.filter((one) => one.state === "on");
+      for (const watch of whole) add(watch, null);
+      const byAccount = new Map<string, Followed[]>();
+      for (const one of followed) {
+        if (!ctx.open(one) || one.subjectId === undefined || whole.some((watch) => watch.botId === one.botId && watch.app === one.app && watch.accountId === one.accountId)) continue;
+        const key = JSON.stringify([one.botId, one.app, one.accountId]);
+        byAccount.set(key, [...(byAccount.get(key) ?? []), one]);
+      }
+      for (const all of byAccount.values()) add(all[0]!, [...new Set(all.map((one) => one.subjectId!))]);
+      return wanted;
+    },
+    bound() {},
+    receive(watch, event) {
+      const happening = watchedApp(watch.app)?.happening(event, watch.app, watch.accountId);
+      if (happening) take([happening]);
+    },
+    lost(accountId) {
+      if (!deps.on()) return;
+      const { watches, followed } = ctx.live();
+      const here = (row: Row) => row.accountId === accountId && deps.mayFollow(row.botId, row.threadId);
+      const row = watches.find((one) => one.state === "on" && here(one)) ?? followed.filter((one) => ctx.open(one) && here(one)).sort((a, b) => b.startedAt - a.startedAt)[0];
+      if (!row) return;
+      const line = serverLine(deps.language(), "watch.card.lost", { app: appOf(row).name(row.app) });
+      deps.store.appendMessage(row.threadId, { role: "bot", kind: "text", text: line });
+      ctx.tellPerson(ctx.botOf(row.botId)!, row.threadId, line, false);
+    },
+
+    sent(botId, threadId, mails) {
+      if (!deps.on() || !ctx.there({ botId, threadId }) || !deps.mayFollow(botId, threadId)) return;
+      try {
+        const followed = mails.flatMap((mail) => follow(botId, threadId, mail) ?? []);
+        if (!followed.length) return;
+        deps.watchesChanged();
+        void (async () => { for (const one of followed) await greet(one); })().catch((error: unknown) => warn("the line about an email was not shown", error));
+      } catch (error) {
+        warn("a sent email is not followed", error);
+      }
+    },
+    watches: (app, accountId) => deps.on() && ctx.live().watches.some((one) => one.state === "on" && one.app === app && one.accountId === accountId),
+    working: () => deps.on() && (running !== undefined || groups().size > 0),
+    nextWakeAt() {
+      if (!deps.on()) return null;
+      const live = ctx.live();
+      const waits = live.items.some((item) => {
+        const listener = item.stage === "waiting" ? null : listenerFor(live, item.happening);
+        return listener !== null && ctx.able(rowOf(listener));
+      });
+      const times = [waits ? nextMorning(now(), ctx.zone()) : null, nextFollowUp(ctx)].filter((time) => time !== null);
+      return times.length ? Math.min(...times) : null;
+    },
+    forgetBot: (botId) => forgets(() => state.forgetBot(botId)),
+    forgetThread: (threadId) => forgets(() => state.forgetThread(threadId)),
+  };
+}

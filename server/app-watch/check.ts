@@ -6,6 +6,8 @@ import { codesIn } from "../email-code.ts";
 export const TITLE_MAX = 80;
 export const TEXT_MAX = 600;
 export const REPLY_MAX = 4_000;
+/** Of one follow-up, since five share a card. */
+export const QUIET_MAX = 1_000;
 const DAY_MS = 24 * 60 * 60_000;
 const DUE_AHEAD_MS = 60 * DAY_MS;
 
@@ -98,4 +100,15 @@ export function readWritten(answer: string, source: Source): Written | null {
   const reply = within(visible(raw?.reply), REPLY_MAX);
   if (!title || !text || holdsSecret(title, source) || holdsSecret(text, source)) return null;
   return { title, text, ...(reply && !holdsKeyOrCard(reply) ? { reply } : {}) };
+}
+
+/** The follow-ups by the place `quietPrompt` gave their conversation, undefined where there is none to use. */
+export function readQuiet(answer: string, asked: number): (string | undefined)[] {
+  const list = answerObject(answer)?.followUps;
+  const rows = (Array.isArray(list) ? list : []).filter(isRecord);
+  return Array.from({ length: asked }, (_, i) => {
+    const own = rows.filter((row) => String(row.item) === String(i + 1));
+    const text = own.length === 1 ? within(visible(own[0]!.text), QUIET_MAX) : null;
+    return text && !holdsKeyOrCard(text) ? text : undefined;
+  });
 }

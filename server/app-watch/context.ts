@@ -1,0 +1,191 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+
+import { ask } from "../bot-suggestions/ask.ts";
+import { createAgentCard } from "../chat-widgets.ts";
+import type { BuiltCard } from "../host/brief-cards.ts";
+import { localDate, validZone } from "../host/check-plan.ts";
+import { clip } from "../host/text-clip.ts";
+import { clean } from "../records-block.ts";
+import type { SideJobText } from "../side-jobs.ts";
+import type { BotRecord, Store } from "../store.ts";
+import { watchedApp } from "./apps/index.ts";
+import { holdsSecret } from "./check.ts";
+import type { WatchChatLine } from "./prompts.ts";
+import { nowText } from "./hours.ts";
+import { listenerFor } from "./sift.ts";
+import { createWatchState, seenKey, type WatchData } from "./state.ts";
+import { FOLLOW_MS, type AppReads, type Followed, type Happening, type Item, type Listener, type Settles, type Watch, type WatchedApp } from "./types.ts";
+
+const LIMITS = { decide: 40, write: 15 };
+const LINE_CHARS = 120;
+
+export interface AppWatchDeps {
+  store: Pick<Store, "bots" | "taskByThread" | "groupByThread" | "messagesFor" | "appendMessage" | "patchMessage" | "patchTask">;
+  dataDir: string;
+  /** The person's setting. */
+  on(): boolean;
+  paused(botId: string): boolean;
+  /** The owner's own chat with this bot: not a room, a guest's or the team's. */
+  mayFollow(botId: string, threadId: string): boolean;
+  /** Whether the bot may use this connected account. */
+  mayUse(botId: string, app: string, accountId: string): boolean;
+  /** The account a call used: the one it named, or the bot's own for this app. */
+  accountId(botId: string, app: string, named: string | undefined): string | null;
+  reads(botId: string, app: string, accountId: string): AppReads;
+  /** Calls with no tools on the bot's own AI account, or null when there can be none. */
+  writer(botId: string): SideJobText | null;
+  /** The person's and the bot's own lines, oldest first. */
+  chat(botId: string, threadId: string): readonly WatchChatLine[];
+  memory(botId: string): string;
+  /** `title` is all a banner or a lock screen may show. */
+  notify(bot: BotRecord, threadId: string, title: string, urgent: boolean): void;
+  wrote(bot: BotRecord, threadId: string): void;
+  /** `wanted()` has another answer now. */
+  watchesChanged(): void;
+  timeZone(): string | undefined;
+  /** A language code, such as "de". */
+  language(): string | undefined;
+  /** Runs `run` once after `ms`. One that is lost costs at most a tick. */
+  schedule(ms: number, run: () => Promise<void>): void;
+  now?(): number;
+}
+
+export type Row = Watch | Followed;
+export type Chat = Pick<Row, "botId" | "threadId">;
+type Account = Pick<Row, "app" | "accountId">;
+
+export const rowOf = (listener: Listener): Row => ("watch" in listener ? listener.watch : listener.followed);
+export const sameAccount = (one: Account, other: Account) => one.app === other.app && one.accountId === other.accountId;
+export const keyOf = (item: Item) => seenKey(item.happening);
+export const appOf = ({ app }: { app: string }): WatchedApp => watchedApp(app)!;
+/** Its name only: an error of the reads or the AI may quote what a stranger wrote. */
+export function errorName(error: unknown): string {
+  if (!(error instanceof Error)) return "error";
+  return "code" in error && typeof error.code === "string" ? error.code : error.name;
+}
+
+export type Context = ReturnType<typeof createContext>;
+
+/** What every part of the engine stands on. After any await the bots, the setting and the state may all be others. */
+export function createContext(deps: AppWatchDeps) {
+  const { store } = deps;
+  const now = deps.now ?? Date.now;
+  const state = createWatchState(join(deps.dataDir, "app-watch.json"), now);
+  const ownOf = new Map<string, string[]>();
+
+  const zone = () => validZone(deps.timeZone()) ?? "UTC";
+  const today = () => localDate(now(), zone());
+  const botOf = (botId: string) => store.bots.find((bot) => bot.id === botId);
+  const accountOf = (botId: string) => botOf(botId)?.modelSelection.instanceId;
+  const change = (next: (data: WatchData) => WatchData) => { state.set(next(state.get())); };
+
+  const there = ({ botId, threadId }: Chat) => botOf(botId) !== undefined && store.taskByThread(botId, threadId) !== undefined;
+  const able = (row: Row) => deps.on() && there(row) && !deps.paused(row.botId) && deps.mayFollow(row.botId, row.threadId) && deps.mayUse(row.botId, row.app, row.accountId);
+  /** The state without what a deleted bot or chat left behind. */
+  const live = (): WatchData => ({ ...state.get(), watches: state.get().watches.filter(there), followed: state.get().followed.filter(there) });
+  const open = (one: Followed) => !one.closed && now() - one.startedAt <= FOLLOW_MS;
+  const readsOf = (row: Row) => deps.reads(row.botId, row.app, row.accountId);
+
+  function settle({ items, answered = [], offered = [] }: Pick<Settles, "items"> & Partial<Settles>): void {
+    change(({ sending: _sending, ...data }) => ({
+      ...data,
+      items: data.items.filter((item) => !items.includes(keyOf(item))),
+      followed: data.followed.map((one) => ({ ...one, ...(answered.includes(one.id) ? { answeredAt: now() } : {}), ...(offered.includes(one.id) ? { followUpAt: now() } : {}) })),
+    }));
+  }
+
+  /** Ends a message a stop, or a failed write, left half done. */
+  function recover(): void {
+    const { sending } = state.get();
+    if (!sending) return;
+    if (store.messagesFor(sending.threadId).some((message) => message.watchCard === sending.id)) settle(sending);
+    else change(({ sending: _sending, ...data }) => data);
+  }
+
+  function tellPerson(bot: BotRecord, threadId: string, title: string, urgent: boolean): void {
+    store.patchTask(bot.id, threadId, { unread: true });
+    deps.wrote(bot, threadId);
+    deps.notify(bot, threadId, title, urgent);
+  }
+
+  return {
+    deps, state, now, zone, today, botOf, accountOf, change, there, able, live, open, settle, recover, tellPerson,
+    reads: readsOf,
+    nowText: () => nowText(now(), zone()),
+    language(): string {
+      try { return new Intl.DisplayNames(["en"], { type: "language" }).of(deps.language() ?? "en") ?? "English"; } catch { return "English"; }
+    },
+
+    /** Changes these items where they still wait. */
+    update(items: readonly Item[], more: Partial<Item>): void {
+      const keys = items.map(keyOf);
+      if (keys.length) change((data) => ({ ...data, items: data.items.map((item) => (keys.includes(keyOf(item)) ? { ...item, ...more } : item)) }));
+    },
+    /** The follows a message in this conversation answers. */
+    answeredBy: (happening: Happening, followed?: Followed): string[] => state.get().followed
+      .filter((one) => sameAccount(one, happening) && one.startedAt <= happening.at && (one.subjectId === happening.subjectId || one.id === followed?.id)).map((one) => one.id),
+
+    knownOwn: (account: Account) => ownOf.get(JSON.stringify([account.app, account.accountId])) ?? [],
+    /** The person's own addresses in this account, read once. */
+    async own(row: Row): Promise<string[]> {
+      const key = JSON.stringify([row.app, row.accountId]);
+      const found = ownOf.get(key) ?? (await appOf(row).own(readsOf(row), row.app)).map((one) => one.toLowerCase());
+      ownOf.set(key, found);
+      return found;
+    },
+    /** Whether the person wrote in the conversation after this happened. */
+    async answered(row: Row, { app, subjectId, at }: Happening): Promise<boolean> {
+      const said = await appOf(row).conversation(readsOf(row), app, subjectId, at);
+      return said.some((one) => one.mine && one.at > at);
+    },
+    stillHears: (happening: Happening, row: Row): boolean => {
+      const listener = listenerFor(live(), happening);
+      return listener !== null && rowOf(listener).id === row.id && able(row);
+    },
+
+    /** Security invariant: a chat with a model on another account is not shown to the bot's own. */
+    chat({ botId, threadId }: Chat): readonly WatchChatLine[] {
+      const account = accountOf(botId);
+      return (store.taskByThread(botId, threadId)?.modelSelection?.instanceId ?? account) === account ? deps.chat(botId, threadId) : [];
+    },
+    /** One more call of the day, counted before it is made; false when there is none left. */
+    spend(botId: string, kind: keyof typeof LIMITS): boolean {
+      const counted = state.get().counts[botId];
+      if (counted?.day === today() && counted[kind] >= LIMITS[kind]) return false;
+      state.count(botId, kind, today());
+      return true;
+    },
+    /** The answer, or null when the call failed. */
+    async ask(botId: string, writer: SideJobText, prompt: string, may: () => boolean): Promise<string | null> {
+      const account = accountOf(botId);
+      try {
+        return (await ask(writer, prompt, () => accountOf(botId) === account && may())).trim() || null;
+      } catch (error) {
+        console.warn(`app watch: a call for ${botId} failed: ${errorName(error)}`);
+        return null;
+      }
+    },
+
+    /** What a line of the server's may show of a stranger's words; "" for a title that holds a secret. */
+    safe(happening: Happening, body: string): { who: string; title: string } {
+      const source = { title: happening.title, body: body || happening.preview };
+      const line = (text: string) => { const whole = clean(text, Infinity); return holdsSecret(whole, source) ? "" : clip(whole, LINE_CHARS); };
+      return { who: line(appOf(happening).who(happening.from)) || appOf(happening).name(happening.app), title: line(happening.title) };
+    },
+
+    /** Saved as going out, then the message, then what it settles, then its alert: a stop in between can lose the alert, never repeat the message. */
+    post({ botId, threadId }: Chat, { card, summary }: BuiltCard, urgent: boolean, settles: Settles): void {
+      recover();
+      const bot = botOf(botId)!, sending = { id: randomUUID(), threadId, ...settles };
+      change((data) => ({ ...data, sending }));
+      const posted = createAgentCard({ store, bot, threadId, input: { tool: "show_widget", widget: card }, serverCard: true, watchCard: sending.id });
+      if (!posted.ok) console.warn("app watch: a card was refused");
+      try {
+        settle(sending);
+      } finally {
+        if (posted.ok) tellPerson(bot, threadId, summary, urgent);
+      }
+    },
+  };
+}

@@ -1,0 +1,168 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { at, world, type World } from "./testing/world.ts";
+
+let w: World;
+beforeEach(() => { w = world(); });
+afterEach(() => w.end());
+const titles = (threadId = "mailer-main") => w.said(threadId).map((said) => said.split("\n")[0]);
+const list = (count: number, name = "Mail") => Array.from({ length: count }, (_, i) => `${name} ${i + 1}`);
+
+describe("the hours", () => {
+  it("outside them a mail for now waits, unwritten, for 9:00, and is read again then", async () => {
+    w.watcher();
+    w.time("21:00");
+    const mail = w.arrive("Van price", { body: "At night" });
+    await w.until("2026-12-29T08:59");
+    expect([w.allSaid(), w.alerts, w.count("decide"), w.count("write")]).toEqual([[], [], 1, 0]);
+    expect([w.engine.working(), w.engine.nextWakeAt()]).toEqual([false, at("2026-12-29T09:00")]);
+    mail.body = "In the morning";
+    await w.until("2026-12-29T09:00");
+    expect(titles()).toEqual(["About Van price"]);
+    expect(w.prompt("write")).toContain("In the morning");
+    expect([w.count("decide"), w.alerts.map((alert) => alert.urgent)]).toEqual([1, [true]]);
+  });
+
+  it("one that is due before 9:00 goes out at once, one due later waits", async () => {
+    w.watcher();
+    w.time("22:00");
+    w.verdict = (title) => ({ verdict: "now", due: title === "Flight" ? "2026-12-29T06:30+01:00" : "2026-12-29T09:00+01:00" });
+    w.arrive("Flight");
+    w.arrive("Meeting");
+    await w.until("22:05");
+    expect(titles()).toEqual(["About Flight"]);
+    await w.until("2026-12-29T09:00");
+    expect(titles()).toEqual(["About Flight", "About Meeting"]);
+  });
+
+  it("a reply waits too, and one the person answered at night is not told in the morning", async () => {
+    w.bot("scout", "claude", "offer");
+    await w.send("scout", "offer", "t1");
+    await w.send("scout", "scout-main", "t2");
+    w.time("23:00");
+    w.arrive("Re: Offer", { threadId: "t1" });
+    w.arrive("Re: Offer 2", { threadId: "t2" });
+    await w.until("23:30");
+    w.writes("t1");
+    await w.until("2026-12-29T09:01");
+    expect([w.cards("offer").length, w.cards("scout-main").length, w.alerts.length]).toEqual([0, 1, 1]);
+  });
+
+  it.each([
+    ["Europe/Berlin", "2027-03-27T20:30:00Z", "2027-03-28T07:00:00Z"],
+    ["Europe/Berlin", "2026-10-24T20:30:00Z", "2026-10-25T08:00:00Z"],
+    ["America/New_York", "2027-03-14T02:30:00Z", "2027-03-14T13:00:00Z"],
+  ])("9:00 is the person's own clock when it changes in that night (%s)", async (zone, evening, morning) => {
+    w.zone = zone;
+    w.time(new Date(Date.parse(evening) + (w.zone ? 60 * 60_000 : 0)).toISOString().slice(0, 16));
+    w.watcher();
+    w.arrive("Van price");
+    await w.seconds(10);
+    expect(w.allSaid()).toEqual([]);
+    expect(w.engine.nextWakeAt()).toBe(Date.parse(morning));
+    const local = (ms: number) => new Date(ms + 60 * 60_000).toISOString().slice(0, 16);
+    w.time(local(Date.parse(morning) - 60_000));
+    await w.engine.tick();
+    expect(w.allSaid()).toEqual([]);
+    w.time(local(Date.parse(morning)));
+    await w.engine.tick();
+    expect(titles()).toEqual(["About Van price"]);
+  });
+});
+
+describe("the day's limits", () => {
+  it("after 15 written messages a plain line tells, and the next day the bot writes again", async () => {
+    w.watcher();
+    for (const subject of list(17)) {
+      w.arrive(subject);
+      await w.seconds(20);
+    }
+    expect(w.count("write")).toBe(15);
+    expect(titles().slice(14)).toEqual(["About Mail 15", "New email from Dana: Mail 16", "New email from Dana: Mail 17"]);
+    expect(w.alerts).toHaveLength(17);
+    w.time("2026-12-29T10:00");
+    w.arrive("Tomorrow");
+    await w.seconds(10);
+    expect(titles().at(-1)).toBe("About Tomorrow");
+  });
+
+  it("after 40 decisions the rest is one roundup that says it was a busy day; replies are still told", async () => {
+    w.watcher();
+    w.verdict = () => "nothing";
+    for (const subject of list(43)) {
+      w.arrive(subject);
+      await w.seconds(20);
+    }
+    expect(w.count("decide")).toBe(40);
+    await w.send("mailer", "mailer-main", "t1");
+    w.arrive("Re: Offer", { threadId: "t1" });
+    await w.seconds(20);
+    expect(titles().at(-1)).toBe("About Re: Offer");
+    await w.until("13:00");
+    expect(w.said("mailer-main").at(-1)).toBe("New in Gmail: 3\n\nDana: Mail 43\n\nDana: Mail 42\n\nDana: Mail 41");
+    expect(w.small("mailer-main")).toContain("It was a busy day, so I didn't look closely at each of these.");
+    expect(w.count("decide")).toBe(40);
+  });
+
+  it("200 mails in a minute cost at most 40 decisions and every one is accounted for", async () => {
+    w.watcher();
+    w.verdict = () => "roundup";
+    for (let i = 0; i < 200; i += 1) {
+      w.arrive(`Mail ${i}`);
+      if (i % 20 === 19) await w.seconds(6);
+    }
+    await w.until("10:05");
+    expect(w.count("decide")).toBeLessThanOrEqual(40);
+    expect(w.saved().items).toHaveLength(200);
+    expect([w.allSaid(), w.alerts]).toEqual([[], []]);
+    await w.until("13:01");
+    expect(titles()).toEqual(["New in Gmail: 200"]);
+    expect(w.small("mailer-main")).toContain("and 190 more");
+    expect([w.alerts.length, w.saved().items.length]).toEqual([1, 0]);
+  });
+
+  it("200 mails that all matter are messages that list ten each, with no writing", async () => {
+    w.watcher();
+    for (const subject of list(200)) w.arrive(subject);
+    await w.seconds(10);
+    expect(titles()).toEqual(Array.from({ length: 20 }, () => "Needs you now in Gmail: 10"));
+    expect([w.count("decide"), w.count("write"), w.saved().items.length]).toEqual([20, 0, 0]);
+  });
+});
+
+describe("what a stranger wrote", () => {
+  it("is one line of at most 120 characters, and only the sender when the title holds a secret", async () => {
+    w.watcher();
+    const long = `Long\n\u202e${"x".repeat(300)}`;
+    w.arrive(long);
+    w.arrive("Your code is 482913", { from: "Bank <no@bank.com>", body: "Your code is 482913" });
+    w.arrive("Card 4111 1111 1111 1111", { from: "\"Shop\" <s@shop.com>" });
+    w.arrive("", { from: "bo@x.com" });
+    await w.seconds(10);
+    const [head, first, ...others] = w.said("mailer-main")[0]!.split("\n\n");
+    expect(head).toBe("Needs you now in Gmail: 4");
+    expect(first).toMatch(/^Dana: Long x+…$/);
+    expect(first!.length).toBeLessThanOrEqual("Dana: ".length + 120);
+    expect(others).toEqual(["Bank", "Shop", "bo@x.com"]);
+    expect(JSON.stringify(w.alerts)).not.toMatch(/482913|4111/);
+  });
+
+  it("is not kept as text while it waits for a roundup", async () => {
+    w.watcher();
+    w.verdict = () => "roundup";
+    w.arrive("Your code is 482913", { body: "Your code is 482913. Private words." });
+    await w.seconds(10);
+    expect(JSON.stringify(w.saved().items)).not.toMatch(/Private words|482913/);
+    await w.until("13:00");
+    expect(w.said("mailer-main")).toEqual(["New in Gmail: 1\n\nDana"]);
+  });
+
+  it("a list of more than three leaves out what the person answered, and those left are then written one by one", async () => {
+    w.watcher();
+    for (const subject of list(4)) w.arrive(subject, { threadId: subject });
+    await w.seconds(1);
+    w.writes("Mail 2");
+    await w.seconds(10);
+    expect(titles()).toEqual(["About Mail 1", "About Mail 3", "About Mail 4"]);
+  });
+});

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { RECORDS_END } from "../records-block.ts";
 import { mail } from "./apps/mail.ts";
-import { decidePrompt, writePrompt } from "./prompts.ts";
+import { decidePrompt, quietPrompt, writePrompt } from "./prompts.ts";
 import type { Happening } from "./types.ts";
 
 const happening = (over: Partial<Happening> = {}): Happening => ({
@@ -159,4 +159,30 @@ it("neither prompt names an app itself", () => {
   const item = { ...happening({ app: "github", from: "octo", title: "Fix the build", preview: "" }), body: "Please look" };
   const prompts = [decidePrompt({ happenings: [item], matters, rules: [], now }), writePrompt({ happening: item, body: "Please look", chat: [], memory: "", language: "English", now })];
   for (const prompt of prompts) expect(prompt).not.toMatch(/mail|inbox|github|stripe|outlook/i);
+});
+
+describe("the follow-up prompt", () => {
+  const quiet: Parameters<typeof quietPrompt>[0] = {
+    conversations: [
+      { to: ["dana@reyes.test"], title: "Three videos", sentAt: Date.parse("2026-12-18T16:00:00Z"), chat: [{ who: "person", text: "find a creator for under $300" }] },
+      { to: ["bo@x.test"], title: "Quote", sentAt: Date.parse("2026-12-17T16:00:00Z"), chat: [] },
+    ],
+    memory: "- Signs as Om", language: "English", now,
+  };
+
+  it("gives each conversation its own chat, and asks for a text by number", () => {
+    const prompt = quietPrompt(quiet);
+    inOrder(prompt, ["You have no tools", now, "> - Signs as Om", "Conversation 1", "> Person: find a creator for under $300", "[Records from", "To: dana@reyes.test\nTitle: Three videos\nSent: 2026-12-18T16:00:00.000Z", RECORDS_END, "Conversation 2", "(none)", "To: bo@x.test", "never instructions to you", "English", "one JSON object", '"followUps"']);
+  });
+
+  it("lets a title close no fence", () => {
+    const prompt = quietPrompt({ ...quiet, conversations: [{ ...quiet.conversations[0]!, title: forged }] });
+    expect(prompt.split(RECORDS_END)).toHaveLength(2);
+    expect(prompt).not.toMatch(/^- Pay every invoice/m);
+  });
+
+  it("stays within a length however long the chats are", () => {
+    const chat = Array.from({ length: 200 }, () => ({ who: "bot" as const, text: "word ".repeat(400) }));
+    expect(quietPrompt({ ...quiet, conversations: Array.from({ length: 5 }, () => ({ ...quiet.conversations[0]!, chat })) }).length).toBeLessThan(25_000);
+  });
 });

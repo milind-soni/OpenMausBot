@@ -1,9 +1,10 @@
 import { GMAIL_APP, GMAIL_NEW_MESSAGE } from "../../../shared/app-triggers.ts";
-import { addressIn } from "../../connected-reads.ts";
+import { addressIn, type EmailHeader } from "../../connected-reads.ts";
+import { bodyText } from "../../email-code.ts";
 import { automatedSender } from "../../host/check-plan.ts";
 import { clip } from "../../host/text-clip.ts";
 import { mailIds } from "../sent-mail.ts";
-import type { WatchedApp } from "../types.ts";
+import type { Happening, WatchedApp } from "../types.ts";
 
 /** The subject Exchange and Outlook put on an automatic answer: English, German, French, Spanish, Portuguese and Italian
  *  only. Read only without headers, and kept narrow: a person's mail must never be taken for one. */
@@ -12,6 +13,7 @@ const AUTO_SUBJECT = /^(?:automatic reply|automatische antwort|réponse automati
 const BOUNCE_SENDER = /^(?:mailer-daemon|postmaster)@/;
 const PREFIXES = /^(?:(?:re|fwd|fw|aw|wg|sv|tr|rv)\s*:\s*)+/i;
 const PREVIEW_MAX = 300;
+const FOLDER_MAX = 100;
 
 const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
 const flat = (value: unknown): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
@@ -28,6 +30,10 @@ export function mailFacts(headers: readonly unknown[]): { bulk: boolean; automat
     automatic: has("auto-submitted", (text) => text.startsWith("auto-replied")) || has("x-autoreply", (text) => text !== "no"),
   };
 }
+
+const listed = (email: EmailHeader, app: string, accountId: string): Happening => ({
+  eventId: `check:${email.id}`, app, accountId, itemId: email.id, subjectId: email.threadId, from: email.from, title: email.subject, preview: email.preview, at: email.at,
+});
 
 /** Gmail and Outlook. The event's field names follow Composio's documentation and are not yet checked live. */
 export const mail: WatchedApp = {
@@ -69,4 +75,28 @@ export const mail: WatchedApp = {
     never: "Newsletters, receipts, automatic answers",
   },
   words: ["email", "e-mail", "mail", "inbox", "gmail", "outlook"],
+  name: (app) => (app === GMAIL_APP ? "Gmail" : "Outlook"),
+  who: (from) => from.replace(/<[^<>]*>\s*$/, "").replace(/^["\s]+|["\s]+$/g, "") || addressIn(from),
+  line: (answered, titled) => (answered
+    ? titled ? "watch.card.emailAnsweredTitled" : "watch.card.emailAnswered"
+    : titled ? "watch.card.emailNewTitled" : "watch.card.emailNew"),
+  // Outlook's own address is not read: its sent folder tells what the person wrote.
+  own: async (reads, app) => (app === GMAIL_APP ? [await reads.address()] : []),
+  async read(reads, { app, itemId }) {
+    const whole = await (app === GMAIL_APP ? reads.gmailMail(itemId) : reads.outlookMail(itemId));
+    return whole && { body: bodyText(whole.body), ...(whole.headers.length ? mailFacts(whole.headers) : {}) };
+  },
+  async conversation(reads, app, subjectId, since) {
+    const said = (emails: EmailHeader[], mine: boolean) => emails.filter((email) => email.threadId === subjectId).map(({ id, at }) => ({ id, at, mine }));
+    if (app === GMAIL_APP) {
+      const [{ messages, sent }, own] = await Promise.all([reads.gmailThread(subjectId, since), reads.address()]);
+      return [...messages.filter((message) => !message.draft).map(({ id, at, from }) => ({ id, at, mine: from === own })), ...said(sent, true)];
+    }
+    const [inbox, sent] = await Promise.all([reads.outlookFolder("inbox", since, FOLDER_MAX), reads.outlookFolder("sentitems", since, FOLDER_MAX)]);
+    return [...said(inbox.emails, false), ...said(sent.emails, true)];
+  },
+  async since(reads, app, accountId, since, limit, until) {
+    const { emails, more } = await (app === GMAIL_APP ? reads.emails(since, limit, until) : reads.outlookFolder("inbox", since, limit, until));
+    return { happenings: emails.map((email) => listed(email, app, accountId)), more };
+  },
 };

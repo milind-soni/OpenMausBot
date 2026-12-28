@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { holdsSecret, readDecisions, readWritten } from "./check.ts";
+import { holdsSecret, QUIET_MAX, readDecisions, readQuiet, readWritten } from "./check.ts";
 
 const NOW = Date.parse("2026-12-28T20:00:00Z");
 const asked = ["mail-a", "mail-b", "mail-c"];
@@ -138,5 +138,19 @@ describe("a secret in a message", () => {
       expect(written({ text: line }, plainMail), line).toMatchObject({ text: line });
     }
     expect(holdsSecret("Pay $240 by 6 January 2027", codeMail)).toBe(false);
+  });
+});
+
+describe("the follow-up texts", () => {
+  const read = (...rows: unknown[]) => readQuiet(JSON.stringify({ followUps: rows }), 3);
+
+  it("come back by the number asked, with a gap where there is none", () => {
+    expect(read({ item: 3, text: "Hi Bo" }, { item: "1", text: " Hi Dana,\n\nany news? " })).toEqual(["Hi Dana,\n\nany news?", undefined, "Hi Bo"]);
+    for (const answer of ["", "Sure!", "{}", '{"followUps":"x"}']) expect(readQuiet(answer, 2)).toEqual([undefined, undefined]);
+  });
+
+  it("are left out when two are given for one, when too long, when empty, or when one holds a card or a key", () => {
+    expect(read({ item: 1, text: "a" }, { item: 1, text: "b" }, { item: 2, text: "x".repeat(QUIET_MAX + 1) }, { item: 3, text: "\u200b" })).toEqual([undefined, undefined, undefined]);
+    expect(read({ item: 1, text: "Pay with 4111 1111 1111 1111" })).toEqual([undefined, undefined, undefined]);
   });
 });

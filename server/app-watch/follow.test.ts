@@ -1,0 +1,126 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { at, ME, world, type World } from "./testing/world.ts";
+
+let w: World;
+beforeEach(() => {
+  w = world();
+  w.bot("scout", "claude", "offer");
+});
+afterEach(() => w.end());
+const LINE = "I'll tell you when they answer.";
+
+describe("an email a bot sent", () => {
+  it("is followed in its chat, which says so once", async () => {
+    await w.send("scout", "offer", "t1");
+    await w.send("scout", "offer", "t2", { subject: "Second" });
+    expect(w.said("offer")).toEqual([LINE]);
+    expect(w.path("offer")[0]).toMatchObject({ kind: "activity", tool: { ok: true }, appFollow: { id: w.saved().followed[0]!.id } });
+    expect(w.saved().followed).toMatchObject([
+      { botId: "scout", threadId: "offer", app: "gmail", accountId: "ca_1", subjectId: "t1", to: ["dana@x.com"], title: "Offer" }, { subjectId: "t2", title: "Second" },
+    ]);
+    expect([w.alerts, w.calls, w.changes]).toEqual([[], [], 2]);
+  });
+
+  it("again in the same conversation renews the follow, and its answer is awaited anew", async () => {
+    await w.send("scout", "offer", "t1");
+    const [first] = w.saved().followed;
+    w.arrive("Re: Offer", { threadId: "t1" });
+    await w.seconds(10);
+    w.time("11:00");
+    await w.send("scout", "scout-main", "t1", { subject: "Re: Offer" });
+    expect(w.saved().followed).toEqual([{ id: first!.id, botId: "scout", threadId: "scout-main", app: "gmail", accountId: "ca_1", subjectId: "t1", to: ["dana@x.com"], title: "Re: Offer", startedAt: at("11:00") }]);
+  });
+
+  it("to the person's own address alone is not followed", async () => {
+    await w.send("scout", "offer", "t1", { to: [ME] });
+    await w.send("scout", "offer", "t2", { to: [ME] });
+    expect([w.said("offer"), w.saved().followed, w.engine.wanted()]).toEqual([[], [], []]);
+    await w.send("scout", "offer", "t3", { to: [ME, "dana@x.com"] });
+    expect(w.saved().followed).toHaveLength(1);
+  });
+
+  it("from a room, a guest's or a team's chat, or by a bot that is gone, is not followed", async () => {
+    w.forbidden.add("offer");
+    await w.send("scout", "offer", "t1");
+    w.engine.sent("nobody", "none", [{ app: "gmail", account: "ca_1", to: ["dana@x.com"], subject: "x", conversationId: "t2" }]);
+    expect([w.said("offer"), w.engine.state.get().followed, w.changes]).toEqual([[], [], 0]);
+  });
+
+  it("does not break the bot's turn when it cannot be saved", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    w.unwritable();
+    await w.send("scout", "offer", "t1");
+    expect(w.said("offer")).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("what the service is asked to watch", () => {
+  it("is the whole account for a watch, and only the conversations with an id for a bot that sent", async () => {
+    w.watcher("mailer");
+    w.watcher("post", "ca_9", "outlook");
+    await w.send("scout", "offer", "t1");
+    await w.send("scout", "scout-main", "t2");
+    await w.send("scout", "offer", undefined, { subject: "No id" });
+    await w.send("mailer", "mailer-main", "t3");
+    const one = { app: "gmail", accountId: "ca_1", event: "GMAIL_NEW_GMAIL_MESSAGE", config: {} };
+    expect(w.engine.wanted()).toEqual([{ ...one, botId: "mailer", conversations: null }, { ...one, botId: "scout", conversations: ["t1", "t2"] }]);
+    expect([w.engine.watches("gmail", "ca_1"), w.engine.watches("outlook", "ca_9"), w.engine.watches("gmail", "ca_9")]).toEqual([true, true, false]);
+  });
+
+  it("leaves out what is stopped, offered, closed or of a deleted chat, and is complete right after a start", async () => {
+    w.watcher("mailer");
+    const { state } = w.engine;
+    state.set({ ...state.get(), watches: [{ ...state.get().watches[0]!, state: "stopped" }, { ...state.get().watches[0]!, id: "w2", state: "offered" }] });
+    await w.send("scout", "offer", "t1");
+    await w.send("scout", "scout-main", "t2");
+    w.restart();
+    expect(w.engine.wanted()).toMatchObject([{ botId: "scout", conversations: ["t1", "t2"] }]);
+    w.removeChat("scout", "offer");
+    expect(w.engine.wanted()).toMatchObject([{ conversations: ["t2"] }]);
+    state.set(state.get());
+    const now = w.engine.state;
+    now.set({ ...now.get(), followed: now.get().followed.map((one) => ({ ...one, closed: true as const })) });
+    expect(w.engine.wanted()).toEqual([]);
+  });
+});
+
+describe("an account that is no longer connected", () => {
+  const LOST = "Gmail is no longer connected, so I can't watch it. Connect it again in Apps and I'll go on.";
+  it("is said in the chat of the watch, with one ordinary alert", async () => {
+    w.watcher("mailer");
+    await w.send("scout", "offer", "t1");
+    w.engine.lost("ca_1");
+    expect([w.said("mailer-main"), w.said("offer")]).toEqual([[LOST], [LINE]]);
+    expect(w.alerts).toEqual([{ bot: "mailer", threadId: "mailer-main", title: LOST, urgent: false }]);
+  });
+
+  it("or else in the newest chat that follows a conversation there", async () => {
+    await w.send("scout", "offer", "t1");
+    await w.seconds(5);
+    await w.send("scout", "scout-main", "t2");
+    w.engine.lost("ca_1");
+    w.engine.lost("ca_other");
+    expect([w.said("scout-main"), w.said("offer")]).toEqual([[LINE, LOST], [LINE]]);
+  });
+
+  it("is not said while the setting is off", async () => {
+    w.watcher("mailer");
+    w.on = false;
+    w.engine.lost("ca_1");
+    expect(w.allSaid()).toEqual([]);
+  });
+
+  it("is watched again by itself when it is back", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    w.watcher("mailer");
+    w.down.add("ca_1");
+    w.engine.lost("ca_1");
+    w.mail("Meanwhile", { at: at("10:30") });
+    await w.until("15:00");
+    w.down.clear();
+    await w.until("15:02");
+    expect(w.said("mailer-main").at(-1)).toMatch(/^About Meanwhile/);
+  });
+});

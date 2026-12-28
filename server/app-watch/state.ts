@@ -3,12 +3,16 @@ import { z } from "zod";
 
 import { OwnedFile } from "../atomic.ts";
 import { keepNewest } from "../host/check-plan.ts";
-import { FOLLOW_MS, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Followed, type Happening, type Watch } from "./types.ts";
+import { FOLLOW_MS, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Check, type Followed, type Happening, type Item, type Sending, type Watch } from "./types.ts";
 
 export interface WatchData {
   version: 1;
   watches: Watch[];
   followed: Followed[];
+  /** In the order they came. */
+  items: Item[];
+  checks: Check[];
+  sending?: Sending;
   /** `seenKey`s of handled items, oldest first. */
   seen: string[];
   /** AI calls by bot, on `day` in the person's time zone. */
@@ -32,6 +36,7 @@ export interface WatchState {
 }
 
 const row = { id: z.string(), botId: z.string(), threadId: z.string(), app: z.string(), accountId: z.string() };
+const keys = z.array(z.string());
 const stateSchema: z.ZodType<WatchData> = z.object({
   version: z.literal(1),
   watches: z.array(z.object({ ...row, state: z.enum(["offered", "on", "stopped"]), rules: z.array(z.string()), startedAt: z.number().optional() })),
@@ -39,7 +44,16 @@ const stateSchema: z.ZodType<WatchData> = z.object({
     ...row, subjectId: z.string().optional(), to: z.array(z.string()), title: z.string(), startedAt: z.number(),
     answeredAt: z.number().optional(), followUpAt: z.number().optional(), closed: z.literal(true).optional(),
   })),
-  seen: z.array(z.string()),
+  items: z.array(z.object({
+    happening: z.object({
+      eventId: z.string(), app: z.string(), accountId: z.string(), itemId: z.string(), subjectId: z.string(), from: z.string(), title: z.string(), preview: z.string(),
+      at: z.number(), bulk: z.boolean().optional(), automatic: z.boolean().optional(),
+    }),
+    stage: z.enum(["waiting", "held", "roundup"]), since: z.number(), due: z.number().optional(), tries: z.number().optional(), failedAt: z.number().optional(), busy: z.literal(true).optional(),
+  })),
+  checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), page: z.object({ until: z.number(), startedAt: z.number() }).optional() })),
+  sending: z.object({ id: z.string(), threadId: z.string(), items: keys, answered: keys, offered: keys }).optional(),
+  seen: keys,
   counts: z.record(z.string(), z.object({ day: z.string(), decide: z.number(), write: z.number() })),
 });
 
@@ -74,7 +88,7 @@ function heldBy(current: WatchData, next: WatchData): string | undefined {
 }
 
 export function createWatchState(file: string, now: () => number = Date.now): WatchState {
-  let state: WatchData = { version: 1, watches: [], followed: [], seen: [], counts: {} };
+  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], seen: [], counts: {} };
   let disk: OwnedFile | undefined = new OwnedFile(file, { mode: 0o600 });
   try {
     state = stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));

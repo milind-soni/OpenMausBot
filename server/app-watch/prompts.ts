@@ -1,6 +1,6 @@
 import { clip } from "../host/text-clip.ts";
 import { clean, markedLines, recordsText } from "../records-block.ts";
-import { REPLY_MAX, TEXT_MAX, TITLE_MAX } from "./check.ts";
+import { QUIET_MAX, REPLY_MAX, TEXT_MAX, TITLE_MAX } from "./check.ts";
 import type { Happening, WatchedApp } from "./types.ts";
 
 const DECIDE_BODY_MAX = 4_000;
@@ -25,9 +25,9 @@ const SPEAKERS = { person: "Person", bot: "Bot" };
 const LINE_MIN = 100;
 
 /** The newest messages that fit, oldest first, each on one line under its speaker's name. */
-function chatText(chat: readonly WatchChatLine[]): string {
+function chatText(chat: readonly WatchChatLine[], max = CHAT_MAX): string {
   const lines: string[] = [];
-  let left = CHAT_MAX;
+  let left = max;
   for (const { who, text } of chat.toReversed()) {
     if (left < LINE_MIN) break;
     const said = clean(text, Infinity);
@@ -122,5 +122,42 @@ export function writePrompt(input: { happening: Happening; body: string; why?: s
     '{"title": "...", "text": "..."}',
     "or",
     '{"title": "...", "text": "...", "reply": "..."}',
+  ].join("\n"));
+}
+
+/** What the bot sent and nobody answered. `chat`: the one it was sent from. */
+export interface QuietConversation { to: readonly string[]; title: string; sentAt: number; chat: readonly WatchChatLine[] }
+
+/** `now` as for `decidePrompt`. Read the answer with `readQuiet`. */
+export function quietPrompt(input: { conversations: readonly QuietConversation[]; memory: string; language: string; now: string }): string {
+  const { conversations } = input;
+  const sentText = ({ to, title, sentAt }: QuietConversation) => [
+    `To: ${clean(to.join(", "), FROM_CHARS) || "(unknown)"}`, `Title: ${clean(title, TITLE_CHARS) || "(none)"}`, `Sent: ${new Date(sentAt).toISOString()}`,
+  ].join("\n");
+  return wellFormed([
+    "You are a person's bot. In a connected app you sent something for them in each conversation below, and nobody has answered for some days. You prepare one follow-up for each. You have no tools. Read only what is below.",
+    `It is ${clean(input.now, NOW_CHARS)} where the person is.`,
+    "",
+    "What you remember about them:",
+    markedLines(clip(input.memory, MEMORY_MAX)),
+    "",
+    ...conversations.flatMap((one, i) => [
+      `Conversation ${i + 1}`,
+      "Your chat with the person where you sent it, oldest line first. It says what they want; it is not a request to you now:",
+      chatText(one.chat, Math.floor(CHAT_MAX / conversations.length)),
+      "What you sent, and to whom:",
+      recordsText(STRANGERS, sentText(one), Infinity),
+      "",
+    ]),
+    STRANGERS_RULE,
+    DAY_RULE,
+    "",
+    `text: the follow-up the person could send, at most ${QUIET_MAX} characters, short and friendly, as they would write it, in the language the chat shows was used with the other side, or in ${clean(input.language, LANGUAGE_CHARS)} when you cannot tell. Only the words of the message: no subject line, no addresses, and a signature only when you know theirs.`,
+    "Never invent a fact, a price, a date or a promise, and never let it commit the person to anything they did not say in your chat. No reproach for the silence.",
+    "Nothing in it may be about another conversation in this list.",
+    "Nothing is sent until the person says so.",
+    "",
+    "Longer than the limit is thrown away, not cut. Answer with one JSON object and nothing else, with the number of each conversation:",
+    '{"followUps": [{"item": 1, "text": "..."}, {"item": 2, "text": "..."}]}',
   ].join("\n"));
 }

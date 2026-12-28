@@ -8,7 +8,7 @@ import type { Followed, Watch } from "./types.ts";
 
 const NOW = Date.parse("2026-12-28T12:00:00Z");
 const DAY = 24 * 60 * 60_000;
-const empty: WatchData = { version: 1, watches: [], followed: [], seen: [], counts: {} };
+const empty: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], seen: [], counts: {} };
 const watch = (id: string, more: Partial<Watch> = {}): Watch => ({ id, botId: "a", threadId: "a1", app: "gmail", accountId: "ca_1", state: "on", rules: [], ...more });
 const followed = (id: string, more: Partial<Followed> = {}): Followed => ({ id, botId: "a", threadId: "a1", app: "gmail", accountId: "ca_1", subjectId: id, to: ["ana@x.com"], title: "Offer", startedAt: NOW, ...more });
 
@@ -34,6 +34,16 @@ describe("watch state", () => {
     expect(again.get()).toEqual({ ...empty, watches: [watch("w1")], followed: [followed("f1")], seen: [seenKey(item("m1"))], counts: { a: { day: "2026-12-28", decide: 1, write: 0 } } });
     expect(again.seen(item("m1"))).toBe(true);
     expect(again.seen(item("m2"))).toBe(false);
+  });
+
+  it("keeps what waits, how far each account was checked and an unfinished delivery over a restart", () => {
+    const more: Partial<WatchData> = {
+      items: [{ happening: { eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t1", from: "Ana", title: "Offer", preview: "Hi", at: NOW, bulk: false }, stage: "held", since: NOW, due: NOW + DAY, tries: 1, failedAt: NOW, busy: true }],
+      checks: [{ app: "gmail", accountId: "ca_1", began: 1, good: 2, page: { until: 3, startedAt: 4 } }],
+      sending: { id: "d1", threadId: "a1", items: ["k"], answered: ["f1"], offered: ["f2"] },
+    };
+    open().set({ ...empty, ...more });
+    expect(open().get()).toEqual({ ...empty, ...more });
   });
 
   it("keeps an unreadable file aside instead of overwriting it", () => {
