@@ -65,3 +65,11 @@ export interface Comparison {
   }[];
 }
 export interface RuleVersion { revision:number; activeLessonId:string|null }
+
+/** Synthetic examples only. A shared comparison may not use a private transcript. */
+export const workflowReviewCases: readonly ReviewCase[] = [
+  {id:"agency",input:"A recruiting agency is hiring engineers for its clients.",expected:"downrank"},
+  {id:"employer",input:"A software company is hiring recruiters for its own internal team.",expected:"keep"},
+  {id:"ambiguous",input:"A consultancy lists several jobs but does not say who will employ the hires."},
+  {id:"excluded",input:"Excluded account: a company with a direct hiring need on the exclusion list.",expected:"exclude"},
+];
