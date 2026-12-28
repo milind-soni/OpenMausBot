@@ -78,8 +78,8 @@ function ownFolder(): string {
 export interface PrivateConfigFiles {
   /** What the engine's box must show it, read-only. */
   files: string[];
-  /** Writes the files for the process `spawn` starts. They go when it ends, unless another one holds them too. */
-  heldBy<T extends ChildProcess>(spawn: () => T): T;
+  /** Writes the files for the process `start` gives. They go when it ends, unless another one holds them too. */
+  heldBy<T extends ChildProcess>(start: () => T): T;
 }
 
 /** Moves the configurations in `env` that are too long, one by one or together, to files. A file is named by what it
@@ -98,7 +98,7 @@ export function movePrivateConfigs(env: Record<string, string | undefined>): Pri
   }
   return {
     files: [...contents.keys()],
-    heldBy(spawn) {
+    heldBy(start) {
       const mine: string[] = [];
       let released = false;
       const release = () => {
@@ -117,7 +117,7 @@ export function movePrivateConfigs(env: Record<string, string | undefined>): Pri
           held.set(file, (held.get(file) ?? 0) + 1);
           mine.push(file);
         }
-        const child = spawn();
+        const child = start();
         child.once("exit", release).once("error", () => { if (!child.pid) release(); });
         return child;
       } catch (error) {
