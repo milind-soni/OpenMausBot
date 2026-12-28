@@ -250,6 +250,7 @@
   "server.notify.wait": "{who} đã chờ xong",
   "server.notify.done": "{who} đã xong",
   "server.notify.suggestion": "{who} có một gợi ý",
+  "server.notify.watch": "{who} có tin mới cho bạn",
   "server.notify.dueToday": "{who}: đến hạn hôm nay",
   "server.notify.dueTomorrow": "{who}: đến hạn ngày mai",
   "server.notify.clash": "{who}: hai kế hoạch trùng giờ nhau",

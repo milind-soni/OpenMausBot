@@ -412,6 +412,7 @@
   "server.notify.wait": "L'attesa di {who} è finita",
   "server.notify.done": "{who} ha finito",
   "server.notify.suggestion": "{who} ha un suggerimento",
+  "server.notify.watch": "{who} ha novità per te",
   "server.notify.dueToday": "{who}: scade oggi",
   "server.notify.dueTomorrow": "{who}: scade domani",
   "server.notify.clash": "{who}: due impegni si sovrappongono",

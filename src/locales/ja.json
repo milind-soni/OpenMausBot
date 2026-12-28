@@ -385,6 +385,7 @@
   "server.notify.wait": "{who} の待機が終わりました",
   "server.notify.done": "{who} が完了しました",
   "server.notify.suggestion": "{who} から提案があります",
+  "server.notify.watch": "{who} から新着情報があります",
   "server.notify.dueToday": "{who}：今日が期限です",
   "server.notify.dueTomorrow": "{who}：明日が期限です",
   "server.notify.clash": "{who}：2つの予定が重なっています",

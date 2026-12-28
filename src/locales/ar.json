@@ -482,6 +482,7 @@
   "server.notify.wait": "انتهى انتظار {who}",
   "server.notify.done": "أنهى {who}",
   "server.notify.suggestion": "لدى {who} اقتراح",
+  "server.notify.watch": "لدى {who} أخبار لك",
   "server.notify.dueToday": "{who}: الموعد النهائي اليوم",
   "server.notify.dueTomorrow": "{who}: الموعد النهائي غدًا",
   "server.notify.clash": "{who}: موعدان متعارضان",

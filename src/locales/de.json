@@ -279,6 +279,7 @@
   "server.notify.wait": "{who} muss nicht mehr warten",
   "server.notify.done": "{who} ist fertig",
   "server.notify.suggestion": "{who} hat einen Vorschlag",
+  "server.notify.watch": "{who} hat Neuigkeiten für dich",
   "server.notify.dueToday": "{who}: heute fällig",
   "server.notify.dueTomorrow": "{who}: morgen fällig",
   "server.notify.clash": "{who}: zwei Termine überschneiden sich",

@@ -435,6 +435,7 @@
   "server.notify.wait": "{who} 的等待結束了",
   "server.notify.done": "{who} 已完成",
   "server.notify.suggestion": "{who} 有一個建議",
+  "server.notify.watch": "{who} 有新消息要告訴你",
   "server.notify.dueToday": "{who}：今天到期",
   "server.notify.dueTomorrow": "{who}：明天到期",
   "server.notify.clash": "{who}：兩個安排有衝突",

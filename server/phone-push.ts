@@ -1,7 +1,7 @@
 // Closed-app phone alerts. A paired phone registers its APNs or FCM device token here; when an approval, a question, a
-// sign-in request, a finished reply, a bot's suggestion or the brief would reach a phone that holds no live event
-// stream, this asks the push relay in the hosted control plane to wake it, with the installation credential this server
-// already has; a Cloud home, which has none, asks its Admin to relay instead (phone-push-admin.ts). The push is
+// sign-in request, a finished reply, a bot's suggestion, what it watches or the brief would reach a phone that holds no
+// live event stream, this asks the push relay in the hosted control plane to wake it, with the installation credential
+// this server already has; a Cloud home, which has none, asks its Admin to relay instead (phone-push-admin.ts). The push is
 // content-free: kind, a title from names alone or from the line the person wrote for that routine, opaque ids. On unless
 // `features.phonePush: false` (or OMB_PHONE_PUSH=0). Nothing leaves this server until a paired phone registers: with no
 // registered phone there is no relay call, no timer and no connection.
@@ -38,7 +38,7 @@ import {
 } from "../shared/phone-push.ts";
 import type { Notification } from "../shared/notification.ts";
 import { writeFileAtomic } from "./atomic.ts";
-import { URGENT_TITLE } from "./notify.ts";
+import { URGENT_TITLE, urgencyOf } from "./notify.ts";
 import { cloudHomePushAccess, cloudHomePushRequest, type CloudHomePushAccess } from "./phone-push-admin.ts";
 import { routinePushLine } from "./routine-push-line.ts";
 import { conversationLanguage, serverLine, type ServerLineKey } from "./server-lines.ts";
@@ -59,8 +59,8 @@ export const PUSH_COALESCE_MS = 10_000;
 /** Pushes one phone gets in an hour, alerts and Live Activity changes together: the relay's own per-phone limit. */
 export const PUSH_DEVICE_WINDOW_MS = 60 * 60_000;
 export const PUSH_DEVICE_WINDOW_MAX = 60;
-/** Finished replies, ordinary suggestions, briefs and Live Activity changes stop here, so a noisy bot leaves the rest of
- * the hour for approvals, questions, sign-ins and urgent suggestions. */
+/** Finished replies, ordinary suggestions and watches, briefs and Live Activity changes stop here, so a noisy bot leaves
+ * the rest of the hour for approvals, questions, sign-ins and what is urgent. */
 export const PUSH_DEVICE_LOW_MAX = 40;
 /** How long one phone is left alone after the relay said it is over a limit, when the relay names no wait. */
 export const PUSH_DEVICE_THROTTLE_MS = 60_000;
@@ -72,8 +72,9 @@ export const PUSH_RETRY_MS = [5_000, 30_000, 120_000] as const;
 export const RELAY_UNAVAILABLE_PAUSE_MS = 60 * 60_000;
 const RELAY_TIMEOUT_MS = 10_000;
 
-/** What wakes a closed app. The relay and released phones know only `PushKind`: a suggestion and a brief go out as `done`. */
-type WakeKind = PushKind | "suggestion" | "brief";
+/** What wakes a closed app. The relay and released phones know only `PushKind`: a suggestion, a watch and a brief go out
+ * as `done`. */
+type WakeKind = PushKind | "suggestion" | "watch" | "brief";
 
 const TITLES: Record<WakeKind, ServerLineKey> = {
   approval: "server.notify.approval",
@@ -81,6 +82,7 @@ const TITLES: Record<WakeKind, ServerLineKey> = {
   "sign-in": "server.notify.signInWebsite",
   done: "server.notify.done",
   suggestion: "server.notify.suggestion",
+  watch: "server.notify.watch",
   brief: "server.notify.brief",
 };
 
@@ -100,8 +102,8 @@ const botChannelsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_BOT_CHANNE
 const mutedBotsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_MUTED_BOTS_MAX);
 
 export const registrationSchema = z.discriminatedUnion("platform", [
-  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), suggestions: z.boolean().optional(), ringToken: z.string().trim().toLowerCase().regex(APNS_TOKEN).optional() }).strict(),
-  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), suggestions: z.boolean().optional() }).strict(),
+  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), suggestions: z.boolean().optional(), watch: z.boolean().optional(), ringToken: z.string().trim().toLowerCase().regex(APNS_TOKEN).optional() }).strict(),
+  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), suggestions: z.boolean().optional(), watch: z.boolean().optional() }).strict(),
 ]);
 
 const storedDevice = z.object({
@@ -114,8 +116,9 @@ const storedDevice = z.object({
   botChannels: botChannelsSchema.optional(),
   mutedBots: mutedBotsSchema.optional(),
   routineReports: z.literal(false).optional(),
-  /** As the phone sent it: only one that sent `true` has its own switch for urgent suggestions. */
+  /** As the phone sent them: only one that sent `true` has its own switch for urgent ones. */
   suggestions: z.boolean().optional(),
+  watch: z.boolean().optional(),
   /** iPhone: the PushKit VoIP token, kept only while `call` is in `kinds` (Let bots call me). */
   ringToken: z.string().regex(APNS_TOKEN).optional(),
   createdAt: z.number(),
@@ -132,7 +135,7 @@ export interface InstallationPushAccess {
 export type PhonePushAccess = InstallationPushAccess | CloudHomePushAccess;
 
 export type PushOutcome = "sent" | "dropped" | "stale" | "live" | "gone" | "failed" | "retry" | "paused" | "throttled";
-/** An ask or an urgent suggestion wakes the person; anything else can wait for the app to open. */
+/** An ask, an urgent suggestion or an urgent watch wakes the person; anything else can wait for the app to open. */
 export type PushPriority = "ask" | "other";
 
 export interface PhonePushOptions {
@@ -189,20 +192,25 @@ function clip(value: string, max: number): string {
 
 function pushableOf(value: unknown): PushableNotification | null {
   if (!value || typeof value !== "object") return null;
-  const { kind, botId, botName, threadId, groupId, routine, pushLine, urgent } = value as Record<string, unknown>;
+  const { kind, botId, botName, threadId, groupId, routine, pushLine, urgent: rawUrgent } = value as Record<string, unknown>;
   if (typeof kind !== "string" || typeof botId !== "string" || typeof botName !== "string" || typeof threadId !== "string") return null;
-  return { kind, botId, botName, threadId, ...(typeof groupId === "string" ? { groupId } : {}), ...(routine === true ? { routine: true } : {}), ...(typeof pushLine === "string" ? { pushLine } : {}), ...(kind === "suggestion" && typeof urgent === "string" && Object.hasOwn(URGENT_TITLE, urgent) ? { urgent: urgent as Notification["urgent"] } : {}) };
+  const urgent = urgencyOf(kind, rawUrgent);
+  return { kind, botId, botName, threadId, ...(typeof groupId === "string" ? { groupId } : {}), ...(routine === true ? { routine: true } : {}), ...(typeof pushLine === "string" ? { pushLine } : {}), ...(urgent ? { urgent } : {}) };
 }
 
-/** Whether the phone asked for this kind: a suggestion and a brief count as finished replies, but an urgent suggestion
- * also reaches a phone without those when it has a suggestions switch of its own. */
-function wants(device: StoredDevice, job: Pick<Job, "push" | "urgent">): boolean {
-  return device.kinds.some((kind) => kind === job.push.kind) || (job.urgent && device.suggestions === true);
+/** The phone's own switch for this kind, as it sent it. */
+const switchFor = (device: StoredDevice, kind: WakeKind): boolean | undefined =>
+  kind === "suggestion" ? device.suggestions : kind === "watch" ? device.watch : undefined;
+
+/** Whether the phone asked for this kind: a suggestion, a watch and a brief count as finished replies, but an urgent one
+ * also reaches a phone without those when it has a switch of its own for that kind. */
+function wants(device: StoredDevice, job: Pick<Job, "push" | "kind" | "urgent">): boolean {
+  return device.kinds.some((kind) => kind === job.push.kind) || (job.urgent && switchFor(device, job.kind) === true);
 }
 
 function silenced(device: StoredDevice, job: Pick<Job, "push" | "kind" | "urgent" | "routine">): boolean {
   if (!wants(device, job)) return true;
-  return Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false) || (job.kind === "suggestion" && device.suggestions === false));
+  return Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false) || switchFor(device, job.kind) === false);
 }
 
 /** The push for one notification, or null when it is not a kind a closed app is woken for or an id is not one the
@@ -218,7 +226,7 @@ export function phonePushNotification(notification: PushableNotification, room?:
   const line = notification.kind === "done" ? routinePushLine(notification.pushLine) : undefined;
   return {
     kind: isPushKind(notification.kind) ? notification.kind : "done",
-    title: clip(line ? `${botName}: ${line}` : serverLine(language, notification.urgent ? URGENT_TITLE[notification.urgent] : TITLES[notification.kind], { who: botName }), PUSH_TITLE_MAX),
+    title: clip(line ? `${botName}: ${line}` : serverLine(language, typeof notification.urgent === "string" ? URGENT_TITLE[notification.urgent] : TITLES[notification.kind], { who: botName }), PUSH_TITLE_MAX),
     botId: notification.botId,
     botName,
     threadId: notification.threadId,
@@ -284,7 +292,7 @@ export class PhonePush {
   private publicDevice(key: string): PublicPushDevice | null {
     const device = this.devices.find((candidate) => candidate.key === key);
     if (!device) return null;
-    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], routineReports: device.routineReports !== false, suggestions: device.suggestions !== false, ring: this.canRing(device), updatedAt: device.updatedAt };
+    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], routineReports: device.routineReports !== false, suggestions: device.suggestions !== false, watch: device.watch !== false, ring: this.canRing(device), updatedAt: device.updatedAt };
   }
 
   /** Whether a bot can ring this phone now: it listed `call`, an iPhone gave its VoIP token, and the relay is the control
@@ -389,6 +397,7 @@ export class PhonePush {
       ...(input.mutedBots?.length ? { mutedBots: [...new Set(input.mutedBots)] } : {}),
       ...(input.routineReports === false ? { routineReports: false as const } : {}),
       ...(input.suggestions === undefined ? {} : { suggestions: input.suggestions }),
+      ...(input.watch === undefined ? {} : { watch: input.watch }),
       // A ring token only beside `call`: a phone that said no is never sent a VoIP push it would have to show.
       ...(input.platform === "apns" && input.ringToken && input.kinds?.includes("call") ? { ringToken: input.ringToken } : {}),
       createdAt: previous?.createdAt ?? now,
@@ -467,7 +476,7 @@ export class PhonePush {
       const now = this.now();
       for (const device of this.devices) {
         if (silenced(device, job) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
-        const slot = `${device.key}|${urgent ? "urgent" : kind}|${push.threadId}`;
+        const slot = `${device.key}|${urgent ? `urgent ${kind}` : kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
         this.outbox.set(slot, { ...job, key: device.key, slot, preview: reply, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });

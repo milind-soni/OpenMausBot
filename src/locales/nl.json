@@ -485,6 +485,7 @@
   "server.notify.wait": "{who} hoeft niet meer te wachten",
   "server.notify.done": "{who} is klaar",
   "server.notify.suggestion": "{who} heeft een suggestie",
+  "server.notify.watch": "{who} heeft nieuws voor je",
   "server.notify.dueToday": "{who}: deadline is vandaag",
   "server.notify.dueTomorrow": "{who}: deadline is morgen",
   "server.notify.clash": "{who}: twee afspraken overlappen",

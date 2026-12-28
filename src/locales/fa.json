@@ -476,6 +476,7 @@
   "server.notify.wait": "انتظار {who} تمام شد",
   "server.notify.done": "{who} تمام شد",
   "server.notify.suggestion": "{who} پیشنهادی دارد",
+  "server.notify.watch": "{who} خبری برای شما دارد",
   "server.notify.dueToday": "{who}: مهلت امروز است",
   "server.notify.dueTomorrow": "{who}: مهلت فرداست",
   "server.notify.clash": "{who}: دو برنامه با هم تداخل دارند",

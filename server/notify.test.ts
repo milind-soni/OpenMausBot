@@ -25,6 +25,25 @@ describe("buildNotification", () => {
     expect(buildNotification("suggestion", { ...bot, notifications: false }, "thread-1", "The report is ready to send")).toBeNull();
   });
 
+  it("a watch: the alert says who and what, and never the mail's body", () => {
+    const title = "Dana can start on Monday";
+    const alert = { kind: "watch", botId: "bot-1", botName: "Scout", threadId: "thread-1", title: "Scout has news for you", body: title };
+    expect(buildNotification("watch", bot, "thread-1", title)).toEqual(alert);
+    expect(buildNotification("watch", bot, "thread-1", title, { urgent: false })).toEqual(alert);
+    expect(buildNotification("watch", bot, "thread-1", title, { urgent: true })).toEqual({ ...alert, urgent: true });
+  });
+
+  it("a muted bot stays muted when what it watches is urgent", () => {
+    for (const urgent of [true, false]) expect(buildNotification("watch", { ...bot, notifications: false }, "thread-1", "Dana answered", { urgent })).toBeNull();
+  });
+
+  it("reads each kind's own word for urgent and no other", () => {
+    expect(buildNotification("suggestion", bot, "thread-1", "Pay it", { urgent: true })).toMatchObject({ title: "Scout has a suggestion" });
+    expect(buildNotification("suggestion", bot, "thread-1", "Pay it", { urgent: true })).not.toHaveProperty("urgent");
+    expect(buildNotification("watch", bot, "thread-1", "Pay it", { urgent: "today" })).not.toHaveProperty("urgent");
+    expect(buildNotification("done", bot, "thread-1", "Pay it", { urgent: true })).not.toHaveProperty("urgent");
+  });
+
   it("words a room banner with the room's name", () => {
     expect(buildNotification("question", bot, "thread-1", "Which file?", { group: { id: "g1", name: "Launch" } })?.title)
       .toBe("Scout in Launch has a question");

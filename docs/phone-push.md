@@ -69,7 +69,7 @@ person.
 2. **The phone gives the token to its computer or Cloud,** over the link it
    already uses and with the credential it already has:
    `PUT /api/push/device {platform, token, environment?, pairing, kinds,
-   botChannels?, mutedBots?, routineReports?, suggestions?}`. The
+   botChannels?, mutedBots?, routineReports?, suggestions?, watch?}`. The
    server knows which phone is asking from what authenticated the request (the
    phone's paired session, or the device the desktop's companion vouched for),
    never from the body. The phone does this after it connects, whenever the
@@ -85,9 +85,10 @@ person.
    - is phone push switched on;
    - is this one of the kinds a closed app is woken for: an **approval**, a
      **question**, a **sign-in** request, a **finished reply** (`done`), a
-     bot's **suggestion** or the **brief** (both sent as `done`);
+     bot's **suggestion**, something it **watches** in a connected app, or the
+     **brief** (all three sent as `done`);
    - did this phone ask for this kind (its own Settings switches; see
-     "Suggestions and the brief");
+     "Suggestions, what a bot watches, and the brief");
    - does this phone hold a live event stream right now, one it has not said
      it is away from (then it gets the frame the normal way, and no push);
    - would this phone have been shown this frame at all (the same audience rule
@@ -95,7 +96,8 @@ person.
      Cloud's per-person frames);
    - has it had a push for the same kind and conversation in the last
      10 seconds, or 60 pushes in the last hour (40 for a finished reply, an
-     ordinary suggestion or a brief; see "Rate limits").
+     ordinary suggestion, a roundup of what a bot watches or a brief; see "Rate
+     limits").
 5. **The server asks the control plane to send**
    (`POST /v1/installations/self/push/send`) with the kind, a title made from
    names (or from the line you wrote for that routine), ids, the phone's tag for this computer, and a notification
@@ -138,11 +140,13 @@ What the lock screen reads, by kind:
   ready"
 - a bot's suggestion: "Scout has a suggestion"; an urgent one: "Scout: due
   today", "Scout: due tomorrow" or "Scout: two plans clash"
+- something a bot watches, urgent or not: "Scout has news for you"
 - the brief: "MausBot has something for you"
 
-**Suggestions and the brief.** The relay, the Admin and released phones know
-neither kind, so both go out as `done`, with a title made from the bot's name.
-What the suggestion or the brief says never leaves the server this way.
+**Suggestions, what a bot watches, and the brief.** The relay, the Admin and
+released phones know none of these kinds, so all go out as `done`, with a title
+made from the bot's name. What the suggestion, the watch or the brief says never
+leaves the server this way.
 
 - An ordinary suggestion and the brief go only to a phone that registered
   `done`.
@@ -154,6 +158,11 @@ What the suggestion or the brief says never leaves the server this way.
   of its own for it. A phone that never sent the field gets none without `done`.
 - The readback always lists `device.suggestions`, true when the phone sent
   nothing. A phone sends the field only to a computer whose readback lists it.
+- What a bot watches (`watch`) follows the same rules with a field of its own,
+  `watch`: `false` stops all of it, `true` lets an urgent one through without
+  `done`, absent follows `done`, and `device.watch` is always listed. Neither
+  field changes the other's alerts. Something told at once is urgent; a roundup
+  and a follow-up are not.
 
 **A routine's own line.** The routine editor has an optional field, "Words for
 the phone alert" (under More options in the simple editor). Only a person can

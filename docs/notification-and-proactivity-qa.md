@@ -46,7 +46,7 @@ about any other conversation still shows, and a spend notice shows either way.
 The iOS app can present live or replayed notifications while it is running and
 uses the same bot/task target when the notification is tapped. A phone whose app
 is closed is woken through the push relay for approvals, questions, sign-ins,
-finished replies, suggestions and the brief; [Phone push](phone-push.md) says
+finished replies, suggestions, what a bot watches and the brief; [Phone push](phone-push.md) says
 which phones get it. Two limits hold for an urgent suggestion:
 
 - On an iPhone whose app is closed it is an ordinary alert, so it does not break
@@ -73,6 +73,7 @@ which phones get it. Two limits hold for an urgent suggestion:
 | Suggestions: the card, Continue and Not useful on a real server | `server/bot-suggestions/suggestions.e2e.test.ts` |
 | Suggestions: a sleeping Cloud asks to be woken | `server/bot-suggestions/suggestions-cloud.e2e.test.ts` |
 | Suggestions: desktop and closed-phone alerts | `src/lib/notify.test.ts`, `server/phone-push.test.ts` |
+| What a bot watches: desktop and closed-phone alerts | `src/lib/notify.test.ts`, `server/phone-push.test.ts` |
 
 ## Manual release pass
 

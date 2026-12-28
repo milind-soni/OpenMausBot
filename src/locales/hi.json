@@ -217,6 +217,7 @@
   "server.notify.wait": "{who} का इंतज़ार खत्म हुआ",
   "server.notify.done": "{who} ने काम पूरा किया",
   "server.notify.suggestion": "{who} का एक सुझाव है",
+  "server.notify.watch": "{who} के पास आपके लिए ख़बर है",
   "server.notify.dueToday": "{who}: समय-सीमा आज है",
   "server.notify.dueTomorrow": "{who}: समय-सीमा कल है",
   "server.notify.clash": "{who}: दो योजनाएँ टकरा रही हैं",

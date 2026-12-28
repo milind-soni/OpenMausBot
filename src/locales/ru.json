@@ -261,6 +261,7 @@
   "server.notify.wait": "Ожидание бота {who} закончилось",
   "server.notify.done": "{who} закончил",
   "server.notify.suggestion": "У бота {who} есть предложение",
+  "server.notify.watch": "У бота {who} есть новости для вас",
   "server.notify.dueToday": "{who}: срок сегодня",
   "server.notify.dueTomorrow": "{who}: срок завтра",
   "server.notify.clash": "{who}: два плана пересекаются",

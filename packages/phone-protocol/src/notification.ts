@@ -32,6 +32,9 @@ export type NotifyKind =
   | "brief"
   /** A bot posted a suggestion card of its own accord; `urgent` when its time is near. */
   | "suggestion"
+  /** Something a bot watches in a connected app: `body` is the message's own title, never what the other side wrote or a
+   * prepared reply. `urgent` when it is told at once, absent on a roundup or a follow-up. */
+  | "watch"
   /** A wait a bot set up (wait_until) fired: what it was waiting for happened. */
   | "wait"
   /** Something OpenMausBot changed on its own that the person hears about
@@ -62,8 +65,9 @@ export interface Notification {
   routine?: true;
   /** On a `done` of a routine: the line the person wrote for its phone push. */
   pushLine?: string;
-  /** On a `suggestion` whose time is near: due today, due tomorrow, or two plans that clash. Absent from the saved feed. */
-  urgent?: "today" | "tomorrow" | "clash";
+  /** On a `suggestion` whose time is near: due today, due tomorrow, or two plans that clash. On a `watch` told at once: `true`.
+   * Absent from the saved feed. */
+  urgent?: "today" | "tomorrow" | "clash" | boolean;
 }
 
 /** A `Notification` as the feed stores it: the live `notify` frame and `GET /api/notifications` carry the same entry. */

@@ -500,6 +500,7 @@
   "server.notify.wait": "A espera de {who} terminou",
   "server.notify.done": "{who} terminou",
   "server.notify.suggestion": "{who} tem uma sugestão",
+  "server.notify.watch": "{who} tem novidades para você",
   "server.notify.dueToday": "{who}: vence hoje",
   "server.notify.dueTomorrow": "{who}: vence amanhã",
   "server.notify.clash": "{who}: dois compromissos em conflito",

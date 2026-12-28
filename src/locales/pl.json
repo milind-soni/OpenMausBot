@@ -261,6 +261,7 @@
   "server.notify.wait": "{who} nie musi już czekać",
   "server.notify.done": "{who} skończył",
   "server.notify.suggestion": "{who} ma propozycję",
+  "server.notify.watch": "{who} ma dla Ciebie nowe informacje",
   "server.notify.dueToday": "{who}: termin mija dziś",
   "server.notify.dueTomorrow": "{who}: termin mija jutro",
   "server.notify.clash": "{who}: dwa plany kolidują ze sobą",

@@ -303,6 +303,7 @@
   "server.notify.wait": "{who}의 대기가 끝났어요",
   "server.notify.done": "{who}이(가) 작업을 마쳤어요",
   "server.notify.suggestion": "{who}의 제안이 있어요",
+  "server.notify.watch": "{who}이(가) 전할 소식이 있어요",
   "server.notify.dueToday": "{who}: 오늘 마감이에요",
   "server.notify.dueTomorrow": "{who}: 내일 마감이에요",
   "server.notify.clash": "{who}: 일정 두 개가 겹쳐요",

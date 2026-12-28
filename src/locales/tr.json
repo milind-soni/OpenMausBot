@@ -584,6 +584,7 @@
   "server.notify.wait": "{who} botunun beklemesi bitti",
   "server.notify.done": "{who} işini bitirdi",
   "server.notify.suggestion": "{who} botunun bir önerisi var",
+  "server.notify.watch": "{who} botunun size bir haberi var",
   "server.notify.dueToday": "{who}: son gün bugün",
   "server.notify.dueTomorrow": "{who}: son gün yarın",
   "server.notify.clash": "{who}: iki plan çakışıyor",

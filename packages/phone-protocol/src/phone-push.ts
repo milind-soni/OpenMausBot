@@ -50,7 +50,7 @@ export const PUSH_MUTED_BOTS_MAX = 200;
 export const PUSH_TITLE_MAX = 200;
 
 /** The kinds a closed app is woken for: a bot waits on the person (approval, question, sign-in), or a reply is ready.
- * A bot's suggestion and the brief are sent as `done`. Everything else reaches the phone only while it is connected. */
+ * A bot's suggestion, what it watches and the brief are sent as `done`. Everything else reaches the phone only while it is connected. */
 export const PUSH_KINDS = ["approval", "question", "sign-in", "done"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 /** What a registration's `kinds` may list: the alert kinds, and `call`, the phone's Let bots call me (see `PhoneRing`). */
@@ -82,6 +82,10 @@ export interface PhonePushRegistration {
   /** `false`: no push for a bot's suggestion, urgent or not. `true`: an urgent one is pushed even without `done` in
    * `kinds`. Absent: suggestions follow `done`. Send it only to a computer whose readback lists `suggestions`. */
   suggestions?: boolean;
+  /** The same for what a bot watches in an app (`watch`), apart from `suggestions`: `false`: no push, urgent or not.
+   * `true`: an urgent one is pushed even without `done` in `kinds`. Absent: it follows `done`. Send it only to a computer
+   * whose readback lists `watch`. */
+  watch?: boolean;
 }
 
 /** Whether pushes can leave this server at all: `off` until the owner switches phone push on, `no-account` while it
@@ -109,6 +113,9 @@ export interface PublicPushDevice {
   /** Whether bots' suggestions are pushed (absent from the registration reads as true). A computer that takes
    * `suggestions` always lists it, so a phone sends it only to one that answers with it. */
   suggestions?: boolean;
+  /** Whether what bots watch is pushed (absent from the registration reads as true). A computer that takes `watch` always
+   * lists it, so a phone sends it only to one that answers with it. */
+  watch?: boolean;
   updatedAt: number;
 }
 

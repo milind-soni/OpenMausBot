@@ -249,6 +249,7 @@
   "server.notify.wait": "{who} ya no tiene que esperar",
   "server.notify.done": "{who} terminó",
   "server.notify.suggestion": "{who} tiene una sugerencia",
+  "server.notify.watch": "{who} tiene novedades para ti",
   "server.notify.dueToday": "{who}: vence hoy",
   "server.notify.dueTomorrow": "{who}: vence mañana",
   "server.notify.clash": "{who}: dos planes se solapan",

@@ -493,6 +493,7 @@
   "server.notify.wait": "Waktu tunggu {who} sudah selesai",
   "server.notify.done": "{who} selesai",
   "server.notify.suggestion": "{who} punya saran",
+  "server.notify.watch": "{who} punya kabar untuk Anda",
   "server.notify.dueToday": "{who}: tenggatnya hari ini",
   "server.notify.dueTomorrow": "{who}: tenggatnya besok",
   "server.notify.clash": "{who}: dua rencana bentrok",

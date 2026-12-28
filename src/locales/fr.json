@@ -217,6 +217,7 @@
   "server.notify.wait": "L'attente de {who} est terminée",
   "server.notify.done": "{who} a terminé",
   "server.notify.suggestion": "{who} a une suggestion",
+  "server.notify.watch": "{who} a des nouvelles pour vous",
   "server.notify.dueToday": "{who} : échéance aujourd'hui",
   "server.notify.dueTomorrow": "{who} : échéance demain",
   "server.notify.clash": "{who} : deux rendez-vous se chevauchent",

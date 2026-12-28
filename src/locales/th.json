@@ -392,6 +392,7 @@
   "server.notify.wait": "{who} รอครบกำหนดแล้ว",
   "server.notify.done": "{who} ทำงานเสร็จแล้ว",
   "server.notify.suggestion": "{who} มีข้อเสนอแนะ",
+  "server.notify.watch": "{who} มีข่าวมาบอกคุณ",
   "server.notify.dueToday": "{who}: ครบกำหนดวันนี้",
   "server.notify.dueTomorrow": "{who}: ครบกำหนดพรุ่งนี้",
   "server.notify.clash": "{who}: มีสองแผนที่เวลาชนกัน",
