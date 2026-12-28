@@ -218,3 +218,47 @@ it.each([false,true])("runs the isolated local classifier without changing Work 
     expect((await f.post()).status).toBe(404);
   }
 });
+
+function workFixture() {
+  const f=fixture();
+  const scope={tenant:"team",actor:"reviewer",audience:{kind:"room",groupId:"team-room"}} as const;
+  const source={kind:"work",groupId:"team-room",threadId:"team-thread"} as const;
+  const access={...f.access,scope,origin:source,deliveryKey:"first"};
+  const resolve=()=>access;
+  const read=()=>batch(f.store,resolve,"batch");
+  return {store:f.store,scope,source,resolve,read};
+}
+
+it("rolls back an unbound Work start on invalid budgets, stale versions and unsupported parallelism",async()=>{
+  const f=workFixture();
+  const input={requestId:"start",fingerprint:f.read().fingerprint,items};
+  const oversized=Array.from({length:10},(_,i)=>({key:"界".repeat(60)+i,kind:"direct" as const}));
+  for(const attempt of [{...input,items:oversized},{...input,fingerprint:"stale"},{...input,slots:2 as const}]) {
+    expect(()=>batch(f.store,f.resolve,"start-batch",attempt)).toThrow();
+    expect(f.store.find(f.scope,f.source)).toBeUndefined();
+    expect(f.store.db.prepare("SELECT count(*) AS n FROM workflow_commands").get()).toEqual({n:0});
+  }
+  batch(f.store,f.resolve,"start-batch",input,async()=>"keep");
+  await vi.waitFor(()=>expect(f.read().batch?.state).toBe("complete"));
+  expect(f.store.find(f.scope,f.source)?.botId).toBeUndefined();
+  expect(f.store.db.prepare("SELECT botId FROM workflow_batches").get()).toEqual({botId:"bot"});
+  f.store.forget("team",{botId:"bot"});
+  expect(f.store.find(f.scope,f.source)).toBeDefined();
+  expect(f.read().batch).toBeUndefined();
+});
+
+it("purges the original reviewer's Work input after an admin retries failed items",async()=>{
+  const f=workFixture();
+  f.store.bind(f.scope,f.source,{owner:"admin"});
+  const start={requestId:"start",fingerprint:f.read().fingerprint,items};
+  batch(f.store,f.resolve,"start-batch",start,async()=>{throw Error("interrupted");});
+  await vi.waitFor(()=>expect(f.read().canRetry).toBe(true));
+  const admin=()=>({...f.resolve(),scope:{...f.scope,actor:"admin"}});
+  const before=batch(f.store,admin,"batch");
+  batch(f.store,admin,"retry-failed",{requestId:"retry",batchId:before.batch!.id,fingerprint:before.fingerprint},async()=>"keep");
+  await vi.waitFor(()=>expect(f.read().batch?.state).toBe("complete"));
+  expect(f.store.db.prepare("SELECT actor FROM workflow_commands WHERE requestId='retry'").get()).toEqual({actor:"admin"});
+  f.store.forget("team",{personKey:"reviewer"});
+  expect(batch(f.store,admin,"batch").batch).toBeUndefined();
+  expect(f.store.db.prepare("SELECT count(*) AS n FROM workflow_batch_items").get()).toEqual({n:0});
+});

@@ -217,9 +217,11 @@ export function batch(store:WorkflowStore,resolve:Resolve,action:BatchAction,inp
   const {requestId,fingerprint,batchId,slots:lanes=1,items}=input;
   if(!requestId || !fingerprint || (action==="start-batch"?!items:!batchId)) invalid();
   if(!existing && action!=="start-batch") stale();
-  const binding=existing??store.bind(scope,origin,{owner:scope.actor,botId});
+  const options={owner:scope.actor,botId:origin.kind==="routine"?botId:undefined};
+  const mutation={requestId,expectedRevision:existing?.revision??1,input};
   let launch=()=>{};
-  const receipt=store.command(scope,binding.id,action,{requestId,expectedRevision:binding.revision,input},(db,now,current)=>{
+  const {binding,receipt}=store.boundCommand(scope,origin,options,action,mutation,(db,now,current)=>{
+    if(existing && existing.id!==current.id) stale();
     recover(db,access,now);
     const before=view(store,access,current);
     if(before.fingerprint!==fingerprint || (batchId && before.batch?.id!==batchId)) stale();
@@ -232,8 +234,8 @@ export function batch(store:WorkflowStore,resolve:Resolve,action:BatchAction,inp
         .get(scope.tenant,botId)) stale();
     if(action==="retry-failed" && batchId) {
       if(!before.canRetry) stale();
-      const parent=db.prepare(`UPDATE workflow_batches SET state='running',expires=?,epoch=epoch+1,actor=?
-        WHERE id=? RETURNING epoch,slots`).get(now+leaseMs,scope.actor,batchId)!;
+      const parent=db.prepare(`UPDATE workflow_batches SET state='running',expires=?,epoch=epoch+1
+        WHERE id=? RETURNING epoch,slots`).get(now+leaseMs,batchId)!;
       db.prepare(`UPDATE workflow_batch_items SET state='queued',epoch=epoch+1,queuedAt=?,startedAt=NULL
         WHERE batchId=? AND state='failed'`).run(now,batchId);
       launch=()=>dispatch(store,resolve,access,current,batchId,Number(parent.epoch),Number(parent.slots),execute);

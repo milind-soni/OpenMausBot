@@ -460,18 +460,33 @@ export function createWorkflowStore(path: string, now = Date.now) {
     return transaction((_, time) => write(time, [scope, id, operation, mutation], apply));
   }
 
-  function bind(scope: WorkflowScope, origin: WorkflowOrigin, options: { owner: string; botId?: string; requestId?: string }) {
+  function ensureBinding(sql: DatabaseSync, time: number, scope: WorkflowScope, origin: WorkflowOrigin,
+    options: { owner: string; botId?: string }) {
     if (!inScope(scope)) throw new WorkflowError(404, "Unknown workflow");
+    let binding = find(scope, origin);
+    if (!binding) {
+      const id = randomUUID();
+      const bot = origin.kind === "message" ? origin.botId : options.botId ?? null;
+      sql.prepare("INSERT INTO workflows(id,tenant,audience,owner,origin,botId,revision,createdAt) VALUES(?,?,?,?,?,?,1,?)")
+        .run(id, scope.tenant, canonical(scope.audience), options.owner, originKey(origin), bot, time);
+      sql.prepare("INSERT INTO workflow_revisions(workflowId,revision,createdAt) VALUES (?,1,?)").run(id, time);
+      binding = requireBinding(scope, id);
+    }
+    return binding;
+  }
+
+  function boundCommand(scope: WorkflowScope, origin: WorkflowOrigin, options: { owner: string; botId?: string },
+    operation: string, mutation: WorkflowMutation<unknown>, apply: Write) {
     return transaction((sql, time) => {
-      let binding = find(scope, origin);
-      if (!binding) {
-        const id = randomUUID();
-        const bot = origin.kind === "message" ? origin.botId : options.botId ?? null;
-        sql.prepare("INSERT INTO workflows(id,tenant,audience,owner,origin,botId,revision,createdAt) VALUES(?,?,?,?,?,?,1,?)")
-          .run(id, scope.tenant, canonical(scope.audience), options.owner, originKey(origin), bot, time);
-        sql.prepare("INSERT INTO workflow_revisions(workflowId,revision,createdAt) VALUES (?,1,?)").run(id, time);
-        binding = requireBinding(scope, id);
-      }
+      const binding = ensureBinding(sql, time, scope, origin, options);
+      const receipt = write(time, [scope, binding.id, operation, mutation], apply);
+      return { binding, receipt };
+    });
+  }
+
+  function bind(scope: WorkflowScope, origin: WorkflowOrigin, options: { owner: string; botId?: string; requestId?: string }) {
+    return transaction((sql, time) => {
+      const binding = ensureBinding(sql, time, scope, origin, options);
       if (options.requestId) {
         const mutation = { requestId: options.requestId, expectedRevision: 1, input: origin };
         write(time, [scope, binding.id, "bind", mutation], (_, __, current) => current.id);
@@ -551,7 +566,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
   return {
     get db() { return db(); },
     get generation() { return generation; },
-    now, lookupOrigin, get, requireBinding, rule, messageRules, find, bind, forget, transaction, command, beginEffect, completeEffect,
+    now, lookupOrigin, get, requireBinding, rule, messageRules, find, bind, forget, transaction, command, boundCommand, beginEffect, completeEffect,
     close() { generation++; connection?.close(); connection = undefined; },
   };
 }
