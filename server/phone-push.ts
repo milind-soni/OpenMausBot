@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import { COMPANION_INSTALLATION_CREDENTIAL_FIELD } from "../electron/companion-account-service.mjs";
+import { readPairedDevices } from "../electron/companion-settings.mjs";
 import { normalizeControlPlaneURL } from "../electron/control-plane-client.mjs";
 import {
   APNS_TOKEN,
@@ -91,8 +92,8 @@ const botChannelsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_BOT_CHANNE
 const mutedBotsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_MUTED_BOTS_MAX);
 
 export const registrationSchema = z.discriminatedUnion("platform", [
-  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), ringToken: z.string().trim().toLowerCase().regex(APNS_TOKEN).optional() }).strict(),
-  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional() }).strict(),
+  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), reportsWithoutChat: z.boolean().optional(), ringToken: z.string().trim().toLowerCase().regex(APNS_TOKEN).optional() }).strict(),
+  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), reportsWithoutChat: z.boolean().optional() }).strict(),
 ]);
 
 const storedDevice = z.object({
@@ -105,6 +106,7 @@ const storedDevice = z.object({
   botChannels: botChannelsSchema.optional(),
   mutedBots: mutedBotsSchema.optional(),
   routineReports: z.literal(false).optional(),
+  reportsWithoutChat: z.literal(true).optional(),
   /** iPhone: the PushKit VoIP token, kept only while `call` is in `kinds` (Let bots call me). */
   ringToken: z.string().regex(APNS_TOKEN).optional(),
   createdAt: z.number(),
@@ -125,6 +127,7 @@ export type PushOutcome = "sent" | "dropped" | "stale" | "live" | "gone" | "fail
 export type PushPriority = "ask" | "other";
 
 export interface PhonePushOptions {
+  companionDevicesFile?: string;
   dataDir: string;
   access: () => PhonePushAccess | null;
   enabled: () => boolean;
@@ -150,6 +153,7 @@ export interface PushableNotification {
 }
 
 interface Job {
+  reaches: (key: string) => boolean;
   key: string;
   slot: string;
   push: PhonePushNotification;
@@ -180,8 +184,12 @@ function pushableOf(value: unknown): PushableNotification | null {
 }
 
 function silenced(device: StoredDevice, job: Pick<Job, "push" | "routine">): boolean {
-  if (!device.kinds.some(kind => kind === job.push.kind)) return true;
-  return Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false));
+  if (device.mutedBots?.includes(job.push.botId)) return true;
+  if (job.routine) {
+    if (device.routineReports === false) return true;
+    if (device.reportsWithoutChat) return false;
+  }
+  return !device.kinds.some(kind => kind === job.push.kind);
 }
 
 /** The push for one notification, or null when it is not a kind a closed app is woken for or an id is not one the
@@ -206,7 +214,11 @@ export function phonePushNotification(notification: PushableNotification, room?:
 }
 
 export class PhonePush {
+  private registrations: StoredDevice[] = [];
+  private readonly unverified = new WeakSet<StoredDevice>();
+
   private devices: StoredDevice[] = [];
+
   private readonly file: string;
   private readonly now: () => number;
   private readonly fetchImpl: typeof fetch;
@@ -214,6 +226,7 @@ export class PhonePush {
   private readonly timers: NonNullable<PhonePushOptions["timers"]>;
   private readonly sent = new Map<string, number[]>();
   private readonly lastBySlot = new Map<string, number>();
+  private active?: Job;
   private readonly outbox = new Map<string, Job>();
   private pausedUntil = 0;
   /** Phones the relay said were over a limit, until when. Other phones go on. */
@@ -241,13 +254,49 @@ export class PhonePush {
       return;
     }
     const parsed = storedFile.safeParse(raw);
-    if (parsed.success) this.devices = parsed.data.devices;
-    else this.log("[phone-push] the saved phone registrations could not be read; phones register again when they connect");
+    if (!parsed.success) {
+      this.log("[phone-push] the saved phone registrations could not be read; phones register again when they connect");
+      return;
+    }
+    // A desktop unpair can outlive a failed write to the push store.
+    const devices = parsed.data.devices;
+    const paired = devices.some(({ key }) => key.startsWith("companion:"))
+      ? readPairedDevices(options.companionDevicesFile) : null;
+    const registrations = devices.filter((device) => {
+      if (!device.key.startsWith("companion:")) return true;
+      if (paired === null) {
+        // Preserve the record across unrelated writes without admitting it for delivery.
+        this.unverified.add(device);
+        return true;
+      }
+      return paired.some((phone) => typeof phone?.tokenHash === "string" && phone.id === device.key.slice("companion:".length));
+    });
+    this.applyDevices(registrations);
   }
 
-  private persist(): void {
+  private unsavedRemoval = false;
+
+  private save(devices: StoredDevice[]): void {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    writeFileAtomic(this.file, `${JSON.stringify({ version: 1, devices: this.devices }, null, 2)}\n`, { mode: 0o600 });
+    writeFileAtomic(this.file, `${JSON.stringify({ version: 1, devices }, null, 2)}\n`, { mode: 0o600 });
+    this.unsavedRemoval = false;
+  }
+
+  private discard(device: StoredDevice): void {
+    this.applyDevices(this.registrations.filter((candidate) => candidate !== device));
+    this.unsavedRemoval = true;
+    this.save(this.registrations);
+  }
+
+  private applyDevices(registrations: StoredDevice[]): void {
+    this.registrations = registrations;
+    this.devices = registrations.filter((device) => !this.unverified.has(device));
+    const revoked = (job: Job) => {
+      const device = this.devices.find((candidate) => candidate.key === job.key);
+      return !device || silenced(device, job);
+    };
+    for (const [slot, job] of this.outbox) if (revoked(job)) this.outbox.delete(slot);
+    if (this.active && revoked(this.active)) this.active = undefined;
   }
 
   status(): PhonePushState {
@@ -263,7 +312,7 @@ export class PhonePush {
   private publicDevice(key: string): PublicPushDevice | null {
     const device = this.devices.find((candidate) => candidate.key === key);
     if (!device) return null;
-    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], routineReports: device.routineReports !== false, ring: this.canRing(device), updatedAt: device.updatedAt };
+    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], routineReports: device.routineReports !== false, reportsWithoutChat: device.reportsWithoutChat === true, ring: this.canRing(device), updatedAt: device.updatedAt };
   }
 
   /** Whether a bot can ring this phone now: it listed `call`, an iPhone gave its VoIP token, and the relay is the control
@@ -352,8 +401,8 @@ export class PhonePush {
     if (!PUSH_DEVICE_KEY.test(key)) throw new Error("not a phone");
     if (!this.options.enabled()) return { ...this.answer(key), relay: "off" };
     const now = this.now();
-    const previous = this.devices.find((device) => device.key === key);
-    const others = this.devices.filter((device) => device.key !== key && device.token !== input.token);
+    const previous = this.registrations.find((device) => device.key === key);
+    const others = this.registrations.filter((device) => device.key !== key && device.token !== input.token);
     if (!previous && others.length >= MAX_PUSH_DEVICES) {
       throw Object.assign(new Error(`At most ${MAX_PUSH_DEVICES} phones can get alerts from this computer.`), { status: 409 });
     }
@@ -367,14 +416,15 @@ export class PhonePush {
       ...(input.platform === "fcm" && input.botChannels?.length ? { botChannels: [...new Set(input.botChannels)] } : {}),
       ...(input.mutedBots?.length ? { mutedBots: [...new Set(input.mutedBots)] } : {}),
       ...(input.routineReports === false ? { routineReports: false as const } : {}),
+      ...(input.reportsWithoutChat && input.routineReports !== false ? { reportsWithoutChat: true as const } : {}),
       // A ring token only beside `call`: a phone that said no is never sent a VoIP push it would have to show.
       ...(input.platform === "apns" && input.ringToken && input.kinds?.includes("call") ? { ringToken: input.ringToken } : {}),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
-    this.devices = [...others, next];
-    this.persist();
-    for (const [slot, job] of this.outbox) if (job.key === key && silenced(next, job)) this.outbox.delete(slot);
+    const devices = [...others, next];
+    this.save(devices);
+    this.applyDevices(devices);
     if (previous && previous.token !== next.token) this.dropFromRelay(previous);
     if (previous?.ringToken && previous.ringToken !== next.ringToken) await this.dropRingFromRelay(previous);
     if (this.status() !== "on") return { ...this.answer(key), relay: "off" };
@@ -386,28 +436,32 @@ export class PhonePush {
 
   /** The phone asked to stop, or was unpaired: drop it here and at the relay. */
   async remove(key: string): Promise<boolean> {
-    const device = this.devices.find((candidate) => candidate.key === key);
-    if (!device) return false;
-    this.devices = this.devices.filter((candidate) => candidate.key !== key);
-    this.persist();
-    for (const [slot, job] of this.outbox) if (job.key === key) this.outbox.delete(slot);
-    await this.dropFromRelay(device);
-    await this.dropRingFromRelay(device);
+    const device = this.registrations.find((candidate) => candidate.key === key);
+    if (!device) {
+      if (this.unsavedRemoval) this.save(this.registrations);
+      return false;
+    }
+    try {
+      this.discard(device);
+    } finally {
+      await this.dropFromRelay(device);
+      await this.dropRingFromRelay(device);
+    }
     return true;
   }
 
   /** A paired phone was revoked or its session expired. */
   forget(key: string): void {
-    void this.remove(key).catch((error) => this.log(`[phone-push] could not forget a phone: ${error instanceof Error ? error.message : String(error)}`));
+    void this.remove(key).catch(() => this.log("[phone-push] could not save a phone revocation"));
   }
 
   private async dropFromRelay(device: StoredDevice): Promise<void> {
-    if (this.devices.some((other) => other.token === device.token)) return;
+    if (this.registrations.some((other) => other.token === device.token)) return;
     await this.relay(PHONE_PUSH_RELAY_PATHS.unregister, { v: PHONE_PUSH_WIRE_VERSION, platform: device.platform, token: device.token });
   }
 
   private async dropRingFromRelay(device: StoredDevice): Promise<void> {
-    if (!device.ringToken || this.devices.some((other) => other.ringToken === device.ringToken)) return;
+    if (!device.ringToken || this.registrations.some((other) => other.ringToken === device.ringToken)) return;
     await this.relay(PHONE_PUSH_RELAY_PATHS.unregister, { v: PHONE_PUSH_WIRE_VERSION, platform: "apns", token: device.ringToken });
   }
 
@@ -447,7 +501,7 @@ export class PhonePush {
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
-        this.outbox.set(slot, { key: device.key, slot, push, preview: reply, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
+        this.outbox.set(slot, { reaches, key: device.key, slot, push, preview: reply, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
       }
       this.kick();
     } catch (error) {
@@ -495,11 +549,14 @@ export class PhonePush {
       const job = [...this.outbox.values()].find((candidate) => candidate.notBefore <= now);
       if (!job) return;
       this.outbox.delete(job.slot);
+      this.active = job;
       const outcome = await this.attempt(job, now).catch((error: unknown) => {
         this.log(`[phone-push] could not push: ${error instanceof Error ? error.message : String(error)}`);
         return "failed" as const;
       });
-      if (outcome === "retry") {
+      const revoked = this.active !== job;
+      this.active = undefined;
+      if (!revoked && outcome === "retry") {
         const wait = PUSH_RETRY_MS[job.attempts];
         if (wait !== undefined && !this.outbox.has(job.slot)) this.outbox.set(job.slot, { ...job, attempts: job.attempts + 1, notBefore: this.now() + wait });
       }
@@ -524,23 +581,27 @@ export class PhonePush {
     const device = this.devices.find((candidate) => candidate.key === job.key);
     if (!device || !this.options.enabled()) return "gone";
     // The person switched this alert off on the phone while the push waited.
-    if (silenced(device, job)) return "dropped";
+    if (silenced(device, job) || !job.reaches(job.key)) return "dropped";
     if (now - job.queuedAt > PUSH_MAX_AGE_MS) return "stale";
     // The phone connected while this waited: its stream delivers the frame itself.
     if (this.options.live(job.key)) return "live";
     // Near the hour's cap a finished reply gives way, so the asks still get through.
     if (!this.roomFor(job.key, job.push.kind === "done" ? "other" : "ask", now)) return "dropped";
-    let answer = await this.sendNotification(device, job);
+    let target = device;
+    let answer = await this.sendNotification(target, job);
     if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
+      if (this.active !== job || !job.reaches(job.key)) return "dropped";
+      if (!this.devices.includes(device)) return "retry";
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
       if (registered && registered.status < 300) {
         // The phone may have gone, or switched this alert off, while it registered again.
         const current = this.devices.find((candidate) => candidate.key === job.key);
         if (!current || !this.options.enabled()) return "gone";
-        if (silenced(current, job)) return "dropped";
+        if (this.active !== job || silenced(current, job) || !job.reaches(job.key)) return "dropped";
         if (this.options.live(job.key)) return "live";
         if (current.token !== device.token) return "retry";
-        answer = await this.sendNotification(current, job);
+        target = current;
+        answer = await this.sendNotification(target, job);
       }
     }
     if (!answer) return "retry";
@@ -551,14 +612,14 @@ export class PhonePush {
       return "sent";
     }
     if (answer.status === 410 || answer.code === PUSH_RELAY_ERRORS.unregistered) {
-      const token = device.token;
-      this.devices = this.devices.filter((candidate) => candidate.token !== token);
-      this.persist();
+      if (this.devices.includes(target)) this.discard(target);
       return "gone";
     }
+    if (answer.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) return "retry";
     if (answer.code === PUSH_RELAY_ERRORS.unavailable || answer.status === 401 || answer.status === 404) return this.pause(RELAY_UNAVAILABLE_PAUSE_MS);
     // Over a limit: only this phone waits. Should the limit be the home's or the fleet's, each phone learns so once.
     if (answer.status === 429) {
+      if (!this.devices.some(({ key, token }) => key === job.key && token === target.token)) return "dropped";
       this.throttle(job.key, answer.retryAfterMs);
       return "throttled";
     }
