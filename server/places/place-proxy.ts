@@ -142,9 +142,12 @@ export function servedFileHeaders(upstream: Pick<Response, "headers">): Record<s
   }
   for (const name of PAGE_FILE_HEADERS) if (upstream.headers.get(name) === "1") headers[name] = "1";
   if (!INLINE_IMAGE.test(type) && !INLINE_AUDIO.test(type)) {
-    const named = /filename\*?=(?:UTF-8'')?"?([^";]{1,200})"?/i.exec(upstream.headers.get("content-disposition") ?? "")?.[1];
+    const disposition = upstream.headers.get("content-disposition") ?? "";
+    const named = /filename\*?=(?:UTF-8'')?"?([^";]{1,200})"?/i.exec(disposition)?.[1];
     const safe = named ? named.replace(/[^\w .()-]/g, "_") : "";
-    headers["content-disposition"] = safe ? `attachment; filename="${safe}"` : "attachment";
+    // Percent-encoded ASCII only, so a name from My Cloud can add nothing else to this header.
+    const encoded = /;\s*filename\*=(UTF-8''[\w%.~-]{1,3000})(?:;|$)/i.exec(disposition)?.[1];
+    headers["content-disposition"] = `attachment${safe ? `; filename="${safe}"` : ""}${encoded ? `; filename*=${encoded}` : ""}`;
   }
   return headers;
 }
