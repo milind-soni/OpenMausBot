@@ -58,6 +58,8 @@ export interface SecretCardsDeps {
   vaultReader(threadId: string): VaultReader;
   phoneSecrets: Pick<PhoneSecretBridge, "provide" | "open">;
   phoneSecretSubmissions: PhoneSecretSubmissionRegistry;
+  /** Runs `retire` on a card the Vault answered, unless a turn still needs the card's own answer. */
+  retireCard(threadId: string, messageId: string, retire: () => void): void;
   connectorThread(botId: string, threadId: string): { bot: BotRecord; group: GroupRecord | undefined } | null;
   answerCardNode(threadId: string, messageId: string, text: string): boolean;
   /** A newer card replaced `from`: a turn parked on it waits on `to`. */
@@ -626,6 +628,16 @@ export function createSecretCards(deps: SecretCardsDeps) {
     return { messageId: message.id, label: card.label };
   }
 
+  function retireSavedRequests(threadId: string, botId: string, room: boolean, label: string, delivery: SecretDelivery, vm?: string): void {
+    for (const prior of store.activePath(threadId)) {
+      const card = prior.secret;
+      if (!prior.acceptsSavedSecret || !card || card.stopped || card.phoneOperationId) continue;
+      if (card.delivery !== delivery || card.vm !== vm || !isPendingCustomSecretRequest(prior, label, botId, room)) continue;
+      if (phoneSecretSubmissions.has(phoneSecretSubmissionKey(threadId, prior.id, card.requestKey))) continue;
+      deps.retireCard(threadId, prior.id, () => store.patchMessage(threadId, prior.id, { secret: { ...card, superseded: true } }));
+    }
+  }
+
   /** A secret the Vault holds for the bot by this name, saved or from a linked password manager, is handed over at once,
    * with no card; otherwise a card asks for it, replacing the bot's pending card with the same name. */
   async function requestCustomSecret(from: BotRecord, threadId: string, room: boolean, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -646,7 +658,14 @@ export function createSecretCards(deps: SecretCardsDeps) {
       const owner = { botId: from.id, threadId };
       try {
         const handed = asked.delivery === "file" ? { file: vault.mintFile(owner, item.id, item.value, fileHome(from.id, threadId, vm)) } : { ref: vault.mintRef(owner, item.name, item.value, item.id) };
-        if (saved) vaultStore.markUsed(saved.id);
+        if (saved) {
+          vaultStore.markUsed(saved.id);
+          try {
+            retireSavedRequests(threadId, from.id, room, asked.label, asked.delivery, vm);
+          } catch {
+            console.warn("secret card: could not retire a pending request after Vault handoff");
+          }
+        }
         return { status: 200, body: { label: asked.label, text: savedSecretText(asked.label, handed) } };
       } catch (error) {
         console.warn(`secret card: could not hand over a saved secret: ${error instanceof Error ? error.message : String(error)}`);
@@ -661,6 +680,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       role: "bot",
       kind: "secret",
       text: credentialDesktopHandoff(asked.label, language),
+      acceptsSavedSecret: !asked.replace,
       ...(room ? { from: { botId: from.id, name: from.name, color: from.color } } : {}),
       secret: {
         target: CUSTOM_SECRET_TARGET,
