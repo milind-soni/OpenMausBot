@@ -122,10 +122,10 @@ const isRail = (target) => new URL(target.url || "about:blank").pathname === "/r
 const railPage = async () => Page.open(await until("the rail's page", async () => (await targets()).find(isRail)));
 const windowTarget = async (test, what) => until(what, async () => (await targets()).find((target) => target.type === "page" && !isRail(target) && test(new URL(target.url || "about:blank"))));
 
-const TILES = `[...document.querySelectorAll("[data-rail-place]")].map((tile) => ({ id: tile.dataset.railPlace, kind: tile.dataset.railKind, label: tile.getAttribute("aria-label"), dot: Boolean(tile.querySelector("[data-rail-dot]")), active: tile.getAttribute("aria-current") === "page" }))`;
+const TILES = `[...document.querySelectorAll("[data-place-tab]")].map((tile) => ({ id: tile.dataset.placeTab, kind: tile.dataset.placeKind, label: tile.getAttribute("aria-label"), dot: Boolean(tile.querySelector("[data-place-tab-dot]")), active: tile.getAttribute("aria-current") === "page" }))`;
 const tiles = (rail) => rail.evaluate(TILES);
 const tileOf = async (rail, name) => (await tiles(rail)).find((tile) => tile.label?.includes(name));
-const open = (rail, name) => rail.evaluate(`[...document.querySelectorAll("[data-rail-place]")].find((tile) => tile.getAttribute("aria-label")?.includes(${JSON.stringify(name)})).click()`);
+const open = (rail, name) => rail.evaluate(`[...document.querySelectorAll("[data-place-tab]")].find((tile) => tile.getAttribute("aria-label")?.includes(${JSON.stringify(name)})).click()`);
 async function dumpOnFailure(rail) {
   writeFileSync(join(OUT, "state.json"), JSON.stringify({ tiles: rail ? await tiles(rail).catch(() => null) : null, adminLog, clouds, targets: await targets().catch(() => null) }, null, 2));
 }

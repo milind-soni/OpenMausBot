@@ -24,7 +24,7 @@ const expand = vi.fn(async () => {});
 
 async function mount() {
   root = createRoot(host);
-  await act(async () => { await refreshPlaces(); root!.render(createElement(PlacesRail, { chrome: true })); });
+  await act(async () => { await refreshPlaces(); root!.render(createElement(PlacesRail)); });
   await act(async () => { await Promise.resolve(); });
 }
 const tabs = () => host.querySelector<HTMLElement>("[data-place-tabs]");
@@ -157,11 +157,20 @@ it("past eight, ⋯ at the tabs' end opens the searchable list under it", async 
   expect(host.querySelector("[data-rail-more]")!.className).toContain("top-full");
 });
 
-it("back at the window's edge once main says there is no room in the bar", async () => {
+it("renders nothing without a tab bridge, even with a populated workspace list", async () => {
+  Object.assign(window, { ogb: { workspaces } });
+  await mount();
+  expect(host.childElementCount).toBe(0);
+  expect(expand).not.toHaveBeenCalled();
+});
+
+it("unmounts the switcher when the room disappears and restores tabs when it returns", async () => {
   await mount();
   await act(async () => tell(null));
   expect(tabs()).toBeNull();
-  expect(host.querySelector("[data-rail-place]")).not.toBeNull();
+  expect(host.childElementCount).toBe(0);
+  await act(async () => tell(ROOM));
+  expect(tabs()).not.toBeNull();
 });
 
 it("zoomed out, the strip still reads as the strip: the tabs stay at its left, not where they sit over a covered window", async () => {
