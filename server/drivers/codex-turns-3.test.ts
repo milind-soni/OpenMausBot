@@ -393,12 +393,9 @@ describe("CodexDriver turns (fake app-server)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.bundled.env_vars="))!.split("=").slice(1).join("="));
-    expect(envVars).toContain("ELECTRON_RUN_AS_NODE");
-    // The shared environment keeps the harness's value, and the agent's shell
-    // never inherits it.
-    expect(seen.env.ELECTRON_RUN_AS_NODE).toBe("1");
-    const thread = seen.calls.find((call: { method: string }) => call.method === "thread/start");
-    expect(thread.params.config["shell_environment_policy.exclude"]).toContain("ELECTRON_RUN_AS_NODE");
+    expect(envVars).toEqual([expect.stringMatching(/^OMB_SERVER_ENV_[a-f0-9]{32}_ELECTRON_RUN_AS_NODE$/)]);
+    expect(seen.env[envVars[0]]).toBe("1");
+    expect(seen.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
 
   it("hands Codex a server with a long inline program as one started from a file, and keeps the program out of its log", async () => {
@@ -413,9 +410,10 @@ describe("CodexDriver turns (fake app-server)", () => {
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     const config = seen.calls.find((call: { method: string }) => call.method === "thread/start").params.config;
     const started = directStart(server);
-    expect(config).toMatchObject({ "mcp_servers.shop.command": process.execPath, "mcp_servers.shop.args": started.args, "mcp_servers.shop.env_vars": ["SHOP_REGION"] });
-    expect({ ...config["mcp_servers.shop.env"], SHOP_REGION: "eu" }).toEqual(started.env);
-    expect(seen.env.SHOP_REGION).toBe("eu");
+    expect(config["mcp_servers.shop.args"].slice(-2)).toEqual([started.command, ...started.args]);
+    const own = Object.fromEntries(config["mcp_servers.shop.env_vars"].map((name: string) => [name.replace(/^OMB_SERVER_ENV_[a-f0-9]{32}_/, ""), seen.env[name]]));
+    expect(own).toEqual({ SHOP_REGION: "eu", ELECTRON_RUN_AS_NODE: "1" });
+    expect({ ...config["mcp_servers.shop.env"], ...own }).toEqual(started.env);
     expect(JSON.stringify([seen.argv, seen.env])).not.toContain("INLINE-PROGRAM");
     await flushNativeLog("t-custom-inline");
     const log = readFileSync(join(NATIVE_DIR, "t-custom-inline.ndjson"), "utf8");
@@ -441,8 +439,8 @@ describe("CodexDriver turns (fake app-server)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.health.env_vars="))!.split("=").slice(1).join("="));
-    expect(envVars).toEqual(["HEALTH_REGION"]);
-    expect(seen.env.HEALTH_REGION).toBe("eu");
+    expect(envVars).toEqual([expect.stringMatching(/^OMB_SERVER_ENV_[a-f0-9]{32}_HEALTH_REGION$/)]);
+    expect([seen.env[envVars[0]], seen.env.HEALTH_REGION]).toEqual(["eu", "inherited"]);
   });
 
   it.each([["ask", "0"], ["auto", "0"], ["ask", "1"], ["auto", "1"]] as const)("pre-allows peer-agent comms without exposing its token in %s mode (OMB_OWN_MCP_HTTP=%s)", async (approvalMode, http) => {

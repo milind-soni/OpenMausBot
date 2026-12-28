@@ -8,7 +8,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import { engineDisplayName } from "@/lib/engine-name";
 import { copyText } from "@/lib/copy-text";
-import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
+import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInOffered, deviceSignInProvider } from "./DeviceSignIn";
 import { EngineBrowserSignIn } from "./EngineBrowserSignIn";
 import { ClaudeSignIn, useClaudeSignInWay } from "./ClaudeSignIn";
 import { claudeSignInOffered, claudeWayFor } from "@/lib/claude-sign-in";
@@ -704,7 +704,7 @@ export function EngineSetup({
   const cloudCantInstall = cloudHome && !signInOnly && needsCli(instance) && !install?.server && !install?.managed;
   /** A Cloud's "not installed" reason only says to install it in a terminal or use Set CLI; the card says what to do instead. */
   const cloudReasonHidden = cloudCantInstall || (cloudHome && !signInOnly && Boolean(install?.server) && instance.snapshot.notEngineCli !== true);
-  const deviceSignIn = signInOnly && instance.authentication?.method === "device-code";
+  const deviceSignIn = signInOnly && deviceSignInOffered(instance);
   const engineBrowserSignIn = signInOnly && instance.authentication?.method === "browser";
   const browserSignIn = signInOnly && instance.authentication?.method === "browser-pkce";
   const claudeSignIn = signInOnly && claudeSignInOffered(instance, claudeWay);

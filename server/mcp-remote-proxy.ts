@@ -20,6 +20,7 @@ import {
   MAX_REMOTE_MCP_BYTES,
   McpHttpError,
   McpRpcError,
+  McpSessionExpiredError,
   REMOTE_MCP_CONFIG_ENV,
   RemoteMcpClient,
   SERVER_UNREACHED,
@@ -54,6 +55,13 @@ function fail(message: string): never {
 
 const CREDENTIALS_REFUSED = "This MCP server refused its credentials (HTTP 401). If it uses a sign-in, open Plugins → MCP servers "
   + "and sign in to it again; otherwise check its header values there.";
+const SESSION_RECONNECTED = "This MCP server closed the session (HTTP 404). A new session is open, but this request was not retried "
+  + "automatically because it may already have run. Check its result before repeating it.";
+const SESSION_NOT_RECONNECTED = "This MCP server closed the session (HTTP 404), and a new session could not be opened. This request was "
+  + "not retried automatically because it may already have run.";
+const SESSION_CREDENTIALS_REFUSED = "This MCP server closed the session (HTTP 404) and then refused the new session's credentials "
+  + "(HTTP 401). This request was not retried automatically because it may already have run. Check its result before repeating it. "
+  + "If it uses a sign-in, open Plugins → MCP servers and sign in to it again; otherwise check its header values there.";
 
 /** A refusal of our own: its words carry nothing remote, so they are relayed. */
 class Refusal extends Error {
@@ -397,6 +405,9 @@ async function handle(message: Json): Promise<void> {
     let reason = "Remote MCP request failed";
     if (failure instanceof Refusal) { code = failure.code; reason = failure.message; }
     else if (failure instanceof McpRpcError) { code = failure.code ?? -32603; reason = remoteErrorText(failure.detail); }
+    else if (failure instanceof McpSessionExpiredError && !signal.aborted) {
+      reason = failure.recoveryError?.status === 401 ? SESSION_CREDENTIALS_REFUSED : failure.reconnected ? SESSION_RECONNECTED : SESSION_NOT_RECONNECTED;
+    }
     else if (failure instanceof McpHttpError && failure.status === 401) reason = CREDENTIALS_REFUSED;
     else if (failure instanceof McpHttpError && failure.kind === "status" && !signal.aborted) reason = remoteStatusText(failure.status, failure.responseDetail);
     else if (failure instanceof McpHttpError && failure.kind === "network" && failure.message === "request failed" && !signal.aborted) reason = SERVER_UNREACHED;

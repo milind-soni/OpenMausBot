@@ -96,6 +96,26 @@ it("work parked on a card follows the newer card that replaced it, and saving th
   await expect.poll(() => f.nodes().filter((node) => node.status === "needs_input"), { timeout: 15_000 }).toEqual([]);
 }), hostTimeout(90_000));
 
+it("a password the person saved in Settings ends their request that waited on its card, once their next line's turn gets it", () => scenario(async (f) => {
+  f.plan(plans(f));
+  const chat = f.bot.threadId;
+  const request = () => f.nodes().find((node) => node.brief.includes("WORK"));
+  await f.say(chat, "WORK: read the mail");
+  await f.said(chat, "ASKED: waiting for the password.");
+  await expect.poll(() => request()?.status, { timeout: 15_000 }).toBe("needs_input");
+  const [asked] = await f.cards(chat);
+  expect(request()!.cards).toEqual([asked.id]);
+  await expect.poll(async () => (await f.task(chat)).activity, { timeout: 15_000 }).toBe("waiting-on-you");
+
+  await f.api("/api/vault/secrets", { name: ASK.arguments.label, value: "not-a-real-password" });
+  await f.say(chat, "AGAIN please");
+  await f.said(chat, "ASKED AGAIN: waiting for the password.");
+  expect((await f.cards(chat)).map((card) => [card.id, card.secret.superseded]), "handed over, so no second card").toEqual([[asked.id, true]]);
+  expect(request()!.status).toBe("cancelled");
+  await expect.poll(async () => (await f.task(chat)).activity, { timeout: 15_000 }).toBe("idle");
+  expect(f.nodes().filter((node) => node.status === "needs_input")).toEqual([]);
+}), hostTimeout(90_000));
+
 it.each(["en", "pt-br"])("at start, work left parked on a card nothing can answer is let go, and work on an open card stays (%s)", (language) => scenario(async (f) => {
   await f.api("/api/config", { language }, "PATCH");
   f.plan(plans(f));

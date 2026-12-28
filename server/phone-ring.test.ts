@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -62,7 +62,9 @@ describe("a phone's ring registration", () => {
     ]);
     expect(push.ringable()).toEqual([PHONE]);
     // Kept across a restart.
-    const restarted = new PhonePush({ dataDir, access: () => ACCESS, enabled: () => true, live: () => false, room: () => undefined, fetchImpl: relay.fetchImpl, log: () => {} });
+    const companionDevicesFile = join(dataDir, "devices.json");
+    writeFileSync(companionDevicesFile, JSON.stringify({ devices: [{ id: "phone-1", tokenHash: "hash" }] }));
+    const restarted = new PhonePush({ dataDir, companionDevicesFile, access: () => ACCESS, enabled: () => true, live: () => false, room: () => undefined, fetchImpl: relay.fetchImpl, log: () => {} });
     expect(restarted.answer(PHONE).device?.ring).toBe(true);
   });
 

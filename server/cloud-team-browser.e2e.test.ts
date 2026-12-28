@@ -14,6 +14,7 @@ import { resolveAgentBrowserBinary } from "./browser-engine.ts";
 import { audienceBrowserSuffix } from "./browser/audience.ts";
 import { TEAM_SESSION_MAX_MS } from "./cloud-team.ts";
 import { personKey } from "./person-key.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
@@ -182,12 +183,13 @@ async function browserTurn(token: string, threadId: string, text: string, calls:
   const before = ((await read()).body.messages as unknown[]).length;
   const sent = room ? await team.as(token, "POST", `/api/groups/${room}/messages`, { text: `@Scout ${text}` }) : await team.as(token, "POST", `/api/bots/${bot.id}/messages`, { text, threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
-  let after: unknown[] = [];
+  let after: object[] = [];
   await expect.poll(async () => {
-    after = (await read()).body.messages as unknown[];
+    after = (await read()).body.messages as object[];
     const idle = ((await team.as(token, "GET", "/api/bots")).body.bots as Array<{ id: string; busy?: boolean; activity?: string }>).every((entry) => !entry.busy && entry.activity !== "working");
     return idle && after.length >= before + 2;
   }, { timeout: 120_000, interval: 250 }).toBe(true);
+  expect(failedTurns(after.slice(before))).toEqual([]);
   return JSON.stringify(after.slice(before));
 }
 
