@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -734,7 +735,7 @@ describe("trigger bindings", () => {
   it("changes a shared instance at Composio only for the last binding", async () => {
     const { owner, triggerId } = await withTrigger();
     const other = await h.install();
-    h.d1.db.prepare("INSERT INTO trigger_bindings VALUES (?, ?, 'gmail', ?, 'ca_x', 1, NULL, NULL)").run(other.id, triggerId, GMAIL_TYPE.slug);
+    h.d1.db.prepare("INSERT INTO trigger_bindings VALUES (?, ?, 'gmail', ?, 'ca_x', 1, NULL, NULL, 0)").run(other.id, triggerId, GMAIL_TYPE.slug);
     await h.call(owner, `/v1/triggers/${triggerId}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) });
     expect(h.composio.callsTo("/trigger_instances/manage/").map((call) => call.body?.status)).toEqual(["enable"]);
     expect(h.composio.instances.get(triggerId)?.disabled_at).toBeNull();
@@ -1037,8 +1038,12 @@ describe("fleet counter", () => {
 });
 
 describe("deploy order", () => {
+  /** Every binding write needs this column; CI refuses to deploy while a migration is pending. */
+  const addFollowOnly = () => h.d1.db.exec(readFileSync(new URL("../migrations/0008_follow_only.sql", import.meta.url), "utf8"));
+
   it("queues app events for a Cloud on a database without migration 0003, without asking the Admin", async () => {
     h = brokerHarness({ migrations: 2 });
+    addFollowOnly();
     h.env.CLOUD_ADMIN_URL = "https://cloud-admin.test";
     const admin: string[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -1056,6 +1061,7 @@ describe("deploy order", () => {
 
   it("still answers polls and expires events on a database without migration 0005", async () => {
     h = brokerHarness({ migrations: 4 });
+    addFollowOnly();
     vi.stubGlobal("fetch", h.composio.fetchImpl);
     const { owner, triggerId } = await withTrigger();
     await h.deliver(message(triggerId, owner.userId));

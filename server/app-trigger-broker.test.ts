@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+
+import { brokerClient } from "./app-trigger-broker.ts";
+
+const answering = (status: number) => {
+  const sent: Array<{ url: string; method?: string; body?: unknown }> = [];
+  const client = brokerClient(() => ({ url: "https://broker.test", token: "t" }), async (input, init) => {
+    sent.push({ url: String(input), method: init?.method, body: init?.body });
+    return Response.json({ error: "no" }, { status });
+  });
+  return { client, sent };
+};
+
+describe("follow", () => {
+  it("sends the whole list", async () => {
+    const { client, sent } = answering(200);
+    await expect(client.follow("ti_1", ["a"])).resolves.toBe("done");
+    expect(sent).toEqual([{ url: "https://broker.test/v1/triggers/ti_1/follow", method: "PUT", body: '{"conversations":["a"]}' }]);
+  });
+
+  it("an older service answers unsupported, not an error", async () => {
+    for (const status of [404, 503]) {
+      await expect(answering(status).client.follow("ti_1", null)).resolves.toBe("unsupported");
+    }
+    await expect(answering(500).client.follow("ti_1", null)).rejects.toMatchObject({ status: 500 });
+  });
+});

@@ -99,6 +99,27 @@ export function base64Url(bytes: ArrayBuffer) {
   return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
+/** Security: keyed and per installation, so stored rows neither name a conversation nor match across installations. */
+export async function followHash(secret: string, installationId: string, conversationId: string) {
+  return base64Url(await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), utf8(`${installationId}:${conversationId}`)));
+}
+
+/** Composio's Gmail new-message payload. */
+function conversationId(data: Record<string, unknown>) {
+  return text(data.thread_id) ?? text(data.threadId);
+}
+
+/** Security: a follow-only binding drops what it cannot match, and nothing records the drop. */
+async function followed(env: Env, owner: OwnerRow, triggerId: string, data: Record<string, unknown>) {
+  if (!owner.follow_only) return true;
+  const id = conversationId(data);
+  if (!id || !env.FOLLOW_HASH_KEY) return false;
+  const row = await env.DB.prepare("SELECT 1 AS found FROM followed_conversations WHERE installation_id = ? AND composio_trigger_id = ? AND hash = ?")
+    .bind(owner.id, triggerId, await followHash(env.FOLLOW_HASH_KEY, owner.id, id))
+    .first();
+  return row !== null;
+}
+
 /** Composio V3 deliveries (Standard Webhooks headers): the HMAC-SHA256 key is the secret's UTF-8 bytes as Composio
  *  shows it, the signed text is `${webhook-id}.${webhook-timestamp}.${body}`, and `webhook-signature` holds one or
  *  more space-separated `v1,<base64>` values. */
@@ -276,11 +297,12 @@ interface OwnerRow {
   cloud_machine_id: string | null;
   binding_disabled_at: number | null;
   installation_disabled_at: number | null;
+  follow_only?: number;
 }
 
 async function triggerOwners(env: Env, triggerId: string) {
   const { results } = await env.DB.prepare(
-    `SELECT i.*, b.disabled_at AS binding_disabled_at, i.disabled_at AS installation_disabled_at
+    `SELECT i.*, b.disabled_at AS binding_disabled_at, i.disabled_at AS installation_disabled_at, b.follow_only
      FROM trigger_bindings b JOIN installations i ON i.id = b.installation_id
      WHERE b.composio_trigger_id = ?`,
   ).bind(triggerId).all<OwnerRow>();
@@ -321,7 +343,9 @@ async function routeEnvelope(env: Env, envelope: Envelope, now: number, backgrou
     for (const owner of owners) {
       const refused = refusal(owner, userId) ?? (owner.binding_disabled_at !== null ? "trigger paused" : undefined);
       if (refused) await unrouted(env, now, refused, triggerId);
-      else await enqueue(env, owner, { eventId: envelope.id, kind: "message", triggerId, body: messageBody(envelope) }, now, background);
+      else if (await followed(env, owner, triggerId, data)) {
+        await enqueue(env, owner, { eventId: envelope.id, kind: "message", triggerId, body: messageBody(envelope) }, now, background);
+      }
     }
     return;
   }

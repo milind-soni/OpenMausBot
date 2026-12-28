@@ -76,7 +76,9 @@ const pollSchema = z.object({ events: z.array(z.unknown()), cursor: z.number() }
 export interface AppTriggerBroker {
   triggerTypes(apps: string[]): Promise<Record<string, { types?: BrokerTriggerType[]; error?: string }>>;
   triggerType(slug: string): Promise<BrokerTriggerType | null>;
-  create(input: { slug: string; connectedAccountId: string; config: Record<string, unknown> }): Promise<{ triggerId: string }>;
+  create(input: { slug: string; connectedAccountId: string; config: Record<string, unknown>; conversations?: string[] }): Promise<{ triggerId: string }>;
+  /** Only these conversations' messages from now on; null takes everything. */
+  follow(triggerId: string, conversations: string[] | null): Promise<"done" | "unsupported">;
   setEnabled(triggerId: string, enabled: boolean): Promise<void>;
   remove(triggerId: string): Promise<void>;
   inventory(): Promise<BrokerInventory>;
@@ -138,6 +140,15 @@ export function brokerClient(access: () => BrokerAccess | null, fetchImpl: typeo
     async create(input) {
       const body = z.object({ triggerId: z.string().min(1) }).parse(await json(await call("/v1/triggers", { method: "POST", body: JSON.stringify(input) })));
       return { triggerId: body.triggerId };
+    },
+    async follow(triggerId, conversations) {
+      try {
+        await (await call(`/v1/triggers/${encodeURIComponent(triggerId)}/follow`, { method: "PUT", body: JSON.stringify({ conversations }) })).body?.cancel();
+        return "done";
+      } catch (error) {
+        if (error instanceof BrokerError && (error.status === 404 || error.status === 503)) return "unsupported";
+        throw error;
+      }
     },
     async setEnabled(triggerId, enabled) {
       await (await call(`/v1/triggers/${encodeURIComponent(triggerId)}`, { method: "PATCH", body: JSON.stringify({ enabled }) })).body?.cancel();

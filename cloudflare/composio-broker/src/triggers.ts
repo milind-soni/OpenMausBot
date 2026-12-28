@@ -13,6 +13,7 @@ import {
   utcDay,
   type EventInstallation,
 } from "./common";
+import { followHash } from "./app-events";
 
 export const TRIGGER_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export const TRIGGER_SLUG = /^[A-Za-z0-9_]{1,128}$/;
@@ -23,7 +24,8 @@ const MAX_TYPE_PAGES = 4;
 const MAX_INSTANCE_PAGES = 10;
 const TYPE_CACHE_MS = 60 * 60_000;
 const TYPE_CACHE_LIMIT = 500;
-const MAX_CREATE_BODY = 16 * 1024;
+/** Room for a full list of followed conversations, however its characters are escaped. */
+const MAX_FOLLOW_BODY = 256 * 1024;
 
 const triggerTypeSchema = z.object({
   slug: z.string().regex(TRIGGER_SLUG),
@@ -55,10 +57,13 @@ const remoteInstancePageSchema = z.object({
   items: z.array(z.unknown()),
   next_cursor: z.string().nullish(),
 });
+const conversationsSchema = z.array(z.string().min(1).max(200)).max(200);
+const followSchema = z.object({ conversations: conversationsSchema.nullable() }).strict();
 const createSchema = z.object({
   slug: z.string().regex(TRIGGER_SLUG),
   connectedAccountId: z.string().regex(ACCOUNT_ID),
   config: z.record(z.string(), z.unknown()).default({}),
+  conversations: conversationsSchema.optional(),
 }).strict();
 const updateSchema = z.object({ enabled: z.boolean() }).strict();
 
@@ -319,13 +324,29 @@ async function otherBoundTriggerIds(env: Env, installationId: string, triggerIds
   return found;
 }
 
+const followUnavailable = () => json({ error: "following conversations is not configured" }, 503);
+
+/** Replaces a binding's followed conversations; run inside the batch that sets `follow_only`. One statement inserts
+ *  them all, so a full list stays within the free plan's 50 D1 queries per request. */
+function replaceFollowed(env: Env, installationId: string, triggerId: string, hashes: string[]) {
+  return [
+    env.DB.prepare("DELETE FROM followed_conversations WHERE installation_id = ? AND composio_trigger_id = ?").bind(installationId, triggerId),
+    env.DB.prepare("INSERT OR IGNORE INTO followed_conversations (installation_id, composio_trigger_id, hash) SELECT ?1, ?2, value FROM json_each(?3)")
+      .bind(installationId, triggerId, JSON.stringify(hashes)),
+  ];
+}
+
+const followHashes = (secret: string, installationId: string, conversations: string[]) =>
+  Promise.all(conversations.map((id) => followHash(secret, installationId, id)));
+
 /** Composio returns the existing instance (and re-enables it) for a config it already has, so several local triggers
  *  can share one binding. A config change is a new create followed by deleting the old instance once no local
  *  trigger uses it: moving a shared binding in place would cut off the other triggers. */
 export async function createTrigger(request: Request, installation: EventInstallation, env: Env, now = Date.now()) {
-  const parsed = createSchema.safeParse(await readJsonBody(request, MAX_CREATE_BODY));
-  if (!parsed.success) return json({ error: "slug, connectedAccountId and config (an object) are required" }, 400);
-  const { slug, connectedAccountId, config } = parsed.data;
+  const parsed = createSchema.safeParse(await readJsonBody(request, MAX_FOLLOW_BODY));
+  if (!parsed.success) return json({ error: "slug, connectedAccountId and config (an object) are required; conversations is at most 200 ids" }, 400);
+  const { slug, connectedAccountId, config, conversations } = parsed.data;
+  if (conversations && !env.FOLLOW_HASH_KEY) return followUnavailable();
   // Ownership before anything else reaches Composio's trigger API.
   const accounts = await listConnectedAccounts(env, actingUser(installation), []);
   const account = accounts.find((candidate) => candidate.id === connectedAccountId);
@@ -354,13 +375,17 @@ export async function createTrigger(request: Request, installation: EventInstall
   const created = upsertResponseSchema.safeParse(await upsert.json().catch(() => null));
   if (!created.success) return json({ error: "Composio returned no trigger id" }, 502);
   const triggerId = created.data.trigger_id;
-  await env.DB.prepare(
-    `INSERT INTO trigger_bindings (installation_id, composio_trigger_id, toolkit, trigger_slug, connected_account_id, created_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-     ON CONFLICT (installation_id, composio_trigger_id) DO UPDATE SET
-       toolkit = excluded.toolkit, trigger_slug = excluded.trigger_slug,
-       connected_account_id = excluded.connected_account_id, disabled_at = NULL`,
-  ).bind(installation.id, triggerId, toolkit, type.slug, connectedAccountId, now).run();
+  const hashes = conversations ? await followHashes(env.FOLLOW_HASH_KEY!, installation.id, conversations) : [];
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO trigger_bindings (installation_id, composio_trigger_id, toolkit, trigger_slug, connected_account_id, created_at, follow_only)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+       ON CONFLICT (installation_id, composio_trigger_id) DO UPDATE SET
+         toolkit = excluded.toolkit, trigger_slug = excluded.trigger_slug,
+         connected_account_id = excluded.connected_account_id, disabled_at = NULL, follow_only = excluded.follow_only`,
+    ).bind(installation.id, triggerId, toolkit, type.slug, connectedAccountId, now, conversations ? 1 : 0),
+    ...replaceFollowed(env, installation.id, triggerId, hashes),
+  ]);
   return json({ triggerId, slug: type.slug, toolkit, connectedAccountId, enabled: true }, 201);
 }
 
@@ -379,6 +404,21 @@ export async function updateTrigger(request: Request, triggerId: string, install
     .bind(enabled ? null : now, installation.id, triggerId)
     .run();
   return json({ triggerId, enabled });
+}
+
+export async function followConversations(request: Request, triggerId: string, installation: EventInstallation, env: Env) {
+  const parsed = followSchema.safeParse(await readJsonBody(request, MAX_FOLLOW_BODY));
+  if (!parsed.success) return json({ error: "send {conversations: null} or at most 200 conversation ids" }, 400);
+  const { conversations } = parsed.data;
+  if (!env.FOLLOW_HASH_KEY) return followUnavailable();
+  if (!(await binding(env, installation.id, triggerId))) return json({ error: "no such trigger" }, 404);
+  const hashes = conversations ? await followHashes(env.FOLLOW_HASH_KEY, installation.id, conversations) : [];
+  await env.DB.batch([
+    env.DB.prepare("UPDATE trigger_bindings SET follow_only = ? WHERE installation_id = ? AND composio_trigger_id = ?")
+      .bind(conversations ? 1 : 0, installation.id, triggerId),
+    ...replaceFollowed(env, installation.id, triggerId, hashes),
+  ]);
+  return json({ triggerId, followOnly: conversations !== null });
 }
 
 /** Leaves this installation with no trigger `triggerId`: its binding, queued events and drop counts go, and the

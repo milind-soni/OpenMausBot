@@ -4,6 +4,8 @@ interface Env {
   COMPOSIO_WEBHOOK_SECRET?: string;
   CLOUD_GRANT_SECRET?: string;
   STATS_TOKEN?: string;
+  /** Keys the hashes of followed conversations. Changing it unfollows them all. */
+  FOLLOW_HASH_KEY?: string;
   /** A var, not in wrangler.jsonc: the Cloud Admin's origin, which wakes a sleeping Cloud for its app events. */
   CLOUD_ADMIN_URL?: string;
 }
