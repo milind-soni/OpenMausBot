@@ -22,7 +22,7 @@ vi.mock("@/lib/mcp-sign-in", async (original) => ({
   runMcpSignIn: fixture.runMcpSignIn,
 }));
 vi.mock("@/lib/app-links", () => ({ openExternalLink: vi.fn(async () => {}) }));
-vi.mock("@/lib/mcp-servers", () => ({ updateMcpServers: vi.fn() }));
+vi.mock("@/lib/mcp-servers", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/mcp-servers")>()), updateMcpServers: vi.fn() }));
 vi.mock("./bot-panel/panel-link", () => ({ openBotSettings: fixture.openBotSettings }));
 
 import { openExternalLink } from "@/lib/app-links";

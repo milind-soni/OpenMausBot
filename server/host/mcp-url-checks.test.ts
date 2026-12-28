@@ -196,6 +196,17 @@ it("leaves out a server whose address takes no connection, and has it back in th
   expect(checks.off(["wiki"])).toEqual([]);
 });
 
+it("takes no name for a URL server that isn't one, not even one every object has", async () => {
+  const { checks, tries, told } = addressesOf();
+  expect(checks.offFor("constructor")).toEqual([]);
+  expect(checks.off(["constructor"])).toEqual([]);
+  checks.engineFailed(["constructor"]);
+  checks.changed(["toString"]);
+  await checks.prepare(["constructor"], PAUL);
+  await checks.settled();
+  expect([tries, told]).toEqual([[], []]);
+});
+
 it("keeps a server in on an engine's word alone: once its address takes a connection, a timeout, 401, 404 or 5xx leaves it in", async () => {
   for (const answer of [{ ok: false }, { ok: false, status: 401 }, { ok: false, status: 404 }, { ok: false, status: 503 }] as UrlAnswer[]) {
     const { checks, told, probed, message } = addressesOf({ answer });

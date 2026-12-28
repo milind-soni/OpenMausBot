@@ -124,6 +124,8 @@ const urlKey = (server: UrlServer) => createHash("sha256")
 
 export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
   const now = deps.now ?? Date.now;
+  /** Own names only: a person may call a server "constructor". */
+  const serverOf = (name: string, servers = deps.servers()): UrlServer | undefined => (Object.hasOwn(servers, name) ? servers[name] : undefined);
   const off = new Map<string, { key: string; at: number; error: string }>();
   const told = new Set<string>();
   /** Addresses that take no connection, with when that was last found. */
@@ -151,7 +153,7 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
   const running = new Map<string, Promise<void>>();
 
   const check = (name: string, force: boolean): Promise<void> => {
-    const server = deps.servers()[name];
+    const server = serverOf(name);
     if (!server) { off.delete(name); return Promise.resolve(); }
     const key = urlKey(server);
     const id = `${name}\u0000${key}`;
@@ -161,7 +163,7 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     if (!force && last !== undefined && now() - last < RECHECK_AFTER_ENGINE_MS) return Promise.resolve();
     checkedAt.set(id, now());
     const work = deps.probe(name, server).catch((): UrlAnswer => ({ ok: false })).then((answer) => {
-      const current = deps.servers()[name];
+      const current = serverOf(name);
       if (!current || urlKey(current) !== key) return;
       if (answer.ok) {
         off.delete(name);
@@ -187,12 +189,12 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
 
   /** The server's entry while it still describes the server as configured now. */
   const offNow = (name: string) => {
-    const entry = off.get(name), server = deps.servers()[name];
+    const entry = off.get(name), server = serverOf(name);
     return entry && server && entry.key === urlKey(server) ? entry : undefined;
   };
   const awayNow = (name: string): boolean => {
     if (!away.size) return false;
-    const server = deps.servers()[name];
+    const server = serverOf(name);
     return Boolean(server && away.has(addressOf(server)));
   };
 
@@ -220,7 +222,7 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
   };
   /** The address first, then, when it takes a connection, whether an MCP server is there. */
   const checkBoth = async (name: string, force: boolean): Promise<void> => {
-    const server = deps.servers()[name];
+    const server = serverOf(name);
     if (server && deps.connects) {
       await tryAddress(server, "patient");
       if (awayNow(name)) return;
@@ -256,7 +258,10 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
      * engine would wait far longer for the same address. The person hears once per outage which ones the turn goes without. */
     async prepare(names: readonly string[], about: Bot): Promise<void> {
       const servers = deps.servers();
-      const used = names.flatMap((name) => (servers[name] ? [{ name, server: servers[name], address: addressOf(servers[name]) }] : []));
+      const used = names.flatMap((name) => {
+        const server = serverOf(name, servers);
+        return server ? [{ name, server, address: addressOf(server) }] : [];
+      });
       await Promise.all(used.map(async ({ server, address }) => {
         if (!away.has(address)) return trying.patient.get(address);
         await tryAddress(server, "brief");
@@ -270,7 +275,7 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     },
     /** Who a server is left out for, by bot id. */
     offFor(name: string): string[] {
-      const server = deps.servers()[name];
+      const server = serverOf(name);
       if (server && now() - (away.get(addressOf(server)) ?? now()) >= RETRY_LISTED_MS) void tryAddress(server, "patient");
       return offNow(name) || awayNow(name) ? deps.users(name).map((bot) => bot.id) : [];
     },
@@ -278,12 +283,12 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     unreachable: (name: string): boolean => awayNow(name) && !offNow(name),
     /** A server was added, changed or turned on: checked now. */
     changed(names: readonly string[]): void {
-      for (const name of names) if (deps.servers()[name]) verify(name, true);
+      for (const name of names) if (serverOf(name)) verify(name, true);
     },
     /** The bot's AI reported these did not connect: each address is tried, and each server that takes a connection is
      * checked, at most once per address in RECHECK_AFTER_ENGINE_MS. */
     engineFailed(names: readonly string[]): void {
-      for (const name of names) if (deps.servers()[name]) verify(name, false);
+      for (const name of names) if (serverOf(name)) verify(name, false);
     },
     /** In the background, every enabled URL server some bot's turns start. */
     checkAll(): void {
