@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { recoveryCapabilityError, startupBackups, untriedBackups } from "./automatic-recovery.ts";
+import { recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups } from "./automatic-recovery.ts";
+import { threadModelFallback, type ThreadEngine } from "./thread-model.ts";
 
 describe("automatic recovery capabilities", () => {
   const engine = { driverKind: "qwenAgent", capabilities: {
@@ -57,4 +58,22 @@ it("keeps a different provider of the same model and skips previous attempts eve
   expect(untriedBackups([second], first)).toEqual([second]);
   expect(untriedBackups([third, first, second], second, [first])).toEqual([third]);
   expect(untriedBackups([third, first, second], third, [first, second])).toEqual([]);
+});
+
+it("advances past an unavailable backup when thread healing returns to the failing primary", () => {
+  const primary = { instanceId: "primary", model: "sonnet" };
+  const unavailable = { ...primary, instanceId: "offline" };
+  const healthy = { ...primary, instanceId: "healthy" };
+  const engine = (instanceId: string): ThreadEngine => ({
+    instanceId, driverKind: "claudeAgent", enabled: true,
+    models: { default: "sonnet", options: [{ id: "sonnet", label: "Sonnet" }] },
+    snapshot: instanceId === unavailable.instanceId
+      ? { state: "unavailable", reason: "missing" }
+      : { state: "available", authenticated: true },
+  });
+  const backups = [unavailable, healthy];
+  const [selected] = untriedBackups(backups, primary);
+  expect(threadModelFallback(selected, primary, engine)).toBe("unavailable");
+  const attempts = recoveryAttempts(undefined, primary, selected);
+  expect(untriedBackups(backups, primary, attempts)).toEqual([healthy]);
 });

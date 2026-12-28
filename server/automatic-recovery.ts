@@ -42,9 +42,13 @@ export function recoveryCapabilityError(from: Engine, to: Engine): string | unde
 }
 
 /** Eligibility is recomputed after each refusal, so positions in the previous list may now belong to other providers. */
-export function untriedBackups(backups: Backup[], current: Backup, failed: Backup[] = []): Backup[] {
-  const tried = [...failed, current];
+export function untriedBackups(backups: Backup[], current: Backup, attempted: Backup[] = []): Backup[] {
+  const tried = [...attempted, current];
   return backups.filter(candidate => !tried.some(
     attempt => attempt.instanceId === candidate.instanceId && attempt.model === candidate.model,
   ));
+}
+
+export function recoveryAttempts(previous: Backup[] = [], failed: Backup, selected: Backup): Backup[] {
+  return [...previous, failed, selected];
 }
