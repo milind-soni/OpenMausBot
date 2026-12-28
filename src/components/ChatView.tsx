@@ -188,7 +188,7 @@ const Bubble = memo(function Bubble({
     localVoice,
     canSpeak: message.kind === "text" && !peer && !shell, canWatch: message.kind === "text" && message.role === "bot" && !peer,
     viewRaw,
-    onRepeat: () => setTeaching("repeat"), onExplain: () => setTeaching("why"), onTeach: canReact && !user && !peer && !isLiveReply(message) && message.kind === "text" && message.role === "bot" ? () => setTeaching("teach") : undefined,
+    onFinding: () => setTeaching("finding"), onRepeat: () => setTeaching("repeat"), onExplain: () => setTeaching("why"), onTeach: canReact && !user && !peer && !isLiveReply(message) && message.kind === "text" && message.role === "bot" ? () => setTeaching("teach") : undefined,
     onToggleRaw: () => setViewRaw((raw) => !raw),
     onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at },
     pin: !pinnable ? undefined : {
