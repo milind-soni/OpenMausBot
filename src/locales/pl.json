@@ -8939,6 +8939,8 @@
   "media.moreAria": "Więcej dla {name}",
   "media.zoomReset": "Powiększenie {zoom}%: wróć do dopasowania",
   "media.loadFailed": "Przeglądarka się nie wczytała. Zamknij ją i spróbuj ponownie.",
+  "native.menu.chatBubble": "Dymek czatu",
+  "native.bubble.hide": "Ukryj dymek",
   "edgePull.keepOpen.left": "Zostaw pasek boczny otwarty",
   "browser.extensions.pin": "Przypnij {name} do paska narzędzi",
   "browser.extensions.unpin": "Odepnij {name} od paska narzędzi",

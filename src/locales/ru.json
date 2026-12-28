@@ -8989,6 +8989,8 @@
   "media.moreAria": "Ещё для {name}",
   "media.zoomReset": "Масштаб {zoom}%: вернуть по размеру",
   "media.loadFailed": "Просмотрщик не загрузился. Закройте его и попробуйте снова.",
+  "native.menu.chatBubble": "Пузырь чата",
+  "native.bubble.hide": "Скрыть пузырь",
   "edgePull.keepOpen.left": "Не скрывать боковую панель",
   "browser.extensions.pin": "Закрепить {name} на панели инструментов",
   "browser.extensions.unpin": "Открепить {name} от панели инструментов",

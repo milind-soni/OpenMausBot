@@ -7964,6 +7964,8 @@
   "media.moreAria": "Thêm cho {name}",
   "media.zoomReset": "Thu phóng {zoom}%: về vừa khung",
   "media.loadFailed": "Trình xem không tải được. Hãy đóng lại và thử lần nữa.",
+  "native.menu.chatBubble": "Bong bóng trò chuyện",
+  "native.bubble.hide": "Ẩn bong bóng",
   "edgePull.keepOpen.left": "Giữ thanh bên luôn mở",
   "browser.extensions.pin": "Ghim {name} vào thanh công cụ",
   "browser.extensions.unpin": "Bỏ ghim {name} khỏi thanh công cụ",
