@@ -1,3 +1,4 @@
+import {CampaignReview} from "@/components/workflows/CampaignReview";
 import {BatchProgress} from "@/components/workflows/BatchProgress";
 import {FindingPreview} from "@/components/workflows/FindingPreview";
 import { RepeatSummary } from "@/components/workflows/RepeatSummary";
@@ -109,6 +110,7 @@ export function WorkItem({ item, words, limit, onOpen, onReassign, onTalk }: { i
     <div ref={whole} tabIndex={-1} data-work-item={item.threadId} className="flex flex-col gap-6 pt-2 outline-none">
       <div className="px-[9px]">
         <h3 dir="auto" className={cn("text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]", PAGE_SIDE)}>{item.title}</h3>
+            {item.state==="done" && flow?.phase==="approved" && <CampaignReview key={item.updatedAt} target={{groupId:item.groupId,threadId:item.threadId}}/>}
             {reviewing && <BatchProgress key={item.updatedAt} origin={{kind:"work",groupId:item.groupId,threadId:item.threadId}}/>}
             {item.handoff?.deliveries.length ? <OutcomeRow origin={{ kind: "work", groupId: item.groupId, threadId: item.threadId }} updatedAt={item.updatedAt} /> : null}
             {last && <FindingPreview origin={{kind:"work",threadId:item.threadId,groupId:item.groupId,deliveryAt:last.at}}/>}
