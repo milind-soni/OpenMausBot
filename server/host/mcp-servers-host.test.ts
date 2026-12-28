@@ -30,7 +30,7 @@ function script(data: string, ...parts: string[]): string {
   return path;
 }
 
-function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: string; name: string; mcpServers?: string[]; toolScope?: unknown }>; urls?: Record<string, UrlAnswer>; policy?: <T extends object>(servers: Record<string, T>) => Record<string, T>; botsPath?: () => BrokerPath | null; down?: Set<string>; personal?: string[] } = {}) {
+function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: string; name: string; mcpServers?: string[]; toolScope?: unknown }>; urls?: Record<string, UrlAnswer>; policy?: <T extends object>(servers: Record<string, T>) => Record<string, T>; botsPath?: () => BrokerPath | null; down?: Set<string>; personal?: string[]; connectsUrlMcp?: (bot: { id: string }) => boolean } = {}) {
   const data = options.data ?? mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
   if (!options.data) dirs.push(data);
   const cfg: AppConfig = {
@@ -64,6 +64,7 @@ function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: str
     },
     // No network: every address but those in `down` takes a connection.
     connects: async (url) => { tried.push(url); return !options.down?.has(url); },
+    connectsUrlMcp: options.connectsUrlMcp ?? (() => true),
     ...(options.personal ? { personMcp: () => options.personal! } : {}),
     // No network: a URL server answers as `urls` says, else it lists no tools.
     probeUrl: async (server, via) => {
@@ -272,24 +273,33 @@ it("tries every address of a turn the person stopped, which no engine reported o
   expect(host.mounted(PAUL)).toEqual({});
 });
 
-it("never tries the address of a server each person connects themselves, of a boxed turn's server, or of one that the app or an AI reaches through a proxy", async () => {
+it("never tries the address of a server each person connects themselves, of a boxed turn's server, or of one the bot's AI reaches some other way", async () => {
   const url = "https://wiki.example.test/mcp", down = new Set([url]);
   const path = { socketPath: "/nonexistent/broker.sock", broker: { port: 4567, mintForThread: () => ({ token: "tok" }), revokeThread: () => {} } } as unknown as BrokerPath;
-  const proxy = { HTTPS_PROXY: "http://proxy.example.test:3128" };
-  const cases: Array<Parameters<typeof setup>[0] & { app?: string; ai?: Record<string, string> }> = [{ personal: ["wiki"] }, { botsPath: () => path }, { app: proxy.HTTPS_PROXY }, { ai: proxy }];
-  for (const { app = "", ai, ...options } of cases) {
-    vi.stubEnv("HTTPS_PROXY", app);
+  const cases: Array<Parameters<typeof setup>[0]> = [{ personal: ["wiki"] }, { botsPath: () => path }, { connectsUrlMcp: () => false }];
+  for (const options of cases) {
     const { cfg, host, tried } = setup({ boxed: false, bots: [PAUL], down, ...options });
     cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
-    cfg.instances = { codex: { driver: "codex", ...(ai ? { environment: ai } : {}) } };
     host.boot();
     host.turnEnded(PAUL, true, ["wiki"]);
     await host.prepare(PAUL);
     await host.health.settled();
     expect(Object.keys(host.mounted(PAUL))).toEqual(["wiki"]);
     expect(tried).toEqual([]);
-    vi.unstubAllEnvs();
   }
+});
+
+it("keeps an unreachable server for a bot whose AI connects by itself, and leaves it out for the other", async () => {
+  const url = "https://wiki.example.test/mcp";
+  const { cfg, host, told } = setup({ boxed: false, bots: [IRIS, PAUL], down: new Set([url]), connectsUrlMcp: (bot) => bot.id === PAUL.id });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  host.turnEnded(PAUL, false, ["wiki"]);
+  await host.health.settled();
+  for (const bot of [IRIS, PAUL]) await host.prepare(bot);
+  expect([IRIS, PAUL].map((bot) => Object.keys(host.mounted(bot)))).toEqual([["wiki"], []]);
+  expect([IRIS, PAUL].map((bot) => host.off(bot).map(({ name }) => name))).toEqual([[], ["wiki"]]);
+  expect(host.listing({ name: "wiki" })).toEqual({ name: "wiki", offFor: [PAUL.id], unreachable: true });
+  expect(told.map(({ about }) => about)).toEqual([PAUL.id]);
 });
 
 it("where turns are boxed, checks a URL server through the credential broker as turns reach it, with no headers of its own", async () => {

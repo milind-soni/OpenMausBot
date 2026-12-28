@@ -10,7 +10,8 @@
 //
 // An address that takes no connection at all holds every turn's start up to the engines' own timeouts (20 s). It is left
 // out too, on the app's own patient connection try (mcp-reach.ts), never on an engine's word alone, and each message tries
-// it briefly again. Once a connection opens the server is back, however it answers after that.
+// it briefly again. Once a connection opens the server is back, however it answers after that. It is left out only for the
+// bots whose turns reach it by such a connection too: another may have a way there this process can't see.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -30,6 +31,8 @@ export const RECHECK_AFTER_ENGINE_MS = 10 * 60_000;
 export const SAME_OUTAGE_MS = 30 * 60_000;
 /** A list that shows a server as unreachable has it tried again, at most this often. */
 export const RETRY_LISTED_MS = 30_000;
+/** A message waits this long for a patient try under way: the try's own 3 s, not one that waits behind other names. */
+const PATIENT_WAIT_MS = 3_500;
 
 type Bot = { id: string; name: string };
 type UrlServer = { url: string; type?: string; headers?: Record<string, string> };
@@ -88,9 +91,12 @@ export interface McpUrlChecksDeps {
   users(name: string): Bot[];
   /** Sends the server MCP's first request (initializeAnswer). */
   probe(name: string, server: UrlServer): Promise<UrlAnswer>;
-  /** Whether the server's address takes a connection, tried once briefly or patiently; undefined where this process can't
-   * tell for the bots' turns (they go through a proxy or the credential broker). */
-  connects?(server: UrlServer, patient: boolean): Promise<boolean | undefined>;
+  addresses?: {
+    /** Whether the bot's turns reach the server by a plain connection of this app's own, so its address can be judged for them. */
+    judged(bot: Bot, name: string, server: UrlServer): boolean;
+    /** Whether the server's address takes a connection, tried once briefly or patiently. */
+    connects(server: UrlServer, patient: boolean): Promise<boolean>;
+  };
   /** Says it to the person, once. */
   tell(text: string, about: Bot): void;
   /** Where the servers the person was told about are kept, so a restart does not tell them again. */
@@ -192,27 +198,35 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     const entry = off.get(name), server = serverOf(name);
     return entry && server && entry.key === urlKey(server) ? entry : undefined;
   };
-  const awayNow = (name: string): boolean => {
+  const judged = (bot: Bot, name: string, server: UrlServer): boolean => deps.addresses?.judged(bot, name, server) === true;
+  const awayFor = (bot: Bot, name: string): boolean => {
     if (!away.size) return false;
     const server = serverOf(name);
-    return Boolean(server && away.has(addressOf(server)));
+    return Boolean(server && away.has(addressOf(server)) && judged(bot, name, server));
   };
+  const awayUsers = (name: string): Bot[] => (away.size ? deps.users(name).filter((bot) => awayFor(bot, name)) : []);
 
   const trying = { patient: new Map<string, Promise<void>>(), brief: new Map<string, Promise<void>>() };
-  /** Tries the server's address. Only the patient try leaves it out; either brings it back. */
-  const tryAddress = (server: UrlServer, how: "patient" | "brief"): Promise<void> => {
+  /** Tries the server's address, for `about` or any bot it can be judged for; judged for none, it is not left out. Only the
+   * patient try leaves it out; either brings it back. */
+  const tryAddress = (name: string, server: UrlServer, how: "patient" | "brief", about?: Bot): Promise<void> => {
     const address = addressOf(server), pending = trying[how].get(address);
-    if (pending || !deps.connects) return pending ?? Promise.resolve();
+    if (pending || !deps.addresses) return pending ?? Promise.resolve();
+    const { connects } = deps.addresses;
+    const forSomeone = (about && judged(about, name, server)) || Object.entries(deps.servers()).some(([other, same]) =>
+      addressOf(same) === address && deps.users(other).some((bot) => judged(bot, other, same)));
+    if (!forSomeone) { away.delete(address); return Promise.resolve(); }
     const began = now();
-    const work = deps.connects(server, how === "patient").catch(() => undefined).then((open) => {
+    const work = connects(server, how === "patient").catch(() => undefined).then((open) => {
       if (open) {
         if (!upSince.has(address)) upSince.set(address, now());
         if (!away.delete(address)) return;
         for (const [name, other] of Object.entries(deps.servers())) if (addressOf(other) === address) void check(name, false);
         return;
       }
+      if (open === undefined) { away.delete(address); return; }
       const up = upSince.get(address);
-      if (open === undefined || how === "brief" || (up !== undefined && up > began)) return;
+      if (how === "brief" || (up !== undefined && up > began)) return;
       if (up !== undefined && now() - up >= SAME_OUTAGE_MS) toldAway.delete(address);
       upSince.delete(address);
       away.set(address, now());
@@ -221,36 +235,36 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     return work;
   };
   /** The address first, then, when it takes a connection, whether an MCP server is there. */
-  const checkBoth = async (name: string, force: boolean): Promise<void> => {
+  const checkBoth = async (name: string, force: boolean, about?: Bot): Promise<void> => {
     const server = serverOf(name);
-    if (server && deps.connects) {
-      await tryAddress(server, "patient");
-      if (awayNow(name)) return;
+    if (server) {
+      await tryAddress(name, server, "patient", about);
+      if (away.has(addressOf(server))) return;
     }
     return check(name, force);
   };
   const verifying = new Set<Promise<void>>();
-  const verify = (name: string, force: boolean): void => {
-    const work = checkBoth(name, force).finally(() => verifying.delete(work));
+  const verify = (name: string, force: boolean, about?: Bot): void => {
+    const work = checkBoth(name, force, about).finally(() => verifying.delete(work));
     verifying.add(work);
   };
 
   return {
-    /** `mounted` without the URL servers that are no MCP endpoint or can't be reached; one of the first kind that is due to
+    /** The bot's `mounted` without the URL servers that are no MCP endpoint or can't be reached; one of the first kind that is due to
      * be tried again is, in the background. */
-    usable<T extends McpServerSpec>(mounted: Record<string, T>): Record<string, T> {
+    usable<T extends McpServerSpec>(bot: Bot, mounted: Record<string, T>): Record<string, T> {
       return Object.fromEntries(Object.entries(mounted).filter(([name]) => {
         const entry = offNow(name);
         if (entry && now() - entry.at >= RECHECK_NOT_MCP_MS) void check(name, true);
-        return !entry && !awayNow(name);
+        return !entry && !awayFor(bot, name);
       }));
     },
-    /** Which of `names` are left out, with why. */
-    off(names: readonly string[]): Array<{ name: string; error: string; unreachable?: true }> {
+    /** Which of the bot's `names` are left out, with why. */
+    off(bot: Bot, names: readonly string[]): Array<{ name: string; error: string; unreachable?: true }> {
       return names.flatMap((name) => {
         const entry = offNow(name);
         if (entry) return [{ name, error: entry.error }];
-        return awayNow(name) ? [{ name, error: UNREACHABLE, unreachable: true as const }] : [];
+        return awayFor(bot, name) ? [{ name, error: UNREACHABLE, unreachable: true as const }] : [];
       });
     },
     /** Before a turn of `about`: each of these servers left out as unreachable is tried briefly, so one that is back is in
@@ -260,14 +274,20 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
       const servers = deps.servers();
       const used = names.flatMap((name) => {
         const server = serverOf(name, servers);
-        return server ? [{ name, server, address: addressOf(server) }] : [];
+        if (!server) return [];
+        const address = addressOf(server);
+        return (away.has(address) || trying.patient.has(address)) && judged(about, name, server) ? [{ name, server, address }] : [];
       });
-      await Promise.all(used.map(async ({ server, address }) => {
-        if (!away.has(address)) return trying.patient.get(address);
-        await tryAddress(server, "brief");
-        if (away.has(address)) void tryAddress(server, "patient");
+      if (!used.length) return;
+      let waited: ReturnType<typeof setTimeout> | undefined;
+      const longEnough = new Promise<void>((resolve) => { waited = setTimeout(resolve, PATIENT_WAIT_MS); });
+      await Promise.all(used.map(async ({ name, server, address }) => {
+        if (!away.has(address)) return Promise.race([trying.patient.get(address), longEnough]);
+        await tryAddress(name, server, "brief", about);
+        if (away.has(address)) void tryAddress(name, server, "patient", about);
       }));
-      const news = used.filter(({ name, address }) => awayNow(name) && !offNow(name) && !toldAway.has(address));
+      clearTimeout(waited);
+      const news = used.filter(({ name, address }) => awayFor(about, name) && !offNow(name) && !toldAway.has(address));
       if (!news.length) return;
       for (const { address } of news) toldAway.add(address);
       saveTold();
@@ -276,19 +296,19 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     /** Who a server is left out for, by bot id. */
     offFor(name: string): string[] {
       const server = serverOf(name);
-      if (server && now() - (away.get(addressOf(server)) ?? now()) >= RETRY_LISTED_MS) void tryAddress(server, "patient");
-      return offNow(name) || awayNow(name) ? deps.users(name).map((bot) => bot.id) : [];
+      if (server && now() - (away.get(addressOf(server)) ?? now()) >= RETRY_LISTED_MS) void tryAddress(name, server, "patient");
+      return (offNow(name) ? deps.users(name) : awayUsers(name)).map((bot) => bot.id);
     },
     /** Whether it is left out only because its address takes no connection. */
-    unreachable: (name: string): boolean => awayNow(name) && !offNow(name),
+    unreachable: (name: string): boolean => !offNow(name) && awayUsers(name).length > 0,
     /** A server was added, changed or turned on: checked now. */
     changed(names: readonly string[]): void {
       for (const name of names) if (serverOf(name)) verify(name, true);
     },
-    /** The bot's AI reported these did not connect: each address is tried, and each server that takes a connection is
+    /** A bot's AI (`about`'s) reported these did not connect: each address is tried, and each server that takes a connection is
      * checked, at most once per address in RECHECK_AFTER_ENGINE_MS. */
-    engineFailed(names: readonly string[]): void {
-      for (const name of names) if (serverOf(name)) verify(name, false);
+    engineFailed(names: readonly string[], about?: Bot): void {
+      for (const name of names) if (serverOf(name)) verify(name, false, about);
     },
     /** In the background, every enabled URL server some bot's turns start. */
     checkAll(): void {

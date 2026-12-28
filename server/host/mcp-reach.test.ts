@@ -12,11 +12,20 @@ vi.mock("node:net", async (importOriginal) => {
     return Object.assign(new EventEmitter(), { destroy: () => {} });
   } };
 });
+const names = vi.hoisted(() => ({ asked: [] as string[], answer: new Map<string, () => void>() }));
+vi.mock("node:dns/promises", async (importOriginal) => ({
+  ...await importOriginal<typeof import("node:dns/promises")>(),
+  lookup: (host: string) => {
+    names.asked.push(host);
+    return new Promise((resolve) => { names.answer.set(host, () => resolve([{ address: "127.0.0.1", family: 4 }])); });
+  },
+}));
 const { connects, opens } = await import("./mcp-reach.ts");
 
 const servers: Server[] = [];
 afterEach(async () => {
   net.silent = net.tries = 0;
+  names.asked.length = 0;
   vi.useRealTimers();
   await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))));
 });
@@ -73,4 +82,24 @@ it("tries patiently twice, so one lost try or a server that starts meanwhile is 
 it("tries briefly once", async () => {
   expect(await connects(await closedPort(), false)).toBe(false);
   expect(net.tries).toBe(1);
+});
+
+it("looks up one name at a time however many hang, and once for all tries of it; the others get their turn and their full time", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearInterval", "setImmediate"] });
+  const port = new URL(await listen()).port, url = (host: string) => `http://${host}.example.test:${port}/mcp`;
+  const [gone, slow, fine] = ["gone", "slow", "fine"].map(url) as [string, string, string];
+  const verdicts: Record<string, boolean> = {};
+  const patient = [gone, slow, fine].map((each) => connects(each, true).then((open) => { verdicts[each] = open; }));
+  expect(await Promise.all([connects(gone, false), connects(fine, false), vi.advanceTimersByTimeAsync(400)])).toMatchObject([false, false]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(names.asked).toEqual(["gone.example.test"]);
+  expect(verdicts, "a name still waiting is not judged").toEqual({ [gone]: false });
+  names.answer.get("gone.example.test")!();
+  await vi.waitFor(() => expect(names.asked).toEqual(["gone.example.test", "slow.example.test"]));
+  names.answer.get("slow.example.test")!();
+  await vi.waitFor(() => expect(names.asked).toHaveLength(3));
+  names.answer.get("fine.example.test")!();
+  await vi.waitFor(() => expect(verdicts).toEqual({ [gone]: false, [slow]: true, [fine]: true }));
+  vi.useRealTimers();
+  await Promise.all(patient);
 });

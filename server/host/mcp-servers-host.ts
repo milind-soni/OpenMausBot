@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "../atomic.ts";
 import type { AppConfig } from "../config.ts";
 import { customMcpServers } from "../config.ts";
-import type { McpServerSpec, StdioMcpSpec } from "../contracts.ts";
+import type { McpServerSpec, RemoteMcpSpec, StdioMcpSpec } from "../contracts.ts";
 import { addBotMcpServer, claimBotMcpServers, keepForBot, withoutBotMcpServers, type BotKept, type BotMcpServerAdd } from "../mcp-bot-servers.ts";
 import { MCP_RESTART_ENV } from "../mcp-app-catalog.ts";
 import { grantMover, grantServersMark, storedGrantSpec, type GrantServer } from "../mcp-grant-spec.ts";
@@ -16,11 +16,10 @@ import { isRemoteMcpServer, parseStoredMcpServer, type StoredRemoteMcpServer, ty
 import type { McpKeys } from "../vault/mcp-keys.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { brokeredServer, type BrokerPath } from "../bot-box/broker-probe.ts";
-import { connectsItself } from "../mcp-gate-config.ts";
 import { connects } from "./mcp-reach.ts";
 import { createMcpUrlChecks, initializeAnswer, withoutRedirects } from "./mcp-url-checks.ts";
 
-type Bot = { id: string; name: string; mcpServers?: string[]; toolScope?: unknown; alwaysAllow?: string[] };
+type Bot = { id: string; name: string; mcpServers?: string[]; toolScope?: unknown; alwaysAllow?: string[]; modelSelection?: { instanceId: string } };
 /** A server left out of a bot's turns, with why; `key`: its Vault key is off, `unreachable`: its address takes no
  * connection, as against it not starting. */
 export type McpServerOff = { name: string; error: string; key?: true; unreachable?: true };
@@ -36,6 +35,8 @@ export interface McpServersHostDeps {
   tell(text: string, bot: { id: string; name: string }): void;
   /** Whether this bot's AI starts config.json servers at all. */
   startsServers(botId: string): boolean;
+  /** Whether this bot's AI reaches this URL server by a plain connection of OpenMausBot's own (ProviderAdapter.connectsUrlMcp). */
+  connectsUrlMcp?(bot: Bot, name: string, server: RemoteMcpSpec): boolean;
   /** Whether bots' turns run boxed here, each seeing only its own folders. */
   boxed(): boolean;
   start?: McpHealthDeps["start"];
@@ -142,9 +143,6 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     start,
     tell: deps.tell,
   });
-  /** An AI's own environment can send its turns through a proxy this process doesn't use. */
-  const everyAiConnectsItself = (url: string): boolean => [undefined, ...Object.values(deps.cfg().instances ?? {})]
-    .every((ai) => connectsItself(url, { ...process.env, ...ai?.environment }));
   const urls = createMcpUrlChecks({
     // The organisation's policy first: a server it blocks is never contacted.
     servers: () => {
@@ -167,9 +165,12 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
         await brokered.done();
       }
     },
-    // Security: a boxed turn's servers are contacted through the broker alone, which has no way to say whether a
-    // connection was made, so none of them is judged by its address.
-    connects: async (server, patient) => (deps.botsPath?.() || !everyAiConnectsItself(server.url) ? undefined : (deps.connects ?? connects)(server.url, patient)),
+    addresses: {
+      // Security: a boxed turn's servers are contacted through the broker alone, which has no way to say whether a
+      // connection was made, so none of them is judged by its address.
+      judged: (bot, name, server) => !deps.botsPath?.() && deps.connectsUrlMcp?.(bot, name, server as StoredRemoteMcpServer) === true,
+      connects: (server, patient) => (deps.connects ?? connects)(server.url, patient),
+    },
     tell: deps.tell,
     file: join(deps.dataDir, "mcp-url-checks.json"),
   });
@@ -181,7 +182,7 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     async settled(): Promise<void> { await Promise.all([checks.settled(), urls.settled()]); },
   };
 
-  const mounted = (bot: Bot): Record<string, McpServerSpec> => withRestarts(urls.usable(health.usable(bot.id, keyed(bot).servers)), restarts);
+  const mounted = (bot: Bot): Record<string, McpServerSpec> => withRestarts(urls.usable(bot, health.usable(bot.id, keyed(bot).servers)), restarts);
   /** `servers` as a saved "Always allow" names them (mcp-grant-spec.ts): no Vault key's value and no restart count. */
   const grantSpecs = (servers: Record<string, McpServerSpec>): Record<string, McpServerSpec> => {
     const stored = deps.cfg().mcpServers ?? {};
@@ -236,8 +237,8 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     },
     /** A turn of the bot's ended: the URL servers its AI could not start, or all of them when the person stopped it, which
      * may be because nothing came, have their addresses tried. */
-    turnEnded(bot: Bot, stopped: boolean, failed: readonly string[] = []): void { urls.engineFailed(stopped ? started(bot) : failed); },
-    off: (bot: Bot): McpServerOff[] => [...health.off(bot.id, started(bot)), ...urls.off(keyReady(bot)), ...keyed(bot).off.filter(({ name }) => canUseMcpServer(bot.toolScope, name))],
+    turnEnded(bot: Bot, stopped: boolean, failed: readonly string[] = []): void { urls.engineFailed(stopped ? started(bot) : failed, bot); },
+    off: (bot: Bot): McpServerOff[] => [...health.off(bot.id, started(bot)), ...urls.off(bot, keyReady(bot)), ...keyed(bot).off.filter(({ name }) => canUseMcpServer(bot.toolScope, name))],
     listing: <T extends { name: string }>(server: T): T & { offFor?: string[]; unreachable?: true; keyOff?: true } => {
       const offFor = [...health.offFor(server.name), ...urls.offFor(server.name)];
       const keyGone = deps.keys ? keyRemoved(deps.keys, deps.cfg(), server.name) : false;

@@ -451,9 +451,12 @@ did not connect or you stop a reply. Only a TCP connection is opened: no request
 or key goes out. Each message tries the address again for up to 0.3 seconds, so
 the server is back in the next message after it answers. You hear about it once,
 in one line for all such servers, and the bot knows the tool can't be reached. A
-server that accepts the connection stays in, however slow it is. Servers reached
-through an HTTP proxy, by bots that run boxed, or with each person's own
-connection on a team are never left out this way.
+server that accepts the connection stays in, however slow it is. This is only
+for bots on Codex, Pi and API models, whose URL servers MausBot connects to
+itself. Bots on Claude and other AIs keep the server as before, since their AI may
+have its own way there. So do bots that run boxed, or whose AI has an HTTP proxy
+set or runs that server from its own settings, and servers each person connects
+themselves on a team.
 
 ### Servers with hundreds of tools
 
