@@ -22,6 +22,7 @@ import {
   searchText,
 } from "./host-file-tools.ts";
 import { withHostFiles } from "./local-computer.ts";
+import { redactSecretsInText } from "./redact.ts";
 
 describe("the bridge's switch", () => {
   it("turns on only for this desktop's own gated computer", () => {
@@ -873,5 +874,109 @@ describe("file tools on disk", () => {
     const answer = await call("search_text", { path: tree, pattern: "item\\s+\\d+", regex: true });
     expect(answer.error).toBe(false);
     expect(answer.text).toBe(`${tree} (3 matches):\na.txt:1: item 1\nb.txt:1: item 22\nb.txt:2: item 3`);
+  });
+
+  describe("a credential in a file", () => {
+    const body = Array.from({ length: 26 }, (_, row) => `${String.fromCharCode(65 + row).repeat(8)}${"Zm9vYmFyYmF6cXV4".repeat(4)}`.slice(0, 64));
+    const label = "RSA PRIVATE KEY";
+    const pem = [`-----BEGIN ${label}-----`, ...body, `-----END ${label}-----`];
+    const token = `sk-ant-${"a1B2c3D4".repeat(6)}`;
+    /** The key lines, or pieces of the token, a chat model would get: its runtime masks each answer once more. */
+    const leaked = (answer: string) => {
+      const seen = redactSecretsInText(answer);
+      return [...body.map((line) => line.slice(0, 16)), token.slice(0, 15), token.slice(-15)].filter((piece) => seen.includes(piece));
+    };
+
+    it.each([["LF", "\n"], ["CRLF", "\r\n"], ["CR", "\r"]])("hides a private key from a read that starts or ends inside it, with every line keeping its number (%s)", async (_name, eol) => {
+      const { home, call } = fixture();
+      const file = join(home, "server.pem");
+      writeFileSync(file, ["before", ...pem, "after", ""].join(eol));
+      for (const range of [{ start_line: 3 }, { start_line: 10, end_line: 12 }, { end_line: 9 }, { start_line: 1, end_line: 400 }]) {
+        const { text, error } = await call("read_file", { path: file, ...range });
+        expect(error).toBe(false);
+        expect(leaked(text), JSON.stringify(range)).toEqual([]);
+      }
+      const whole = (await call("read_file", { path: file, start_line: 1 })).text.split("\n");
+      expect(whole[0]).toContain("(lines 1-30 of 30)");
+      expect(whole[2]).toBe(`L2: ${pem[0]}`);
+      expect(whole[29]).toBe(`L29: ${pem.at(-1)}`);
+      expect(whole[30]).toBe("L30: after");
+      expect(leaked((await call("read_file", { path: file })).text)).toEqual([]);
+    });
+
+    it("hides a private key where a long read stops inside it, at 400 lines or at the page size", async () => {
+      const { home, call } = fixture();
+      const long = join(home, "long.txt");
+      writeFileSync(long, [...Array.from({ length: HOST_FILE_READ_LINES - 10 }, () => "x"), ...pem, "after"].join("\n"));
+      const first = (await call("read_file", { path: long, start_line: 1, end_line: 1_000 })).text;
+      expect(first).toContain(`next start_line: ${HOST_FILE_READ_LINES + 1}`);
+      expect(leaked(first)).toEqual([]);
+      const second = (await call("read_file", { path: long, start_line: HOST_FILE_READ_LINES + 1 })).text;
+      expect(leaked(second)).toEqual([]);
+      expect(second.split("\n").at(-1)).toBe(`L${HOST_FILE_READ_LINES - 10 + pem.length + 1}: after`);
+
+      const wide = join(home, "wide.txt");
+      writeFileSync(wide, [...Array.from({ length: 65 }, () => "x".repeat(3_990)), "y".repeat(1_600), ...pem, ...Array.from({ length: 20 }, () => "x".repeat(3_990))].join("\n"));
+      const page = (await call("read_file", { path: wide, start_line: 1, end_line: 400 })).text;
+      expect(page).toContain("next start_line");
+      expect(leaked(page)).toEqual([]);
+    });
+
+    it("hides a key that the cut of a long line falls inside", async () => {
+      const { home, call } = fixture();
+      const file = join(home, "line.txt");
+      writeFileSync(file, `${"x ".repeat(1_990)}${token} end\n${"x ".repeat(1_900)}${pem.join("\\n")} end\n`);
+      expect(leaked((await call("read_file", { path: file, start_line: 1 })).text)).toEqual([]);
+    });
+
+    it("hides a private key and a token from a search, and never says what is in the hidden part", async () => {
+      const { home, call } = fixture();
+      const file = join(home, "notes.txt");
+      writeFileSync(file, ["before", ...pem, `${"word ".repeat(60)}${token} needle ${"word ".repeat(60)}`, "needle again"].join("\n"));
+      for (const args of [{ pattern: "Zm9v" }, { pattern: "^[A-Za-z0-9+/]{40,}$", regex: true }, { pattern: "BBBBBBBB" }, { pattern: token.slice(20) }]) {
+        for (const path of [file, home]) expect((await call("search_text", { ...args, path })).text, args.pattern).toContain("(no matches)");
+      }
+      const { text } = await call("search_text", { pattern: "needle", path: file });
+      expect(leaked(text)).toEqual([]);
+      expect(text).toContain("notes.txt:30: ");
+      expect(text).toContain("notes.txt:31: needle again");
+    });
+
+    it("keeps the start of a token hidden when an excerpt leaves its prefix out", async () => {
+      const { home, call } = fixture();
+      const file = join(home, "long-token.txt");
+      const long = `sk-ant-${"a1B2c3D4".repeat(20)}`;
+      writeFileSync(file, `${"word ".repeat(60)}${long} needle ${"word ".repeat(60)}`);
+      const { text } = await call("search_text", { pattern: "needle", path: file });
+      expect(redactSecretsInText(text)).not.toContain("a1B2c3D4");
+      expect(text).toContain("needle");
+    });
+
+    it("gives a text file that holds one as text only, never as base64", async () => {
+      const { home, call } = fixture();
+      const file = join(home, "id_rsa");
+      writeFileSync(file, pem.join("\n"));
+      const encoded = await call("read_file", { path: file, encoding: "base64" });
+      expect(encoded).toEqual({ text: `${file} holds a key or password. Read it with encoding utf8: those parts are hidden there.`, error: true });
+      writeFileSync(join(home, "plain.txt"), "nothing hidden");
+      expect((await call("read_file", { path: join(home, "plain.txt"), encoding: "base64" })).text).toContain(Buffer.from("nothing hidden").toString("base64"));
+    });
+
+    it("is still what edit_file changes", async () => {
+      const { home, call } = fixture();
+      const file = join(home, "server.pem");
+      writeFileSync(file, ["before", ...pem].join("\n"));
+      expect((await call("edit_file", { path: file, old_text: "before", new_text: "changed" })).error).toBe(false);
+      expect(readFileSync(file, "utf8")).toBe(["changed", ...pem].join("\n"));
+      expect((await call("edit_file", { path: file, old_text: body[3]!, new_text: "gone" })).error).toBe(false);
+      expect(readFileSync(file, "utf8")).not.toContain(body[3]!);
+    });
+  });
+
+  it("search_text says when the file it was given is too large to search", async () => {
+    const { home, call } = fixture();
+    const file = join(home, "large.log");
+    writeFileSync(file, `needle\n${"x".repeat(HOST_FILE_SEARCH_FILE_LIMIT)}`);
+    expect(await call("search_text", { pattern: "needle", path: file })).toEqual({ text: `${file} is 2.0 MB; files up to 2 MB can be searched.`, error: true });
   });
 });

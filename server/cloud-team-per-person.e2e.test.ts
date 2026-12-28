@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { personKey } from "./person-key.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
@@ -28,7 +29,7 @@ let scout: Bot, pilot: Bot;
 
 const bots = async (token: string) => (await team.as(token, "GET", "/api/bots")).body.bots as Bot[];
 const mainChat = async (token: string) => (await bots(token)).find((bot) => bot.id === scout.id)!.tasks.find((task) => task.threadId === scout.mainThreadId)!;
-const messages = async (token: string, threadId: string) => (await team.as(token, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages as unknown[];
+const messages = async (token: string, threadId: string) => (await team.as(token, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages as object[];
 const idle = async (token: string) => (await bots(token)).every((bot) => bot.activity !== "working" && !bot.busy);
 async function until(done: () => Promise<boolean> | boolean, timeoutMs = 60_000): Promise<void> {
   const end = Date.now() + timeoutMs;
@@ -44,6 +45,7 @@ async function turn(token: string, text: string) {
   const sent = await team.as(token, "POST", `/api/bots/${scout.id}/messages`, { text, threadId: scout.mainThreadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await until(async () => await idle(token) && (await messages(token, scout.mainThreadId)).length >= before + 2 && existsSync(join(team.home, "dump.json")));
+  expect(failedTurns((await messages(token, scout.mainThreadId)).slice(before))).toEqual([]);
 }
 /** One person's live stream: every frame it was sent. */
 async function listen(token: string) {

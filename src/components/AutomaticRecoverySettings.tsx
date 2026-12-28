@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { api, type ConfigStatus } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { LearnMore, SettingRow, SettingsRows, Switch } from "./SettingsPrimitives";
+import { UsageRows, useEngineUsage } from "./EngineUsage";
 import { Select } from "./Select";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -27,6 +28,7 @@ export function AutomaticRecoverySettings() {
   const engine = engineOf(value);
   const models = modelsOf(value);
   const ready = models.some((model) => model.id === value.backup?.model);
+  const usage = useEngineUsage(value.enabled && ready ? engine?.instanceId : undefined, value.backup?.model);
   const save = async (next: Recovery) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -88,6 +90,7 @@ export function AutomaticRecoverySettings() {
           {models.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
         </Select>
       </SettingRow>}
+      {usage && <div className="px-4 py-2"><UsageRows limit={usage} readOnly /></div>}
     </SettingsRows>
   );
 }

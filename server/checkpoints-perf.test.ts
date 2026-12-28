@@ -764,6 +764,34 @@ describe("a shadow's first use", () => {
   });
 });
 
+describe("a read ahead that does not end", () => {
+  it.each(["stopped", "out of time"])("leaves no part-written pack of its own behind when %s, and touches no other", async (how) => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "one");
+    expect(await snapshot(bot, cwd, "first")).toMatch(/^[0-9a-f]{40}$/);
+    await drain(bot, cwd);
+    const pack = join(shadowOf(bot, cwd), ".git", "objects", "pack"), mine = join(pack, "tmp_pack_mine"), other = join(pack, "tmp_pack_other");
+    mkdirSync(pack, { recursive: true });
+    const written = (file: string, at: number) => { writeFileSync(file, "part of a pack"); utimesSync(file, new Date(at), new Date(at)); };
+    written(other, Date.now() - 60_000);
+    const stopped = new AbortController(), never = new Promise<void>(() => {});
+    hooks.inject = args => {
+      if (args[0] !== "add") return undefined;
+      written(mine, Date.now() - 60_000);
+      return how === "stopped" ? { until: never } : { error: timeoutError("add") };
+    };
+    writeFileSync(join(cwd, "a.txt"), "two");
+    const reading = prime(bot, cwd, stopped.signal);
+    if (how === "stopped") {
+      await vi.waitFor(() => expect(existsSync(mine)).toBe(true));
+      stopped.abort();
+    }
+    expect(await reading).toBe(false);
+    expect(subcommands()).toContain("add");
+    expect([mine, other].map((file) => existsSync(file))).toEqual([false, true]);
+  });
+});
+
 describe("a snapshot that fails", () => {
   it("costs that turn its checkpoint, never the bot's other folders, and turns its own folder off only after several in a row", async () => {
     const { bot, cwd } = workspace();

@@ -26,7 +26,8 @@ import { allowsTool, parseToolScope, type ToolScope } from "../../shared/tool-sc
 import { noticeFailure } from "../chat-notices.ts";
 import { OWN_LISTED_BY_HARNESS } from "./claude-prestart.ts";
 import { piToolTitle } from "./pi-mcp-servers.ts";
-import { withOwnPiAgentDir } from "./pi-agent-dir.ts";
+import { piHttpProxy, withOwnPiAgentDir } from "./pi-agent-dir.ts";
+import { connectsItself } from "../mcp-gate-config.ts";
 import { piModelId } from "./pi-model-id.ts";
 import { applyPiLocalCatalog, fetchPiModels, PI_DRIVER_KIND, PI_EFFORT_LEVELS, PI_NEGOTIATE_FRAME, piEnvironment, updatePiModelCatalog } from "./pi-models.ts";
 import { planPiLaunch, piScopeReadyPath, type PiLaunch } from "./pi-launch.ts";
@@ -37,7 +38,9 @@ import { piMessageUsage, PiRunUsage, type TurnUsage } from "./pi-usage.ts";
 import { piWarmProcesses } from "./pi-warm.ts";
 import { appendNative } from "./native.ts";
 import { RuntimeNoticeError, runtimeErrorText } from "./runtime-notice-error.ts";
+import { redactSecretsInText } from "../../shared/redact.ts";
 import { PRESTART_IDLE_MS } from "./session-idle.ts";
+import { customAmong } from "./team-tools.ts";
 export { decodePiFrame, PiRpcChunks, piLineReader } from "./pi-rpc.ts";
 export { parsePiCatalog } from "./pi-catalog.ts";
 export { applyPiLocalCatalog, ensurePiInjectModel, fetchPiModels, piThinkingLevel, preferPiInjectRows, splitPiModel, updatePiModelCatalog } from "./pi-models.ts";
@@ -56,7 +59,7 @@ const PRESTART_OPEN_MS = 30_000;
 function launchFailure(proc: PiProcess): Error {
   if (/model .* not found/i.test(proc.stderr)) return new RuntimeNoticeError("Pi did not confirm the selected model", "chat.notice.piModelNotConfirmed");
   const said = proc.stderr.split("\n").find((line) => line.startsWith("Error: "));
-  return new Error(said ? `pi exited before replying: ${said.slice(7, 300)}` : "pi process exited before replying");
+  return new Error(said ? `pi exited before replying: ${redactSecretsInText(said).slice(7, 300)}` : "pi process exited before replying");
 }
 
 export interface PiConfig {
@@ -257,6 +260,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             ...base(threadId, turnId),
             type: "turn.completed",
             ...outcome,
+            ...customAmong(ended?.failedServers ?? [], turn.integrations?.custom),
           });
         })();
         void completion.catch((error: Error) => {
@@ -693,6 +697,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           effortLevels: PI_EFFORT_LEVELS,
           queueing: true, askTool: { kind: "native", name: "ask_user" },
         },
+        connectsUrlMcp: (_name, server) => { const env = { ...process.env, ...input.environment }; return connectsItself(server.url) && connectsItself(server.url, env) && !piHttpProxy(env); },
         sendTurn,
         interruptTurn: async (threadId) => { await active.get(threadId)?.stop(); },
         respondToRequest: async (threadId, requestId, decision) => {

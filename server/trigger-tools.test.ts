@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { listTriggers, parseTriggerRequest, triggerTarget } from "./trigger-tools.ts";
+import { agentRoutine, listTriggers, parseTriggerRequest, triggerTarget } from "./trigger-tools.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 import type { WebhookTrigger } from "./webhooks.ts";
 import type { AppTrigger } from "../shared/app-triggers.ts";
@@ -20,6 +20,12 @@ const run = (id: string, routineId: string, botId: string, output = "done"): Rou
 });
 
 describe("listTriggers", () => {
+  it("shows a blocked reset without promising a run or disclosing unrelated host paths", () => {
+    const item: Routine = { ...routine("r1", "bot-a"), schedule: { type: "limit_reset", engine: "claude", at: null, repeat: "once" }, nextRunAt: null, warning: "private path" };
+    expect(agentRoutine(item).schedule).toMatchObject({ at: expect.stringContaining("not known yet") });
+    expect(agentRoutine({ ...item, resetWarning: "Choose a time" }).schedule).toMatchObject({ at: "Choose a time" });
+  });
+
   it.each(["schedule", "webhook", "app_event"])("reads complete %s instructions only for an owned trigger id", (kind) => {
     const prompt = "Review the queue.\n".repeat(250) + "Keep this final instruction.";
     const input = {

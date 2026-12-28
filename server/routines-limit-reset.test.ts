@@ -11,7 +11,7 @@ const HOUR = 3_600_000;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function harness() {
+function harness(limitResetWarning?: (engine: string) => string | undefined) {
   const dir = mkdtempSync(join(tmpdir(), "omb-limit-routines-"));
   dirs.push(dir);
   let now = START;
@@ -27,6 +27,7 @@ function harness() {
     createTask: () => ({ threadId: `thread-${++task}` }),
     joinConversation: (run: RoutineRun) => run.sourceThreadId ?? null,
     startTurn: async (_botId: string, threadId: string, prompt: string) => { started.push({ threadId, prompt }); },
+    limitResetWarning,
     limitResetAt: (engine: string) => resets.get(engine) ?? null,
   };
   const manager = new RoutineManager(options);
@@ -41,6 +42,106 @@ function harness() {
 }
 
 describe("limit-reset routines", () => {
+  it("keeps manual runs active when the reset clock is blocked", async () => {
+    let blocked = false;
+    const h = harness(() => blocked ? "Choose a time" : undefined);
+    const routine = h.create();
+    blocked = true;
+    h.manager.runNow(routine.id);
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(h.manager.hasActiveRuns()).toBe(true);
+  });
+
+  it("stops preparing a queued startup run while its reset clock is blocked", async () => {
+    let blocked = false;
+    const h = harness(() => blocked ? "Choose a time" : undefined);
+    h.create("every_reset", { runOnStartup: true });
+    const signals: AbortSignal[] = [];
+    const manager = new RoutineManager({ ...h.options, prepareRun: (_run, signal) => {
+      signals.push(signal);
+      return new Promise<null>(() => {});
+    } });
+    manager.start();
+    try {
+      await manager.tick();
+      expect(signals).toHaveLength(1);
+      blocked = true;
+      await manager.tick();
+      expect(signals[0]!.aborted).toBe(true);
+      expect(manager.nextDueAt()).toBeNull();
+      expect(manager.wakeHold().hold).toBe(false);
+      expect(signals).toHaveLength(1);
+      blocked = false;
+      await manager.tick();
+      expect(signals).toHaveLength(2);
+    } finally {
+      manager.stop();
+    }
+  });
+
+  it("holds a scheduled retry until the reset clock is supported again", async () => {
+    let blocked = false;
+    const h = harness(() => blocked ? "Choose a time" : undefined);
+    h.reset("claude", START + HOUR);
+    h.create("every_reset");
+    h.at(START + HOUR + 120_000);
+    await h.manager.tick();
+    h.manager.failThread("thread-1", "Your Claude 5-hour limit is used up", { limitResetsAt: START + 2 * HOUR });
+    const retry = h.manager.listRuns()[0]!.retryAt!;
+    expect(retry).toBe(START + 2 * HOUR + 60_000);
+    expect(h.manager.nextDueAt()).toBe(retry);
+    blocked = true;
+    expect(h.manager.nextDueAt()).toBeNull();
+    expect(h.manager.wakeHold(HOUR).hold).toBe(false);
+    h.at(retry);
+    expect(h.manager.hasActiveRuns()).toBe(false);
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    blocked = false;
+    await h.manager.tick();
+    expect(h.started).toHaveLength(2);
+  });
+
+  it("blocks personal resets, including a stale due time, but allows pausing and replacing the schedule", async () => {
+    let personal = false;
+    const h = harness(engine => personal && engine === "claude" ? "Choose a time" : undefined);
+    h.reset("claude", START + HOUR);
+    const old = h.create("every_reset");
+    expect(h.manager.nextDueAt()).toBe(old.nextRunAt);
+    expect(h.manager.holdsSummary("scout", old.nextRunAt!, HOUR)).toBe(true);
+    personal = true;
+    expect(() => h.create()).toThrow("Choose a time");
+    const blocked = { warning: "Choose a time", nextRunAt: null, schedule: { at: null } };
+    expect(h.manager.routineById(old.id)).toMatchObject(blocked);
+    expect(h.manager.listRoutines()[0]).toMatchObject(blocked);
+    h.at(old.nextRunAt!);
+    expect(h.manager.nextDueAt()).toBeNull();
+    expect(h.manager.holdsSummary("scout", old.nextRunAt!, HOUR)).toBe(false);
+    await h.manager.tick();
+    expect(h.manager.listRuns()).toEqual([]);
+    expect(h.manager.update(old.id, { enabled: false })?.enabled).toBe(false);
+    expect(() => h.manager.update(old.id, { enabled: true })).toThrow("Choose a time");
+    const fixed = h.manager.update(old.id, { enabled: true, schedule: { type: "once", at: START + 3 * HOUR } });
+    expect(fixed?.nextRunAt).toBe(START + 3 * HOUR);
+    expect(fixed?.warning).toBeUndefined();
+    expect(() => h.manager.update(old.id, { schedule: old.schedule })).toThrow("Choose a time");
+    expect(h.create("once", { schedule: { type: "limit_reset", engine: "codex" } }).nextRunAt).toBeNull();
+  });
+
+  it("keeps one made switched off, and changes everything but the time of one that can't run", () => {
+    let personal = true;
+    const h = harness(() => personal ? "Choose a time" : undefined);
+    const off = h.create("once", { enabled: false });
+    expect(off).toMatchObject({ enabled: false, warning: "Choose a time", nextRunAt: null });
+    expect(() => h.manager.update(off.id, { enabled: true })).toThrow("Choose a time");
+    personal = false;
+    const on = h.create("every_reset");
+    personal = true;
+    expect(h.manager.update(on.id, { name: "Renamed" })).toMatchObject({ name: "Renamed", enabled: true, warning: "Choose a time" });
+    expect(h.manager.update(on.id, { resultsThreadId: null })).toMatchObject({ enabled: true, warning: "Choose a time" });
+  });
+
   it("run a minute after the engine's reset, and wait with no time while the reset is unknown", async () => {
     const h = harness();
     h.reset("claude", START + 2 * HOUR);

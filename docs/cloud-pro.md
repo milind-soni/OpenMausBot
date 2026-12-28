@@ -2701,6 +2701,16 @@ the person to every device that opens that Cloud, and beside it in the page's ow
 still rests the card there. Cloud browser minutes never reach a page (the Cloud opens its own browser instead and tells
 only the Admin), so they have no card.
 
+**Desktop suggestions** use the same Cloud eligibility rules as the missed runs line. A personal chat can show
+**Compare plans** under its newest result when a scheduled, recurring automation finished successfully in the
+last 24 hours and its bot can run away from this computer. A separate suggestion can appear after pairing a
+phone with this computer. Each appears once per local app profile, with at least 14 days between them.
+Turning off **Promotional messages** hides both. Neither sends a message, calls a model or starts a checkout.
+
+If you open plans from chat and keep the dialog open until your Cloud is ready, you can review moving that
+bot and its routines to My Cloud. Nothing moves until you confirm. If you close the dialog, use the bot’s
+**Move to My Cloud** menu item when ready.
+
 **Missed runs**, under the Automations list beside the keep-awake switch (`src/components/automations/MissedRunsLine.tsx`,
 counted by `src/lib/missed-runs.ts`): one small line, shown only where the popup's own gates would offer a Cloud
 (`cloudOfferFor`: this computer's page in a packaged, unbranded app with no organization or team, Promotional messages on,

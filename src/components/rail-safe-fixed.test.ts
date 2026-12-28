@@ -1,6 +1,4 @@
-// The desktop rail of places is its own view over the window's left 36px. The page makes room with `padding-left` on
-// <html> (electron/preload.cjs sets it and `--rail-beside`), which fixed elements ignore. So a card or toast pinned to
-// the left edge must add `--rail-beside` itself, or the rail covers its left side.
+// Older desktop preloads can still supply --rail-beside to a hosted page. Fixed elements ignore root padding.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
