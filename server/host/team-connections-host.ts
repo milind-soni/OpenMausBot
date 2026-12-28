@@ -308,6 +308,7 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     people,
     personApps,
     personMcp,
+    memberActive: (person: string) => Boolean(rosterEntry(person)),
     link,
     turnPerson,
     nameOf,

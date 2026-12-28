@@ -177,11 +177,13 @@ test("the rail's foot: only the rail's own page asks the page beside to open one
   for (const event of [{ sender: w.page, senderFrame: w.page.mainFrame }, { sender: view.webContents, senderFrame: { id: "an-iframe" } }, { sender: other, senderFrame: other.mainFrame }, {}]) {
     assert.throws(() => w.handlers.get("rail:act")(event, "plan"), /only available to the window's rail/);
   }
-  assert.throws(() => fromRail("rail:act", "javascript:alert(1)"), /opens only team-map, plan, announcements, shortcuts, about/);
+  assert.throws(() => fromRail("rail:act", "javascript:alert(1)"), /opens only team-map, plan, announcements, shortcuts, about, usage/);
   fromRail("rail:act", "plan");
   fromRail("rail:act", "announcements");
-  assert.deepEqual(w.page.acts, ["plan", "announcements"]);
-  assert.equal(w.page.focused, 2, "the keyboard goes to the page that opened it");
+  fromRail("rail:act", "usage");
+  assert.throws(() => fromRail("rail:act", "storage"));
+  assert.deepEqual(w.page.acts, ["plan", "announcements", "usage"]);
+  assert.equal(w.page.focused, w.page.acts.length, "the keyboard goes to the page that opened it");
   for (const event of [{ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { sender: w.page, senderFrame: { id: "an-iframe" } }, { sender: other, senderFrame: other.mainFrame }]) {
     assert.throws(() => w.handlers.get("rail:unread")(event, true), /only available to the page beside the window's rail/);
   }
@@ -387,7 +389,7 @@ test("main's own wiring: the choice is this desktop's, and the pages hear the ra
 });
 
 /** The app's preload in a page of the window, with what the room needs of the page: its document, size and zoom. */
-function pageWithPreload(origin = "https://bots.example.test", pathname = "/", answer = () => undefined) {
+function pageWithPreload(origin = "https://bots.example.test", pathname = "/", answer = () => undefined, globals = {}) {
   const listeners = new Map(), handlers = new Map(), invoked = [];
   const head = { children: [], append(node) { this.children.push(node); node.isConnected = true; } };
   const document = { documentElement: { style: { zoom: "" } }, head, createElement: () => ({ textContent: "", isConnected: false, remove() { head.children.splice(head.children.indexOf(this), 1); this.isConnected = false; } }) };
@@ -395,11 +397,11 @@ function pageWithPreload(origin = "https://bots.example.test", pathname = "/", a
   let bridge = null;
   vm.runInNewContext(readFileSync(new URL("./preload.cjs", import.meta.url), "utf8"), {
     process: { platform: "darwin", argv: ["--omb-local-origin=http://127.0.0.1:8799", "--omb-company-desktop=1"] },
-    location: { origin, pathname }, navigator, TextEncoder, localStorage: { getItem: () => null }, queueMicrotask, document,
+    location: { origin, pathname }, navigator, TextEncoder, localStorage: { getItem: () => null }, queueMicrotask, document, ...globals,
     window: { addEventListener: (type, listener) => listeners.set(type, listener) },
     require: () => ({ webUtils: {}, webFrame: { getZoomFactor: () => frame.zoom }, contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
       ipcRenderer: { on: (channel, handler) => handlers.set(channel, new Set([...(handlers.get(channel) ?? []), handler])), removeListener: (channel, handler) => handlers.get(channel)?.delete(handler),
-        send() {}, sendSync: () => null, invoke: (channel, ...values) => { invoked.push([channel, ...values]); return Promise.resolve(answer(channel, ...values)); } } }),
+        send: (...args) => invoked.push(args), sendSync: () => null, invoke: (channel, ...values) => { invoked.push([channel, ...values]); return Promise.resolve(answer(channel, ...values)); } } }),
   });
   // Every listener on the channel hears it, as with Electron's.
   const hear = (channel, ...values) => { for (const handler of handlers.get(channel) ?? []) handler({}, ...values); };
@@ -760,4 +762,88 @@ test("the page beside says its top bar's height and its tabs' room in plain numb
   stop();
   rail.hear("rail:tabs", { x: 1, width: 2, height: 3 });
   assert.deepEqual(JSON.parse(JSON.stringify(heard)), [{ x: 100, width: 500, height: 50 }, null]);
+});
+
+test("a switch waits for the current document's own frame, including after a redirect", async () => {
+  const w = world();
+  w.attach();
+  const checks = [];
+  w.page.send = (channel, ticket) => { if (channel === "rail:check-paint") checks.push(ticket); };
+  let loading = true, done = false;
+  w.page.isLoadingMainFrame = () => loading;
+  const wait = w.rail.pageSettled().then(() => { done = true; });
+  assert.deepEqual(checks, []);
+  loading = false;
+  w.page.emit("did-stop-loading");
+  assert.equal(checks.length, 1);
+  w.page.emit("did-navigate");
+  assert.equal(checks.length, 2);
+  w.say("rail:painted", checks[0]);
+  w.say("rail:painted", checks[1], { sender: w.page, senderFrame: {} });
+  await w.settle();
+  assert.equal(done, false);
+  w.say("rail:painted", checks[1]);
+  await wait;
+  assert.equal(w.page.listenerCount("destroyed"), 0);
+  assert.equal(w.page.listenerCount("did-stop-loading"), 0);
+  w.win.emit("closed");
+});
+
+test("a missing paint reply cannot strand a subsequent switch, a failed load or a closed window", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = world();
+  w.attach();
+  const first = w.rail.pageSettled();
+  const next = w.rail.pageSettled();
+  await first;
+  assert.equal(w.page.listenerCount("destroyed"), 1);
+  w.page.emit("did-fail-load", {}, -105, "", "", true);
+  await next;
+  const stuck = w.rail.pageSettled();
+  t.mock.timers.tick(30_000);
+  await stuck;
+  assert.equal(w.page.listenerCount("destroyed"), 0);
+  const closing = w.rail.pageSettled();
+  w.win.emit("closed");
+  await closing;
+  assert.equal(w.page.listenerCount("destroyed"), 0);
+});
+
+test("preload waits for content and a paint opportunity, dropping superseded checks", () => {
+  const root = { firstElementChild: null }, frames = new Map();
+  let notify, next = 0;
+  const page = pageWithPreload(undefined, undefined, undefined, {
+    setTimeout, clearTimeout, document: { getElementById: () => root },
+    MutationObserver: class {
+      constructor(callback) { notify = callback; }
+      observe(target) { assert.equal(target, root); }
+      disconnect() { notify = null; }
+    },
+    requestAnimationFrame(callback) { frames.set(++next, callback); return next; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  });
+  const frame = () => { const callbacks = [...frames.values()]; frames.clear(); for (const run of callbacks) run(); };
+  const replies = () => page.invoked.filter(([channel]) => channel === "rail:painted");
+  page.hear("rail:check-paint", 1);
+  assert.equal(frames.size, 0);
+  root.firstElementChild = {};
+  notify();
+  assert.equal(notify, null);
+  frame();
+  page.hear("rail:check-paint", 2);
+  frame();
+  assert.deepEqual(replies(), []);
+  frame();
+  assert.deepEqual(replies(), [["rail:painted", 2]]);
+  assert.equal(frames.size, 0);
+});
+
+test("the window discards its recent snapshots when closed, even if a new window opens the same origin", () => {
+  const w = world();
+  w.attach();
+  w.page.mainFrame.url = "https://team.example/";
+  w.ask("workspaces:warm", "save", "a".repeat(64), "text");
+  assert.equal(w.rail.recent("https://team.example"), true);
+  w.win.emit("closed");
+  assert.equal(w.rail.recent("https://team.example"), false);
 });

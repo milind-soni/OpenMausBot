@@ -251,6 +251,15 @@ describe("what the bot is doing right now", () => {
   const toggle = () => host.querySelector<HTMLButtonElement>(".turn-presence button[aria-expanded]");
   const steps = () => [...host.querySelectorAll("[data-now-step]")].map((step) => `${step.getAttribute("data-now-step")}: ${step.querySelector("[dir=auto]")?.textContent}`);
 
+  it("shows a confirmed count in Simple mode alongside the current action", () => {
+    mode.advanced = false;
+    engine({ type: "turn.started" });
+    render(busyBot([ask, search, bash]));
+    expect(statusLine()).toBe("Running scrape.py · 1 step done");
+    render(busyBot([ask, search, { ...bash, tool: { ...bash.tool!, ok: false } }]));
+    expect(statusLine()).toContain("1 step done · 1 failed");
+  });
+
   it("names the step, says how it is doing, and unfolds the ask's steps with a way into the Activity panel at this run", () => {
     engine({ type: "turn.started" });
     engine({ type: "item.started", itemType: "tool", itemId: "b1", title: "Bash" } as Partial<RuntimeEvent>);

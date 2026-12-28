@@ -950,6 +950,15 @@ describe("Chat MCP shutdown verdict", () => {
     } finally { warn.mockRestore(); }
   });
 
+  it.skipIf(process.platform === "win32")("closes a server that shut its own input, after a request it never read", async () => {
+    const f = fixture(`if (message.method === "tools/list") { reply(message, { tools: [] }); process.stdin.destroy(); process.getBuiltinModule("node:fs").closeSync(0); setInterval(() => {}, 60_000); return; }`);
+    const client = new ChatMcpClient(f.server);
+    await client.tools(f.controller.signal);
+    await expect(client.call("tools/call", { name: "write", arguments: { value: "x".repeat(1024 * 1024) } }, f.controller.signal, 10_000)).rejects.toThrow("MCP server input closed");
+    await expect(client.close()).resolves.toBeUndefined();
+    expect(alive(f.read().pid)).toBe(false);
+  });
+
   it("a slow shutdown resolves close when no call was in flight", async () => {
     const f = fixture();
     const session = await f.mount();

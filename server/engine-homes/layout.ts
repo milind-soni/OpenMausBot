@@ -76,7 +76,7 @@ export const ENGINE_FOLDERS: readonly EngineFolder[] = [
   { env: "XDG_DATA_HOME", home: ".local/share", shared: ["opencode/auth.json"], drivers: ["opencodeGo"] },
   { home: ".gemini", shared: ["oauth_creds.json", "google_accounts.json", "settings.json"], drivers: ["geminiAgent"] },
   { env: "PI_CODING_AGENT_DIR", home: ".pi/agent", shared: ["auth.json"], drivers: ["piAgent"] },
-  // Its token once `copilot login` ran on a server (copilot.ts, prepareCopilotLogin).
+  // Copilot CLI 1.0.129 keeps its logins, and on a server without a keychain their tokens, in this one file.
   { env: "COPILOT_HOME", home: ".copilot", shared: ["config.json"], drivers: ["copilotAgent"] },
 ];
 

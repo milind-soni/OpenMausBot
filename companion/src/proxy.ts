@@ -20,7 +20,7 @@ import {
   isBrowserControlAccess,
   isCloudDesktopAccess,
   isMessageFileDownload,
-  isNativeConsentRoute,
+  isNativeConsentRoute, isSpeechRegistration,
 } from "./routes.ts";
 import { phoneConfigGoesToHarness, phoneWriteLists } from "../../shared/phone-writes.ts";
 import { sendTunnelJson } from "./tunnel-gzip.ts";
@@ -337,9 +337,10 @@ export function createProxyHandler(options: ProxyOptions) {
     // vault: 2 the masked words' list and adding one.
     // roomUnread: POST /api/groups/:id/read takes {unread: true, threadId}; older desktops mark that thread read.
     // files: an "Only you" page opens signed in, through a one-time link (`POST /api/published-pages/:id/open`).
+    // phoneNotifications: an Android phone may share the notifications it keeps (POST/DELETE /api/phones/self/notifications).
     // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks;
     // 4 trigger recipes and the owner's automation folders.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 4, templates: 1, botAccess: 1, botLifecycle: 1, planUsage: 1, vault: 2, composer: 1, pause: 1, roomMeetings: 1, rooms: 1, roomUnread: 1, files: 1, departments: 1, connections: 1, computers: 1, ring: 1, ...writeLists } };
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 4, templates: 1, botAccess: 1, botLifecycle: 1, planUsage: 1, vault: 2, composer: 1, pause: 1, roomMeetings: 1, rooms: 1, roomUnread: 1, files: 1, departments: 1, connections: 1, computers: 1, ring: 1, phoneNotifications: 1, ...writeLists } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan", settings?: string): void {
     const target = requestTarget(req.url);
@@ -361,14 +362,18 @@ export function createProxyHandler(options: ProxyOptions) {
     const speech = isNativeConsentRoute(method, path);
     if (webPeer) {
       allowLongUpload(req);
-      if (!speech) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
+      const registration = isSpeechRegistration(method, path) ||
+        (method === "POST" && !req.headers.authorization && (path === "/api/auth/email/start" || path === "/api/auth/email/verify"));
+      if (!speech && !registration) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
       const paired = () => e2e && options.speechPaired?.(webPeer, e2e.route);
       if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });
       const forward = (body?: string) => {
         if (res.destroyed) return;
         const proof = options.mutationToken?.();
         if (!proof) return sendJson(res, 403, { error: "paired desktop required" });
-        forwardWebSession({ ...webSessionTarget(req), speechProof: proof, speechBody: body }, webPeer, req, res);
+        const speechHost = registration && e2e?.route === "tailscale" ? e2e.speechHost : undefined;
+        if (registration && !speechHost) return sendJson(res, 403, { error: "desktop identity required" });
+        forwardWebSession({ ...webSessionTarget(req), speechHost, speechProof: proof, speechBody: body }, webPeer, req, res);
       };
       if (method === "GET") return forward();
       void readJson(req, 128 * 1024).then(body => {

@@ -104,7 +104,36 @@ function leaveRailRoom() {
   railRoom.textContent = `html { box-sizing: border-box !important; padding-left: ${room} !important; --rail-beside: ${room}; box-shadow: inset ${room} 0 0 0 ${ground} !important; }`;
   if (!railRoom.isConnected) (document.head ?? document.documentElement).append(railRoom);
 }
-const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about"]);
+// Electron's did-stop-loading can precede the first React commit while the new place reads its session.
+let cancelPaint;
+ipcRenderer.on("rail:check-paint", (_event, ticket) => {
+  cancelPaint?.();
+  const root = document.getElementById("root");
+  let observer, frame;
+  const stop = () => {
+    observer?.disconnect();
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    cancelPaint = undefined;
+  };
+  const timer = setTimeout(stop, 30_000);
+  cancelPaint = stop;
+  const ready = () => {
+    if (root && !root.firstElementChild) return;
+    observer?.disconnect();
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        stop();
+        ipcRenderer.send("rail:painted", ticket);
+      });
+    });
+  };
+  if (root && !root.firstElementChild) {
+    observer = new MutationObserver(ready);
+    observer.observe(root, { childList: true });
+  } else ready();
+});
+const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about", "usage"]);
 const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
 ipcRenderer.on("rail:beside", (_event, width, framed) => {
   railBeside = Math.max(0, Math.min(200, Number(width) || 0));
@@ -219,6 +248,11 @@ const bridge = {
   // Safe on a cloud page: the person chooses in a native menu, or a circle of the rail main listed (only for this app's
   // page and a hosted Cloud's, never addresses), and only from their click; no saved-list reads, host files or secrets.
   workspaces: {
+    warm: (action, key, value) => {
+      if (typeof action !== "string" || action.length > 16 || (key != null && (typeof key !== "string" || key.length > 64)) ||
+          (value != null && (typeof value !== "string" || value.length > 1048576))) return Promise.resolve(null);
+      return ipcRenderer.invoke("workspaces:warm", action, key, value);
+    },
     state: () => ipcRenderer.invoke("workspaces:state"),
     menu: (options) => ipcRenderer.invoke("workspaces:menu", ...(options?.from === "howto" ? ["howto"] : [])),
     line: () => ipcRenderer.invoke("workspaces:line"),

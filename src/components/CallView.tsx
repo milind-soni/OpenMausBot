@@ -30,7 +30,7 @@ import { callStarted } from "@/lib/product-events";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { callCapabilityHelp, turnsNeedNewerApp, type CallCapabilityHelp } from "@/lib/call-capability";
 import { onCallStartRequest } from "@/lib/call-start-request";
-import { callSpeechEndFix, callSpeechEndNote, listenKeyId, missingListenKey, speechBridge } from "@/lib/speech";
+import { callSpeechEndFix, callSpeechEndNote, listenKeyId, missingListenKey, speechBridge, speechCapabilities } from "@/lib/speech";
 import { callPauseMs } from "../../shared/live-call";
 import { openKeySettings } from "./keys/key-focus";
 import { MeetingVoices } from "./MeetingVoices";
@@ -128,7 +128,8 @@ export function CallTargetButton({
   const { config, liveCall } = useStoreSelector((state) => ({ config: state.config, liveCall: state.liveCall }), sameFields);
   const { dispatch, flushBotPatches } = useStoreActions();
   const showThreads = useShowThreads();
-  const { capabilities, ready: capabilitiesReady } = useDesktopCapabilities();
+  const { capabilities: desktop, ready: capabilitiesReady } = useDesktopCapabilities();
+  const capabilities = meetingMembers ? speechCapabilities(desktop, config) : desktop;
   const media = useLiveMedia();
   const liveThreadId = liveCapable ? threadId : undefined;
   const canLive = liveThreadId !== undefined;

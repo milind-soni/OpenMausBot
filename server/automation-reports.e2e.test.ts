@@ -110,6 +110,40 @@ async function brokerOf(s: Awaited<ReturnType<typeof server>>, threadId: string)
   return answers;
 }
 
+it("keeps a watch baseline in the routine and delivers only the change to the selected chat", async () => {
+  const s = await server();
+  const name = "Watch campsite rates";
+  const source = "https://www.nps.gov/yose/planyourvisit/campgrounds.htm";
+  const match = [s.header(name), source];
+  const snapshot = "Tamarack Flat costs USD 24.";
+  const change = "Test price changed from USD 24 to USD 28.";
+  s.script([
+    { key: "baseline", match, reply: snapshot + "\nNOTHING NEW" },
+    { key: "unchanged", match, reply: snapshot + "\nNOTHING NEW" },
+    { key: "changed", match, reply: change },
+  ]);
+  const { routine } = await s.api("POST", "/api/routines", {
+    name, prompt: `Check ${source} for changes.`, botId: s.bot.id, resultsThreadId: s.main,
+    enabled: false, sameConversation: true, target: "bot", runOn: "maus",
+    schedule: { type: "daily", weekdays: [0, 1, 2, 3, 4, 5, 6], time: "09:00" },
+  }, 201);
+  const threads = new Set<string>();
+  for (const state of ["quiet", "quiet", "posted"]) {
+    const id = await s.runNow(routine.id);
+    await s.settled(id);
+    await s.reported(id, state);
+    const run = await s.run(id);
+    expect(run.threadId).toBeTruthy();
+    expect(run.threadId).not.toBe(s.main);
+    threads.add(run.threadId);
+    if (state === "quiet") expect(await s.lines()).toEqual([]);
+  }
+  expect(threads.size).toBe(1);
+  expect(await s.lines()).toEqual([expect.objectContaining({ text: change })]);
+  await expect.poll(() => s.notified().filter((notice) => notice.kind === "done"), { timeout: 10_000 })
+    .toEqual([expect.objectContaining({ threadId: s.main, body: `${name}: ${change}` })]);
+}, 120_000);
+
 it("reports each run into the main chat as the bot's own line, writes nothing for a quiet run, and keeps every run one click away", async () => {
   const s = await server();
   s.script([

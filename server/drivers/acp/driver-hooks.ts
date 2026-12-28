@@ -39,7 +39,7 @@ export interface AcpDriverHooks {
   sessionSystemPrompt?(initializeResult: unknown, instanceId: string): boolean;
   /** Whether the driver answers this permission request with "allow" itself, with no card: for an agent that asks
    * about actions the turn's approval level already covers. Never consulted for a question or a never-list command. */
-  allowsAlone?(instanceId: string, turn: { threadId?: string; approvalMode?: string; approvalModeNow?: () => string; cwd?: string; integrations?: SendTurnInput["integrations"]; toolScope?: SendTurnInput["toolScope"] }, toolCall: { title?: unknown; kind?: unknown; rawInput?: unknown; locations?: unknown }, sessionConfig?: unknown): boolean;
+  allowsAlone?(instanceId: string, turn: { threadId?: string; approvalMode?: string; approvalModeNow?: () => string; cwd?: string; integrations?: SendTurnInput["integrations"]; toolScope?: SendTurnInput["toolScope"] }, toolCall: { title?: unknown; kind?: unknown; rawInput?: unknown; locations?: unknown; _meta?: unknown }, sessionConfig?: unknown): boolean;
   /** Called before each session/prompt, with the model the session is set to run. The check it returns gets that
    * prompt's result and names the failure the agent reported as an ordinary reply, which then fails the turn. Neither may throw. */
   promptOutcome?(instanceId: string, sessionId: string, model?: string): Promise<(result: unknown) => Promise<Error | undefined>>;
@@ -47,6 +47,8 @@ export interface AcpDriverHooks {
    * check it returns gets that prompt's result and returns the tokens the agent recorded for it elsewhere, or null. The
    * context count is used only when the agent sent no usage_update during the turn. Neither may throw. */
   promptTokens?(env: Record<string, string | undefined>, sessionId: string): Promise<(result: unknown) => Promise<(PromptTokenUsage & { contextTokens?: number }) | null>>;
+  /** A line for the chat in one of the agent's own notifications, or null for any other. Only a running turn shows one. */
+  chatNotice?(msg: { method?: unknown; params?: unknown }): string | null;
   /** The failure a turn's thrown error stands for, in the person's words (a usage limit with its reset), or undefined to
    * keep the error as it is. Must not throw. */
   reportedFailure?(error: unknown): Error | undefined;

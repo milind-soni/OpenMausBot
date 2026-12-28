@@ -6,7 +6,7 @@ import { createEndpointer, fishSpeech } from "./fish-speech";
 import { t } from "./i18n";
 import { chooseMicrophone } from "./microphone";
 import { CALL_PAUSE_MS_DEFAULT } from "../../shared/live-call";
-import { callSpeechEndFix, callSpeechEndNote, helperBridge, listenKeyId, fishListeningReady, listensHere, missingListenKey, recordsClips, scribeChosen, speechBridge } from "./speech";
+import { callSpeechEndFix, callSpeechEndNote, helperBridge, listenKeyId, fishListeningReady, listensHere, missingListenKey, recordsClips, scribeChosen, speechBridge, speechCapabilities } from "./speech";
 
 const withDictation = (dictation: DesktopCapabilities["dictation"]): DesktopCapabilities =>
   ({ ...initialDesktopCapabilities(), dictation });
@@ -113,6 +113,23 @@ describe("speechBridge", () => {
     } finally {
       chooseMicrophone("");
     }
+  });
+
+  it("uses one recorded clip for dictation only in a secure personal browser with a listening key", () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("AudioContext", class {});
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn() } });
+    vi.stubGlobal("isSecureContext", false);
+    expect(speechBridge(savedFish)).toBeUndefined();
+    vi.stubGlobal("isSecureContext", true);
+    const browser = initialDesktopCapabilities();
+    expect(speechCapabilities(browser, savedFish).dictation.available).toBe(true);
+    expect(speechBridge(savedFish)).toBe(fishSpeech);
+    expect(speechBridge(null)).toBeUndefined();
+    expect(speechBridge({ ...savedFish, cloudHome: true })).toBeUndefined();
+    expect(speechBridge({ ...savedFish, hostedWorkspace: true })).toBeUndefined();
+    vi.stubGlobal("navigator", {});
+    expect(speechCapabilities(browser, savedFish).dictation.available).toBe(false);
   });
 
   it("is nothing in a browser", () => {

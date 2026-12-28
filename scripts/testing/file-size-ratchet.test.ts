@@ -16,12 +16,12 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 14307,
-  "src/state/store.tsx": 3180,
-  "electron/main.mjs": 2999,
+  "server/index.ts": 14306,
+  "src/state/store.tsx": 3168,
+  "electron/main.mjs": 2998,
   "electron/home-window.node-test.mjs": 1013,
-  "server/store.ts": 2222,
-  "src/components/Sidebar.tsx": 1585,
+  "server/store.ts": 2220,
+  "src/components/Sidebar.tsx": 1579,
   "server/drivers/claude.ts": 1771,
   "server/drivers/acp/core.ts": 1511,
   "server/drivers/codex.ts": 1551,
@@ -39,7 +39,7 @@ const LINES: Record<string, number> = {
   "server/boat.ts": 1198,
   "server/container-computer.ts": 1139,
   "src/components/PhoneSetupFlow.tsx": 1082,
-  "server/cli.ts": 1042,
+  "server/cli.ts": 1037,
   "server/meetings/meetbot.ts": 1047,
   "server/request-auth.ts": 1001, // Request authentication chain: session, loopback and service-token scoping all resolve through one shared gate.
   "server/browser/viewers/core.ts": 1005, // Held-away-viewer screencast frame pipeline: viewer policy, buffer accounting and the cast lifecycle share per-frame state.

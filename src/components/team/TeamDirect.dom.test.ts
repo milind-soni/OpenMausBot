@@ -16,7 +16,7 @@ vi.mock("../DesktopCapabilities", async (original) => ({
   useDesktopCapabilities: () => ({ capabilities: { host: { packaged: true, platform: "other" } }, ready: true }),
 }));
 
-const server = vi.hoisted(() => ({ messages: [] as Array<{ id: number; mine: boolean; text: string; at: number }>, sends: 200, reads: 200, posts: [] as unknown[] }));
+const server = vi.hoisted(() => ({ messages: [] as import("../../../shared/direct-messages").DirectMessage[], sends: 200, reads: 200, posts: [] as unknown[] }));
 const bob = { email: "bob@acme.test", name: "Bob Chen", role: "member" };
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -45,6 +45,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (!url.includes("/api/team/direct")) return answer(404, {});
+    if (url.includes("&file=")) return answer(404, {});
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as { text?: string };
       server.posts.push(body);
@@ -74,6 +75,13 @@ describe("a conversation with a teammate", () => {
     expect([...host.querySelectorAll("[data-line-by]")].map((one) => one.textContent), "for a screen reader").toEqual(["Bob Chen", "You"]);
     expect(q("[data-direct-empty]")).toBeNull();
     expect(q("[data-direct-peer]")).toBeNull();
+  });
+  it("offers private files on demand and shows a retry if access has ended", async () => {
+    server.messages = [{ id: 2, mine: false, text: "📎 plan.pdf", at: 1000, attachment: { name: "plan.pdf", bytes: 3 } }];
+    await draw();
+    expect(q("[data-direct-file]")?.textContent).toBe("plan.pdf");
+    await press("[data-direct-file]");
+    expect(q("[data-direct-file]")?.textContent).toBe("plan.pdf · Try again");
   });
   it("opens the first time with one sentence", async () => {
     await draw();

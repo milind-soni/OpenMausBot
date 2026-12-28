@@ -4,6 +4,8 @@ export interface SseRecorder {
   /** Resolves with the first frame matching `pred`, already-seen ones
    * included. Rejects after `timeoutMs` with what did arrive. */
   until(pred: (frame: any) => boolean, timeoutMs?: number): Promise<any>;
+  /** Whether the stream is over: the server ended it, it broke, or `close` was called. */
+  readonly closed: boolean;
   close(): void;
 }
 
@@ -73,6 +75,7 @@ export async function openSse(url: string, headers: Record<string, string> = {})
 
   return {
     frames,
+    get closed() { return closed; },
     until(pred, timeoutMs = 10_000) {
       const seen = frames.find(pred);
       if (seen) return Promise.resolve(seen);
