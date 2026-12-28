@@ -418,6 +418,30 @@ it("checks no server after a stopped reply whose Vault key is kept from the bot"
   expect(contacted).toEqual(["connection https://wiki.example.test/mcp", "request https://wiki.example.test/mcp"]);
 });
 
+it("ends a stopped reply though the Vault can't save that a key was used", async () => {
+  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
+  dirs.push(data);
+  const vault = new VaultStore({ dataDir: data });
+  const secret = vault.saveSecret({ name: "Wiki key", value: "wk_fake", source: "card", bots: "all" });
+  vault.grantMcpKeys("wiki", [secret.id]);
+  const cfg = { mcpServers: { wiki: { type: "http", url: "https://wiki.example.test/mcp", headers: { "x-api-key": `vault:${secret.id}` }, enabled: true } } } as unknown as AppConfig;
+  const tried: string[] = [];
+  const host = createMcpServersHost({
+    dataDir: data, cfg: () => cfg, persist: () => {}, bots: () => [PAUL], startsServers: () => true, boxed: () => false, policy: (servers) => servers, tell: () => {},
+    keys: createMcpKeys({ store: vault, linked: { fresh: async () => {}, byId: () => null } }), connectsUrlMcp: () => true, connects: async (url) => { tried.push(url); return false; },
+  });
+  const marked = vi.spyOn(vault, "markUsed").mockImplementation(() => { throw new Error("fixture disk full"); });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(() => host.turnEnded(PAUL, true)).not.toThrow();
+    await host.health.settled();
+  } finally {
+    logged.mockRestore();
+  }
+  expect(marked).toHaveBeenCalledOnce();
+  expect(tried).toEqual(["https://wiki.example.test/mcp"]);
+});
+
 it("ties a saved grant to the server as config.json holds it: a restart or a new key value keeps it, a changed server ends it", async () => {
   const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
   dirs.push(data);

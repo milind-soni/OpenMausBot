@@ -287,6 +287,17 @@ it("checks the server of the turn that found its address back, though no bot's s
   expect(Object.keys(checks.usable(PAUL, { ...WIKI }))).toEqual(["wiki"]);
 });
 
+it("keeps the notice about a server that is no MCP endpoint until some bot starts it", async () => {
+  let started = false;
+  const { checks, told, message, tick } = addressesOf({ answer: { ok: false, status: 405 }, startedBy: () => started });
+  checks.changed(["wiki"]);
+  await checks.settled();
+  expect(told).toEqual([]);
+  started = true;
+  for (let sent = 0; sent < 2; sent += 1) { tick(RECHECK_NOT_MCP_MS); await message(); await checks.settled(); }
+  expect(told).toHaveLength(1);
+});
+
 it("takes no name for a URL server that isn't one, not even one every object has", async () => {
   const { checks, tries, told } = addressesOf();
   expect(checks.offFor("constructor")).toEqual([]);

@@ -189,10 +189,11 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
       off.set(name, { key, at: now(), error: notMcpError(answer.status) });
       if (!wasOff) deps.reachChanged?.();
       if (told.has(id)) return;
+      const about = deps.users(name)[0];
+      if (!about) return;
       told.add(id);
       saveTold();
-      const about = deps.users(name)[0];
-      if (about) deps.tell(offNotice(name, null), about);
+      deps.tell(offNotice(name, null), about);
     }).finally(() => running.delete(id));
     running.set(id, work);
     return work;
