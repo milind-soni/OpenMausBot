@@ -25,6 +25,21 @@ describe("table data", () => {
     expect(tableRowOrder(rows, " b ", null)).toEqual([1]);
     expect(tableRowOrder(rows, "", null)).toEqual([0, 1, 2, 3, 4]);
   });
+  it("sorts prices, grouped thousands and percentages by their value", () => {
+    const sorted = (cells: string[], descending = false) => tableRowOrder(cells.map((cell) => [cell]), "", { column: 0, descending }).map((index) => cells[index]);
+    expect(sorted(["$1,200", "$900", "$15", "$2,500.50"])).toEqual(["$15", "$900", "$1,200", "$2,500.50"]);
+    expect(sorted(["1,200", "900", "", "15"], true)).toEqual(["1,200", "900", "15", ""]);
+    expect(sorted(["3%", "-5%", "-10%", "0.5%"])).toEqual(["-10%", "-5%", "0.5%", "3%"]);
+    expect(sorted(["Item 10", "Item 2"])).toEqual(["Item 2", "Item 10"]);
+  });
+  it("orders a column of prices and text the same way whatever order its rows came in", () => {
+    const rows = [["$900"], ["$1,200"], ["$10 each"], ["N/A"]];
+    const sorted = (cells: string[][]) => tableRowOrder(cells, "", { column: 0, descending: false }).map((index) => cells[index]![0]);
+    for (const [a, b, c, d] of [[0, 1, 2, 3], [2, 1, 0, 3], [1, 2, 3, 0], [3, 0, 2, 1]]) {
+      expect(sorted([rows[a!]!, rows[b!]!, rows[c!]!, rows[d!]!])).toEqual(["$900", "$1,200", "$10 each", "N/A"]);
+    }
+    expect(sorted([["10"], ["2b"], ["3"], ["2"]])).toEqual(["2", "2b", "3", "10"]);
+  });
   it("exports all results with quoting and spreadsheet formula escaping", () => {
     const rows = Array.from({ length: 2000 }, (_, i) => [String(i), i === 1999 ? '=HYPERLINK("bad")' : "A,B"]);
     const exported = parseTableFile(tableCsv(["ID", "Value"], rows), ",");

@@ -15,6 +15,11 @@ const AMOUNT = /^[+-]?[$€£¥₹]?\d{1,3}(?:,?\d{3})*(?:\.\d+)?%?$/;
 /** A cell that reads as a quantity (a plain number, a price, a percentage), so its column lines up on the right. */
 export function isTableAmount(text: string): boolean { return isTableNumber(text) || AMOUNT.test(text.trim()); }
 
+/** The number an amount stands for ("-$1,234.50" is "-1234.50"), or null for any other text. */
+function amountNumber(text: string): string | null {
+  return isTableNumber(text) ? text : isTableAmount(text) ? text.replace(/[$€£¥₹,%]/g, "") : null;
+}
+
 function decimalParts(text: string): { sign: number; order: bigint; digits: string } {
   const negative = text.startsWith("-");
   const [mantissa = "", exponent = "0"] = text.replace(/^[+-]/, "").toLowerCase().split("e");
@@ -41,10 +46,14 @@ function compareTableNumbers(left: string, right: string): number {
 export function tableRowOrder(rows: readonly (readonly string[])[], query: string, sort: TableSort): number[] {
   const needle = query.trim().toLocaleLowerCase();
   const order = rows.flatMap((row, index) => !needle || row.some((cell) => cell.toLocaleLowerCase().includes(needle)) ? [index] : []);
+  // Prices and grouped numbers do not sort as text does, so in a column that has them every amount comes before any text.
+  const amountsFirst = sort !== null && rows.some((row) => { const cell = row[sort.column] ?? ""; return isTableAmount(cell) && !isTableNumber(cell); });
   if (sort) order.sort((a, b) => {
     const left = rows[a]![sort.column] ?? "", right = rows[b]![sort.column] ?? "";
     if (!left.trim() || !right.trim()) return Number(!left.trim()) - Number(!right.trim()) || a - b;
-    const difference = isTableNumber(left) && isTableNumber(right) ? compareTableNumbers(left, right) : collator.compare(left, right);
+    const leftNumber = amountNumber(left), rightNumber = amountNumber(right);
+    const difference = leftNumber !== null && rightNumber !== null ? compareTableNumbers(leftNumber, rightNumber)
+      : (amountsFirst ? Number(leftNumber === null) - Number(rightNumber === null) : 0) || collator.compare(left, right);
     return difference * (sort.descending ? -1 : 1) || a - b;
   });
   return order;
