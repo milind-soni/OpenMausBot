@@ -95,6 +95,8 @@ export interface McpUrlChecksDeps {
     /** Whether the server's address takes a connection, tried once briefly or patiently. */
     connects(server: UrlServer, patient: boolean): Promise<boolean>;
   };
+  /** An address was found to take no connection, or to take one again. */
+  reachChanged?(): void;
   /** Says it to the person, once. */
   tell(text: string, about: Bot): void;
   /** Where the servers the person was told about are kept, so a restart does not tell them again. */
@@ -134,8 +136,8 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
   const told = new Set<string>();
   /** Addresses that take no connection, with when that was last found. */
   const away = new Map<string, number>();
-  /** Since when each address has taken connections, as far as the tries saw. */
-  const upSince = new Map<string, number>();
+  /** Since when each address has taken connections, and how often one opened, as far as the tries saw. */
+  const upSince = new Map<string, number>(), opened = new Map<string, number>();
   const toldAway = new Set<string>();
   if (deps.file) {
     try {
@@ -153,6 +155,8 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     for (const address of toldAway) if (!addresses.has(address)) toldAway.delete(address);
     try { writeFileAtomic(deps.file, JSON.stringify({ told: [...told], unreachable: [...toldAway] }), { mode: 0o600 }); } catch (error) { console.warn("[mcp] could not save URL server checks:", error); }
   };
+  /** The next time this address goes away is news again once it has been back for SAME_OUTAGE_MS. */
+  const retireTold = (address: string): boolean => now() - (upSince.get(address) ?? now()) >= SAME_OUTAGE_MS && toldAway.delete(address);
   const checkedAt = new Map<string, number>();
   const running = new Map<string, Promise<void>>();
 
@@ -213,21 +217,28 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     const { connects } = deps.addresses;
     const forSomeone = (about && judged(about, name, server)) || Object.entries(deps.servers()).some(([other, same]) =>
       addressOf(same) === address && deps.users(other).some((bot) => judged(bot, other, same)));
-    if (!forSomeone) { away.delete(address); return Promise.resolve(); }
-    const began = now();
+    const back = (): boolean => {
+      const wasAway = away.delete(address);
+      if (wasAway) deps.reachChanged?.();
+      return wasAway;
+    };
+    if (!forSomeone) { back(); return Promise.resolve(); }
+    const openedBefore = opened.get(address);
     const work = connects(server, how === "patient").catch(() => undefined).then((open) => {
       if (open) {
         if (!upSince.has(address)) upSince.set(address, now());
-        if (!away.delete(address)) return;
+        opened.set(address, (opened.get(address) ?? 0) + 1);
+        if (!back()) return;
         for (const [name, other] of Object.entries(deps.servers())) if (addressOf(other) === address) void check(name, false);
         return;
       }
-      if (open === undefined) { away.delete(address); return; }
-      const up = upSince.get(address);
-      if (how === "brief" || (up !== undefined && up > began)) return;
-      if (up !== undefined && now() - up >= SAME_OUTAGE_MS) toldAway.delete(address);
+      if (open === undefined) { back(); return; }
+      if (how === "brief" || opened.get(address) !== openedBefore) return;
+      retireTold(address);
       upSince.delete(address);
+      const isNews = !away.has(address);
       away.set(address, now());
+      if (isNews) deps.reachChanged?.();
     }).finally(() => trying[how].delete(address));
     trying[how].set(address, work);
     return work;
@@ -270,6 +281,7 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
      * engine would wait far longer for the same address. The person hears once per outage which ones the turn goes without. */
     async prepare(names: readonly string[], about: Bot): Promise<void> {
       const servers = deps.servers();
+      if ([...toldAway].filter(retireTold).length) saveTold();
       const used = names.flatMap((name) => {
         const server = serverOf(name, servers);
         if (!server) return [];

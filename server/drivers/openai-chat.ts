@@ -912,7 +912,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         active.delete(turn.threadId);
         emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
           ...(hasUsage && (options.includeUsageInCompleted || seenCalls.size) ? { usage } : {}),
-          ...(denials.length ? { denials } : {}), ...customAmong((tools?.skipped ?? []).map(({ server }) => server), turn.integrations?.custom),
+          ...(denials.length ? { denials } : {}), ...customAmong(tools?.failedToStart ?? [], turn.integrations?.custom),
         });
         resolveDone();
       }

@@ -72,7 +72,7 @@ describe("PiDriver kept processes (fake CLI)", () => {
     instance = await PiDriver.create({ instanceId: INSTANCE, displayName: undefined, enabled: true, environment: { FAKE_PI_DUMP: dump, FAKE_PI_MCP_FAILED: "wiki" }, config: { cli: FAKE_CLI, fullAuto: false } });
     recorder = recordEvents(instance.adapter);
     const wiki = { type: "http" as const, url: "http://127.0.0.1:9/mcp", headers: {} };
-    expect((await turn({ threadId: "failed-" + randomUUID(), text: "hi", integrations: { custom: { wiki } } })).done).toMatchObject({ ok: true, mcpFailed: ["wiki"] });
+    expect((await turn({ threadId: "failed-" + randomUUID(), text: "hi", integrations: { custom: { wiki, notes: wiki } } })).done, "a server that only lists a bad tool did start").toMatchObject({ ok: true, mcpFailed: ["wiki"] });
     expect((await turn({ threadId: "failed-" + randomUUID(), text: "hi" })).done).not.toHaveProperty("mcpFailed");
   });
 

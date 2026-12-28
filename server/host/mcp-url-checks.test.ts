@@ -157,10 +157,11 @@ it("never follows a redirect, so a server's keys never reach another address", a
 function addressesOf(options: { file?: string; servers?: Record<string, RemoteMcpSpec>; answer?: UrlAnswer; users?: typeof PAUL[]; judged?: (botId: string, name: string) => boolean } = {}) {
   const { users = [PAUL], judged = () => true } = options;
   const all: Record<string, RemoteMcpSpec> = options.servers ?? { ...WIKI };
-  const down = new Set<string>(), tries: string[] = [], told: string[] = [], probed: string[] = [];
+  const down = new Set<string>(), tries: string[] = [], told: string[] = [], probed: string[] = [], reach: string[][] = [];
   let clock = 1_000, held: Promise<void> | undefined, onTry = (_patient: boolean) => {};
   const checks = createMcpUrlChecks({
     servers: () => all, users: () => users, tell: (text) => told.push(text), now: () => clock, ...(options.file ? { file: options.file } : {}),
+    reachChanged: () => { reach.push(checks.offFor("wiki")); },
     probe: async (name) => { probed.push(name); return options.answer ?? { ok: true }; },
     addresses: {
       judged: (bot, name) => judged(bot.id, name),
@@ -176,7 +177,7 @@ function addressesOf(options: { file?: string; servers?: Record<string, RemoteMc
   });
   /** A message to the bot: what its turn mounts. */
   const message = async (bot = PAUL) => { await checks.prepare(Object.keys(all), bot); return Object.keys(checks.usable(bot, { ...all })); };
-  return { all, checks, down, tries, told, probed, message, tick: (ms: number) => { clock += ms; }, hold: (until: Promise<void>) => { held = until; }, beforeTry: (run: typeof onTry) => { onTry = run; } };
+  return { all, checks, down, tries, told, probed, reach, message, tick: (ms: number) => { clock += ms; }, hold: (until: Promise<void>) => { held = until; }, beforeTry: (run: typeof onTry) => { onTry = run; } };
 }
 const HOST = "wiki.example.test";
 const at = (url: string): RemoteMcpSpec => ({ type: "http", url, headers: {} });
@@ -198,6 +199,18 @@ it("leaves out a server whose address takes no connection, and has it back in th
   down.clear();
   expect(await message()).toEqual(["wiki"]);
   expect(checks.off(PAUL, ["wiki"])).toEqual([]);
+});
+
+it("tells the lists that show it once when a server goes away and once when it is back", async () => {
+  const { checks, down, message, reach } = addressesOf();
+  down.add(HOST);
+  checks.checkAll();
+  await checks.settled();
+  for (let sent = 0; sent < 3; sent += 1) { await message(); await checks.settled(); }
+  expect(reach, "they read the new state").toEqual([["paul"]]);
+  down.clear();
+  for (let sent = 0; sent < 3; sent += 1) await message();
+  expect(reach).toEqual([["paul"], []]);
 });
 
 it("takes no name for a URL server that isn't one, not even one every object has", async () => {
@@ -271,6 +284,21 @@ it("a check that began before the server came back does not leave it out again",
   expect(await message()).toEqual(["wiki"]);
 });
 
+it("nor when the server came back in the same millisecond", async () => {
+  const { checks, down, message, hold } = addressesOf();
+  down.add(HOST);
+  checks.checkAll();
+  await checks.settled();
+  let finish = () => {};
+  hold(new Promise<void>((resolve) => { finish = resolve; }));
+  expect(await message()).toEqual([]);
+  down.clear();
+  expect(await message()).toEqual(["wiki"]);
+  finish();
+  await checks.settled();
+  expect(await message()).toEqual(["wiki"]);
+});
+
 it("a message waits for a patient try already under way, not for the engine's timeout", async () => {
   const { checks, down, message, hold } = addressesOf();
   let finish = () => {};
@@ -320,6 +348,27 @@ it("tells once per outage: not on a flapping link nor after a restart, and again
   await goAway(restarted);
   expect(restarted.told).toEqual([]);
   expect(JSON.parse(readFileSync(file, "utf8")).told, "an earlier version reads these as 405 answers it told about").toEqual([]);
+});
+
+it("tells again after a restart when the server had been back for a while before it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-mcp-back-"));
+  dirs.push(dir);
+  const file = join(dir, "checks.json");
+  const first = addressesOf({ file });
+  first.down.add(HOST);
+  first.checks.checkAll();
+  await first.checks.settled();
+  await first.message();
+  first.down.clear();
+  await first.message();
+  first.tick(SAME_OUTAGE_MS);
+  await first.message();
+  const restarted = addressesOf({ file });
+  restarted.down.add(HOST);
+  restarted.checks.checkAll();
+  await restarted.checks.settled();
+  await restarted.message();
+  expect([first.told.length, restarted.told.length]).toEqual([1, 1]);
 });
 
 it("says nothing about a server that is only starting together with the app", async () => {

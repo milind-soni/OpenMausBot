@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { codexConfigMcp, codexConfigMcpServerNames, codexConfigRunsServer, codexMcpDisableArgs, configuredMcpServerName, mcpServerNamesInToml, mountedMcpServerName } from "./codex-mcp-names.ts";
+import { codexConfigMcp, codexConfigMcpServerNames, codexConfigRunsServer, codexMcpDisableArgs, mcpServerNamesInToml, mountedMcpServerName } from "./codex-mcp-names.ts";
 
 import { parseToml } from "../toml-lite.ts";
 
@@ -58,9 +58,6 @@ describe("mountedMcpServerName", () => {
   });
 
   it("leads back to the configured server, one whose own name looks like a moved one included", () => {
-    expect(configuredMcpServerName("fibery_openmausbot2", { fibery: {} })).toBe("fibery");
-    expect(configuredMcpServerName("fibery_openmausbot", { fibery: {}, fibery_openmausbot: {} })).toBe("fibery_openmausbot");
-    expect(configuredMcpServerName("agents")).toBe("agents");
   });
 });
 

@@ -44,7 +44,7 @@ export interface PiTurnLink {
 
 /** Lines the OpenMausBot extension writes when a tool server could not be mounted: a process missing tools is not kept. */
 const MOUNT_FAILURE = "[openmausbot-pi-mcp] ";
-const FAILED_SERVER = /^\[openmausbot-pi-mcp\] ([a-z][a-z0-9_-]*): /;
+const FAILED_SERVER = /^\[openmausbot-pi-mcp\] ([a-z][a-z0-9_-]*) did not start: /;
 
 export class PiProcess {
   /** The session file the process has open; null until pi named it. */

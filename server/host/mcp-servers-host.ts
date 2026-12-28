@@ -31,6 +31,8 @@ export interface McpServersHostDeps {
   bots(): readonly Bot[];
   /** The organisation's MCP policy over a bot's servers. */
   policy<T extends object>(servers: Record<string, T>): Record<string, T>;
+  /** A URL server became unreachable or came back: lists that show it are out of date. */
+  reachChanged?(): void;
   /** One plain line for the person about `bot`. */
   tell(text: string, bot: { id: string; name: string }): void;
   /** Whether this bot's AI starts config.json servers at all. */
@@ -168,9 +170,10 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     addresses: {
       // Security: a boxed turn's servers are contacted through the broker alone, which has no way to say whether a
       // connection was made, so none of them is judged by its address.
-      judged: (bot, name, server) => !deps.botsPath?.() && deps.connectsUrlMcp?.(bot, name, server as StoredRemoteMcpServer) === true,
+      judged: (bot, name, server) => !deps.botsPath?.() && (!deps.keys || deps.keys.resolve(name, server as StoredRemoteMcpServer, bot.id).ok) && deps.connectsUrlMcp?.(bot, name, server as StoredRemoteMcpServer) === true,
       connects: (server, patient) => (deps.connects ?? connects)(server.url, patient),
     },
+    reachChanged: deps.reachChanged,
     tell: deps.tell,
     file: join(deps.dataDir, "mcp-url-checks.json"),
   });
