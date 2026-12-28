@@ -73,6 +73,24 @@ it("registers, uploads in parts, lists, serves a range, deletes and restores", a
   expect((await call("GET", "/api/sync")).body.folders).toEqual([]);
 });
 
+it("restores a deleted file only from a folder the session may see", async () => {
+  const id = (await call("POST", "/api/sync/folders", { computerId: PC, computerName: "PC", pcPath: "/p", name: "P" })).body.folder.id;
+  const upload = async (text: string) => {
+    const { uploadId } = (await call("POST", `/api/sync/folders/${id}/uploads`, { path: "a.txt", size: text.length, sha256: sha(text), baseSha256: null })).body;
+    await call("PUT", `/api/sync/uploads/${uploadId}?offset=0`, new TextEncoder().encode(text));
+    return call("POST", `/api/sync/uploads/${uploadId}/commit`);
+  };
+  await upload("one");
+  expect((await call("POST", `/api/sync/folders/${id}/ops`, { ops: [{ op: "delete", path: "a.txt", baseSha256: sha("one") }] })).body).toEqual({ results: [{ ok: true }] });
+  const [entry] = (await call("GET", "/api/sync/trash")).body.entries;
+  routes.showFolders(() => (folder) => folder !== id);
+  expect((await call("GET", "/api/sync/trash")).body.entries).toEqual([]);
+  expect(await call("POST", "/api/sync/trash/restore", { entryId: entry.id })).toEqual({ status: 404, body: { error: "no such deleted file" }, headers: expect.anything() });
+  routes.showFolders(() => () => true);
+  expect((await call("GET", "/api/sync/trash")).body.entries.map((one: { id: string }) => one.id)).toEqual([entry.id]);
+  expect((await call("POST", "/api/sync/trash/restore", { entryId: entry.id })).body).toEqual({ folderId: id, path: "a.txt" });
+});
+
 it("a bot's folder of someone else's chat answers as missing under any spelling of its id, and follows who may see it", async () => {
   for (const thread of ["mine", "theirs"]) {
     const dir = join(home, ".openmausbot", "task-workspaces", "bot1", thread);
