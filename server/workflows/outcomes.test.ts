@@ -182,3 +182,38 @@ it("purges expired records of inactive workflows on reopen and marks the gap", (
   expect(store.db.prepare("SELECT count(*) n FROM workflow_results").get()).toEqual({ n: 0 });
   expect(readOutcomes(store, scope, binding).summary).toMatchObject({ hasGaps: true });
 });
+
+it("counts all distinct model shares exactly once per billed turn, including mixed billing", () => {
+  const binding = routine();
+  reconcile(store, scope, binding, source);
+  const local: UsageRow = {
+    at: "1970-01-01T00:00:00.010Z", botId: "bot", botName: "", threadId: "root", instanceId: "server", driverKind: "",
+    model: "local", input: 1, output: 1, turnId: "one", billing: "local", costUsd: null,
+    trigger: { kind: "routine", routineId: "daily", runId: run.id },
+  };
+  const a: UsageRow = { ...local, model: "first", billing: "metered", costUsd: 1 };
+  const b = { ...a, model: "second", costUsd: 2 };
+  const usage = [local, a, b, { ...b }, { ...a }];
+  const result = readOutcomes(store, scope, binding, usage);
+  expect(result).toMatchObject({ summary: { local: 1, metered: 1, priced: 1, costUsd: 3 }, results: [{ costUsd: 3 }] });
+  expect(readOutcomes(store, scope, binding, [...usage].reverse())).toEqual(result);
+});
+
+it("lets an owner re-rate after Undo without reviving a stale phone decision or first-pass credit", () => {
+  const binding = routine();
+  reconcile(store, scope, binding, source);
+  const { id } = readOutcomes(store, scope, binding).results[0];
+  const send = (version: number, requestId: string, verdict: "accepted" | "changes" | "reversed") =>
+    recordOutcome(store, scope, binding, { expectedRevision: 1, requestId, input: { resultId: id, version, verdict } });
+  expect(send(1, "useful", "accepted").summary.firstPass).toBe(1);
+  const undone = send(1, "undo", "reversed");
+  expect(undone.results[0]).toMatchObject({ version: 2, verdict: "reversed" });
+  expect(send(1, "undo", "reversed")).toEqual(undone);
+  expect(() => send(1, "phone", "changes")).toThrow(expect.objectContaining({ status: 409 }));
+  expect(send(2, "changed", "changes").results[0].verdict).toBe("changes");
+  expect(send(2, "undo-again", "reversed").results[0].version).toBe(3);
+  reconcile(store, scope, binding, source);
+  expect(send(3, "useful-again", "accepted").summary).toMatchObject({ reviewed: 1, accepted: 1, firstPass: 0 });
+  expect(() => send(1, "stale-undo", "reversed")).toThrow(expect.objectContaining({ status: 409 }));
+  expect(store.db.prepare("SELECT version FROM workflow_results").get()).toEqual({ version: 1 });
+});

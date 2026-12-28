@@ -21,7 +21,6 @@ type Delivery = {
 };
 type HistoryRow = WorkflowResult & { threadId: string | null; turnId: string | null };
 
-
 function unavailable(): never {
   throw new WorkflowError(404, "Unknown workflow result");
 }
@@ -113,8 +112,11 @@ export function reconcile(store: WorkflowStore, scope: WorkflowScope, binding: W
   });
 }
 
+const reviewVersion = `r.version + (SELECT count(*) FROM workflow_outcomes
+  WHERE resultId=r.id AND sourceEvent LIKE 'review:%' AND verdict='reversed') AS version`;
+
 function history(sql: DatabaseSync, id: string): HistoryRow[] {
-  return sql.prepare(`SELECT r.id, r.version, r.status, r.at, r.revision, r.previousResultId, r.runId, r.deliveryAt,
+  return sql.prepare(`SELECT r.id, ${reviewVersion}, r.status, r.at, r.revision, r.previousResultId, r.runId, r.deliveryAt,
       r.threadId,r.turnId, v.verdict, v.reasonCode,
       (SELECT SUM(activeMs) FROM workflow_outcomes WHERE resultId=r.id) activeMs,
       (SELECT downstream FROM workflow_outcomes WHERE resultId=r.id AND downstream IS NOT NULL ORDER BY at DESC,seq DESC LIMIT 1) downstream
@@ -145,9 +147,13 @@ function allocate(rows: HistoryRow[], binding: WorkflowBinding, usage: readonly 
   }
   if (!runs.size && !turns.size) return;
   const distinct = new Map<string, UsageRow>();
+  const shares = new Map<string, Map<string, UsageRow>>();
   for (const row of usage) {
     const key = row.turnId ? turnKey(row.threadId, row.turnId) : "row:" + usageRowKey(row);
     if (!distinct.has(key)) distinct.set(key, row);
+    const models = shares.get(key) ?? new Map<string, UsageRow>();
+    if (!models.has(row.model)) models.set(row.model, row);
+    shares.set(key, models);
   }
   const { origin } = binding;
   const assigned = new Map<UsageRow, HistoryRow | null | undefined>();
@@ -174,21 +180,23 @@ function allocate(rows: HistoryRow[], binding: WorkflowBinding, usage: readonly 
     }
     return target;
   }
-  for (const turn of distinct.values()) {
+  for (const [key, turn] of distinct) {
     const result = owner(turn);
     if (!result) continue;
-    if (turn.billing === "local" || turn.billing === "subscription") {
-      summary[turn.billing] = (summary[turn.billing] ?? 0) + 1;
-      continue;
+    const charged = new Set<"metered" | "local" | "subscription" | "unknown">();
+    for (const share of shares.get(key)!.values()) {
+      charged.add(share.billing ?? "unknown");
+      if (share.billing !== "metered") continue;
+      const cost = share.costUsd;
+      if (cost == null || !Number.isFinite(cost) || cost < 0) {
+        charged.add("unknown");
+        continue;
+      }
+      if (result.costUsd == null) summary.priced++;
+      result.costUsd = (result.costUsd ?? 0) + cost;
+      summary.costUsd = (summary.costUsd ?? 0) + cost;
     }
-    if (turn.billing === "metered") summary.metered = (summary.metered ?? 0) + 1;
-    if (turn.billing !== "metered" || turn.costUsd == null || !Number.isFinite(turn.costUsd) || turn.costUsd < 0) {
-      summary.unknown = (summary.unknown ?? 0) + 1;
-      continue;
-    }
-    if (result.costUsd == null) summary.priced++;
-    result.costUsd = (result.costUsd ?? 0) + turn.costUsd;
-    summary.costUsd = (summary.costUsd ?? 0) + turn.costUsd;
+    for (const kind of charged) summary[kind] = (summary[kind] ?? 0) + 1;
   }
 }
 
@@ -231,7 +239,7 @@ export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding
 }
 
 function checkResult(sql: DatabaseSync, workflowId: string, resultId: string, time: number) {
-  const row = sql.prepare("SELECT version,status,at FROM workflow_results WHERE workflowId=? AND id=? AND at>=?")
+  const row = sql.prepare(`SELECT ${reviewVersion}, r.status, r.at FROM workflow_results r WHERE r.workflowId=? AND r.id=? AND r.at>=?`)
     .get(workflowId, resultId, time - retention);
   if (!row) unavailable();
   return row;
@@ -246,11 +254,12 @@ export function recordOutcome(store: WorkflowStore, scope: WorkflowScope, bindin
     if (result.version !== version || result.status !== "completed") stale();
     const prior = sql.prepare(`SELECT verdict,reasonCode FROM workflow_outcomes
       WHERE resultId=? AND verdict IS NOT NULL ORDER BY seq DESC LIMIT 1`).get(resultId);
-    if (prior?.verdict === verdict && prior.reasonCode === (reasonCode ?? null)) return resultId;
-    if (verdict === "reversed" ? prior?.verdict !== "accepted" : !!prior) stale();
+    if (verdict !== "reversed" && prior?.verdict === verdict && prior.reasonCode === (reasonCode ?? null)) return resultId;
+    const reviewed = prior !== undefined && prior.verdict !== "reversed";
+    if (verdict === "reversed" ? !reviewed : reviewed) stale();
     const measured = activeMs == null ? null : Math.max(0, Math.min(activeMs, time - Number(result.at)));
     sql.prepare(`INSERT INTO workflow_outcomes(resultId,sourceEvent,actor,verdict,reasonCode,activeMs,at)
-      VALUES(?,?,?,?,?,?,?)`).run(resultId, "review:" + verdict, scope.actor, verdict, reasonCode ?? null, measured, time);
+      VALUES(?,?,?,?,?,?,?)`).run(resultId, `review:${version}:${verdict}`, scope.actor, verdict, reasonCode ?? null, measured, time);
     return resultId;
   });
   return readOutcomes(store, scope, binding, usage);
