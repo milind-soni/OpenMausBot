@@ -29,6 +29,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A release tag must point at reviewed code: a commit main already contains. The checkout is shallow, so ask
+      # GitHub to compare instead of walking history: "behind" or "identical" means main contains the commit.
+      - name: Check the tagged commit is on main
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            behind|identical) echo "$GITHUB_REF_NAME ($GITHUB_SHA) is on main" ;;
+            *) echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main (compared with main: $status). Tag a commit on main."; exit 1 ;;
+          esac
       - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -102,6 +115,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The owner limits this environment to v* tags and approves each release run; npm's trusted publisher names it.
+    environment: npm-release
     permissions:
       contents: read
       id-token: write
@@ -117,7 +132,9 @@ jobs:
       # OIDC token, so no registry token is stored
       # anywhere and no one-time password is asked for. One-time setup on
       # npmjs.com: package → Settings → Publishing access → GitHub Actions,
-      # owner milind-soni, repository OpenMausBot, workflow npm-package.yml.
+      # owner milind-soni, repository OpenMausBot, workflow npm-package.yml,
+      # environment npm-release (the environment is what keeps a copy of this
+      # workflow on a branch from publishing).
       # Needs npm ≥ 11.5 (Node 24 ships it).
       - name: Publish to npm
         run: |
