@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "컴퓨터가 꺼져 있을 때도 실행할까요? 이 봇과 루틴을 클라우드로 옮길 수 있어요.",
+  "cloudSuggestion.phone": "휴대폰은 이 컴퓨터에 연결돼요. 클라우드를 사용하면 컴퓨터가 꺼져 있을 때도 봇을 사용할 수 있어요.",
   "server.routines.personalReset": "Team Cloud는 개인 Claude 한도가 초기화되는 시점을 감지할 수 없습니다. 시간을 선택하세요.",
   "settings.remoteShortcut.unavailable": "현재 연결에서는 이 Mac에서 이 단축키를 변경할 수 없습니다.",
   "native.update.restartDeferred": "다시 시작을 보류했습니다. 채팅이 끝난 뒤 앱을 다시 시작하고 다시 시도하세요.",

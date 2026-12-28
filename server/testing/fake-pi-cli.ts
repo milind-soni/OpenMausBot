@@ -94,6 +94,13 @@ if (launchSession && mode === "session-error") {
   process.exit(1);
 }
 
+// The extension's own line for a server it could not mount, in two writes.
+if (process.env.FAKE_PI_MCP_FAILED && !argv.includes("--no-session")) {
+  process.stderr.write("[openmausbot-pi-");
+  process.stderr.write(`mcp] ${process.env.FAKE_PI_MCP_FAILED} did not start: Remote MCP request failed\n`);
+  process.stderr.write("[openmausbot-pi-mcp] notes: skipped a tool with no valid name\n");
+}
+
 const send = (obj: any) => process.stdout.write(JSON.stringify(obj) + "\n");
 // omp's RPC v2: the runtime announces v1 with a 1 MiB frame cap and stubs bigger responses unless the
 // client negotiated protocol 2; v2 sends them as `rpc_chunk` frames to reassemble.

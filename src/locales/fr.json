@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Vous voulez que cette tâche continue quand votre ordinateur est éteint ? Vous pouvez déplacer ce bot et ses routines vers le Cloud.",
+  "cloudSuggestion.phone": "Votre téléphone se connecte à cet ordinateur. Avec le Cloud, vous pouvez utiliser vos bots même quand il est éteint.",
   "server.routines.personalReset": "Team Cloud ne peut pas détecter la réinitialisation de votre limite Claude personnelle. Choisissez une heure.",
   "settings.remoteShortcut.unavailable": "Ce Mac ne peut pas modifier ce raccourci avec la connexion actuelle.",
   "native.update.restartDeferred": "Redémarrage en pause. Attendez la fin des discussions avant de redémarrer l’application pour réessayer.",
