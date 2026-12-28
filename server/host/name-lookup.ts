@@ -58,10 +58,12 @@ export function lookUpName(host: string): Promise<LookupAddress[]> {
   const pending = asked.get(host);
   if (pending) return pending.addresses;
   clearTimeout(idle);
-  const { promise, resolve, reject } = Promise.withResolvers<LookupAddress[]>();
-  asked.set(host, { addresses: promise, answer: resolve, fail: reject, timer: setTimeout(() => settle(host, new Error("No answer for this name.")), ANSWER_MS) });
+  const timer = setTimeout(() => settle(host, new Error("No answer for this name.")), ANSWER_MS);
+  let answer!: Asked["answer"], fail!: Asked["fail"];
+  const addresses = new Promise<LookupAddress[]>((resolve, reject) => { answer = resolve; fail = reject; });
+  asked.set(host, { addresses, answer, fail, timer });
   helper ??= start();
   const used = helper;
   used.send(host, (error) => { if (error) lost(used); });
-  return promise;
+  return addresses;
 }

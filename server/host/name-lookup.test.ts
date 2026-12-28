@@ -24,7 +24,7 @@ const HOME = [{ address: "127.0.0.1", family: 4 }];
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
 afterEach(async () => {
-  await vi.runAllTimersAsync();
+  if (vi.isFakeTimers()) await vi.runAllTimersAsync();
   vi.useRealTimers();
   helpers.started.length = 0;
   helpers.real = false;
