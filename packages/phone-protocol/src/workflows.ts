@@ -224,3 +224,14 @@ export interface ReviewPlan{
 }
 export interface ReviewInput{stepId:string;fingerprint:string;resultId?:string;auditRate?:number}
 export type ReviewAction="set-review"|"revoke-review"|"flag-review";
+
+export interface WeeklyJob{
+  id:string;botId?:string;name:string;owner:string;objective:string;department?:string;enabled:boolean;canEdit:boolean;
+  revision:number;runs:number;reviewed:number;accepted:number;activeMs:number;costUsd:number|null;downstream:number;
+  blockers:string[];status:"useful"|"monitor"|"seasonal"|"unknown"|"review";reason:string;
+}
+export interface MergePreview{keepId:string;pauseId:string;fingerprint:string;details:string[];allowed:boolean}
+export interface MergeReceipt{id:string;keepId:string;pauseId:string;undone:boolean}
+export interface WeeklyView{
+  start:number;end:number;jobs:WeeklyJob[];pairs:{keepId:string;pauseId:string;reason:string}[];undos:MergeReceipt[];
+}
