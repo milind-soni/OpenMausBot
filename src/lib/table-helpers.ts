@@ -15,9 +15,28 @@ const AMOUNT = /^[+-]?[$€£¥₹]?\d{1,3}(?:,?\d{3})*(?:\.\d+)?%?$/;
 /** A cell that reads as a quantity (a plain number, a price, a percentage), so its column lines up on the right. */
 export function isTableAmount(text: string): boolean { return isTableNumber(text) || AMOUNT.test(text.trim()); }
 
-/** The number an amount stands for ("-$1,234.50" is "-1234.50"), or null for any other text. */
-function amountNumber(text: string): string | null {
-  return isTableNumber(text) ? text : isTableAmount(text) ? text.replace(/[$€£¥₹,%]/g, "") : null;
+/** A quantity as written: a sign or accounting brackets, a currency or percent sign on one side, and its digits. */
+const QUANTITY = /^(\()?([+\-\u2212]?)(?:[$€£¥₹]\s?)?(\d[\d.,\s]*?)(?:\s?[$€£¥₹%])?(\))?$/;
+const GROUPED = { ".": /^\d{1,3}(?:,?\d{3})*(?:\.\d+)?$/, ",": /^\d{1,3}(?:[.\s]?\d{3})*(?:,\d+)?$/ };
+
+/** The number a quantity stands for, given its decimal mark: "-$1,234.50" is "-1234.50", "(1.234,50 €)" too. */
+function quantity(text: string, decimal: "." | ","): string | null {
+  if (decimal === "." && isTableNumber(text)) return text.trim();
+  const [, open, sign, digits, close] = QUANTITY.exec(text.trim()) ?? [];
+  if (!digits || !open !== !close || !GROUPED[decimal].test(digits)) return null;
+  const plain = decimal === "." ? digits.replace(/,/g, "") : digits.replace(/[.\s]/g, "").replace(",", ".");
+  return (open || sign === "-" || sign === "\u2212" ? "-" : "") + plain;
+}
+
+/** The numbers of a column whose cells with a digit are all quantities with one decimal mark. Null for any other column
+ * (dates, "$10 each") and for one with nothing to read: plain numbers, or "(1)", "(2)" as list marks. */
+function columnQuantities(cells: readonly string[]): (string | null)[] | null {
+  if (!cells.some((cell) => /\d/.test(cell) && !isTableNumber(cell) && !cell.trim().startsWith("("))) return null;
+  for (const decimal of [".", ","] as const) {
+    const values = cells.map((cell) => quantity(cell, decimal));
+    if (values.every((value, index) => value !== null || !/\d/.test(cells[index]!))) return values;
+  }
+  return null;
 }
 
 function decimalParts(text: string): { sign: number; order: bigint; digits: string } {
@@ -46,17 +65,19 @@ function compareTableNumbers(left: string, right: string): number {
 export function tableRowOrder(rows: readonly (readonly string[])[], query: string, sort: TableSort): number[] {
   const needle = query.trim().toLocaleLowerCase();
   const order = rows.flatMap((row, index) => !needle || row.some((cell) => cell.toLocaleLowerCase().includes(needle)) ? [index] : []);
-  // Prices and grouped numbers do not sort as text does, so in a column that has them every amount comes before any text.
-  const amountsFirst = sort !== null && rows.some((row) => { const cell = row[sort.column] ?? ""; return isTableAmount(cell) && !isTableNumber(cell); });
-  if (sort) order.sort((a, b) => {
-    const left = rows[a]![sort.column] ?? "", right = rows[b]![sort.column] ?? "";
+  if (!sort) return order;
+  const cells = rows.map((row) => row[sort.column] ?? "");
+  const quantities = columnQuantities(cells);
+  return order.sort((a, b) => {
+    const left = cells[a]!, right = cells[b]!;
     if (!left.trim() || !right.trim()) return Number(!left.trim()) - Number(!right.trim()) || a - b;
-    const leftNumber = amountNumber(left), rightNumber = amountNumber(right);
-    const difference = leftNumber !== null && rightNumber !== null ? compareTableNumbers(leftNumber, rightNumber)
-      : (amountsFirst ? Number(leftNumber === null) - Number(rightNumber === null) : 0) || collator.compare(left, right);
+    const l = quantities?.[a] ?? null, r = quantities?.[b] ?? null;
+    // "N/A" beside prices has no value: like an empty cell, it stays last in both directions.
+    if ((l === null) !== (r === null)) return l === null ? 1 : -1;
+    const difference = l !== null && r !== null ? compareTableNumbers(l, r)
+      : isTableNumber(left) && isTableNumber(right) ? compareTableNumbers(left, right) : collator.compare(left, right);
     return difference * (sort.descending ? -1 : 1) || a - b;
   });
-  return order;
 }
 
 /** A cell a spreadsheet would read as a formula; a plain number such as -12.50 is a number, not a formula. */
