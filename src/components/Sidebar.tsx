@@ -1068,7 +1068,6 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const teamHub = (group: Group) => !group.dm && group.defaultKind === "team", searchPill = <SidebarSearchPill query={query} onQuery={setQuery} autoFocus={searchOpen} />;
   /** What is the team's (its people, group chats, a default group nobody opened yet, an empty department, a department's
    * bots to manage) is listed under "Team" alone: never under "Just me". */
-  const topicChief = unsectionedChief ?? (primary?.chiefOfStaff ? primary : sectionChiefs.length === 1 ? sectionChiefs[0] : null);
   const onTeamSide = !sideLists.switchable || sideLists.side === "team", standIns = !narrowed && !remoteClient && onTeamSide;
   const everyoneGroup = visibleGroups.find(teamHub), { botChats, sectionedRooms, unsectionedRooms } = partitionSidebarGroups(everyoneGroup ? visibleGroups.filter((group) => group !== everyoneGroup) : visibleGroups);
 
@@ -1302,8 +1301,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
               <BotListItem {...botRow(unsectionedChief)} />
             </div>
           ))}
-          {open && simple && !narrowed && (!sideLists.switchable || !onTeamSide) && topicChief && !isPlacedBot(topicChief) && <SidebarChiefTopics bot={topicChief} dispatch={dispatch} onOpened={phone ? onClose : undefined} />}
-          {advanced && !narrowed && density !== "icons" && <SidebarRecentConversations bots={sideLists.bots} groups={sideLists.groups} routineRuns={state.routineRuns} viewerEmail={viewerEmail} welcoming={welcoming} selectedId={state.activeView === "chat" && state.newChat?.botId !== state.selectedId ? state.selectedId : null} onOpen={(target) => { if (openThread(dispatch, target, state, showThreads, phone ? "reveal" : "preserve") && phone) onClose(); }} />}{placeList && <PlaceListTop list={placeList} simple={simple} dispatch={dispatch} />}</>}
+          {open && simple && !narrowed && (!sideLists.switchable || !onTeamSide) && <SidebarChiefTopics rows={saved} dispatch={dispatch} onOpened={phone ? onClose : undefined} />}{advanced && !narrowed && density !== "icons" && <SidebarRecentConversations bots={sideLists.bots} groups={sideLists.groups} routineRuns={state.routineRuns} viewerEmail={viewerEmail} welcoming={welcoming} selectedId={state.activeView === "chat" && state.newChat?.botId !== state.selectedId ? state.selectedId : null} onOpen={(target) => { if (openThread(dispatch, target, state, showThreads, phone ? "reveal" : "preserve") && phone) onClose(); }} />}{placeList && <PlaceListTop list={placeList} simple={simple} dispatch={dispatch} />}</>}
           <SidebarFold open={filterOpen || (placeList?.ownShown ?? true)} className="flex flex-col gap-0.5">
           {!filterOpen && placeList?.grouped && unsectionedChief && <BotListItem {...botRow(unsectionedChief)} />}
           {(filterOpen ? sectionIds.filter((id) => id === PINNED_SECTION_ID) : sectionIds).map((id, index) => {

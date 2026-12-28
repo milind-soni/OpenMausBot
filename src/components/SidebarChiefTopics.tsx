@@ -8,6 +8,7 @@ import type { LocaleKey } from "@/locales";
 import { landOnSearchHit } from "@/lib/focus-message";
 import { useStoreRef } from "@/state/store-ref";
 import { useBotExchanges } from "@/lib/use-bot-exchanges";
+import { isPlacedBot } from "@/lib/place-rows";
 import { botOpensTo, openTaskRow } from "@/state/thread-navigation";
 import type { Action, Bot } from "@/state/store";
 import type { Dispatch } from "react";
@@ -17,7 +18,16 @@ const status: Record<ExchangeState, LocaleKey> = {
   answered: "chat.handoff.done", stopped: "chat.turnStopped", expired: "chat.handoff.failed", failed: "chat.handoff.failed",
 };
 
-export function SidebarChiefTopics({ bot, dispatch, onOpened }: { bot: Bot; dispatch: Dispatch<Action>; onOpened?: () => void }) {
+type Opening = { dispatch: Dispatch<Action>; onOpened?: () => void };
+type ChiefRows = { primary: Bot | null; unsectionedChief: Bot | null; sectionChiefs: Bot[] };
+
+export function SidebarChiefTopics({ rows: { primary, unsectionedChief, sectionChiefs }, ...opening }: { rows: ChiefRows } & Opening) {
+  const onlyDepartmentChief = sectionChiefs.length === 1 ? sectionChiefs[0] : null;
+  const chief = unsectionedChief ?? (primary?.chiefOfStaff ? primary : onlyDepartmentChief);
+  return chief && !isPlacedBot(chief) ? <TopicsOf bot={chief} {...opening} /> : null;
+}
+
+function TopicsOf({ bot, dispatch, onOpened }: { bot: Bot } & Opening) {
   const threadId = botOpensTo(bot, false), store = useStoreRef();
   const [since] = useState(() => Math.max(0, Date.now() - 7 * 86_400_000));
   const home = bot.tasks?.find((task) => task.threadId === threadId);

@@ -28,7 +28,7 @@ it("opens the original request in the Chief's chat without opening a worker thre
   const bot = { id: "chief", threadId: "current", mainThreadId: "main", tasks: [{ threadId: "main" }] } as Bot;
   fixture.state = { bots: [bot], groups: [], transcriptGeneration: {} } as unknown as AppState;
   try {
-    await act(async () => root.render(createElement(SidebarChiefTopics, { bot, dispatch, onOpened })));
+    await act(async () => root.render(createElement(SidebarChiefTopics, { rows: { primary: null, unsectionedChief: bot, sectionChiefs: [] }, dispatch, onOpened })));
     expect(host.querySelector("details")?.open).toBe(false);
     expect(host.querySelector("details")?.textContent).toContain("Check old task");
     const row = host.querySelector<HTMLButtonElement>('button[title="Fix Telegram"]')!;
@@ -38,6 +38,24 @@ it("opens the original request in the Chief's chat without opening a worker thre
     expect(dispatch).toHaveBeenCalledWith({ type: "focusMessage", threadId: "main", messageId: "message-tg" });
     expect(dispatch.mock.calls.some(([action]) => action.threadId === "worker")).toBe(false);
     expect(onOpened).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("shows the main tile's Chief, else a department's only Chief, and nothing when there are several", async () => {
+  const host = document.createElement("div"), root = createRoot(host);
+  const bot = (id: string, chiefOfStaff: boolean) => ({ id, threadId: "main", chiefOfStaff, tasks: [{ threadId: "main" }] }) as Bot;
+  const chief = bot("chief", true), helper = bot("helper", false), other = bot("other", true);
+  const shows = async (primary: Bot | null, sectionChiefs: Bot[]) => {
+    await act(async () => root.render(createElement(SidebarChiefTopics, { rows: { primary, unsectionedChief: null, sectionChiefs }, dispatch: vi.fn() })));
+    return host.querySelector('button[title="Fix Telegram"]') !== null;
+  };
+  try {
+    expect(await shows(chief, [])).toBe(true);
+    expect(await shows(helper, [chief])).toBe(true);
+    expect(await shows(helper, [chief, other])).toBe(false);
+    expect(await shows(helper, [])).toBe(false);
   } finally {
     await act(async () => root.unmount());
   }
