@@ -246,3 +246,31 @@ test("names stay inside the folder and away from Windows device names", () => {
   assert.equal(savedName(downloadItem({ filename: "report.pdf", mime: "application/pdf" })), "report.pdf");
   assert.equal(savedName(downloadItem({ filename: "", mime: "image/png" })), "download.png");
 });
+
+test("opening and saving chat pictures use the original while Copy Image stays on the page", () => {
+  for (const [original, suffix] of [
+    [`${CLOUD}/api/attachments/shot.png`, "?side=288"],
+    [`${CLOUD}/api/threads/t1/messages/m1/image`, "?side=768"],
+    [`${CLOUD}/api/threads/t1/messages/m1/file?preview=1&ref=4`, "&side=288"],
+  ]) {
+    const { calls, menu } = harness();
+    const items = menu({ mediaType: "image", hasImageContents: true, srcURL: original + suffix });
+    click(items, "Copy Image");
+    click(items, "Save Image As…");
+    click(items, "Open in Default App");
+    assert.deepEqual(calls, [["copyImageAt", 12, 34], ["download", original, "save"], ["download", original, "open"]]);
+  }
+});
+
+test("unrelated side parameters stay intact", () => {
+  for (const srcURL of [
+    "https://other.example/api/attachments/shot.png?side=288",
+    `${CLOUD}/other.png?side=288`,
+    `${CLOUD}/api/threads/t1/messages/m1/file?media=abc&side=288`,
+    `${CLOUD}/api/attachments/shot.png?side=left`,
+  ]) {
+    const { calls, menu } = harness();
+    click(menu({ mediaType: "image", srcURL }), "Open in Default App");
+    assert.deepEqual(calls, [["download", srcURL, "open"]]);
+  }
+});

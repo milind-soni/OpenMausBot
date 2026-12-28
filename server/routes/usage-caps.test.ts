@@ -101,6 +101,22 @@ describe("PATCH /api/usage/caps", () => {
     expect(caps()).toBe(saved);
   });
 
+  it("saves the overall cap when PUT echoes an unchanged cap for a deleted bot", async () => {
+    const { call, caps } = setup(saved);
+    const server = { monthlyUsd: 60 };
+    expect(await call("PUT", { server, bots: saved.bots })).toMatchObject({ status: 200 });
+    expect(caps()).toEqual({ ...saved, server });
+  });
+
+  it("rejects new or changed missing bot caps without saving the overall change", async () => {
+    const { call, caps } = setup(saved);
+    for (const bots of [{ gone: { dailyUsd: 2 } }, { gone: {} }, { nobody: { dailyUsd: 1 } }]) {
+      expect(await call("PUT", { server: { monthlyUsd: 60 }, bots })).toMatchObject({ status: 404 });
+    }
+    expect(await call("PATCH", { bots: saved.bots })).toMatchObject({ status: 404 });
+    expect(caps()).toEqual(saved);
+  });
+
   it("leaves PUT replacing the whole document", async () => {
     const { call, caps } = setup(saved);
     await call("PUT", { server: { monthlyUsd: 5 } });

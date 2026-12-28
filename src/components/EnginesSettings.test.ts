@@ -157,6 +157,54 @@ describe("Settings → Engines → Grok Build", () => {
   });
 });
 
+describe("Settings → Engines → GitHub Copilot", () => {
+  const NPM = "npm install -g @github/copilot";
+  function renderCopilot(snapshot: Partial<InstanceInfo["snapshot"]>, authentication: InstanceInfo["authentication"] | null = { method: "device-code", signOut: true }): string {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("navigator", { userAgent: "Linux" });
+    fixture.instances = [{
+      instanceId: "githubCopilot", driverKind: "copilotAgent", displayName: "GitHub Copilot", cliDefault: "copilot",
+      snapshot: { state: "available", authenticated: true, version: "GitHub Copilot CLI 1.0.129.", ...snapshot },
+      models: { default: "auto", options: [] }, ...(authentication ? { authentication } : {}),
+      install: { command: { darwin: NPM, linux: NPM }, signInCommand: "copilot login", platform: "linux" },
+    }];
+    fixture.bots = [];
+    return renderToStaticMarkup(createElement(EnginesSettings));
+  }
+
+  it("names the account, and switches it or signs it out", () => {
+    const html = renderCopilot({ account: { method: "login", email: "octo" } });
+    for (const shown of ["octo", "GitHub Copilot connected", "Switch account", 'data-engine-sign-out="githubCopilot"']) expect(html).toContain(shown);
+    expect(html).not.toContain("GitHub CLI login");
+  });
+
+  it("says why the GitHub CLI's login cannot be signed out, and offers another account", () => {
+    const html = renderCopilot({ account: { method: "login", email: "octo" } }, { method: "device-code", signOut: false });
+    for (const shown of ["GitHub Copilot is using your GitHub CLI login", "Switch account"]) expect(html).toContain(shown);
+    expect(html).not.toContain("data-engine-sign-out");
+  });
+
+  it("offers neither for a token", () => {
+    const html = renderCopilot({ account: { method: "token", email: "octo" } }, null);
+    expect(html).toContain("octo");
+    expect(html).not.toMatch(/Switch account|data-engine-sign-out|data-device-sign-in/);
+  });
+
+  it("offers GitHub's models beside the person's own", () => {
+    const html = renderCopilot({ ownModelsOnly: true }, { method: "device-code", signOut: false });
+    expect(html).toContain("Using your own models. Sign in to use GitHub&#x27;s models too.");
+    expect(html).toContain('data-device-sign-in="copilot"');
+    expect(html).not.toMatch(/GitHub Copilot connected|Switch account/);
+  });
+
+  it("says an account without a plan adds no models to the person's own", () => {
+    const html = renderCopilot({ ownModelsOnly: true, account: { method: "login", email: "octo" } });
+    expect(html).toContain("Using your own models. This GitHub account has no GitHub Copilot plan.");
+    expect(html).toContain("Switch account");
+    expect(html).not.toMatch(/GitHub Copilot connected|data-device-sign-in/);
+  });
+});
+
 describe("Settings → Engines → setup cards", () => {
   it.each([true, false])("offers exactly one way to add an account, inside its provider card (authenticated: %s)", (authenticated) => {
     vi.stubGlobal("window", {});
@@ -534,6 +582,19 @@ describe("Settings → AI in Simple mode", () => {
     expect(html).toMatch(/data-simple-engine="claude"[\s\S]*?>Manage<\/button>/);
     expect(html).toMatch(/data-simple-engine="codex"[\s\S]*?>Set up<\/button>/);
     expect(html).not.toContain("Model providers and accounts");
+  });
+
+  it("says an account without a plan is signed in, and what it lacks", () => {
+    const account = { authentication: { method: "device-code", signOut: true } } as const;
+    fixture.instances = [
+      engine("copilot", "copilotAgent", false, { ...account, snapshot: { state: "available", authenticated: false, paidPlanRequired: "login", account: { email: "octo" } } }),
+      engine("grokBuild", "grokBuild", false, account),
+    ];
+    const [, copilot, grok] = simple().split("data-simple-engine=");
+    expect(copilot).toContain("Needs a plan · octo");
+    expect(copilot).toContain(">Manage</button>");
+    expect(grok).toContain("Not signed in");
+    expect(grok).toContain(">Sign in</button>");
   });
 
   it("folds every other provider under More providers, in the same card, with the count", () => {

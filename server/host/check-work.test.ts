@@ -65,7 +65,7 @@ function fixture(options: { checkWork?: CheckWorkBot["checkWork"]; checkerReplie
     interrupt: (_botId, threadId) => { interrupted.push(threadId); },
     done: (_botId, _threadId, text) => done.push(text),
     exists: (place) => place.threadId === "chat",
-    changed: (botId) => changed.push(botId),
+    changed: (botId, threadId) => changed.push(`${botId} ${threadId}`),
     saved: { read: () => saved, write: (list) => { saved = list; } },
     turn: { ownChat: () => true, internal: () => false, unattended: () => false, routine: () => false, awaitingTeammates: () => false, stopped: () => false,
       guest: () => excluded === "guest", outside: () => excluded === "outside", asking: () => excluded === "asking" },
@@ -176,6 +176,7 @@ describe("check before done", () => {
     expect(f.runs[2]!.text).toContain("<result>\nFixed chapter, dawn.\n</result>");
     expect(f.runs[4]!.text).toContain("<result>\nFixed chapter, dawn, no scar.\n</result>");
     expect(f.posted.at(-1)).toMatchObject({ name: "Checked by Vera · passed in round 3", ok: true, changes: "- dusk -> dawn\n\n- removed the scar" });
+    expect(new Set(f.changed)).toEqual(new Set(["w chat"]));
     expect(f.done).toEqual(["Fixed chapter, dawn, no scar."]);
   });
 

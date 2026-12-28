@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { forgetInventories } from "./composio-inventory-cache.ts";
+import { adoptComposioShare } from "./composio-share.ts";
 import { authorizeService, connectionChanges, connectionStartedAt, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory } from "./composio.ts";
 import { startFakeCatalogService, waitedOnService, type FakeCatalogService } from "./testing/fake-catalog-service.ts";
 
@@ -59,6 +60,7 @@ describe("the connected-apps inventory the Apps page reads", () => {
     ["a connection is started", () => authorizeService({}, "slack")],
     ["an app is removed", () => removeService({}, "gmail")],
     ["an account is removed", () => removeAccount({}, "gmail", "ca_fixture")],
+    ["a Cloud took over the apps connected on the person's computer", () => adoptComposioShare({}, "code")],
   ])("reads again once %s, and counts it as a connection change", async (_name, change) => {
     await sharedConnectedInventory({});
     const before = connectionChanges();

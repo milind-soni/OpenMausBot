@@ -42,12 +42,12 @@ const RELEASES = new Map<string, AgentBrowserReleaseAsset>([
   [
     "win32-x64",
     {
-      // vercel-labs/agent-browser#1781 (the Windows cold-start fix) was closed unmerged, and no release through 0.45.0 notes it.
-      // Retain the native-verified revision until its replacement is tested.
-      target: "win32-x64", version: "0.36.0-omb.1",
-      asset: "agent-browser-win32-x64-0.36.0-omb.1.exe",
-      url: "https://github.com/milind-soni/OpenMausBot/releases/download/browser-engine-v0.36.0-omb.1/agent-browser-win32-x64-0.36.0-omb.1.exe",
-      sha256: "33bee834f6a6072ec8688b0914726e0262874d758f69f27e8baf7eaac6b5ed15", bytes: 13806080,
+      // The released 0.45.0 starts neither of our launchers on Windows, and its daemon dies once it writes to the stderr of the
+      // command that started it. This is that release with the patch in third_party/browser.
+      target: "win32-x64", version: "0.45.0-omb.1",
+      asset: "agent-browser-win32-x64-0.45.0-omb.1.exe",
+      url: "https://github.com/milind-soni/OpenMausBot/releases/download/browser-engine-v0.45.0-omb.1/agent-browser-win32-x64-0.45.0-omb.1.exe",
+      sha256: "9bface7f9dfa5393a200636eff6984e4c0148cc9f5dc4d1dc28e7bfabb1219cd", bytes: 22816256,
     },
   ],
 ]);

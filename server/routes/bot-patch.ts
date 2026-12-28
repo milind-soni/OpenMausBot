@@ -14,7 +14,7 @@ import { parseToolsOff, TOOL_GROUPS } from "../../shared/tool-groups.ts";
 import { isMausColor, MAUS_COLOR_NAMES, type BotUpdateResponse, type WireBot, type WireGroup } from "../../shared/wire.ts";
 import { dropRemovedGrants, MAX_ALWAYS_ALLOW } from "../always-allow.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
-import { checkBrowserProfileChange, settleBrowserChange } from "../bot-browser-profile.ts";
+import { checkBrowserProfileChange, newlyChoosesOwnChrome, OWN_CHROME_REFUSAL, settleBrowserChange } from "../bot-browser-profile.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
 import { accessFromVisibility } from "../../shared/bot-access.ts";
@@ -344,7 +344,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (body.phoneApps === null) patch.phoneApps = undefined;
         else {
           const apps = normalizePhoneApps(body.phoneApps);
-          if (!apps) return json(res, 400, { error: "phoneApps must be { <calendar|reminders|contacts|location|home|messages|alarms|shortcuts>: read | write } or null" });
+          if (!apps) return json(res, 400, { error: "phoneApps must be { <calendar|reminders|contacts|location|home|messages|alarms|shortcuts|notifications>: read | write } or null" });
           patch.phoneApps = apps;
         }
       }
@@ -361,6 +361,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.voiceNotes !== undefined) {
         if (typeof body.voiceNotes !== "boolean") return json(res, 400, { error: "voiceNotes must be true or false" });
         patch.voiceNotes = body.voiceNotes;
+      }
+      if (body.mayCallPhone !== undefined) {
+        if (typeof body.mayCallPhone !== "boolean") return json(res, 400, { error: "mayCallPhone must be true or false" });
+        patch.mayCallPhone = body.mayCallPhone;
       }
       // null: follow the Voice setting again.
       if (body.voiceNoteEveryReply !== undefined) {
@@ -498,6 +502,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         patch.recordBrowserSteps = body.recordBrowserSteps;
       }
       if (body.browserProfile !== undefined) {
+        if (pairedDevice && newlyChoosesOwnChrome(body.browserProfile, existingBot?.browserProfile, cfg.browserProfiles)) return json(res, 403, { error: OWN_CHROME_REFUSAL });
         const checked = checkBrowserProfileChange(existingBot, body.browserProfile, {
           profiles: () => cfg.browserProfiles ?? [], heldBy: (session) => browserRuntime.heldBy(session), currentBrowserSession,
         });
@@ -741,7 +746,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.outbound !== undefined && trustPatch.outbound?.policy === "allow" && existingBot?.outbound?.policy !== "allow") loosened.push("outbound");
       if (body.connectorScopes !== undefined && widensConnectorScopes(existingBot?.connectorScopes, trustPatch.connectorScopes)) loosened.push("connectorScopes");
       if (body.phoneApps !== undefined && existingBot) {
-        // Compare effective grants: clearing falls back to every app.
+        // Compare effective grants: clearing falls back to the default apps.
         const before = phoneAppsFor(existingBot);
         const after = phoneAppsFor({ ...existingBot, phoneApps: (patch as Pick<Partial<BotRecord>, "phoneApps">).phoneApps });
         if (Object.entries(after).some(([cap, grant]) => !before[cap as keyof typeof before] || (grant === "write" && before[cap as keyof typeof before] === "read"))) loosened.push("phoneApps");
@@ -764,6 +769,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         loosened.push("mcpServers");
       }
       if (Object.hasOwn(body, "toolScope") && toolScopeWidens(existingBot?.toolScope, patch.toolScope)) loosened.push("toolScope");
+      if (patch.mayCallPhone === true && existingBot?.mayCallPhone === false) loosened.push("mayCallPhone");
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
       if (loosened.length && auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin) {
         if (store.bots.some((candidate) => candidate.busy)) {

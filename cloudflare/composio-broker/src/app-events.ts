@@ -95,7 +95,7 @@ export function hmacKey(secret: string, usage: "sign" | "verify" = "verify"): Pr
   return pending;
 }
 
-function base64Url(bytes: ArrayBuffer) {
+export function base64Url(bytes: ArrayBuffer) {
   return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 

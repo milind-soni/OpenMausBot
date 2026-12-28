@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { typedOpenCodeModel, typedOpenCodeModelId } from "../../../shared/opencode-model-id.ts";
 import { DATA_DIR } from "../../config.ts";
+import { registerPathDir, unregisterPathDir } from "../../env-path.ts";
 import { readStartupModelCache } from "../../startup-model-catalog.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
@@ -115,6 +116,29 @@ describe("OpenCode Refresh", () => {
       expect(ids(instance.models)).toEqual(["fixture/context"]);
       expect(readStartupModelCache(instance.instanceId)).toEqual(instance.models);
     } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("keeps the models when another engine's install changes PATH", async () => {
+    const { env } = provider("fixture/path");
+    delete env.PATH;
+    const { instance } = await start("catalog-path", env, probe, offline);
+    const folder = mkdtempSync(join(tmpdir(), "omb-other-engine-"));
+    scratches.push(folder);
+    registerPathDir(folder);
+    try {
+      expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true });
+      expect(ids(instance.models)).toEqual(["fixture/path"]);
+      expect(readStartupModelCache(instance.instanceId)).toEqual(instance.models);
+    } finally { unregisterPathDir(folder); }
+  });
+
+  it("tries an empty list again at the next check, hours before a listed one is due", async () => {
+    const f = provider("fixture/late");
+    f.fail();
+    const { instance } = await start("catalog-empty", f.env, probe, { ...offline, checkMs: 50 });
+    expect(instance.models.options).toEqual([]);
+    f.recover();
+    await expect.poll(() => ids(instance.models), { timeout: 10_000 }).toEqual(["fixture/late"]);
   });
 
   it("keeps B's models and saved default when B fails after A refreshed the same CLI", async () => {
@@ -297,6 +321,20 @@ describe("OpenCode Refresh", () => {
     expect(refreshes()).toBe(1);
     clock += 1_000;
     await expect.poll(refreshes).toBe(2);
+  });
+
+  it("tries again at the next check when the read past every cache failed or found no model", async () => {
+    const asked: Array<boolean | undefined> = [];
+    const { env } = home(STALE, STALE);
+    await start("opencode-refresh-retry", env, async (_environment, _cli, options) => {
+      asked.push(options?.refresh);
+      const refreshes = asked.filter(Boolean).length;
+      if (refreshes === 1) throw new Error("no network");
+      if (refreshes === 2) return { default: "", options: [] };
+      return { default: "opencode/big-pickle", options: [{ id: "opencode/big-pickle", label: "Zen · Big Pickle" }] };
+    }, { now: () => 10_000, everyMs: 1_000, checkMs: 20 });
+    const refreshes = () => asked.filter(Boolean).length;
+    await expect.poll(refreshes).toBe(3);
   });
 
   it("leaves OpenCode 1's catalog lock free, so a refresh right after a read gets past it", async () => {

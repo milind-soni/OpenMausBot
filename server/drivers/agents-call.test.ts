@@ -180,6 +180,23 @@ describe("team creation with every optional field filled in", () => {
     ]);
   });
 
+  it("propose_team_setup allows department-only plans and drops null optional top-level arrays", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const result = await callTool("propose_team_setup", {
+      reason: "Clean up empty legacy departments",
+      newTeams: null,
+      renameTeams: null,
+      deleteEmptyTeams: ["OldA", "OldB"],
+      sectionOrder: null,
+      operations: null,
+    }, recording(calls, { state: "applied", title: "Team setup applied" }));
+    expect(result.isError).toBeFalsy();
+    expect(calls[0].body.plan).toEqual({
+      reason: "Clean up empty legacy departments",
+      deleteEmptyTeams: ["OldA", "OldB"],
+    });
+  });
+
   it("propose_model drops blank effort and variant from the model choice", async () => {
     const calls: Array<{ path: string; body: any }> = [];
     const result = await callTool("propose_model", { model_selection: { instanceId: "codex", model: "gpt-5", effort: "", variant: null }, reason: "Faster." },
@@ -194,6 +211,15 @@ describe("team creation with every optional field filled in", () => {
       recording(calls, { self: true, state: "queued", threadId: "t-1", title: "Review" }));
     expect(result.isError).toBeFalsy();
     expect(calls[0].body.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5" });
+  });
+
+  it("start_thread forwards an advertised model variant", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const modelSelection = { instanceId: "antigravity", model: "gemini-4-neon", variant: "high" };
+    const result = await callTool("start_thread", { title: "Second opinion", message: "Review this.", model_selection: modelSelection },
+      recording(calls, { self: true, state: "running", threadId: "t-1", title: "Second opinion" }));
+    expect(result.isError).toBeFalsy();
+    expect(calls[0].body.modelSelection).toEqual(modelSelection);
   });
 });
 

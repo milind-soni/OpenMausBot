@@ -46,6 +46,7 @@ export interface PlaceList {
 }
 
 const groupId = (key: string) => `place:${key}`;
+const departmentId = (key: string, department: string) => `${groupId(key)}:${department}`;
 const openMyCloud = () => window.ogb?.cloudSendPage?.openMyCloud;
 const railAside = (state: PlacesTogetherState | null): boolean => state?.railAside === true;
 
@@ -67,6 +68,10 @@ export function usePlaceList(placed: readonly PlacedBot[], ownCount: number, que
     chiefAsBefore: icons,
     collapsed: (id) => !icons && sections.collapsed(id), toggle: sections.interactive ? sections.toggle : undefined };
 }
+
+/** Every header the places draw that can be folded: each place's own, and the departments of the others. */
+export const placeFoldIds = (list: PlaceList | null): string[] => (list?.places ?? []).flatMap(({ own, bots }) => [groupId(own.key),
+  ...(own.here ? [] : layPlaceGroup(bots, own.sections, (bot) => bot.placedFrom.chief === true).departments.map(({ name }) => departmentId(own.key, name)))]);
 
 /** What a place's health line does when chosen. */
 function act(place: ListedPlace, dispatch: Dispatch<Action>): (() => void) | undefined {
@@ -121,10 +126,10 @@ export function PlaceGroups({ list, simple, dispatch, row, Item }: { list: Place
         <SidebarFold open={!folded} className={cn("flex flex-col gap-1", place.health.dim && "opacity-60")}>
           {loose.map(draw)}
           {departments.map((department) => {
-            const departmentId = `${id}:${department.name}`, shut = !list.icons && list.collapsed(departmentId);
+            const foldId = departmentId(own.key, department.name), shut = !list.icons && list.collapsed(foldId);
             return <div key={department.name} data-place-department={department.name} className="flex flex-col gap-1">
               {!list.icons && <SidebarSectionHeader name={department.name} department line={simple} reserveMenu={simple} collapsed={shut} reorderable={false} dragging={false}
-                onToggle={list.toggle ? () => list.toggle!(departmentId) : undefined} />}
+                onToggle={list.toggle ? () => list.toggle!(foldId) : undefined} />}
               <SidebarFold open={!shut}>{department.bots.map(draw)}</SidebarFold>
             </div>;
           })}

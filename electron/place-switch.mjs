@@ -16,7 +16,7 @@ export const PAGE_SETTLE_MS = 30_000;
  *   clearTimer?: typeof clearTimeout,
  * }} deps `stop()`: ends what the last click had under way, before the new one runs. `kept()`: what the next launch would
  * open, read before a switch starts so going back to the place on screen can put it back. `pageSettled()`: settles once
- * the window's page has finished loading (undefined while it isn't loading).
+ * the destination is ready to show, or undefined when there is nothing to wait for.
  */
 export function createPlaceSwitch({ changed = () => {}, stop = () => {}, kept = () => null, pageSettled = () => undefined, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let selection = null;

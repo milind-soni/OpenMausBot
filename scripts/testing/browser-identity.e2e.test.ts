@@ -29,7 +29,9 @@ const machineEnv = { ...process.env, HOME: home, USERPROFILE: home };
 /** What OMB would run here for its own engine, read without starting anything. */
 function chromeOmbPicks(): string | null {
   const plan = new ChromeLauncher({ dataDir: out, env: machineEnv, engine: () => ({ managed: true }), log: () => {} }).plan();
-  return plan.kind === "chrome" ? plan.chrome.path : null;
+  // A managed Windows runner can choose Edge, which has its own product token and client hints.
+  if (plan.kind !== "chrome" || /[\\/]msedge\.exe$/i.test(plan.chrome.path)) return null;
+  return plan.chrome.path;
 }
 
 /** The agent-browser and the full Chrome this machine would use. */

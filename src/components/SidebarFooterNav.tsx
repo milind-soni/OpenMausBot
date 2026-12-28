@@ -38,14 +38,15 @@ function NavRow({
   tourId?: string;
   onClick: () => void;
 }) {
+  const name = attention ? `${label} · ${t("computer.routines.needsYou")}` : label;
   return (
     <button
       type="button"
       data-tour={tourId}
       data-sidebar-nav={id}
       onClick={onClick}
-      aria-label={iconsOnly ? label : undefined}
-      title={iconsOnly ? label : undefined}
+      aria-label={iconsOnly || attention ? name : undefined}
+      title={iconsOnly ? name : undefined}
       aria-current={active && !dialog ? "page" : undefined}
       aria-haspopup={dialog ? "dialog" : undefined}
       aria-expanded={dialog ? active : undefined}

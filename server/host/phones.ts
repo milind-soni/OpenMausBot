@@ -7,10 +7,11 @@ import { join } from "node:path";
 
 import { ownWindowLine, settingsSessionLine } from "../own-window-sends.ts";
 import { cloudHomeOwnTurnRefusal, cloudHomeLendingRefusal, createCloudRoutineAuthors, type CloudLendingRefusal, type CloudLendingTurn } from "../cloud-lending.ts";
-import { personKey } from "../person-key.ts";
+import { lendingPerson, OWN_SERVER_LENDER, personKey, type OwnServer } from "../person-key.ts";
 import type { PhoneBot, PhonePlace } from "../phones/access.ts";
 import { createPhoneHost } from "../phones/host.ts";
 import { PhoneJobs } from "../phones/jobs.ts";
+import { NotificationInbox } from "../phones/notifications.ts";
 import { adoptExistingRoutines, desktopLendingTurn, desktopPhonesOffered } from "../phones/owner.ts";
 import { PhoneRegistry } from "../phones/registry.ts";
 import { createPhoneSends } from "../phones/sends.ts";
@@ -38,6 +39,8 @@ export interface PhonesDeps {
   cloudOwnerKey: string | null;
   loopbackTrust: LoopbackTrust;
   sharedMembership(): boolean;
+  /** Single-owner self-hosted server (own-home.ts oneOwner) with no guests, or null on shared/hosted/Cloud servers. */
+  ownServer?(): OwnServer;
   store: Pick<Store, "appendMessage" | "bot" | "groupByThread" | "messagesFor">;
   sessions: Pick<SessionRegistry, "list" | "isLive" | "onSessionRevoked">;
   routines(): { listRoutines(): Routine[]; routineHeld?(id: string): Readonly<Routine> | undefined } | null;
@@ -65,9 +68,15 @@ export function createPhones(deps: PhonesDeps) {
   const registry = new PhoneRegistry(join(deps.dataDir, "phones.json"));
   const sends = createPhoneSends();
   const jobs = new PhoneJobs((phone, id) => deps.nudge({ kind: "device.job", phone, id }));
+  const inbox = new NotificationInbox(join(deps.dataDir, "phone-notifications.json"));
+  const pruneInbox = () => { try { inbox.prune(); } catch {} };
+  pruneInbox();
+  const pruning = setInterval(pruneInbox, 60 * 60_000);
+  pruning.unref();
   const unsubscribe = deps.sessions.onSessionRevoked((id) => {
     const key = `session:${id}`;
     try { registry.remove(key); } catch {}
+    try { inbox.remove(key); } catch {}
     jobs.drop(key, PHONE_ACCESS_CHANGED);
   });
   const ownerRoutinesFile = join(deps.dataDir, "owner-routines.json");
@@ -102,14 +111,27 @@ export function createPhones(deps: PhonesDeps) {
    * someone else's: for the refusal's words only, the turn stays refused. */
   function turnOwnerRefusalWords(turn: Turn): TurnOwnerRefusal | "chat-only-device" | null {
     const why = turnOwnerRefusal(turn);
+    if (why === "service") {
+      const own = singleOwnerServer();
+      if (!own) return why;
+      const serviceWhy = cloudHomeLendingRefusal(ownServerTurn(turn, own));
+      if (serviceWhy === "someone-else") {
+        return cloudHomeLendingRefusal(ownServerTurn(turn, own, true)) === null ? "chat-only-device" : serviceWhy;
+      }
+      return serviceWhy ?? "service";
+    }
     if (why !== "someone-else" || deps.shared || deps.cloudHome) return why;
     return desktopRefusal(turn, (session) => session.scopes.includes("admin") || mayBeOwnersDevice(session)) === null ? "chat-only-device" : why;
+  }
+
+  function singleOwnerServer(): OwnServer {
+    return !deps.shared && !deps.cloudHome && !deps.sharedMembership() ? (deps.ownServer?.() ?? null) : null;
   }
 
   /** A chat-only device that may be the owner's own: never a guest's, a team member's or someone's email sign-in, so they
    * are not told to pair again with full access. */
   function mayBeOwnersDevice(session: ReturnType<PhonesDeps["sessions"]["list"]>[number]): boolean {
-    return session.audience !== "guest" && session.teamRole === undefined && !session.email;
+    return session.audience !== "guest" && session.teamRole === undefined && !session.token && !session.email;
   }
 
   function desktopRefusal(turn: Turn, counts: (session: ReturnType<PhonesDeps["sessions"]["list"]>[number]) => boolean): TurnOwnerRefusal | null {
@@ -127,27 +149,53 @@ export function createPhones(deps: PhonesDeps) {
     });
   }
 
+  function ownServerTurn(turn: Turn, own: NonNullable<OwnServer>, includeChatDevices = false) {
+    return desktopLendingTurn({ ...deps.cloudLendingTurn(turn), thread: store.messagesFor(turn.threadId) }, {
+      unnamedIsOwner: false,
+      adminPersons: () => {
+        const live = deps.sessions.list();
+        const keys = new Set<string>();
+        if (own.admin !== null) keys.add(personKey({ id: "", email: own.admin }));
+        for (const session of live) {
+          const key = personKey(session);
+          if (lendingPerson(key, own, () => live) === OWN_SERVER_LENDER || (includeChatDevices && mayBeOwnersDevice(session))) {
+            keys.add(key);
+          }
+        }
+        return keys;
+      },
+      originIsUser: () => deps.originIsUser(turn),
+      ownerWrote: (id) => {
+        const manager = deps.routines(), routine = manager?.routineHeld ? manager.routineHeld(id) : manager?.listRoutines().find((candidate) => candidate.id === id);
+        return Boolean(routine && routineAuthors?.authored(routine.id, routine));
+      },
+    });
+  }
+
   function ownerAfterPeer(turn: Turn): boolean {
     const { threadId, generation } = turn;
     const request = deps.request(threadId);
+    const why = turnOwnerRefusal(turn);
+    const own = why === "service" ? singleOwnerServer() : null;
     if (!request?.personLine || request.kind !== "person" || request.generation !== generation || request.automation !== undefined
-      || !deps.originIsUser(turn) || store.groupByThread(threadId) || turnOwnerRefusal(turn) !== "someone-else") return false;
+      || !deps.originIsUser(turn) || store.groupByThread(threadId) || (why !== "someone-else" && !own)) return false;
     const lines = store.messagesFor(threadId);
     const index = lines.findIndex(line => line.id === request.messageId);
     const line = lines[index];
     if (!line || line.role !== "user" || line.kind !== "text" || line.peerAsk || line.relayed || line.via || line.aside
       || line.automated || line.steered || !line.sendId || !line.text) return false;
     if (line.sender?.id ? !settingsSessionLine(threadId, line.sendId, line.text, line.sender.id)
-      : deps.cloudHome || !ownWindowLine(threadId, line)) return false;
+      : deps.cloudHome || own !== null || !ownWindowLine(threadId, line)) return false;
+    if (own && lendingPerson(line.sender?.id ?? null, own, () => deps.sessions.list()) !== OWN_SERVER_LENDER) return false;
 
     const base = deps.cloudLendingTurn(turn);
     if (base.botOpened || base.request?.messageId !== line.id) return false;
-    const judged = deps.cloudHome ? base : desktopTurn(turn, session => session.scopes.includes("admin"));
+    const judged = deps.cloudHome ? base : own ? ownServerTurn(turn, own) : desktopTurn(turn, session => session.scopes.includes("admin"));
     // Only earlier teammate lines may be omitted. Never drop card answers, outside reports or a new hand-off.
     const peers = new Set(lines.slice(0, index).filter(prior => prior.role === "user" && prior.peerAsk?.botId
       && !prior.sender && !prior.card && !prior.relayed && !prior.via && !prior.automated && !prior.webhookPost).map(prior => prior.id));
     const thread = judged.thread.filter(message => !peers.has(message.id));
-    return peers.size > 0 && cloudHomeOwnTurnRefusal({ ...judged, thread }) === null;
+    return (own !== null || peers.size > 0) && cloudHomeOwnTurnRefusal({ ...judged, thread }) === null;
   }
 
   const fromPhone = (auth: RequestAuth): boolean => {
@@ -157,7 +205,7 @@ export function createPhones(deps: PhonesDeps) {
 
   const host = createPhoneHost({
     desktopLocation: deps.shared || deps.cloudHome ? undefined : desktopLocation,
-    registry, jobs, dataDir: deps.dataDir, bot: (id) => store.bot(id), turnOwner, owner,
+    registry, jobs, inbox, dataDir: deps.dataDir, bot: (id) => store.bot(id), turnOwner, owner,
     inRoom: (threadId) => Boolean(store.groupByThread(threadId)),
     appendMessage: (threadId, message) => { store.appendMessage(threadId, message as Parameters<typeof store.appendMessage>[1]); },
     active: deps.active,
@@ -206,14 +254,14 @@ export function createPhones(deps: PhonesDeps) {
     },
     handle: host.handle,
     toolListing: host.toolListing,
-    routes: createPhoneRoutes({ registry, jobs, owner: ownerOf, isAdmin: deps.ownerOrAdmin, live: (auth) => auth.kind !== "session" || deps.sessions.isLive(auth.session.id) }),
+    routes: createPhoneRoutes({ registry, jobs, inbox, owner: ownerOf, isAdmin: deps.ownerOrAdmin, live: (auth) => auth.kind !== "session" || deps.sessions.isLive(auth.session.id) }),
     /** How many phones run the phone app here. */
     paired: (): number => registry.list(null, () => false).length,
     /** Routines written before records were kept are the owner's on a single-person desktop: record them once. */
     adoptRoutines() {
       if (!routineAuthors) return;
       adoptExistingRoutines({
-        recordsExisted: routineRecordsExisted, offered: desktopPhones(),
+        recordsExisted: routineRecordsExisted, offered: desktopPhones() || singleOwnerServer() !== null,
         otherPeople: deps.sessions.list().some((session) => !session.scopes.includes("admin")),
         routines: deps.routines()?.listRoutines() ?? [],
         record: (routine) => routineAuthors.record(routine.id, routine), persist: () => routineAuthors.persist(),
@@ -225,6 +273,8 @@ export function createPhones(deps: PhonesDeps) {
       if (!deps.ownerOrAdmin(auth)) routineAuthors.forget(routine.id);
       else if (ownersAgain) routineAuthors.record(routine.id, routine);
     },
-    close: () => { unsubscribe(); jobs.close(); },
+    /** An unpaired phone takes the notifications it shared with it. */
+    forgetShared: (key: string) => { inbox.remove(key); },
+    close: () => { clearInterval(pruning); unsubscribe(); jobs.close(); },
   };
 }

@@ -25,7 +25,7 @@ const onToggle = vi.fn();
 let onRename: ((name: string) => void) | undefined;
 function Header({ bot, stacked = false }: { bot: Bot; stacked?: boolean }) {
   useThreadCycleKeys();
-  return createElement(ChatHeadPill, { bot, avatar: {} as never, privacy: null, onToggle, switcher: true, onRename, stacked });
+  return createElement(ChatHeadPill, { bot, avatar: {} as never, privacy: null, onToggle, switcher: true, onRename, stacked, allowPhoneHandoff: bot.messages.length > 0 });
 }
 const render = (bot: Bot, settingsOpen = false, stacked = false) => {
   store.state = { settingsOpen, pendingQueued: {}, bots: [bot], selectedId: bot.id, activeView: "chat", shortcutsOpen: false, newChat: null };
@@ -52,6 +52,12 @@ describe("the pill's conversations menu", () => {
     expect(rows()).toHaveLength(3);
   });
 
+  it("offers handoff from a populated conversation in the simple desktop header", () => {
+    const bot = pepper(THREADS, "launch");
+    render({ ...bot, messages: [{ id: "sample", kind: "text", text: "Ready" } as Bot["messages"][number]] });
+    act(() => trigger().click());
+    expect(q('[data-menu-key="phone-handoff"]')?.textContent).toContain("Continue on my phone");
+  });
   it("names the open thread beside the bot, and the bot's face opens its panel", () => {
     render(pepper(THREADS, "launch"));
     expect(q("[data-chathead-conversation]")?.textContent).toBe("Launch plan");

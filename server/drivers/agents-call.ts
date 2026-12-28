@@ -32,7 +32,7 @@ import { callComputerAskTool, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-
 import { callMediaTool, MEDIA_TOOL_NAMES } from "./agents-media-tools.ts";
 import { callHostingTool, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { callMeetingTool, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
-import { callHindsightTool, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts";
+import { callHindsightTool, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts"; import { CALL_PHONE_TOOL_NAMES, callPhoneTool } from "./agents-call-phone-tool.ts";
 import { callMausBotTool, MAUSBOT_TOOL_NAMES } from "./agents-mausbot-tools.ts";
 import { callPageTool, PAGE_TOOL_NAMES } from "./agents-pages-tools.ts";
 import { callHomeWidgetTool, HOME_WIDGET_TOOL_NAMES } from "./agents-home-widget-tools.ts";
@@ -225,6 +225,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (HOSTING_TOOL_NAMES.has(name)) return callHostingTool(name, args, context);
   if (MEETING_TOOL_NAMES.has(name)) return callMeetingTool(name, args, context);
   if (HINDSIGHT_TOOL_NAMES.has(name)) return callHindsightTool(name, args, context);
+  if (CALL_PHONE_TOOL_NAMES.has(name)) return callPhoneTool(args, context);
   if (MAUSBOT_TOOL_NAMES.has(name)) return callMausBotTool(name, args, context);
   if (PAGE_TOOL_NAMES.has(name)) return callPageTool(name, args, context);
   if (HOME_WIDGET_TOOL_NAMES.has(name)) return callHomeWidgetTool(name, args, context);
@@ -432,10 +433,11 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (args.model_selection !== undefined) {
       const fields = jsonRecord(args.model_selection) ? args.model_selection : null;
       if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()
-        || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))) {
-        return { text: "start_thread model_selection needs instanceId and model, as list_models gives them, and effort only from that engine's efforts.", isError: true };
+        || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
+        || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
+        return { text: "start_thread model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model.", isError: true };
       }
-      body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}) };
+      body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}), ...(typeof fields.variant === "string" ? { variant: fields.variant.trim() } : {}) };
     }
     if (args.report_back === true) body.reportBack = true;
     if (args.helper === true) {

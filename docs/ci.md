@@ -20,13 +20,14 @@ too) into areas, and runs only the jobs some area can affect:
 
 | Area | Paths | What runs |
 | --- | --- | --- |
-| docs | `*.md` at the root, everything under `docs/` and `apps/docs/`, `.github/FUNDING.yml` | lint, the docs tests (the three vitest files that read the docs) on Linux |
+| docs | `*.md` at the root, everything under `docs/` and `apps/docs/`, `.github/FUNDING.yml` | lint, the docs tests (the four vitest files that read the docs) on Linux |
 | locales | `src/locales/*.json` except `en.json`, `src/locales/*.test.ts` | the build, the locale tests: every `src/` test and `scripts/generate-locale.test.mjs` in two Linux shards, with the Electron node tests |
-| web | the rest of `src/`, `public/`, the root `*-preview.html` pages | the build, the renderer tests (every `src/`, `scripts/` and `electron/` test, the `*.ui.e2e` journeys, and the tests elsewhere that load or read a renderer file, `RENDERER_TESTS_ELSEWHERE`) in two Linux shards with the Electron node tests, the renderer smoke |
-| web shared | `src/locales/en.json`, `src/locales/index.ts`, `src/testing/all-locales.ts` | the build, the eight Linux shards, the renderer smoke |
+| web | the rest of `src/`, `public/`, the root `*-preview.html` pages | the build, the renderer tests (every `src/`, `scripts/` and `electron/` test, the `*.ui.e2e` journeys, and the tests elsewhere that load or read a renderer file, `RENDERER_TESTS_ELSEWHERE`) in two Linux shards with the Electron node tests, the renderer smoke, the performance counters |
+| web shared | `src/locales/en.json`, `src/locales/index.ts`, `src/testing/all-locales.ts` | the build, the eight Linux shards, the renderer smoke, the performance counters |
 | script tests | `scripts/**/*.test.*` | the Linux tests (and Windows', see Windows), and a job that runs the changed test itself (`JOB_TESTS`: the renderer smoke, browser identity) |
+| performance gate | `scripts/perf-gate/`, `scripts/bench-desktop.ts`, `scripts/testing/bench-*` | the Linux tests, the performance counters |
 | CI selection | `scripts/ci-scope.mjs`, `scripts/ci-import-graph.mjs` | the Linux tests, and Windows only for a changed line of `ci-scope.mjs`'s code (Windows below); `static` runs their own tests |
-| server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, the Linux tests the change reaches (Affected tests below; Windows', see Windows), packaged server, open-source edition, the macOS smokes; browser identity and the browser driver only when the change touches a file their tests load (below) |
+| server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the performance counters, the build, the Linux tests the change reaches (Affected tests below; Windows', see Windows), packaged server, open-source edition, the macOS smokes; browser identity and the browser driver only when the change touches a file their tests load (below) |
 | Windows computer control | the `electron/` modules that start computer control and lend a PC's screen: `cua`, `cua-failure`, `cua-connection`, `capabilities`, `screen-status`, `shared-cua-connection`, `shared-computer-access`, `lent-screen-tools`, `lent-screen-failures`, `paced-typing` | the same as desktop, and Windows CUA |
 | desktop | the rest of `electron/`, `build/`, `electron-builder.yml`, `index.html` | the same as server, and the Linux package and the renderer smoke |
 | control plane | `cloudflare/control-plane/` | the control-plane job |
@@ -45,6 +46,10 @@ run the union of their jobs. Why the mapping is what it is:
   renderer imports Electron modules, so a server or desktop change can affect
   the renderer smoke, and those renderer files count as server.
   `scripts/ci-scope.test.ts` holds the list equal to the import graph.
+- The advisory performance job compares streaming work and rendered output
+  with the merge base. Run `pnpm perf:gate --looks` locally to reproduce
+  it. The [benchmark guide](../scripts/perf-gate/README.md) explains the
+  reports and the separate Electron measurements.
 - The macOS smokes run the packaged server inside Electron (approval modes,
   app frames, phone relay, login handoff), so a server change runs them.
 - A renderer change runs no Windows or macOS shard: the renderer's tests read
@@ -158,11 +163,13 @@ setting up, which more, shorter shards only add to.
 
 **Files at once.** A Linux or Windows shard runs four files at a time
 (`VITEST_WORKERS`, `OMB_VITEST_WORKERS` in `vite.config.ts`), one for each of
-the runner's vCPUs. macOS shards, and every local run, run one file at a time.
+the runner's vCPUs. macOS shards run two files at a time. Local runs default to one.
 So that files side by side never share a port, each worker picks from its own
 (`server/testing/worker-port.ts`); a test that picks a port some other way can
 meet another file's. Files share the runner's CPU, so test and hook
 timeouts double there, as on Windows (`server/testing/host-timeout.ts`).
+The static job's CI checks and source guards also run four files at a time,
+because every other job waits for that job.
 
 **One server bundle.** More than 500 test files start a real server, and
 loading its thousand source files was half the processor time of each start, on

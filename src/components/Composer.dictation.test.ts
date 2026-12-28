@@ -88,6 +88,14 @@ describe("native dictation in the real composer", () => {
     vi.unstubAllGlobals();
   });
 
+  it("sends only the latest dictation result across growing and repeated partials", () => {
+    for (const phrase of ["I.", "I think we.", "I think we got a.", "I think we got a new follower."]) hear(phrase);
+    flushSync(() => transcript({ text: "I think we got a new follower.", partial: false }));
+    expect(input().value).toBe("I think we got a new follower.");
+    click(t("composer.send.message"));
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", text: "I think we got a new follower." }));
+  });
+
   it("does not erase dictated text on empty partial/final callbacks", () => {
     hear("ここまで入力した文章。");
     hear("");

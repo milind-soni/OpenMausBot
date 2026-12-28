@@ -1,8 +1,9 @@
 // Keeps the engine copies the app installed itself at the versions this release was tested with (engine-versions.ts),
 // with no button and no setting. An engine the app did not install is never touched, nor is a copy newer than its
-// target. Updates wait until no turn runs and no process runs the engine, then install beside the old copy and switch
-// only once the new one has started, with new turns on that engine held at its gate (engine-gate.ts) until the switch
-// is done; a failure keeps the old copy and is tried again later.
+// target. Updates wait until no turn runs and no process runs the engine (a copy its driver refuses to run waits for its
+// own processes alone), then install beside the old copy and switch only once the new one has started, with new turns on
+// that engine held at its gate (engine-gate.ts) until the switch is done; a failure keeps the old copy and is tried
+// again later.
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
@@ -221,9 +222,15 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     ].map((path) => resolve(path));
   };
 
-  /** A turn runs, or a process runs one of this engine's copies. */
+  /** No turn can run on this engine's copy before it is updated. */
+  const unusable = (plan: EnginePlan): boolean => {
+    const version = plan.pin.refusesOlder ? installedVersion(plan) : null;
+    return version !== null && isNewerVersion(plan.pin.minimum, version);
+  };
+
+  /** A turn runs that may be on this engine, or a process runs one of its copies. */
   const engineInUse = (plan: EnginePlan): boolean => {
-    if (options.turnRunning()) return true;
+    if (options.turnRunning() && !unusable(plan)) return true;
     const roots = enginePaths(plan);
     for (const line of options.liveCommands?.() ?? liveCliCommands()) {
       // A prefix match: Windows runs an npm command through `<name>.cmd` beside the path named here.
@@ -425,7 +432,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
   }
 
   const dueAt = (): number => {
-    if (!passed) return startedAt + ENGINE_UPDATE_START_DELAY_MS;
+    if (!passed) return startedAt + (options.plans.some(unusable) ? 0 : ENGINE_UPDATE_START_DELAY_MS);
     const times = [(state.checkedAt ?? startedAt) + ENGINE_UPDATE_EVERY_MS];
     if (busyRetryAt !== null) times.push(busyRetryAt);
     for (const engine of Object.values(state.engines)) if (engine.failures && engine.retryAt !== undefined) times.push(engine.retryAt);
