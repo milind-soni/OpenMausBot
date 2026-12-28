@@ -20,7 +20,7 @@ reserved slot when there is none. An explicitly requested room reset waits for
 one turn's handoff write when the turn has the agents tool, then resets whether
 or not that handoff was written. Automatic threshold resets retain their
 existing behavior, and their handoff instruction follows the configured
-`roomCompactAt`. This server-side feature adds no room-header interface.
+`roomCompactAt`. People read the same pages in the room: Simple mode's room panel has a Plan row, a team's group panel lists them, and Advanced mode shows Plan under the room instructions.
 
 ```sh
 pnpm exec vitest run server/room-plan-store.test.ts server/routes/room-plan.test.ts server/drivers/agents-room-plan-tool.test.ts

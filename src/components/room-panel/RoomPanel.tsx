@@ -21,13 +21,15 @@ import { RoomWorkingFolder, roomWorkingFolder } from "../RoomWorkingFolder";
 import { buttonCls, Card, ColRow, NavRow, PageHeader, PageIntro, roundButtonCls, rowCls, RowText } from "../bot-panel/rows";
 import { sidePanelCls } from "../bot-panel/side-panel";
 import { TeamGroupPanel } from "../team/TeamGroupPanel";
+import { PlanPage, PlanPanelRow } from "./PlanPage";
 import { ResponderPage } from "./ResponderPage";
 
-type RoomPage = "responder" | "folder";
+type RoomPage = "responder" | "folder" | "plan";
 
 const PAGES: Record<RoomPage, { title: LocaleKey; intro: LocaleKey }> = {
   responder: { title: "room.panel.whoResponds", intro: "room.panel.responder.intro" },
   folder: { title: "room.folder.title", intro: "room.folder.detail" },
+  plan: { title: "room.panel.plan", intro: "room.panel.plan.intro" },
 };
 
 function RoomHero({ group, members }: { group: Group; members: Bot[] }) {
@@ -228,6 +230,7 @@ function SimpleRoomPanel({ group, overlay = false }: { group: Group; overlay?: b
                   onClick={() => openPage("folder")}
                 />
                 <InstructionsRow group={group} />
+                {!group.dm && <PlanPanelRow groupId={group.id} onClick={() => openPage("plan")} />}
                 <NavRow
                   ref={membersRowRef}
                   data-panel-row="members"
@@ -243,7 +246,7 @@ function SimpleRoomPanel({ group, overlay = false }: { group: Group; overlay?: b
               <span id="room-panel-title" className="sr-only">{groupDisplayName(group)}</span>
               <PageIntro>{t(PAGES[page].intro)}</PageIntro>
               <div className="mt-4 flex flex-col gap-3">
-                {page === "responder" ? <ResponderPage group={group} members={members} /> : <RoomWorkingFolder group={group} heading={false} />}
+                {page === "responder" ? <ResponderPage group={group} members={members} /> : page === "plan" ? <PlanPage groupId={group.id} /> : <RoomWorkingFolder group={group} heading={false} />}
               </div>
             </div>
           )}

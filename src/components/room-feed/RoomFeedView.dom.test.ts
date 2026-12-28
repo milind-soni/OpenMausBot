@@ -22,6 +22,7 @@ vi.mock("./FeedComposer", () => ({ FeedComposer: ({ onPending, onStarted }: { on
     createElement("button", { "data-started": "", onClick: () => onStarted("new") })) }));
 vi.mock("../RoomHeader", () => ({ RoomHeader: () => null }));
 vi.mock("../RoomBulletin", () => ({ RoomBulletin: () => null }));
+vi.mock("../RoomPlan", () => ({ RoomPlan: () => null }));
 vi.mock("../RoomChiefAbsent", () => ({ RoomChiefAbsent: () => null }));
 vi.mock("../RoomHoldsBanner", () => ({ RoomHoldsBanner: () => null }));
 

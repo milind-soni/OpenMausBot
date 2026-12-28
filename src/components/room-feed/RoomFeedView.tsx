@@ -14,6 +14,7 @@ import { ChatErrorBanner, ChatNotice } from "../ChatErrorBanner";
 import { ChatBackdrop, GlassBar, GlassScrollFrame } from "../GlassScrollFrame";
 import { ManageMembersPanel } from "../ManageMembersPanel";
 import { RoomBulletin } from "../RoomBulletin";
+import { RoomPlan } from "../RoomPlan";
 import { RoomChiefAbsent } from "../RoomChiefAbsent";
 import { RoomHeader } from "../RoomHeader";
 import { RoomHoldsBanner } from "../RoomHoldsBanner";
@@ -189,6 +190,7 @@ export function RoomFeedView({ group }: { group: Group }) {
           {!remoteClient && !simpleHeader && <RoomChiefAbsent group={group} />}
           <RoomHoldsBanner group={group} members={members} />
           {!simpleHeader && <RoomBulletin group={group} remoteClient={remoteClient} />}
+          {!simpleHeader && !group.dm && <RoomPlan group={group} />}
           {folderOpen && <div className="w-full px-5"><div className="mb-1"><RoomWorkingFolder group={group} /></div></div>}
         </GlassBar>
         <div ref={scrollRef} data-feed-fade={shell ? undefined : ""} data-top-fade={shell ? "" : undefined} {...composerDock.cut()} className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"

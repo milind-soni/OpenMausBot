@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppState, Bot, ConfigStatus, Group } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), config: null as ConfigStatus | null }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), config: null as ConfigStatus | null, api: vi.fn() }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return {
@@ -14,6 +14,10 @@ vi.mock("@/state/store", async (importOriginal) => {
     useStore: () => ({ state: { ...original.initialState, bots: fixtureBots, config: fixture.config } as AppState, dispatch: fixture.dispatch }),
   };
 });
+vi.mock("@/state/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/state/api")>(),
+  api: fixture.api,
+}));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, readAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
 vi.mock("../DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("../DesktopCapabilities")>(),
@@ -76,6 +80,23 @@ const patches = () => fixture.dispatch.mock.calls.map(([action]) => action).filt
 
 beforeEach(() => {
   fixture.dispatch.mockReset();
+  fixture.api.mockReset();
+  fixture.api.mockImplementation(async (path: string) => {
+    if (path === "/api/groups/desk/plan") {
+      return {
+        summary: "Ship the desk tools.",
+        summary_revision: "s1",
+        pages: [
+          { slug: "goal", title: "Goal", kind: "plan", revision: "r1", bytes: 12, updated_at: "2026-12-24T00:00:00.000Z", updated_by: { bot_id: "lead", name: "Desk Manager" } },
+          { slug: "handoff", title: "Where we stopped", kind: "handoff", revision: "r2", bytes: 20, updated_at: "2026-12-24T00:00:00.000Z", updated_by: { bot_id: "lead", name: "Desk Manager" } },
+        ],
+      };
+    }
+    if (path === "/api/groups/desk/plan/goal") {
+      return { slug: "goal", title: "Goal", kind: "plan", revision: "r1", bytes: 12, updated_at: "2026-12-24T00:00:00.000Z", updated_by: { bot_id: "lead", name: "Desk Manager" }, content: "Finish the export." };
+    }
+    throw new Error(`unexpected ${path}`);
+  });
   fixture.config = jev(true);
   document.documentElement.dataset.reducedMotion = "true";
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
@@ -104,6 +125,7 @@ describe("the Room panel's card", () => {
     expect($('[data-panel-edit="instructions"]')?.textContent).toContain("Hand out the work here.");
     expect($('[data-panel-edit="instructions"]')?.textContent).not.toContain("Keep it short.");
     expect(rowValue('[data-panel-row="members"]')).toBe("4");
+    expect($('[data-panel-page="plan"]')).not.toBeNull();
     expect($('[data-testid="room-more"]')).not.toBeNull();
   });
 
@@ -169,6 +191,23 @@ describe("Who responds", () => {
     expect(patches()).toEqual([{ type: "patchGroup", groupId: "desk", patch: { turnsPerMember: 3 } }]);
     render(room({ turnsPerMember: 3 }));
     expect(pressed()).toEqual(["3"]);
+  });
+});
+
+describe("Plan", () => {
+  it("lists the room's shared pages and opens one to read", async () => {
+    render(room());
+    click($('[data-panel-page="plan"]'));
+    await settle();
+    expect(page()).toBe("plan");
+    expect($("[data-room-plan]")?.textContent).toContain("Ship the desk tools.");
+    expect($("[data-room-plan]")?.textContent).toContain("Goal");
+    expect($("[data-room-plan]")?.textContent).toContain("Where we stopped");
+    expect($('[data-room-plan-kind="plan"]')?.textContent).toContain("Goal");
+    expect($('[data-room-plan-kind="handoff"]')?.textContent).toContain("Where we stopped");
+    click($('[data-room-plan-page="goal"]'));
+    await settle();
+    expect($("[data-room-plan-content]")?.textContent).toContain("Finish the export.");
   });
 });
 
