@@ -1,3 +1,4 @@
+import { chmodSync } from "node:fs";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { openSse } from "./testing/sse.ts";
@@ -140,6 +141,14 @@ it("reads a list of conversations at once, held marks among them, and nothing wh
     for (const wrong of [[], "all", Array.from({ length: 501 }, () => threads[0]), [threads[1], 7]]) expect((await read(wrong)).status).toBe(400);
     for (const gone of ["no-such-conversation", other.threadId]) expect((await read([...threads, gone])).status).toBe(404);
     expect(await unread(), "a refused list reads nothing").toHaveLength(3);
+
+    if (process.platform !== "win32") {
+      chmodSync(fixture.info.dataDir, 0o500);
+      const unsaved = await read(threads).finally(() => chmodSync(fixture.info.dataDir, 0o700));
+      expect(unsaved.status, "a save that fails is not answered as read").toBeGreaterThanOrEqual(500);
+      expect(await unread()).toHaveLength(3);
+      expect((await tasks()).filter((task) => task.heldUnread !== undefined)).toHaveLength(1);
+    }
 
     const done = await read([...threads, threads[1]]);
     expect(done).toMatchObject({ status: 200, body: { read: 3, bot: { unread: false } } });

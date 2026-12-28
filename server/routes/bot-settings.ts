@@ -16,7 +16,6 @@ import type { hostedModelPolicy } from "../hosted-models.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { batchSaves } from "../save-batch.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { ModelSelectionCheck } from "./bots-create.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -179,27 +178,30 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
     if (m && method === "POST") {
       const body = await readBody(req);
       const botId = m[1], several: unknown = body?.threadIds;
-      const markRead = (threadId: string): void => {
+      const markRead = (threadIds: string[]): void => {
         // "seen": the conversation is only on screen. A mark the person made with it open holds against that.
-        if (body?.reason === "seen" && (deps.personHeldUnread?.(auth, threadId) ??
-          stillHeldUnread(store.branchEnd(threadId), store.taskByThread(botId, threadId)?.heldUnread))) return;
-        sawThread(threadId);
-        deps.threadRead?.(auth, threadId);
-        if (!deps.personMarkThread?.(auth, threadId, false)) {
+        const reading = body?.reason !== "seen" ? threadIds : threadIds.filter((threadId) => !(deps.personHeldUnread?.(auth, threadId) ??
+          stillHeldUnread(store.branchEnd(threadId), store.taskByThread(botId, threadId)?.heldUnread)));
+        const cursors = new Map<string, ReturnType<typeof readCursor>>();
+        for (const threadId of reading) {
+          sawThread(threadId);
+          deps.threadRead?.(auth, threadId);
+          if (deps.personMarkThread?.(auth, threadId, false)) continue;
           const task = store.taskByThread(botId, threadId), cursor = readCursor(threadId);
           const changed = Boolean(task?.unread) || task?.heldUnread !== undefined || (cursor.lastReadMessageId !== undefined && task?.lastReadMessageId !== cursor.lastReadMessageId);
-          if (changed) store.patchTask(botId, threadId, { unread: false, ...cursor });
+          if (changed) cursors.set(threadId, cursor);
         }
-        readThreadNotifications(threadId, broadcast, notificationListed(auth));
+        store.readThreads(botId, cursors);
+        for (const threadId of reading) readThreadNotifications(threadId, broadcast, notificationListed(auth));
       };
       if (several !== undefined) {
         if (!Array.isArray(several) || !several.length || several.length > MAX_READ_THREADS) return json(res, 400, { error: `threadIds must be 1 to ${MAX_READ_THREADS} of the bot's conversations` });
         const threadIds = [...new Set(several.map((threadId: unknown) => requestedTaskBot(botId, threadId).threadId))];
-        batchSaves(() => threadIds.forEach(markRead));
+        markRead(threadIds);
         return json(res, 200, { bot: wireBot(store.bot(botId)!), read: threadIds.length });
       }
       requirePinnedClientThread(botId, body?.threadId);
-      markRead(requestedTaskBot(botId, body?.threadId).threadId);
+      markRead([requestedTaskBot(botId, body?.threadId).threadId]);
       return json(res, 200, { bot: wireBot(store.bot(botId)!) });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/command-allowlist(?:\/([\w-]+))?$/);
