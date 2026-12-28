@@ -139,6 +139,7 @@ export type RoomAddress = Pick<HandoffView, "groupId" | "threadId" | "botId">;
 
 /** `note` is `text` without the brief, for a room whose transcript already has the words; `restartNote` already leads `text`. */
 export interface ComposedTurn {
+  retryRead?: true;
   text: string;
   note: string;
   restartNote: string;
@@ -295,6 +296,7 @@ export interface HandoffLimit {
 }
 
 export interface CoordinatorOptions {
+  readRecovery?: import("./host/read-recovery.ts").ReadRecovery;
   dataDir: string;
   host: CoordinatorHost;
   handoffLimit?: HandoffLimit;

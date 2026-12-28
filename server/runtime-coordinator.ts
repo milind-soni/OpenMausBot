@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { ENGINE_RECOVERY, cleanExit } from "./host/engine-recovery.ts";
+import { READ_AGAIN } from "./host/read-recovery.ts";
 
 import type { BeginTurnRequest, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffLimit, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
 import { eventOrigin, OUTSIDE_EVENT, type WorkOrigin } from "./peer-provenance.ts";
@@ -164,6 +165,7 @@ export class RuntimeCoordinator implements Coordinator {
   private readonly awaitingRecoveryProgress = new Set<string>();
   private readonly recoveryChanged: (() => void) | undefined;
   private readonly host: CoordinatorHost;
+  private readonly readRecovery: CoordinatorOptions["readRecovery"];
   private readonly handoffLimit: HandoffLimit | undefined;
   private readonly store: RuntimeStore;
   private readonly pending: () => ReadonlySet<string>;
@@ -184,6 +186,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   constructor(options: CoordinatorOptions) {
     this.host = options.host;
+    this.readRecovery = options.readRecovery;
     this.recoveryChanged = options.wrote;
     this.handoffLimit = options.handoffLimit;
     this.legacyDir = options.dataDir === ":memory:" ? undefined : options.dataDir;
@@ -444,6 +447,17 @@ export class RuntimeCoordinator implements Coordinator {
       ...(cards ? { needsInput: { question: cards.question, cards: cards.ids } } : {}),
       ...(result.cap ? { continue: { note: result.cap.note, ...(result.cap.handoffPath ? { handoffPath: result.cap.handoffPath } : {}) } } : {}),
       ...(result.stalled ? { stalled: true } : {}) };
+    if (this.readRecovery && end.ok && end.evidence?.errors?.length && !end.needsInput && !end.continue && !handoffQuestion(result)) {
+      const root = this.store.get(id);
+      if (root?.sourceMessageId && root.status === "running" && root.executions === 1 && !root.parentId && root.level !== "custom" &&
+          !root.goalRunId && root.origin.kind === "person" && !root.assignee.destination.groupId && !this.store.children(id).length) {
+        const read = this.readRecovery.candidate(root, result);
+        if (read) {
+          end.evidence = { ...end.evidence, pendingRead: read.key };
+          end.continue = { note: READ_AGAIN };
+        }
+      }
+    }
     this.runtime.end(id, end);
   }
 
@@ -752,6 +766,12 @@ export class RuntimeCoordinator implements Coordinator {
   }
 
   private async run(a: Assignment, input: RunInput, signal: AbortSignal): Promise<RunResult> {
+    const retry = a.evidence?.pendingRead;
+    if (retry && (a.executions !== 2 || input.turn !== "continued" || !await this.readRecovery?.ready(a, signal) ||
+        signal.aborted || this.store.hasOtherRootInThreadSince(a.assignee.destination.threadId, a.createdAt, a.id) ||
+        this.host.validate(view(a)) || this.host.levelOf(view(a)).level !== a.level)) {
+      return { kind: "failed", outcome: "stalled", text: "The original read could not be safely resumed." };
+    }
     const first = input.turn === "first" || input.turn === "rerun" ? this.answeredElsewhere(a) : undefined;
     if (first && input.turn === "first") this.host.joined?.(this.project(a), this.project(first));
     const answer = first ? await this.joinAnswer(a, first.id, signal) : undefined;
@@ -785,8 +805,12 @@ export class RuntimeCoordinator implements Coordinator {
     const note = resumed || root ? body : envelopeNote(body);
     const evidence = (result: HostTurnResult) => result.evidence ? { evidence: result.evidence } : {};
     const result = await this.host.run(node, resumed, signal,
-      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn });
+      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn, ...(retry ? { retryRead: true } : {}) });
     if (signal.aborted) return { kind: "failed", outcome: "stopped", text: result.text };
+    if (retry && !result.cards && (!this.readRecovery?.verified(a, result) || handoffQuestion(result) ||
+        this.store.hasOtherRootInThreadSince(node.threadId, a.createdAt, a.id))) {
+      return { kind: "failed", outcome: "stalled", text: "The retry did not produce a verified read." };
+    }
     if (result.cap) return { kind: "continue", text: result.text, note: result.cap.note, ...(result.cap.handoffPath ? { handoffPath: result.cap.handoffPath } : {}), ...evidence(result) };
     if (result.cards) return { kind: "needs_input", question: result.cards.question, cards: result.cards.ids, ...evidence(result) };
     const question = root ? undefined : handoffQuestion(result);

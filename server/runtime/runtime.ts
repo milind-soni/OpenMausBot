@@ -139,9 +139,10 @@ export class Runtime {
         } else if (outward) {
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: outward.detail });
           this.settle(n, "failed", "interrupted", outward.message);
-        } else if (n.restart === "rerun") {
-          this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: cut twice" });
-          this.settle(n, "failed", "interrupted", CUT_TWICE);
+        } else if (n.evidence?.pendingRead || n.restart === "rerun") {
+          const interrupted = n.evidence?.pendingRead ? "The read retry was interrupted and will not run again." : CUT_TWICE;
+          this.store.update(n, { kind: "restart_reconciled", at: now, detail: n.evidence?.pendingRead ? "failed: read interrupted" : "failed: cut twice" });
+          this.settle(n, "failed", "interrupted", interrupted);
         } else if ((stop = this.safe("restartCut", () => this.restartCut?.(n.assignee.destination.threadId, n.startedAt)) ?? null) !== null) {
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: froze for want of memory" });
           this.settle(n, "failed", "interrupted", stop);
@@ -189,6 +190,7 @@ export class Runtime {
     if (this.pendingSettlements.get(rootId)?.executions === n.executions) return this.retrySettlements(rootId);
     if (!result.ok && !result.needsInput && !result.continue && this.closing) return;
     const live = this.turns.get(rootId);
+    if (live && n.evidence?.pendingRead) return;
     // Dropping the handle without an abort makes turnEnded ignore the run() result that follows.
     this.turns.delete(rootId);
     const evidence = result.evidence ? { evidence: result.evidence } : {};

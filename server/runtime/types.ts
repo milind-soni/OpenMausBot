@@ -194,6 +194,7 @@ export interface Assignment {
 export type Answerer = { kind: "bot"; botId: string } | { kind: "default" };
 
 export interface TurnEvidence {
+  pendingRead?: string;
   commands?: number;
   filesChanged?: string[];
   toolCalls?: number;

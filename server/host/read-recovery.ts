@@ -1,0 +1,98 @@
+import { createHash } from "node:crypto";
+import { lstat } from "node:fs/promises";
+import { dirname, isAbsolute, normalize } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { narrowsNativeTools } from "../../shared/tool-scope.ts";
+import type { HostTurnResult } from "../coordinator.ts";
+import type { Assignment } from "../runtime/types.ts";
+import type { Message, Store } from "../store.ts";
+import { previewIsPartial } from "../tool-summary.ts";
+
+type Read = { key: string; file: string; value?: string };
+type Context = { cwd?: string; scope: unknown; messages: Message[] };
+
+function readOf(tool: NonNullable<Message["tool"]>, context: Context, source: Message): Read | undefined {
+  const { name, input = "", output = "", ok } = tool;
+  if (!tool.itemId || ok === undefined || previewIsPartial(input) || previewIsPartial(output)) return;
+  const args = JSON.parse(input), result = JSON.parse(output);
+  const command = /^\/bin\/(?:zsh|bash|sh) -lc '([^']+)'$/.exec(name)?.[1] ?? name;
+  const file = /^(?:cat|head|tail) (\/[\w./-]+)$/.exec(command)?.[1];
+  if (!file || !isAbsolute(file) || normalize(file) !== file || dirname(file) !== context.cwd || !source.text?.match(/\/[\w./-]+/g)?.includes(file) ||
+      args?.command !== name || args.cwd !== context.cwd || typeof result?.output !== "string" || !result.output.trim()) return;
+  if (ok ? result.exitCode !== 0 : result.exitCode !== 1 || result.output.trim() !== `${command.split(" ")[0]}: ${file}: No such file or directory`) return;
+  const key = createHash("sha256").update(JSON.stringify([source.id, source.text, context.scope, context.cwd, command])).digest("hex");
+  return { key, file, value: ok ? result.output.trim() : undefined };
+}
+
+export const READ_AGAIN = "Resume the original request once. Retry only the failed read with the same input. Use its result to answer the original question. Do not write, send, or delegate.";
+
+export function readRecovery(contextFor: (assignment: Assignment) => Context | undefined) {
+  function inspect(assignment: Assignment, result: HostTurnResult, resumed = false) {
+    const evidence = result.evidence;
+    if (!result.ok || result.approvalAsk || result.stalled || result.cap || result.cards || result.question ||
+        evidence?.filesChanged?.length || evidence?.outward?.length || !evidence?.toolCalls) return;
+    try {
+      const context = contextFor(assignment);
+      const source = context?.messages.findLast(row => row.role === "user");
+      if (!context || !source || source.id !== assignment.sourceMessageId || source.via || source.relayed || source.peerAsk ||
+          source.requestCancelled || !source.requestPending || source.peopleOnly || source.fromApp || source.attachments?.length) return;
+      const rows = context.messages.slice(context.messages.indexOf(source) + 1).filter(row => !resumed || row.at >= (assignment.startedAt ?? assignment.createdAt));
+      if (rows.some(row => row.requestMessageId !== source.id || row.card || row.attachments?.length || row.from ||
+          !["activity", "text", "digest"].includes(row.kind))) return;
+      const reads: Read[] = [];
+      for (const row of rows) {
+        if (!row.tool) continue;
+        if (!row.turnId && !row.tool.itemId && row.tool.ok && row.tool.name.startsWith("notice:") && !row.tool.input && !row.tool.output) continue;
+        const read = readOf(row.tool, context, source);
+        if (!read) return;
+        reads.push(read);
+      }
+      if (reads.length === evidence.toolCalls) return reads;
+    } catch { return; }
+  }
+
+  function candidate(assignment: Assignment, result: HostTurnResult) {
+    const reads = inspect(assignment, result);
+    const last = reads?.at(-1);
+    if (!reads || !last || last.value || reads.length !== 1) return;
+    return last;
+  }
+
+  return {
+    candidate,
+    async ready(assignment: Assignment, signal: AbortSignal) {
+      const pending = assignment.evidence?.pendingRead;
+      const current = () => candidate(assignment, { ok: true, text: assignment.result, evidence: assignment.evidence });
+      const check = current();
+      if (!pending || !check || check.key !== pending || signal.aborted) return false;
+      for (let attempt = 0; ; attempt++) {
+        const info = await lstat(check.file).catch(() => undefined);
+        if (info) return info.isFile() && info.size > 0 && !signal.aborted && current()?.key === check.key;
+        if (attempt >= 15 || signal.aborted) return false;
+        await delay(1000, undefined, { signal });
+      }
+    },
+    verified(assignment: Assignment, result: HostTurnResult) {
+      const reads = inspect(assignment, result, true);
+      const read = reads?.length === 1 && reads[0];
+      return !!read && !!read.value && read.key === assignment.evidence?.pendingRead &&
+        result.text.trim() !== assignment.result.trim() && result.text.includes(read.value);
+    },
+  };
+}
+
+export type ReadRecovery = ReturnType<typeof readRecovery>;
+
+export function localReadRecovery(store: Store, isCodex: (instance: string) => boolean) {
+  const bots = new Set(process.env.OMB_RECOVER_READS?.split(",").filter(Boolean));
+  if (!bots.size) return;
+  return readRecovery(({ assignee: { botId, destination: { threadId } } }) => {
+    if (!bots.has(botId)) return;
+    const bot = store.projectBotForTask(botId, threadId);
+    const task = store.taskByThread(botId, threadId);
+    if (!bot || !task || bot.checkWork || task.archivedAt || (task.botApi && !task.botApiAsOwner) || task.outside ||
+        task.closedBy || narrowsNativeTools(bot.toolScope) || !isCodex(bot.modelSelection.instanceId)) return;
+    return { cwd: task.cwd ?? bot.cwd ?? undefined, messages: store.activePath(threadId),
+      scope: [botId, threadId, bot.modelSelection, bot.approvalMode, bot.toolScope, task.projectId, task.botApiAsOwner] };
+  });
+}

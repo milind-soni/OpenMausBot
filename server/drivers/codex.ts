@@ -413,7 +413,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // Native shell snapshots can restore variables the shell policy removed.
           ...(turn.toolScope === undefined && !authBridge ? [] : ["-c", "features.shell_snapshot=false"]),
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
-          ...turnConfigArgs];
+          ...turnConfigArgs, ...(turn.retryRead ? ["-c", 'web_search="disabled"'] : [])];
         const codexConfig = codexConfigMcp(env), declaredInCodexConfig = codexConfig.names;
         if (turn.toolScope !== undefined) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
@@ -516,8 +516,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         ) } };
 
         const commandCwd = permissionLaunchCwd(turn.cwd ?? homedir());
-        // A plan login reaches its process through this turn's token or bridge, which end with the turn.
-        const contract = plan ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
+        if (turn.retryRead) await warm.close(threadId, "read-only retry");
+        const contract = plan || turn.retryRead ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
           login: await codexOwnLoginNow(config.cli, ownLogin, env), thread: { model: turn.model ?? null, approvalMode, ...threadConfig } });
         const reused = contract && attempt === 0 ? warm.take(threadId, contract, typeof turn.resumeCursor === "string" ? turn.resumeCursor : null) : null;
         const releaseSlot = reused ? () => {} : tryCodexLaunchSlot() ?? await waitForLaunchSlot(attempt);
@@ -1215,13 +1215,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const { stable: stableInstructions, layout, additionalContext, legacySkills } = codexTurnInstructions(turn, initialized?.userAgent);
         if (reused && reused.carried.legacySkills !== legacySkills) return relaunch("", "Codex skills changed", "rpc_error", true);
         const promptSplit = stableInstructions !== null;
-        // Omitting these on a resumed thread would keep the previous named mode.
-        let approvalParams: CodexApprovalParams = approvalMode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(approvalMode, codexInSeccompBox());
+        let approvalParams: CodexApprovalParams = turn.retryRead ? customApprovalParams({ sandbox_mode: "read-only", approval_policy: "never" })
+          : approvalMode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(approvalMode, codexInSeccompBox());
         const instructionsFor = (params: CodexApprovalParams) => codexDeveloperInstructions(effectiveConfig, stableInstructions ?? turn.system ?? "", shellOff(turn) ? "" : codexSandboxNote(params));
         // Validate effectiveConfig upfront so invalid native rules fail before thread creation/reuse.
         instructionsFor(approvalParams);
         // `never` means no escalation requests. Only Full may synthesize approvals.
-        autoAcceptPermissions = approvalMode === "full";
+        autoAcceptPermissions = !turn.retryRead && approvalMode === "full";
         const selection = codexThreadSelection({ routedProvider: routed ? routedProvider : undefined, plan }, turn.model);
         const cursor = !droppedSession && typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
         let startedModel: string | null = null; const coldEphemeral = !reused && cursor !== null && turn.ephemeral === true && Boolean(turn.recoveryText?.trim());

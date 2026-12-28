@@ -9,6 +9,7 @@ import { timeBlocking } from "../perf/loop-stalls.ts";
 import { TERMINAL, type Assignment, type AssignmentEvent, type EventKind, type InboxItem, type Owner } from "./types.ts";
 
 const evidenceSchema = z.object({
+  pendingRead: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   commands: z.number().int().nonnegative().optional(),
   filesChanged: z.array(z.string()).optional(),
   toolCalls: z.number().int().nonnegative().optional(),

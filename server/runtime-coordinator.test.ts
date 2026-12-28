@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,7 +10,8 @@ import { needsInputQuestion, RuntimeCoordinator, view } from "./runtime-coordina
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/types.ts";
 import { createHandedClose, type HandedCloseDeps, STOP_GRACE_MS, SYSTEM_STOP } from "./host/finished-work.ts";
-import type { TaskRecord } from "./store.ts";
+import type { Message, TaskRecord } from "./store.ts";
+import { readRecovery } from "./host/read-recovery.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -101,6 +102,65 @@ const send = (w: World, source: RoomAddress, generation: string, parentId: strin
 
 const ended = (w: World, generation: string, ok = true) =>
   w.coordinator.endTurn(generation, { ok, text: ok ? "" : "The originating turn ended before its teammates returned." });
+
+describe.skipIf(process.platform === "win32")("recovering a missing input", () => {
+  function fixture(cwd: string) {
+    const file = join(cwd, "result.txt"), command = `cat ${file}`;
+    const source: Message = { role: "user", id: "request", text: `Read ${file}`, kind: "text", at: 1, requestPending: true };
+    const messages = [source];
+    const host = fakeHost(() => "hold");
+    const open = () => new RuntimeCoordinator({ dataDir: cwd, host, readRecovery: readRecovery(() => ({ cwd, scope: "same", messages })) });
+    const coordinator = open();
+    coordinator.beginTurn({ id: "root", address: chief, brief: source.text!, level: "ask", origin: userOrigin, sourceMessageId: source.id });
+    function read(ok: boolean, output = ok ? "42" : `cat: ${file}: No such file or directory`) {
+      const id = String(messages.length);
+      messages.push({ role: "bot", id, kind: "activity", at: Date.now(), requestMessageId: source.id, tool: {
+        itemId: id, name: command, ok, input: JSON.stringify({ command, cwd }), output: JSON.stringify({ output, exitCode: ok ? 0 : 1 }),
+      } });
+      return { ok: true, text: ok ? "42" : "I couldn't read it", evidence: { toolCalls: 1, errors: ok ? [] : [output] } };
+    }
+    return { coordinator, open, host, source, file, read };
+  }
+
+  it.each(["answer", "wrong answer", "cancel", "interrupted"])("rechecks one queued read after restart: %s", async scenario => {
+    const cwd = mkdtempSync(join(tmpdir(), "read-"));
+    const { coordinator, open, host, file, read } = fixture(cwd);
+    coordinator.endTurn("root", read(false));
+    expect(coordinator.node("root")?.status).toBe("queued");
+    coordinator.close();
+    writeFileSync(file, "42");
+    const after = open();
+    try {
+      after.tick();
+      await vi.waitFor(() => expect(host.runs[0]?.composed.retryRead).toBe(true));
+      after.endTurn("root", { ok: true, text: "late" });
+      if (scenario === "interrupted") {
+        after.close();
+        const next = open();
+        expect(next.node("root")?.outcome).toBe("interrupted");
+        next.close();
+      } else {
+        if (scenario === "cancel") after.cancelDirect(chief.threadId);
+        else await host.release("root", read(true, scenario === "answer" ? "42" : "41"));
+        after.tick();
+        expect(after.node("root")?.status).toBe(scenario === "cancel" ? "cancelled" : scenario === "answer" ? "completed" : "failed");
+      }
+      expect(host.runs).toHaveLength(1);
+    } finally { if (scenario !== "interrupted") after.close(); await removeTempDir(cwd); }
+  });
+
+  it.each(["sending", "unknown", "permission denied", "cancelled"])("leaves %s alone", async reason => {
+    const cwd = mkdtempSync(join(tmpdir(), "read-"));
+    const { coordinator, source, read } = fixture(cwd);
+    try {
+      if (reason === "cancelled") source.requestCancelled = true;
+      const result = read(false, reason === "permission denied" ? reason : undefined);
+      const outward = ["sending", "unknown"].includes(reason) ? ["send"] : [];
+      coordinator.endTurn("root", { ...result, evidence: { ...result.evidence, outward } });
+      expect(coordinator.node("root")?.continuation).toBeUndefined();
+    } finally { coordinator.close(); await removeTempDir(cwd); }
+  });
+});
 
 const base: Assignment = {
   id: "as_1", rootId: "gen-1", parentId: "gen-1", depth: 1,
