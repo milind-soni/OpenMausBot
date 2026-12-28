@@ -1,3 +1,4 @@
+import { RuleComparison } from "./RuleComparison";
 import { useEffect, useRef, useState } from "react";
 import type { LessonInput, LessonView, RuleDraft, WorkflowOrigin, WorkflowView } from "../../../shared/workflows";
 import { t } from "@/lib/i18n";
@@ -130,7 +131,9 @@ function Editor({origin,feedback,answer,onClose,initial,onLost,changed}:Props & 
           <button type="button" className={option} disabled={busy} onClick={()=>void submit("save")}>{t(work&&!lesson.canApply?"lesson.suggest":"lesson.save")}</button>
         </> : <>
           <p>{t(lesson.status==="suggested"?"lesson.suggested":"lesson.saved")}</p>
-          {lesson.id && <button type="button" className={option} disabled={busy} onClick={()=>void submit("discard")}>{t("lesson.discard")}</button>}
+          {lesson.canApply && lesson.id && view && <RuleComparison key={lesson.id} job={view} lessonId={lesson.id}
+            onRule={rule=>setView({...view,revision:rule.revision,rule})} />}
+          {lesson.id && view?.rule?.activeLessonId!==lesson.id && <button type="button" className={option} disabled={busy} onClick={()=>void submit("discard")}>{t("lesson.discard")}</button>}
         </>}
       </>}
     </>}

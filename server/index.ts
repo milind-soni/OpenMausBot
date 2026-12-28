@@ -126,7 +126,7 @@ import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./tu
 import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts"; import { hindsightStatus, hindsightUse, recallHindsight, retainHindsight } from "./hindsight/hindsight.ts"; import { HindsightConnect } from "./hindsight/connect.ts"; import { createHindsightConnectRoutes } from "./hindsight/connect-routes.ts";
 import { createCacheKeepWarm, keepWarmBusy, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
-import { createSideJobs, helperSelection, reliedOnEngines } from "./side-jobs.ts";
+import { createSideJobs, helperSelection, reliedOnEngines, workflowCompareModel } from "./side-jobs.ts";
 import type { CaptureTurn, RoomLine } from "./memory-capture.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
 import { botMemoryUpdate, ownersOwnAsk } from "./memory-forget.ts";
@@ -12166,7 +12166,7 @@ ROUTES.push(createLiveRoutes({
   },
 }));
 ROUTES.push(
-  workflows.routes({ confined: (threadId) => outsideLineage.confinedWork(threadId) || cloudGuestDriven(threadId), lessonSkills: (botId) => listSkills(botId).filter(s => s.editable && s.enabled).map(({ name, description, sha256 }) => ({ name, description, sha256 })), board: teamBoard.board, store, routines: () => routines!, home: teamRoutines.home, visible: (auth) => visibleTo(viewerFor(auth)), privateTo: teamHost.privateTo,
+  workflows.routes({ compareModel: (botId) => workflowCompareModel(sideJobs, botId), confined: (threadId) => outsideLineage.confinedWork(threadId) || cloudGuestDriven(threadId), lessonSkills: (botId) => listSkills(botId).filter(s => s.editable && s.enabled).map(({ name, description, sha256 }) => ({ name, description, sha256 })), board: teamBoard.board, store, routines: () => routines!, home: teamRoutines.home, visible: (auth) => visibleTo(viewerFor(auth)), privateTo: teamHost.privateTo,
     actor: (auth) => auth.kind === "session" && !sessions.isLive(auth.session.id) ? null : CLOUD_TEAM ? auth.kind === "session" && auth.session.email ? personKey(auth.session) : null : ownerOrAdmin(auth) ? "local" : null }),
   automationFolders.route,
   createRoutineRoutes({

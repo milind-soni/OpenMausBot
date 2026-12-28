@@ -816,3 +816,21 @@ describe("background engine calls across bots", () => {
     expect(most).toBe(2);
   });
 });
+
+it("compares on one exact allowed text model without helper or background fallback",async()=>{
+  const {jobs,state,codex,openrouter,claude}=setup();
+  expect(jobs.text("workflow-compare","codex")).toBeNull();
+  expect(codex.calls).toHaveLength(0);
+  const selection={instanceId:"openrouter",model:"provider/allowed"};
+  state.bots.get("openrouter")!.modelSelection=selection;
+  const runner=jobs.text("workflow-compare","openrouter")!;
+  await runner.generateText("Sample");
+  expect(openrouter.calls[0]?.options).toMatchObject({model:selection.model,requireModel:true,finalTextOnly:true});
+  expect(openrouter.calls[0]?.options?.fallback).toBeUndefined();
+  expect(runner.comparison?.cost()).toBe(0.002);
+  expect(state.booked).toHaveLength(1);
+  state.cappedBots.add("openrouter");
+  await expect(runner.generateText("Again")).rejects.toThrow(/usage cap/);
+  expect(openrouter.calls).toHaveLength(1);
+  expect(claude.calls).toHaveLength(0);
+});

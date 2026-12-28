@@ -1,8 +1,8 @@
 import type { OutcomeInput, WorkflowOrigin, WorkflowView } from "../../shared/workflows";
 import { api } from "@/state/api";
 
-export function workflowPost<T>(path:string, body:unknown) {
-  return api<T>("/api/workflows"+path,{method:"POST",body:JSON.stringify(body)});
+export function workflowPost<T>(path:string, body:unknown, timeoutMs?:number) {
+  return api<T>("/api/workflows"+path,{method:"POST",timeoutMs,body:JSON.stringify(body)});
 }
 export function openWorkflow(origin:WorkflowOrigin) {
   return workflowPost<WorkflowView>("",{origin});
