@@ -60,6 +60,9 @@ describe("recall terms and query", () => {
     const long = "which dentist did we choose for the quarterly office health appointment";
     expect(enoughMatches(long, "the [dentist] is on Monday")).toBe(false);
     expect(enoughMatches(long, "the [dentist] [appointment] is on Monday")).toBe(true);
+    const signs = "compare v2.1 and west-1 with c++ on the staging server";
+    expect(enoughMatches(signs, "the [staging] notes"), "a version, a name with a number and c++ are content words").toBe(false);
+    expect(enoughMatches(signs, "the [staging] [server] notes")).toBe(true);
   });
 });
 

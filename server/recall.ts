@@ -78,7 +78,8 @@ function matchedRegions(terms: readonly string[], snippet: string): { regions: s
 
 /** A Chinese word spans about two overlapping bigrams, so bigrams count half toward the content words of a question. */
 export function enoughMatches(query: string, snippet: string): boolean {
-  const terms = recallTerms(query).filter((term) => recallMatchTerm(term) !== null);
+  // A single letter with its vowel signs is never searched, so it asks for no match either; any other word counts.
+  const terms = recallTerms(query).filter((term) => !/\p{M}/u.test(term) || recallMatchTerm(term) !== null);
   const bigrams = terms.filter(hasCjk);
   const { regions, leftOut } = matchedRegions(terms, snippet);
   const needed = terms.length - bigrams.length + Math.ceil(bigrams.length / 2) >= MIN_TERMS_FOR_TWO ? 2 : leftOut ? 1 : 0;
