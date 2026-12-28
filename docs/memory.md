@@ -126,16 +126,20 @@ while it is off nothing is followed, read or asked of a model.
 - **The buttons** (`press.ts`). Only the owner or an admin can press them.
   - **Send** sends what the server saved with the message, in the same conversation, from the account the email came in.
     Who gets it comes only from the headers of that email (of a follow-up: from the bot's own email), read again at the
-    press. When they are not those on the card, when the person has answered since, or when that cannot be checked,
-    nothing is sent and the card says so. The press is the person's yes, so Rules that ask first do not ask again;
+    press, without the person's own addresses, the ones Gmail lets them send as included when the bot may read those.
+    When they are not those on the card, or when that cannot be checked, nothing is sent and the card says so. The press is the person's yes, so Rules that ask first do not ask again;
     Access and Rules that forbid it do, also right before the call.
-  - One press sends at most once. The claim is saved before the call, so a second press, another device or a restart
-    sends nothing. When the answer to the call was lost, the card says that it may have gone out, and has no Send.
+  - Gmail quotes the last email of the conversation below the answer, and the card says so. So Send works only while the
+    email the card is about is that last one: any newer one, from the person, a bot or anybody else and also an automatic
+    one, means that nothing is sent. The person's Gmail signature is not added, since the card does not show it.
+  - One press sends at most once, and Sends in one conversation run one after the other. The claim is saved before the call, so a second press, another device or a restart
+    sends nothing. Only an error that is surely a refusal from before sending keeps Send. After any other the card
+    says that it may have gone out, and has no Send.
   - **Change it** starts a turn that knows the email and the prepared answer, and asks what to change. The new version
     comes as an email draft card.
   - **Not useful** gives the model that decides an example of what the person does not want to hear of. It blocks no
-    sender. For a followed email it ends the follow. **Not now** ends the message and nothing else.
-  - **Don't** on the line "I'll tell you when they answer." ends that follow (`POST /api/threads/<chat>/app-follows/<id>/stop`).
+    sender. For a followed email it ends that one follow. **Not now** ends the message and nothing else.
+  - **Don't** on the line "I'll tell you when they answer." ends every follow of that bot in that chat (`POST /api/threads/<chat>/app-follows/<id>/stop`).
   - Outlook has no Send: its reply tool names no recipients, so it cannot be told who would get the answer.
 - **What it keeps.** `app-watch.json` in the data directory: also the prepared answers that can still be sent, for up to
   30 days. Deleting the bot, the conversation or the connected account removes what belongs to it. An email whose account is not known yet waits there for up to a day.

@@ -15272,6 +15272,7 @@
   "watch.card.changed": "Ada yang berubah, jadi tidak ada yang dikirim. Periksa isi dan penerimanya, lalu tekan “Kirim” lagi.",
   "watch.card.notAllowed": "{bot} tidak boleh mengirim ini sekarang, jadi tidak ada yang dikirim. Periksa aplikasinya dan pengaturan Anda.",
   "watch.card.newer": "Sejak itu ada yang menulis di percakapan ini, jadi tidak ada yang dikirim.",
+  "watch.card.emailQuoted": "Email terakhir di percakapan ini dikutip di bawahnya.",
   "watch.card.leftAlone": "Baik, saya biarkan saja.",
   "watch.card.changing": "Beri tahu saya apa yang perlu diubah.",
   "watch.card.lessLike": "Mengerti. Saya akan lebih jarang mengabari hal seperti “{title}” dari {who}.",

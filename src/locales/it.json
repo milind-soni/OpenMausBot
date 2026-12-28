@@ -14458,6 +14458,7 @@
   "watch.card.changed": "Qualcosa è cambiato, quindi non è stato inviato nulla. Controlla il testo e i destinatari, poi premi di nuovo «Invia».",
   "watch.card.notAllowed": "{bot} non può inviarla adesso, quindi non è stato inviato nulla. Controlla le sue app e le tue impostazioni.",
   "watch.card.newer": "Nel frattempo qualcuno ha scritto in questa conversazione, quindi non è stato inviato nulla.",
+  "watch.card.emailQuoted": "Sotto viene citata l'ultima email di questa conversazione.",
   "watch.card.leftAlone": "Va bene, lascio stare.",
   "watch.card.changing": "Dimmi cosa cambiare.",
   "watch.card.lessLike": "Capito. Ti avviserò meno per cose come «{title}» da {who}.",

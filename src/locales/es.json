@@ -8509,6 +8509,7 @@
   "watch.card.changed": "Esto ha cambiado, así que no se ha enviado nada. Revisa el texto y a quién va, y vuelve a pulsar «Enviar».",
   "watch.card.notAllowed": "{bot} no puede enviar esto ahora, así que no se ha enviado nada. Revisa sus aplicaciones y tus ajustes.",
   "watch.card.newer": "Alguien ha escrito en esta conversación desde entonces, así que no se ha enviado nada.",
+  "watch.card.emailQuoted": "Debajo se cita el último correo de esta conversación.",
   "watch.card.leftAlone": "De acuerdo, lo dejo así.",
   "watch.card.changing": "Dime qué quieres cambiar.",
   "watch.card.lessLike": "Entendido. Te avisaré menos de cosas como «{title}» de {who}.",

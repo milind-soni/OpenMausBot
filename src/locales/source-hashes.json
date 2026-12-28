@@ -6705,7 +6705,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -15224,7 +15225,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -21297,7 +21299,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -27230,7 +27233,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -41522,7 +41526,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -56652,7 +56657,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -70834,7 +70840,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -85903,7 +85910,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -92224,7 +92232,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -100402,7 +100411,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -115076,7 +115086,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -124230,7 +124241,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -133434,7 +133446,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -147902,7 +147915,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -163574,7 +163588,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -177414,7 +177429,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -181391,7 +181407,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -196673,7 +196690,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "nl": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -211807,7 +211825,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     },
     "ar": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -226941,7 +226960,8 @@
       "watch.card.stopped": "0d121be13bf090f9361e90268662935473d114dfad715e021baabe9bacc413cb",
       "watch.card.notFollowing": "a79faddf503884ca024a93a531c800b17e41ad2cd083a4607674e6d40bc62336",
       "watch.card.over": "efd3b2e8ff0996a7f1925b58d8f1f37585f5dce0c459436dc9179b26557e82bc",
-      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15"
+      "watch.card.dontFailed": "0bc21bd2399896e94ec7d569b06c5145ec11e927039eed206fc868e761700e15",
+      "watch.card.emailQuoted": "fe5934aac7224f25dad2e0b827d42ea46d0cf51eb2f625645f66edf82f3b27be"
     }
   }
 }

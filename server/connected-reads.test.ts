@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
-  calendarsFromData, createConnectedReads, emailsFromData, eventsFromData, messageFromData, outlookMessageFromData, outlookMessagesFromData, profileFromData, SourceError, threadFromData, toolData,
+  addressEntries, BatchAnswerError, calendarsFromData, createConnectedReads, emailsFromData, eventsFromData, messageFromData, outlookMessageFromData, outlookMessagesFromData, profileFromData, SourceError, threadFromData, toolData,
 } from "./connected-reads.ts";
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./testing/fixtures/${name}.json`, import.meta.url), "utf8"));
@@ -334,6 +334,25 @@ describe("a check's reads", () => {
     expect(frames.at(-1)!.args).toMatchObject({ message_id: "m1", format: "metadata" });
     expect(await session.replyHeaders("gone")).toBeNull();
     await expect(session.replyHeaders("bare")).rejects.toThrow("no sender");
+  });
+
+  it("reads the addresses a person sends from, and splits address lines as mail does", async () => {
+    const { deps, frames } = relay({ GMAIL_LIST_SEND_AS: () => ({ successful: true, data: { sendAs: [{ sendAsEmail: "me@x.com", isPrimary: true }, { sendAsEmail: "sales@x.com", signature: "x" }, {}] } }) });
+    expect(await createConnectedReads(deps).session("b1", { gmail: "ca_1" }).sendAs()).toEqual(["me@x.com", "sales@x.com"]);
+    expect(frames.at(-1)!.item).toMatchObject({ tool_slug: "GMAIL_LIST_SEND_AS", account: "ca_1" });
+    expect(addressEntries(String.raw`"x \", evil@y.com, \" y" <bo@x.com>, li@x.com`)).toEqual([String.raw`"x \", evil@y.com, \" y" <bo@x.com>`, "li@x.com"]);
+    expect(addressEntries('"open, evil@y.com')).toEqual(['"open, evil@y.com']);
+  });
+
+  it("tells an error of one tool from one of the whole call", () => {
+    const answer = (body: unknown) => () => toolData("T", { result: { content: [{ type: "text", text: JSON.stringify(body) }] } });
+    expect(answer({ successful: false, error: "no" })).toThrow(BatchAnswerError);
+    expect(answer({ successful: true, data: { results: [{ tool_slug: "T", response: { successful: false, error: "no" } }] } })).not.toThrow(BatchAnswerError);
+  });
+
+  it("does not take a thread with a message it cannot read for whole", async () => {
+    const { deps } = relay({ GMAIL_FETCH_MESSAGE_BY_THREAD_ID: () => ({ successful: true, data: { messages: [{ messageId: "a", messageTimestamp: "2026-10-22T08:00:00Z" }, { subject: "no id" }] } }) });
+    expect((await createConnectedReads(deps).session().gmailThread("t1", 0)).whole).toBe(false);
   });
 
   it("reads mail up to a time, and Outlook's sent folder, saying when more may wait", async () => {

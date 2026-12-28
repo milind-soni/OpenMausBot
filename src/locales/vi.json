@@ -8168,6 +8168,7 @@
   "watch.card.changed": "Có điều gì đó đã thay đổi nên chưa gửi gì. Hãy kiểm tra nội dung và người nhận, rồi nhấn “Gửi” lần nữa.",
   "watch.card.notAllowed": "{bot} hiện không được phép gửi nên chưa gửi gì. Hãy kiểm tra ứng dụng của bot và cài đặt của bạn.",
   "watch.card.newer": "Từ lúc đó đã có người viết trong cuộc trò chuyện này nên chưa gửi gì.",
+  "watch.card.emailQuoted": "Email cuối trong cuộc trò chuyện này được trích dẫn bên dưới.",
   "watch.card.leftAlone": "Được, tôi để nguyên vậy.",
   "watch.card.changing": "Hãy cho tôi biết cần sửa gì.",
   "watch.card.lessLike": "Đã hiểu. Tôi sẽ ít báo hơn về những việc như “{title}” từ {who}.",

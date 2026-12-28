@@ -65,7 +65,8 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
   const answers: Record<string, unknown> = {
     GMAIL_GET_PROFILE: { emailAddress: "me@x.com" }, GMAIL_FETCH_EMAILS: { messages: [] },
     GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: { messageId: "r1", payload: { headers: [{ name: "Subject", value: "Re: Offer" }, { name: "From", value: "Dana <dana@x.com>" }, { name: "To", value: "me@x.com, eve@x.com" }] }, messageText: "Yes please" },
-    GMAIL_FETCH_MESSAGE_BY_THREAD_ID: { messages: [] }, GMAIL_REPLY_TO_THREAD: { id: "m9", threadId: "t1" },
+    GMAIL_LIST_SEND_AS: { sendAs: [{ sendAsEmail: "me@x.com" }] },
+    GMAIL_FETCH_MESSAGE_BY_THREAD_ID: { messages: [{ messageId: "r1", threadId: "t1", sender: "Dana <dana@x.com>", messageTimestamp: "2026-12-28T10:00:00Z" }] }, GMAIL_REPLY_TO_THREAD: { id: "m9", threadId: "t1" },
   };
   w.host = createAppWatchHost({
     store, features: () => w.features, personal: false, memoryBots: () => store.bots, workingBots: () => w.working(), confinedWork: () => false, botApiThread: () => false, ownerOnlyThread: () => true,
@@ -309,7 +310,7 @@ describe("what a bot may watch", () => {
     const w = setup();
     w.accounts.gmail!.push({ id: "ca_2", status: "ACTIVE" });
     await w.relayed({}, { account: "ca_2" });
-    expect(w.calls).toEqual([{ slug: "GMAIL_GET_PROFILE", account: "ca_2" }]);
+    expect(w.calls).toEqual([{ slug: "GMAIL_GET_PROFILE", account: "ca_2" }, { slug: "GMAIL_LIST_SEND_AS", account: "ca_2" }]);
     const [watch] = w.host.wanted();
     w.host.receive(watch!, { id: "e1", receivedAt: Date.now(), data: { message_id: "r1", thread_id: "t1", sender: "Dana <dana@x.com>", subject: "Re: Offer", message_text: "Yes" } });
     vi.setSystemTime(Date.now() + 10_000);
@@ -349,7 +350,7 @@ describe("the Send of an answer a bot prepared", () => {
     expect(press(w, 2)).toEqual(["handled", "handled"]);
     expect(w.host.working()).toBe(true);
     await vi.waitFor(() => { expect(JSON.stringify(card().widget)).toContain('"Sent"'); });
-    expect(w.replies).toEqual([{ account: "ca_2", arguments: { user_id: "me", thread_id: "t1", recipient_email: "dana@x.com", extra_recipients: ["eve@x.com"], cc: [], message_body: "Thank you, Dana.", is_html: false } }]);
+    expect(w.replies).toEqual([{ account: "ca_2", arguments: { user_id: "me", thread_id: "t1", recipient_email: "dana@x.com", extra_recipients: ["eve@x.com"], cc: [], message_body: "Thank you, Dana.", is_html: false, include_signature: false, timezone: "UTC" } }]);
     expect(w.follows().at(-1)).toMatchObject({ accountId: "ca_2", threadId: thread, subjectId: "t1" });
     expect(labels()).toEqual([]);
   });
@@ -386,6 +387,13 @@ describe("the Send of an answer a bot prepared", () => {
     expect(labels()).not.toContain("Send");
     expect(labels()).toContain("Not now");
   });
+});
+
+it.each([["reads", "*", ["GMAIL_GET_PROFILE", "GMAIL_LIST_SEND_AS"]], ["does not ask for", ["GMAIL_GET_PROFILE", "GMAIL_FETCH_EMAILS", "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "GMAIL_FETCH_MESSAGE_BY_THREAD_ID"], ["GMAIL_GET_PROFILE"]]] as const)("%s the person's other addresses as the bot's tools allow, and follows either way", async (_what, tools, slugs) => {
+  store.patchBot(scout.id, { connectorTools: { gmail: { tools: tools as "*" } } });
+  const w = setup();
+  await w.relayed();
+  expect([w.calls.map((call) => call.slug), w.follows().length]).toEqual([slugs, 1]);
 });
 
 it("asks nothing more once the Access is gone in the middle of a read", async () => {

@@ -16083,6 +16083,7 @@
   "watch.card.changed": "This has changed, so nothing was sent. Check it and who it goes to, then press Send again.",
   "watch.card.notAllowed": "{bot} may not send this now, so nothing was sent. Check its apps and your settings.",
   "watch.card.newer": "Somebody wrote in this conversation since, so nothing was sent.",
+  "watch.card.emailQuoted": "The last email in this conversation is quoted below it.",
   "watch.card.leftAlone": "OK, I'll leave it.",
   "watch.card.changing": "Tell me what to change.",
   "watch.card.lessLike": "Got it. I'll tell you less about things like “{title}” from {who}.",

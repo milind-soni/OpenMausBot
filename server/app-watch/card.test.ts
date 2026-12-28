@@ -15,6 +15,7 @@ function stored(card: WidgetRoot): WidgetRoot {
 const nodes = (node: WidgetNode): WidgetNode[] => [node, ...(node.children ?? []).flatMap(nodes)];
 const captions = (root: WidgetRoot) => nodes(root).filter((node) => node.type === "Caption").map((node) => node.value);
 const REPLY = "Hi Dana,\n\nFriday works.\n\nOm";
+const QUOTED = "The last email in this conversation is quoted below it.";
 const OUT = { from: "om@x.com", to: ["dana@x.com", "bo@x.com"], cc: [] };
 const row = (more: Partial<CardRow> = {}): CardRow => ({ threadId: "t", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "s1", at: 1, who: "Dana", title: "Offer", from: "Dana <dana@x.com>", about: "Offer", body: "", ...more });
 const news = (rowMore: Partial<CardRow> = {}, more: Partial<Card> = {}): Card => ({ id: "c1", botId: "b", threadId: "t", postedAt: 1, title: "Dana can start Monday", text: "She asks for the address.", rows: [row(rowMore)], ...more });
@@ -26,13 +27,13 @@ describe("the card about something watched", () => {
     const { card, summary } = cardNow(news({ reply: REPLY, out: OUT }));
     const root = stored(card);
     expect([summary, root.title]).toEqual(["Dana can start Monday", "Dana can start Monday"]);
-    expect(captions(root)).toEqual(["The answer I prepared", "From: om@x.com", "To: dana@x.com, bo@x.com"]);
+    expect(captions(root)).toEqual(["The answer I prepared", "From: om@x.com", "To: dana@x.com, bo@x.com", QUOTED]);
     expect(watchWords(root)).toBe(`Dana can start Monday\n\nShe asks for the address.\n\n${REPLY}`);
     expect(widgetActions(root).map(({ label, action }) => [label, action.type])).toEqual([["Send", "watch.send"], ["Change it", "watch.edit"], ["Not now", "watch.later"], ["Not useful", "watch.notUseful"]]);
   });
 
   it("names who gets a copy, and where the other side asked for answers", () => {
-    expect(captions(stored(cardNow(news({ reply: REPLY, out: { ...OUT, cc: ["li@x.com"], replyTo: "offers@x.com" } })).card)).slice(3)).toEqual(["Cc: li@x.com", "They asked for answers at offers@x.com."]);
+    expect(captions(stored(cardNow(news({ reply: REPLY, out: { ...OUT, cc: ["li@x.com"], replyTo: "offers@x.com" } })).card)).slice(3)).toEqual(["Cc: li@x.com", "They asked for answers at offers@x.com.", QUOTED]);
   });
 
   it("shows every address of a long list whole, also where words are filled in by the reader's own app", () => {

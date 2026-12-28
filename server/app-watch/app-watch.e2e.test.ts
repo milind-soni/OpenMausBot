@@ -248,7 +248,7 @@ describe("with a service that tells of new email", () => {
 
     await expect.poll(async () => JSON.stringify((await cards(chat))[0].widget), WAIT).toContain('"Sent"');
     const answers = () => apps.calls.filter(({ tool }) => tool === ANSWER).map((call) => call.arguments);
-    expect(answers()).toEqual([{ user_id: "me", thread_id: "conversation of The boat", recipient_email: "kim@acme.test", extra_recipients: ["lou@acme.test"], cc: [], message_body: TOLD.reply, is_html: false }]);
+    expect(answers()).toEqual([{ user_id: "me", thread_id: "conversation of The boat", recipient_email: "kim@acme.test", extra_recipients: ["lou@acme.test"], cc: [], message_body: TOLD.reply, is_html: false, include_signature: false, timezone: MIDDAY_ZONE }]);
     expect(await press()).toBe(409);
     // No turn began: the person only pressed.
     expect(await messages(chat)).toHaveLength(before);

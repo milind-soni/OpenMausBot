@@ -15059,6 +15059,7 @@
   "watch.card.changed": "內容有變動，所以沒有傳送任何內容。請確認內文和收件人，再按一次「傳送」。",
   "watch.card.notAllowed": "{bot} 現在不能傳送這個，所以沒有傳送任何內容。請檢查機器人的應用程式和你的設定。",
   "watch.card.newer": "之後有人在這段對話中寫了訊息，所以沒有傳送任何內容。",
+  "watch.card.emailQuoted": "下方會引用這段對話的最後一封郵件。",
   "watch.card.leftAlone": "好的，就先這樣。",
   "watch.card.changing": "告訴我要改什麼。",
   "watch.card.lessLike": "知道了。像 {who} 的「{title}」這類事情，我會少通知你。",

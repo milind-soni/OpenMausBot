@@ -27,7 +27,8 @@ export const MAX_NOT_USEFUL = 20;
 export interface Happening { eventId: string; app: string; accountId: string; itemId: string; subjectId: string; from: string; title: string; preview: string; at: number; bulk?: boolean; automatic?: boolean }
 /** `notUseful`: what the person was told of and did not want, in the other side's own words. */
 export interface Watch { id: string; botId: string; threadId: string; app: string; accountId: string; state: "offered" | "on" | "stopped"; rules: string[]; notUseful?: { from: string; title: string }[]; startedAt?: number }
-export interface Followed { id: string; botId: string; threadId: string; app: string; accountId: string; subjectId?: string; to: string[]; title: string; startedAt: number; answeredAt?: number; followUpAt?: number; closed?: true }
+/** `itemId`: the bot's own newest message in it. */
+export interface Followed { id: string; botId: string; threadId: string; app: string; accountId: string; subjectId?: string; itemId?: string; to: string[]; title: string; startedAt: number; answeredAt?: number; followUpAt?: number; closed?: true }
 export type Listener = { watch: Watch } | { followed: Followed };
 
 /** Something a bot was told of and has not settled. `since`: when it came to this stage. `failedAt`: the first read of it
@@ -44,30 +45,40 @@ export interface Sending extends Settles { id: string; botId: string; threadId: 
 
 /** Who a prepared answer goes to, as addresses or logins. `replyTo`: where the other side asked for answers, when that is not the sender. */
 export interface People { to: string[]; cc: string[]; replyTo?: string }
-/** An answer on its way out, from one account into one conversation. `title`: what the conversation is about. */
-export interface Outgoing extends People { app: string; accountId: string; subjectId: string; title: string; text: string }
+/** An answer on its way out, from one account into one conversation. `title`: what the conversation is about. `timezone`: the person's. */
+export interface Outgoing extends People { app: string; accountId: string; subjectId: string; title: string; text: string; timezone: string }
 /** How an app sends what a bot prepared. */
 export interface Sender {
   /** The one tool it calls, which the bot must be allowed to use. */
   tool: string;
   /** Who an answer to this item goes to, read from the item as it is now. Null when it is gone or its people cannot be told. */
   people(reads: AppReads, itemId: string, own: readonly string[]): Promise<People | null>;
+  /** The same for a follow-up to what a bot sent to `to`. */
+  again(to: readonly string[], own: readonly string[]): People | null;
+  /** Everything the other side, or the person's account, sent in the conversation since `since`, automatic answers too, but
+   *  no drafts. `mine`: from the person's account. `whole`: nothing since then is missing. */
+  delivered(reads: AppReads, subjectId: string, since: number, own: readonly string[]): Promise<{ list: { id: string; at: number; mine: boolean }[]; whole: boolean }>;
   /** The call that sends the answer as plain text. */
   args(out: Outgoing): Record<string, unknown>;
   /** What was sent, by the app's own answer. */
   sent(out: Outgoing, answer: unknown): SentMail;
+  /** Whether the app's own error is surely one from before anything went out. */
+  refused(error: string): boolean;
   /** The line when nobody knows whether it went out. */
   unknown: ServerLineKey;
+  /** The line that says what the app adds to the answer. */
+  adds: ServerLineKey;
 }
 
 /** One of the server's lines under what a card shows. */
 export interface Note { key: ServerLineKey; params?: Record<string, string> }
-/** One thing on a card. `threadId`: the chat its conversation belongs to, which may be another than the card's. `itemId`: what `reply` answers; without one it is a follow-up. `at`: anything the person wrote in
- *  `subjectId` after it makes `reply` needless. `who` and `title` may be shown; `from`, `about` and `body` are the other
- *  side's own words. `out`: Send is offered, to these people. `claim`: a Send is under way; from "calling" on it may have
- *  gone out. `done`: nothing more can be pressed. */
+/** One thing on a card. `threadId`: the chat its conversation belongs to, which may be another than the card's. `itemId`: what
+ *  `reply` answers; without one it is a follow-up to `ownId`, the bot's own message. Send works only while that is the last
+ *  message of `subjectId`, whoever wrote a newer one, since the app adds the last one to what goes out. `at`: its time.
+ *  `who` and `title` may be shown; `from`, `about` and `body` are the other side's own words. `out`: Send is offered, to
+ *  these people. `claim`: a Send is under way; from "calling" on it may have gone out. `done`: nothing more can be pressed. */
 export interface CardRow {
-  threadId: string; app: string; accountId: string; followId?: string; itemId?: string; subjectId?: string; at: number; who: string; title: string; from: string; about: string; body: string;
+  threadId: string; app: string; accountId: string; followId?: string; itemId?: string; ownId?: string; subjectId?: string; at: number; who: string; title: string; from: string; about: string; body: string;
   reply?: string; out?: People & { from: string }; claim?: "looking" | "calling"; note?: Note; done?: true;
 }
 /** A message with buttons, kept until it is settled. `id` is on the message too, as `watchCard`. Its own words are `title`
@@ -108,8 +119,10 @@ export interface WatchedApp {
   sender(app: string): Sender | null;
   /** How a bot leaves a changed answer for the person to send, for its prompt. */
   redraft(app: string): string;
-  /** The person's own addresses or logins, lower case. */
-  own(reads: AppReads, app: string): Promise<string[]>;
+  /** The person's own addresses or logins, lower case, the one it sends from first. `whole`: there are no others. */
+  own(reads: AppReads, app: string): Promise<{ own: string[]; whole: boolean }>;
+  /** Whether this address or login is one of `own`. */
+  mine(who: string, own: readonly string[]): boolean;
   /** The whole item as text, and what the event may not have said about it. Null when it is gone. */
   read(reads: AppReads, happening: Happening): Promise<{ body: string; bulk?: boolean; automatic?: boolean } | null>;
   /** What was written in a conversation since `since`, and perhaps before, without drafts and the person's own automatic

@@ -15124,6 +15124,7 @@
   "watch.card.changed": "Er is iets veranderd, dus er is niets verstuurd. Controleer de tekst en de ontvangers en druk dan opnieuw op ‘Verstuur’.",
   "watch.card.notAllowed": "{bot} mag dit nu niet versturen, dus er is niets verstuurd. Controleer de apps van de bot en je instellingen.",
   "watch.card.newer": "Er heeft sindsdien iemand in dit gesprek geschreven, dus er is niets verstuurd.",
+  "watch.card.emailQuoted": "De laatste e-mail in dit gesprek wordt eronder geciteerd.",
   "watch.card.leftAlone": "Oké, ik laat het zo.",
   "watch.card.changing": "Vertel me wat er anders moet.",
   "watch.card.lessLike": "Begrepen. Ik vertel je minder over dingen als ‘{title}’ van {who}.",

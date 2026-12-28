@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import type { AppEventWatch, AppEventWatches } from "../app-trigger-watches.ts";
 import { clip } from "../host/text-clip.ts";
 import { serverLine } from "../server-lines.ts";
+import type { Message } from "../store.ts";
 import { watchedApp } from "./apps/index.ts";
-import { appOf, createContext, keyOf, rowOf, type AppWatchDeps, type Row } from "./context.ts";
+import { appOf, createContext, keyOf, onlyMine, rowOf, type AppWatchDeps, type Row } from "./context.ts";
 import { checkAccounts, pauseChecks } from "./hourly.ts";
 import { awake, nextMorning } from "./hours.ts";
 import { createFollowUps, nextFollowUp } from "./quiet.ts";
@@ -29,7 +30,7 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   /** Saved at once, and followed as soon as `accountId` knows the account. */
   sent(botId: string, threadId: string, mails: SentMail[]): void;
   accountsKnown(): void;
-  /** The person does not want to hear when this conversation is answered. */
+  /** The person does not want to hear of any answer in this chat; `id` is on its quiet line. */
   stopFollowing(threadId: string, id: string): void;
   /** Once a minute. */
   tick(): Promise<void>;
@@ -53,7 +54,7 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
 export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   const ctx = createContext(deps);
   const { state, now } = ctx;
-  const presses = createPresses(ctx, { sent, stopFollowing });
+  const presses = createPresses(ctx, { sent, unfollow });
   const followUps = createFollowUps(ctx, take, presses.offer);
   /** The bots at work now. */
   const lanes = new Set<string>();
@@ -237,7 +238,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       data = { ...data, sent: data.sent.filter((other) => other !== one) };
       if (!accountId) continue;
       if (mail.messageId) data = { ...data, botSent: [...data.botSent, { key: seenKey({ app: mail.app, accountId, itemId: mail.messageId }), at }] };
-      if (!one.own || !ctx.there(one) || !deps.mayFollow(botId, threadId) || !deps.mayUse(botId, mail.app, accountId) || onlyMine(mail.to, ctx.knownOwn({ app: mail.app, accountId }))) continue;
+      if (!one.own || !ctx.there(one) || !deps.mayFollow(botId, threadId) || !deps.mayUse(botId, mail.app, accountId) || onlyMine(mail.app, mail.to, ctx.knownOwn({ app: mail.app, accountId }))) continue;
       const next = followOf(data, { botId, threadId, accountId, at }, mail);
       data = { ...data, followed: [...data.followed.filter((other) => other.id !== next.id), next] };
       ids.push(next.id);
@@ -254,24 +255,23 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   }
 
   /** The follow of this email: a new one, or the renewed one of its conversation. */
-  function followOf(data: WatchData, { botId, threadId, accountId, at }: { botId: string; threadId: string; accountId: string; at: number }, { app, to, subject: title, conversationId: subjectId }: SentMail): Followed {
+  function followOf(data: WatchData, { botId, threadId, accountId, at }: { botId: string; threadId: string; accountId: string; at: number }, { app, to, subject: title, conversationId: subjectId, messageId }: SentMail): Followed {
     const known = data.followed.find((one) => one.botId === botId && one.app === app && one.accountId === accountId && one.subjectId === subjectId
       && (subjectId !== undefined || (one.title === title && one.to.join() === to.join())));
     // One that had to wait does not undo a later one's.
     if (known && known.startedAt > at) return known;
     return {
-      id: known?.id ?? randomUUID(), botId, threadId, app, accountId, ...(subjectId ? { subjectId } : {}), to: to.length ? to : known?.to ?? [], title: title || (known?.title ?? ""), startedAt: at,
+      id: known?.id ?? randomUUID(), botId, threadId, app, accountId, ...(subjectId ? { subjectId } : {}), ...(messageId ? { itemId: messageId } : {}), to: to.length ? to : known?.to ?? [], title: title || (known?.title ?? ""), startedAt: at,
       ...(known?.followUpAt === undefined ? {} : { followUpAt: known.followUpAt }),
     };
   }
-  const onlyMine = (to: readonly string[], own: readonly string[]) => to.length > 0 && to.every((address) => own.includes(address));
 
   /** Says once in a chat that its emails are followed. */
   async function greet(id: string): Promise<void> {
     const one = state.get().followed.find((other) => other.id === id);
     if (!one) return;
     const own = await ctx.own(one).catch(() => []);
-    if (onlyMine(one.to, own)) {
+    if (onlyMine(one.app, one.to, own)) {
       ctx.change((data) => ({ ...data, followed: data.followed.filter((other) => other.id !== one.id) }));
       changed();
       return;
@@ -280,15 +280,29 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     deps.store.appendMessage(one.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(), "watch.card.following"), ok: true }, appFollow: { id: one.id } });
   }
 
+  function close(which: (one: Followed) => boolean): void {
+    if (!state.get().followed.some((one) => !one.closed && which(one))) return;
+    ctx.change((data) => ({ ...data, followed: data.followed.map((one) => (which(one) ? { ...one, closed: true } : one)) }));
+    changed();
+  }
+  const lineIn = (threadId: string) => deps.store.messagesFor(threadId).find((message) => message.appFollow && !message.appFollow.closed);
+  function endLine(threadId: string, { id, appFollow }: Message): void {
+    deps.store.patchMessage(threadId, id, { tool: { name: serverLine(deps.language(), "watch.card.notFollowing"), ok: true }, appFollow: { id: appFollow!.id, closed: true } });
+  }
+
+  /** The line speaks for its whole chat, also when what it began with is long over. */
   function stopFollowing(threadId: string, id: string): void {
-    const mine = (one: Followed) => one.id === id && one.threadId === threadId && !one.closed;
-    if (state.get().followed.some(mine)) {
-      ctx.change((data) => ({ ...data, followed: data.followed.map((one) => (mine(one) ? { ...one, closed: true } : one)) }));
-      changed();
-    }
-    // Also when that follow is long over: its line still says otherwise.
-    const line = deps.store.messagesFor(threadId).find((message) => message.appFollow?.id === id && !message.appFollow.closed);
-    if (line) deps.store.patchMessage(threadId, line.id, { tool: { name: serverLine(deps.language(), "watch.card.notFollowing"), ok: true }, appFollow: { id, closed: true } });
+    const line = lineIn(threadId);
+    if (line?.appFollow!.id !== id) return;
+    close((one) => one.threadId === threadId);
+    endLine(threadId, line);
+  }
+
+  function unfollow(id: string): void {
+    const threadId = state.get().followed.find((one) => one.id === id)?.threadId;
+    close((one) => one.id === id);
+    const line = threadId === undefined ? undefined : lineIn(threadId);
+    if (line && !state.get().followed.some((one) => one.threadId === threadId && ctx.open(one))) endLine(threadId!, line);
   }
 
   function sent(botId: string, threadId: string, mails: SentMail[]): void {

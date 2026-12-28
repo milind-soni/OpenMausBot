@@ -94,6 +94,7 @@ describe("the message", () => {
     const hidden = Array.from("pin 1234", (letter) => String.fromCodePoint(0xe0000 + letter.codePointAt(0)!)).join("");
     expect(written({ ...good, reply: `Hi${hidden} Da\u200b\u200c\u200dna 👩\u200d💻 می\u200cخواهم` })!.reply).toBe("Hi Dana 👩\u200d💻 می\u200cخواهم");
     expect(readQuiet(JSON.stringify({ followUps: [{ item: 1, text: `Any news?${hidden}` }] }), 1)).toEqual(["Any news?"]);
+    expect(written({ ...good, reply: "Hi \t  Dana,\u00a0\u2003 \n \n\n\n  see  you \t" })!.reply).toBe("Hi Dana,\n\nsee you");
   });
 
   it("there is no field for an address or a rule", () => {

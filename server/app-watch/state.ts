@@ -54,7 +54,7 @@ const stateSchema: z.ZodType<WatchData> = z.object({
   version: z.literal(1),
   watches: z.array(z.object({ ...row, state: z.enum(["offered", "on", "stopped"]), rules: z.array(z.string()), notUseful: z.array(z.object({ from: z.string(), title: z.string() })).optional(), startedAt: z.number().optional() })),
   followed: z.array(z.object({
-    ...row, subjectId: z.string().optional(), to: z.array(z.string()), title: z.string(), startedAt: z.number(),
+    ...row, subjectId: z.string().optional(), itemId: z.string().optional(), to: z.array(z.string()), title: z.string(), startedAt: z.number(),
     answeredAt: z.number().optional(), followUpAt: z.number().optional(), closed: z.literal(true).optional(),
   })),
   items: z.array(z.object({
@@ -69,7 +69,7 @@ const stateSchema: z.ZodType<WatchData> = z.object({
   cards: z.array(z.object({
     id: z.string(), botId: z.string(), threadId: z.string(), postedAt: z.number(), language: z.string().optional(), title: z.string().optional(), text: z.string().optional(), line: note.optional(),
     rows: z.array(z.object({
-      threadId: z.string(), app: z.string(), accountId: z.string(), followId: z.string().optional(), itemId: z.string().optional(), subjectId: z.string().optional(), at: z.number(), who: z.string(), title: z.string(), from: z.string(), about: z.string(), body: z.string(),
+      threadId: z.string(), app: z.string(), accountId: z.string(), followId: z.string().optional(), itemId: z.string().optional(), ownId: z.string().optional(), subjectId: z.string().optional(), at: z.number(), who: z.string(), title: z.string(), from: z.string(), about: z.string(), body: z.string(),
       reply: z.string().optional(), out: z.object({ from: z.string(), to: keys, cc: keys, replyTo: z.string().optional() }).optional(),
       claim: z.enum(["looking", "calling"]).optional(), note: note.optional(), done: z.literal(true).optional(),
     })),

@@ -15662,6 +15662,7 @@
   "watch.card.changed": "바뀐 내용이 있어서 아무것도 보내지 않았어요. 내용과 받는 사람을 확인하고 “보내기”를 다시 누르세요.",
   "watch.card.notAllowed": "{bot}이(가) 지금은 이걸 보낼 수 없어서 아무것도 보내지 않았어요. 봇의 앱과 설정을 확인하세요.",
   "watch.card.newer": "그 뒤로 누군가 이 대화에 글을 써서 아무것도 보내지 않았어요.",
+  "watch.card.emailQuoted": "이 대화의 마지막 이메일이 그 아래에 인용돼요.",
   "watch.card.leftAlone": "알겠어요. 그대로 둘게요.",
   "watch.card.changing": "무엇을 바꿀지 알려 주세요.",
   "watch.card.lessLike": "알겠어요. {who}의 “{title}” 같은 내용은 덜 알려 드릴게요.",

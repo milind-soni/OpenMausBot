@@ -14664,6 +14664,7 @@
   "watch.card.changed": "Burada bir şey değişti, bu yüzden hiçbir şey gönderilmedi. Metni ve alıcıları kontrol edip “Gönder”e yeniden basın.",
   "watch.card.notAllowed": "{bot} şu anda bunu gönderemez, bu yüzden hiçbir şey gönderilmedi. Botun uygulamalarını ve ayarlarınızı kontrol edin.",
   "watch.card.newer": "O zamandan beri bu konuşmada biri yazdı, bu yüzden hiçbir şey gönderilmedi.",
+  "watch.card.emailQuoted": "Bu konuşmadaki son e-posta altında alıntılanır.",
   "watch.card.leftAlone": "Tamam, böyle bırakıyorum.",
   "watch.card.changing": "Neyi değiştireceğimi söyleyin.",
   "watch.card.lessLike": "Anladım. {who} kişisinden gelen “{title}” gibi konuları size daha az bildireceğim.",

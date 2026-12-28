@@ -29,7 +29,7 @@ describe("an email a bot sent", () => {
     await w.seconds(10);
     w.time("11:00");
     await w.send("scout", "scout-main", "t1", { subject: "Re: Offer" });
-    expect(w.saved().followed).toEqual([{ id: first!.id, botId: "scout", threadId: "scout-main", app: "gmail", accountId: "ca_1", subjectId: "t1", to: ["dana@x.com"], title: "Re: Offer", startedAt: at("11:00") }]);
+    expect(w.saved().followed).toEqual([{ id: first!.id, botId: "scout", threadId: "scout-main", app: "gmail", accountId: "ca_1", subjectId: "t1", itemId: expect.any(String), to: ["dana@x.com"], title: "Re: Offer", startedAt: at("11:00") }]);
   });
 
   it("that had to wait for its account does not undo a later one", async () => {
@@ -44,7 +44,7 @@ describe("an email a bot sent", () => {
 
   it("to the person's own address alone is not followed", async () => {
     await w.send("scout", "offer", "t1", { to: [ME] });
-    await w.send("scout", "offer", "t2", { to: [ME] });
+    await w.send("scout", "offer", "t2", { to: ["me+crm@x.com"] });
     expect([w.said("offer"), w.saved().followed, w.engine.wanted()]).toEqual([[], [], []]);
     await w.send("scout", "offer", "t3", { to: [ME, "dana@x.com"] });
     expect(w.saved().followed).toHaveLength(1);

@@ -81,6 +81,7 @@ export const CALENDAR_LIST_TOOL = "GOOGLECALENDAR_EVENTS_LIST";
 export const CALENDARS_TOOL = "GOOGLECALENDAR_LIST_CALENDARS";
 export const GMAIL_FETCH_TOOL = "GMAIL_FETCH_EMAILS";
 export const GMAIL_PROFILE_TOOL = "GMAIL_GET_PROFILE";
+export const GMAIL_SEND_AS_TOOL = "GMAIL_LIST_SEND_AS";
 export const GMAIL_MESSAGE_TOOL = "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID";
 export const GMAIL_THREAD_TOOL = "GMAIL_FETCH_MESSAGE_BY_THREAD_ID";
 export const OUTLOOK_LIST_TOOL = "OUTLOOK_LIST_MESSAGES";
@@ -108,6 +109,8 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 
 /** The tool itself answered that it failed, as opposed to the relay or Composio failing around it. */
 export class ToolAnswerError extends Error {}
+/** The whole call answered so, which says nothing sure about the one tool in it. */
+export class BatchAnswerError extends ToolAnswerError {}
 /** The connected-apps service sends an answer past its size limit as a short preview with no data: the read must ask for less. */
 export class ShortenedAnswerError extends Error {}
 
@@ -148,7 +151,7 @@ export function toolData(slug: string, frame: Record<string, unknown> | null): u
     throw new Error(`${slug}: the answer was not JSON`);
   }
   if (!body) throw new Error(`${slug}: the answer was not an object`);
-  if (body.successful === false) throw new ToolAnswerError(String(body.error ?? `${slug} failed`).slice(0, 300));
+  if (body.successful === false) throw new BatchAnswerError(String(body.error ?? `${slug} failed`).slice(0, 300));
   const results = record(body.data)?.results;
   if (Array.isArray(results)) {
     const response = record(results.map(record).find((item) => item?.tool_slug === slug)?.response);
@@ -198,9 +201,16 @@ export function addressIn(sender: string): string {
   return ADDRESS.test(candidate) ? candidate : "";
 }
 
-/** The entries of address lines ("Ana <ana@x.com>, ben@x.com"), split on commas outside quotes. */
+/** The entries of address lines ("Ana <ana@x.com>, ben@x.com"), split on commas outside quotes. One whose quote never closes takes the rest. */
 export const addressEntries = (...lines: string[]): string[] =>
-  lines.flatMap((line) => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)).map((one) => one.trim()).filter(Boolean);
+  lines.flatMap((line) => line.match(/(?:"(?:\\.|[^"\\])*(?:"|\\?$)|[^",])+/g) ?? []).map((one) => one.trim()).filter(Boolean);
+
+/** The address of each entry of address lines, or "" for one that cannot be read. The last one in angle brackets outside
+ *  quotes: a name may be made to look like an address. */
+export const addressesOf = (...lines: string[]): string[] => addressEntries(...lines).filter((one) => one.includes("@")).map((one) => {
+  const bare = one.replace(/"(?:\\.|[^"\\])*"/g, "");
+  return bare.includes('"') ? "" : addressIn(/<([^<>]*)>\s*$/.exec(bare)?.[1] ?? bare);
+});
 
 function calendarEvent(raw: unknown, calendar: { id: string; owned: boolean }): CalendarEvent | null {
   const item = record(raw);
@@ -517,6 +527,8 @@ export interface MailBodySession extends ReadSession {
 
 /** The reads for a bot that watches a mailbox, never kept past the message about it. */
 export interface MailWatchSession extends MailBodySession {
+  /** Every address this Gmail account sends from. */
+  sendAs(): Promise<string[]>;
   /** As `ReadSession.emails`, but nothing after `untilMs`. */
   emails(sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }>;
   /** Null only when Gmail says the message is gone. */
@@ -726,7 +738,10 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       },
       async gmailThread(threadId, sinceMs) {
         const data = await call(GMAIL_THREAD_TOOL, { user_id: "me", thread_id: threadId }, { shortened: true });
-        if (data !== SHORTENED) return { messages: parsed("gmail", () => threadMailFromData(data)), whole: true };
+        if (data !== SHORTENED) {
+          const messages = parsed("gmail", () => threadMailFromData(data));
+          return { messages, whole: messages.length === listIn(data, ["messages"])!.length };
+        }
         const [all, sent] = await Promise.all((["-in:drafts", "in:sent"] as const).map((folder) => gmailSearch(folder, sinceMs, GMAIL_PAGE * GMAIL_PAGES)));
         const found = new Map<string, ThreadMail>([...all!.emails, ...sent!.emails.map((email): ThreadMail => ({ ...email, sent: true }))].map((email) => [email.id, email]));
         return { messages: [...found.values()].filter((email) => email.threadId === threadId), whole: !all!.more && !sent!.more };
@@ -738,6 +753,11 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       async address() {
         const data = await call(GMAIL_PROFILE_TOOL, { user_id: "me" });
         return parsed("gmail", () => profileFromData(data));
+      },
+      async sendAs() {
+        const list = listIn(await call(GMAIL_SEND_AS_TOOL, { user_id: "me" }), ["sendAs"]);
+        if (!list) throw new SourceError("gmail", "the Gmail answer had no list of addresses");
+        return list.map((one) => flat(record(one)?.sendAsEmail)).filter(Boolean);
       },
       outlookEmails: async (sinceMs, limit) => (await outlookFolder("inbox", sinceMs, limit)).emails,
       outlookFolder,

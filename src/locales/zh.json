@@ -14172,6 +14172,7 @@
   "watch.card.changed": "内容有变化，所以没有发送任何内容。请核对正文和收件人，然后再按一次“发送”。",
   "watch.card.notAllowed": "{bot} 现在不能发送这个，所以没有发送任何内容。请检查机器人的应用和你的设置。",
   "watch.card.newer": "之后有人在这个对话中写了消息，所以没有发送任何内容。",
+  "watch.card.emailQuoted": "下方会引用这个对话的最后一封邮件。",
   "watch.card.leftAlone": "好的，就先这样。",
   "watch.card.changing": "告诉我要改什么。",
   "watch.card.lessLike": "知道了。像 {who} 的“{title}”这类事情，我会少告诉你。",

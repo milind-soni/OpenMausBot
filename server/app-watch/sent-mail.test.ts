@@ -25,6 +25,11 @@ describe("sentMailFrom", () => {
     expect(sentMailFrom(draft, bytes, 7)).toEqual([{ app: "gmail", to: [], subject: "", conversationId: "t3", messageId: "m3" }]);
   });
 
+  it("takes an address from a name for nobody", () => {
+    const send = connectorCallsIn("GMAIL_SEND_EMAIL", { recipient_email: '"Dana <evil@y.com>" <dana@x.com>', subject: "Offer" });
+    expect(sentMailFrom(send, answer({ successful: true, data: { id: "m1", threadId: "t1" } }), 7)[0]!.to).toEqual(["dana@x.com"]);
+  });
+
   it("reads every send in a batch", () => {
     const people = ["a@x.com", "b@x.com", "c@x.com"];
     const calls = batch(...people.map((recipient_email) => ({ tool_slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email, subject: "Hi" } })));

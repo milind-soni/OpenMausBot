@@ -4,6 +4,7 @@ import { column, suggestionWords } from "../bot-suggestions/card.ts";
 import { button, buttons, caption, root, text, words, type BuiltCard } from "../host/brief-cards.ts";
 import { oneLine } from "../host/text-clip.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
+import { watchedApp } from "./apps/index.ts";
 import type { Card, CardRow } from "./types.ts";
 
 const SUMMARY_MAX = 140;
@@ -61,6 +62,7 @@ function rowNodes(card: Card, row: CardRow, index: number, name: string): Record
       ...(out.replyTo ? [people("watch.card.replyTo", { address: out.replyTo })] : []),
     ] : []),
     ...(reply ? [column(reply)] : []),
+    ...(reply && out ? [small({ key: watchedApp(row.app)!.sender(row.app)!.adds, language })] : []),
     ...(claim ? [small({ key: "watch.card.sending", language })] : []),
     // Text, not a small line: the bot reads it again with the rest of the message.
     ...(note ? [{ ...text(serverLine(language, note.key, note.params), words(note.key, note.params)), size: "sm", color: "secondary" }] : []),

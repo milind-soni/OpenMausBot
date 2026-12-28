@@ -155,8 +155,7 @@ describe("the mail app", () => {
   });
 
   it("lists new mail for the hourly check, and says that its headers are not known", async () => {
-    expect(await mail.own(reads({ address: async () => "me@x.com" }), "gmail")).toEqual(["me@x.com"]);
-    expect(await mail.own(reads({}), "outlook")).toEqual([]);
+    expect(await mail.own(reads({}), "outlook")).toEqual({ own: [], whole: true });
     const asked: unknown[][] = [];
     const page = async (...args: unknown[]) => { asked.push(args); return { emails: [header("m1")], more: true }; };
     const found = await mail.since(reads({ emails: page }), "gmail", "ca_1", 1, 10, 9);
@@ -183,6 +182,29 @@ describe("who an answer goes to", () => {
 
   it("goes by the address, not by a name that looks like one", () => {
     expect(to({ from: "\"<bo@x.com>\" <eve@y.com>" })).toEqual({ to: ["eve@y.com"], cc: [] });
+  });
+
+  it("reads a quoted name with quotes and commas in it as a name", () => {
+    expect(to({ to: [String.raw`"x \", evil@y.com, \" y" <bo@x.com>`], cc: [String.raw`"Li \"<evil@y.com>\"" <li@x.com>`] })).toEqual({ to: ["dana@x.com", "bo@x.com"], cc: ["li@x.com"] });
+    expect(to({ cc: ['"open, bo@x.com, <li@x.com>'] })).toBeNull();
+  });
+
+  it("knows that googlemail.com is gmail.com", () => {
+    expect(to({ to: ["me@googlemail.com", "bo@x.com"] }, ["m.e@gmail.com"])).toEqual({ to: ["dana@x.com", "bo@x.com"], cc: [] });
+    expect(mail.mine("me@gmail.com", ["me@googlemail.com"])).toBe(true);
+  });
+
+  it("the person's own addresses are the profile's and the ones they send as, or the profile's alone when those cannot be read", async () => {
+    const session = { address: async () => "me@x.com", sendAs: async () => ["me@x.com", "Sales@x.com"] } as Partial<AppReads> as AppReads;
+    expect(await mail.own(session, "gmail")).toEqual({ own: ["me@x.com", "sales@x.com"], whole: true });
+    expect(await mail.own({ ...session, sendAs: async () => { throw new Error("not allowed"); } }, "gmail")).toEqual({ own: ["me@x.com"], whole: false });
+    await expect(mail.own({ ...session, address: async () => { throw new Error("down"); } }, "gmail")).rejects.toThrow("down");
+  });
+
+  it("only what is surely refused before sending counts as refused", () => {
+    const { refused } = mail.sender("gmail")!;
+    for (const text of ["Invalid thread_id value", "400 INVALID_ARGUMENT", "Invalid argument: to", "Requested entity was not found.", "Thread abc not found", "403 Forbidden", "HTTP 401", "Error code: 429, rate limit", "Insufficient Permission", "PERMISSION_DENIED"]) expect(refused(text), text).toBe(true);
+    for (const text of ["Request timed out (504)", "500 Internal error", "Bad gateway: 403 from upstream", "Something went wrong", "", "socket hang up", "429 but the deadline was exceeded", "id 14290 failed"]) expect(refused(text), text).toBe(false);
   });
 
   it("is nobody when an address cannot be read, none is left, or there are too many to show", () => {

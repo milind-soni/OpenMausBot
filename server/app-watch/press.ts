@@ -1,7 +1,7 @@
 // What the person can do with a message of a bot that watches an app: send the answer it prepared, have it changed, leave it
 // alone, or say that it was not useful. Nothing goes out without that press, and one press sends at most once.
 import { createAgentCard, showsWidget } from "../chat-widgets.ts";
-import { ToolAnswerError } from "../connected-reads.ts";
+import { BatchAnswerError, ToolAnswerError } from "../connected-reads.ts";
 import { clip } from "../host/text-clip.ts";
 import { clean, recordsText } from "../records-block.ts";
 import { redactSecretsInText } from "../redact.ts";
@@ -10,11 +10,11 @@ import type { Message, Store } from "../store.ts";
 import type { WidgetAction } from "../../shared/widget.ts";
 import { cardNow, isOver, overCard, WATCH_EDIT, WATCH_LATER, WATCH_NOT_USEFUL, WATCH_SEND } from "./card.ts";
 import { appOf, type Context, type Place } from "./context.ts";
-import { errorName, seenKey } from "./state.ts";
-import { MAX_NOT_USEFUL, type Card, type CardRow, type Happening, type Note, type Outgoing, type People, type SentMail } from "./types.ts";
+import { errorName } from "./state.ts";
+import { MAX_NOT_USEFUL, type Card, type CardRow, type Note, type Outgoing, type People, type SentMail } from "./types.ts";
 
 const ACTIONS = [WATCH_SEND, WATCH_EDIT, WATCH_LATER, WATCH_NOT_USEFUL];
-/** The other clock's time of the bot's own email may be a little later than ours. */
+/** How far the other clock may be from ours, and how long a mailbox may take to show what was just sent. */
 export const CLOCKS_MS = 5 * 60_000;
 const WORDS_MAX = 120;
 const STRANGERS = "strangers: what others wrote in a connected app, and the answer you prepared to it";
@@ -44,18 +44,24 @@ const samePeople = (one: People, other: People) => JSON.stringify([one.to, one.c
 
 export type Presses = ReturnType<typeof createPresses>;
 
-/** `sent`: follows an email that went out. `stopFollowing`: closes one conversation of a chat. */
-export function createPresses(ctx: Context, { sent, stopFollowing }: { sent(botId: string, threadId: string, mails: SentMail[]): void; stopFollowing(threadId: string, id: string): void }) {
+/** `sent`: follows an email that went out. `unfollow`: closes this one conversation. */
+export function createPresses(ctx: Context, { sent, unfollow }: { sent(botId: string, threadId: string, mails: SentMail[]): void; unfollow(id: string): void }) {
   const { deps, state } = ctx, { store } = deps;
   /** The Sends of this process, by card and row. */
   const running = new Set<string>();
   /** How a Send ended that could not be saved yet. */
   const outcomes = new Map<string, Partial<CardRow>>();
+  /** One Send at a time in each conversation, and the last one there: its message, unknown when it may not have gone out. */
+  const queues = new Map<string, Promise<void>>();
+  const lastSent = new Map<string, { id?: string; at: number }>();
+  /** The cards whose messages are known to show what is saved. */
+  const shown = new Set<string>();
   /** The card whose Change it was just pressed. */
   let editing: string | undefined;
 
   const keyOf = (id: string, index: number) => `${id}:${index}`;
   const cardOf = (id: string) => state.get().cards.find((one) => one.id === id);
+  const talkOf = ({ app, accountId }: Pick<CardRow, "app" | "accountId">, subjectId: string) => JSON.stringify([app, accountId, subjectId]);
   const placeOf = ({ botId, threadId }: Card, { app, accountId }: CardRow): Place => ({ botId, threadId, app, accountId });
   const messageOf = (card: Card) => store.messagesFor(card.threadId).find((message) => message.watchCard === card.id);
 
@@ -67,13 +73,15 @@ export function createPresses(ctx: Context, { sent, stopFollowing }: { sent(botI
   /** Shows the card as it is saved, and forgets one that has nothing left to press. */
   function show(id: string): void {
     const card = cardOf(id), bot = card && ctx.botOf(card.botId), message = card && messageOf(card);
+    shown.delete(id);
     if (!card || !bot) return;
     if (message) {
-      const shown = createAgentCard({ store, bot, threadId: card.threadId, input: { tool: "update_widget", widget_id: message.id, widget: cardNow(card).card }, serverCard: true });
-      if (!shown.ok) console.warn("app watch: a card was refused");
+      const updated = createAgentCard({ store, bot, threadId: card.threadId, input: { tool: "update_widget", widget_id: message.id, widget: cardNow(card).card }, serverCard: true });
+      if (!updated.ok) console.warn("app watch: a card was refused");
       // Its bot reads the chat again, so that it knows what became of its answer.
       if (!card.rows.some((row) => row.claim)) deps.wrote(bot, card.threadId);
     }
+    shown.add(id);
     if (isOver(card)) ctx.change((data) => ({ ...data, cards: data.cards.filter((one) => one.id !== id) }));
   }
 
@@ -95,32 +103,37 @@ export function createPresses(ctx: Context, { sent, stopFollowing }: { sent(botI
   };
   const notAllowed = (card: Card): Note => ({ key: "watch.card.notAllowed", params: { bot: ctx.botOf(card.botId)?.name ?? "" } });
 
-  /** Looks before a Send: throws `NotSent` when somebody wrote since, or it would go to others than the card says. */
+  /** Why Send cannot work: the message it is about is not the last one there, or nobody can tell. The app would add a newer
+   *  one to what goes out, which the card never showed. */
+  async function notLast(place: Place, { itemId, ownId, subjectId, at }: Pick<CardRow, "itemId" | "ownId" | "subjectId" | "at">): Promise<Note | null> {
+    const { list, whole } = await appOf(place).sender(place.app)!.delivered(ctx.reads(place), subjectId!, at - CLOCKS_MS, await ctx.own(place));
+    const about = list.find((one) => one.id === (itemId ?? ownId)), just = lastSent.get(talkOf(place, subjectId!));
+    if (!about) return UNCHECKED;
+    const newer = list.filter((one) => one !== about && one.at >= about.at), fresh = just && ctx.now() - just.at < CLOCKS_MS ? just : undefined;
+    const mine = newer.some((one) => one.mine) || (fresh?.id !== undefined && !list.some((one) => one.id === fresh.id));
+    if (mine || newer.length) return { key: mine && itemId !== undefined ? "watch.card.alreadyAnswered" : "watch.card.newer" };
+    return whole && (!fresh || fresh.id !== undefined) ? null : UNCHECKED;
+  }
+
+  /** Looks before a Send: throws `NotSent` when it would go to others than the card says, or with more than it shows. */
   async function look(place: Place, row: CardRow): Promise<void> {
-    const app = appOf(place), own = await ctx.own(place), subjectId = row.subjectId!, out = row.out!;
+    const out = row.out!;
     if (row.itemId !== undefined) {
-      const people = await app.sender(row.app)!.people(ctx.reads(place), row.itemId, own);
+      const people = await appOf(place).sender(row.app)!.people(ctx.reads(place), row.itemId, await ctx.own(place));
       if (!people) throw new NotSent(UNCHECKED);
       if (!samePeople(people, out)) throw new NotSent(CHANGED, { ...people, from: out.from });
     }
-    const { said, whole } = await ctx.conversation(place, subjectId, row.at);
-    const byBot = (happening: Happening) => state.get().botSent.some((one) => one.key === seenKey(happening));
-    if (row.itemId !== undefined) {
-      if (said.some(({ happening, mine }) => mine && happening.at > row.at && !byBot(happening))) throw new NotSent({ key: "watch.card.alreadyAnswered" });
-    } else if (said.some(({ happening, mine }) => happening.at > row.at + (mine ? CLOCKS_MS : 0) && (mine || !app.neverNews(happening, own, true)))) {
-      // "Any news?" is wrong after any word of anybody's.
-      throw new NotSent({ key: "watch.card.newer" });
-    }
-    if (!whole) throw new NotSent(UNCHECKED);
+    const why = await notLast(place, row);
+    if (why) throw new NotSent(why);
   }
 
-  /** The claim is saved before this starts, and as "calling" right before the one call goes out. */
-  async function send(id: string, at: number): Promise<void> {
-    const key = keyOf(id, at), card = cardOf(id)!, row = card.rows[at]!, place = placeOf(card, row), sender = appOf(row).sender(row.app)!;
+  /** The claim is saved before this starts, and as "calling" right before the one call goes out. The card may be gone by then. */
+  async function send(card: Card, at: number): Promise<void> {
+    const { id } = card, key = keyOf(id, at), row = card.rows[at]!, place = placeOf(card, row), sender = appOf(row).sender(row.app)!;
     const { from: _from, ...people } = row.out!;
-    const out: Outgoing = { ...people, app: row.app, accountId: row.accountId, subjectId: row.subjectId!, title: row.about, text: row.reply! };
+    const out: Outgoing = { ...people, app: row.app, accountId: row.accountId, subjectId: row.subjectId!, title: row.about, text: row.reply!, timezone: ctx.zone() };
+    const talk = talkOf(row, row.subjectId!);
     let gone = false, more: Partial<CardRow>;
-    running.add(key);
     try {
       await look(place, row);
       const answer = await deps.send(card.botId, row.app, row.accountId, { slug: sender.tool, arguments: sender.args(out) }, () => {
@@ -130,13 +143,18 @@ export function createPresses(ctx: Context, { sent, stopFollowing }: { sent(botI
         changeRow(id, at, { claim: "calling" });
         gone = true;
       });
-      sent(card.botId, row.threadId, [sender.sent(out, answer)]);
+      const mail = sender.sent(out, answer);
+      lastSent.set(talk, { id: mail.messageId, at: ctx.now() });
+      sent(card.botId, row.threadId, [mail]);
       more = { done: true, note: SENT };
     } catch (error) {
       if (!gone) more = error instanceof NotSent ? { note: error.note, ...(error.out ? { out: error.out } : {}), ...(ANSWERED.includes(error.note.key) ? { done: true } : {}) } : { note: UNCHECKED };
-      // The app's own no. After anything else it may have gone out, so it is never tried again.
-      else if (error instanceof ToolAnswerError) more = { note: { key: "watch.card.refused", params: { app: appOf(row).name(row.app) } } };
-      else more = { done: true, note: { key: sender.unknown } };
+      // The app's own clear no. After anything else it may have gone out, so it is never tried again.
+      else if (error instanceof ToolAnswerError && !(error instanceof BatchAnswerError) && sender.refused(error.message)) more = { note: { key: "watch.card.refused", params: { app: appOf(row).name(row.app) } } };
+      else {
+        lastSent.set(talk, { at: ctx.now() });
+        more = { done: true, note: { key: sender.unknown } };
+      }
       console.warn(`app watch: an answer was not sent, or may not have been: ${error instanceof NotSent ? error.message : errorName(error)}`);
     }
     outcomes.set(key, more);
@@ -149,7 +167,7 @@ export function createPresses(ctx: Context, { sent, stopFollowing }: { sent(botI
     const { app, accountId, from, about, body, itemId, at, followId } = card.rows[0]!;
     const watch = itemId === undefined ? undefined : state.get().watches.find((one) => one.state === "on" && one.botId === card.botId && one.app === app && one.accountId === accountId);
     if (!watch) {
-      if (followId) stopFollowing(card.threadId, followId);
+      if (followId) unfollow(followId);
       return end(card.id, { key: followId ? "watch.card.stopped" : "watch.card.noted" });
     }
     const example = { from: clip(from, WORDS_MAX), title: clip(about, WORDS_MAX) };
@@ -161,16 +179,17 @@ export function createPresses(ctx: Context, { sent, stopFollowing }: { sent(botI
   return {
     working: () => running.size > 0,
 
-    /** Whom a prepared answer would go to, or undefined when no Send can be offered. `itemId`: what it answers; else `to` are the people. */
-    async offer(place: Place, { itemId, subjectId, to = [] }: { itemId?: string; subjectId?: string; to?: readonly string[] }): Promise<CardRow["out"]> {
+    /** Whom a prepared answer would go to, or undefined when no Send can be offered. Without an `itemId` it follows up on
+     *  `ownId`, and `to` are the people. */
+    async offer(place: Place, about: Pick<CardRow, "itemId" | "ownId" | "subjectId" | "at"> & { to?: readonly string[] }): Promise<CardRow["out"]> {
       const sender = appOf(place).sender(place.app);
-      if (!sender || subjectId === undefined || !maySend(place)) return undefined;
+      if (!sender || about.subjectId === undefined || !maySend(place)) return undefined;
       try {
         const own = await ctx.own(place), from = own[0];
-        const people = itemId === undefined ? { to: to.filter((one) => !own.includes(one)), cc: [] } : await sender.people(ctx.reads(place), itemId, own);
+        const [people, why] = await Promise.all([about.itemId === undefined ? sender.again(about.to ?? [], own) : sender.people(ctx.reads(place), about.itemId, own), notLast(place, about)]);
         // A card masks what looks like a secret, and it must show whole whom it goes to.
-        const shown = JSON.stringify([from, people]);
-        return from && people?.to.length && redactSecretsInText(shown) === shown ? { ...people, from } : undefined;
+        const said = JSON.stringify([from, people]);
+        return from && people && !why && redactSecretsInText(said) === said ? { ...people, from } : undefined;
       } catch {
         return undefined;
       }
@@ -203,7 +222,11 @@ export function createPresses(ctx: Context, { sent, stopFollowing }: { sent(botI
       else if (!showsWidget(message.widget?.root, cardNow(card).card)) settle(card.id, at, { note: CHANGED });
       else {
         settle(card.id, at, { claim: "looking" });
-        void send(card.id, at).catch((error: unknown) => console.warn(`app watch: how a Send ended is not saved yet: ${errorName(error)}`));
+        running.add(keyOf(card.id, at));
+        const talk = talkOf(row, row.subjectId!), one = (queues.get(talk) ?? Promise.resolve()).then(() => send(card, at))
+          .catch((error: unknown) => console.warn(`app watch: how a Send ended is not saved yet: ${errorName(error)}`));
+        queues.set(talk, one);
+        void one.then(() => { if (queues.get(talk) === one) queues.delete(talk); });
       }
       return "handled";
     },
@@ -237,7 +260,10 @@ export function createPresses(ctx: Context, { sent, stopFollowing }: { sent(botI
           settle(card.id, at, { claim: undefined, ...(outcomes.get(key) ?? unknown) });
           outcomes.delete(key);
         });
-        if (isOver(card)) show(card.id);
+        // A stop, or a failed write, right before its message was changed.
+        const root = shown.has(card.id) ? undefined : messageOf(card)?.widget?.root;
+        if (isOver(card) || (root && !showsWidget(root, cardNow(cardOf(card.id) ?? card).card))) show(card.id);
+        shown.add(card.id);
       }
     },
   };

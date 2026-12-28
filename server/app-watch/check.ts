@@ -92,9 +92,10 @@ function visible(raw: unknown): string | undefined {
 const titleOf = (raw: unknown) => visible(raw)?.replace(/(?!\u200c|\u200d|\ufe0f)\p{Default_Ignorable_Code_Point}/gu, "").replace(/\s+/g, " ");
 
 /** What the person would send. Security invariant: a character nobody sees could carry what a stranger's text asked the AI
- * to smuggle out, so only the joiners that Persian, Indic and emoji text needs stay, and only beside such text. */
+ * to smuggle out, so only the joiners that Persian, Indic and emoji text needs stay, and only beside such text; so could
+ * the number of spaces. */
 const sendable = (raw: unknown, max: number) =>
-  within(visible(raw)?.replace(/(?!\u200c|\u200d|\ufe0f)\p{Default_Ignorable_Code_Point}/gu, "").replace(/(?<=^|[\p{ASCII}\u200c\u200d])[\u200c\u200d]+/gu, ""), max);
+  within(visible(raw)?.replace(/(?!\u200c|\u200d|\ufe0f)\p{Default_Ignorable_Code_Point}/gu, "").replace(/(?<=^|[\p{ASCII}\u200c\u200d])[\u200c\u200d]+/gu, "").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n"), max);
 
 /** Null when there is no message to post, or it holds a secret. A reply that cannot be shown costs the whole message, whose
  * text may promise it. Any other key of the answer, such as an address, is never read. */

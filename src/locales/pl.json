@@ -9144,6 +9144,7 @@
   "watch.card.changed": "Coś się tu zmieniło, więc nic nie zostało wysłane. Sprawdź treść i odbiorców, a potem ponownie naciśnij „Wyślij”.",
   "watch.card.notAllowed": "{bot} nie może tego teraz wysłać, więc nic nie zostało wysłane. Sprawdź aplikacje bota i swoje ustawienia.",
   "watch.card.newer": "Od tego czasu ktoś napisał w tej rozmowie, więc nic nie zostało wysłane.",
+  "watch.card.emailQuoted": "Pod spodem jest cytowany ostatni e-mail z tej rozmowy.",
   "watch.card.leftAlone": "Dobrze, zostawiam to.",
   "watch.card.changing": "Powiedz mi, co zmienić.",
   "watch.card.lessLike": "Rozumiem. Będę rzadziej pisać o sprawach takich jak „{title}” od: {who}.",

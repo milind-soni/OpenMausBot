@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { localDate } from "../host/check-plan.ts";
 import { cardNow, isOver } from "./card.ts";
 import { readQuiet } from "./check.ts";
-import { appOf, rowOf, sameAccount, type Context } from "./context.ts";
+import { appOf, onlyMine, rowOf, sameAccount, type Context } from "./context.ts";
 import { awake, nextMorning, quietAt } from "./hours.ts";
 import { quietPrompt } from "./prompts.ts";
 import { CLOCKS_MS, type Presses } from "./press.ts";
@@ -84,12 +84,12 @@ async function offer(ctx: Context, prepare: Presses["offer"], botId: string, rea
   const texts = answer ? readQuiet(answer, quiet.length) : [];
   const last: Round = { since: lookedAt - CLOCKS_MS, lists: new Map() };
   const after = await Promise.all(quiet.map((one) => look(one, last).catch(() => one)));
-  const rows = await Promise.all(quiet.map((one, i) => ({ one, text: texts[i] })).filter((_, i) => after[i]).map(async ({ one, text }) => ({ one, text, out: text ? await prepare(one, one) : undefined })));
+  const rows = await Promise.all(quiet.map((one, i) => ({ one, text: texts[i] })).filter((_, i) => after[i]).map(async ({ one, text }) => ({ one, text, out: text ? await prepare(one, { ownId: one.itemId, subjectId: one.subjectId, at: one.startedAt, to: one.to }) : undefined })));
   if (!rows.length || !holds(rows.map(({ one }) => one))) return;
   const card: Card = {
     id: randomUUID(), botId, threadId: rows[0]!.one.threadId, postedAt: ctx.now(), language: ctx.deps.language(),
-    rows: rows.map(({ one: { id: followId, threadId, app, accountId, subjectId, startedAt, to, title: about }, text, out }, i): CardRow =>
-      ({ threadId, app, accountId, followId, subjectId, at: startedAt, ...named(ctx, rows[i]!.one), from: to[0] ?? "", about, body: "", reply: text, out })),
+    rows: rows.map(({ one: { id: followId, itemId: ownId, threadId, app, accountId, subjectId, startedAt, to, title: about }, text, out }, i): CardRow =>
+      ({ threadId, app, accountId, followId, ownId, subjectId, at: startedAt, ...named(ctx, rows[i]!.one), from: to[0] ?? "", about, body: "", reply: text, out })),
   };
   ctx.post(card, cardNow(card), false, { items: [], answered: [], offered: rows.map(({ one }) => one.id) }, isOver(card) ? undefined : card);
 }
@@ -102,7 +102,7 @@ const named = (ctx: Context, one: Followed) =>
 async function stillQuiet(ctx: Context, take: Take, one: Followed, round: Round): Promise<Followed | "unknown" | null> {
   const update = (more: Partial<Followed>) => ctx.change((data) => ({ ...data, followed: data.followed.map((other) => (other.id === one.id ? { ...other, ...more } : other)) }));
   const own = await ctx.own(one);
-  if (one.to.length && one.to.every((address) => own.includes(address))) {
+  if (onlyMine(one.app, one.to, own)) {
     update({ closed: true });
     return null;
   }

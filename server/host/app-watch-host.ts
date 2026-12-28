@@ -111,7 +111,8 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
     },
     reads: (botId, app, account) => createConnectedReads({
       relay: async (payload, session, signal) => {
-        if (!mayUse(botId, app, account)) throw new Error("this bot may not read this account any more");
+        const tools = (payload as { params?: { arguments?: { tools?: { tool_slug: string }[] } } }).params?.arguments?.tools ?? [];
+        if (![undefined, ...tools.map((one) => one.tool_slug)].every((tool) => mayUse(botId, app, account, tool))) throw new Error("this bot may not read this account any more");
         return deps.relay(payload, session, signal);
       },
     }).session(botId, { [app]: account }),

@@ -15120,6 +15120,7 @@
   "watch.card.changed": "Algo mudou aqui, então nada foi enviado. Confira o texto e os destinatários e toque em “Enviar” de novo.",
   "watch.card.notAllowed": "{bot} não pode enviar isto agora, então nada foi enviado. Confira os apps do bot e suas configurações.",
   "watch.card.newer": "Alguém escreveu nesta conversa desde então, então nada foi enviado.",
+  "watch.card.emailQuoted": "O último e-mail desta conversa é citado abaixo.",
   "watch.card.leftAlone": "Tudo bem, vou deixar assim.",
   "watch.card.changing": "Diga o que devo mudar.",
   "watch.card.lessLike": "Entendi. Vou avisar menos sobre coisas como “{title}” de {who}.",

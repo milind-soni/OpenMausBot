@@ -1,5 +1,5 @@
 import { GMAIL_APP, GMAIL_NEW_MESSAGE } from "../../../shared/app-triggers.ts";
-import { addressEntries, addressIn, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL, type EmailHeader, type ReplyHeaders, type ThreadMail } from "../../connected-reads.ts";
+import { addressesOf, addressIn, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL, type EmailHeader, type ReplyHeaders, type ThreadMail } from "../../connected-reads.ts";
 import { bodyText } from "../../email-code.ts";
 import { automatedSender } from "../../host/check-plan.ts";
 import { clip } from "../../host/text-clip.ts";
@@ -36,25 +36,35 @@ export function mailFacts(headers: readonly unknown[]): { bulk: boolean; automat
 const PEOPLE_MAX = 50;
 const PEOPLE_CHARS = 1_900;
 
-/** Without a tag ("me+offers@"), and at Gmail without dots: the same mailbox. */
+/** Without a tag ("me+offers@"), and at Gmail without dots and under one name: the same mailbox. */
 function mailbox(address: string): string {
-  const [name, host] = address.split("@") as [string, string], plain = name.split("+")[0]!;
-  return `${/^(?:gmail|googlemail)\.com$/.test(host) ? plain.replaceAll(".", "") : plain}@${host}`;
+  const [name, host] = address.toLowerCase().split("@") as [string, string], plain = name.split("+")[0]!;
+  return /^(?:gmail|googlemail)\.com$/.test(host) ? `${plain.replaceAll(".", "")}@gmail.com` : `${plain}@${host}`;
+}
+const isOneOf = (address: string, list: readonly string[]) => address !== "" && list.some((one) => mailbox(one) === mailbox(address));
+
+/** These people without the person's `own` addresses; null when nobody is left, or more than a card shows whole. */
+function peopleOf(to: readonly string[], cc: readonly string[], own: readonly string[]): People | null {
+  const theirs = (list: readonly string[], but: readonly string[] = []) => [...new Set(list)].filter((one) => !isOneOf(one, own) && !but.includes(one));
+  const people = theirs(to), copied = theirs(cc, people);
+  if (!people.length || people.length + copied.length > PEOPLE_MAX || [people, copied].some((list) => list.join(", ").length > PEOPLE_CHARS)) return null;
+  return { to: people, cc: copied };
 }
 
 /** Security invariant: who an answer goes to comes from these headers alone, without the person's `own` addresses. Null
- *  when an address in them cannot be read, since the answer would silently miss somebody, or when nobody is left. */
+ *  when an address in them cannot be read, since the answer would silently miss somebody. */
 export function replyRecipients({ from, replyTo, to, cc }: ReplyHeaders, own: readonly string[]): People | null {
-  const mine = own.map((one) => mailbox(one.toLowerCase()));
-  // The last one in angle brackets: a name before it may be made to look like an address.
-  const read = (entries: readonly string[]) => entries.filter((one) => one.includes("@")).map((one) => addressIn(/<([^<>]*)>\s*$/.exec(one)?.[1] ?? one));
-  const asked = read(addressEntries(replyTo ?? "")), sender = read([from]), others = read(to), copies = read(cc);
-  if (!sender.length || [asked, sender, others, copies].flat().includes("")) return null;
-  const theirs = (list: readonly string[], but: readonly string[] = []) => [...new Set(list)].filter((one) => !mine.includes(mailbox(one)) && !but.includes(one));
-  const people = theirs([...(asked.length ? asked : sender), ...others]), copied = theirs(copies, people);
-  if (!people.length || people.length + copied.length > PEOPLE_MAX || [people, copied].some((list) => list.join(", ").length > PEOPLE_CHARS)) return null;
-  return { to: people, cc: copied, ...(asked.length && asked.join() !== sender.join() ? { replyTo: asked.join(", ") } : {}) };
+  const asked = addressesOf(replyTo ?? ""), sender = addressesOf(from), others = addressesOf(...to), copies = addressesOf(...cc);
+  if (sender.length !== 1 || [asked, sender, others, copies].flat().includes("")) return null;
+  const people = peopleOf([...(asked.length ? asked : sender), ...others], copies, own);
+  return people && { ...people, ...(asked.length && asked.join() !== sender.join() ? { replyTo: asked.join(", ") } : {}) };
 }
+
+const isMine = (message: ThreadMail, own: readonly string[]) => message.sent === true || isOneOf(addressIn(message.from), own);
+
+/** An error that names one of these may have come after the email went out, whatever else it says. */
+const UNSURE = /time[ds]?[ -]?out|deadline|gateway|\b5\d\d\b|internal|unavailable|network|hang up|abort|\breset\b|ECONN/i;
+const REFUSED = /\b(?:401|403|429)\b|\binvalid[ _](?:argument|request|parameter|value|thread|recipient|to header|cc header)|requested entity was not found|\bthread\b.*\bnot found|\binsufficient (?:permission|authentication scope)|\bpermission[ _]denied\b/i;
 
 const gmailSender: Sender = {
   tool: "GMAIL_REPLY_TO_THREAD",
@@ -62,12 +72,23 @@ const gmailSender: Sender = {
     const headers = await reads.replyHeaders(itemId);
     return headers && replyRecipients(headers, own);
   },
-  args: ({ subjectId, to: [first, ...rest], cc, text }) => ({ user_id: "me", thread_id: subjectId, recipient_email: first, extra_recipients: rest, cc, message_body: text, is_html: false }),
+  again: (to, own) => peopleOf(to, [], own),
+  async delivered(reads, subjectId, since, own) {
+    const { messages, whole } = await reads.gmailThread(subjectId, since), list = messages.filter((message) => !message.draft);
+    // One without a time could be the newest.
+    return { list: list.map((message) => ({ id: message.id, at: message.at, mine: isMine(message, own) })), whole: whole && list.every((message) => message.at > 0) };
+  },
+  // Gmail quotes the thread's last message below this, and would add the signature without a word.
+  args: ({ subjectId, to: [first, ...rest], cc, text, timezone }) => ({
+    user_id: "me", thread_id: subjectId, recipient_email: first, extra_recipients: rest, cc, message_body: text, is_html: false, include_signature: false, timezone,
+  }),
   sent({ accountId, subjectId, to, cc, title }, answer) {
     const { conversationId = subjectId, messageId } = mailIds(answer);
     return { app: "gmail", account: accountId, to: [...to, ...cc], subject: title, conversationId, ...(messageId ? { messageId } : {}) };
   },
+  refused: (error) => REFUSED.test(error) && !UNSURE.test(error),
   unknown: "watch.card.emailUnknown",
+  adds: "watch.card.emailQuoted",
 };
 
 const listed = (email: EmailHeader, app: string, accountId: string): Happening => ({
@@ -122,14 +143,14 @@ export const mail: WatchedApp = {
   },
   neverNews(happening, own, followed) {
     const from = addressIn(happening.from);
-    if (from && own.some((one) => one.toLowerCase() === from)) return true;
+    if (isOneOf(from, own)) return true;
     if (!BOUNCE_SENDER.test(from) && answersItself(happening)) return true;
     // A list or no-reply sender in a followed conversation can be the answer, or the bounce.
     return !followed && (happening.bulk === true || automatedSender(happening.from));
   },
   answers: (happening, followed) => {
     const subject = subjectKey(happening.title);
-    return subject !== "" && subject === subjectKey(followed.title) && followed.to.includes(addressIn(happening.from));
+    return subject !== "" && subject === subjectKey(followed.title) && isOneOf(addressIn(happening.from), followed.to);
   },
   matters: {
     now: "Needs an answer, a deadline, money, an answer to an email a bot sent",
@@ -146,7 +167,13 @@ export const mail: WatchedApp = {
   sender: (app) => (app === GMAIL_APP ? gmailSender : null),
   redraft: (app) => (app === GMAIL_APP ? "a Gmail draft in the same thread, to the same people, so the person gets a card to send it from" : "text in this chat"),
   // Outlook's own address is not read: its sent folder tells what the person wrote.
-  own: async (reads, app) => (app === GMAIL_APP ? [await reads.address()] : []),
+  async own(reads, app) {
+    if (app !== GMAIL_APP) return { own: [], whole: true };
+    // A bot may lack the tool for the others, and none of its other work needs them.
+    const [address, others] = await Promise.all([reads.address(), reads.sendAs().catch(() => null)]);
+    return { own: [...new Set([address, ...others ?? []].map((one) => one.toLowerCase()))], whole: others !== null };
+  },
+  mine: isOneOf,
   async read(reads, { app, itemId }) {
     const whole = await (app === GMAIL_APP ? reads.gmailMail(itemId) : reads.outlookMail(itemId));
     return whole && { body: bodyText(whole.body), ...(whole.headers.length ? mailFacts(whole.headers) : {}) };
@@ -160,9 +187,8 @@ export const mail: WatchedApp = {
       return { said: [...here(inbox.emails, false), ...here(sent.emails, true)], whole: !missing(inbox) && !missing(sent) };
     }
     const { messages, whole } = await reads.gmailThread(subjectId, since);
-    const isMine = (message: ThreadMail) => message.sent === true || own.includes(addressIn(message.from));
     const all = await Promise.all(messages.filter((message) => !message.draft).map(async (message) => {
-      const mine = isMine(message);
+      const mine = isMine(message, own);
       return said(message, mine, message.headers ?? (mine && message.at > since ? (await reads.gmailMail(message.id))?.headers : undefined));
     }));
     return { said: all.filter(({ happening, mine }) => !(mine && answersItself(happening))), whole };

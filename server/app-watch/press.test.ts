@@ -1,9 +1,17 @@
 // What the person does with a message: Send above all, which must go to the right people, as shown, and at most once.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { widgetActions } from "../../shared/widget.ts";
-import { ToolAnswerError } from "../connected-reads.ts";
+import { parseWidgetInput, widgetActions } from "../../shared/widget.ts";
+import { BatchAnswerError, ToolAnswerError } from "../connected-reads.ts";
+import { cardNow, watchWords } from "./card.ts";
 import { at, GUEST, ME, world, type Mail, type World } from "./testing/world.ts";
+
+/** New cards are refused while `now`. */
+const refused = vi.hoisted(() => ({ now: false }));
+vi.mock("../chat-widgets.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../chat-widgets.ts")>();
+  return { ...real, createAgentCard: (args: { input: { tool: string } }) => (refused.now && args.input.tool === "show_widget" ? { ok: false, status: 400, error: "refused" } : real.createAgentCard(args as never)) };
+});
 
 let w: World;
 beforeEach(() => {
@@ -18,6 +26,8 @@ const UNKNOWN = "It may have gone out. Look in your Sent mail.";
 const UNCHECKED = "I couldn't check this conversation, so nothing was sent. Try again.";
 const CHANGED = "This has changed, so nothing was sent. Check it and who it goes to, then press Send again.";
 const NOT_ALLOWED = "Mailer may not send this now, so nothing was sent. Check its apps and your settings.";
+const auto = [{ name: "Auto-Submitted", value: "auto-replied" }];
+const QUOTED = "The last email in this conversation is quoted below it.";
 const ALL = ["Send", "Change it", "Not now", "Not useful"];
 
 /** An email came in and its message is in the chat. */
@@ -55,7 +65,7 @@ describe("Send", () => {
     expect([w.buttons(CHAT), await send()]).toEqual([ALL, "handled"]);
     expect(w.sends).toEqual([{
       botId: "mailer", accountId: "ca_1", slug: "GMAIL_REPLY_TO_THREAD",
-      args: { user_id: "me", thread_id: "t1", recipient_email: "dana@x.com", extra_recipients: ["bo@x.com"], cc: ["li@x.com"], message_body: "Thanks for Offer.", is_html: false },
+      args: { user_id: "me", thread_id: "t1", recipient_email: "dana@x.com", extra_recipients: ["bo@x.com"], cc: ["li@x.com"], message_body: "Thanks for Offer.", is_html: false, include_signature: false, timezone: "Europe/Berlin" },
     }]);
     expect([last(), w.buttons(CHAT), w.saved().cards]).toEqual(["Sent", [], []]);
   });
@@ -122,12 +132,58 @@ describe("Send", () => {
     expect([w.sends, last(), w.buttons(CHAT)]).toEqual([[], "You already answered this.", []]);
   });
 
-  it("still goes out when only a bot wrote in that conversation since", async () => {
+  it("says that the email it answers is quoted below it, as the app does", async () => {
+    await told();
+    expect(w.small(CHAT)).toContain(QUOTED);
+  });
+
+  const SINCE = "Somebody wrote in this conversation since, so nothing was sent.", ALREADY = "You already answered this.";
+  it.each<[string, string, () => unknown]>([
+    ["the bot", ALREADY, () => w.send("mailer", CHAT, "t1")],
+    ["the person's automatic answer", ALREADY, () => w.mail("Away", { threadId: "t1", from: ME, folder: "sent", headers: auto })],
+    ["a colleague, only to the person", SINCE, () => w.mail("Private", { threadId: "t1", from: "Bo <bo@x.com>" })],
+    ["the other side's automatic answer", SINCE, () => w.mail("Away", { threadId: "t1", headers: auto })],
+  ])("is not sent once anything newer is there, since the app would quote that: from %s", async (_who, note, write) => {
     await told();
     w.time("10:20");
-    await w.send("mailer", CHAT, "t1");
+    await write();
     await send();
-    expect([w.sends.length, last()]).toEqual([1, "Sent"]);
+    expect([w.sends, last(), w.buttons(CHAT)]).toEqual([[], note, []]);
+  });
+
+  it("a draft in the conversation does not stop it", async () => {
+    await told();
+    w.mail("Re: Offer", { threadId: "t1", from: ME, folder: "drafts", at: Date.now() + 1_000 });
+    await send();
+    expect(w.sends).toHaveLength(1);
+  });
+
+  it("is not sent when the email it answers is gone", async () => {
+    const mail = await told();
+    mail.threadId = "elsewhere";
+    await send();
+    expect([w.sends, last()]).toEqual([[], UNCHECKED]);
+  });
+
+  it("is not offered when something newer is there already", async () => {
+    w.watcher();
+    const mail = w.arrive("Offer", { threadId: "t1" });
+    w.mail("Private", { threadId: "t1", from: "Bo <bo@x.com>", at: mail.at + 1_000 });
+    await w.seconds(10);
+    expect(w.buttons(CHAT)).toEqual(["Change it", "Not now", "Not useful"]);
+    expect(w.small(CHAT)).not.toContain(QUOTED);
+  });
+
+  it("the person's other addresses never get it, and it goes on when they cannot be read", async () => {
+    w.aliases = ["Sales@x.com"];
+    await told("Offer", { people: { to: [ME, "sales@x.com", "bo@x.com"] } });
+    expect(w.small(CHAT)).toContain("To: dana@x.com, bo@x.com");
+    w.end();
+    w = world();
+    w.down.add("aliases");
+    await told();
+    await send();
+    expect(w.sends).toHaveLength(1);
   });
 
   it.each(["thread", "headers", "older mail"])("is not sent when the look before it fails (%s), and can be tried again", async (read) => {
@@ -195,11 +251,103 @@ describe("Send", () => {
     expect([w.sends.length, last()]).toEqual([1, UNKNOWN]);
   });
 
-  it("what the app refused was not sent, and can be tried again", async () => {
+  it("what the app clearly refused was not sent, and can be tried again", async () => {
     await told();
     w.onSend = () => { throw new ToolAnswerError("Invalid thread"); };
+    w.lag = true;
     await send();
     expect([last(), w.buttons(CHAT)]).toEqual(["Gmail refused it, so nothing was sent. Try again.", ALL]);
+  });
+
+  it.each([
+    ["ran out of time", new ToolAnswerError("Request timed out (504)")],
+    ["says something unknown", new ToolAnswerError("Something went wrong")],
+    ["comes for the whole call", new BatchAnswerError("Invalid thread")],
+  ])("an error that %s may have sent it, and it is never sent again", async (_what, error) => {
+    await told();
+    w.onSend = () => { throw error; };
+    w.lag = true;
+    await send();
+    expect([w.sends.length, last(), w.buttons(CHAT)]).toEqual([1, UNKNOWN, []]);
+  });
+
+  /** A second message with the same answer, as two bots that follow one conversation would show. */
+  async function twins(): Promise<string> {
+    await told();
+    const [card] = w.saved().cards, twin = { ...card!, id: "twin" };
+    w.engine.state.set({ ...w.engine.state.get(), cards: [card!, twin] });
+    const parsed = parseWidgetInput(cardNow(twin).card);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return w.store.appendMessage(CHAT, { role: "bot", kind: "widget", text: "x", serverCard: true, watchCard: "twin", widget: { v: 1, root: parsed.value } } as never).id;
+  }
+  const said = (id: string) => watchWords(w.path(CHAT).find((message) => message.id === id)!.widget!.root).split("\n\n").at(-1);
+
+  it.each([["shows it", false], ["does not show it yet", true]])("two messages of one conversation pressed together send one email, when the mailbox %s", async (_when, lag) => {
+    const twin = await twins();
+    w.lag = lag;
+    let done = () => {};
+    w.onSend = () => new Promise((resolve) => { done = resolve; });
+    w.press(CHAT, "Send");
+    w.press(CHAT, "Send");
+    await w.settle();
+    done();
+    await w.settle();
+    // The newest message was pressed first.
+    expect([w.sends.length, said(twin), last()]).toEqual([1, "Sent", "Sent"]);
+    expect(said(w.cards(CHAT)[0]!.id)).toBe("You already answered this.");
+  });
+
+  it("one that is gone when its turn comes sends nothing and is not waited for", async () => {
+    await twins();
+    let done = () => {};
+    w.onSend = () => new Promise((resolve) => { done = resolve; });
+    w.press(CHAT, "Send");
+    w.press(CHAT, "Send");
+    await w.settle();
+    w.engine.state.set({ ...w.engine.state.get(), cards: [] });
+    done();
+    await w.settle();
+    expect([w.sends.length, w.engine.working()]).toEqual([1, false]);
+  });
+
+  it("after a Send that may have gone out the other message waits until the mailbox must show it", async () => {
+    await twins();
+    w.lag = true;
+    w.onSend = () => { throw new Error("socket hang up"); };
+    await send();
+    const first = w.cards(CHAT)[0]!.id;
+    await send();
+    expect([w.sends.length, said(first)]).toEqual([1, UNCHECKED]);
+    w.onSend = () => {};
+    await w.until("10:20");
+    await send();
+    expect(w.sends).toHaveLength(2);
+  });
+
+  it("a message that could not be changed after the Send is put right later", async () => {
+    await told();
+    w.beforeSend = () => { throw new Error("offline"); };
+    const patch = w.store.patchMessage;
+    const press = w.press(CHAT, "Send");
+    w.store.patchMessage = () => { throw new Error("disk full"); };
+    await w.settle();
+    expect([press.got, w.small(CHAT).includes("Sending…")]).toEqual(["handled", true]);
+    w.store.patchMessage = patch;
+    void w.engine.tick();
+    await w.settle();
+    expect([last(), w.buttons(CHAT)]).toEqual([UNCHECKED, ALL]);
+  });
+
+  it("so is one whose server stopped right before its message was changed", async () => {
+    await told();
+    w.beforeSend = () => new Promise(() => {});
+    await send();
+    const state = w.engine.state.get();
+    w.engine.state.set({ ...state, cards: state.cards.map((card) => ({ ...card, rows: card.rows.map(({ claim: _claim, ...row }) => row) })) });
+    w.restart();
+    void w.engine.tick();
+    await w.settle();
+    expect([w.small(CHAT).includes("Sending…"), w.buttons(CHAT)]).toEqual([false, ALL]);
   });
 
   it("a stop during the call says it may have gone out, and a stop before it leaves Send there", async () => {
@@ -356,6 +504,35 @@ describe("a follow-up", () => {
     expect(last("scout-main")).toBe("Sent");
   });
 
+  it("is offered without Send when an automatic answer came, since the app would quote that", async () => {
+    w.bot("scout");
+    await w.send("scout", "scout-main", "t1", { to: ["dana@x.com"] });
+    w.arrive("I am away", { threadId: "t1", at: Date.now() + 1_000, headers: auto });
+    await w.until("2026-12-31T11:00");
+    expect(w.buttons("scout-main")).toEqual(["Change it", "Not now", "Not useful"]);
+  });
+
+  it("has no Send when nobody knows which email it follows", async () => {
+    w.bot("scout");
+    await w.send("scout", "scout-main", "t1", { messageId: undefined });
+    await w.until("2026-12-31T11:00");
+    expect(w.buttons("scout-main")).toEqual(["Change it", "Not now", "Not useful"]);
+  });
+
+  it("never goes to the person's own address, however it is written", async () => {
+    w.bot("scout");
+    await w.send("scout", "scout-main", "t1", { to: ["me+crm@x.com", "dana@x.com"] });
+    await w.until("2026-12-31T11:00");
+    expect(w.small("scout-main")).toContain('"To: dana@x.com"');
+  });
+
+  it("to more people than a card shows comes without Send, and is told", async () => {
+    w.bot("scout");
+    await w.send("scout", "scout-main", "t1", { to: Array.from({ length: 100 }, (_, i) => `somebody.with.a.name.${i}@x.com`) });
+    await w.until("2026-12-31T11:00");
+    expect([w.alerts.length, w.buttons("scout-main")]).toEqual([1, ["Change it", "Not now", "Not useful"]]);
+  });
+
   it("with several in one message each has its own Send", async () => {
     await quiet({ id: "t1", to: "dana@x.com", subject: "Offer" }, { id: "t2", to: "bo@x.com", subject: "Van" });
     expect(w.buttons("scout-main")).toEqual(["Send to dana@x.com", "Send to bo@x.com", "Not now"]);
@@ -385,7 +562,54 @@ describe("a follow-up", () => {
   });
 });
 
+describe("a message that cannot be posted", () => {
+  afterEach(() => { refused.now = false; });
+  it("is never taken as told: the news, and the follow-up, wait and come later", async () => {
+    refused.now = true;
+    await told();
+    expect([w.cards(CHAT), w.alerts, w.saved().items.length, w.saved().cards, w.saved().sending]).toEqual([[], [], 1, [], undefined]);
+    refused.now = false;
+    await w.until("10:05");
+    expect([w.cards(CHAT).length, w.alerts.length, w.saved().items]).toEqual([1, 1, []]);
+
+    await w.send("mailer", CHAT, "t9");
+    refused.now = true;
+    await w.until("2026-12-31T11:00");
+    const followed = () => w.saved().followed.find((one) => one.subjectId === "t9")!;
+    expect(followed()).not.toHaveProperty("followUpAt");
+    refused.now = false;
+    await w.until("2026-12-31T12:00");
+    expect(followed()).toHaveProperty("followUpAt");
+  });
+});
+
 describe("Don't on the quiet line", () => {
+  it("closes every conversation that bot follows in that chat, as the line says", async () => {
+    w.bot("scout", "claude", "other");
+    await w.send("scout", "scout-main", "t1");
+    await w.send("scout", "scout-main", "t2", { to: ["bo@x.com"] });
+    await w.send("scout", "other", "t3");
+    w.engine.stopFollowing("scout-main", w.path("scout-main").find((message) => message.appFollow)!.appFollow!.id);
+    expect(w.said("scout-main")).toEqual(["I won't tell you when they answer."]);
+    expect([w.said("other"), w.saved().followed.filter((one) => !one.closed).map((one) => one.subjectId)]).toEqual([["I'll tell you when they answer."], ["t3"]]);
+    w.arrive("Re: Van", { threadId: "t2", from: "Bo <bo@x.com>" });
+    await w.seconds(20);
+    expect(w.alerts).toEqual([]);
+  });
+
+  it("Not useful closes its own alone, and the line changes with the last one", async () => {
+    await answered();
+    await w.send("scout", "scout-main", "t2");
+    w.press("scout-main", "Not useful");
+    expect(w.saved().followed.map((one) => one.closed)).toEqual([true, undefined]);
+    expect(w.said("scout-main")[0]).toBe("I'll tell you when they answer.");
+    w.time("10:30");
+    w.arrive("Re: Second", { threadId: "t2" });
+    await w.seconds(20);
+    w.press("scout-main", "Not useful");
+    expect(w.said("scout-main")[0]).toBe("I won't tell you when they answer.");
+  });
+
   it("closes that follow, says so, and a later email has a line of its own again", async () => {
     w.bot("scout");
     await w.send("scout", "scout-main", "t1");
@@ -400,7 +624,7 @@ describe("Don't on the quiet line", () => {
     expect(w.said("scout-main").at(-1)).toBe("I'll tell you when they answer.");
   });
 
-  it("still changes when that follow is long over, and an unknown one changes nothing", async () => {
+  it("also ends the later ones when the line's own is long over, and an unknown line changes nothing", async () => {
     w.bot("scout");
     await w.send("scout", "scout-main", "t1");
     const { id } = w.path("scout-main").find((message) => message.appFollow)!.appFollow!;
@@ -409,9 +633,8 @@ describe("Don't on the quiet line", () => {
     expect(w.saved().followed.map((one) => one.subjectId)).toEqual(["t2"]);
     const before = [w.changes, JSON.stringify(w.saved())];
     w.engine.stopFollowing("scout-main", "nothing");
-    expect(w.said("scout-main")).toEqual(["I'll tell you when they answer."]);
+    expect([w.said("scout-main"), w.changes, JSON.stringify(w.saved())]).toEqual([["I'll tell you when they answer."], ...before]);
     w.engine.stopFollowing("scout-main", id);
-    expect(w.said("scout-main")).toEqual(["I won't tell you when they answer."]);
-    expect([w.changes, JSON.stringify(w.saved())]).toEqual(before);
+    expect([w.said("scout-main"), w.saved().followed.map((one) => one.closed)]).toEqual([["I won't tell you when they answer."], [true]]);
   });
 });

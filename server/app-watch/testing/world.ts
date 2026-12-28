@@ -79,6 +79,10 @@ export function world(options: { start?: string; zone?: string } = {}) {
     onSend: (): void | Promise<void> => {},
     /** Bots that lack this tool. */
     lacks: new Map<string, string>(),
+    /** The mailbox does not show yet what a Send sent. */
+    lag: false,
+    /** Other addresses the person sends from. */
+    aliases: [] as string[],
     /** Every page of a list says that there is more. */
     crowded: false,
     verdict: (_title: string): Verdict => "now",
@@ -235,6 +239,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     };
     return {
       address: () => read("address", () => ME),
+      sendAs: () => read("aliases", () => w.aliases),
       gmailMail: (id: string) => read("mail", () => whole(id)),
       outlookMail: (id: string) => read("mail", () => whole(id)),
       gmailThread: (threadId: string) => read("thread", () => ({
@@ -290,7 +295,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
       dispatch();
       const { thread_id: threadId, message_body: body } = args as { thread_id: string; message_body: string };
       w.sends.push({ botId, accountId, slug, args: args as Record<string, unknown> });
-      const { id } = w.mail("Re: sent", { threadId, from: ME, folder: "sent", body }, accountId);
+      const id = w.lag ? "not-shown-yet" : w.mail("Re: sent", { threadId, from: ME, folder: "sent", body }, accountId).id;
       await w.onSend();
       return { id, threadId };
     },

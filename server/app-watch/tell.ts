@@ -149,7 +149,7 @@ async function tellOne(ctx: Context, offer: Presses["offer"], one: Loaded): Prom
   const written = await write(ctx, one);
   if (!still(ctx, one)) return;
   const { itemId, subjectId, at, from, title: about } = happening;
-  const [answered, out] = await Promise.all([ctx.answered(row, happening).catch(() => false), written?.reply ? offer(row, { itemId, subjectId }) : undefined]);
+  const [answered, out] = await Promise.all([ctx.answered(row, happening).catch(() => false), written?.reply ? offer(row, { itemId, subjectId, at }) : undefined]);
   if (answered) ctx.settle({ items: [keyOf(item)], answered: ctx.answeredBy(happening, heard.followed) });
   if (answered || !still(ctx, one)) return;
   const safe = ctx.safe(heard.followed?.title ? { ...happening, title: heard.followed.title } : happening, body);

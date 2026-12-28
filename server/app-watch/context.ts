@@ -20,6 +20,7 @@ import { FOLLOW_MS, type AppReads, type Card, type Followed, type Happening, typ
 
 const LIMITS = { decide: 40, write: 15 };
 const LINE_CHARS = 120;
+const OWN_AGAIN_MS = 60 * 60_000;
 
 export interface AppWatchDeps {
   store: Pick<Store, "bots" | "taskByThread" | "groupByThread" | "messagesFor" | "appendMessage" | "patchMessage" | "patchTask">;
@@ -64,6 +65,8 @@ export const rowOf = (listener: Listener): Row => ("watch" in listener ? listene
 export const sameAccount = (one: Account, other: Account) => one.app === other.app && one.accountId === other.accountId;
 export const keyOf = (item: Item) => seenKey(item.happening);
 export const appOf = ({ app }: { app: string }): WatchedApp => watchedApp(app)!;
+/** Whether what went to `to` went to nobody but the person. */
+export const onlyMine = (app: string, to: readonly string[], own: readonly string[]) => to.length > 0 && to.every((one) => appOf({ app }).mine(one, own));
 export type Context = ReturnType<typeof createContext>;
 
 /** What every part of the engine stands on. After any await the bots, the setting and the state may all be others. */
@@ -71,7 +74,7 @@ export function createContext(deps: AppWatchDeps) {
   const { store } = deps;
   const now = deps.now ?? Date.now;
   const state = createWatchState(join(deps.dataDir, "app-watch.json"), now);
-  const ownOf = new Map<string, string[]>();
+  const ownOf = new Map<string, { own: string[]; botId?: string; until?: number }>();
 
   const zone = () => validZone(deps.timeZone()) ?? "UTC";
   const today = () => localDate(now(), zone());
@@ -85,12 +88,13 @@ export function createContext(deps: AppWatchDeps) {
   const live = (): WatchData => ({ ...state.get(), watches: state.get().watches.filter(there), followed: state.get().followed.filter(there) });
   const open = (one: Followed) => !one.closed && now() - one.startedAt <= FOLLOW_MS;
   const readsOf = (row: Place) => deps.reads(row.botId, row.app, row.accountId);
-  /** The person's own addresses in this account, read once. */
+  /** The person's own addresses in this account, read once; those this bot could read only in part are read again after an hour. */
   async function own(row: Place): Promise<string[]> {
-    const key = JSON.stringify([row.app, row.accountId]);
-    const found = ownOf.get(key) ?? (await appOf(row).own(readsOf(row), row.app)).map((one) => one.toLowerCase());
-    ownOf.set(key, found);
-    return found;
+    const key = JSON.stringify([row.app, row.accountId]), known = ownOf.get(key);
+    if (known && (known.until === undefined || (known.botId === row.botId && now() < known.until))) return known.own;
+    const found = await appOf(row).own(readsOf(row), row.app);
+    ownOf.set(key, { own: found.own, ...(found.whole ? {} : { botId: row.botId, until: now() + OWN_AGAIN_MS }) });
+    return found.own;
   }
   const conversation = async (row: Place, subjectId: string, since: number, round?: Round) =>
     appOf(row).conversation(readsOf(row), { app: row.app, accountId: row.accountId, subjectId }, since, await own(row), round);
@@ -153,7 +157,7 @@ export function createContext(deps: AppWatchDeps) {
       const keys = items.map(keyOf);
       if (keys.length) change((data) => ({ ...data, items: data.items.map((item) => (keys.includes(keyOf(item)) ? { ...item, ...more } : item)) }));
     },
-    knownOwn: (account: Account) => ownOf.get(JSON.stringify([account.app, account.accountId])) ?? [],
+    knownOwn: (account: Account) => ownOf.get(JSON.stringify([account.app, account.accountId]))?.own ?? [],
     /** Whether the person wrote in the conversation after this happened. */
     async answered(row: Row, { subjectId, at }: Happening): Promise<boolean> {
       const { said } = await conversation(row, subjectId, at);
@@ -204,9 +208,9 @@ export function createContext(deps: AppWatchDeps) {
       change((data) => ({ ...data, sending, cards: pressed ? [...data.cards, pressed] : data.cards }));
       const posted = createAgentCard({ store, bot, threadId, input: { tool: "show_widget", widget: card }, serverCard: true, watchCard: sending.id });
       if (posted.ok) return finish(sending);
+      // Nobody was told, so what it is about waits for the next pass.
       console.warn("app watch: a card was refused");
-      settle(sending);
-      change((data) => ({ ...data, cards: data.cards.filter((one) => one.id !== sending.id) }));
+      recover();
     },
   };
 }

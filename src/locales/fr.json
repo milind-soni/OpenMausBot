@@ -6063,6 +6063,7 @@
   "watch.card.changed": "Quelque chose a changé, rien n'a donc été envoyé. Vérifiez le texte et les destinataires, puis appuyez de nouveau sur « Envoyer ».",
   "watch.card.notAllowed": "{bot} ne peut pas envoyer ceci pour le moment, rien n'a donc été envoyé. Vérifiez ses applications et vos réglages.",
   "watch.card.newer": "Quelqu'un a écrit dans cette conversation depuis, rien n'a donc été envoyé.",
+  "watch.card.emailQuoted": "Le dernier e-mail de cette conversation est cité en dessous.",
   "watch.card.leftAlone": "D'accord, je laisse.",
   "watch.card.changing": "Dites-moi ce qu'il faut changer.",
   "watch.card.lessLike": "C'est noté. Je vous parlerai moins de choses comme « {title} » de {who}.",
