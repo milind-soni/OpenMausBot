@@ -8339,7 +8339,7 @@
   "githubSignIn.source.token": "Używa wklejonego tokena",
   "githubSignIn.orgs": "Organizacje: {orgs}",
   "githubSignIn.manage": "Zarządzaj na GitHubie",
-  "githubSignIn.cliReason": "To logowanie Twojego własnego GitHub CLI. Wyloguj się w terminalu poleceniem gh auth logout.",
+  "githubSignIn.cliReason": "To logowanie Twojego własnego GitHub CLI. Bot uruchamiający gh może wymagać osobnego logowania. Wyloguj się w terminalu poleceniem gh auth logout.",
   "githubSignIn.invalid": "Logowanie do GitHuba przestało działać. Boty nie mogą wysyłać zmian, dopóki nie połączysz ponownie.",
   "githubSignIn.refused": "Tutaj nie można rozpocząć nowego logowania do GitHuba.",
   "githubSignIn.pasteInstead": "Wklej token",

@@ -13116,7 +13116,7 @@
   "githubSignIn.source.token": "Usa un token che hai incollato",
   "githubSignIn.orgs": "Organizzazioni: {orgs}",
   "githubSignIn.manage": "Gestisci su GitHub",
-  "githubSignIn.cliReason": "È l'accesso del tuo GitHub CLI. Disconnettiti nel terminale con gh auth logout.",
+  "githubSignIn.cliReason": "È l'accesso del tuo GitHub CLI. Un bot che esegue gh potrebbe dover accedere separatamente. Disconnettiti nel terminale con gh auth logout.",
   "githubSignIn.invalid": "L'accesso a GitHub ha smesso di funzionare. I bot non possono inviare modifiche finché non ti connetti di nuovo.",
   "githubSignIn.refused": "Qui non può partire un nuovo accesso a GitHub.",
   "githubSignIn.pasteInstead": "Incolla un token",
