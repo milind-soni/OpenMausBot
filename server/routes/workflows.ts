@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
+import { batch, type BatchAccess } from "../workflows/batches.ts";
 import { evaluateModels, useModel, type ModelAccess } from "../workflows/models.ts";
 import type { WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -48,6 +49,15 @@ const install = mutation(z.union([
 const packet = z.string().min(1).max(32768);
 const previewCopy = z.union([copyChoices.extend({routineId:key}), z.strictObject({packet})]);
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
+const batchOrigin=z.discriminatedUnion("kind",[
+  z.strictObject({kind:z.literal("routine"),routineId:key}),
+  z.strictObject({kind:z.literal("work"),groupId:key,threadId:key}),
+]);
+const batchRead=z.strictObject({origin:batchOrigin});
+const batchCommand=batchRead.extend({requestId:key,fingerprint});
+const batchControl=batchCommand.extend({batchId:key});
+const batchStart=batchCommand.extend({slots:z.union([z.literal(1),z.literal(2)]).optional(),
+  items:z.array(z.strictObject({key:z.string().trim().min(1).max(64),kind:z.enum(["direct","agency","unknown","excluded"])})).min(1).max(20)});
 const modelChoice=z.strictObject({instanceId:key,model:z.string().min(1).max(500),provider:key,effort:z.enum(EFFORT_LEVELS).optional()});
 const previewModels=z.strictObject({routineId:key,alternative:modelChoice.optional()});
 const compareModels=z.union([previewModels,previewModels.extend({alternative:modelChoice,fingerprint,requestId:key})]);
@@ -118,6 +128,7 @@ export interface WorkflowDeps {
   decisions?(auth:RequestAuth,now:number): DecisionAccess | undefined;
   examples?(auth:RequestAuth): ExampleAccess | undefined;
   existing?(): WorkflowStore | undefined;
+  batches?(auth:RequestAuth,origin:WorkflowOrigin):BatchAccess|undefined;
   models?(auth:RequestAuth,id:string):ModelAccess|undefined;
   compareModel?(botId:string): ComparisonModel | undefined;
   recover?(auth:RequestAuth,scope:WorkflowScope,binding:WorkflowBinding,current?:ReadonlySet<string>):void;
@@ -132,8 +143,9 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
+    const batchAction=!action && (id==="batch" || id==="start-batch" || id==="retry-failed" || id==="stop-batch");
     const modelAction=!action && (id==="compare-models" || id==="use-model");
-    if(modelAction && !post) return PASS;
+    if((modelAction || batchAction) && !post) return PASS;
     const portfolio=!action && (id==="weekly" || id==="keep-weekly" || id==="preview-merge" || id==="merge");
     if (portfolio && (id==="weekly" ? method!=="GET" : !post)) return PASS;
     const decision=!action && (id==="decisions" || id==="snooze-decision");
@@ -147,9 +159,14 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const choosing = action === "resolve-source" || action === "clear-source";
     const reviewAction = action==="set-review" || action==="revoke-review" || action==="flag-review";
     const reviewing = reviewAction || action==="review-policy";
-    if (post ? (id && !modelAction && !portfolio && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
+    if (post ? (id && !batchAction && !modelAction && !portfolio && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
+      if(batchAction) {
+        if(url.search) throw new WorkflowError(422,"Invalid batch request");
+        const {origin,...input}=(id==="batch"?batchRead:id==="start-batch"?batchStart:batchControl).parse(raw);
+        return json(res,200,batch(deps.store(),()=>deps.batches?.(auth,origin),id,input));
+      }
       if(modelAction) {
         if(url.search) throw new WorkflowError(422,"Invalid model request");
         const input=id==="use-model"?changeModel.parse(raw):compareModels.parse(raw);

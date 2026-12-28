@@ -32,6 +32,10 @@ function stale(): never {
   throw new WorkflowError(409, "This result changed. Refresh and try again.");
 }
 
+export function workDeliveryKey(item:BoardItem,index:number) {
+  return JSON.stringify([item.groupId,item.threadId,item.handoff?.deliveries[index]?.at,index]);
+}
+
 function deliveries({ origin }: WorkflowBinding, source: OutcomeSource): Delivery[] {
   if (source.kind === "routine" && origin.kind === "routine") {
     const attempts: Delivery[] = [];
@@ -64,7 +68,7 @@ function deliveries({ origin }: WorkflowBinding, source: OutcomeSource): Deliver
     const approved = entry.reviewer != null && entry.feedback == null;
     return {
       attempt: JSON.stringify([index + 1, entry.by]),
-      sourceKey: JSON.stringify([origin.groupId, origin.threadId, entry.at, index]),
+      sourceKey: workDeliveryKey(item,index),
       at: entry.at, version: index + 1, deliveryAt: entry.at, threadId: origin.threadId, status: "completed",
       verdict: entry.feedback != null ? "changes" : approved ? "accepted" : undefined,
       reversed: approved && (!current || item.handoff?.phase !== "approved" || item.state !== "done"),

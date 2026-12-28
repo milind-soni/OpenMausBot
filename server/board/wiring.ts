@@ -171,6 +171,11 @@ export function createTeamBoard(deps: TeamBoardDeps) {
 
   return {
     board, routes, dispatcher,
+    batchIdle(botId:string,groupId:string,threadId:string) {
+      return on() && !!memberBots(groupId)?.includes(botId) && deps.botFree(botId,groupId,threadId) &&
+        !deps.threadWorking(groupId,threadId) && !queuedChannelSends(threadId) && !deps.roomRefusal(groupId) &&
+        !board.list({state:"working"}).some(item=>!item.later && item.holder?.botId===botId);
+    },
     finding: { person: deps.person, opened: deps.opened, roomRefusal: deps.roomRefusal, sender: deps.sender },
     /** The bots' tools, for one internal request: its capability's bot and thread. */
     toolRoutes: (turn: { requireActive(): void; botId(): string; threadId(): string; readBody(): Promise<unknown> }) => createBoardToolRoutes({

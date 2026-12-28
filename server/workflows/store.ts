@@ -201,6 +201,29 @@ const modelSchema = `
   PRAGMA user_version = 14;
 `;
 
+const batchSchema = `
+  CREATE TABLE workflow_batches (
+    id TEXT PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, botId TEXT NOT NULL,
+    workflowId TEXT NOT NULL, revision INTEGER NOT NULL, source TEXT NOT NULL, deliveryKey TEXT,
+    createdAt INTEGER NOT NULL, slots INTEGER NOT NULL CHECK (slots IN (1,2)),
+    reservedUsd REAL NOT NULL CHECK (reservedUsd=0), reservedBytes INTEGER NOT NULL CHECK (reservedBytes BETWEEN 1 AND 1024),
+    reservedCount INTEGER NOT NULL CHECK (reservedCount BETWEEN 1 AND 20),
+    epoch INTEGER NOT NULL DEFAULT 1, expires INTEGER, state TEXT NOT NULL,
+    FOREIGN KEY(workflowId, revision) REFERENCES workflow_revisions(workflowId, revision) ON DELETE CASCADE
+  );
+  CREATE INDEX workflow_batch_history ON workflow_batches(workflowId, source);
+  CREATE UNIQUE INDEX workflow_batch_active ON workflow_batches(workflowId) WHERE state='running';
+  CREATE UNIQUE INDEX workflow_batch_bot ON workflow_batches(tenant,botId) WHERE state='running';
+  CREATE TABLE workflow_batch_items (
+    id TEXT PRIMARY KEY, batchId TEXT NOT NULL REFERENCES workflow_batches(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL, resource TEXT NOT NULL, fingerprint TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+    state TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 1, expires INTEGER, label TEXT,
+    queuedAt INTEGER NOT NULL, startedAt INTEGER, waitMs INTEGER NOT NULL DEFAULT 0, runMs INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(batchId, position), UNIQUE(batchId, resource)
+  );
+  PRAGMA user_version = 15;
+`;
+
 export const SETUP_RETENTION_MS = 7 * 86_400_000;
 
 function atomic<T>(db: DatabaseSync, action: () => T): T {
@@ -269,11 +292,13 @@ function open(path: string, now: number) {
       }
       if (typeof version === "number" && version >= 0 && version < 13) db.exec(reviewSchema);
       if (typeof version === "number" && version >= 0 && version < 14) db.exec(modelSchema);
-      else if (version !== 14) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (typeof version === "number" && version >= 0 && version < 15) db.exec(batchSchema);
+      else if (version !== 15) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;
       db.prepare("DELETE FROM workflow_snoozes WHERE until<?").run(cutoff);
+      db.prepare("DELETE FROM workflow_batches WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_model_reports WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_review_runs WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_source_uses WHERE createdAt<?").run(cutoff);
@@ -312,6 +337,7 @@ function conflict(): never {
 
 export function createWorkflowStore(path: string, now = Date.now) {
   let connection: DatabaseSync | undefined;
+  let generation=0;
   const db = () => connection ??= open(path, now());
 
   function transaction<T>(action: (sql: DatabaseSync, time: number) => T) {
@@ -459,6 +485,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
       if ("personKey" in source) {
         sql.prepare(`UPDATE workflow_findings SET actor=NULL,requestId='',reason=NULL
           WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(source.personKey,tenant);
+        sql.prepare("DELETE FROM workflow_batches WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare("DELETE FROM workflow_snoozes WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare("DELETE FROM workflow_example_requests WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare(`UPDATE workflow_examples AS e SET actor=COALESCE((
@@ -499,6 +526,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
       } else {
         const bot = "botId" in source;
         const id = bot ? source.botId : source.threadId;
+        if (bot) sql.prepare("DELETE FROM workflow_batches WHERE tenant=? AND botId=?").run(tenant,id);
         if (bot) sql.prepare(`DELETE FROM workflow_examples WHERE tenant=? AND
           (json_extract(selection,'$.botId')=? OR EXISTS(SELECT 1 FROM json_each(selection,'$.assignments') WHERE value=?))`)
           .run(tenant, id, id);
@@ -522,7 +550,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
 
   return {
     get db() { return db(); },
+    get generation() { return generation; },
     now, lookupOrigin, get, requireBinding, rule, messageRules, find, bind, forget, transaction, command, beginEffect, completeEffect,
-    close() { connection?.close(); connection = undefined; },
+    close() { generation++; connection?.close(); connection = undefined; },
   };
 }

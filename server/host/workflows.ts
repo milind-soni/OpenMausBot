@@ -20,6 +20,7 @@ import { decisionHost, type DecisionHost } from "./workflow-decisions.ts";
 import { findingAccess, type FindingHost } from "./workflow-findings.ts";
 import { exampleAccess, type ExampleHost } from "./workflow-examples.ts";
 import { beginReviewRun } from "../workflows/review-policy.ts";
+import { batchAccess, type BatchHost } from "./workflow-batches.ts";
 import { modelAccess, type ModelHost } from "./workflow-models.ts";
 import { reviewSource } from "./workflow-review.ts";
 import { setupTarget, type SetupHost } from "./workflow-setup.ts";
@@ -220,7 +221,7 @@ export function workflowState(dataDir:string, team:boolean) {
     try { return decisions?.reminders(...args) ?? null; }
     catch { return null; }
   }
-  function routes(deps:WorkflowHost & Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
+  function routes(deps:WorkflowHost & BatchHost & Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
     finding?:FindingHost;
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
     visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
@@ -408,6 +409,10 @@ export function workflowState(dataDir:string, team:boolean) {
     };
     decisions=decisionHost(deps,team,tenant,store,existing,resolve);
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
+      batches(auth,origin) {
+        if(!humanSession(auth) || (auth.kind==="session" && (auth.session.installation || auth.installation))) return;
+        return batchAccess(deps,team,auth,origin,resolve(auth,origin));
+      },
       models(auth,routineId) {
         if(!deps.modelComparison || !humanSession(auth) || (auth.kind==="session" && (auth.session.installation || auth.installation))) return;
         return modelAccess(deps,deps.modelComparison,auth,routineId,resolve(auth,{kind:"routine",routineId}));
