@@ -21,7 +21,7 @@ export const ANTIGRAVITY_CLI_TOOL_BUDGET = 55_000;
 /** Bytes past a session's budget its lists may still hold, at their shortest, before any leaves a tool out: the budget is
  * where shortening starts, and the lowest drop point measured (58,700 bytes, 1.5.16) is 3,700 above it, less the tools'
  * server prefixes. Sessions that only just pass the budget keep every tool, as the CLI does. */
-export const TOOL_KEEP_HEADROOM = 2_000;
+export const TOOL_KEEP_HEADROOM = 2_200;
 
 /** The value of OMB_TOOL_SCHEMA_PROFILE that gives a server its share of a session's budget, in bytes. */
 const SHARE_PREFIX = "listShare:";
