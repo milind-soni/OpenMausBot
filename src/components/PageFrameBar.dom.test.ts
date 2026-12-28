@@ -53,6 +53,18 @@ it("a page of this app's that isn't the app keeps the frame's top bar: it tells 
   expect(bar()!.className.split(" ")).toEqual(expect.arrayContaining(["fixed", "top-0", "h-10", "bg-frame"]));
 });
 
+it("keeps tabs at the top when one framed page replaces another", async () => {
+  await mount();
+  tabs.mockClear();
+  await act(async () => root!.render(createElement(PageFrame, { key: "next", children: "Next" })));
+  expect(bar()).not.toBeNull();
+  expect(tabs).toHaveBeenCalled();
+  expect(tabs).not.toHaveBeenCalledWith(null);
+  await act(async () => root!.unmount());
+  root = null;
+  expect(tabs).toHaveBeenLastCalledWith(null);
+});
+
 it("the bar drags the window and its room for the tabs is left out of the drag, by the rule the app's bar uses", async () => {
   await mount();
   expect(bar()!.hasAttribute("data-window-drag")).toBe(true);
