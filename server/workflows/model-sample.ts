@@ -120,8 +120,8 @@ export async function measurePair(current:Candidate,alternative:Candidate,verify
   const baseline=a.score(), test=b.score();
   const results=[baseline,test];
   const complete=results.every(s=>s.total>=20 && s.cases.every(c=>c.actual!=="unknown"));
-  const safe=test.accepted>=baseline.accepted && test.cases.every((c,i)=>
-    c.passed || (c.expected!=="exclude" && c.expected!=="keep" && !(baseline.cases[i].passed && c.actual==="keep")));
+  const safe=test.accepted>=baseline.accepted && test.cases.every(c=>
+    c.passed || (c.expected!=="exclude" && c.expected!=="keep" && c.actual!=="keep"));
   const priced=baseline.perAcceptedUsd!==null && test.perAcceptedUsd!==null;
   const better=priced && (test.perAcceptedUsd!<baseline.perAcceptedUsd! ||
     (test.medianMs<baseline.medianMs && test.p90Ms<baseline.p90Ms && test.perAcceptedUsd!<=baseline.perAcceptedUsd!));

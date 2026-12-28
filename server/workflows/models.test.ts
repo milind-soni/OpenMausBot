@@ -15,18 +15,18 @@ import type { RoutineRequestCommit, RoutineRequestReceipt } from "../routines.ts
 const disposals: (() => void)[] = [];
 afterEach(() => { for (const close of disposals.splice(0)) close(); });
 
-function fixture(team=false) {
+function fixture(team=false,first="claude-sonnet-5-5",second="claude-haiku-5-5") {
   const dir=mkdtempSync(join(tmpdir(),"workflow-models-"));
   const host=workflowState(dir,team);
   disposals.push(()=>{ host.close(); rmSync(dir,{recursive:true,force:true}); });
-  const state={edit:true, level:"edit", actor:"owner", blocked:"", unavailable:false, lose:false,
+  const state={edit:true, level:"edit", actor:"owner", blocked:"",falseKeep:false,unavailable:false, lose:false,
     invalid:false, fallback:false, retry:false, missingCost:false, cap:false, lostReceipt:false, after:()=>{}};
-  const current={instanceId:"first", model:"claude-sonnet-5"};
-  const alternative={instanceId:"second", model:"claude-haiku-5-5"};
+  const current={instanceId:"first", model:first};
+  const alternative={instanceId:"second", model:second};
   const bot={id:"bot", name:"Lead",threadId:"main",modelSelection:{...current}};
-  const routine={id:"lead",name:"Leads",target:"bot",botId:"bot",access:"read-and-draft",
+  const routine={id:"lead",name:"Leads private-marker",target:"bot",botId:"bot",access:"read-and-draft",
     runOn:"maus",createdAt:1,updatedAt:2,schedule:{type:"cron"},modelSelection:undefined as ModelSelection|undefined,
-    prompt:"Classify hiring leads. Keep direct employers. Downrank agencies recruiting for clients. Ask if unclear. Exclude listed accounts. private-marker"};
+    prompt:"Classify hiring leads. Keep direct employers. Downrank agencies recruiting for clients. Ask if unclear. Exclude listed accounts."};
   const calls:{model:string;prompt:string}[]=[];
   const booked:string[]=[];
   const snapshot:ProviderSnapshot={state:"available",authenticated:true,billing:"metered",version:"1"};
@@ -42,7 +42,7 @@ function fixture(team=false) {
       if (i && state.invalid) return "invalid";
       const {examples}=JSON.parse(prompt.split("\n").at(-1)!) as {examples:string[]};
       return JSON.stringify(examples.map(text=>text.startsWith("Excluded account:") ? "exclude" :
-        text.includes("for a client") ? "downrank" : text.includes("unclear") ? "ask" :
+        text.includes("for a client") ? (state.falseKeep ? i ? "keep" : "ask" : "downrank") : text.includes("unclear") ? "ask" :
         i && state.lose ? "downrank" : "keep"));
     },
   }));
@@ -259,4 +259,60 @@ it("doesn't treat missing or mixed CLI usage as proof of the requested model",()
       "first",usage=>seen.push(!!usage.modelUnconfirmed),true);
     expect(seen).toEqual([true]);
   }
+});
+
+it("refuses custom constraints, other scope facts, and an active workflow rule",async()=>{
+  const f=fixture();
+  const original=f.routine.prompt;
+  for(const prompt of [original+" Only consider banks.",leadPrompt("direct")+"\nUse a different policy."]) {
+    f.routine.prompt=prompt;
+    expect((await f.post({})).status).toBe(404);
+  }
+  f.routine.prompt=original;
+  f.routine.name="Hiring eligibility policy";
+  expect((await f.post({})).status).toBe(404);
+  f.routine.name="Leads";
+  const report=await f.compare();
+  const db=new DatabaseSync(join(f.dir,"workflows.sqlite"));
+  try {
+    db.exec(`INSERT INTO workflow_rules(workflowId,revision,lessonId,draft,botId,previousRevision)
+      SELECT id,revision,'active','{"doThis":"Keep only banks."}',botId,1 FROM workflows`);
+    expect((await f.use(report)).status).toBe(409);
+    expect((await f.post({})).status).toBe(409);
+    expect(f.routine.modelSelection).toBeUndefined();
+  } finally {db.close();}
+});
+
+it.each(["auto","claude-opus-5","claude-sonnet-latest","latest","unknown","claude-haiku-5-5-latest"])(
+  "doesn't accept %s as an identified release even with the CLI version",async model=>{
+    const f=fixture(false,"claude-sonnet-5-5",model);
+    expect((await f.preview()).canRun).toBe(false);
+    const other=fixture(false,model);
+    expect((await other.post({})).status).toBe(409);
+  });
+
+it("refuses any false keep even if the baseline missed that lead too",async()=>{
+  const f=fixture();
+  f.state.falseKeep=true;
+  expect(await f.compare()).toMatchObject({canApply:false,recommend:false});
+});
+
+it.each(["routine","provider"])("retires a recovered write superseded by a later %s change",async key=>{
+  const f=fixture();
+  const report=await f.compare();
+  const db=new DatabaseSync(join(f.dir,"workflows.sqlite"));
+  try {
+    db.exec(`INSERT INTO workflow_review_policy(workflowId,stepId,material,cohort,version,auditRate)
+      SELECT id,'classification','old','prior',1,0.2 FROM workflows`);
+    f.state.lostReceipt=true;
+    expect((await f.use(report)).status).toBe(503);
+    f.state.lostReceipt=false;
+    if(key==="routine") f.routine.updatedAt++;
+    else f.snapshot.version="2";
+    expect(await f.preview()).toMatchObject({canUndo:false,canRun:true});
+    expect(db.prepare("SELECT auditRate FROM workflow_review_policy").get()).toEqual({auditRate:null});
+    expect(db.prepare("SELECT status FROM workflow_commands WHERE operation='use-model'").get()).toEqual({status:"complete"});
+    expect((await f.use(report)).status).toBe(409);
+    expect(f.routine.modelSelection).toEqual(f.alternative);
+  } finally {db.close();}
 });

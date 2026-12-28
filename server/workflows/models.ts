@@ -44,11 +44,14 @@ function settle(ctx:Context,record:Change) {
   if(!receipt || receipt.resultId!==routine.id || receipt.action!=="update" || receipt.messageId!==binding.id ||
     receipt.botId!==routine.botId || receipt.fingerprint!==commit.fingerprint || receipt.threadId!==commit.threadId) stale();
   record.after=Math.max(receipt.appliedAt,record.before+1);
-  if(record.after!==routine.updatedAt || record.version!==ctx.baseline.version || binding.revision!==revision) stale();
+  const superseded=record.after!==routine.updatedAt || record.version!==ctx.baseline.version || binding.revision!==revision;
+  if(superseded) delete record.after;
   const ref=canonical(record);
   store.completeEffect(scope,binding.id,"use-model",{requestId:input.requestId,expectedRevision:revision,input},ref,(db,time)=>{
-    const current=store.rule(scope,binding.id);
-    appendRevision(db,time,binding.id,revision,{...current,modelFingerprint:ctx.baseline.version});
+    if(!superseded) {
+      const current=store.rule(scope,binding.id);
+      appendRevision(db,time,binding.id,revision,{...current,modelFingerprint:ctx.baseline.version});
+    }
     resetReview(db,binding.id,"Model selection changed. Review every result.");
     return ref;
   });
@@ -70,7 +73,7 @@ function latestChange(ctx:Context) {
 }
 
 function snapshot(ctx:Context,choice?:Candidate) {
-  return digest(ctx.scope,ctx.binding,ctx.routine.updatedAt,ctx.material,ctx.baseline.version,
+  return digest("direct-employer-v2",ctx.scope,ctx.binding,ctx.routine.updatedAt,ctx.material,ctx.baseline.version,
     ctx.routine.modelSelection,choice?.version,holdout,rubric);
 }
 
@@ -127,6 +130,10 @@ function context(store:WorkflowStore,access:ModelAccess,link:boolean):Context {
   const origin={kind:"routine",routineId:routine.id} as const;
   const binding=store.find(scope,origin) ?? (link && store.bind(scope,origin,{owner:scope.actor,botId:routine.botId}));
   if(!binding || binding.owner!==scope.actor || binding.botId!==routine.botId) stale();
+  const rule=store.rule(scope,binding.id);
+  if(rule.activeLessonId || rule.draft || rule.ruleFingerprint ||
+    store.db.prepare("SELECT 1 FROM workflow_authorities WHERE workflowId=? AND cleared=0 AND usedBy IS NULL")
+      .get(binding.id)) stale();
   return {...access,binding,store};
 }
 

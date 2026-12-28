@@ -7,6 +7,7 @@ import { routineEdits, type RoutineRouteDeps } from "../routes/routines.ts";
 import type { WorkflowDeps } from "../routes/workflows.ts";
 import { workflowCompareModel, type SideJobs } from "../side-jobs.ts";
 import { hashText } from "../skill-ownership/sections.ts";
+import { sourceStep } from "../workflows/authority.ts";
 import { leadPrompt } from "../workflows/lead-sample.ts";
 import { safeIdentity, type Candidate } from "../workflows/model-sample.ts";
 import type { ModelAccess } from "../workflows/models.ts";
@@ -34,18 +35,17 @@ export function modelAccess(host:DecisionHost & {routineRoutes:RoutineRouteDeps;
     (routes.cloudTeam && !host.reviewers?.().some(p=>p.id===scope.actor && p.visible.level(bot.id)==="edit"))) return;
   if(!resolved.canEdit || visible.level(bot.id)!=="edit" || routes.moveFrozen() || routes.authorBarred?.(id))
     throw new WorkflowError(403,"Model changes require edit access.");
-  const purpose=routine.prompt.split("\n\nBoundaries:")[0];
-  const directSample=routine.prompt.startsWith(leadPrompt("direct"));
-  const classification=reviewStep(routine)==="classification" && /\bhiring leads?\b/i.test(purpose) &&
-    /\bkeep direct employers?\b/i.test(purpose) && /\bdownrank (?:recruiting )?agencies\b/i.test(purpose) &&
-    /\bask\b/i.test(purpose) && /\bexclude\b/i.test(purpose);
-  if(!classification && !(directSample && reviewStep({...routine,prompt:"Classify leads"}))) return;
+  const classification="Classify hiring leads. Keep direct employers. Downrank agencies recruiting for clients. Ask if unclear. Exclude listed accounts.";
+  const direct=routine.prompt===leadPrompt("direct") || routine.prompt===classification;
+  if(!direct || !reviewStep({...routine,prompt:classification}) || sourceStep(routine.name+" "+routine.prompt) ||
+    bot.soul?.trim() || host.everyBotRules?.().trim()) return;
   const edits=routineEdits(routes,auth,visible,manager);
   const current=routine.modelSelection??bot.modelSelection;
   const engines=models.registry.instances();
   const candidate=(selection:ModelSelection):Candidate|undefined=>{
     const {instanceId,model,effort}=selection;
-    if(!safeIdentity(instanceId) || !safeIdentity(model)) return;
+    if(!safeIdentity(instanceId) || !safeIdentity(model) ||
+      !/^claude-(?:haiku|sonnet|opus|fable)-[1-9]\d?-\d{1,2}(?:-20\d{6})?$/.test(model)) return;
     const instance=engines.find(engine=>engine.instanceId===instanceId);
     if(!instance || !isReadAndDraftEngine(instance.driverKind) || !instance.enabled || instance.modelsUnconfirmed ||
       selection.variant || effort==="persistent" || models.givesWay(selection,bot.modelSelection)) return;
