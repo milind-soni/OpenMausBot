@@ -1,14 +1,11 @@
-import { useMemo } from "react";
-import { Layout, Maximize, Minimize, X } from "lucide-react";
+import { useId, useRef } from "react";
+import { Layout, X } from "lucide-react";
+import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useMediaQuery } from "@/lib/use-media-query";
-import { TWO_SIDE_PANELS_FIT } from "@/lib/use-media-query";
-
-export interface SplitScreenThread {
-  botId: string;
-  threadId: string;
-}
+import type { SplitScreenThread } from "@/lib/split-screen-store";
+import { TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 
 interface SplitScreenViewProps {
   left: SplitScreenThread | null;
@@ -19,24 +16,84 @@ interface SplitScreenViewProps {
   onOpenThread: (thread: SplitScreenThread) => void;
 }
 
+function resolveThreadLabels(
+  state: {
+    bots: Array<{ id: string; name: string; threadId: string; title?: string; tasks?: Array<{ threadId: string; title: string }> }>;
+    groups: Array<{ id: string; name: string; threadId: string; tasks?: Array<{ threadId: string; title: string }> }>;
+  },
+  thread: SplitScreenThread,
+): { ownerName: string; threadTitle: string } {
+  const group = state.groups.find((g) => g.id === thread.botId || g.threadId === thread.threadId || (g.tasks ?? []).some((task) => task.threadId === thread.threadId));
+  const bot = group ? undefined : state.bots.find((b) => b.id === thread.botId || b.threadId === thread.threadId || (b.tasks ?? []).some((task) => task.threadId === thread.threadId));
+  const owner = group ?? bot;
+  const taskTitle = owner?.tasks?.find((task) => task.threadId === thread.threadId)?.title;
+  return {
+    ownerName: owner?.name ?? thread.botId,
+    threadTitle: taskTitle ?? thread.threadId,
+  };
+}
+
+function SplitScreenPane({
+  thread,
+  sideLabel,
+  className,
+  onOpenThread,
+}: {
+  thread: SplitScreenThread;
+  sideLabel: string;
+  className?: string;
+  onOpenThread: (thread: SplitScreenThread) => void;
+}) {
+  const { ownerName, threadTitle } = useStoreSelector((s) => resolveThreadLabels(s, thread), sameFields);
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenThread(thread)}
+      className={cn(
+        "flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden text-left hover:bg-raised/30 focus-visible:outline-2 focus-visible:outline-offset-[-2px] transition-colors",
+        className,
+      )}
+    >
+      <div className="w-full px-3 py-2 text-[12px] font-medium text-ink-secondary border-b border-hairline">
+        {sideLabel}
+      </div>
+      <div className="w-full flex-1 overflow-auto p-4">
+        <div className="text-center pt-10">
+          <span className="block mb-2 text-[11px] font-medium text-ink-secondary">{t("splitScreen.threadLabel")}</span>
+          <span className="block text-sm font-medium text-ink truncate max-w-[240px] mx-auto">{threadTitle}</span>
+          <span className="block mt-3 text-[11px] font-medium text-ink-secondary">{t("splitScreen.botLabel")}</span>
+          <span className="block text-sm font-medium text-ink truncate max-w-[240px] mx-auto">{ownerName}</span>
+        </div>
+      </div>
+    </button>
+  );
+}
+
 /**
- * SplitScreenView renders two threads side by side so a person can work on
+ * SplitScreenView renders two threads side by side so a person can jump between
  * two conversations at once.
  */
-export function SplitScreenView({ left, right, onClose, onSwap }: SplitScreenViewProps) {
+export function SplitScreenView({ left, right, onClose, onSwap, onOpenThread }: SplitScreenViewProps) {
   const horizontal = useMediaQuery(TWO_SIDE_PANELS_FIT);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+
+  useModalDialog(dialogRef, onClose);
 
   return (
     <div
-      className={cn(
-        "fixed inset-0 z-50 flex flex-col bg-panel",
-        horizontal ? "flex-row" : "flex-col"
-      )}
+      ref={dialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 flex flex-col bg-panel outline-none"
       data-split-screen-overlay
     >
       {/* Header bar */}
       <div className="flex items-center justify-between px-4 py-2 bg-control border-b border-hairline">
-        <span className="text-[13px] font-medium text-ink-secondary">{t("splitScreen.title")}</span>
+        <h2 id={titleId} className="text-[13px] font-medium text-ink-secondary">{t("splitScreen.title")}</h2>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -58,54 +115,21 @@ export function SplitScreenView({ left, right, onClose, onSwap }: SplitScreenVie
       </div>
 
       {/* Two thread panes */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className={cn("flex flex-1 min-h-0 overflow-hidden", horizontal ? "flex-row" : "flex-col")}>
         {left && (
-          <div
-            onClick={() => onOpenThread(left)}
-            onKeyDown={(e) => { if (e.key === "Enter") onOpenThread(left); }}
-            role="button"
-            tabIndex={0}
-            className={cn(
-              "flex-1 min-w-0 border-r border-hairline overflow-hidden flex flex-col hover:bg-raised/30 transition-colors",
-              horizontal ? "h-full" : "w-full"
-            )}
-          >
-            <div className="px-3 py-2 text-[12px] font-medium text-ink-secondary border-b border-hairline">
-              {t("splitScreen.left")}
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              <div className="text-center pt-10">
-                <span className="block mb-2 text-[11px] font-medium text-ink-secondary">{t("splitScreen.threadLabel")}</span>
-                <span className="block text-sm font-medium text-ink truncate max-w-[200px] mx-auto">{left.threadId}</span>
-                <span className="block mt-3 text-[11px] font-medium text-ink-secondary">{t("splitScreen.botLabel")}</span>
-                <span className="block text-sm font-medium text-ink truncate max-w-[200px] mx-auto">{left.botId}</span>
-              </div>
-            </div>
-          </div>
+          <SplitScreenPane
+            thread={left}
+            sideLabel={t("splitScreen.left")}
+            className={horizontal ? "border-r border-hairline" : "border-b border-hairline"}
+            onOpenThread={onOpenThread}
+          />
         )}
         {right && (
-          <div
-            onClick={() => onOpenThread(right)}
-            onKeyDown={(e) => { if (e.key === "Enter") onOpenThread(right); }}
-            role="button"
-            tabIndex={0}
-            className={cn(
-              "flex-1 min-w-0 overflow-hidden flex flex-col hover:bg-raised/30 transition-colors",
-              horizontal ? "h-full" : "w-full"
-            )}
-          >
-            <div className="px-3 py-2 text-[12px] font-medium text-ink-secondary border-b border-hairline">
-              {t("splitScreen.right")}
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              <div className="text-center pt-10">
-                <span className="block mb-2 text-[11px] font-medium text-ink-secondary">{t("splitScreen.threadLabel")}</span>
-                <span className="block text-sm font-medium text-ink truncate max-w-[200px] mx-auto">{right.threadId}</span>
-                <span className="block mt-3 text-[11px] font-medium text-ink-secondary">{t("splitScreen.botLabel")}</span>
-                <span className="block text-sm font-medium text-ink truncate max-w-[200px] mx-auto">{right.botId}</span>
-              </div>
-            </div>
-          </div>
+          <SplitScreenPane
+            thread={right}
+            sideLabel={t("splitScreen.right")}
+            onOpenThread={onOpenThread}
+          />
         )}
       </div>
     </div>

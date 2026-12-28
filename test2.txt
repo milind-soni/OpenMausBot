@@ -1,5 +1,0 @@
-import { create } from "zoustand;
-    export interface SplitScreenThread {
-        botId: string;
-        threadId: string;
-    }
