@@ -1,8 +1,130 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-12-26T19:40:17Z",
+  "updatedAt": "2026-12-27T19:23:58Z",
   "releases": [
+    {
+      "version": "0.1.223",
+      "date": "2026-12-27T19:07:03Z",
+      "sections": [
+        {
+          "title": "A new start",
+          "items": [
+            "**Pick an AI, then a goal.** A new workspace asks which AI to use, then what you want to do first: your business, an app, daily life or your finances. Two bots start on it together in one group chat. You can also go straight to a chat.",
+            "**Empty chats suggest first tasks** that fit the bot, such as sorting your Downloads folder or turning meeting notes into tasks."
+          ]
+        },
+        {
+          "title": "Do more with an answer",
+          "items": [
+            "**Share a result as a picture.** You check and shorten the words first, then pick a card style. \"Continue on my phone\" shows a code that opens the same conversation there.",
+            "**Watch for changes:** when an answer names web pages, open its menu and let the bot check them on a schedule and tell you what changed.",
+            "**Compare stays:** paste prices or screenshots of hotels and see the full totals with fees, side by side.",
+            "**Review your week:** the Inbox sums up the reports your routines wrote in the last seven days."
+          ]
+        },
+        {
+          "title": "Desktop app",
+          "items": [
+            "**Switching between This computer, My Cloud and a team shows where you are going,** with the time and a Back button. A place you just left comes back faster.",
+            "**The rail shows your AI limits and how busy this computer is.**",
+            "**PDFs open in MausBot's own viewer in the installed app,** with find, comments and now Print.",
+            "**The Unread row in the sidebar is there only when something is unread.** The Sidebar view button always has it."
+          ]
+        },
+        {
+          "title": "Teams",
+          "items": [
+            "**Private messages between teammates** keep replies in threads, and you can download files sent in them.",
+            "A person who was removed from a team is fully signed out, and their private messages are erased, before they can join again."
+          ]
+        },
+        {
+          "title": "Bots at work",
+          "items": [
+            "**\"Put files back\" is offered in very large project folders too,** and messages there end up to three seconds sooner.",
+            "**API models can edit part of a file, search in files and read a range of lines,** instead of rewriting whole files.",
+            "**Bots with thousands of conversations stay quick on slow connections:** the app receives only what changed."
+          ]
+        },
+        {
+          "title": "Your own server",
+          "items": [
+            "**Greet people in your own words:** a `welcome.json` file replaces MausBot's first messages, in each language you want.",
+            "**Your voice on a paired Mac:** a Mac connected to another computer can now be approved for voice with an email sign-in. That computer must be able to send sign-in emails."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "A bot's picture with a transparent background no longer sits on a grey plate.",
+            "A chat no longer shows a teammate's internal report lines.",
+            "Pasted `.env` values with comments or spaces are read correctly.",
+            "Names with accents are greeted correctly.",
+            "A skill whose description has Windows line endings can be read again."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.1.222",
+      "date": "2026-12-27T15:50:03Z",
+      "sections": [
+        {
+          "title": "Chat with your bots in the terminal",
+          "items": [
+            "**`openmausbot chat`** opens every conversation in your terminal, live. Write to any bot, send it a new instruction while it works, stop it, and answer its approvals and questions there.",
+            "**Starting for the first time is calmer:** one screen says what to do, setup asks fewer questions, and it stops with its window.",
+            "**Answers are drawn for people:** lists, formatted text and a live view of the work, and Tab completes names. What scripts read has not changed."
+          ]
+        },
+        {
+          "title": "A sidebar you can arrange",
+          "items": [
+            "**The new Sidebar view button** sets the layout (Comfortable, Compact, Icons only or hidden), the order (yours, recent activity or name) and what it lists: everything, what is working, or what needs your reply."
+          ]
+        },
+        {
+          "title": "Phone notifications for your bots",
+          "items": [
+            "**A bot can search the notifications on your Android phone,** once your phone app has the update for it. This is off until you turn it on for that bot. It can then also read messages from other people that show up there, and it sends them to its AI provider.",
+            "Copies are deleted after seven days or when you unpair the phone, and never go into a backup."
+          ]
+        },
+        {
+          "title": "Voice",
+          "items": [
+            "**Dictation and voice notes become text faster on slow connections.** The recording is now about a quarter of the size.",
+            "**Your own server over HTTPS:** you can dictate and join room calls in the browser there, once a voice service key is set."
+          ]
+        },
+        {
+          "title": "Windows",
+          "items": [
+            "**The bots' browser starts more reliably.** A Chrome that doesn't open no longer blocks it, and the bot is told why."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "**\"Put files back\" returns exactly the bytes a file had,** whatever the project's Git settings say.",
+            "**Telegram:** after a lost connection, a waiting answer goes out seconds after it is back instead of up to half a minute.",
+            "An unreachable tool server or its sign-in no longer holds up every message.",
+            "A message you send while a bot is busy never disappears: you see what it waits for, or that it stayed queued.",
+            "A bot that keeps asking a teammate the same question stops instead of going round in circles.",
+            "When an AI provider is busy, bots wait as long as it asks before trying again.",
+            "LiteLLM models show their real context size.",
+            "When a Codex turn fails, keys and passwords in its error text are hidden.",
+            "Text that an outside app sends into a chat is marked as that app's words, not yours.",
+            "Learning a skill from a room leaves out rooms that fewer people can see than the bot.",
+            "The overall usage limit can be saved again after a bot with its own limit was deleted.",
+            "On a server that is only yours, a bot can change app settings and bot pictures again when you ask it to in your own chat.",
+            "More of the message box is translated into Simplified Chinese.",
+            "The self-hosting guide says how to go back to the version before an update."
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.221",
       "date": "2026-12-26T19:38:57Z",
@@ -1183,96 +1305,6 @@
             "`fill_login` counts saved logins that have no username.",
             "An older message that arrives while a conversation's history is still loading no longer jumps ahead of the newest reply.",
             "Interval routines across a clock change, app automations sharing one service, move retries and several smaller reliability fixes from contributors."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.175",
-      "date": "2026-11-21T05:17:00Z",
-      "sections": [
-        {
-          "title": "A calmer look",
-          "items": [
-            "**A new conversation starts when you send.** New conversation, a bot's `+` and Cmd/Ctrl+Shift+N open a blank chat, and nothing is saved until you send the first message. Leave it without sending and nothing is left behind.",
-            "**Advanced mode's composer is calmer.** The message field gets its own line, with one quiet row beneath it: `+`, the model, and the voice or send button. Attach, Teach a task, Work until done, approvals, where the bot works and call mode all sit in the `+` menu.",
-            "**Quieter sidebar rows in Simple mode.** A row's AI mark shows when you hover over it, and the sidebar stays open beside a bot's panel on windows 1040 px and wider.",
-            "**Chat finish.** The composer gets a soft lift, bot bubbles get a light sheen and small tails, and buttons and bot rows respond when pressed.",
-            "**Mascots hold still at rest,** with eased blinks and hover gaze.",
-            "**Type, sizing and icons** use one weight and one icon stroke throughout.",
-            "**Files open beside the chat** on wide windows instead of covering it.",
-            "**The team map** opens straight into its settled layout."
-          ]
-        },
-        {
-          "title": "Bots and AIs",
-          "items": [
-            "**Pi bots no longer read your own `~/.pi` instructions, extensions or skills.** They share only your login and model settings.",
-            "**Codex bots no longer load your own `AGENTS.md`.**",
-            "**Room members at a usage limit** carry on with their own backup AI. A bot with no backup chosen stops at the limit and says so.",
-            "**ElevenLabs Live calls** speak in each bot's own ElevenLabs voice.",
-            "**Hear me with ElevenLabs:** dictation through ElevenLabs Scribe, when you've saved your own ElevenLabs key.",
-            "**Grok bots can be steered mid-turn.**",
-            "**Cline:** free and ClinePass models show in the model picker, and a ClinePass limit becomes a usage limit with its reset time.",
-            "**Antigravity:** Gemini 5-hour and weekly limits show in the model menu.",
-            "**Custom ACP engines** list their own models in both model pickers.",
-            "**Pi keeps its session across turns,** so prompt caching works.",
-            "**OpenAI-compatible providers** are retried according to the HTTP status they return.",
-            "**Codex turns keep going** while you have ChatGPT credits left.",
-            "**Nine more OpenAI Live voices.**"
-          ]
-        },
-        {
-          "title": "Bot API",
-          "items": [
-            "**Retrying a message sent through the Bot API** runs it again as an API turn, and the API reports the new reply."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "A conversation a bot opens while a permission change is still being confirmed no longer gets stuck at Ask.",
-            "Many smaller fixes from contributors, among them: Japanese, Chinese and Korean input underlines; right-to-left replies that start with a Latin name; email address groups; file names with `#` or `%`; memory notes with Windows line endings; CLI export, `--thread` and `--channel`; a refused 2FA key that was pasted incomplete; MCP sign-in with a client secret; widgets; routines stopped by their own limit; KDE Plasma 6 colour errors; VPS settings when the old server can't be reached.",
-            "Faster settings saves, Apps lists and app start-up."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.173",
-      "date": "2026-11-19T23:52:37Z",
-      "sections": [
-        {
-          "title": "Long chats",
-          "items": [
-            "**Long threads keep going:** Claude and Codex bots now compact their own sessions, and the summary is written before the limit is reached instead of at it.",
-            "**A text selection survives scrolling away** in a long chat, and scrolling through history is smoother."
-          ]
-        },
-        {
-          "title": "Rooms",
-          "items": [
-            "**Saved messages hold still** while members of a room are replying."
-          ]
-        },
-        {
-          "title": "Speed",
-          "items": [
-            "**The app starts a little sooner:** saved keys and the system proxy are read while the splash is showing, and the server starts listening earlier.",
-            "**Hide and Unhide for a provider answer at once.**"
-          ]
-        },
-        {
-          "title": "MausBot Cloud",
-          "items": [
-            "**Clearer Cloud sign-in:** when a saved sign-in on this computer can't be used, the app says so and offers to clear it and sign in again, instead of showing \"couldn't reach\". A browser sign-in that is still open can be cancelled from the same sheet to use the email code.",
-            "**When this computer can't connect to your Cloud's address,** the app names the address and suggests checking a VPN, firewall or DNS filter. It also waits between tries instead of asking again at once."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "Windows installers build reliably again on the newest build machines. Nothing changes in the app itself."
           ]
         }
       ]

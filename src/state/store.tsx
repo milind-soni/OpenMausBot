@@ -11,7 +11,7 @@ import { followHeldTails, noteAppPagePatch } from "./held-tails";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
 import { addForkOptimistic, reduceForkPanel, removeForkOptimistic, runForkEffect, type ForkPanelAction, type ForkPanelState } from "./fork-panel";
 import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { createAppStore } from "./app-store"; import { readOneBot } from "./bot-read"; import { sameJson } from "./same-json"; import { forgetSharedSession } from "@/lib/session-reuse"; import { StoreContext, StoreSourceContext } from "./store-context";
+import { createAppStore } from "./app-store"; import { keepNewer } from "./older-copies"; import { readOneBot } from "./bot-read"; import { sameJson } from "./same-json"; import { forgetSharedSession } from "@/lib/session-reuse"; import { StoreContext, StoreSourceContext } from "./store-context";
 import { flushSync } from "react-dom";
 import type { BotMovedTo, BotVisibility, CardAnswerer, CloudBackend, ConnectorToolGrant, EffortLevel, InstalledPackageMetadata, LiveCallState, ServerFrame, GroupThreadUsage, ResolvedSender, SteerQueueReason, WireBot, WireGroup, WireTask, OptionCardData as WireOptionCard } from "../../shared/wire"; import type { InstanceEndpointInfo } from "../../shared/claude-endpoint";
 import { movesThreadToTop } from "../../shared/wire"; import type { DefaultBotFields } from "../../shared/default-bot";
@@ -120,7 +120,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "peopleOnly" | "steered" | "steerUnconfirmed" | "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "meetingBlockers" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "checkChanges" | "handoff" | "bugReport" | "engineCompaction" | "itemId" | "stoppedBy" | "askedBy" | "spawn" | "subagent"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "peopleOnly" | "steered" | "steerUnconfirmed" | "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperWords" | "meetingBlockers" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "checkChanges" | "handoff" | "bugReport" | "engineCompaction" | "itemId" | "stoppedBy" | "askedBy" | "spawn" | "subagent"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app" | "subagent";
@@ -276,7 +276,7 @@ export interface TaskUsage {
   context?: { tokens: number; window?: number };
 }
 
-export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "departmentShared" | "departmentPlusPeople" | "accessAsked" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
+export interface Bot extends DefaultBotFields, Pick<WireBot, "asOf" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "departmentShared" | "departmentPlusPeople" | "accessAsked" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
   toolScope?: ToolScope;
   waitingForTeammates?: boolean;
   id: string;
@@ -407,7 +407,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
     chatgptPlan?: boolean;
     /** Ready only through OpenCode's free no-login models: a backup, never "an AI already works". */
     freeFallback?: boolean;
-    authenticationUnavailableReason?: string; /** Signed in to an account whose plan cannot run this engine here (Grok Build on a Free account). */ paidPlanRequired?: "login" | "api-key";
+    authenticationUnavailableReason?: string; /** Signed in to an account whose plan cannot run this engine here (Grok Build on a Free account). */ paidPlanRequired?: "login" | "api-key"; /** Ready only on models of the person's own (GitHub Copilot): its account would add the rest. */ ownModelsOnly?: true;
     account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
     version?: string | null;
     update?: { title: string; message: string; command?: string; serverInstall?: false };
@@ -559,7 +559,7 @@ export type BotAnnouncement = Omit<Bot, "messages"> & { messages?: Message[] };
 
 export type Action =
   | {
-      type: "hydrate";
+      type: "hydrate"; /** The live events cursor when the list was read. */ asOf?: string;
       bots: Bot[];
       groups: Group[];
       sections?: string[]; departmentMeta?: DepartmentMetaSnapshot;
@@ -690,11 +690,11 @@ export type Action =
   | { type: "deleteProject"; botId: string; projectId: string; onDeleted?: () => void; onError?: (message: string) => void }
   | { type: "reorderProjects"; botId: string; projectIds: string[]; onSaved?: () => void; onError?: (message: string) => void }
   | { type: "botAdded"; bot: Bot; preserveSelection?: boolean }
-  | { type: "deleteBot"; botId: string; onError?: (cause: unknown) => void }
+  | { type: "deleteBot"; botId: string; onError?: (cause: unknown) => void; asOf?: string }
   | { type: "botDeletionPending"; botId: string; on: boolean }
   | { type: "duplicateBot"; botId: string }
   | { type: "markUnread"; botId: string }
-  | { type: "botPatched"; bot: BotAnnouncement; tasksPartial?: true } | { type: "threadsDeleted"; botId: string; threadIds: string[] } | { type: "threadsLoaded"; botId: string; threads: Task[] }
+  | { type: "botPatched"; bot: BotAnnouncement; tasksPartial?: true; /** What a live frame said, without what this page is still saving, and the frame's cursor: the `asOf` of the others here too (older-copies.ts). */ frame?: { asOf: string; bot: BotAnnouncement } } | { type: "threadsDeleted"; botId: string; threadIds: string[]; asOf?: string } | { type: "threadsLoaded"; botId: string; threads: Task[] }
   | { type: "messageAdded"; threadId: string; message: Message }
   | { type: "messagePatched"; threadId: string; message: Message }
   | { type: "optimisticMessageRemoved"; threadId: string; sendId: string; restoreLeafId?: string | null }
@@ -1999,7 +1999,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     ...bot,
     tasks: bot.tasks?.map((task) => ({ ...task, ...taskPatchFields(taskWrites.get(task.threadId)?.patch ?? {}) })),
   });
-  const [store] = useState(() => createAppStore<AppState, Action, ServerFrame>(reducer, withRememberedTrayPin(restoreBotSettingsSection(initialState))));
+  const [store] = useState(() => createAppStore<AppState, Action, ServerFrame>(keepNewer(reducer, (bot) => withUnsaved(bot)), withRememberedTrayPin(restoreBotSettingsSection(initialState))));
   const rawDispatch = store.dispatch, state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
   const stateRef = useRef(state), selectionRevision = useRef(0);
   stateRef.current = state;
@@ -2031,6 +2031,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }),
     [],
   );
+  /** What the server said, with what this page is still saving on top. */ const withUnsaved = (bot: BotAnnouncement) => withTaskWrites({ ...bot, ...botPatchQueue.overlayFor(bot.id) });
 
   useEffect(() => {
     // StrictMode runs this cleanup once against the same memoized queue; revive undoes it.
@@ -2054,7 +2055,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       showError(error);
       void api<SavedSnapshot>("/api/bots?messages=0").then((snapshot) => {
         const saved = savedStateAction(owner, snapshot);
-        if (saved?.type === "botPatched") rawDispatch({ ...saved, bot: withTaskWrites({ ...saved.bot, ...botPatchQueue.overlayFor(saved.bot.id) }) });
+        if (saved?.type === "botPatched") rawDispatch({ ...saved, bot: withUnsaved(saved.bot) });
         else if (saved) rawDispatch(saved);
       }).catch(() => {});
     };
@@ -2894,11 +2895,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })
         .catch(() => {});
       const chat = () =>
-        readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ home, bots, groups, sections, departmentMeta, computerControl, botQueuedMessages }) => {
+        readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ cursor: asOf, home, bots, groups, sections, departmentMeta, computerControl, botQueuedMessages }) => {
           if (!alive) return;
           rawDispatch({
-            type: "hydrate",
-            bots,
+            type: "hydrate", asOf, bots,
             groups: groups ?? [],
             sections: sections ?? [], departmentMeta,
             computerControl: computerControl ?? {},
@@ -2951,7 +2951,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       switch (frame.kind) {
-        case "sections": rawDispatch({ type: "sections", sections: frame.sections }); break; case "thread.deleted": noteDeleted(frame.botId, frame.threadIds); rawDispatch({ type: "threadsDeleted", botId: frame.botId, threadIds: frame.threadIds }); break;
+        case "sections": rawDispatch({ type: "sections", sections: frame.sections }); break; case "thread.deleted": noteDeleted(frame.botId, frame.threadIds); rawDispatch({ type: "threadsDeleted", botId: frame.botId, threadIds: frame.threadIds, asOf: frame.asOf }); break;
         case "departmentMeta": rawDispatch({ type: "departmentMeta", departmentMeta: frame.departmentMeta }); break;
         case "bots.order":
           rawDispatch({ type: "botsOrdered", botIds: frame.botIds });
@@ -2992,8 +2992,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             if (!open) sendRead(bot.id, threadId, read, newest, reason);
             else if (newest > open.covers || reason !== open.reason) readsInFlight.set(read, { covers: Math.max(newest, open.covers), again: true, reason });
           });
-          if (frame.tasksPartial && serverUnread && !bot.unread) bot.unread = unreadBeyondFrame(stateRef.current.bots.find((known) => known.id === bot.id), bot);
-          rawDispatch({ type: "botPatched", bot: withTaskWrites({ ...bot, ...botPatchQueue.overlayFor(bot.id) }), ...(frame.tasksPartial ? { tasksPartial: true as const } : {}) });
+          if (frame.tasksPartial && serverUnread) bot.unread = unreadBeyondFrame(stateRef.current.bots.find((known) => known.id === bot.id), bot);
+          rawDispatch({ type: "botPatched", bot: withUnsaved(bot), ...(frame.tasksPartial ? { tasksPartial: true as const } : {}), ...(frame.asOf ? { frame: { asOf: frame.asOf, bot } } : {}) });
           break;
         }
         case "group": {
@@ -3044,7 +3044,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           break;
         case "bot.deleted":
           botPatchQueue.cancel(frame.botId);
-          rawDispatch({ type: "deleteBot", botId: frame.botId });
+          rawDispatch({ type: "deleteBot", botId: frame.botId, asOf: frame.asOf });
           break;
         case "live.call": {
           const framed = liveCallFromFrame(frame);

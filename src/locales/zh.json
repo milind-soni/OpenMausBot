@@ -236,6 +236,7 @@
   "pdf.zoomIn": "放大",
   "pdf.zoomOut": "缩小",
   "pdf.fitWidth": "适合宽度",
+  "pdf.print": "打印",
   "pdf.find": "在文档中查找",
   "pdf.searching": "正在搜索…",
   "pdf.noMatches": "没有匹配项",

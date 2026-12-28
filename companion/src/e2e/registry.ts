@@ -15,6 +15,7 @@ export type Peer = { kind: "device"; id: string } | { kind: "pairing"; admHash: 
 export interface E2EContext {
   peer: Peer;
   route: LiveRoute;
+  readonly speechHost?: string;
 }
 
 export interface RelayIdentity {
@@ -162,7 +163,8 @@ export class E2ERegistry {
       return null;
     }
     this.#pending += 1;
-    const live: Live = { context: { peer: { kind: "pairing", admHash: null }, route }, session: null as unknown as E2ESession<Peer>, pairingAdmission: null };
+    const live: Live = { context: { peer: { kind: "pairing", admHash: null }, route,
+      speechHost: "desktop:" + keyId(key.publicKey).toString("hex") }, session: null as unknown as E2ESession<Peer>, pairingAdmission: null };
     live.session = E2ESession.computer<Peer>({
       transport,
       transportByte,
