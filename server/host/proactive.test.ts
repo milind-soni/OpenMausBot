@@ -429,6 +429,11 @@ describe("the apps bots watch", () => {
     return { ...s, changed, thread, send };
   }
 
+  it("have a switch in the status only where bots can watch", () => {
+    expect(watching().proactive.suggestionStatus()).toEqual({ appWatch: "on" });
+    expect(watching({ team: true }).proactive.suggestionStatus()).toEqual({});
+  });
+
   it("are watched by no engine on a team's place", () => {
     expect(watching({ team: true }).proactive.appWatch).toBeNull();
     expect(setup().proactive.appWatch).toBeNull();

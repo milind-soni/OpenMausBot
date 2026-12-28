@@ -5,16 +5,18 @@ import { clip } from "../host/text-clip.ts";
 import { serverLine } from "../server-lines.ts";
 import type { Message } from "../store.ts";
 import { watchedApp } from "./apps/index.ts";
-import { appOf, createContext, keyOf, onlyMine, rowOf, type AppWatchDeps, type Row } from "./context.ts";
-import { checkAccounts, pauseChecks } from "./hourly.ts";
+import { appOf, createContext, keyOf, onlyMine, rowOf, sameAccount, type AppWatchDeps, type Row } from "./context.ts";
+import { createAsk, type WatchAnswer, type WatchAsk, type WatchAsker } from "./ask.ts";
+import { checkAccounts, OVERLAP_MS, pauseChecks, refreshChecks } from "./hourly.ts";
 import { awake, nextMorning } from "./hours.ts";
+import { createOffers, type Offers } from "./offer.ts";
 import { createFollowUps, nextFollowUp } from "./quiet.ts";
 import { tellRoundups } from "./roundup.ts";
 import { listenerFor } from "./sift.ts";
 import { createPresses, type Presses } from "./press.ts";
 import { errorName, seenKey, type WatchData, type WatchState } from "./state.ts";
 import { goesOut, tellBatch, type Heard } from "./tell.ts";
-import { FOLLOW_MS, type Check, type Followed, type Happening, type Item, type Pending, type SentMail } from "./types.ts";
+import { FOLLOW_MS, type Check, type Followed, type Happening, type Item, type Listener, type Pending, type SentMail } from "./types.ts";
 
 export type { AppWatchDeps } from "./context.ts";
 
@@ -25,7 +27,7 @@ const WORDS_MAX = 300;
 const PENDING_MS = 24 * 60 * 60_000;
 const UNSAVED_AWAKE_MS = 10 * 60_000;
 
-export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPress" | "pressRecords"> {
+export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPress" | "pressRecords">, Pick<Offers, "start" | "turnDone" | "list"> {
   readonly state: WatchState;
   /** Saved at once, and followed as soon as `accountId` knows the account. */
   sent(botId: string, threadId: string, mails: SentMail[]): void;
@@ -34,8 +36,12 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   stopFollowing(threadId: string, id: string): void;
   /** Once a minute. */
   tick(): Promise<void>;
-  /** Whether a bot watches this whole account. */
-  watches(app: string, accountId: string): boolean;
+  /** Since when a bot tells this account's news itself, and up to when it has: null while none does, or can. */
+  watched(app: string, accountId: string): { since: number; done: number } | null;
+  /** The person wants this watch no more; false when there is none. */
+  stop(id: string): boolean;
+  /** The bot's own tool. */
+  tool(asker: WatchAsker, ask: WatchAsk): Promise<WatchAnswer>;
   /** Something is on its way to the person: a Cloud must stay awake. */
   working(): boolean;
   /** When a sleeping Cloud is needed again. */
@@ -56,6 +62,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   const { state, now } = ctx;
   const presses = createPresses(ctx, { sent, unfollow });
   const followUps = createFollowUps(ctx, take, presses.offer);
+  const offers = createOffers(ctx, () => { changed(); void pass(); });
   /** The bots at work now. */
   const lanes = new Set<string>();
   /** Emails that could not be saved yet. */
@@ -83,6 +90,13 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     deps.schedule(GATHER_MS, () => { timerAt = undefined; return pass(); });
   }
 
+  /** What an account's listener hears of begins here: before it, the setting was off or nobody watched. */
+  function floor(listener: Listener): number {
+    const row = rowOf(listener), check = state.get().checks.find((one) => sameAccount(one, row));
+    if (check && !check.good) return Infinity;
+    return Math.max("watch" in listener ? row.startedAt ?? 0 : 0, check?.began ?? 0);
+  }
+
   /** The one way in, for events and for the hourly check: throws, with nothing stored, when it cannot be saved. */
   function take(found: readonly Happening[], checked?: Check): void {
     const live = ctx.live(), keys: string[] = [], items: Item[] = [];
@@ -92,13 +106,15 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       if (!listener || state.seen(happening) || keys.includes(key)) continue;
       const row = rowOf(listener);
       // An event for a bot that may not work now is left to the hourly check, which goes on from where it stopped.
-      if (checked ? "watch" in listener && happening.at < (row.startedAt ?? 0) : !ctx.able(row)) continue;
+      if (happening.at < floor(listener) || (!checked && !ctx.able(row))) continue;
       keys.push(key);
+      if ("watch" in listener && deps.toldElsewhere(happening)) continue;
       if (!appOf(row).neverNews(happening, ctx.knownOwn(row), "followed" in listener)) items.push({ happening, stage: "waiting", since: now() });
     }
     if (!keys.length && !checked) return;
     ctx.change((data) => ({
       ...data, items: [...data.items, ...items], seen: [...data.seen, ...keys],
+      watches: checked ? data.watches.map(({ lost, ...one }) => (lost && !sameAccount(one, checked) ? { ...one, lost } : one)) : data.watches,
       checks: checked ? data.checks.map((one) => (one.app === checked.app && one.accountId === checked.accountId ? checked : one)) : data.checks,
     }));
     if (items.length) arm();
@@ -147,7 +163,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   function rest(): void {
     unsaved.length = 0;
     recover();
-    if (state.get().items.length) ctx.drop(state.get().items);
+    if (state.get().items.length) ctx.drop(state.get().items, true);
     if (state.get().lost.length || state.get().sent.length) ctx.change((data) => ({ ...data, lost: [], sent: [] }));
     pauseChecks(ctx);
   }
@@ -162,7 +178,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       const listener = listenerFor(live, item.happening), row = listener && rowOf(listener);
       return !row || now() - item.since > FOLLOW_MS || !deps.mayUse(row.botId, row.app, row.accountId);
     });
-    if (over.length) ctx.drop(over);
+    if (over.length) ctx.drop(over, true);
   }
 
   /** The chat that hears that an account is gone: the watch's, or else the newest that follows a conversation there. */
@@ -173,9 +189,18 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   }
 
   function sayLost(row: Row): void {
-    const line = serverLine(deps.language(), "watch.card.lost", { app: appOf(row).name(row.app) });
+    const line = serverLine(deps.language(), deps.mayUse(row.botId, row.app, row.accountId) ? "watch.card.lost" : "watch.card.lostAccess", { app: appOf(row).name(row.app) });
     deps.store.appendMessage(row.threadId, { role: "bot", kind: "text", text: line });
     ctx.tellPerson(ctx.botOf(row.botId)!, row.threadId, line, false);
+  }
+
+  /** Said once: a watch keeps that it was, until a check of its account works again. */
+  function lose(accountId: string): void {
+    const row = deps.on() ? lostRow(accountId) : undefined;
+    if (!row || ("state" in row && row.lost)) return;
+    if ("state" in row) ctx.change((data) => ({ ...data, watches: data.watches.map((one) => (one.id === row.id ? { ...one, lost: true } : one)) }));
+    if (awake(now(), ctx.zone())) sayLost(row);
+    else ctx.change((data) => ({ ...data, lost: [...new Set([...data.lost, accountId])] }));
   }
 
   /** In the morning: what was found out at night and still holds. */
@@ -183,7 +208,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     if (!awake(now(), ctx.zone())) return;
     for (const accountId of state.get().lost) {
       const row = lostRow(accountId);
-      const back = row && await appOf(row).own(ctx.reads(row), row.app).then(() => true, () => false);
+      const back = row && deps.mayUse(row.botId, row.app, row.accountId) && await appOf(row).own(ctx.reads(row), row.app).then(() => true, () => false);
       if (!deps.on()) return;
       ctx.change((data) => ({ ...data, lost: data.lost.filter((one) => one !== accountId) }));
       if (row && !back && ctx.there(row)) sayLost(row);
@@ -196,12 +221,14 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     takeSent();
     recover();
     sweep();
+    refreshChecks(ctx);
+    for (const one of ctx.live().watches) if (one.state === "on" && !deps.paused(one.botId) && !deps.mayUse(one.botId, one.app, one.accountId)) lose(one.accountId);
     startLanes();
   }
 
   async function work(): Promise<void> {
     begin();
-    for (const [what, step] of [["lost accounts", sayLostAtNight], ["roundups", () => tellRoundups(ctx)], ["the hourly check", () => checkAccounts(ctx, take)]] as const) {
+    for (const [what, step] of [["lost accounts", sayLostAtNight], ["roundups", () => tellRoundups(ctx)], ["the hourly check", () => checkAccounts(ctx, take, lose)]] as const) {
       if (!deps.on()) return;
       try { await step(); } catch (error) { warn(`${what} failed`, error); }
     }
@@ -321,6 +348,33 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     }
   };
 
+  /** What waited for it is not told by it; the inbox check may. */
+  function switchOff(id: string): void {
+    const waits = unsaved.findIndex((one) => one.id === id);
+    if (waits >= 0) unsaved.splice(waits, 1);
+    ctx.change((data) => {
+      const items = data.items.filter((item) => {
+        const listener = listenerFor(data, item.happening);
+        return listener !== null && rowOf(listener).id !== id;
+      });
+      const watches = data.watches.map((one) => (one.id === id ? { ...one, state: "stopped" as const } : one));
+      const followed = data.followed.map((one) => (one.id === id ? { ...one, closed: true as const } : one));
+      const on = [...watches.filter((one) => one.state === "on"), ...followed.filter((one) => !one.closed)];
+      const { sending, ...rest } = data;
+      const untold = data.items.filter((item) => !items.includes(item)).map(keyOf).filter((key) => !sending?.items.includes(key));
+      const goesOn = sending && (items.some((item) => sending.items.includes(keyOf(item))) || on.some((one) => sending.offered.includes(one.id)));
+      return { ...rest, ...(goesOn ? { sending } : {}), watches, followed, items, seen: data.seen.filter((key) => !untold.includes(key)), sent: data.sent.filter((one) => one.id !== id), lost: data.lost.filter((accountId) => on.some((one) => one.accountId === accountId)) };
+    });
+    changed();
+  }
+
+  function stop(id: string): boolean {
+    if (!state.get().watches.some((one) => one.id === id && one.state === "on")) return false;
+    switchOff(id);
+    return true;
+  }
+  const tool = createAsk(ctx, offers, stop);
+
   return {
     state,
     tick: pass,
@@ -347,17 +401,20 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       const happening = watchedApp(watch.app)?.happening(event, watch.app, watch.accountId);
       if (happening) take([happening]);
     },
-    lost(accountId) {
-      const row = deps.on() ? lostRow(accountId) : undefined;
-      if (!row) return;
-      if (awake(now(), ctx.zone())) sayLost(row);
-      else ctx.change((data) => ({ ...data, lost: [...new Set([...data.lost, accountId])] }));
-    },
+    lost: lose,
 
     sent,
-    stopFollowing, serverPress: presses.serverPress, pressRecords: presses.pressRecords,
+    stopFollowing, pressRecords: presses.pressRecords,
     accountsKnown() { if (deps.on()) takeSent(); },
-    watches: (app, accountId) => deps.on() && ctx.live().watches.some((one) => one.state === "on" && one.app === app && one.accountId === accountId),
+    serverPress: (bot, threadId, messageId, action, auth) => offers.press(bot, threadId, messageId, action, auth) ?? presses.serverPress(bot, threadId, messageId, action, auth),
+    start: offers.start, turnDone: offers.turnDone, list: offers.list, stop, tool,
+    watched(app, accountId) {
+      const watch = offers.holderOf({ app, accountId });
+      if (!watch || watch.lost || !ctx.able(watch)) return null;
+      const since = floor({ watch }), check = state.get().checks.find((one) => sameAccount(one, watch));
+      const waits = state.get().items.filter((item) => sameAccount(item.happening, watch)).map((item) => item.happening.at);
+      return { since, done: Math.max(since, Math.min((check?.good ?? 0) - OVERLAP_MS, ...waits)) };
+    },
     working: () => presses.working() || deps.on() && (running !== undefined || lanes.size > 0 || unsaved.some((one) => now() - one.at < UNSAVED_AWAKE_MS) || groups().size > 0),
     nextWakeAt() {
       if (!deps.on()) return null;
@@ -376,23 +433,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
         ...[...followed.filter((one) => !one.closed), ...sent, ...unsaved].map(({ id }) => ({ kind: "app-follow" as const, id })),
       ];
     },
-    switchOff(id) {
-      const waits = unsaved.findIndex((one) => one.id === id);
-      if (waits >= 0) unsaved.splice(waits, 1);
-      ctx.change((data) => {
-        const items = data.items.filter((item) => {
-          const listener = listenerFor(data, item.happening);
-          return listener !== null && rowOf(listener).id !== id;
-        });
-        const watches = data.watches.map((one) => (one.id === id ? { ...one, state: "stopped" as const } : one));
-        const followed = data.followed.map((one) => (one.id === id ? { ...one, closed: true as const } : one));
-        const on = [...watches.filter((one) => one.state === "on"), ...followed.filter((one) => !one.closed)];
-        const { sending, ...rest } = data;
-        const goesOn = sending && (items.some((item) => sending.items.includes(keyOf(item))) || on.some((one) => sending.offered.includes(one.id)));
-        return { ...rest, ...(goesOn ? { sending } : {}), watches, followed, items, sent: data.sent.filter((one) => one.id !== id), lost: data.lost.filter((accountId) => on.some((one) => one.accountId === accountId)) };
-      });
-      changed();
-    },
+    switchOff,
     forgetBot: (botId) => forgets(() => state.forgetBot(botId)),
     forgetThread: (threadId) => forgets(() => state.forgetThread(threadId)),
     forgetAccount: (app, accountId) => forgets(() => state.forgetAccount(app, accountId)),

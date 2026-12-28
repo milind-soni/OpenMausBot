@@ -112,6 +112,15 @@ describe("one conversation's agents tools", () => {
     expect(await names(CHAT)).toEqual([]);
   });
 
+  it("lists watch_app in a direct chat only while Watch apps for me is on, never in a room", async () => {
+    const names = async (conversation: AgentsConversation) =>
+      (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name).filter((tool) => tool === "watch_app");
+    const on = { ...HOST, appWatch: true };
+    expect(await names({ ...CHAT, host: on })).toEqual(["watch_app"]);
+    expect(await names({ ...ROOM, host: on })).toEqual([]);
+    expect(await names(CHAT)).toEqual([]);
+  });
+
   it("leaves out the tool groups the bot's person turned off, on every kind of turn, and only for that bot", async () => {
     const off = { ...CHAT, host: { ...HOST, meetings: true, imageGeneration: true }, bot: { ...CHAT.bot, toolsOff: ["meetings", "pages"] } };
     const turns = await everyTurn(off);

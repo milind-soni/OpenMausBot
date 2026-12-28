@@ -180,6 +180,57 @@ describe("with a service that tells of new email", () => {
     expect(await cards(chat)).toEqual([]);
   }, 60_000);
 
+  it("is switched on in the settings, offers to watch, tells of a new email once after the press, and stops when asked", async () => {
+    writeFileSync(routes, JSON.stringify({ [WRITING]: JSON.stringify(TOLD), [DECIDING]: JSON.stringify({ decisions: [{ item: 1, verdict: "now" }] }) }));
+    const says = async (chat: Chat, text: string, call?: object) => {
+      writeFileSync(toolCalls, JSON.stringify(call ? { [text]: [{ name: "watch_app", server: "agents", input: call }] } : {}));
+      const before = (await messages(chat)).length;
+      await api("POST", `/api/bots/${chat.id}/messages`, { threadId: chat.threadId, text });
+      await expect.poll(async () => (await messages(chat)).slice(before).some((message) => message.role === "bot" && message.kind === "text"), WAIT).toBe(true);
+      await idle();
+    };
+    const chat = await newBot("Gmail helper"), asks = () => asked().filter((prompt) => prompt.includes(DECIDING)).length, before = asks();
+    await says(chat, "Good morning");
+    expect((await api("PUT", "/api/config", { features: { appWatch: "on" } })).features.appWatch).toBe("on");
+    await pass(MINUTE);
+    expect(await cards(chat), "neither a turn while it was off nor the switch offers anything").toEqual([]);
+
+    const stream = await openSse(`${server.url}/api/events?screens=off&window=1`, { origin: server.url });
+    try {
+      const alerts = () => stream.frames.filter((frame) => frame.kind === "notify" && frame.notification.threadId === chat.threadId && JSON.stringify(frame).includes(TOLD.title));
+      await says(chat, "How are you?");
+      await oneCard(chat);
+      const [offer] = await cards(chat), button = widgetActions(offer.widget.root).find((one) => one.label === "Start watching")!;
+      expect(state().watches, "nothing starts without the press").toEqual([]);
+      expect((await api("GET", "/api/app-watch")).canWatch).toContainEqual(expect.objectContaining({ botId: chat.id, app: "gmail", account: "me@example.test" }));
+      await api("POST", `/api/bots/${chat.id}/messages`, { threadId: chat.threadId, sendId: randomBytes(8).toString("hex"), widgetAction: { messageId: offer.id, ref: button.ref, rev: offer.widget.rev } });
+      await expect.poll(() => state().watches.map(({ botId, app, state: is }) => [botId, app, is]), WAIT).toEqual([[chat.id, "gmail", "on"]]);
+      await listens();
+      const [{ id: trigger }] = gmailTriggers();
+
+      await deliver(reply("The harbour", "Zoe <zoe@acme.test>", "Can you call me before five?"));
+      await heard();
+      await pass(GATHER);
+      await expect.poll(async () => (await cards(chat)).length, WAIT).toBe(2);
+      expect(JSON.stringify((await cards(chat))[1])).toContain(TOLD.text);
+      await expect.poll(() => alerts().length, WAIT).toBe(1);
+      expect(asks() - before).toBe(1);
+
+      await says(chat, "Stop watching my inbox", { action: "stop" });
+      expect(state().watches.map((one) => one.state)).toEqual(["stopped"]);
+      expect((await api("GET", "/api/app-watch")).watches).toEqual([]);
+      await expect.poll(gmailTriggers, WAIT).toEqual([]);
+      await broker.deliver(trigger!, reply("The lighthouse", "Zoe <zoe@acme.test>", "And before six?"));
+      await pass(HOUR + MINUTE);
+      await pass(GATHER);
+      expect(await cards(chat)).toHaveLength(2);
+      expect(alerts()).toHaveLength(1);
+      expect(asks() - before).toBe(1);
+    } finally {
+      stream.close();
+    }
+  }, 90_000);
+
   it("tells of the answer once, with one alert that each phone app and window gets in the form it knows", async () => {
     await restart(() => setting("on"));
     const older = await token("Older phone"), newer = await token("Newer phone");
@@ -189,7 +240,7 @@ describe("with a service that tells of new email", () => {
       for (const [query, bearer] of [["", older], ["", newer], ["&window=1", older], ["&window=1", undefined]] as const) {
         streams.push(await openSse(`${server.url}/api/events?screens=off${query}`, { origin: server.url, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) }));
       }
-      const chat = await newBot("Quotes");
+      const chat = await newBot("Quotes"), told = written();
       await sends(chat, { to: "dana@acme.test", subject: "The quote" });
       await expect.poll(async () => (await lines(chat)).map((line) => line.tool.name), WAIT).toEqual([FOLLOWING]);
       expect(state().followed).toMatchObject([{ botId: chat.id, threadId: chat.threadId, app: "gmail", to: ["dana@acme.test"], title: "The quote", subjectId: "conversation of The quote" }]);
@@ -201,7 +252,7 @@ describe("with a service that tells of new email", () => {
       await oneCard(chat);
       const [card] = await cards(chat);
       for (const said of [TOLD.title, TOLD.text, TOLD.reply]) expect(JSON.stringify(card)).toContain(said);
-      expect(asked().find((prompt) => prompt.includes(WRITING))).toContain("Yes, we take it.");
+      expect(asked().findLast((prompt) => prompt.includes(WRITING))).toContain("Yes, we take it.");
 
       const alerts = (stream: SseRecorder) => stream.frames.filter((frame) => frame.kind === "notify" && JSON.stringify(frame).includes(TOLD.title)).map(({ notification }) => [notification.kind, notification.urgent, notification.threadId]);
       const watch = [["watch", true, chat.threadId]];
@@ -215,7 +266,7 @@ describe("with a service that tells of new email", () => {
       await pass(GATHER);
       expect(await cards(chat)).toHaveLength(1);
       expect(streams.map((stream) => alerts(stream).length)).toEqual([1, 1, 1, 1]);
-      expect(written()).toBe(1);
+      expect(written() - told).toBe(1);
       expect(apps.calls.filter(({ tool }) => tool === SEND), "nothing goes out by itself").toHaveLength(1);
     } finally {
       for (const stream of streams) stream.close();
@@ -439,6 +490,8 @@ describe("on a Team Cloud", () => {
     await signIn();
     await pass(GATHER);
     expect(existsSync(stateFile())).toBe(false);
+    expect(await api("GET", "/api/app-watch")).toEqual({ available: false, watches: [], canWatch: [] });
+    expect((await api("GET", "/api/config")).features).not.toHaveProperty("appWatch");
     expect(reads()).toEqual([]);
     expect(await lines(chat)).toEqual([]);
     expect(await cards(chat)).toEqual([]);

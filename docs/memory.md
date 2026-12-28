@@ -109,12 +109,31 @@ off, no chat is read for it and no model is called.
   what each card or coming deadline is about. Deleting the bot or the conversation removes them. A card is never saved
   to memory as something the person said.
 
+## Watching an app
+
+**Settings → Features → Watch apps for me** (`features.appWatch`, off by default) lets a bot watch a connected mail
+account and tell the person what matters. Only personal installs and personal Clouds have it, and while it is off
+nothing is offered, read or asked of a model, and bots have no tool for it. Turning it on starts no watch.
+
+- **How a watch starts.** Only when the person presses **Start watching**: on the card a bot shows once, after a
+  finished turn in its own chat, when its name, title, description or Access says it is there for that app; on the card
+  it shows when asked; or in the list under the switch. No bot, email or web page can start one. The press checks again
+  that the account is connected, that the bot may read it, and that no other bot watches it: one account has one watcher.
+- **How it stops.** **Stop** in that list, or asking the bot, which has the tool `watch_app` for it. What it had not told
+  yet is dropped, and the inbox check may tell it. Emails the bot sent are still followed. Turning the setting off stops
+  everything at once and keeps the watches and their rules; what came meanwhile is not told later.
+- **Rules.** The person tells the bot what to tell them and what not. `watch_app` keeps up to 20 rules for each watch and
+  lists them, with the examples from **Not useful**, when asked what it watches.
+- **The inbox check.** The routine that sorts the inbox leaves out what a bot watches and still reads the calendar. An
+  email is told by one of the two, also when a watch starts, stops or pauses.
+- **When access is lost.** The bot says once that the account or its right to read it is gone and what to do, and goes on
+  by itself when it is back.
+
 ## Following up on emails a bot sent
 
-With `features.appWatch` set to `"on"` (absent means off, and Settings has no switch for it yet), a bot that sent an
+With the same setting on, a bot that sent an
 email from one of the chats suggestions may read waits for the answer and tells the person in that chat, with an answer
-prepared. Nothing goes out until the person presses **Send**. Only personal installs and personal Clouds have it, and
-while it is off nothing is followed, read or asked of a model.
+prepared. Nothing goes out until the person presses **Send**.
 
 - **Parts.** `server/app-watch/` is the engine and knows mail only through `apps/mail.ts`.
   `server/host/app-watch-host.ts` connects it to chats, accounts, reads, models and alerts, and

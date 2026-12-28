@@ -2,10 +2,11 @@ import { tagsDevs } from "../../shared/devs-mention.ts";
 import type { WidgetNode, WidgetRoot } from "../../shared/widget.ts";
 import { column, suggestionWords } from "../bot-suggestions/card.ts";
 import { button, buttons, caption, root, text, words, type BuiltCard } from "../host/brief-cards.ts";
+import { intlLocale } from "../language.ts";
 import { oneLine } from "../host/text-clip.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import { watchedApp } from "./apps/index.ts";
-import type { Card, CardRow } from "./types.ts";
+import type { Card, CardRow, Note, Offer } from "./types.ts";
 
 const SUMMARY_MAX = 140;
 const NAME_MAX = 40;
@@ -37,6 +38,7 @@ export const WATCH_SEND = "watch.send";
 export const WATCH_EDIT = "watch.edit";
 export const WATCH_LATER = "watch.later";
 export const WATCH_NOT_USEFUL = "watch.notUseful";
+export const WATCH_START = "watch.start";
 
 /** No two alike, and none that reads as a call for the MausBot team: a card with such a button is refused, and `who` is the other side's own word. */
 function sendLabels(rows: readonly CardRow[]): string[] {
@@ -94,6 +96,28 @@ export function cardNow(card: Card): BuiltCard {
     { ...text([row.who, row.title].filter(Boolean).join(": ")), weight: "medium" },
     ...rowNodes(card, row, i, names[i]!),
   ]).concat(rows.length > 1 && rows.some((row) => !row.done && !row.claim && row.reply && row.out) ? buttons([button(serverLine(language, "watch.card.later"), { type: WATCH_LATER, payload: { card: card.id, row: 0 } }, false, words("watch.card.later"))]) : []));
+}
+
+/** The offer to watch, with what became of each account. `holders`: the bot that watches it now. */
+export function offerCard({ botId, accounts, closed }: Offer, holders: readonly ({ botId: string; name: string } | undefined)[], open: boolean, language?: string): BuiltCard {
+  const names = [...new Set(accounts.map(({ app }) => watchedApp(app)!.name(app)))], one = accounts.length === 1;
+  const line = plainCard({ key: "watch.card.offer", params: { app: new Intl.ListFormat(intlLocale(language), { type: "conjunction" }).format(names) }, language });
+  const say = ({ key, params }: Note) => text(serverLine(language, key, params), words(key, params));
+  const press = (key: ServerLineKey, type: string, row: number, primary = false, params?: Record<string, string>) => button(serverLine(language, key, params), { type, payload: { row } }, primary, words(key, params));
+  const free = accounts.flatMap((account, row) => (holders[row] ? [] : [{ account, row }]));
+  return { ...line, card: { ...line.card, children: [
+    ...(line.card.children ?? []),
+    ...accounts.flatMap(({ name: account, note }, i) => {
+      const holder = holders[i];
+      if (holder) return [say(holder.botId === botId ? { key: "watch.card.offerOn", params: { account } } : { key: "watch.card.offerTaken", params: { bot: holder.name, account } })];
+      return note && open ? [say(note)] : [];
+    }),
+    ...(closed ? [say({ key: "watch.card.leftAlone" })] : []),
+    ...(open && free.length ? buttons([
+      ...free.map(({ account, row }) => (one ? press("watch.card.offerStart", WATCH_START, row, true) : press("watch.card.offerStartOn", WATCH_START, row, false, { account: account.name }))),
+      press("watch.card.later", WATCH_LATER, 0),
+    ]) : []),
+  ] as WidgetNode[] } };
 }
 
 const pressable = (node: WidgetNode): boolean => node.type === "Button" || (node.children ?? []).some(pressable);

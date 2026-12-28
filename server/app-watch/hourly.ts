@@ -6,12 +6,12 @@ import { errorName } from "./state.ts";
 import type { Check, Happening } from "./types.ts";
 
 const HOUR = 60 * 60_000;
-const OVERLAP_MS = 10 * 60_000;
+export const OVERLAP_MS = 10 * 60_000;
 const AT_ONCE = 100;
 
-/** `take` stores what was found together with how far that got. */
-export async function checkAccounts(ctx: Context, take: (found: readonly Happening[], next: Check) => void): Promise<void> {
-  const rows = accountsNow(ctx);
+/** `take` stores what was found together with how far that got. `lose`: a watched account is not connected any more. */
+export async function checkAccounts(ctx: Context, take: (found: readonly Happening[], next: Check) => void, lose: (accountId: string) => void): Promise<void> {
+  const rows = refreshChecks(ctx);
   await Promise.all(ctx.state.get().checks.map(async (check) => {
     const { good, page } = check, now = ctx.now();
     const row = rows.find((one) => sameAccount(one, check) && ctx.able(one));
@@ -28,6 +28,9 @@ export async function checkAccounts(ctx: Context, take: (found: readonly Happeni
         : { ...rest, good: startedAt });
     } catch (error) {
       console.warn(`app watch: checking ${check.app} failed: ${errorName(error)}`);
+      if (!("state" in row) || row.lost) return;
+      const now = await ctx.deps.connected(check.app).catch(() => null);
+      if (now?.whole && !now.accounts.some((one) => one.id === check.accountId)) lose(check.accountId);
     }
   }));
 }
@@ -45,7 +48,7 @@ function saveChecks(ctx: Context, next: Check[]): void {
 }
 
 /** Every account that is listened to gets its check. */
-function accountsNow(ctx: Context): Row[] {
+export function refreshChecks(ctx: Context): Row[] {
   const { rows, accounts } = listening(ctx), now = ctx.now();
   saveChecks(ctx, accounts.map(({ app, accountId }): Check => {
     const known = ctx.state.get().checks.find((one) => sameAccount(one, { app, accountId }));

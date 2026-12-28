@@ -160,7 +160,7 @@ describe("what the service is asked to watch", () => {
     await w.send("mailer", "mailer-main", "t3");
     const one = { app: "gmail", accountId: "ca_1", event: "GMAIL_NEW_GMAIL_MESSAGE", config: {} };
     expect(w.engine.wanted()).toEqual([{ ...one, botId: "mailer", conversations: null }, { ...one, botId: "scout", conversations: ["t1", "t2"] }]);
-    expect([w.engine.watches("gmail", "ca_1"), w.engine.watches("outlook", "ca_9"), w.engine.watches("gmail", "ca_9")]).toEqual([true, true, false]);
+    expect([w.engine.watched("gmail", "ca_1"), w.engine.watched("outlook", "ca_9"), w.engine.watched("gmail", "ca_9")].map((one) => one !== null)).toEqual([true, true, false]);
   });
 
   it("leaves out what is stopped, offered, closed or of a deleted chat, and is complete right after a start", async () => {

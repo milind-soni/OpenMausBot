@@ -42,6 +42,12 @@ export interface AppWatchDeps {
   writer(botId: string): SideJobText | null;
   /** The person's and the bot's own lines, oldest first. */
   chat(botId: string, threadId: string): readonly WatchChatLine[];
+  /** The accounts of this app that are connected and work now; `whole`: none is missing. Throws when nobody can tell. */
+  connected(app: string): Promise<{ accounts: { id: string; name?: string }[]; whole: boolean }>;
+  /** The bot's main chat. */
+  mainThread(bot: BotRecord): string | undefined;
+  /** Whether the inbox check has this item: it was told there, or was not worth it. */
+  toldElsewhere(happening: Happening): boolean;
   memory(botId: string): string;
   /** `title` is all a banner or a lock screen may show. */
   notify(bot: BotRecord, threadId: string, title: string, urgent: boolean): void;
@@ -127,13 +133,14 @@ export function createContext(deps: AppWatchDeps) {
     else change(({ sending: _sending, ...data }) => ({ ...data, cards: data.cards.filter((one) => one.id !== sending.id) }));
   }
 
-  /** Settles news nobody will be told of. Somebody did answer, so no follow-up may say otherwise; mail nobody read may be an automatic answer. */
-  function drop(items: readonly Item[]): void {
+  /** Settles news nobody will be told of. `untold`: the inbox check may still tell it. Somebody did answer, so no follow-up may say otherwise; mail nobody read may be an automatic answer. */
+  function drop(items: readonly Item[], untold = false): void {
     const rows = live();
     settle({ items: items.map(keyOf), answered: items.filter(({ happening }) => happening.automatic !== undefined).flatMap(({ happening }) => {
       const listener = listenerFor(rows, happening);
       return answeredBy(happening, listener && "followed" in listener ? listener.followed : undefined);
     }) });
+    if (untold) change((data) => ({ ...data, seen: data.seen.filter((key) => !items.some((item) => keyOf(item) === key)) }));
   }
 
   function tellPerson(bot: BotRecord, threadId: string, title: string, urgent: boolean): void {

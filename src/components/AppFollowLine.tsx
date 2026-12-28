@@ -28,9 +28,9 @@ export function AppFollowLine({ threadId, follow }: { threadId: string; follow: 
           <span aria-hidden="true">·</span>
           <button type="button" onClick={() => { void stop(); }} disabled={asking}
             className="shrink-0 text-ink-secondary underline-offset-2 hover:underline disabled:opacity-60">
-            {t("watch.card.dont")}
+            {t("chat.appFollow.dont")}
           </button>
-          {failed && <span className="text-danger">{t("watch.card.dontFailed")}</span>}
+          {failed && <span className="text-danger">{t("chat.appFollow.failed")}</span>}
         </>
       )}
     </div>

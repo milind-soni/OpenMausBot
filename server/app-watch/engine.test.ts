@@ -59,7 +59,7 @@ describe("new mail that matters", () => {
     await w.send("scout", "scout-main", "t1");
     await w.until("13:05");
     expect([w.reads, w.calls, w.allSaid(), w.engine.wanted()]).toEqual([[], [], [], []]);
-    expect([w.engine.nextWakeAt(), w.engine.working(), w.engine.watches("gmail", "ca_1")]).toEqual([null, false, false]);
+    expect([w.engine.nextWakeAt(), w.engine.working(), w.engine.watched("gmail", "ca_1")]).toEqual([null, false, null]);
   });
 
   it("drops what was waiting when the setting is switched off, and starts afresh when it is on again", async () => {

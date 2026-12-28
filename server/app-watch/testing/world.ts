@@ -62,6 +62,14 @@ export function world(options: { start?: string; zone?: string } = {}) {
     paused: new Set<string>(), forbidden: new Set<string>(), noAccess: new Set<string>(), mute: new Set<string>(),
     /** The account behind a name a bot used; null: that cannot be looked up now. */
     accounts: new Map<string, string | null>(),
+    /** The connected accounts by app; `whole`: false while some may be missing. A throw: the list cannot be read. */
+    connected: { gmail: [{ id: "ca_1" }] } as Record<string, { id: string; name?: string }[]>,
+    whole: true,
+    onList: (): void | Promise<void> => {},
+    /** The addresses of accounts that are not `ME`. */
+    addresses: new Map<string, string>(),
+    /** Emails the inbox check has, by id. */
+    elsewhere: new Set<string>(),
     /** Reads that fail now, by name. */
     down: new Set<string>(),
     reads: [] as string[],
@@ -173,6 +181,11 @@ export function world(options: { start?: string; zone?: string } = {}) {
       const got = w.engine.serverPress(bot, threadId, messageId, press.action, auth);
       return got ? { got } : { got: "turn", records: w.engine.pressRecords(bot, press.action) };
     },
+    /** A turn of the person's own with the bot is over. */
+    async turn(botId: string, threadId = `${botId}-main`) {
+      w.engine.turnDone(botId, threadId);
+      await w.settle();
+    },
     /** The labels of the newest card's buttons. */
     buttons: (threadId: string) => widgetActions(w.cards(threadId).at(-1)!.widget!.root).map((one) => one.label),
 
@@ -259,7 +272,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
       return mail ? { body: mail.body, headers: mail.headers, ...(mail.folder === "sent" ? { sent: true as const } : {}) } : null;
     };
     return {
-      address: () => read("address", () => ME),
+      address: () => read("address", () => w.addresses.get(accountId) ?? ME),
       sendAs: () => read("aliases", () => w.aliases),
       gmailMail: (id: string) => read("mail", () => whole(id)),
       outlookMail: (id: string) => read("mail", () => whole(id)),
@@ -307,6 +320,12 @@ export function world(options: { start?: string; zone?: string } = {}) {
       const id = named && w.accounts.get(named);
       return id === null ? undefined : id || (named ?? null);
     },
+    async connected(app) {
+      await w.onList();
+      return { accounts: w.connected[app] ?? [], whole: w.whole };
+    },
+    mainThread: (bot) => bot.tasks?.[0]?.threadId,
+    toldElsewhere: ({ itemId }) => w.elsewhere.has(itemId),
     reads: (_botId, _app, accountId) => readsOf(accountId),
     async send(botId, _app, accountId, { slug, arguments: args }, dispatch) {
       await w.beforeSend();

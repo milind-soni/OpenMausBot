@@ -7,12 +7,12 @@ import { redactSecretsInText } from "../redact.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Message, Store } from "../store.ts";
 import type { WidgetAction } from "../../shared/widget.ts";
-import { cardNow, isOver, overCard, WATCH_EDIT, WATCH_LATER, WATCH_NOT_USEFUL, WATCH_SEND } from "./card.ts";
+import { cardNow, isOver, overCard, WATCH_EDIT, WATCH_LATER, WATCH_NOT_USEFUL, WATCH_SEND, WATCH_START } from "./card.ts";
 import { appOf, type Context, type Place } from "./context.ts";
 import { errorName } from "./state.ts";
 import { MAX_NOT_USEFUL, type Card, type CardRow, type Note, type Outgoing, type People, type SentMail } from "./types.ts";
 
-const ACTIONS = [WATCH_SEND, WATCH_EDIT, WATCH_LATER, WATCH_NOT_USEFUL];
+const ACTIONS = [WATCH_SEND, WATCH_EDIT, WATCH_LATER, WATCH_NOT_USEFUL, WATCH_START];
 /** How far the other clock may be from ours, and how long a mailbox may take to show what was just sent. */
 export const CLOCKS_MS = 5 * 60_000;
 const WORDS_MAX = 120;

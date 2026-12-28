@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import type { NeedsYouItem } from "../../shared/today.ts";
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
+import { appWatchOn } from "../../shared/app-watch.ts";
 import { accountLimit, connectorAccessDecision } from "../../shared/connector-scopes.ts";
 import type { Notification } from "../../shared/notification.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -205,6 +206,7 @@ export function createProactive(deps: ProactiveDeps) {
     ...(composio.connectionChanges ? { connectionChanges: composio.connectionChanges } : {}),
     ...(composio.connectionStartedAt ? { connectionStartedAt: composio.connectionStartedAt } : {}),
     sleptUntil: () => cloudPowerNow()?.sleptUntil() ?? null,
+    watched: (app, accountId) => appWatch?.watched(app, accountId) ?? null, takenByWatch: (app, accountId, itemId) => appWatch?.state.seen({ app, accountId, itemId }) === true,
     sorted: (routineId, count) => {
       if (heldRoutineOf(deps.routines(), routineId)?.botId === owner()?.id) deps.counted?.("sorted", count);
     },
@@ -240,7 +242,8 @@ export function createProactive(deps: ProactiveDeps) {
   /** Security invariant: as the suggestions, never on a team's place. */
   const appWatch = deps.appWatch && !deps.team ? createAppWatchHost({
     ...deps.appWatch, store, relay: (payload, session, signal, beforeSend) => composio.relayMcp(cfg, payload as never, session, beforeSend, signal),
-  }, { dataDir: deps.dataDir, timeZone: brief.timeZone, language: brief.language, confines: fence.confines, // With its bots unreadable every watch would look like a deleted bot's.
+  }, { dataDir: deps.dataDir, timeZone: brief.timeZone, language: brief.language, confines: fence.confines, mainThread: (botId) => deps.mainThread(botId),
+    toldElsewhere: ({ itemId }) => (deps.routines()?.listRoutines() ?? []).some((routine) => isWatch(routine) && checks.has(routine.id, itemId)), // With its bots unreadable every watch would look like a deleted bot's.
     stopped: () => Boolean(deps.frozen?.() || deps.maintenance?.() || store.botsUnreadable) }) : null;
   store.onChange((change) => {
     if (change.type === "bot.deleted") for (const one of [suggestions, appWatch]) one?.forgetBot(change.botId);
@@ -326,7 +329,7 @@ export function createProactive(deps: ProactiveDeps) {
     appWatchPress: ((bot, threadId, messageId, action, auth) => (appWatch ? appWatch.serverPress(bot, threadId, messageId, action, auth)
       : watchPressed(store, threadId, messageId, action) ? "handled" : null)) satisfies AppWatchHost["serverPress"],
     /** The status lists the level only where there are suggestions, so nothing offers it elsewhere. */
-    suggestionStatus: () => (suggestions ? { suggestions: deps.suggestions!.level() } : {}),
+    suggestionStatus: () => ({ ...(suggestions ? { suggestions: deps.suggestions!.level() } : {}), ...(appWatch ? { appWatch: appWatchOn(deps.appWatch!.features()) ? "on" as const : "off" as const } : {}) }),
     /** A call in a checked run's conversation to an app whose account its checks read, naming none or another: what the
      * run is told instead. Null when the call may go. */
     accountRefusal(threadId: string, calls: readonly ConnectorCall[]): string | null {

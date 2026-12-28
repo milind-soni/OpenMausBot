@@ -803,8 +803,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting+video": {
-    "bytes": 25259,
-    "sha256": "c2a828dc55cf84449de435da439d53b2889b79a89c0bcffc399d3999a0df100d",
+    "bytes": 25270,
+    "sha256": "069a129c8be204a7797c957682671221288ae93f47548ca13128ded547652289",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -883,6 +883,31 @@
   "default+call-phone": {
     "bytes": 18949,
     "sha256": "fba33dfef0f43e72b4e85872e00013072023d2a40bea438154cf90446168c8bd",
+    "tools": [
+      "tool_result_read",
+      "list_room_targets",
+      "coordinate_bots",
+      "list_bots",
+      "list_rooms",
+      "select_computer",
+      "attach_file",
+      "publish_page",
+      "post_to_room",
+      "react",
+      "post_to_thread",
+      "request_credential",
+      "request_sign_in",
+      "fill_login",
+      "message_person",
+      "share",
+      "memory_update",
+      "find_tool",
+      "use_tool"
+    ]
+  },
+  "default+app-watch": {
+    "bytes": 18948,
+    "sha256": "41bdc8053bb4104bf6fbf36749e446c39cdd7d575f5734edcfaf6fb24b74ee7d",
     "tools": [
       "tool_result_read",
       "list_room_targets",

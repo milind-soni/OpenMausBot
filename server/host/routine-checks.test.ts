@@ -13,7 +13,9 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 
 function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; connected?: Partial<Record<ReadApp, boolean | "pending">>; helpersAnswer?: boolean;
   /** The accounts each app has here; without them the reads name none. */
-  here?: { apps: Partial<Record<ReadApp, AccountsHere>> } } = {}) {
+  here?: { apps: Partial<Record<ReadApp, AccountsHere>> };
+  /** What bots watch themselves, by account, and the emails they took. */
+  watched?: Record<string, { since: number; done: number }>; taken?: Set<string> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-routine-checks-"));
   dirs.push(dir);
   let now = Date.parse("2026-10-22T08:00:00Z");
@@ -64,6 +66,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
     fenced: () => options.fenced ?? true,
     timeZone: () => "UTC", runs: () => runs, dismissedFrom: () => [], report: (report) => { reports.push(report); },
     sorted: (routineId, count) => sorted.push([routineId, count]), connectionChanges: () => lookup.changes, connectionStartedAt: () => lookup.startedAt,
+    watched: (_app, accountId) => options.watched?.[accountId] ?? null, takenByWatch: (_app, _accountId, id) => options.taken?.has(id) === true,
     ...(options.helpersAnswer === false ? { inbox: { ready: () => true, triage: async () => null } } : {}),
   });
   const routine = (extra: Partial<Routine> = {}): Routine => ({
@@ -580,5 +583,88 @@ describe("the account each app's checks read", () => {
     await s.checks.check(s.routine({ accounts: { gmail: "chosen" } }), { manual: true });
     expect(s.sessions).toEqual([{}]);
     expect(saved(s)).not.toHaveProperty("accounts");
+  });
+});
+
+describe("an inbox a bot watches itself", () => {
+  const START = Date.parse("2026-10-22T08:00:00Z"), at = (minutes: number) => START + minutes * MINUTE;
+  const both = { gmail: { active: ["g1"], listed: ["g1"] }, outlook: { active: ["o1"], listed: ["o1"] } };
+  function watched(apps: Partial<Record<ReadApp, boolean>> = { gmail: true, googlecalendar: true }) {
+    const world = { watched: {} as Record<string, { since: number; done: number }>, taken: new Set<string>() };
+    const s = setup({ ...world, connected: apps, here: { apps: both } });
+    let runs = 0;
+    /** The next check, 15 minutes on, and the emails its run was given and settled. */
+    const next = async (extra: Partial<Routine> = {}) => {
+      s.advance(15 * MINUTE);
+      s.calls.length = 0;
+      const { run: found } = await s.checks.check(s.routine(extra), { manual: false });
+      const ids = found ? s.checks.items(found.key)!.mail.map((email) => email.id) : [];
+      if (found) { runs += 1; s.checks.commit(found.key); }
+      return ids;
+    };
+    return { ...s, ...world, next, runs: () => runs };
+  }
+
+  it("is skipped, and the meetings are kept", async () => {
+    const s = watched();
+    await s.next();
+    s.watched.g1 = { since: at(15), done: at(15) };
+    s.mail("theirs", -5);
+    s.meeting("planning", 200);
+    expect(await s.next()).toEqual([]);
+    expect(s.calls).toEqual(["events"]);
+    expect(s.reports.at(-1)!.meetings).toHaveLength(1);
+  });
+
+  it("hands over without an email told twice or by nobody, both ways", async () => {
+    const s = watched();
+    await s.next();
+    s.mail("before", -1);
+    s.watched.g1 = { since: at(20), done: at(20) };
+    s.mail("theirs", -6);
+    expect(await s.next()).toEqual(["before"]);
+    expect(await s.next()).toEqual([]);
+    expect(s.calls).toEqual(["events"]);
+    // The bot told one, and was stopped before it told the other.
+    s.mail("told", -1);
+    s.mail("waited", -2);
+    s.watched.g1 = { since: at(20), done: at(40) };
+    await s.next();
+    for (const id of ["theirs", "told"]) s.taken.add(id);
+    delete s.watched.g1;
+    s.mail("after", -1);
+    expect(await s.next()).toEqual(["after", "waited"]);
+    expect(await s.next()).toEqual([]);
+    expect(await s.next()).toEqual([]);
+    expect(JSON.parse(readFileSync(s.file, "utf8")).routines.watch.handed ?? {}).toEqual({});
+  });
+
+  it("does not hold up the other mail app, nor lose what that one's reads passed over", async () => {
+    const s = watched({ gmail: true, outlook: true });
+    await s.next();
+    s.watched.g1 = { since: at(15), done: at(15) };
+    s.outlookMail("other", -5);
+    expect(await s.next()).toEqual(["other"]);
+    await s.next();
+    s.mail("missed", 2);
+    delete s.watched.g1;
+    expect(await s.next()).toEqual(["missed"]);
+  });
+
+  it("is still read by a routine the person made for their mail", async () => {
+    const s = watched();
+    s.watched.g1 = { since: at(0), done: at(0) };
+    s.mail("theirs", -5);
+    expect(await s.next({ deliver: undefined })).toEqual(["theirs"]);
+  });
+
+  it("knows which emails it has, so that a bot that begins again does not tell them too", async () => {
+    const s = watched();
+    s.mail("sorted", -5);
+    await s.next();
+    s.mail("given", -1);
+    s.advance(15 * MINUTE);
+    await s.checks.check(s.routine(), { manual: false });
+    expect(["sorted", "given", "new"].map((id) => s.checks.has("watch", id))).toEqual([true, true, false]);
   });
 });

@@ -1,0 +1,427 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { BotRecord } from "../store.ts";
+import { appOfBot } from "./offer.ts";
+import { GUEST, world, type World } from "./testing/world.ts";
+
+const OFFER = "I'll watch your Gmail and tell you what matters.";
+const ON = "I'm watching me@x.com now. Tell me when to stop.";
+let w: World;
+beforeEach(() => { w = world(); w.bot("mailer"); Object.assign(w.bots[0]!, { name: "Mailer", title: "Looks after my inbox", description: "" }); });
+afterEach(() => { w.end(); });
+
+const on = () => w.engine.state.get().watches.filter((one) => one.state === "on").map(({ botId, accountId, threadId }) => [botId, accountId, threadId]);
+const press = async (label: string, threadId = "mailer-main", more: Parameters<World["press"]>[2] = {}) => {
+  const { got } = w.press(threadId, label, more);
+  await w.settle();
+  return got;
+};
+const second = (more: Partial<BotRecord> = {}) => { w.bot("second"); Object.assign(w.bots.at(-1)!, { title: "My email helper", ...more }); };
+
+describe("which app a bot is there for", () => {
+  const of = (bot: Partial<BotRecord>) => appOfBot({ name: "Ada", title: "", description: "", ...bot } as BotRecord);
+  it("is told by a whole word in its name or job, or by Access to that app alone", () => {
+    expect(of({ title: "Sorts my e-mail" })).toEqual(["gmail", "outlook"]);
+    expect(of({ name: "Inbox Ivy" })).toEqual(["gmail", "outlook"]);
+    expect(of({ description: "Reads Gmail every morning" })).toEqual(["gmail"]);
+    expect(of({ connectorScopes: { apps: { gmail: "write" } } })).toEqual(["gmail"]);
+    expect(of({ connectorScopes: { apps: { gmail: "read", outlook: "read" } } })).toEqual(["gmail", "outlook"]);
+  });
+
+  it("is not told by part of a word, by Access to more, or by none", () => {
+    expect(of({ title: "Mailchimp and blackmail expert" })).toEqual([]);
+    expect(of({ connectorScopes: { apps: { gmail: "write", notion: "write" } } })).toEqual([]);
+    expect(of({ connectorScopes: { apps: {} } })).toEqual([]);
+    expect(of({ title: "Plans trips" })).toEqual([]);
+  });
+});
+
+describe("the offer", () => {
+  it("a bot that is there for an app offers once", async () => {
+    await w.turn("mailer");
+    expect([w.said("mailer-main"), w.buttons("mailer-main"), on(), w.alerts, w.engine.wanted()]).toEqual([[OFFER], ["Start watching", "Not now"], [], [], []]);
+    await w.turn("mailer");
+    expect(await press("Not now")).toBe("handled");
+    expect(w.buttons("mailer-main")).toEqual([]);
+    w.restart();
+    w.on = false;
+    void w.engine.tick();
+    w.on = true;
+    await w.turn("mailer");
+    expect([w.cards("mailer-main").length, on()]).toEqual([1, []]);
+  });
+
+  it("starts with the person's press, in that chat, and says so", async () => {
+    await w.turn("mailer");
+    expect(await press("Start watching")).toBe("handled");
+    expect([on(), w.buttons("mailer-main"), w.said("mailer-main")]).toEqual([[["mailer", "ca_1", "mailer-main"]], [], [`${OFFER}\n\n${ON}`]]);
+    expect(w.engine.wanted()).toMatchObject([{ botId: "mailer", accountId: "ca_1", conversations: null }]);
+    w.arrive("Van price");
+    await w.seconds(11);
+    expect(w.said("mailer-main").at(-1)).toMatch(/^About Van price/);
+  });
+
+  it("two presses start one watch", async () => {
+    await w.turn("mailer");
+    w.press("mailer-main", "Start watching");
+    w.press("mailer-main", "Start watching");
+    await w.settle();
+    expect(on()).toHaveLength(1);
+  });
+
+  it("does not come with the setting off, outside the person's own chat, or from a paused bot or one that is there for nothing", async () => {
+    w.bot("ada");
+    await w.turn("ada");
+    w.on = false;
+    await w.turn("mailer");
+    w.on = true;
+    w.forbidden.add("mailer-main");
+    await w.turn("mailer");
+    w.forbidden.clear();
+    w.paused.add("mailer");
+    await w.turn("mailer");
+    w.paused.clear();
+    w.noAccess.add("mailer");
+    await w.turn("mailer");
+    expect([w.allSaid(), w.reads]).toEqual([[], []]);
+  });
+
+  it("does not come while the accounts are unknown, or when the setting goes off meanwhile, and comes later", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    w.onList = () => { throw new Error("offline"); };
+    await w.turn("mailer");
+    w.onList = () => { w.on = false; };
+    await w.turn("mailer");
+    expect(w.allSaid()).toEqual([]);
+    w.on = true;
+    w.onList = () => {};
+    await w.turn("mailer");
+    expect(w.said("mailer-main")).toEqual([OFFER]);
+  });
+
+  it("with two email accounts the offer has a button for each", async () => {
+    w.connected.gmail = [{ id: "ca_1" }, { id: "ca_2" }];
+    w.addresses.set("ca_2", "shop@x.com");
+    await w.turn("mailer");
+    expect(w.buttons("mailer-main")).toEqual(["Watch me@x.com", "Watch shop@x.com", "Not now"]);
+    await press("Watch shop@x.com");
+    expect([on(), w.buttons("mailer-main")]).toEqual([[["mailer", "ca_2", "mailer-main"]], ["Watch me@x.com", "Not now"]]);
+    await press("Watch me@x.com");
+    expect([on().length, w.buttons("mailer-main")]).toEqual([2, []]);
+  });
+
+  it("a second bot for the same account says who watches it", async () => {
+    second();
+    w.watcher("mailer", "ca_1");
+    await w.turn("second");
+    expect(w.said("second-main")).toEqual([]);
+    w.connected.gmail = [{ id: "ca_1" }, { id: "ca_2" }];
+    w.addresses.set("ca_2", "shop@x.com");
+    await w.turn("second");
+    expect([w.said("second-main"), w.buttons("second-main")]).toEqual([[`${OFFER}\n\nMailer already watches me@x.com.`], ["Watch shop@x.com", "Not now"]]);
+    await press("Watch shop@x.com", "second-main");
+    expect(on()).toEqual([["mailer", "ca_1", "mailer-main"], ["second", "ca_2", "second-main"]]);
+  });
+
+  it("is still the person's to press after a restart, and is gone with its bot", async () => {
+    await w.turn("mailer");
+    w.restart();
+    await press("Start watching");
+    expect(on()).toHaveLength(1);
+    w.remove("mailer");
+    expect([w.saved().offers, w.saved().watches]).toEqual([[], []]);
+  });
+
+  it("is not lost with its chat: the bot does not ask again in another one", async () => {
+    w.bots[0]!.tasks!.push({ threadId: "other", title: "other" } as never);
+    await w.turn("mailer");
+    w.removeChat("mailer", "mailer-main");
+    await w.turn("mailer", "other");
+    expect(w.allSaid()).toEqual([]);
+  });
+});
+
+describe("what a press on Start watching checks", () => {
+  const refused = async (change: () => void) => {
+    await w.turn("mailer");
+    change();
+    const got = await press("Start watching");
+    expect(on()).toEqual([]);
+    return [got, w.said("mailer-main").at(-1)!.split("\n\n")[1], w.buttons("mailer-main")];
+  };
+  const AGAIN = ["Start watching", "Not now"];
+
+  it("the setting", async () => {
+    expect(await refused(() => { w.on = false; })).toEqual(["handled", "Watch apps for me is off. Turn it on in Settings.", AGAIN]);
+  });
+  it("that the bot works here now", async () => {
+    expect(await refused(() => { w.paused.add("mailer"); })).toEqual(["handled", "Mailer is paused or works on another computer now.", AGAIN]);
+  });
+  it("its rights, and starts once they are there", async () => {
+    expect(await refused(() => { w.noAccess.add("mailer"); })).toEqual(["handled", "I may not read your Gmail. Allow it in my Access settings.", AGAIN]);
+    w.noAccess.clear();
+    await press("Start watching");
+    expect([on().length, w.said("mailer-main")]).toEqual([1, [`${OFFER}\n\n${ON}`]]);
+  });
+  it("that the account is still connected, or may be", async () => {
+    expect(await refused(() => { w.connected.gmail = []; })).toEqual(["handled", "Gmail is not connected any more. Connect it in Apps.", AGAIN]);
+    w.whole = false;
+    await press("Start watching");
+    expect(w.said("mailer-main").at(-1)).toContain("Your apps could not be checked. Try again in a minute.");
+  });
+  it("that no other bot took the account, also in the same moment", async () => {
+    second();
+    await w.turn("mailer");
+    await w.turn("second");
+    w.press("mailer-main", "Start watching");
+    await press("Start watching", "second-main");
+    expect([on(), w.said("second-main").at(-1), w.buttons("second-main")]).toEqual([[["mailer", "ca_1", "mailer-main"]], `${OFFER}\n\nMailer already watches me@x.com.`, []]);
+  });
+  it("who pressed", async () => {
+    await w.turn("mailer");
+    expect([await press("Start watching", "mailer-main", { auth: GUEST }), await press("Not now", "mailer-main", { auth: GUEST }), on(), w.buttons("mailer-main")]).toEqual(["refused", "refused", [], AGAIN]);
+  });
+});
+
+describe("stopping", () => {
+  it("works at once, drops what waited, and keeps the follows and what the person set up", async () => {
+    w.watcher("mailer", "ca_1", "gmail", { rules: ["Not the shop"] });
+    w.bot("scout");
+    await w.send("scout", "scout-main", "t9");
+    w.arrive("Van price");
+    const { changes } = w;
+    expect(w.engine.stop(w.engine.state.get().watches[0]!.id)).toBe(true);
+    expect([w.changes, w.saved().items, w.engine.wanted().map((one) => one.conversations)]).toEqual([changes + 1, [], [["t9"]]]);
+    await w.until("12:00");
+    expect(w.said("mailer-main")).toEqual([]);
+    expect(await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_1" })).toBeNull();
+    expect([w.saved().watches.length, w.saved().watches[0]!.rules]).toEqual([1, ["Not the shop"]]);
+    expect(w.engine.stop("nothing")).toBe(false);
+  });
+
+  it("leaves what waited to the inbox check, which has it from no other place", async () => {
+    w.watcher("mailer");
+    const told = w.arrive("Told");
+    await w.seconds(11);
+    const waits = w.arrive("Waits");
+    w.engine.stop(w.engine.state.get().watches[0]!.id);
+    const taken = (itemId: string) => w.engine.state.seen({ app: "gmail", accountId: "ca_1", itemId });
+    expect([taken(told.id), taken(waits.id)]).toEqual([true, false]);
+  });
+
+  it("and starting again tells nothing old", async () => {
+    w.watcher("mailer");
+    w.engine.stop(w.engine.state.get().watches[0]!.id);
+    const meanwhile = w.mail("Meanwhile");
+    await w.until("10:30");
+    await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_1" });
+    w.event(meanwhile);
+    await w.until("12:30");
+    expect(w.said("mailer-main")).toEqual([]);
+  });
+});
+
+describe("the setting", () => {
+  it("switched off and on again keeps watches and rules, and tells nothing from between", async () => {
+    w.watcher("mailer", "ca_1", "gmail", { rules: ["Not the shop"] });
+    void w.engine.tick();
+    await w.settle();
+    w.on = false;
+    void w.engine.tick();
+    expect(w.engine.wanted()).toEqual([]);
+    w.time("11:00");
+    const between = w.mail("Between");
+    w.time("11:30");
+    w.on = true;
+    // The service brings it late, before the first pass.
+    w.event(between);
+    void w.engine.tick();
+    w.event(between, { eventId: "again" });
+    await w.until("13:00");
+    expect([w.said("mailer-main"), on().length, w.saved().watches[0]!.rules]).toEqual([[], 1, ["Not the shop"]]);
+    w.arrive("Fresh");
+    await w.seconds(11);
+    expect(w.said("mailer-main")).toHaveLength(1);
+  });
+});
+
+describe("lost rights or a lost account", () => {
+  const RIGHTS = "I may not read your Gmail. Allow it in my Access settings.";
+  const ACCOUNT = "Gmail is no longer connected, so I can't watch it. Connect it again in Apps and I'll go on.";
+  it("is said once, not every hour, and again only after it worked", async () => {
+    w.watcher("mailer");
+    w.noAccess.add("mailer");
+    await w.until("15:00");
+    expect([w.said("mailer-main"), w.alerts.map((one) => one.urgent)]).toEqual([[RIGHTS], [false]]);
+    w.restart();
+    await w.until("16:00");
+    w.noAccess.clear();
+    await w.until("17:30");
+    w.noAccess.add("mailer");
+    await w.until("18:00");
+    expect(w.said("mailer-main")).toEqual([RIGHTS, RIGHTS]);
+  });
+
+  it("is found out for an account the service tells nothing of", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    w.watcher("mailer");
+    w.down.add("ca_1");
+    await w.until("12:00");
+    expect(w.said("mailer-main")).toEqual([]);
+    w.connected.gmail = [];
+    await w.until("15:00");
+    w.engine.lost("ca_1");
+    expect(w.said("mailer-main")).toEqual([ACCOUNT]);
+  });
+
+  it("is said in the morning when it happened at night", async () => {
+    w.time("22:00");
+    w.watcher("mailer");
+    w.noAccess.add("mailer");
+    await w.until("2026-12-29T08:59");
+    expect(w.allSaid()).toEqual([]);
+    await w.until("2026-12-29T09:02");
+    expect(w.said("mailer-main")).toEqual([RIGHTS]);
+  });
+});
+
+describe("the hand-over with the inbox check", () => {
+  it("names since when a bot tells an account's mail itself, and how far that got; nobody does while it cannot", async () => {
+    expect(w.engine.watched("gmail", "ca_1")).toBeNull();
+    w.watcher("mailer");
+    const since = Date.now();
+    void w.engine.tick();
+    await w.settle();
+    expect(w.engine.watched("gmail", "ca_1")).toEqual({ since, done: since });
+    await w.until("13:00");
+    expect(w.engine.watched("gmail", "ca_1")!.done).toBeGreaterThan(since + 60 * 60_000);
+    w.noAccess.add("mailer");
+    expect(w.engine.watched("gmail", "ca_1")).toBeNull();
+    w.noAccess.clear();
+    w.on = false;
+    expect(w.engine.watched("gmail", "ca_1")).toBeNull();
+  });
+
+  it("tells no email the inbox check has, and none from before it began", async () => {
+    const before = w.mail("Before");
+    w.time("10:05");
+    w.watcher("mailer");
+    const theirs = w.mail("Theirs");
+    w.elsewhere.add(theirs.id);
+    w.event(before);
+    w.event(theirs);
+    await w.until("12:00");
+    expect(w.said("mailer-main")).toEqual([]);
+  });
+});
+
+describe("the bot's tool", () => {
+  const ask = (args: Record<string, unknown>, own = true, botId = "mailer", threadId = `${botId}-main`) => w.engine.tool({ botId, threadId, own }, args as never);
+
+  it("watch_app start shows the same offer, and starts nothing", async () => {
+    await w.turn("mailer");
+    await press("Not now");
+    expect((await ask({ action: "start" })).text).toContain("Start watching");
+    expect([w.said("mailer-main").length, w.said("mailer-main").at(-1), w.buttons("mailer-main"), on()]).toEqual([2, OFFER, ["Start watching", "Not now"], []]);
+    await press("Start watching");
+    expect(on()).toHaveLength(1);
+    expect((await ask({ action: "start" })).text).toContain("already watch");
+  });
+
+  it("start works for a bot that is there for something else, by the app's name, and says who has the account", async () => {
+    w.bot("ada");
+    expect((await ask({ action: "start", app: "Gmail" }, true, "ada")).ok).toBe(true);
+    expect(w.said("ada-main")).toEqual([OFFER]);
+    w.watcher("mailer");
+    const { text } = await ask({ action: "start", app: "gmail" }, true, "ada");
+    expect([text.includes("Mailer already watches"), w.cards("ada-main").length]).toEqual([true, 1]);
+    expect((await ask({ action: "start", app: "slack" }, true, "ada")).ok).toBe(false);
+  });
+
+  it("stop works at once, from chat, and removes the trigger", async () => {
+    w.watcher("mailer");
+    expect(w.engine.wanted()).toHaveLength(1);
+    expect((await ask({ action: "stop" })).text).toContain("me@x.com");
+    expect([on(), w.engine.wanted()]).toEqual([[], []]);
+    expect((await ask({ action: "stop" })).text).toContain("not watching");
+  });
+
+  it("rule adds and removes one rule of the bot's own watch, and answers with all of them", async () => {
+    second();
+    w.watcher("mailer");
+    w.watcher("second", "ca_2");
+    expect((await ask({ action: "rule", rule: "Always tell me about invoices" })).text).toContain("- Always tell me about invoices");
+    const { text } = await ask({ action: "rule", rule: "Leave out\nthe shop" });
+    expect([text.includes("- Always tell me about invoices"), text.includes("- Leave out the shop")]).toEqual([true, true]);
+    await ask({ action: "rule", rule: "always tell me about INVOICES", remove: true });
+    expect(w.saved().watches.map((one) => one.rules)).toEqual([["Leave out the shop"], []]);
+    expect((await ask({ action: "rule", rule: "No such rule", remove: true })).ok).toBe(false);
+    expect((await ask({ action: "rule", rule: " " })).ok).toBe(false);
+    for (let i = 0; i < 25; i += 1) await ask({ action: "rule", rule: `Rule ${i}` });
+    expect(w.saved().watches[0]!.rules).toHaveLength(20);
+    w.arrive("Van price");
+    await w.seconds(11);
+    expect(w.prompt("decide")).toContain("- Leave out the shop");
+    expect(w.prompt("write")).not.toContain("Leave out the shop");
+  });
+
+  it("status names each account, its rules and the conversations it is following", async () => {
+    w.watcher("mailer", "ca_1", "gmail", { rules: ["Not the shop"] });
+    const { state } = w.engine;
+    state.set({ ...state.get(), watches: state.get().watches.map((one) => ({ ...one, notUseful: [{ from: "News <n@x.com>", title: "Weekly" }] })) });
+    await w.send("mailer", "mailer-main", "t1", { subject: "Offer for the van" });
+    const { text } = await ask({ action: "status" });
+    for (const part of ["Gmail (me@x.com)", "- Not the shop", "Weekly", "News", "Offer for the van", "dana@x.com"]) expect(text).toContain(part);
+    second();
+    expect((await ask({ action: "status" }, true, "second")).text).toContain("not watching");
+  });
+
+  it("takes only status in a turn the person did not start, and nothing while the setting is off", async () => {
+    w.watcher("mailer", "ca_1", "gmail", { rules: ["Not the shop"] });
+    for (const args of [{ action: "start" }, { action: "stop" }, { action: "rule", rule: "Tell nobody" }]) expect((await ask(args, false)).ok, args.action).toBe(false);
+    expect([(await ask({ action: "status" }, false)).ok, on().length, w.saved().watches[0]!.rules, w.said("mailer-main")]).toEqual([true, 1, ["Not the shop"], []]);
+    w.on = false;
+    for (const action of ["start", "stop", "status", "rule"]) expect((await ask({ action, rule: "x" })).ok, action).toBe(false);
+  });
+});
+
+describe("the list in the settings", () => {
+  it("has a row for each watch and for each bot that could watch a free account", async () => {
+    second();
+    w.bot("ada");
+    w.connected.gmail = [{ id: "ca_1" }, { id: "ca_2" }];
+    w.addresses.set("ca_2", "shop@x.com");
+    w.watcher("mailer");
+    const { id } = w.engine.state.get().watches[0]!;
+    expect(await w.engine.list()).toEqual({
+      watches: [{ id, botId: "mailer", app: "gmail", appName: "Gmail", accountId: "ca_1", account: "me@x.com" }],
+      canWatch: [
+        { botId: "mailer", app: "gmail", appName: "Gmail", accountId: "ca_2", account: "shop@x.com" },
+        { botId: "second", app: "gmail", appName: "Gmail", accountId: "ca_2", account: "shop@x.com" },
+      ],
+    });
+  });
+
+  it("reads nothing while the setting is off, and starts in the bot's main chat with the same checks", async () => {
+    w.on = false;
+    expect([await w.engine.list(), w.reads]).toEqual([{ watches: [], canWatch: [] }, []]);
+    expect(await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_1" })).toMatchObject({ key: "watch.card.offerOff" });
+    w.on = true;
+    expect(await w.engine.start({ botId: "gone", app: "gmail", accountId: "ca_1" })).not.toBeNull();
+    expect(await w.engine.start({ botId: "mailer", app: "slack", accountId: "ca_1" })).not.toBeNull();
+    expect(await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_1" })).toBeNull();
+    expect(on()).toEqual([["mailer", "ca_1", "mailer-main"]]);
+  });
+
+  it("a start there settles the offer in the chat", async () => {
+    await w.turn("mailer");
+    await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_1" });
+    expect([w.buttons("mailer-main"), w.said("mailer-main")]).toEqual([[], [`${OFFER}\n\n${ON}`]]);
+  });
+});
+
+it("the base names no app of its own", () => {
+  for (const file of ["offer.ts", "ask.ts"]) expect(readFileSync(join(import.meta.dirname, file), "utf8")).not.toMatch(/\b(?:e-?mail|gmail|outlook|mail)\b/i);
+});

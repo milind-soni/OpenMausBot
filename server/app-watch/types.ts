@@ -26,8 +26,9 @@ export const MAX_NOT_USEFUL = 20;
  *  (sent to many), `automatic` (an autoresponder's answer) and `sent` (by the person's own account) are absent when the
  *  event does not say. */
 export interface Happening { eventId: string; app: string; accountId: string; itemId: string; subjectId: string; from: string; title: string; preview: string; at: number; bulk?: boolean; automatic?: boolean; sent?: boolean }
-/** `notUseful`: what the person was told of and did not want, in the other side's own words. */
-export interface Watch { id: string; botId: string; threadId: string; app: string; accountId: string; state: "offered" | "on" | "stopped"; rules: string[]; notUseful?: { from: string; title: string }[]; startedAt?: number }
+/** `notUseful`: what the person was told of and did not want, in the other side's own words. `lost`: its account or the
+ *  bot's rights to it are gone, which the person was told; it goes on by itself once they are back. */
+export interface Watch { id: string; botId: string; threadId: string; app: string; accountId: string; state: "offered" | "on" | "stopped"; rules: string[]; notUseful?: { from: string; title: string }[]; startedAt?: number; lost?: true }
 /** `itemId`: the bot's own newest message in it. */
 export interface Followed { id: string; botId: string; threadId: string; app: string; accountId: string; subjectId?: string; itemId?: string; to: string[]; title: string; startedAt: number; answeredAt?: number; followUpAt?: number; closed?: true }
 export type Listener = { watch: Watch } | { followed: Followed };
@@ -85,6 +86,10 @@ export interface CardRow {
 /** A message with buttons, kept until it is settled. `id` is on the message too, as `watchCard`. Its own words are `title`
  *  and `text`, or `line` when there are none of the bot's; neither: it lists conversations nobody answered. */
 export interface Card { id: string; botId: string; threadId: string; postedAt: number; language?: string; title?: string; text?: string; line?: Note; rows: CardRow[] }
+
+/** A bot's offer to watch, with the accounts it named then; `note`: why its last press started nothing. Kept as long as
+ *  the bot, since a bot offers an app by itself only once. */
+export interface Offer { id: string; botId: string; threadId: string; accounts: { app: string; accountId: string; name: string; note?: Note }[]; closed?: true }
 
 /** The reads of one connected account. */
 export type AppReads = MailWatchSession;

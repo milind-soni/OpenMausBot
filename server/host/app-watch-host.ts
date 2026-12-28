@@ -4,13 +4,14 @@ import { connectorAccessDecision } from "../../shared/connector-scopes.ts";
 import { appWatchOn } from "../../shared/app-watch.ts";
 import type { EmailDraftCardData } from "../../shared/email-draft.ts";
 import type { ConnectorCall } from "../../shared/outbound.ts";
+import type { TurnKind } from "../agents-turn.ts";
 import type { AppWatchDeps } from "../app-watch/context.ts";
 import { watchedApp } from "../app-watch/apps/index.ts";
 import { createAppWatch } from "../app-watch/engine.ts";
 import { sentDraft, sentMailFrom } from "../app-watch/sent-mail.ts";
 import { errorName } from "../app-watch/state.ts";
 import type { SentMail } from "../app-watch/types.ts";
-import { ownersChat } from "../bot-suggestions/material.ts";
+import { isOthersLine, isOwnersLine, ownersChat } from "../bot-suggestions/material.ts";
 import type { AppConfig } from "../config.ts";
 import { createConnectedReads } from "../connected-reads.ts";
 import { evaluateConnectorTools } from "../connector-verdict.ts";
@@ -23,6 +24,9 @@ import { ownerJudge, ownersOwnChat, type SuggestionsHostDeps } from "./suggestio
 const MINUTE = 60_000;
 
 type Connected = { services: Record<string, { accounts?: readonly { id: string; alias?: string; status: string }[] }>; complete: boolean };
+/** Who asked for a turn. */
+type TurnRequest = { kind?: TurnKind; personLine?: true; messageId?: string; stopped?: boolean };
+const active = (one: { status: string }) => /^active$/i.test(one.status);
 
 export interface AppWatchHostDeps extends SuggestionsHostDeps {
   store: Store;
@@ -44,6 +48,8 @@ export interface AppWatchPlace extends Pick<AppWatchDeps, "dataDir" | "timeZone"
   stopped(): boolean;
   /** A run that may only read and draft works in this chat. */
   confines(threadId: string): boolean;
+  mainThread(botId: string): string | undefined;
+  toldElsewhere: AppWatchDeps["toldElsewhere"];
   schedule?: (ms: number, run: () => void) => void;
 }
 
@@ -102,13 +108,18 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
       if (looking) return undefined;
       const accounts = connected.services[app]?.accounts ?? [], name = named?.trim().toLowerCase();
       // Composio refuses a call that names no account when the app has several, so one that ran used the only one.
-      const active = accounts.filter((one) => /^active$/i.test(one.status));
-      if (!name && !failed && active.length > 1) return null;
-      const found = !name && failed ? undefined : name ? accounts.find((one) => one.id.toLowerCase() === name) ?? accounts.find((one) => one.alias?.trim().toLowerCase() === name) : active[0];
+      const working = accounts.filter(active);
+      if (!name && !failed && working.length > 1) return null;
+      const found = !name && failed ? undefined : name ? accounts.find((one) => one.id.toLowerCase() === name) ?? accounts.find((one) => one.alias?.trim().toLowerCase() === name) : working[0];
       if (found || connected.complete) return found?.id ?? null;
       unknown = true;
       return undefined;
     },
+    async connected(app) {
+      const { services, complete } = await deps.connected(), service = services[app];
+      return { accounts: (service?.accounts ?? []).filter(active).map(({ id, alias }) => ({ id, name: alias })), whole: complete && (!service || service.accounts !== undefined) };
+    },
+    mainThread: (bot) => place.mainThread(bot.id), toldElsewhere: place.toldElsewhere,
     reads: (botId, app, account) => createConnectedReads({
       relay: async (payload, session, signal) => {
         const tools = (payload as { params?: { arguments?: { tools?: { tool_slug: string }[] } } }).params?.arguments?.tools ?? [];
@@ -142,6 +153,12 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   const host = {
     ...engine,
     wanted: () => engine.wanted().filter(({ botId, app, accountId }) => !moved(botId) && mayUse(botId, app, accountId)),
+    /** A turn is over. Only after one the owner's own words began, in a chat nobody else wrote in, may a bot offer to watch. */
+    turnDone(threadId: string, request: TurnRequest | undefined): void {
+      if (!on() || request?.kind !== "person" || !request.personLine || request.stopped) return;
+      const bot = store.botByThread(threadId), lines = store.messagesFor(threadId), line = lines.find((one) => one.id === request.messageId);
+      if (bot && line && isOwnersLine(line, isOwner) && !lines.some((one) => isOthersLine(one, isOwner))) engine.turnDone(bot.id, threadId);
+    },
     known: () => !store.botsUnreadable,
     /** A bot's call to a connected app that ran, and its answer. Never throws. */
     relayed: (botId: string, threadId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown) =>

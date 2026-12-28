@@ -96,7 +96,7 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
       return { status: 200, transportSessionId: "s", bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: text ? { content: [{ type: "text", text }] } : {} })) };
     },
     ...more,
-  }, { dataDir: dir, stopped: given.stopped ?? (() => false), confines: given.confines ?? (() => false), timeZone: () => "UTC", language: () => undefined, schedule: (_ms, run) => { w.timers.push(run); } });
+  }, { dataDir: dir, stopped: given.stopped ?? (() => false), confines: given.confines ?? (() => false), mainThread: (id) => store.bot(id)?.threadId, toldElsewhere: () => false, timeZone: () => "UTC", language: () => undefined, schedule: (_ms, run) => { w.timers.push(run); } });
   return w;
 }
 
@@ -517,4 +517,60 @@ it("writes from the owner's own lines and the bot's answers to them, and from it
     expect(w.prompts[0]!.includes("Dana prefers mornings")).toBe(memory);
     vi.restoreAllMocks();
   }
+});
+
+describe("the offer to watch", () => {
+  const OFFER = "I'll watch your Gmail and tell you what matters.";
+  const OWNER = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
+  const line = (more: Partial<Message> = {}) => store.appendMessage(thread, { role: "user", kind: "text", text: "Hello", ...more }).id;
+  const own = (messageId: string) => ({ kind: "person" as const, personLine: true as const, messageId });
+  const cards = () => store.messagesFor(thread).filter((message) => message.kind === "widget");
+  beforeEach(() => { store.patchBot(scout.id, { title: "Sorts my inbox" }); });
+
+  it("comes after the person's own turn, marks nothing unread and alerts nobody", async () => {
+    const w = setup();
+    w.host.turnDone(thread, own(line()));
+    await settle();
+    expect(cards().map((card) => widgetActions(card.widget!.root).map((one) => one.label))).toEqual([["Start watching", "Not now"]]);
+    expect(JSON.stringify(cards()[0]!.widget!.root)).toContain(OFFER);
+    expect([w.notify.mock.calls, store.taskByThread(scout.id, thread)?.unread ?? false, w.host.wanted()]).toEqual([[], false, []]);
+    const press = widgetActions(cards()[0]!.widget!.root)[0]!;
+    expect(w.host.serverPress(scout, thread, cards()[0]!.id, press.action, OWNER)).toBe("handled");
+    await settle();
+    expect(w.host.wanted()).toMatchObject([{ botId: scout.id, accountId: "ca_1", conversations: null }]);
+  });
+
+  it("does not come after a routine, a handed-on job, a stopped turn, or in a chat somebody else wrote in", async () => {
+    const w = setup(), mine = line();
+    for (const kind of ["routine", "webhook", "api", "handoff", "continuation"] as const) w.host.turnDone(thread, { ...own(mine), kind });
+    w.host.turnDone(thread, undefined);
+    w.host.turnDone(thread, { ...own(mine), stopped: true });
+    w.host.turnDone(thread, { kind: "person", messageId: mine });
+    w.host.turnDone(thread, own(line({ peerAsk: { fromBotId: "b", fromName: "B" } } as unknown as Partial<Message>)));
+    await settle();
+    w.host.turnDone(thread, own(mine));
+    await settle();
+    expect(cards()).toEqual([]);
+  });
+
+  it("offers and starts only accounts that work now", async () => {
+    const w = setup();
+    w.accounts.gmail = [{ id: "ca_1", status: "EXPIRED" }];
+    w.host.turnDone(thread, own(line()));
+    await settle();
+    expect([cards(), await w.host.start({ botId: scout.id, app: "gmail", accountId: "ca_1" })]).toMatchObject([[], { key: "watch.card.offerNoAccount" }]);
+  });
+
+  it("starts in the bot's main chat from the settings, only for a bot with all the rights the app needs, that has not moved", async () => {
+    const start = (w: ReturnType<typeof setup>) => w.host.start({ botId: scout.id, app: "gmail", accountId: "ca_1" });
+    expect(await start(setup({ appAllowed: () => false }))).toMatchObject({ key: "watch.card.lostAccess", params: { app: "Gmail" } });
+    store.patchBot(scout.id, { connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] } } } as Partial<BotRecord>);
+    expect(await start(setup())).toMatchObject({ key: "watch.card.lostAccess" });
+    store.patchBot(scout.id, { connectorTools: undefined, movedTo: { place: "cloud" } } as unknown as Partial<BotRecord>);
+    expect(await start(setup())).toMatchObject({ key: "watch.card.offerPaused" });
+    store.patchBot(scout.id, { movedTo: undefined } as unknown as Partial<BotRecord>);
+    const w = setup();
+    expect(await start(w)).toBeNull();
+    expect(w.host.state.get().watches).toMatchObject([{ threadId: store.bot(scout.id)!.threadId, state: "on" }]);
+  });
 });

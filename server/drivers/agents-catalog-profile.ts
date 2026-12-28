@@ -50,6 +50,8 @@ export interface CatalogProfile {
   hindsight?: boolean;
   /** The owner has a phone bots may ring, Live calls are set up, not a Team Cloud and not a room: call_phone is mounted. */
   callPhone?: boolean;
+  /** Watch apps for me is on, on a personal place, and not a room: watch_app is mounted. */
+  appWatch?: boolean;
   /** A cloud computer can be had here (Boat): the meeting tools and reset_cloud_computer are mounted. */
   meetings?: boolean;
   /** The plan's included app hosting reaches this server: publish_app is mounted. */
@@ -84,6 +86,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     videoGeneration: env.OMB_VIDEO_GENERATION === "1",
     hindsight: env.OMB_HINDSIGHT === "1",
     callPhone: env.OMB_CALL_PHONE === "1",
+    appWatch: env.OMB_APP_WATCH === "1",
     meetings: env.OMB_MEETINGS === "1",
     appHosting: env.OMB_APP_HOSTING === "1",
     toolsOff: toolsOffFromEnv(env.OMB_TOOLS_OFF),

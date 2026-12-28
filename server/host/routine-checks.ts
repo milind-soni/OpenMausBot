@@ -8,13 +8,13 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { writeFileAtomic } from "../atomic.ts";
-import { READ_APPS, SourceError, type AppAccounts, type CalendarEvent, type ConnectedReads, type EmailHeader, type ReadApp, type ReadSession } from "../connected-reads.ts";
+import { READ_APPS, SourceError, type AppAccounts, type CalendarEvent, type ConnectedReads, type EmailHeader, type MailApp, type ReadApp, type ReadSession } from "../connected-reads.ts";
 import type { Routine, RoutineCheckResult, RoutineChecks, RoutineRun } from "../routines.ts";
 import type { RoutineCheck } from "../../shared/routines.ts";
 import type { CheckHold } from "../routine-check-pacing.ts";
 import type { SleepReads } from "../routine-due.ts";
 import {
-  clashes, emailSince, fingerprint, keepNewest, LOOKAHEAD_MS, mergeMeetings, nextMeetingDue, planMail, planMeetings, pruneMeetings, type MeetingRecord,
+  clashes, emailSince, fingerprint, keepNewest, LOOKAHEAD_MS, mailToRead, mergeMeetings, nextMeetingDue, planMail, planMeetings, pruneMeetings, type MeetingRecord,
 } from "./check-plan.ts";
 import { checkedPrompt, watchPrompt, type CheckItems } from "./check-prompts.ts";
 import type { InboxTriage } from "./inbox-triage.ts";
@@ -67,6 +67,8 @@ const routineStateSchema = z.object({
   /** Of those, the ones the last reads named, in an app with another account; an app with one names none. */
   named: accountsSchema.optional(),
   pending: z.record(id, pendingSchema).optional(),
+  /** Of an account a bot watches itself: up to when it has told the mail, for when it stops. */
+  handed: z.object({ gmail: at.optional(), outlook: at.optional() }).optional(),
   failures: z.object({ gmail: failureSchema.optional(), outlook: failureSchema.optional(), googlecalendar: failureSchema.optional() }).optional(),
 });
 const fileSchema = z.object({ version: z.literal(1), routines: z.record(id, routineStateSchema) });
@@ -145,6 +147,10 @@ export interface RoutineChecksDeps {
   connectionChanges?(): number;
   /** When this process last started a connection of its own; null when it has not. */
   connectionStartedAt?(): number | null;
+  /** Since when a bot tells this account's mail itself, and up to when it has; null while none does. */
+  watched?(app: MailApp, accountId: string): { since: number; done: number } | null;
+  /** Whether a bot that watches or follows took this email. */
+  takenByWatch?(app: MailApp, accountId: string, id: string): boolean;
   /** When this Cloud home last woke from a sleep; null when it has not, or never sleeps. */
   sleptUntil?(): number | null;
 }
@@ -175,6 +181,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   /** The run with this key may write a draft answering this thread, to this address, once. */
   mayDraft(key: string, threadId: string, to: string | undefined): boolean;
   drafted(key: string, threadId: string): void;
+  /** Whether this routine's checks have this email: sorted, or given to a run. */
+  has(routineId: string, id: string): boolean;
   /** The emails and meetings a run was handed, while it holds them. */
   items(key: string): { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> } | null;
   pendingKeys(): string[];
@@ -405,20 +413,31 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     }
 
     if (checks.includes("mail")) {
-      const readGmail = readable("gmail");
-      const readOutlook = readable("outlook") && typeof session.outlookEmails === "function";
+      // The brief leaves the mail a bot watches to that bot. A routine the person made for their mail reads it all the same.
+      const leftToBot = new Set<ReadApp>();
+      const partOf = (app: MailApp) => {
+        const watched = brief && picked[app] !== undefined ? deps.watched?.(app, picked[app]) : null;
+        const part = mailToRead({ now: at, emailCursor: entry.mailCursor, handed: entry.handed?.[app], watchedSince: watched?.since });
+        if (part || !watched) return part;
+        leftToBot.add(app);
+        entry.handed = { ...entry.handed, [app]: watched.done };
+        return null;
+      };
+      const gmailPart = readable("gmail") ? partOf("gmail") : null;
+      const outlookPart = readable("outlook") && typeof session.outlookEmails === "function" ? partOf("outlook") : null;
+      const readGmail = gmailPart !== null, readOutlook = outlookPart !== null;
+      const ours = (app: MailApp, emails: readonly EmailHeader[], until: number) => emails.filter((email) => email.at < until && !(brief && picked[app] !== undefined && deps.takenByWatch?.(app, picked[app], email.id)));
       if (readGmail || readOutlook) {
-        const since = emailSince({ now: at, emailCursor: entry.mailCursor });
         const found: EmailHeader[] = [];
         let more = false;
         let mailRead = false;
         let mailFailed = false;
-        if (readGmail) {
+        if (gmailPart) {
           try {
-            const gmail = await session.emails(since, MAIL_READ_LIMIT);
+            const gmail = await session.emails(gmailPart.since, MAIL_READ_LIMIT);
             succeeded(entry, "gmail");
             used("gmail");
-            found.push(...gmail.emails);
+            found.push(...ours("gmail", gmail.emails, gmailPart.until));
             more = more || gmail.more;
             mailRead = true;
           } catch (error) {
@@ -426,12 +445,12 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
             mailFailed = true;
           }
         }
-        if (readOutlook) {
+        if (outlookPart) {
           try {
-            const outlook = await session.outlookEmails!(since, MAIL_READ_LIMIT);
+            const outlook = await session.outlookEmails!(outlookPart.since, MAIL_READ_LIMIT);
             succeeded(entry, "outlook");
             used("outlook");
-            found.push(...outlook);
+            found.push(...ours("outlook", outlook, outlookPart.until));
             more = more || outlook.length >= MAIL_READ_LIMIT;
             mailRead = true;
           } catch (error) {
@@ -439,8 +458,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
             mailFailed = true;
           }
         }
-        const skippedMail = (apps?.gmail === true && deps.mayRead(routine.botId, "gmail") && !readGmail)
-          || (apps?.outlook === true && deps.mayRead(routine.botId, "outlook") && typeof session.outlookEmails === "function" && !readOutlook);
+        const skippedMail = (apps?.gmail === true && deps.mayRead(routine.botId, "gmail") && !readGmail && !leftToBot.has("gmail"))
+          || (apps?.outlook === true && deps.mayRead(routine.botId, "outlook") && typeof session.outlookEmails === "function" && !readOutlook && !leftToBot.has("outlook"));
         if (mailRead) {
           read.push("mail");
           const emails = [...new Map(found.map((email) => [email.id, email])).values()].sort((a, b) => b.at - a.at);
@@ -477,6 +496,11 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
             const sorted = plan.batch.length && context.hold ? [] : [...plan.batch, ...plan.quiet];
             entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...sorted.map((email) => email.id)])], MAX_JUDGED);
             if (advanced !== undefined && !(plan.batch.length && context.hold)) entry.mailCursor = advanced;
+          }
+          // All of it is settled up to now, so what a bot that watched left here is too.
+          if (entry.handed && advanced !== undefined && entry.mailCursor === advanced) {
+            if (readGmail) delete entry.handed.gmail;
+            if (readOutlook) delete entry.handed.outlook;
           }
           if (brief && (waiting || more)) report.waiting = more ? true : waiting;
         }
@@ -548,6 +572,10 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       if (!pending) return;
       pending.drafted = [...new Set([...(pending.drafted ?? []), threadId])];
       save();
+    },
+    has: (routineId, id) => {
+      const entry = state.routines[routineId];
+      return entry?.judged?.includes(id) === true || Object.values(entry?.pending ?? {}).some((one) => one.mail.includes(id));
     },
     items: (key) => handed.get(key) ?? null,
     accountsOf: (key) => ownerOf(key)?.[1].accounts ?? null,
