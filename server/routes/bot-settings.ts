@@ -57,9 +57,9 @@ export interface BotSettingsRouteDeps {
   cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null;
   /** A person opened this conversation (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
-  /** A Team Cloud: marks a bot's shared conversation read or unread for this person alone (host/room-reads.ts); false
-   * for a private chat, which keeps its one mark. */
-  personMarkThread?(auth: RequestAuth, threadId: string, unread: boolean): boolean;
+  /** A Team Cloud: reads this bot's shared conversations for this person alone (host/room-reads.ts); returns the private
+   * chats among them, which keep their one mark. */
+  personReadThreads?(auth: RequestAuth, threadIds: readonly string[]): readonly string[];
   /** A Team Cloud: whether this person's unread mark on a bot's shared conversation still holds; null for a private chat. */
   personHeldUnread?(auth: RequestAuth, threadId: string): boolean | null;
   /** A bot's model changed (host/no-terminal.ts). */
@@ -186,7 +186,8 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
         for (const threadId of reading) {
           sawThread(threadId);
           deps.threadRead?.(auth, threadId);
-          if (deps.personMarkThread?.(auth, threadId, false)) continue;
+        }
+        for (const threadId of deps.personReadThreads?.(auth, reading) ?? reading) {
           const task = store.taskByThread(botId, threadId), cursor = readCursor(threadId);
           const changed = Boolean(task?.unread) || task?.heldUnread !== undefined || (cursor.lastReadMessageId !== undefined && task?.lastReadMessageId !== cursor.lastReadMessageId);
           if (changed) cursors.set(threadId, cursor);
