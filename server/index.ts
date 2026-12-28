@@ -698,7 +698,7 @@ const deviceLinks = new DeviceLinks(); const sharedComputers = new SharedCompute
 const CLOUD_SECRETS = BOOT_CLOUD_SECRETS;
 const CLOUD_ENV: NodeJS.ProcessEnv = { ...process.env, ...CLOUD_SECRETS };
 const CLOUD_HOME = cloudHomeConfiguration(CLOUD_ENV);
-import { workflowState } from "./host/workflows.ts"; import { mandatoryRules } from "./workflows/skill-rules.ts";
+import { mayPublish } from "./workflows/output.ts"; import { workflowState } from "./host/workflows.ts"; import { mandatoryRules } from "./workflows/skill-rules.ts";
 const CLOUD_TEAM = CLOUD_HOME?.team ?? null, CLOUD_PERSONAL = CLOUD_HOME !== null && CLOUD_TEAM === null;
 /** What this place is called: a Team Cloud by its team, a personal Cloud as the desktop shows one nobody renamed, else the host's name. */
 const PLACE_NAME = CLOUD_TEAM ? { label: CLOUD_TEAM.name } : CLOUD_PERSONAL ? { cloudName: "My Cloud" } : {};
@@ -6113,7 +6113,7 @@ const usageTrace = createTraceRecorder({ dataDir: DATA_DIR, began: ({ threadId, 
 bus.subscribe(createSubagentMessages(store, { repairInterrupted: true, ignore: shouldIgnoreProviderEvent, requestMessageId: (event) => outputRequestMessageId(event.threadId, event.turnId) }).onEvent);
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
-  if (event.type==="turn.completed" || event.type==="session.exited") workflows.endTurn(event.threadId); if ((event.type==="content.delta" && !workflows.allowOutput(event.threadId,true)) || (event.type==="item.completed" && (event.itemType==="assistant_text" || event.itemType==="assistant_image") && !workflows.allowOutput(event.threadId))) return; const roomSpeaker = groupSpeakers.get(event.threadId), threadBotId = roomSpeaker ? undefined : store.botByThread(event.threadId)?.id, eventBotId = threadBotId ?? roomSpeaker?.botId, localVmTarget = localVmThreadTargets.get(event.threadId);
+const roomSpeaker = groupSpeakers.get(event.threadId), threadBotId = roomSpeaker ? undefined : store.botByThread(event.threadId)?.id, eventBotId = threadBotId ?? roomSpeaker?.botId, localVmTarget = localVmThreadTargets.get(event.threadId);
   if (localVmTarget) {
     localVmLeaseFor(localVmTarget).touch(event.threadId);
     localVmIdleFor(localVmTarget).touch();
@@ -6213,12 +6213,12 @@ bus.subscribe((event: RuntimeEvent) => {
   const landParkedFiles = () => {
     const { files, strays } = takeParkedFiles(turnAttachmentsByTurn, event.threadId, event.turnId);
     if (strays.length) console.warn(`[turn-files] thread=${event.threadId} turn=${event.turnId ?? "none"} took files parked under ${strays.join(", ")}`);
-    const { land, discard } = settleParkedFiles(files, (text) => redactSecretsInText(text, eventBotId), Boolean(goalCoordinatorTurn || ambiguousCoordinatorText));
+    const { land, discard } = settleParkedFiles(files, (text) => redactSecretsInText(text, eventBotId), Boolean(goalCoordinatorTurn || ambiguousCoordinatorText), !files.length || workflows.allowOutput(event.threadId));
     for (const file of discard) deleteAttachment(file.path);
     landTurnFiles(store, { threadId: event.threadId, turnId: completedTurnId, ...(speaker ? { from: speaker } : {}) }, land, pushMessage);
   };
-
-  if (coordinatorVisibleText) pushAssistantText(coordinatorVisibleText, completedTurnId);
+  if (event.type === "session.exited") { if (!workflows.allowOutput(event.threadId)) landParkedFiles(); workflows.endTurn(event.threadId); }
+  if (coordinatorVisibleText && workflows.allowOutput(event.threadId)) pushAssistantText(coordinatorVisibleText, completedTurnId);
   if (bot) handoffs.onEvent(event); else roomSessions.onEvent(event);
 
   if (event.turnId) liveTurnByThread.set(event.threadId, event.turnId);
@@ -6493,7 +6493,7 @@ bus.subscribe((event: RuntimeEvent) => {
       const clientStopped = personStops.stopped(event.threadId, completedTurnId) || (stoppedTurns.has(event.threadId)
         && (stoppedTurnId === undefined || completedTurnId === undefined || stoppedTurnId === completedTurnId));
       const stopped = event.stopReason === "interrupted" || clientStopped;
-      landParkedFiles();
+      landParkedFiles(); workflows.endTurn(event.threadId);
       if (completedTurnId) {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
         if (terminal) store.patchMessage(event.threadId, terminal.id, { turnSucceeded: event.ok });
@@ -12188,7 +12188,7 @@ const routineRoutes: RoutineRouteDeps = {
     },
 };
 ROUTES.push(
-  workflows.routes({ jobMemory: {teamMemory, saves: teamMemorySaves, enabled: builtInMemoryOn, ownersWrite: (auth,botId,write) => lendingMemory && cloudOwnerSession(auth) ? lendingMemory.trustedWriteLater(botId,write) : write() }, routineRoutes, managesGroup: (auth,group) => ownerOrAdmin(auth) || groupMakers?.manages(auth,group) === true, reviewers: () => (teamOwners.people?.list() ?? []).map(person => { const id = personKey({id:"",email:person.email}); return {id,name:teamHost.personName(id) ?? person.email.split("@")[0]!,visible:visibleTo(person.role === "member" ? {kind:"member",email:person.email} : {kind:"all",email:person.email})}; }), setupDriver: (botId) => registry.get(store.bot(botId)?.modelSelection.instanceId ?? "")?.driverKind, setupApps: async () => composio.configured(cfg) ? Object.entries(await composio.connectedServices(cfg)).filter(([slug,state])=>state.connected && !teamConnections.personApps().includes(slug) && !managedPolicy.appRefusal(slug)).map(([slug])=>slug) : [], shared: (threadId) => conversationShares.readers(threadId) !== null, compareModel: (botId) => workflowCompareModel(sideJobs, botId), confined: (threadId) => outsideLineage.confinedWork(threadId) || cloudGuestDriven(threadId), lessonSkills: (botId) => listSkills(botId).filter(s => s.editable && s.enabled).map(({ name, description, sha256 }) => ({ name, description, sha256, get mustList() { return mandatoryRules(readSkillFile(botId,name)); } })), board: teamBoard.board, store, routines: () => routines!, home: teamRoutines.home, visible: (auth) => visibleTo(viewerFor(auth)), privateTo: teamHost.privateTo,
+  workflows.routes({ jobMemory: {teamMemory, saves: teamMemorySaves, enabled: builtInMemoryOn, ownersWrite: (auth,botId,write) => lendingMemory && cloudOwnerSession(auth) ? lendingMemory.trustedWriteLater(botId,write) : write() }, routineRoutes, groupMadeBy: (actor,group) => groupMakers?.managedBy(actor,group) === true, managesGroup: (auth,group) => ownerOrAdmin(auth) || groupMakers?.manages(auth,group) === true, reviewers: () => (teamOwners.people?.list() ?? []).map(person => { const id = personKey({id:"",email:person.email}); return {id,name:teamHost.personName(id) ?? person.email.split("@")[0]!,visible:visibleTo(person.role === "member" ? {kind:"member",email:person.email} : {kind:"all",email:person.email})}; }), setupDriver: (botId) => registry.get(store.bot(botId)?.modelSelection.instanceId ?? "")?.driverKind, setupApps: async () => composio.configured(cfg) ? Object.entries(await composio.connectedServices(cfg)).filter(([slug,state])=>state.connected && !teamConnections.personApps().includes(slug) && !managedPolicy.appRefusal(slug)).map(([slug])=>slug) : [], shared: (threadId) => conversationShares.readers(threadId) !== null, compareModel: (botId) => workflowCompareModel(sideJobs, botId), confined: (threadId) => outsideLineage.confinedWork(threadId) || cloudGuestDriven(threadId), lessonSkills: (botId) => listSkills(botId).filter(s => s.editable && s.enabled).map(({ name, description, sha256 }) => ({ name, description, sha256, get mustList() { return mandatoryRules(readSkillFile(botId,name)); } })), board: teamBoard.board, store, routines: () => routines!, home: teamRoutines.home, visible: (auth) => visibleTo(viewerFor(auth)), privateTo: teamHost.privateTo,
     actor: (auth) => auth.kind === "session" && !sessions.isLive(auth.session.id) ? null : CLOUD_TEAM ? auth.kind === "session" && auth.session.email ? personKey(auth.session) : null : ownerOrAdmin(auth) ? "local" : null }),
   automationFolders.route,
   createRoutineRoutes(routineRoutes),
@@ -13476,7 +13476,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return decideRoomPost(roomPostBudgets.get(group.id) ?? emptyRoomPostBudget(), attempt);
         };
         // A refusal is stored, an allowance is not: losing a refusal would let a ring re-form one call later.
-        const preflight = askBudget(from, room);
+        if (!workflows.allowOutput(fromThreadId)) return json(res, 409, { error: "Check the source before posting to the room." }); const preflight = askBudget(from, room);
         if (!preflight.allowed) {
           roomPostBudgets.delete(room.id); if (roomPostBudgets.size >= 1_000) roomPostBudgets.delete(roomPostBudgets.keys().next().value!); roomPostBudgets.set(room.id, preflight.budget);
           automationReports.keepReply(fromRun); return json(res, 429, { error: preflight.message });

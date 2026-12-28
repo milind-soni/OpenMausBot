@@ -87,3 +87,7 @@ it("takes a settling turn's own files and any the thread parked under another tu
   expect([...parked.keys()]).toEqual([parkedFilesKey("th-2", "t9")]);
   expect(takeParkedFiles(parked, "th", "t3")).toEqual({ files: [], strays: [] });
 });
+
+it("discards both images and voice transcripts when source authority expires before release",()=>{
+  expect(settleParkedFiles([image,note],redact,false,false)).toEqual({land:[],discard:[image,note]});
+});
