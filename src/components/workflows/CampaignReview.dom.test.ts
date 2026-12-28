@@ -3,6 +3,8 @@ import {act,createElement} from "react";
 import {createRoot} from "react-dom/client";
 import {afterAll,afterEach,expect,it,vi} from "vitest";
 import {CampaignReview} from "./CampaignReview";
+const live=vi.hoisted(()=>({frame:vi.fn()}));
+vi.mock("@/lib/live-events",()=>({listenLiveFrames:({onFrame}:{onFrame:typeof live.frame})=>{live.frame=onFrame;return ()=>{}}}));
 const api=vi.hoisted(()=>vi.fn());
 vi.mock("@/state/store-select",()=>({useStoreDispatch:()=>vi.fn()}));
 vi.mock("@/state/api",()=>({api}));
@@ -60,4 +62,16 @@ it("drops CSV text once imported and shows the retained unit cost",async()=>{
   expect(node.textContent).toContain("100");
   expect(node.textContent).not.toContain("customer-pseudonym");
   expect([...node.querySelectorAll("textarea")].every(el=>!el.value.includes("customer-pseudonym"))).toBe(true);
+});
+
+it("keeps drafts during read receipts and clears them if a member is removed",async()=>{
+  api.mockResolvedValueOnce(base);
+  root=createRoot(node);await act(async()=>root.render(createElement(CampaignReview,{target:{groupId:"room",threadId:"review"},members:["bot"]})));
+  await click("Campaign review");
+  await type("Audience and problem","Teams need better reports");
+  const group={id:"room",threadId:"review",memberIds:["bot"]};
+  await act(async()=>{live.frame({kind:"group",group:{...group,unread:true}});live.frame({kind:"group",group:{id:"unrelated"}})});
+  expect(node.querySelector("input")?.value).toBe("Teams need better reports");
+  await act(async()=>{live.frame({kind:"group",group:{...group,memberIds:[]}})});
+  expect(node.querySelector("input")).toBeNull();
 });

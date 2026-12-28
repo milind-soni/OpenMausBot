@@ -7,7 +7,7 @@ import {openInboxWork} from "@/state/inbox";
 
 const button="min-h-10 rounded-lg px-2 text-start text-[13px] font-medium text-ink hover:bg-raised disabled:opacity-50";
 const input="block min-h-10 min-w-0 w-full rounded-lg border border-hairline bg-app p-2 text-ink";
-type Props={target:CampaignTarget};
+type Props={target:CampaignTarget;members?:string[]};
 function Report({report:r}:{report:CampaignReport}){
   const amount=(value:number,currency:string)=>currency+" "+value.toLocaleString(intlLocale(),{maximumFractionDigits:4});
   if(!r.rows.length && !r.warnings.length)return <p>{t("cohort.empty")}</p>;
@@ -29,10 +29,10 @@ function Report({report:r}:{report:CampaignReport}){
     </article>)}
   </div>;
 }
-export function CampaignReview({target}:Props){
-  return <Panel key={JSON.stringify(target)} target={target}/>;
+export function CampaignReview(props:Props){
+  return <Panel key={JSON.stringify(props)} {...props}/>;
 }
-function Panel({target}:Props){
+function Panel({target,members}:Props){
   const [report,set]=useState<CampaignReport>();
   const [draft,edit]=useState(()=>campaignFields());
   const [busy,lock]=useState(false),[notice,say]=useState(""),[hidden,hide]=useState(false);
@@ -42,7 +42,15 @@ function Panel({target}:Props){
     epoch.current++;set(undefined);edit(campaignFields());lock(false);say("");
   }
   useEffect(()=>{
-    const stop=listenLiveFrames({onMissedFrames:clear,onFrame:e=>{if(["hello","team.people","group","group.deleted","bot.deleted"].includes(e.kind))clear()}});
+    const stop=listenLiveFrames({onMissedFrames:clear,onFrame:e=>{if(e.kind==="hello" || e.kind==="team.people")clear();
+      if(e.kind==="bot.deleted" && ("botId" in target?target.botId===e.botId:members?.includes(e.botId)))clear();
+      if(!("groupId" in target))return;
+      if(e.kind==="group.deleted" && e.groupId===target.groupId)clear();
+      if(e.kind==="group" && e.group.id===target.groupId){
+        const g=e.group;
+        const visible=g.threadId===target.threadId || g.tasks?.some(task=>task.threadId===target.threadId);
+        if(!visible || !members || members.length!==g.memberIds.length || members.some(id=>!g.memberIds.includes(id)))clear();
+      }}});
     return ()=>{epoch.current++;stop()};
   },[]);
   async function send(action:CampaignAction,fields:Omit<CampaignRequest,"target">={}){
