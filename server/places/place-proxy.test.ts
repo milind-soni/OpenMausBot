@@ -389,7 +389,7 @@ describe("what the fix round closed", () => {
     for (const broken of ["a b<c>.pdf", "bad%ZZ.pdf", "bad%FF.pdf"]) expect(await disposition(`attachment; filename="x.pdf"; filename*=UTF-8''${broken}`), broken).toBe("attachment; filename=\"x.pdf\"");
     // A name that spells a header parameter is still only a name.
     const posing = "report; filename*=UTF-8''evil.exe; x.pdf";
-    expect(await disposition(messageFileDisposition(posing))).toBe(messageFileDisposition(posing));
+    expect(await disposition(messageFileDisposition(posing))).toBe("attachment; filename=\"report\"; filename*=UTF-8''report%3B%20filename%2A%3DUTF-8%27%27evil.exe%3B%20x.pdf");
     expect(await disposition(`attachment; filename="${posing}"`)).not.toContain("evil.exe;");
   });
 
