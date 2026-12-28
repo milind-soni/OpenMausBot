@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { markCloudAsleep, markCloudResumed, resetCloudPowerForTests } from "@/lib/cloud-power";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import type { Routine, RoutineRun } from "@/lib/routines";
 import { COSTS_RETRY_MS, COSTS_SETTLE_MS, usageCapsSaved, useRoutineCosts } from "./routine-costs";
@@ -25,14 +26,15 @@ beforeEach(() => {
   vi.useFakeTimers();
   answers = []; asked = 0; dispatch.mockClear();
   root = createRoot(document.createElement("div"));
-  vi.stubGlobal("fetch", async (path: string) => {
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     expect(String(path)).toBe("/api/routine-costs");
+    expect(new Headers(init?.headers).get("x-omb-background")).toBe("1");
     asked += 1;
     return new Response(JSON.stringify(answers.shift() ?? answer("one", "two")));
   });
   setAdvancedMode(true);
 });
-afterEach(() => { flushSync(() => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { flushSync(() => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); resetCloudPowerForTests(); });
 
 it("loads costs after the routines, and again after an edit and after a run ends, not while it runs", async () => {
   show({ routinesLoadState: "loading" });
@@ -78,6 +80,17 @@ it("loads costs again after the usage caps are saved", async () => {
   flushSync(() => usageCapsSaved());
   await wait(COSTS_SETTLE_MS);
   expect(asked).toBe(2);
+});
+
+it("waits while a Cloud home sleeps, and loads once it is awake", async () => {
+  flushSync(() => markCloudAsleep(undefined));
+  show();
+  flushSync(() => usageCapsSaved());
+  await wait(60_000);
+  expect(asked).toBe(0);
+  flushSync(() => markCloudResumed());
+  await wait(COSTS_SETTLE_MS);
+  expect(asked).toBe(1);
 });
 
 it("loads nothing in Simple mode", async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { unlessRefused } from "@/lib/admin-scope";
+import { cloudAsleep, onCloudPower } from "@/lib/cloud-power";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import type { RoutineCosts } from "../../shared/routine-cost";
 import { api } from "./api";
@@ -24,13 +25,14 @@ export function usageCapsSaved(): void {
   for (const listener of capsListeners) listener();
 }
 
-/** Loads what routines and their runs cost in Advanced mode, and again after a snapshot, a routine's edit, a run's end or
- * a save of the usage caps. */
+/** Loads what routines and their runs cost in Advanced mode, and again after a snapshot, a routine's edit, a run's end, a
+ * save of the usage caps or a Cloud home's wake. Each load is a background read, so it never wakes a Cloud home. */
 export function useRoutineCosts(state: AppState, dispatch: (action: Action) => void): void {
   const advanced = useAdvancedMode();
   const caps = useSyncExternalStore(onCapsSaved, capsSavesNow, capsSavesNow);
+  const asleep = useSyncExternalStore(onCloudPower, cloudAsleep, () => false);
   const { routines, routineRuns, routineRunsSince } = state;
-  const ready = advanced && state.routinesLoadState === "ready";
+  const ready = advanced && !asleep && state.routinesLoadState === "ready";
   const edits = useMemo(() => routines.map((routine) => `${routine.id}:${routine.updatedAt}`).join(), [routines]);
   const last = useMemo(() => routineRuns.reduce((newest, run) => (run.finishedAt ?? 0) > newest.at ? { id: run.id, at: run.finishedAt! } : newest, { id: "", at: 0 }), [routineRuns]);
   useEffect(() => {
@@ -41,7 +43,7 @@ export function useRoutineCosts(state: AppState, dispatch: (action: Action) => v
       const wait = COSTS_RETRY_MS[tries++];
       if (live && wait !== undefined) timer = setTimeout(load, wait);
     };
-    const load = () => void unlessRefused<RoutineCosts | null>(ROUTE, () => api<RoutineCosts>(ROUTE), null).then((costs) => {
+    const load = () => void unlessRefused<RoutineCosts | null>(ROUTE, () => api<RoutineCosts>(ROUTE, { background: true }), null).then((costs) => {
       if (!live || !costs?.runs || !costs.routines) return;
       dispatch({ type: "routineCostsLoaded", costs });
       if (last.id && !costs.runs[last.id]) again();
