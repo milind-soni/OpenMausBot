@@ -11,6 +11,7 @@ import { needsInputQuestion, RuntimeCoordinator, view } from "./runtime-coordina
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/types.ts";
 import { createHandedClose, type HandedCloseDeps, STOP_GRACE_MS, SYSTEM_STOP } from "./host/finished-work.ts";
+import { cardsToStop } from "./host/resumable-cards.ts";
 import type { TaskRecord } from "./store.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -1231,6 +1232,25 @@ describe("RuntimeCoordinator: one stopped hand-off, and the rest of its teammate
     await w.host.release(second.id, { ok: true, text: "built the other one" });
     expect(w.coordinator.node(second.id)).toMatchObject({ status: "completed", result: "built the other one" });
     expect(w.coordinator.node("gen-2")?.status).not.toBe("cancelled");
+  });
+
+  it("leaves the card another request in that thread waits on open, which a stop of the whole thread closes", async () => {
+    const w = world(node => node.text === "Build it"
+      ? { ok: true, text: "Please connect GitHub.", evidence: { toolCalls: 2 }, cards: { question: "connect GitHub", ids: ["msg-c1"] } } : "hold");
+    const { node: parked } = send(w, chief, "gen-1", undefined, builder, "Build it");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(parked.id)).toMatchObject({ status: "waiting", cards: ["msg-c1"] });
+    const { node: second } = send(w, asker, "gen-2", undefined, builder, "Build the other one");
+    w.coordinator.tick();
+    expect(w.coordinator.node(second.id)?.status).toBe("running");
+    const closed: string[][] = [];
+    w.host.runs.find(r => r.node.id === second.id)!.signal.addEventListener("abort", () => closed.push([...cardsToStop(w.coordinator, builder.threadId)]), { once: true });
+    hostStopsThreadOnAbort(w, second.id);
+
+    expect(w.coordinator.stopHandoff(second.id)).toBe("stopped");
+    expect(closed).toEqual([[]]);
+    expect(w.coordinator.node(parked.id)).toMatchObject({ status: "waiting", cards: ["msg-c1"] });
+    expect([...cardsToStop(w.coordinator, builder.threadId)]).toEqual(["msg-c1"]);
   });
 
   it("holds only against the request it stopped, never another open request in the same words", () => {

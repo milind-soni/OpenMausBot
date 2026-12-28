@@ -72,6 +72,13 @@ export function retireCard(store: Pick<Store, "messagesFor">, coordinator: Pick<
   for (const node of parked) if (!anyCardLive(store, threadId, node.cards ?? [])) coordinator.releaseParked(node.id, WAIT_CARD_CLOSED_REASON);
 }
 
+/** The cards that close when this thread is stopped: those its parked work waits on. A stop of one hand-off ends only that
+ * one, so work parked beside it keeps its cards. */
+export function cardsToStop(coordinator: Pick<Coordinator, "active" | "stoppingOneHandoff">, threadId: string): Set<string> {
+  if (coordinator.stoppingOneHandoff()) return new Set();
+  return new Set(coordinator.active().filter((node) => node.threadId === threadId && (node.status === "waiting" || node.status === "queued")).flatMap((node) => node.cards ?? []));
+}
+
 /** Stop only the cards that belong to the retiring turn. */
 export function stopResumableCards(store: Pick<Store, "messagesFor" | "patchMessage">, threadId: string, ids: ReadonlySet<string>, settleHelp: (id: string) => void, releaseBatch: (thread: string, message: Message, card: OptionCardData) => void): void {
   if (!ids.size) return;

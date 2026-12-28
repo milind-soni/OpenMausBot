@@ -35,6 +35,9 @@ export type CoordinateBotsCall = {
   helper?: true;
   /** post_to_thread: one message into this existing thread; wake starts a run there, else it waits for the next one. */
   post?: { deliveryId: string; wake: boolean };
+  /** handoff continue: the ended hand-off this follows up. The message is new work in that hand-off's thread, never
+   * relayed into other work running there or a question parked there. */
+  continues?: string;
 };
 
 export type { LegacyThreadResolver };
@@ -279,6 +282,8 @@ export interface Coordinator {
   /** The person stopped one hand-off, not the conversation that made it: that work and everything it handed on end as the
    * person's stop, and its requester hears it was stopped and goes on. Undefined for no such hand-off. */
   stopHandoff(id: string): "stopped" | "ended" | undefined;
+  /** True only while stopHandoff ends one hand-off: the other work in its thread goes on. */
+  stoppingOneHandoff(): boolean;
   /** The next start goes on with this thread's turn, so a shutdown's "cut" line would be false. */
   continuesAfterRestart(threadId: string): boolean;
   note(id: string): string | undefined;
