@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Board } from "../board/host.ts";
 import { hasHiddenRoutineBots, routineRunVisible, routineVisible, type VisibleSet } from "../bot-visibility.ts";
+import { sectionContextKey } from "../section-context.ts";
+import type { MemoryAccess } from "../workflows/context-facts.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createWorkflowRoutes, type WorkflowDeps } from "../routes/workflows.ts";
 import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
@@ -14,7 +16,7 @@ import { setupTarget, type SetupHost } from "./workflow-setup.ts";
 import { workflowAccess } from "../workflows/access.ts";
 import type { LessonSkill } from "../workflows/lessons.ts";
 import { reconcile, recordDownstream } from "../workflows/outcomes.ts";
-import { createWorkflowStore, type WorkflowScope, type WorkflowStore, type WorkflowBinding } from "../workflows/store.ts";
+import { createWorkflowStore, WorkflowError, type WorkflowScope, type WorkflowStore, type WorkflowBinding } from "../workflows/store.ts";
 
 function humanSession(auth: RequestAuth) {
   if (auth.kind === "loopback") return !auth.trust && Boolean(auth.desktopViewer || auth.companionDevice);
@@ -91,11 +93,14 @@ export function workflowState(dataDir:string, team:boolean) {
       }
     });
   }
-  let host: ExecutionHost | undefined;
+  let host: ExecutionHost & {lessonSkills(botId:string):readonly LessonSkill[]} | undefined;
   function beforeTurn(turn: Turn) {
     const current = host;
     if (!current || (!turn.runId && !turn.requestMessageId && !turn.groupId) || !existsSync(file)) return noInstruction;
-    return prepareExecution(store, () => executionFor(current, store, team, turn));
+    return prepareExecution(store, () => {
+      const execution = executionFor(current,store,team,turn);
+      return execution && {...execution,skills:()=>current.lessonSkills(execution.botId)};
+    });
   }
   function routes(deps:ExampleHost & Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
@@ -103,6 +108,10 @@ export function workflowState(dataDir:string, team:boolean) {
     privateTo(threadId:string):string|null;
     shared(threadId:string):boolean;
     confined(threadId:string):boolean;
+    jobMemory?: Pick<MemoryAccess,"teamMemory"|"saves"> & {
+      enabled(bot:{memoryEnabled?:boolean},threadId?:string): boolean;
+      ownersWrite(auth:RequestAuth,botId:string,write:()=>void): void | Promise<void>;
+    };
     compareModel?:WorkflowDeps["compareModel"];
     lessonSkills(botId:string):readonly LessonSkill[];
   }) {
@@ -121,6 +130,23 @@ export function workflowState(dataDir:string, team:boolean) {
       const visible = deps.visible(auth);
       const seesUsage = (row:UsageRow)=>visible.bot(row.botId) && visible.thread(row.threadId);
       const base = {team,tenant,actor,visible:true};
+      function job(botId: string | undefined, title?: string, threadId?: string): MemoryAccess | undefined {
+        const memory = deps.jobMemory;
+        if (!memory || !botId || !visible.bot(botId) || !humanSession(auth) ||
+            (auth.kind === "session" && auth.session.installation)) return;
+        const bot = deps.store.bot(botId);
+        if (!bot || bot.hidden || bot.movedTo) return;
+        return {
+          title:title?.trim() || bot.name,botId,section:sectionContextKey(bot.section),team,
+          enabled:memory.enabled(bot,threadId),admin:auth.scopes.includes("admin") && !visible.member,
+          teamMemory:memory.teamMemory,saves:memory.saves,skills:()=>deps.lessonSkills(botId),
+          guard(write) {
+            if (deps.routineRoutes.moveFrozen()) throw new WorkflowError(409,"Memory unavailable while moving");
+            if (team) return write();
+            return memory.ownersWrite(auth,botId,write);
+          },
+        };
+      }
       if (origin.kind==="routine") {
         const routine = deps.routines().listRoutines().find(r=>r.id===origin.routineId);
         if (!routine || !routineVisible(routine,visible) || hasHiddenRoutineBots(routine,visible)) return;
@@ -134,7 +160,11 @@ export function workflowState(dataDir:string, team:boolean) {
         const teaching = evidenceAllowed && access.canEdit && ["edit", "chat"].includes(visible.level(routine.botId)) ? {
           botId: routine.botId, skills: () => team ? [] : deps.lessonSkills(routine.botId),
         } : undefined;
-        return {...access,botId:routine.botId,teaching,evidenceAllowed,seesUsage,source:{kind:"routine",runs}};
+        const room = access.scope.audience.kind === "room" && deps.store.group(access.scope.audience.groupId);
+        const shared = room && !room.dm && visible.group(room.id) && room.memberIds.includes(routine.botId) &&
+          ![routine.resultsThreadId,routine.sourceThreadId].some(id=>id && (deps.privateTo(id) || deps.confined(id)));
+        const memory = evidenceAllowed || shared ? job(routine.botId,routine.name,routine.resultsThreadId) : undefined;
+        return {...access,memory,botId:routine.botId,teaching,evidenceAllowed,seesUsage,source:{kind:"routine",runs}};
       }
       if (!visible.thread(origin.threadId)) return;
       const human = humanSession(auth) && !deps.confined(origin.threadId);
@@ -164,7 +194,9 @@ export function workflowState(dataDir:string, team:boolean) {
             purpose:item.title,example:last.text,audienceMembers:room.memberIds,
             reviewerKey:item.createdBy.kind+"/"+item.createdBy.id,
             reviewer:item.createdBy.kind==="person" && item.createdBy.id!==actor ? item.createdBy.name : "you"}) : undefined;
-        if (access) return {...access,setup,teaching,evidenceAllowed:human,seesUsage,source:{kind:"work",item}};
+        const memory = human && botId && room.memberIds.includes(botId) && !deps.privateTo(origin.threadId)
+          ? job(botId,item.title,origin.threadId) : undefined;
+        if (access) return {...access,memory,setup,teaching,evidenceAllowed:human,seesUsage,source:{kind:"work",item}};
         return;
       }
       if (!visible.bot(origin.botId) || deps.store.botByThread(origin.threadId)?.id!==origin.botId) return;
@@ -198,7 +230,9 @@ export function workflowState(dataDir:string, team:boolean) {
         replies.some(r=>r.messageId===line.id)
         ? setupTarget(deps,auth,visible,{scope:access.scope,botId:origin.botId,threadId:origin.threadId,
           purpose:asked.text ?? "",example:line.text ?? "",reviewer:"you"}) : undefined;
-      if (access) return {...access,setup,teaching,evidenceAllowed,seesUsage,botId:origin.botId,
+      const memory = evidenceAllowed && deps.jobMemory
+        ? job(origin.botId,deps.store.taskByThread(origin.botId,origin.threadId)?.title,origin.threadId) : undefined;
+      if (access) return {...access,memory,setup,teaching,evidenceAllowed,seesUsage,botId:origin.botId,
         source:{kind:"message",at:line.at,turnId:line.turnId,replies,messageExists}};
     };
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,

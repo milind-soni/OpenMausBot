@@ -230,7 +230,7 @@ function view(row: HistoryRow): WorkflowResult {
   return result;
 }
 
-type ResultFilter = { messageId?: string; runId?: string; resultId?: string };
+type ResultFilter = { matches?: (result: WorkflowResult) => boolean; messageId?: string; runId?: string; resultId?: string };
 
 export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding,
   usage: readonly UsageRow[] = [], offset = 0, limit = 50,
@@ -264,9 +264,9 @@ export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding
     }
   }
   const start = Math.max(0, offset);
-  const { messageId, runId, resultId }: ResultFilter = typeof filter === "string" ? { messageId: filter } : filter;
+  const { messageId, runId, resultId, matches }: ResultFilter = typeof filter === "string" ? { messageId: filter } : filter;
   const selected = rows.filter(row => (!messageId || row.messageId === messageId) &&
-    (!runId || row.runId === runId) && (!resultId || row.id === resultId));
+    (!runId || row.runId === runId) && (!resultId || row.id === resultId) && (!matches || matches(row)));
   return { total: selected.length, summary, results: selected.slice(start, start + Math.max(0, Math.min(50, limit))).map(view) };
 }
 

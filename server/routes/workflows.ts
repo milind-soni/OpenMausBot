@@ -3,6 +3,8 @@ import type { WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { UsageRow } from "../usage-ledger.ts";
 import type { WorkflowAccess } from "../workflows/access.ts";
+import { buildContext, changeMemory, choice } from "../workflows/context.ts";
+import type { MemoryAccess } from "../workflows/context-facts.ts";
 import { applyLesson, compareRules, ruleVersion, undoLesson, type ComparisonModel } from "../workflows/compare.ts";
 import { previewExample, installExample, type ExampleAccess } from "../workflows/examples.ts";
 import { explainResult } from "../workflows/evidence.ts";
@@ -42,6 +44,10 @@ const lesson = mutation(z.strictObject({
   previewToken: key.optional(),
   mode: z.enum(["preview", "save", "once"]), shared: z.boolean().optional(), deliveryAt: z.number().int().positive().optional(),
 }));
+const change = mutation(z.discriminatedUnion("action",[
+  z.strictObject({id:key,revision:key,action:z.literal("forget")}),
+  z.strictObject({id:key,revision:key,action:z.literal("correct"),text:field.regex(/^[^\r\n]+$/)}),
+]));
 const discard = mutation(z.strictObject({ lessonId: key }));
 const compare = mutation(z.strictObject({
   lessonId: key, cases: z.array(z.strictObject({
@@ -58,7 +64,7 @@ const setup = mutation(z.strictObject({
     weekdays:z.array(z.number().int().min(0).max(6)).max(7),
   }).optional(),
 }));
-type Resolved = WorkflowAccess & {setup?:SetupTarget;source:OutcomeSource; evidenceAllowed?:boolean; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
+type Resolved = WorkflowAccess & {memory?:MemoryAccess;setup?:SetupTarget;source:OutcomeSource; evidenceAllowed?:boolean; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
@@ -73,7 +79,7 @@ function missing():never { throw new WorkflowError(404, "Workflow unavailable");
 
 export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
   return async ({req,res,path,url,method,auth,readBody,json}) => {
-    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(results|outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|draft-setup|try-setup|activate))?)?$/.exec(path);
+    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(context|change-memory|results|outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|draft-setup|try-setup|activate))?)?$/.exec(path);
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
@@ -81,7 +87,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const teaching = action === "lessons" || action === "discard-lesson" ||
       action === "compare" || action === "apply-lesson" || action === "undo-lesson";
     const settingUp = action === "draft-setup" || action === "try-setup" || action === "activate";
-    if (post ? (id && action !== "outcomes" && !teaching && !settingUp && !sample) : sample || method !== "GET" || (action && action !== "results")) return PASS;
+    if (post ? (id && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample) : sample || method !== "GET" || (action && action !== "results" && action !== "context")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
       if (sample) {
@@ -98,6 +104,33 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       const message = key.optional().parse(url.searchParams.get("messageId") ?? undefined);
       if (!id && !post) {
         const routine = url.searchParams.get("routineId"), thread = url.searchParams.get("threadId");
+        const bot = key.optional().parse(url.searchParams.get("botId") ?? undefined);
+        const section = z.string().trim().max(60).optional().parse(url.searchParams.get("section") ?? undefined);
+        const group = key.optional().parse(url.searchParams.get("groupId") ?? undefined);
+        if (bot || section !== undefined || group) {
+          if ([bot,section,group].filter(value=>value !== undefined).length !== 1 || routine || thread || message) {
+            throw new WorkflowError(422,"Choose one source");
+          }
+          const store = deps.store();
+          const refs = store.db.prepare(`SELECT id FROM workflows WHERE tenant=? AND
+            ((? IS NOT NULL AND (botId=? OR json_extract(origin,'$.kind')='work')) OR
+            (? IS NULL AND json_extract(audience,'$.kind')='room' AND (? IS NULL OR json_extract(audience,'$.groupId')=?)))
+            ORDER BY createdAt DESC,id`).iterate(deps.tenant,bot ?? null,bot ?? null,bot ?? null,group ?? null,group ?? null);
+          const workflows = [];
+          let skipped = 0;
+          for (const row of refs) {
+            const ref = String(row.id);
+            const source = store.lookupOrigin(deps.tenant,ref);
+            const access = source && deps.resolve(auth,source);
+            const binding = access && store.get(access.scope,ref);
+            const memory = binding && access?.memory;
+            if (!memory || !access || !binding || (binding.botId && binding.botId !== memory.botId) ||
+                (bot && bot !== memory.botId) || (section !== undefined && memory.section !== section)) continue;
+            if (skipped++ >= offset) workflows.push(choice({...access,memory},binding));
+            if (workflows.length === limit) break;
+          }
+          return json(res,200,{workflows});
+        }
         if (!!routine === !!thread || (message && !thread)) throw new WorkflowError(422,"Choose one source");
         const field = routine ? "routineId" : "threadId";
         const store = deps.store();
@@ -128,6 +161,18 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       const runId = request?.origin.kind === "routine" ? request.origin.runId :
         action === "results" ? key.optional().parse(url.searchParams.get("runId") ?? undefined) : undefined;
       const resultId = action === "results" ? key.optional().parse(url.searchParams.get("resultId") ?? undefined) : undefined;
+      if (action === "context" || action === "change-memory") {
+        const store = deps.store();
+        const resolve = () => {
+          const access = deps.resolve(auth,source) ?? missing();
+          const binding = store.get(access.scope,id!) ?? missing();
+          const memory = access.memory ?? missing();
+          if (binding.botId && binding.botId !== memory.botId) missing();
+          return {access:{...access,memory},binding};
+        };
+        if (post) return json(res,200,await changeMemory(store,resolve,change.parse(raw)));
+        return json(res,200,buildContext(store,resolve(),z.string().trim().max(256).parse(url.searchParams.get("query") ?? "")));
+      }
       if (settingUp) {
         const resolve = () => {
           const access = deps.resolve(auth,source) ?? missing();

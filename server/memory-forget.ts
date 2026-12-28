@@ -4,7 +4,10 @@ import { join } from "node:path";
 import type { AboutMe } from "./about-me.ts";
 import { parseMemoryEntries, passageMatcher } from "./memory-entries.ts";
 import { clearForgotten, rememberForgotten } from "./profile-learned.ts";
-import { isMemorySeed, listMemoryTopics, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic, type MemoryUpdate, type MemoryUpdateResult } from "./workspace.ts";
+import { journalMemoryWrite } from "./memory-journal.ts";
+import type { MemoryDoc } from "./memory-store.ts";
+import { invalidateArchive } from "./recall-notes.ts";
+import { indexWrittenMemoryFile, isMemorySeed, listMemoryTopics, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic, type MemoryUpdate, type MemoryUpdateResult } from "./workspace.ts";
 
 const BULLET = /^\s*(?:[-*•]|\d+[.)])\s+/;
 
@@ -63,6 +66,7 @@ export function forgetInNotes(botId: string, mentions: (text: string) => boolean
     writeMemoryTopic(botId, topic.name, kept.text);
     removed.push(...kept.removed);
   }
+  if (removed.length) invalidateArchive(botId);
   return removed;
 }
 
@@ -129,4 +133,13 @@ export function botMemoryUpdate(
   // or a failed file write must keep the person's forget request in force.
   if ((body.action === "append" || body.action === "supersede") && result.ok && typeof body.text === "string") clearForgotten(body.text);
   return result;
+}
+
+/** The caller selected a single managed note. Recheck the whole document before changing its line range. */
+export function replaceManagedNote(layer: string, doc: MemoryDoc, start: number, end: number, line?: string) {
+  const lines = doc.text.split("\n");
+  lines.splice(start, end - start, ...(line === undefined ? [] : [line]));
+  journalMemoryWrite(layer, doc.path, lines.join("\n"), {actor:"person",via:"ui",expectedHash:doc.hash});
+  indexWrittenMemoryFile(layer, doc.path);
+  invalidateArchive(layer);
 }

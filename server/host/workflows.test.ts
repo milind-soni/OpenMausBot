@@ -39,7 +39,7 @@ async function exercise(origin: WorkflowOrigin, check: (f: {
   state: { branch?: string; shared: string; owner: string | null; botIds?: string[]; actor: string };
   lines: Message[];
   item: BoardItem;
-  read: () => ReturnType<typeof callRoute>;
+  read: (suffix?: string) => ReturnType<typeof callRoute>;
 }) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "workflow-turn-"));
   const host = workflowState(dir, true);
@@ -57,7 +57,9 @@ async function exercise(origin: WorkflowOrigin, check: (f: {
   let calls = 0;
   const routes = host.routes({
     board: { get: () => item, onChange: () => () => {} },
-    store: { activePath: () => state.branch ? lines.filter(line => line.id === "answer" || line.id === state.branch) : lines,
+    jobMemory: { enabled: () => false },
+    store: { bot: () => ({id:"bot",name:"Scout"}), taskByThread: () => ({title:"Heron"}),
+      activePath: () => state.branch ? lines.filter(line => line.id === "answer" || line.id === state.branch) : lines,
       messagesFor: () => lines, botByThread: () => ({ id: "bot" }),
       group: () => ({ id: "room", memberIds: ["bot"] }), groupTaskByThread: () => ({}) },
     routines: () => ({ listRoutines: () => [{ id: "daily", botId: "bot", target: "bot", resultsThreadId: "result",
@@ -85,7 +87,7 @@ async function exercise(origin: WorkflowOrigin, check: (f: {
     const lessonId = saved.body.id;
     const report = await post("compare", { lessonId, cases: workflowReviewCases }, "compare");
     expect((await post("apply-lesson", { lessonId, comparisonId: report.body.id }, "apply")).status).toBe(200);
-    await check({ before: host.beforeTurn, state, lines, item, read: () => callRoute(routes, { method: "GET", path, auth }) });
+    await check({ before: host.beforeTurn, state, lines, item, read: (suffix = "") => callRoute(routes, { method: "GET", path:path+suffix, auth }) });
   } finally { host.close(); rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -97,7 +99,11 @@ it("loads a private correction for its owner only and stops before sending if th
     }
     const planned = before(turn);
     expect(planned.prompt).toContain("downrank client jobs");
+    expect((await read("/context")).body).toMatchObject({
+      title:"Heron",memoryOff:true,always:[],lessons:[{kind:"rule"}],
+    });
     state.shared = "chat";
+    expect((await read("/context")).status).toBe(404);
     expect(() => planned.dispatch()).toThrow();
     expect(before(turn).prompt).toBe("");
     expect((await read()).body.lessons).toBeUndefined();

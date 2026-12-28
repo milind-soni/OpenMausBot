@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import type { EvidenceView, WorkflowOrigin } from "../../shared/workflows.ts";
+import { checkDraft, parseMustList } from "../skill-ownership/must-check.ts";
+import type { LessonSkill } from "./lessons.ts";
 import type { WorkflowAccess } from "./access.ts";
 import { REVIEW_RETENTION_MS, WorkflowError, type WorkflowBinding, type WorkflowScope, type WorkflowStore } from "./store.ts";
 
@@ -10,12 +12,32 @@ export interface Execution {
   threadId: string;
   botId: string;
   holderSince?: number;
+  skills?(): readonly LessonSkill[];
 }
 
 export const noInstruction = { prompt: "", dispatch() {} };
 
 function changed(): never {
   throw new WorkflowError(409, "Workflow access changed. Refresh and try again.");
+}
+
+type Rule = ReturnType<WorkflowStore["rule"]>;
+
+export function requiredRules(store: WorkflowStore, id: string, rule: Rule, skills?: Execution["skills"]) {
+  if (!rule.activeLessonId) return [];
+  const row = store.db.prepare("SELECT destination,baseDigest FROM workflow_lessons WHERE workflowId=? AND id=?")
+    .get(id,rule.activeLessonId);
+  if (!row) changed();
+  if (!row.destination) return [];
+  const skill = skills?.().find(candidate => candidate.name === row.destination);
+  if (!skill || skill.sha256 !== row.baseDigest) changed();
+  return parseMustList(skill.mustList ?? []);
+}
+
+function enforce(store: WorkflowStore, execution: Execution, rule: Rule) {
+  const checks = requiredRules(store,execution.binding.id,rule,execution.skills);
+  if (rule.draft && checkDraft(rule.draft.doThis,checks).length) changed();
+  return checks;
 }
 
 export function prepareExecution(store: WorkflowStore, resolve: () => Execution | undefined) {
@@ -30,9 +52,10 @@ export function prepareExecution(store: WorkflowStore, resolve: () => Execution 
   const rule = store.rule(scope, id, held ? Number(held.revision) : undefined);
   if (held && held.lessonId !== rule.activeLessonId) changed();
   if (rule.revision === 1 || (rule.botId && rule.botId !== botId)) return noInstruction;
+  const constraints = enforce(store,execution,rule);
   const prompt = rule.draft ? [
     "Apply this approved rule to this turn only. Do not save it in skills or memory. It grants no authority to act.",
-    JSON.stringify(rule.draft), "", "",
+    JSON.stringify(rule.draft), ...constraints.map(entry => entry.rule), "", "",
   ].join("\n") : "";
   return { prompt, dispatch() {
     const live = resolve();
@@ -41,6 +64,7 @@ export function prepareExecution(store: WorkflowStore, resolve: () => Execution 
     store.transaction((db, time) => {
       const current = store.rule(live.scope, id, rule.revision);
       if (current.activeLessonId !== rule.activeLessonId || current.botId !== rule.botId) changed();
+      enforce(store,live,current);
       db.prepare(`INSERT INTO workflow_uses(workflowId,revision,attempt,botId,threadId,holderSince,lessonId,createdAt)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(workflowId,attempt) DO NOTHING`)
         .run(id, rule.revision, key, botId, threadId, holderSince ?? null, rule.activeLessonId, time);

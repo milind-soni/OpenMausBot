@@ -212,7 +212,7 @@ export function writeMemoryFile(botId: string, text: string): void {
   indexWrittenMemoryFile(botId, "MEMORY.md");
 }
 
-function indexWrittenMemoryFile(botId: string, relativePath: string): void {
+export function indexWrittenMemoryFile(botId: string, relativePath: string): void {
   try {
     const path = join(workspaceDir(botId), relativePath);
     const stat = statSync(path);
