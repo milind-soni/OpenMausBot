@@ -326,23 +326,24 @@ describe("a run whose cloud computer did not wake, by why", () => {
 
 describe("a run whose cloud computer keeps not waking", () => {
   function replacing(over: { before?: boolean; after?: boolean; replacement?: { id: string; state: string } | null; ready?: () => Promise<{ id: string; state: string } | null> } = {}) {
-    const lines: string[] = [], asked: string[] = [], waited: string[] = [];
+    const lines: string[] = [], asked: string[] = [], waited: string[] = [], waitedAsWoken: boolean[] = [], signals: Array<AbortSignal | undefined> = [];
     let wakes = 0, replaced = false;
     const gate = createRunComputerGate({
       computerOf: () => "bot-1",
       find: async () => (replaced ? over.replacement === undefined ? { id: "bx_3456789a", state: "ready" } : over.replacement : { id: "bx_23456789", state: "archiving" }),
       wake: wakeWith(async () => { wakes++; return over.ready ? over.ready() : null; }),
-      replaceIfStuck: async (owner, boxId) => {
+      replaceIfStuck: async (owner, boxId, signal) => {
         asked.push(`${owner} ${boxId}`);
+        signals.push(signal);
         const now = asked.length === 1 ? over.before === true : over.after === true;
         if (now) replaced = true;
         return { next: now, why: now ? "set aside for a new computer: it stayed down (still_stopping) 3 times in a row over 40 minutes" : "not replaced: it stayed down (still_stopping) 2 of the 3 times in a row before it is replaced" };
       },
-      awaitAnswer: async (boxId): Promise<BoatAnswer> => { waited.push(boxId); return { ok: true, waitedMs: 0 }; },
+      awaitAnswer: async (boxId, opts): Promise<BoatAnswer> => { waited.push(boxId); waitedAsWoken.push(opts.woke); return { ok: true, waitedMs: 0 }; },
       verdict: () => null, recoveryState: () => null, used: () => {}, routineOf: () => "routine-1", log: (line) => { lines.push(line); }, now: () => 0,
     });
     gate.callSettled("bot-1", "thread-1", true);
-    return { gate, lines, asked, waited, wakes: () => wakes };
+    return { gate, lines, asked, waited, waitedAsWoken, signals, wakes: () => wakes };
   }
 
   it("replaces one that already met the rule before waking it again, and the run goes on on the new computer", async () => {
@@ -350,6 +351,8 @@ describe("a run whose cloud computer keeps not waking", () => {
     await expect(h.gate.prepare(RUN)).resolves.toBeNull();
     expect(h.wakes()).toBe(0);
     expect(h.waited).toEqual(["bx_3456789a"]);
+    // Just made, it gets the patience of a computer just woken.
+    expect(h.waitedAsWoken).toEqual([true]);
     expect(h.lines).toEqual(["routine routine-1: its cloud computer (bot-1) keeps not waking: set aside for a new computer: it stayed down (still_stopping) 3 times in a row over 40 minutes"]);
   });
 
@@ -359,6 +362,17 @@ describe("a run whose cloud computer keeps not waking", () => {
     expect(h.wakes()).toBe(1);
     expect(h.asked).toEqual(["bot-1 bx_23456789", "bot-1 bx_23456789"]);
     expect(h.waited).toEqual(["bx_3456789a"]);
+  });
+
+  it("asks for a replacement only while the run is still there: with its stop signal, and never once it was stopped during the wake", async () => {
+    const running = new AbortController(), h = replacing();
+    await h.gate.prepare(RUN, running.signal);
+    expect(h.signals).toEqual([running.signal, running.signal]);
+
+    const stop = new AbortController(), stopped = replacing({ after: true, ready: async () => { stop.abort(); return null; } });
+    await expect(stopped.gate.prepare(RUN, stop.signal)).resolves.toBeNull();
+    expect(stopped.asked).toEqual(["bot-1 bx_23456789"]);
+    expect(stopped.waited).toEqual([]);
   });
 
   it("says why it was not replaced in the log line, and keeps the plain line for the run", async () => {

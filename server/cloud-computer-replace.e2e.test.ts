@@ -193,6 +193,8 @@ describe("a cloud computer that keeps not waking", () => {
     expect(row).toMatchObject({ ownerBotId: null, asideFor: { botId: bot.id } });
     expect(row!.asideUntil).toBeGreaterThan(Date.now() + 6 * 24 * 60 * MINUTE);
     const fresh = rows[1]!;
+    // A run reads completed a moment before its bot's turn has ended, and Use again waits for that.
+    await until(async () => (await apiOk("GET", "/api/bots?messages=0")).bots.find((candidate: any) => candidate.id === bot.id), found => found?.busy === false);
     expect(await apiOk("POST", `/api/computers/boxes/${old.id}/take-back`, { confirmName: old.name })).toEqual({ ok: true, previous: fresh.id });
     expect(old.name).toBe(name);
     expect(fresh.name).toMatch(/-set-aside-\d{4}-\d{2}-\d{2}-\d{6}$/);

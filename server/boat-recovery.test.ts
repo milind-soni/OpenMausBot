@@ -8,8 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig } from "./config.ts";
+import type { MissRecord } from "./host/cloud-computer-lifecycle.ts";
+import { otherTurnRunning } from "./host/cloud-computer-users.ts";
 
-type Box = { id: string; name: string; state: string; error?: string; hydrated?: boolean; lastSnapshotStatus?: string };
+type Box = { id: string; name: string; state: string; error?: string; hydrated?: boolean; lastSnapshotStatus?: string; stateSince?: string; resumedAt?: string };
 type Seen = { method: string; path: string; headers: IncomingMessage["headers"] };
 
 const ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz";
@@ -29,6 +31,8 @@ let deleteDelayMs = 0;
 let autoOn = true;
 /** Computers the provider refuses to stop. */
 let stopRefused = new Set<string>();
+/** Computers that run on although the provider took their stop. */
+let stopIgnored = new Set<string>();
 /** Computers whose rename the provider refuses (one still archiving, say). */
 let renameRefused = new Set<string>();
 /** Creates by Idempotency-Key, as the provider keeps them; and how many creates still answer 503 after making their computer. */
@@ -36,6 +40,10 @@ const keyedCreates = new Map<string, Box>();
 let createFailures = 0;
 /** Computers the relay was told are set aside. */
 const asideAt = new Set<string>();
+/** Computers the relay does not answer about when they are taken back. */
+let takeBackUnanswered = new Set<string>();
+/** Hears each request before it is answered: what happens while the recovery waits for that answer. */
+let meanwhile: ((method: string, path: string) => void) | null = null;
 /** The relay holds every app's automatic replacements (`replace: "hold"` on computer reads). */
 let replaceHold = false;
 /** A relay from before the set-aside route: it answers 403 `not_available` and keeps counting the computer. */
@@ -62,6 +70,7 @@ beforeAll(async () => {
       const url = new URL(req.url ?? "/", "http://relay.test");
       const path = url.pathname.replace(/^\/relay\/api\/box\/v1/, "");
       requests.push({ method: req.method ?? "GET", path, headers: req.headers });
+      meanwhile?.(req.method ?? "GET", path);
       const body = raw ? JSON.parse(raw) : {};
       const method = req.method;
       if (path === "/boxes" && method === "GET") {
@@ -108,7 +117,7 @@ beforeAll(async () => {
       }
       if (action === "stop") {
         if (stopRefused.has(box.id)) return send(res, 500, { ok: false, code: "upstream_error", message: "The stop failed." });
-        box.state = "archived";
+        box.state = stopIgnored.has(box.id) ? "ready" : "archived";
         return send(res, 200, { ok: true, box });
       }
       if (action === "resume") {
@@ -125,6 +134,7 @@ beforeAll(async () => {
       if (action === "desktop") return send(res, 200, { desktopUrl: "https://desktop.test/view" });
       // The relay frees a set-aside computer's place at once (POST), or counts it again (DELETE).
       if (action === "set-aside" && oldRelay) return send(res, 403, { ok: false, code: "not_available", message: "This cloud computer action is not included." });
+      if (action === "set-aside" && method === "DELETE" && takeBackUnanswered.has(box.id)) return send(res, 503, { ok: false, code: "upstream_unavailable", message: "Try later." });
       if (action === "set-aside") { if (method === "POST") asideAt.add(box.id); else asideAt.delete(box.id); return send(res, 200, { ok: true, aside: method === "POST" }); }
       return send(res, 404, { ok: false });
     });
@@ -170,13 +180,23 @@ async function load() {
   words = await import("../shared/cloud-computer-recovery.ts");
   journal = await import("./boat-delete-journal.ts");
 }
-/** Bots with a turn running now. */
-const working = new Set<string>();
+/** The threads of each bot's running turns. */
+const working = new Map<string, string[]>();
+/** Bots whose computer is being changed elsewhere, and what the recovery claimed and released. */
+const changing = new Set<string>();
+let claims: string[] = [];
+let stopWaitMs: number | undefined;
 function start() {
   told = [];
   health = healthModule.createBoatHealth(now);
   recovery = recoveryModule.createBoatRecovery({ cfg: () => cfg, tell: (owner, line) => told.push([owner, line]), log: () => {}, file, now, health, pollMs: 5, recheckMs: 20,
-    turnRunning: (owner) => working.has(owner),
+    turnRunning: (owner, asking) => otherTurnRunning(working.get(owner) ?? [], asking),
+    claim: (owner) => {
+      if (changing.has(owner)) throw new Error("this bot's cloud computer is being changed");
+      claims.push(`claim ${owner}`);
+      return () => claims.push(`release ${owner}`);
+    },
+    get stopWaitMs() { return stopWaitMs; },
     setAsideRecheckMs: 20, stalled: () => false, autoReplace: () => autoOn, eligible: (owner) => !teamOwners.has(owner), personActive: (owner) => watched.has(owner),
     // One probe stands for the wait, so a restart that does not help is judged at once.
     readiness: { awaitAnswer: async (_cfg, boxId) => ((await boat.probeBoat(cfg, boxId)) === true ? { ok: true, waitedMs: 0 } : { ok: false, phase: "waking", waitedMs: 0 }) } });
@@ -187,6 +207,7 @@ beforeEach(async () => {
   pendingDeletes.clear();
   deleteDelayMs = 0; autoOn = true; deleteSpans.length = 0; teamOwners.clear(); watched.clear(); stopRefused = new Set(); deletesAllowed = false;
   renameRefused = new Set(); keyedCreates.clear(); createFailures = 0; working.clear(); asideAt.clear(); replaceHold = false; oldRelay = false;
+  stopIgnored = new Set(); takeBackUnanswered = new Set(); meanwhile = null; changing.clear(); claims = []; stopWaitMs = undefined;
   at += 24 * 60 * 60_000;
   file = join(mkdtempSync(join(tmpdir(), "omb-repl-")), "boat-replacements.json");
   await load();
@@ -301,6 +322,25 @@ describe("a cloud computer the provider reports in error", () => {
     const created = await provisioned(botId);
     expect(recovery.notice(created.boxId)).toBe(words.CLOUD_COMPUTER_REPLACED);
     expect(words.CLOUD_COMPUTER_REPLACED).toMatch(/sign-ins/);
+  });
+
+  it("is set aside, not deleted, when it cannot be read after its stop, and is left the bot's when it runs on", async () => {
+    stopWaitMs = 40;
+    const unread = await botWith("error");
+    await boat.findBoat(cfg, unread.botId);
+    await deadTwice(unread.botId);
+    meanwhile = (_method, path) => { if (path === `/boxes/${unread.box.id}/stop`) boxReadStatus.set(unread.box.id, 503); };
+    await expect(boat.provisionBoat(cfg, unread.botId, "Bot")).rejects.toMatchObject({ code: journal.BOAT_DELETION_FINISHED });
+    expect(boxes.find((box) => box.id === unread.box.id)?.name).toMatch(SET_ASIDE_NAME);
+
+    at += 2 * 60 * 60_000;
+    const running = await botWith("error");
+    stopIgnored.add(running.box.id);
+    await boat.findBoat(cfg, running.botId);
+    await deadTwice(running.botId);
+    await expect(boat.provisionBoat(cfg, running.botId, "Bot")).rejects.toThrow(words.CLOUD_COMPUTER_NEEDS_PERSON);
+    expect(running.box.name).toBe(await boat.boatNameFor(running.botId));
+    expect(deletes()).toHaveLength(0);
   });
 
   it("is not deleted while the provider's list fails", async () => {
@@ -886,7 +926,7 @@ describe("a cloud computer that never wakes", () => {
 
   it("is never set aside while a turn of the bot runs, a person is at its desktop, for a team's computer, or with automatic replacement off", async () => {
     const cases: Array<[string, (botId: string) => void]> = [
-      ["a person or a turn is using it", (botId) => { working.add(botId); }],
+      ["a person or a turn is using it", (botId) => { working.set(botId, ["chat"]); }],
       ["a person or a turn is using it", (botId) => { watched.add(botId); }],
       ["a team's shared computer is never set aside by itself", (botId) => { teamOwners.add(botId); }],
       ["automatic replacement is off", () => { autoOn = false; }],
@@ -897,10 +937,13 @@ describe("a cloud computer that never wakes", () => {
       await expect(recovery.neverWakes(botId, box.id, { why: WHY })).resolves.toEqual({ kind: "kept", why });
       autoOn = true;
     }
-    // A turn that asks for it is the one waiting on it: the computer is set aside for that turn.
-    const asking = await botWith("archived");
-    working.add(asking.botId);
-    await expect(recovery.neverWakes(asking.botId, asking.box.id, { why: WHY, turn: { threadId: "thread-1", generation: "g1" } })).resolves.toEqual({ kind: "replaced" });
+    // A turn that asks for it is the one waiting on it: the computer is set aside for that turn, unless its bot also works
+    // in another conversation.
+    const asking = await botWith("archived"), turn = { threadId: "chat", generation: "g1" };
+    working.set(asking.botId, ["chat", "task"]);
+    await expect(recovery.neverWakes(asking.botId, asking.box.id, { why: WHY, turn })).resolves.toEqual({ kind: "kept", why: "a person or a turn is using it" });
+    working.set(asking.botId, ["chat"]);
+    await expect(recovery.neverWakes(asking.botId, asking.box.id, { why: WHY, turn })).resolves.toEqual({ kind: "replaced" });
     expect(stops()).toHaveLength(1);
     expect(creates()).toHaveLength(1);
   });
@@ -918,6 +961,98 @@ describe("a cloud computer that never wakes", () => {
     expect(creates()).toHaveLength(0);
   });
 
+  it("is left to a person or another turn that comes to it while it is looked at", async () => {
+    const comes: Array<(botId: string) => void> = [(botId) => { watched.add(botId); }, (botId) => { working.set(botId, ["chat", "task"]); }];
+    for (const come of comes) {
+      const { botId, box } = await botWith("archived");
+      meanwhile = (method, path) => { if (method === "GET" && path === `/boxes/${box.id}`) come(botId); };
+      await expect(recovery.neverWakes(botId, box.id, { why: WHY, turn: { threadId: "chat", generation: "g1" } })).resolves.toEqual({ kind: "kept", why: "a person or a turn is using it" });
+    }
+    expect(stops()).toHaveLength(0);
+    expect(creates()).toHaveLength(0);
+  });
+
+  it("is left as it is once the run that asked for it is stopped, before or while it is looked at", async () => {
+    const kept = { kind: "kept", why: "the run that asked for it was stopped" };
+    const before = await botWith("archived");
+    await expect(recovery.neverWakes(before.botId, before.box.id, { why: WHY, signal: AbortSignal.abort() })).resolves.toEqual(kept);
+    const during = await botWith("archived"), stop = new AbortController();
+    meanwhile = (_method, path) => { if (path === `/boxes/${during.box.id}`) stop.abort(); };
+    await expect(recovery.neverWakes(during.botId, during.box.id, { why: WHY, signal: stop.signal })).resolves.toEqual(kept);
+    expect(stops()).toHaveLength(0);
+    expect(creates()).toHaveLength(0);
+  });
+
+  it("is held for its bot while it is replaced, so nobody starts to drive it, and is left alone while someone else changes it", async () => {
+    const { botId, box } = await botWith("archived");
+    const atStop: { claims: string[]; underWay: Promise<void> | null } = { claims: [], underWay: null };
+    meanwhile = (_method, path) => { if (path === `/boxes/${box.id}/stop`) Object.assign(atStop, { claims: [...claims], underWay: recovery.replacing(botId) }); };
+    expect(recovery.replacing(botId)).toBeNull();
+    await expect(recovery.neverWakes(botId, box.id, { why: WHY })).resolves.toEqual({ kind: "replaced" });
+    expect(atStop.claims).toEqual([`claim ${botId}`]);
+    expect(atStop.underWay).toBeInstanceOf(Promise);
+    await atStop.underWay;
+    expect(claims).toEqual([`claim ${botId}`, `release ${botId}`]);
+    expect(recovery.replacing(botId)).toBeNull();
+
+    at += 2 * HOUR;
+    const taken = await botWith("archived");
+    changing.add(taken.botId);
+    await expect(recovery.neverWakes(taken.botId, taken.box.id, { why: WHY })).resolves.toEqual({ kind: "kept", why: "it is being changed" });
+    expect(recovery.replacing(taken.botId)).toBeNull();
+    expect(stops()).toHaveLength(1);
+  });
+
+  it("is left as it is when a last look cannot read it, or finds that something woke it or that it left its stop since its last wait", async () => {
+    const iso = (time: number) => new Date(time).toISOString(), since = at - HOUR;
+    const last: MissRecord = { at, reason: "still_stopping", retry: "later", newComputerHelps: false, state: "archiving", stateSince: since };
+    const moved = { kind: "kept", why: "something woke it, or it left its stop, since its last wait" };
+    const woken = await botWith("archiving", { stateSince: iso(since), resumedAt: iso(at + 1_000) });
+    await expect(recovery.neverWakes(woken.botId, woken.box.id, { why: WHY, last })).resolves.toEqual(moved);
+    const again = await botWith("archiving", { stateSince: iso(at + 1_000) });
+    await expect(recovery.neverWakes(again.botId, again.box.id, { why: WHY, last })).resolves.toEqual(moved);
+    const unread = await botWith("archiving");
+    boxReadStatus.set(unread.box.id, 503);
+    await expect(recovery.neverWakes(unread.botId, unread.box.id, { why: WHY, last })).resolves.toEqual({ kind: "kept", why: "its state could not be read" });
+    expect(stops()).toHaveLength(0);
+    expect(creates()).toHaveLength(0);
+    const stuck = await botWith("archiving", { stateSince: iso(since), resumedAt: iso(at - 60_000) });
+    await expect(recovery.neverWakes(stuck.botId, stuck.box.id, { why: WHY, last })).resolves.toEqual({ kind: "replaced" });
+  });
+
+  it("stays the bot's when it runs on after the provider took its stop: nothing is renamed, made or deleted, and it is not tried again for half an hour", async () => {
+    stopWaitMs = 40;
+    const { botId, box } = await botWith("archived");
+    stopIgnored.add(box.id);
+    await expect(recovery.neverWakes(botId, box.id, { why: WHY })).resolves.toEqual({ kind: "kept", why: "it was not set aside (still-running)" });
+    expect(box.name).toBe(await boat.boatNameFor(botId));
+    expect(requests.filter((request) => request.method === "PATCH")).toHaveLength(0);
+    expect(creates()).toHaveLength(0);
+    box.state = "archived";
+    await expect(recovery.neverWakes(botId, box.id, { why: WHY })).resolves.toMatchObject({ kind: "kept", why: expect.stringContaining("tried again after 30") });
+    expect(stops()).toHaveLength(1);
+  });
+
+  it("is taken back at the relay again on the hourly pass when the relay did not answer that, and only once it did", async () => {
+    const { botId, box } = await botWith("archived");
+    createFailures = 2;
+    takeBackUnanswered.add(box.id);
+    await expect(recovery.neverWakes(botId, box.id, { why: WHY })).resolves.toMatchObject({ kind: "kept", why: "it was not set aside (create-failed)" });
+    expect(box.name).toBe(await boat.boatNameFor(botId));
+    const takenBack = () => requests.filter((request) => request.method === "DELETE" && request.path === `/boxes/${box.id}/set-aside`).length;
+    await recovery.asideAgain();
+    expect([takenBack(), asideAt.has(box.id)]).toEqual([2, true]);
+    // The record of it outlives a restart.
+    recovery.close();
+    await load();
+    start();
+    takeBackUnanswered.clear();
+    await recovery.asideAgain();
+    expect([takenBack(), asideAt.has(box.id)]).toEqual([3, false]);
+    await recovery.asideAgain();
+    expect(takenBack()).toBe(3);
+  });
+
   it("is left as it is when it is awake after all, or gone", async () => {
     const awake = await botWith("idle");
     await expect(recovery.neverWakes(awake.botId, awake.box.id, { why: WHY })).resolves.toEqual({ kind: "answers" });
@@ -931,7 +1066,10 @@ describe("a cloud computer that never wakes", () => {
   it("keeps the old computer, unchanged and still the bot's, when the provider will not rename it; that uses up no limit, and is tried again half an hour later", async () => {
     const { botId, box } = await botWith("archiving");
     renameRefused.add(box.id);
+    // The refusal comes five minutes on: the half hour counts from there.
+    meanwhile = (method) => { if (method === "PATCH") at += 5 * 60_000; };
     await expect(recovery.neverWakes(botId, box.id, { why: WHY })).resolves.toMatchObject({ kind: "kept", why: "it was not set aside (rename-failed)" });
+    meanwhile = null;
     expect(boxes.find((candidate) => candidate.id === box.id)?.name).toBe(box.name);
     expect(creates()).toHaveLength(0);
     expect(deletes()).toHaveLength(0);
@@ -968,6 +1106,29 @@ describe("a cloud computer that never wakes", () => {
     await expect(recovery.neverWakes(fourth.botId, fourth.box.id, { why: WHY })).resolves.toEqual({ kind: "replaced" });
   });
 
+  it("is counted each time it is replaced: taken back by the person and replaced again, it leaves room for one more that day, not two", async () => {
+    const { botId, box } = await botWith("archived");
+    for (let time = 0; time < 2; time++) {
+      await expect(recovery.neverWakes(botId, box.id, { why: WHY })).resolves.toEqual({ kind: "replaced" });
+      await recovery.takeBack(botId, box.id);
+      expect(box.name).toBe(await boat.boatNameFor(botId));
+      at += 7 * HOUR;
+    }
+    const third = await botWith("archived");
+    await expect(recovery.neverWakes(third.botId, third.box.id, { why: WHY })).resolves.toEqual({ kind: "replaced" });
+    at += 2 * HOUR;
+    const fourth = await botWith("archived");
+    await expect(recovery.neverWakes(fourth.botId, fourth.box.id, { why: WHY })).resolves.toEqual({ kind: "kept", why: "this installation already replaced 3 computers for not waking today" });
+  });
+
+  it("is replaced within the limits also when two bots' computers are looked at in the same moment", async () => {
+    const two = [await botWith("archived"), await botWith("archived")];
+    const outcomes = await Promise.all(two.map(({ botId, box }) => recovery.neverWakes(botId, box.id, { why: WHY })));
+    expect(outcomes.map((outcome) => outcome.kind).sort()).toEqual(["kept", "replaced"]);
+    expect(stops()).toHaveLength(1);
+    expect(creates()).toHaveLength(1);
+  });
+
   it("makes no second computer after a restart in the middle of a replacement: the limit holds, and the create already sent is the one used", async () => {
     deletesAllowed = true;
     const { botId, box } = await botWith("archived");
@@ -993,6 +1154,10 @@ describe("a cloud computer that never wakes", () => {
     const made = await provisioned(botId);
     expect(new Set(creates().map((request) => request.headers["idempotency-key"]))).toEqual(keys);
     expect(boxes.filter((candidate) => candidate.id !== box.id).map((candidate) => candidate.id)).toEqual([made.boxId]);
+
+    // The person's own replacement of that computer does not clear the count of the one that was tried by itself.
+    boxes.find((candidate) => candidate.id === made.boxId)!.state = "archived";
+    await expect(recovery.neverWakes(botId, made.boxId, { why: WHY })).resolves.toMatchObject({ kind: "kept", why: expect.stringContaining("in the last 6 hours") });
   });
 });
 

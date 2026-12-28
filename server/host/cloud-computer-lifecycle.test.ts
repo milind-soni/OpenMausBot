@@ -39,6 +39,18 @@ describe("the one owner of a cloud computer's wakes and lifetime", () => {
     expect(restarted.record(BOX)?.startedAt).toBe(at);
   });
 
+  it("keeps no record of a wait its run cut short, which did not see whether the computer would have woken", async () => {
+    for (const ending of [async () => null, async () => { throw new TypeError("fetch failed"); }]) {
+      const stop = new AbortController();
+      const lifecycle = make({ ready: async () => { stop.abort(); return ending(); }, missOf: () => STUCK });
+      expect(await lifecycle.wake("bot-a", ASLEEP, 150_000, stop.signal)).toMatchObject({ ok: false });
+      expect(lifecycle.misses(BOX)).toEqual([]);
+      expect(await lifecycle.wake("bot-a", ASLEEP, 150_000, new AbortController().signal)).toMatchObject({ ok: false });
+      expect(lifecycle.misses(BOX)).toHaveLength(1);
+      lifecycle.forget(BOX);
+    }
+  });
+
   it("reads a refusal's typed reason from the error, from a relay that sends one and from one that does not", async () => {
     const refusal = (body: Record<string, unknown>) => Object.assign(new Error("refused"), { boatStatus: 429, wakeAnswer: { status: 429, ...body } });
     const typed = make({ ready: async () => { throw refusal({ code: "limit_reached", wake: { reason: "plan_hours", retry: "later", newComputerHelps: false, retryAt: "2027-01-01T00:00:00.000Z" } }); } });
