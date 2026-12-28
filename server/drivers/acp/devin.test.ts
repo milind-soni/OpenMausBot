@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { deviceSignInPrompt } from "../../../shared/device-sign-in.ts";
 import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
@@ -106,16 +108,24 @@ describe("Devin sign-in", () => {
   });
 
   it.each([
-    ["a token", "  fixture-token-0123456789\n", "fixture-token-0123456789"],
-    ["the address the browser could not open", "http://127.0.0.1/callback?code=fixture&state=fixture", "http://127.0.0.1/callback?code=fixture&state=fixture"],
-    ["the same with a port", "http://localhost:51234/callback?code=fixture", "http://localhost:51234/callback?code=fixture"],
-    ["the sign-in page's own address", "https://app.devin.ai/cli/sign-in?state=fixture", null],
-    ["a loopback address without the answer", "http://127.0.0.1/callback", null],
-    ["two lines", "fixture-token-0123456789\nfixture-token-9876543210", null],
-    ["a sentence", "here is my token, thanks", null],
+    ["a code", "  fixture-code-0123456789\n", "fixture-code-0123456789"],
+    ["the sign-in page's own address", "https://app.devin.ai/auth/cli/continue?state=fixture", null],
+    ["two lines", "fixture-code-0123456789\nfixture-code-9876543210", null],
+    ["a key press between its characters", "fixture-code\u001b[A0123456789", null],
+    ["a sentence", "here is my code, thanks", null],
     ["something too short", "1234", null],
   ])("hands the CLI %s only when it can be the answer", (_what, pasted, line) => {
     expect(devinPastedLine(pasted)).toBe(line);
+  });
+
+  it("reads the page from the line devin 3000.18.13 prints in a terminal, on either host, and no other link", () => {
+    const printed = (page: string) => stripVTControlCharacters(`\u001b7\r\n\r\nVisit \u001b]8;;${page}\u001b\\${page}\u001b]8;;\u001b\\ to sign in, then copy the code and paste it below.\r\n\r\n\u001b[?u\u001b[c`);
+    const devin = "https://app.devin.ai/auth/cli/continue?state=95ad63ba-293d-4173-895e-e8ba436b5ea4&prompt=select_account&code_challenge=aIXNy13pfMGzGrDxnXcq0Bi5TRSpzWAfRTZSjmBTgtE&code_challenge_method=S256&cli_pkce_marker=1";
+    const windsurf = "https://windsurf.com/devin/account/login?redirect_uri=chisel-show-auth-token&state=dd345c56-2f71-44cc-a8ac-f04f2b251df8&response_type=code&redirect_parameters_type=query&code_challenge=Zz7XAlcCyE8oMzyjq50lbuFrsQKAAVZ9oCkhScs1dj4&code_challenge_method=S256&cli_pkce_marker=1";
+    expect(deviceSignInPrompt("devin", printed(devin))).toEqual({ authorizationUrl: devin });
+    expect(deviceSignInPrompt("devin", printed(windsurf))).toEqual({ authorizationUrl: windsurf });
+    expect(deviceSignInPrompt("devin", printed("https://app.devin.ai/settings"))).toBeNull();
+    expect(deviceSignInPrompt("devin", printed(devin.replace("app.devin.ai", "app.devin.ai.example.com")))).toBeNull();
   });
 
   it("reads the login `devin auth logout` removes from its file, whatever WINDSURF_API_KEY says", () => {
@@ -264,6 +274,12 @@ describe("Devin ACP driver", () => {
   it("starts nothing when the instance is created", async () => {
     await create();
     expect(existsSync(join(scratch, "launch.json"))).toBe(false);
+  });
+
+  it("signs in from Settings on Linux, where the CLI can be given a terminal, and nowhere else", async () => {
+    const { instance } = await create();
+    const offered = process.platform === "linux" ? "function" : "undefined";
+    expect([typeof instance.startAuthentication, typeof instance.completeAuthentication, typeof instance.signOut]).toEqual([offered, offered, offered]);
   });
 
   it("runs `devin acp` on the picked model in Code mode on Ask", async () => {

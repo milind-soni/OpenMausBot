@@ -22,7 +22,7 @@ vi.mock("@/state/store", async (original) => ({
 import { ApiError, type InstanceInfo } from "@/state/store";
 import { DeviceSignIn, deviceSignInOffered } from "./DeviceSignIn";
 
-const PAGE = "https://app.devin.ai/cli/sign-in?state=fixture-state";
+const PAGE = "https://app.devin.ai/auth/cli/continue?state=fixture-state&code_challenge=fixture";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root, host: HTMLElement;
 beforeEach(async () => {
@@ -49,26 +49,26 @@ async function paste(text: string) {
   await act(async () => { host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
 }
 
-it("opens Devin's page and signs in with the token pasted back, which it hides and never keeps", async () => {
+it("opens Devin's page and signs in with the code pasted back, which it hides and never keeps", async () => {
   expect(host.querySelector("a")?.getAttribute("href")).toBe(PAGE);
-  expect(host.textContent).toContain("Then paste the token Devin shows you:");
+  expect(host.textContent).toContain("Then paste the code Devin shows you:");
   expect(field()?.type).toBe("password");
-  await paste("  fixture-token  ");
+  await paste("  fixture-code  ");
   expect(server.calls.map((call) => call.path)).toEqual(["/api/instances/devin/auth/start", "/api/instances/devin/auth/complete"]);
-  expect(server.calls[1]!.body).toEqual({ flowId: "flow-1", code: "fixture-token" });
+  expect(server.calls[1]!.body).toEqual({ flowId: "flow-1", code: "fixture-code" });
   expect(host.textContent).toContain("Devin connected.");
   expect(field()).toBeNull();
   expect(server.refreshModels).toHaveBeenCalledWith("devin");
   expect(server.track.mock.calls).toEqual([["engine_signed_in", { engine: "devin", method: "code" }]]);
 });
 
-it("keeps the page open and says why when the text is no token, and ends a sign-in Devin refused", async () => {
+it("keeps the page open and says why when the text is no code, and ends a sign-in Devin refused", async () => {
   server.complete = new ApiError("That is not what Devin's sign-in page gave you.", 500, { reason: "wrong_code" });
-  await paste("not a token");
+  await paste("not a code");
   expect(host.querySelector('[role="alert"]')?.textContent).toBe("That is not what Devin's sign-in page gave you.");
   expect(field()?.value).toBe("");
   server.complete = new ApiError("Devin did not accept the sign-in.", 500);
-  await paste("fixture-token");
+  await paste("fixture-code");
   expect(field()).toBeNull();
   expect(host.textContent).toContain("Devin did not accept the sign-in.");
   expect(host.textContent).toContain("Try again");

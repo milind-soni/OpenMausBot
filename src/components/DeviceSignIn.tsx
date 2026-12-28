@@ -172,8 +172,7 @@ const chatgptButton = "flex w-full items-center justify-center gap-2 rounded-lg 
 /** Takes what the provider's page ended on: null once the sign-in is settled, or why it was never tried. */
 type PasteBackHandler = (pasted: string) => Promise<string | null>;
 
-/** Security: a sign-in token may be good for as long as the account is, so it is typed like a key, sent once, and never
- * shown again. */
+/** Security: what is pasted signs the account in, so it is typed like a key, sent once, and never shown again. */
 function PasteBack({ provider, busy, onSubmit }: { provider: DeviceSignInProvider; busy: boolean; onSubmit: PasteBackHandler }) {
   const [pasted, setPasted] = useState("");
   const [refused, setRefused] = useState<string | null>(null);
@@ -356,7 +355,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
       await refresh();
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : failed;
-      // Only something that is no token at all leaves the sign-in open for another try.
+      // Only something that cannot be the answer at all leaves the sign-in open for another try.
       if (signInReason(cause) === "wrong_code") return message;
       if (deviceFlowUnavailable(cause)) setAuth(unavailableFlow(cause));
       else setAuth({ phase: "failed", flowId: null, authorizationUrl: null, expiresAt: null, message });

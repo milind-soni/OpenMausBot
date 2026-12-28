@@ -10,9 +10,14 @@ import { stripVTControlCharacters } from "node:util";
 import { deviceSignInPrompt, type DeviceSignInProvider } from "../../shared/device-sign-in.ts";
 import { withSignInReason, type SignInOutcome } from "../../shared/sign-in-outcome.ts";
 import type { ProviderAuthenticationStart, ProviderAuthenticationStatus } from "../contracts.ts";
+import { findCliCandidates } from "../env-path.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 
 const MAX_OUTPUT = 16_384;
+// A program asks its terminal what it is and where the cursor stands before it reads a line. Unanswered, it waits seconds
+// for each and drops what is typed meanwhile.
+const TERMINAL_ANSWERS = [["\x1b[c", "\x1b[?1;2c"], ["\x1b[6n", "\x1b[1;1R"]] as const;
+const shellQuoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
 // Only the auth operation on a shared credential home is exclusive, never normal turns.
 const authenticatingHomes = new Set<string>();
 
@@ -40,9 +45,14 @@ export interface DeviceSignIn {
   /** The program its commands run, when that is not the engine's own CLI. */
   cli?: string;
   loginArgs: CommandArgs;
-  /** The page the login's link opens ends on a token or an address the person pastes back, which the login command reads
-   * as one line on its standard input: that line, or null for something that is neither, which `refused` then says. */
-  pastedBack?: { line(pasted: string): string | null; refused: string };
+  /** The page the login's link opens ends on something the person pastes back, which the login command reads as one line:
+   * that line, or null for anything else, which `refused` then says. */
+  pastedBack?: {
+    line(pasted: string): string | null;
+    refused: string;
+    /** The command reads that line only from a terminal, so it runs under util-linux's `script`: on Linux only. */
+    terminal?: true;
+  };
   /** Set for every command of this sign-in, such as a CLI's switch that keeps it from opening a browser on the server. */
   env?: Readonly<Record<string, string>>;
   install: string;
@@ -206,7 +216,8 @@ export class DeviceAuthController {
       timer.unref();
       flow.sent = { resolve: resolveSent, reject, timer };
     });
-    stdin.end(`${line}\n`);
+    if (pastedBack.terminal) stdin.write(`${line}\r`);
+    else stdin.end(`${line}\n`);
     return settled;
   }
 
@@ -303,9 +314,15 @@ export class DeviceAuthController {
       : `${product} could not start on this server. Check the configured CLI path and its executable permissions.`;
   }
 
-  private spawnAuthCli(args: CommandArgs, env: Env, cwd: string) {
-    return spawnCli(this.spec.cli ?? this.options.cli, [...typeof args === "function" ? args(env) : args],
-      { env: { ...env, NO_COLOR: "1", ...this.spec.env }, cwd, stdio: ["pipe", "pipe", "pipe"] });
+  private spawnAuthCli(args: CommandArgs, env: Env, cwd: string, terminal = false) {
+    const cli = this.spec.cli ?? this.options.cli;
+    const words = [...typeof args === "function" ? args(env) : args];
+    const commandEnv = { ...env, NO_COLOR: "1", ...this.spec.env };
+    if (!terminal) return spawnCli(cli, words, { env: commandEnv, cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const [program] = findCliCandidates(cli, env.PATH);
+    if (!program) throw Object.assign(new Error(`${cli} is not installed`), { code: "ENOENT" });
+    return spawnCli("script", ["-qefc", `exec ${[program, ...words].map(shellQuoted).join(" ")}`, "/dev/null"],
+      { env: { ...commandEnv, SHELL: "/bin/sh", TERM: "dumb" }, cwd, stdio: ["pipe", "pipe", "pipe"] });
   }
 
   /** Callers see an exit code and a status-line match, never the output. */
@@ -354,9 +371,14 @@ export class DeviceAuthController {
     done: (code: number | null, output: string) => void, parsePrompt = false): void {
     const { product, provider } = this.spec;
     if (flow.status.phase !== "waiting") return;
+    const terminal = parsePrompt && this.spec.pastedBack?.terminal === true;
+    if (terminal && !findCliCandidates("script", env.PATH).length) {
+      this.finish(flow, "failed", `${product}'s sign-in needs the program "script" on this server. Install util-linux there, then try again.`, "failed");
+      return;
+    }
     let child: ReturnType<typeof spawnCli>;
     try {
-      child = this.spawnAuthCli(args, env, cwd);
+      child = this.spawnAuthCli(args, env, cwd, terminal);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") this.finish(flow, "failed", this.startFailure(error as Error), "not_installed");
       else this.finish(flow, "failed", `${product} could not start on this server. Install or update the configured ${product} CLI, then try again.`, "failed");
@@ -367,13 +389,19 @@ export class DeviceAuthController {
     child.stdin.on("error", () => {});
     if (!parsePrompt || !this.spec.pastedBack) child.stdin.end();
     let output = "";
+    const answered = TERMINAL_ANSWERS.map(() => 0);
     const receive = (chunk: Buffer) => {
       if (flow.status.phase !== "waiting") return;
       if (output.length + chunk.length > MAX_OUTPUT) {
+        // In a terminal the command may draw its line again for every character pasted.
+        if (terminal && flow.sent) return;
         this.finish(flow, "failed", `${product} returned an unexpected sign-in response. Update the server's ${product} CLI and try again.`, "failed");
         return;
       }
       output += chunk.toString("utf8");
+      if (terminal) TERMINAL_ANSWERS.forEach(([question, answer], at) => {
+        for (const asked = output.split(question).length - 1; answered[at]! < asked; answered[at]!++) child.stdin.write(answer);
+      });
       const prompt = parsePrompt ? deviceSignInPrompt(provider, stripVTControlCharacters(output)) : null;
       if (!prompt || (prompt.userCode === flow.status.userCode && prompt.authorizationUrl === flow.status.authorizationUrl)) return;
       flow.status = { ...flow.status, ...prompt };

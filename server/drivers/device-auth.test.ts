@@ -22,9 +22,7 @@ if (args.join(' ') === 'logout') {
   process.exit(0);
 }
 if (args.join(' ') === 'login') {
-  console.log('Open this page to sign in:');
-  console.log('https://app.devin.ai/cli/sign-in?state=fixture-state');
-  console.log('Paste the token:');
+  console.log('Visit https://app.devin.ai/auth/cli/continue?state=fixture-state&code_challenge=fixture to sign in, then copy the code and paste it below.');
   let typed = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => { typed += chunk; });
@@ -37,6 +35,36 @@ if (args.join(' ') === 'login') {
     process.exit(0);
   });
 } else process.exit(4);
+`;
+
+/** Reads its code only from a terminal, asks that terminal two questions first, and draws its line again for every
+ * character, as Devin's CLI does. */
+const TERMINAL_FAKE = `#!/usr/bin/env node
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const home = process.env.HOME;
+writeFileSync(join(home, 'login.pid'), String(process.pid));
+if (!process.stdin.isTTY || process.argv.slice(2).join(' ') !== 'login') { console.error('Error: Failed to read code - user canceled'); process.exit(1); }
+const page = 'https://app.devin.ai/auth/cli/continue?state=fixture-state&code_challenge=fixture';
+const questions = [['\\x1b[?u\\x1b[c', '\\x1b[?1;2c'], ['\\x1b[?2004h\\x1b[6n', '\\x1b[1;1R']];
+process.stdin.setRawMode(true);
+process.stdin.setEncoding('utf8');
+process.stdout.write('\\r\\nVisit \\x1b]8;;' + page + '\\x1b\\\\' + page + '\\x1b]8;;\\x1b\\\\ to sign in, then copy the code and paste it below.\\r\\n\\r\\n' + questions[0][0]);
+let typed = '';
+process.stdin.on('data', (chunk) => {
+  typed += chunk;
+  while (questions.length && typed.startsWith(questions[0][1])) {
+    typed = typed.slice(questions.shift()[1].length);
+    if (questions.length) process.stdout.write(questions[0][0]);
+  }
+  process.stdout.write('\\x1b[?2026h\\x1b[7A\\r\\x1b[?25h\\x1b[?2026l'.repeat(chunk.length));
+  if (questions.length || !typed.includes('\\r')) return;
+  writeFileSync(join(home, 'typed.txt'), typed);
+  if (!typed.startsWith('fixture-token-good')) { process.stdout.write('Error: Failed to exchange code'); process.exit(1); }
+  mkdirSync(join(home, '.fake-provider'), { recursive: true });
+  writeFileSync(join(home, '.fake-provider', 'auth.json'), '{}');
+  process.exit(0);
+});
 `;
 
 function spec(logoutArgs?: readonly string[], overrides: Partial<DeviceSignIn> = {}): DeviceSignIn {
@@ -175,7 +203,7 @@ describe("a sign-in finished by pasting back what its page ended on", () => {
     let refreshed = 0;
     const controller = create({ onAuthenticated: async () => { refreshed++; } });
     const start = await controller.start();
-    expect(start).toMatchObject({ phase: "waiting", authorizationUrl: "https://app.devin.ai/cli/sign-in?state=fixture-state" });
+    expect(start).toMatchObject({ phase: "waiting", authorizationUrl: "https://app.devin.ai/auth/cli/continue?state=fixture-state&code_challenge=fixture" });
     expect(start.userCode).toBeUndefined();
     await controller.complete(start.flowId!, `  ${GOOD}\n`);
     expect(readFileSync(join(home, "typed.txt"), "utf8")).toBe(`${GOOD}\n`);
@@ -229,5 +257,41 @@ describe("a sign-in finished by pasting back what its page ended on", () => {
     expect((await refusal(controller.complete("another-flow", GOOD)))?.message).toContain("no longer available");
     expect(deviceAuthInstanceSurface(controller, spec(undefined, PASTED))).toHaveProperty("completeAuthentication");
     expect(deviceAuthInstanceSurface(controller, spec())).not.toHaveProperty("completeAuthentication");
+  });
+
+  describe.runIf(process.platform === "linux")("for a login command that reads only from a terminal", () => {
+    const IN_TERMINAL: Partial<DeviceSignIn> = { ...PASTED, pastedBack: { ...PASTED.pastedBack!, terminal: true } };
+    const cli = () => join(home, "it's a provider.mjs");
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    beforeEach(() => writeFileSync(cli(), TERMINAL_FAKE, { mode: 0o700 }));
+
+    it("gives it one, answers what it asks, and hands over a long code whole", async () => {
+      const long = GOOD.padEnd(2_000, "x");
+      const controller = create({ cli: cli() }, IN_TERMINAL);
+      const start = await controller.start();
+      expect(start).toMatchObject({ phase: "waiting", authorizationUrl: "https://app.devin.ai/auth/cli/continue?state=fixture-state&code_challenge=fixture" });
+      await controller.complete(start.flowId!, long);
+      expect(readFileSync(join(home, "typed.txt"), "utf8")).toBe(`${long}\r`);
+      expect((await controller.get(start.flowId!)).phase).toBe("succeeded");
+    });
+
+    it("ends a refused sign-in with its fixed sentence", async () => {
+      const controller = create({ cli: cli() }, IN_TERMINAL);
+      const error = await refusal(controller.complete(await started(controller), BAD));
+      expect(error?.message).toBe("Fake sign-in did not finish.");
+    });
+
+    it("leaves nothing running after a cancel", async () => {
+      const controller = create({ cli: cli() }, IN_TERMINAL);
+      await started(controller);
+      const pid = Number(readFileSync(join(home, "login.pid"), "utf8"));
+      expect(alive(pid)).toBe(true);
+      await controller.cancel();
+      await expect.poll(() => alive(pid)).toBe(false);
+    });
+
+    it("says when the provider's program is not there", async () => {
+      await expect(create({ cli: "omb-no-such-provider" }, IN_TERMINAL).start()).rejects.toThrow("Fake is not installed on this server. install hint");
+    });
   });
 });

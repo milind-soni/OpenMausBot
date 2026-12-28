@@ -38,9 +38,9 @@ const RULES: Record<DeviceSignInProvider, {
   code: RegExp | null;
   /** The words a CLI prints before the page or the code on the same line. */
   label?: RegExp;
-  /** One line that holds both, the page as its first group and the code as its second. */
+  /** One line that holds the page as its first group, and the code as its second where there is one. */
   line?: RegExp;
-  /** The page ends on a token or an address that the person pastes back into the app. */
+  /** The page ends on something the person pastes back into the app. */
   pastedBack?: true;
 }> = {
   codex: {
@@ -99,7 +99,17 @@ const RULES: Record<DeviceSignInProvider, {
   },
   // `@cursor/sdk` 1.5.3's login, as Grok Build's engine prints it.
   grokBuild: { page: cursorLoginPage, code: null, label: /^[^:]*\blink:\s+/i },
-  devin: { page: (value) => providerPage(value, /(^|\.)(devin\.ai|windsurf\.com)$/)?.href ?? null, code: null, pastedBack: true },
+  devin: {
+    // Devin CLI 3000.18.13 prints "Visit <page> to sign in, then copy the code and paste it below.", on app.devin.ai, or on
+    // windsurf.com while it cannot read its own settings from the network. The PKCE challenge marks the page as a sign-in.
+    page: (value) => {
+      const url = providerPage(value, /(^|\.)(devin\.ai|windsurf\.com)$/);
+      return url?.searchParams.has("code_challenge") ? url.href : null;
+    },
+    code: null,
+    line: /^Visit (\S+) to sign in\b/,
+    pastedBack: true,
+  },
 };
 
 /** Whether this provider's CLI prints a code to enter, or only a link that finishes the sign-in. */
@@ -139,8 +149,10 @@ export function deviceSignInPrompt(provider: DeviceSignInProvider, text: string)
   for (const [at, line] of lines.entries()) {
     if (both) {
       const [, address, userCode] = both.exec(line) ?? [];
-      const authorizationUrl = isDeviceSignInCode(provider, userCode) ? deviceSignInLink(provider, address, userCode) : null;
-      if (authorizationUrl) prompt = { authorizationUrl, userCode };
+      const authorizationUrl = deviceSignInLink(provider, address, userCode);
+      if (!authorizationUrl) continue;
+      if (!deviceSignInHasCode(provider)) prompt = { authorizationUrl };
+      else if (isDeviceSignInCode(provider, userCode)) prompt = { authorizationUrl, userCode };
       continue;
     }
     if (page(line) === null) continue;
