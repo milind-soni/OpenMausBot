@@ -213,7 +213,7 @@ import {
   newId,
 } from "./contracts.ts";
 import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
-import { chosenBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { outOfProcesses } from "./process-shortage.ts";
+import { chosenBackups, recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups, waitForStartupAck } from "./automatic-recovery.ts"; import { outOfProcesses } from "./process-shortage.ts";
 import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createCloudSignInRows } from "./host/cloud-sign-in-rows.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createMcpKeys } from "./vault/mcp-keys.ts"; import { createLimitTakeover, quotaBot, signedOutStop } from "./host/limit-takeover.ts";
@@ -461,7 +461,7 @@ import { awaitsScriptApproval } from "../shared/routine-request.ts";
 import { asSchedule, RoutineRequestService } from "./routine-requests.ts"; import { sendRoutineResolution } from "./host/routine-resolution.ts"; import { ownerSpokeOnly } from "./cloud-routine-level.ts"; import { routineRunCard, routineRunFallbackText } from "./routine-run-card.ts"; import { isScheduledRun } from "./routine-occurrences.ts";
 import { activeRoutinesContext } from "./active-routines-context.ts";
 import { createRefusedHandoffs } from "./host/refused-handoffs.ts"; import { createRefusedLending } from "./host/refused-lending.ts"; import { automationContextText, createAutomationReports, newestAutomationLines, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts"; import { createAutomationDestinations } from "./automation-destinations.ts"; import { createTeamRoutines } from "./host/team-routines.ts"; import { forgetMember } from "./bot-owners.ts"; import { createProactive } from "./host/proactive.ts"; import { createFirstHourHooks, startFirstHour, welcomeDonePatch } from "./host/first-hour-host.ts"; import { greetingMessage } from "./host/first-hour.ts"; import { READ_AND_DRAFT_PARTS, READ_AND_DRAFT_REFUSAL, READ_AND_DRAFT_TOOLS, recordsAnswer } from "./read-and-draft.ts"; import { createPresenceRoutes } from "./routes/presence.ts"; import { needsYouNow } from "./today.ts"; import { createTeamPresenceHost } from "./host/team-presence-host.ts";
-import { engineLabel, LimitResetClock, nearLimitNote } from "./limit-resets.ts"; import { loadPlanUsage, planAccountsFromInstances, planUsageFromEngines } from "./plan-usage.ts"; import { PendingProviderChanges, createFailoverRestoreScheduler, LimitFailovers, limitBackupAllowed } from "./limit-failover.ts"; import { createLimitResetRoutes, type LimitResetRouteDeps } from "./routes/limit-resets.ts"; import { continueAfterLimitEnabled, createContinueAfterLimit } from "./host/continue-after-limit.ts";
+import { engineLabel, LimitResetClock, nearLimitNote } from "./limit-resets.ts"; import { loadPlanUsage, planAccountsFromInstances, planUsageFromEngines } from "./plan-usage.ts"; import { PendingProviderChanges, createFailoverRestoreScheduler, LimitFailovers, recoveryPolicy, type RecoveryLimit } from "./limit-failover.ts"; import { createLimitResetRoutes, type LimitResetRouteDeps } from "./routes/limit-resets.ts"; import { continueAfterLimitEnabled, createContinueAfterLimit } from "./host/continue-after-limit.ts";
 import { parseTriggerRequest, triggerTarget } from "./trigger-tools.ts"; import { WebhookRequestError, WebhookRequestService } from "./webhook-requests.ts"; import { createAppTriggerHost } from "./app-trigger-host.ts";
 import { appliesNow, directApply, skillImportApplies, UNDO_STALE, type DirectApply } from "./direct-apply.ts";
 import { createTeamMemoryRequests } from "./team-memory-requests.ts";
@@ -7267,8 +7267,8 @@ async function beginTurn(
     app?: DirectApp;
     onDispatchError?: (message: string) => void;
     compactOnly?: boolean;
-    automaticRecoveryAttempted?: boolean;
-    automaticRecoveryIndex?: number; peerLimitResent?: boolean; // already the one resend of a bot-to-bot turn on the backup AI
+    attemptedRecoveryModels?: ModelSelection[]; recoveryLimits?: RecoveryLimit[];
+    peerLimitResent?: boolean; // already the one resend of a bot-to-bot turn on the backup AI
     onTurnSettled?: () => void;
     /** The turn's outcome, for a caller that runs it outside any coordinated work. */
     onSettled?: (outcome: HostTurnResult) => void;
@@ -7331,7 +7331,7 @@ async function beginTurn(
   else if (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation) clearUnattended(threadId);
   const task = store.taskByThread(bot.id, threadId);
   if (!task) throw Object.assign(new Error("no such task"), { status: 404 });
-  const resolvedImages = extractTurnImages(text), imageRoute = chooseImageRoute(bot, opts?.automaticRecoveryAttempted ? { modelSelection: bot.modelSelection } : task, resolvedImages.images.length, imageRouteTurnHost, approvalModeFor(bot)), turnSelection = imageRoute.selection;
+  const resolvedImages = extractTurnImages(text), imageRoute = chooseImageRoute(bot, opts?.attemptedRecoveryModels?.length ? { modelSelection: bot.modelSelection } : task, resolvedImages.images.length, imageRouteTurnHost, approvalModeFor(bot)), turnSelection = imageRoute.selection;
   const plan = turnSurfacePlan(bot, opts?.runOn, threadId), instance = registry.get(turnSelection.instanceId);
   if (!instance) {
     if (removedComputerInstanceIds(cfg.instances).has(turnSelection.instanceId)) void retryComputerEngineMove();
@@ -8145,7 +8145,7 @@ async function beginTurn(
       usageTrace.dispatching(threadId, opts?.coordination ? { node: opts.coordination.id, resumed: opts.coordination.resumed } : waitedFor ? { tenant: waitedFor } : undefined);
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(runsOnOwnSubscription(instanceId) ? undefined : limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace)), opensNoFiles = !worksInWorkspace || guestConfined || linkLimited;
-      const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
+      const startupRecovery = waitForStartupAck(startupBackups(liveBot ?? bot, cfg.automaticRecovery), { instanceId, model }, opts?.attemptedRecoveryModels); const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
       const held = runsOnOwnSubscription(instanceId) ? null : limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
       if (held) throw held.scope === "signed-out" ? Object.assign(new TurnAuthenticationRefusedError(`signed-out-${randomUUID()}`, `${engineName(instanceId)} is signed out.`, true), userErrorFields(userError("serverError.engine.signedOut", { name: engineName(instanceId) }))) : new TurnUsageLimitRefusedError(`limit-${randomUUID()}`, `${engineName(instanceId)} is at its usage limit.`, held.resetsAt, held.scope, true); perf.noteSetup(threadId, setup.done());
       if (allowlistOversized && appServersInScope(toolScope, integrations)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: noticeTool("chat.notice.appAllowlistOversized", { name: bot.name }, { ok: true }) });
@@ -8284,10 +8284,9 @@ async function beginTurn(
       const current = store.projectBotForTask(bot.id, threadId), takeoverScope = e instanceof TurnUsageLimitRefusedError ? e.scope : e instanceof TurnAuthenticationRefusedError ? "signed-out" as const : undefined;
       const failedSelection = { ...turnSelection, instanceId, model }, weighed = takeoverScope && current && quotaSwitchEnabled() ? limitTakeover.weighBackups(bot.id, failedSelection, takeoverScope, approvalModeFor(current)) : null; if (weighed && takeoverScope && current) limitTakeover.passedOver(current, failedSelection, takeoverScope, weighed.skipped);
       const backups = weighed ? weighed.backups : current ? startupBackups(current, cfg.automaticRecovery) : [];
-      const candidates = Array.from(backups.entries()).filter(([index, candidate]) => index >= (opts?.automaticRecoveryIndex ?? 0) &&
-        registry.get(candidate.instanceId)?.enabled && (e instanceof TurnUsageLimitRefusedError ? (candidate.instanceId === instanceId ? e.scope !== "engine" : limitBackupAllowed(instance, registry.get(candidate.instanceId)!, instanceConfigs(cfg)[candidate.instanceId], instanceConfigs(cfg)[instanceId]))
-          : !(e instanceof TurnAuthenticationRefusedError) || candidate.instanceId !== instanceId) &&
-        (candidate.instanceId !== instanceId || candidate.model !== model));
+      const policy = recoveryPolicy(opts?.recoveryLimits, instance, takeoverScope, instanceConfigs(cfg)), botModel = store.bot(bot.id)?.modelSelection;
+      const candidates = untriedBackups(backups, failedSelection, opts?.attemptedRecoveryModels, candidate => botModel && modelGivesWay(candidate, botModel)).filter(candidate =>
+        registry.get(candidate.instanceId)?.enabled && policy.allows(registry.get(candidate.instanceId)));
       if (mayRecover && candidates.length && current && (!opts?.cardContinuation || opts.coordination) &&
           !directRequestOwners.get(threadId)?.stopped && !hasQueuedSteeredMessages(bot.id, threadId) &&
           JSON.stringify(current.modelSelection) === JSON.stringify(bot.modelSelection) &&
@@ -8295,7 +8294,7 @@ async function beginTurn(
         // No await between releasing the failed attempt and admitting its replacement: a newer send or Stop must never lose to a stale retry.
         store.setTaskActivity(bot.id, threadId, "idle");
         directTurnBots.delete(threadId); let firstRefusal: string | undefined;
-        for (const [nextIndex, backup] of candidates) {
+        for (const backup of candidates) {
           const checked = checkedTaskModelSwitch(current, backup, false, false, true);
           const target = checked.ok ? registry.get(checked.selection.instanceId) : null;
           const refusal = !checked.ok ? checked.error : !target || !target.enabled ? "The backup AI is unavailable."
@@ -8306,9 +8305,10 @@ async function beginTurn(
           if (refusal || !checked.ok || !target) { firstRefusal ??= refusal; continue; }
           try {
             assertWithinBudget(cfg, DATA_DIR);
-            store.switchTaskModel(bot.id, threadId, checked.selection, false, false, {
+            const switched = store.switchTaskModel(bot.id, threadId, checked.selection, false, false, {
               ...hostedModels?.resetTask(current.modelSelection, checked.selection), rewound: true,
             });
+            if (!takeoverScope && switched) limitFailovers.retarget(bot.id, threadId, current.modelSelection, checked.selection, Boolean(switched.modelSelection));
             const rows = takeoverScope ? limitTakeover.carriedOn(current, threadId, failedSelection, checked.selection, { scope: takeoverScope, restoreTo: current.modelSelection, ...(e instanceof TurnUsageLimitRefusedError && e.resetsAt ? { resetsAt: e.resetsAt } : {}) })
               : [{ name: `recovery: Automatic recovery: ${instance.displayName || instance.driverKind} could not start. Trying ${target.displayName || target.driverKind} · ${checked.selection.model} once in this thread.`, ok: true }]; for (const tool of rows) { const row = store.appendMessage(threadId, { role: "bot", kind: "activity", tool }); if (takeoverScope === "signed-out" && "setup" in tool && tool.setup) void signInResume.noticed({ instanceId: failedSelection.instanceId, threadId, messageId: row.id, at: row.at }); }
             if (opts?.coordination || opts?.onSettled) {
@@ -8317,7 +8317,7 @@ async function beginTurn(
               if (opts.goalRunId) coordinator.endTurn(dispatchClaimId, { ok: false, text: message });
             } else settleDirectCoordination(dispatchClaimId, { ok: false, text: message });
             await startTurn(bot.id, text, { ...opts, threadId, userMessage, editedMessageId: undefined,
-              automaticRecoveryAttempted: true, automaticRecoveryIndex: nextIndex + 1 });
+              recoveryLimits: policy.limits, attemptedRecoveryModels: recoveryAttempts(opts?.attemptedRecoveryModels, failedSelection, backup) });
             // The backup now owns these callbacks: publish no failed result and release no queued receipt in between.
             directFollowupSettlers.delete(dispatchClaimId);
             return;
@@ -8500,7 +8500,7 @@ async function stopBotForEmergencyApprovalDowngrade(botId: string): Promise<void
 const engineName = (engine: string) => engineLabel(engine, registry.get(engine) ?? undefined);
 const scheduleFailoverRestore = createFailoverRestoreScheduler({ restoreReady: () => limitFailovers.restoreReady(), nextResetAt: () => limitFailovers.nextResetAt() });
 const limitClock = new LimitResetClock({ file: join(DATA_DIR, "limit-holds.json"), accounts: () => planAccountsFromInstances(instanceConfigs(cfg)), cli: planUsageFromEngines((id) => registry.get(id)), freeOfPlanLimit: (engine, model) => registry.get(engine)?.freeOfPlanLimit?.(model) === true, onChange: () => { routines?.retimeLimitResets(); scheduleFailoverRestore(0); }, waiting: () => Boolean(routines?.routineWhere((routine) => routine.enabled && routine.schedule.type === "limit_reset")) || limitFailovers.waiting(), onHoldReleased: (engine, heldUntil) => { limitFailovers.recoverHold(engine, heldUntil); scheduleFailoverRestore(0); } }); const limitTakeover = createLimitTakeover({ file: join(DATA_DIR, "limit-notices.json"), holdsFile: join(DATA_DIR, "limit-takeover-holds.json"), configs: () => instanceConfigs(cfg), context: selectionContext, blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model), resetAt: (engine, model) => limitClock.resetAt(engine, model), meterOnly: (engine, model) => limitClock.meterOnly(engine, model), holdScope: (engine, model) => limitClock.holdScope(engine, model), enabled: () => quotaSwitchEnabled(), where: CLOUD_HOME ? "on the Cloud" : "on this computer", cloud: CLOUD_HOME !== null, team: CLOUD_TEAM?.name, signedOutNow: (id) => registry.knownSnapshot(id)?.authenticated === false, signedOutNoticed: () => registry.forgetSnapshots(), botsOn: (id) => store.bots.filter((bot) => !bot.hidden && bot.modelSelection.instanceId === id), engineName, engines: () => selectableInstances(registry.instances().map((engine) => ({ instanceId: engine.instanceId, driverKind: engine.driverKind, displayName: engine.displayName, enabled: engine.enabled, access: registry.access(engine.instanceId), models: engine.models, snapshot: registry.knownSnapshot(engine.instanceId) ?? { state: "unavailable" as const, reason: "not read yet" }, capabilities: engine.adapter.capabilities }))), chosen: (botId) => chosenBackups(store.bot(botId), cfg.automaticRecovery), signedOutChosen: (botId) => { const bot = store.bot(botId); return bot ? startupBackups(bot, cfg.automaticRecovery) : []; }, tell: (about, text) => notify(buildNoticeNotification(about, store.bot(about.id)?.threadId ?? "", text)), record: (failover) => { limitFailovers.record(failover); scheduleFailoverRestore(0); perf.noteFailover(failover.threadId, failover.why === "signed-out" ? "signed-out" : "limit"); }, released: (engine, model, until) => { limitFailovers.recoverHold(engine, until, model); scheduleFailoverRestore(0); } }); const cloudSignIn = createCloudSignInRows({ cloud: CLOUD_HOME !== null, team: CLOUD_TEAM?.name, store, engineName }); const signInResume = createSignInResumeHost({ dataDir: DATA_DIR, store, registry, held: cloudSignIn.waitRecorded, released: cloudSignIn.waitDropped, takeover: limitTakeover, engineName, startTurn, replyTarget: resolveReplyTarget, startupRead: enginesRead, busy: (botId, threadId) => threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId), atCapacity: (botId, threadId) => botAtThreadCapacity(botId, threadId), personWaiting: (threadId) => personWaits.waiting().some((wait) => wait.threadId === threadId) });
-const limitFailovers = new LimitFailovers({ file: join(DATA_DIR, "limit-failovers.json"), blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model), signedOut: (engine) => limitTakeover.stillSignedOut(engine), modelHeld: (engine, model) => limitTakeover.modelHeld({ instanceId: engine, model }) !== null, modelHeldUntil: (engine, model) => limitTakeover.modelHeld({ instanceId: engine, model })?.until ?? null, engineName, roomSince: (engine, model, since) => !runsOnOwnSubscription(engine) && limitClock.roomSince(engine, model, since), recheck: () => limitClock.recheck(), threadModel: (botId, threadId) => store.projectBotForTask(botId, threadId)?.modelSelection ?? null, note: (threadId, line, text) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${line}`, ok: true, ...(text ? { nameCode: text.key, nameParams: text.params } : {}) } }), switchBack: ({ botId, threadId, from, to }) => { if (workspaceMaintenance.active || moveFreeze.frozen() || restartHold.held() || threadBusy(botId, threadId)) return false; const current = store.projectBotForTask(botId, threadId), checked = current ? checkedTaskModelSwitch(current, from, false, false, true) : null; return Boolean(checked?.ok && store.switchTaskModel(botId, threadId, checked.selection, false, false, { ...hostedModels?.resetTask(to, checked.selection), rewound: true })); } });
+const limitFailovers = new LimitFailovers({ file: join(DATA_DIR, "limit-failovers.json"), blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model), signedOut: (engine) => limitTakeover.stillSignedOut(engine), modelHeld: (engine, model) => limitTakeover.modelHeld({ instanceId: engine, model }) !== null, modelHeldUntil: (engine, model) => limitTakeover.modelHeld({ instanceId: engine, model })?.until ?? null, engineName, roomSince: (engine, model, since) => !runsOnOwnSubscription(engine) && limitClock.roomSince(engine, model, since), recheck: () => limitClock.recheck(), threadModel: (botId, threadId, pinOnly) => (pinOnly ? store.taskByThread(botId, threadId) : store.projectBotForTask(botId, threadId))?.modelSelection ?? null, note: (threadId, line, text) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${line}`, ok: true, ...(text ? { nameCode: text.key, nameParams: text.params } : {}) } }), switchBack: ({ botId, threadId, from, to }) => { if (workspaceMaintenance.active || moveFreeze.frozen() || restartHold.held() || threadBusy(botId, threadId)) return false; const current = store.projectBotForTask(botId, threadId), checked = current ? checkedTaskModelSwitch(current, from, false, false, true) : null; return Boolean(checked?.ok && store.switchTaskModel(botId, threadId, checked.selection, false, false, { ...hostedModels?.resetTask(to, checked.selection), rewound: true })); } });
 scheduleFailoverRestore(0);
 let rememberEventReport: ((run: RoutineRun, threadId: string) => void) | undefined;
 const automationDestinations = createAutomationDestinations({ store, mainThread: botMainThread, runs: () => routines?.listRuns() ?? [],
@@ -11961,7 +11961,7 @@ const privateRecords = createPrivateRecords({ visibleFor: (auth) => visibleTo(vi
   canSee: (auth) => { const visible = visibleTo(viewerFor(auth)); return (threadId) => visible.thread(threadId); }, rowFor: privateRecords.usageRow,
 }));
 ROUTES.push(createThreadModelRoutes({
-  bot: (id) => store.bot(id),
+  bot: (id) => store.bot(id), forgetRestores: (ids) => limitFailovers.forget(ids),
   busy: (botId, threadId) => threadBusy(botId, threadId),
   follow: (botId, threadIds) => store.followBotModel(botId, threadIds, (from, to) => hostedModels?.resetTask(from, to) ?? {}),
   mayChangeModel: (auth) => !CLOUD_HOME || cloudOwnerSession(auth),

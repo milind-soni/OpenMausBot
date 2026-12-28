@@ -34,7 +34,7 @@ import { acpVendorMessage } from "./acp/rpc-error.ts";
 import { classifyError } from "./retry.ts";
 import {
   antigravityCliTakesHttpMcp,
-  antigravityCliToolBudget,
+  antigravityCliToolBudget, antigravityLazyMcpServers,
   antigravityLaunchArgs,
   antigravityProfileAuthenticated,
   antigravityProfileDirectory,
@@ -262,6 +262,7 @@ const support: AcpSupport & Required<Pick<AcpSupport, "configureSession">> = {
   ownMcpOverHttp: "advertised",
   takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
   sessionToolBudget: antigravityCliToolBudget,
+  lazyMcpServers: antigravityLazyMcpServers,
   clientReadRoots: (turn, { instanceId, sessionId }) => {
     const output = antigravitySessionOutputDirectory(antigravityProfileDirectory(instanceId), sessionId);
     return [...(turn.skillFiles ?? []).map(dirname), ...(output ? [output] : [])];
