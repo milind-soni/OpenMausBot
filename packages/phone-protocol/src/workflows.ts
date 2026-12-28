@@ -238,7 +238,7 @@ export interface WeeklyView{
 
 export interface ModelChoice {effort?:import("./wire.ts").EffortLevel;instanceId:string;model:string;provider:string}
 export interface ModelScore {
-  actualModel?:string;choice:ModelChoice;accepted:number;total:number;retries:number;failures:number;tokens:number|null;
+  version?:string;actualModel?:string;choice:ModelChoice;accepted:number;total:number;retries:number;failures:number;tokens:number|null;
   costUsd:number|null;perAcceptedUsd:number|null;medianMs:number;p90Ms:number;
   cases:{id:string;expected:string;actual:string;passed:boolean}[];
 }
