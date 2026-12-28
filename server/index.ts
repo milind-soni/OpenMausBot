@@ -12165,7 +12165,7 @@ ROUTES.push(createLiveRoutes({
     return liveSettingsFor(cfg);
   },
 }));
-const routineRoutes: RoutineRouteDeps = {
+const routineRoutes: RoutineRouteDeps = { weeklyChange: workflows.weeklyChange,
     routines: () => routines!,
     visibleFor: (auth) => visibleTo(viewerFor(auth)),
     hiddenRoutineTarget, teamRoutines, authorBarred: profileEditRight.barred,
