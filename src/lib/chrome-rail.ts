@@ -66,7 +66,11 @@ export function useTabsRoom(on: boolean): RefObject<HTMLDivElement | null> {
     const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     watch?.observe(room);
     window.addEventListener("resize", measure);
-    return () => { watch?.disconnect(); window.removeEventListener("resize", measure); say(null); };
+    return () => {
+      watch?.disconnect();
+      window.removeEventListener("resize", measure);
+      if (!document.querySelector("[data-frame-tabs-room]")) say(null);
+    };
   }, [on]);
   return ref;
 }
