@@ -390,6 +390,8 @@ export class RemoteMcpClient {
     let result: unknown;
     let candidateSession: string | null = null;
     const negotiate = async (initializeParams: unknown): Promise<void> => {
+      if (this.closed) throw new McpHttpError("protocol", "client closed");
+      if (signal.aborted) throw new McpHttpError("network", "aborted");
       if (this.target.type === "sse") {
         result = await this.request("initialize", initializeParams, signal);
         candidateSession = null;
@@ -449,6 +451,7 @@ export class RemoteMcpClient {
     if (method !== "initialize") signal.addEventListener("abort", onAbort, { once: true });
     const reply = (async () => {
       let sessionSent: string | null = null;
+      let epochSent = 0;
       const attempt = async (): Promise<unknown> => {
         if (this.target.type === "http" && method !== "initialize" && this.reopening) {
           await waitUnlessAborted(this.reopening, signal);
@@ -460,13 +463,13 @@ export class RemoteMcpClient {
           return await this.sseRequest(id, frame, signal);
         }
         sessionSent = this.sessionId;
-        const epoch = this.sessionEpoch;
+        epochSent = this.sessionEpoch;
         const outcome = await this.streamableCall(id, frame, signal, this.wireState());
-        this.acceptSessionHeader(outcome.sessionId, epoch);
+        this.acceptSessionHeader(outcome.sessionId, epochSent);
         // A successful discovery replaces recovery with discovery replay even when an earlier session existed,
         // and also when discovery itself succeeds on a read resend. Only protocol reads may open a session this way.
         if (this.target.type === "http" && (method === "server/discover"
-          || (sessionSent === null && outcome.sessionId !== null && REPEATABLE_READ_METHODS.has(method)))) {
+          || (sessionSent === null && outcome.sessionId !== null && REPEATABLE_READ_METHODS.has(method) && method !== "ping"))) {
           this.reopen = (nextSignal) => this.replayRequest(method, params, nextSignal);
         }
         return outcome.result;
@@ -483,8 +486,8 @@ export class RemoteMcpClient {
           let reconnected = false;
           let recoveryError: McpHttpError | undefined;
           try {
-            await this.reopenSession(sessionSent, signal);
-            reconnected = this.sessionId !== null && this.sessionId !== sessionSent;
+            await this.reopenSession(epochSent, signal);
+            reconnected = this.sessionEpoch !== epochSent;
           } catch (failure) {
             if (signal.aborted) throw failure;
             recoveryError = failure instanceof McpHttpError ? failure : undefined;
@@ -492,9 +495,9 @@ export class RemoteMcpClient {
           if (this.closed) throw new McpHttpError("protocol", "client closed");
           throw new McpSessionExpiredError(reconnected, recoveryError);
         }
-        await this.reopenSession(sessionSent, signal);
+        await this.reopenSession(epochSent, signal);
         if (this.closed) throw new McpHttpError("protocol", "client closed");
-        if (!this.sessionId || this.sessionId === sessionSent) throw error;
+        if (this.sessionEpoch === epochSent) throw error;
         return await attempt();
       }
     })();
@@ -527,8 +530,9 @@ export class RemoteMcpClient {
     }
   }
 
-  private async reopenSession(expiredSessionId: string, signal: AbortSignal): Promise<void> {
-    if (!this.reopening && this.sessionId !== null && this.sessionId !== expiredSessionId) return;
+  /** `expired`: the generation that got the 404. Its session id says less: a server may give the new session the same one. */
+  private async reopenSession(expired: number, signal: AbortSignal): Promise<void> {
+    if (!this.reopening && this.sessionEpoch !== expired) return;
     if (!this.reopening) {
       if (!this.reopen || this.closed) return;
       const reopen = this.reopen;
@@ -548,7 +552,7 @@ export class RemoteMcpClient {
     if (this.closed) throw new McpHttpError("protocol", "client closed");
     const frame = { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) };
     if (this.target.type === "sse") {
-      await this.ssePost(frame, signal);
+      await this.ssePost(frame, signal, wire);
       return;
     }
     const { response } = await this.post(this.target.url, frame, signal, wire);
@@ -603,10 +607,11 @@ export class RemoteMcpClient {
 
   private async streamableCall(id: number, frame: unknown, signal: AbortSignal, wire: WireState = this.wireState()): Promise<{ result: unknown; sessionId: string | null }> {
     const { response, sessionId } = await this.post(this.target.url, frame, signal, wire);
+    const answered: WireState = { ...wire, sessionId: sessionId ?? wire.sessionId };
     const type = (response.headers.get("content-type") ?? "").toLowerCase();
     if (type.startsWith("application/json")) {
       const parsed = parseMessage(await readBounded(response, this.maxBytes));
-      this.deliverNotifications(parsed);
+      this.deliverNotifications(parsed, answered);
       const message = (Array.isArray(parsed) ? parsed : parsed ? [parsed] : []).find((entry) => entry.id === id && isResponse(entry));
       if (!message) throw new McpHttpError("protocol", "response did not answer the request");
       return { result: unwrap(message), sessionId };
@@ -616,7 +621,7 @@ export class RemoteMcpClient {
       await readSse(response, signal, (event) => {
         if (event.event !== "message") return undefined;
         const parsed = parseMessage(event.data);
-        this.deliverNotifications(parsed);
+        this.deliverNotifications(parsed, answered);
         const message = (Array.isArray(parsed) ? parsed : parsed ? [parsed] : []).find((entry) => entry.id === id && isResponse(entry));
         if (!message) return undefined;
         found = message;
@@ -700,10 +705,10 @@ export class RemoteMcpClient {
     return this.sseEndpoint;
   }
 
-  private async ssePost(frame: unknown, signal: AbortSignal): Promise<void> {
+  private async ssePost(frame: unknown, signal: AbortSignal, wire?: WireState): Promise<void> {
     const endpoint = await this.openSseStream(signal);
     if (this.sseFailure) throw this.sseFailure;
-    const { response } = await this.post(endpoint, frame, signal);
+    const { response } = await this.post(endpoint, frame, signal, wire);
     drain(response);
   }
 
@@ -732,23 +737,24 @@ export class RemoteMcpClient {
     });
   }
 
-  /** Every MCP party must answer ping; other server requests are refused at once, or the server holds its reply until timeout. */
-  private deliverNotifications(parsed: JsonRpcMessage | JsonRpcMessage[] | null): void {
+  /** Every MCP party must answer ping; other server requests are refused at once, or the server holds its reply until timeout.
+   * `wire`: the session they came on. A handshake under way has one the client does not use yet. */
+  private deliverNotifications(parsed: JsonRpcMessage | JsonRpcMessage[] | null, wire?: WireState): void {
     for (const message of Array.isArray(parsed) ? parsed : parsed ? [parsed] : []) {
       if (typeof message.method !== "string") continue;
       if (message.id === undefined) this.onNotification?.(message);
-      else if (typeof message.id === "string" || typeof message.id === "number") void this.answerRequest(message.id, message.method);
+      else if (typeof message.id === "string" || typeof message.id === "number") void this.answerRequest(message.id, message.method, wire);
     }
   }
 
-  private async answerRequest(id: string | number, method: string): Promise<void> {
+  private async answerRequest(id: string | number, method: string, wire?: WireState): Promise<void> {
     if (this.closed) return;
     const frame = method === "ping"
       ? { jsonrpc: "2.0", id, result: {} }
       : { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not supported by this client" } };
     try {
       if (this.target.type === "sse") await this.ssePost(frame, AbortSignal.timeout(10_000));
-      else drain((await this.post(this.target.url, frame, AbortSignal.timeout(10_000))).response);
+      else drain((await this.post(this.target.url, frame, AbortSignal.timeout(10_000), wire)).response);
     } catch {
     }
   }

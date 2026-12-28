@@ -53,6 +53,8 @@ class SessionServer {
   initializeProtocolVersion = "2025-06-18";
   omitInitializeSession = false;
   acceptSessionlessCalls = false;
+  /** Every session gets the same id, as on a server that makes it from the account. */
+  reuseSessionId = false;
   notifyOnNextDiscover = false;
   enforceDiscoveryVersion: string | undefined;
   initializeGate: Deferred | undefined;
@@ -182,7 +184,7 @@ class SessionServer {
     }
     const call = { name: frame.params?.name ?? "", session };
     if (frame.method === "tools/call") this.incomingCalls.push(call);
-    if (frame.method === "tools/call" && session === undefined && this.acceptSessionlessCalls) {
+    if ((frame.method === "tools/call" || frame.method === "ping") && session === undefined && this.acceptSessionlessCalls) {
       session = this.createSession();
     }
     if (frame.method === "notifications/initialized" && session === undefined && this.omitInitializeSession) {
@@ -206,6 +208,10 @@ class SessionServer {
     }
     if (frame.method === "notifications/cancelled") {
       response.writeHead(202).end();
+      return;
+    }
+    if (frame.method === "ping") {
+      this.json(response, frame.id, {}, session);
       return;
     }
     if (frame.method === "tools/list") {
@@ -258,7 +264,7 @@ class SessionServer {
   }
 
   private createSession(): string {
-    const session = `s${this.nextSession++}`;
+    const session = this.reuseSessionId ? "s1" : `s${this.nextSession++}`;
     this.sessions.add(session);
     return session;
   }
@@ -360,6 +366,21 @@ describe("a remote MCP session the server forgot", () => {
     expect(pair.server.initializeHeaders).toEqual([undefined, undefined]);
     expect(pair.server.initializedNotifications).toEqual(["s1", "s2"]);
     expect(pair.server.toolSessions).toEqual(["s2"]);
+  });
+
+  it("reopens on a server that gives the new session the old id", async () => {
+    const pair = await connected();
+    pair.server.reuseSessionId = true;
+    pair.server.forgetSessions();
+
+    await expect(pair.client.request("tools/list", {}, signal())).resolves.toMatchObject({ tools: [{ name: "update_task" }, { name: "uncertain_write" }] });
+    pair.server.forgetSessions();
+    await expect(pair.client.request("tools/call", { name: "add_comment", arguments: {} }, signal()))
+      .rejects.toMatchObject({ name: "McpSessionExpiredError", reconnected: true });
+
+    expect(pair.server.toolSessions).toEqual(["s1"]);
+    expect(pair.server.incomingCalls).toHaveLength(1);
+    expect(pair.server.initializeHeaders).toEqual([undefined, undefined, undefined]);
   });
 
   it("does not repeat a tools/call after a 404; it reconnects and reports the expired session", async () => {
@@ -689,10 +710,10 @@ describe("a remote MCP session the server forgot", () => {
     expect(pair.server.initializedNotifications).toEqual(["s1", "s3"]);
   });
 
-  it("keeps the committed session for recovery after a tool call's notifications/initialized failure and reports 401", async () => {
+  it.each(["failInitializeStatus", "failNotificationStatus"] as const)("keeps the committed session for recovery after a tool call and reports 401 (%s)", async (step) => {
     const pair = await connected();
     pair.server.forgetSessions();
-    pair.server.failInitializeStatus = 401;
+    pair.server[step] = 401;
 
     await expect(pair.client.request("tools/call", { name: "update_task", arguments: {} }, signal()))
       .rejects.toMatchObject({
@@ -702,6 +723,10 @@ describe("a remote MCP session the server forgot", () => {
     expect(pair.server.incomingCalls).toHaveLength(1);
     expect(pair.server.calls).toHaveLength(0);
     expect(pair.server.initializeHeaders).toEqual([undefined, undefined]);
+
+    pair.server[step] = undefined;
+    await expect(pair.client.request("tools/list", {}, signal())).resolves.toMatchObject({ tools: [{ name: "update_task" }, { name: "uncertain_write" }] });
+    expect(pair.server.initializeHeaders).toEqual([undefined, undefined, undefined]);
   });
 
   it("ignores a late session header from an older generation after recovery", async () => {
@@ -741,6 +766,53 @@ describe("a remote MCP session the server forgot", () => {
     expect(server.incomingCalls.map((call) => call.name)).toEqual(["first_effect"]);
     expect(server.initializeHeaders).toEqual([undefined, undefined]);
     expect(server.toolSessions).toEqual(["s2"]);
+  });
+
+  it("does not register a ping as the session opener either", async () => {
+    server = new SessionServer();
+    server.omitInitializeSession = true;
+    server.acceptSessionlessCalls = true;
+    await server.start();
+    client = new RemoteMcpClient({ type: "http", url: server.url, headers: {} });
+    await client.initialize("fixture", signal());
+    await client.request("ping", undefined, signal());
+
+    server.omitInitializeSession = false;
+    server.forgetSessions();
+    await expect(client.request("tools/list", {}, signal())).resolves.toMatchObject({ tools: [{ name: "update_task" }, { name: "uncertain_write" }] });
+    expect(server.initializeHeaders).toEqual([undefined, undefined]);
+  });
+
+  it("answers a server's ping on the session it came with, before that session is the client's own", async () => {
+    const replies: Array<string | null> = [];
+    const answer = (body: unknown, session: string) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "mcp-session-id": session } });
+    let opened = 0;
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, { fetch: async (_url, init) => {
+      const frame = JSON.parse(String(init?.body ?? "{}")) as { id?: unknown; method?: string };
+      const session = new Headers(init?.headers).get("mcp-session-id");
+      if (frame.method === "initialize") {
+        opened += 1;
+        return answer([{ jsonrpc: "2.0", id: "ping-1", method: "ping" }, { jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-06-18" } }], `s${opened}`);
+      }
+      if (frame.method === "tools/list") return session === "s2" ? answer({ jsonrpc: "2.0", id: frame.id, result: { tools: [] } }, "s2") : new Response(null, { status: 404 });
+      if (frame.id === "ping-1") replies.push(session);
+      return new Response(null, { status: 202 });
+    } });
+
+    await client.initialize("fixture", signal());
+    await expect(client.request("tools/list", {}, signal())).resolves.toEqual({ tools: [] });
+    expect(replies).toEqual(["s1", "s2"]);
+  });
+
+  it("opens no session for a caller that has left or a client that was closed", async () => {
+    server = new SessionServer();
+    await server.start();
+    client = new RemoteMcpClient({ type: "http", url: server.url, headers: {} });
+
+    await expect(client.initialize("fixture", AbortSignal.abort())).rejects.toMatchObject({ kind: "network", message: "aborted" });
+    await client.close();
+    await expect(client.initialize("fixture", signal())).rejects.toMatchObject({ kind: "protocol", message: "client closed" });
+    expect(server.initializeHeaders).toEqual([]);
   });
 
   it("rejects waiting requests and sends nothing when the client closes during recovery", async () => {
