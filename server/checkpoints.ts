@@ -874,7 +874,8 @@ export async function snapshot(botId: string, cwd: string, label: string, signal
 }
 
 /** Ahead of a turn: reads the folder into the shadow's index, so the turn's own snapshot finds its files already read.
- * Moves no ref, so the last snapshot stays the newest. Never throws; only a timeout changes anything for later snapshots. */
+ * Moves no ref, so the last snapshot stays the newest. It never holds the folder's own queue (serializeWorktree), so another
+ * bot's turn in the same folder does not wait for it. Never throws; only a timeout changes anything for later snapshots. */
 export async function prime(botId: string, cwd: string, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted || !(await gitAvailable())) return false;
   const folder = usableFolder(botId, cwd);
@@ -884,10 +885,8 @@ export async function prime(botId: string, cwd: string, signal?: AbortSignal): P
   return serialize(shadow, async () => {
     const began = Date.now();
     try {
-      await serializeWorktree(worktree, signal, async () => {
-        await stageWorkTree(worktree, env, await prepare(worktree, env, shadow, signal), signal);
-        await runGit(["write-tree"], worktree, env, signal);
-      });
+      await stageWorkTree(worktree, env, await prepare(worktree, env, shadow, signal), signal);
+      await runGit(["write-tree"], worktree, env, signal);
       return true;
     } catch (e) {
       dropIndexLock(env);
