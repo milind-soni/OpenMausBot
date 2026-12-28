@@ -201,7 +201,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
       live();
       const at = now();
       for (const record of records.slice()) {
-        if (record.startingAt !== undefined || at < record.dueAt || at < (waitUntil.get(record.id) ?? 0)) continue;
+        if (!records.includes(record) || record.startingAt !== undefined || at < record.dueAt || at < (waitUntil.get(record.id) ?? 0)) continue;
         if (deps.busy(record.botId, record.threadId)) { waitUntil.set(record.id, at + BUSY_RETRY_MS); behindChat.add(record.id); continue; }
         behindChat.delete(record.id);
         await startOne(record, at);

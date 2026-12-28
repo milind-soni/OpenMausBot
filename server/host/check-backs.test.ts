@@ -275,6 +275,23 @@ describe("check-backs", () => {
     }
   });
 
+  it("runs nothing for one that is cancelled while an earlier one is still starting", async () => {
+    let started!: () => void;
+    const { h, manager } = harness({ start: (record, prompt) => {
+      h.started.push({ id: record.id, threadId: record.threadId, prompt, origin: record.origin });
+      return new Promise<void>((done) => { started = done; });
+    } });
+    manager.create(asked());
+    const later = manager.create(asked({ threadId: "t2", note: "see if the client replied" }));
+    h.clock += 5 * MIN;
+    const ticking = manager.tick();
+    expect(h.started).toHaveLength(1);
+    if (later.ok) manager.cancel(later.record.id);
+    started();
+    await ticking;
+    expect(h.started).toHaveLength(1);
+  });
+
   it("starts one of two that wait in the same conversation, and the other after that one's turn", async () => {
     const { h, manager } = harness({ start: async (record, prompt) => {
       h.started.push({ id: record.id, threadId: record.threadId, prompt, origin: record.origin });
