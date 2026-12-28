@@ -150,12 +150,19 @@ describe("recall from memory files", () => {
     expect(recallMatchTerm("है")).toBeNull();
     // The small words of a question are not searched, so they do not raise how many matches it needs.
     expect(labels("दिल्ली में कहाँ पर है")).toEqual(["memory/travel.md"]);
-    expect(recallMatchTerm("cafés".normalize("NFD"))).toBe('"café"*');
+    expect(recallMatchTerm("cafés".normalize("NFD"))).toBe(`"${"café".normalize("NFD")}"*`);
+    expect(recallMatchTerm("à".normalize("NFD"))).toBeNull();
+    writeMemoryTopic(BOT, "city.md", `${"서울".normalize("NFD")}\n`);
+    expect(labels(`where is ${"서울".normalize("NFD")}`)).toEqual(["memory/city.md"]);
   });
 
   it("does not take the letters of a word, spread over other words, for the word", () => {
     writeMemoryTopic(BOT, "lunch.md", "आज दाल ली\n");
+    writeMemoryTopic(BOT, "dinner.md", "आज दाल-ली\n");
+    writeMemoryTopic(BOT, "budget.md", "खर्च कम है\n");
     expect(memoryPassages(BOT, "दिल्ली कब")).toEqual([]);
+    // "काम" is not in the note, but "कम", with the same letters, is asked for too.
+    expect(memoryPassages(BOT, "काम कम है").map((p) => p.label)).toEqual(["memory/budget.md"]);
     writeMemoryTopic(BOT, "both.md", "दिल्ली में दाल ली\n");
     expect(memoryPassages(BOT, "दिल्ली कब").map((p) => p.label)).toEqual(["memory/both.md"]);
   });
