@@ -170,7 +170,18 @@ export function createGoalCards(deps: GoalCardDeps) {
     });
   }
 
-  return { start, finish, progress };
+  function retitle(threadId: string, run: LiveGoalRun | undefined): void {
+    if (!run || run.finished) return;
+    const current = store.messagesFor(threadId).find((message: Message) => message.id === run.cardMessageId);
+    if (!current?.goalRun || current.goalRun.status !== "working") return;
+    const goal = redactSecretsInText(run.goal);
+    store.patchMessage(threadId, run.cardMessageId, {
+      text: current.text,
+      goalRun: { ...current.goalRun, goal },
+    });
+  }
+
+  return { start, finish, progress, retitle };
 }
 
 export type GoalCards = ReturnType<typeof createGoalCards>;

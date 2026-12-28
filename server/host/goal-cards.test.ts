@@ -35,3 +35,23 @@ it("leaves the person's line out when the goal ends on a question, however long 
   expect(finished("NEEDS INPUT: Which edition?")).not.toHaveProperty("pushLine");
   expect(finished(`${"Written. ".repeat(80)}\nNEEDS INPUT: Which edition?`)).not.toHaveProperty("pushLine");
 });
+
+it("rewrites a working card's goal text", () => {
+  const lines: Message[] = [];
+  const goals = createGoalCards({
+    store: {
+      appendMessage: (_threadId: string, message: Omit<Message, "id" | "at">) => { const full = { id: "m1", at: 1, ...message } as Message; lines.push(full); return full; },
+      bot: () => scout,
+      messagesFor: () => lines,
+      patchMessage: (_threadId: string, id: string, patch: Partial<Message>) => { Object.assign(lines.find((line) => line.id === id)!, patch); return lines[0]!; },
+    } as never,
+    routines: () => null,
+    notify: () => {},
+    routineSourceOwner: () => null,
+    routineSourceThread: () => null,
+  });
+  const run = goals.start("chat", scout, "Write the brief", "run-1");
+  run.goal = "Ship the brief";
+  goals.retitle("chat", run);
+  expect(lines[0]?.goalRun?.goal).toBe("Ship the brief");
+});

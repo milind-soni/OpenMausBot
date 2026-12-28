@@ -38,6 +38,8 @@ export interface OneOnOneGoalStart {
   runId?: string;
   sendId?: string;
   sender?: Message["sender"];
+  /** The bot started this goal from its own turn: the line is the bot's, and the work is not the person's request. */
+  byBot?: true;
 }
 
 type LiveGoal = {
@@ -203,22 +205,30 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
     }
   }
 
-  /** Appends the person's goal line and its run card, then works until the bot reports an outcome or the turns run out. */
+  /** Appends the goal line and its run card, then works until the bot reports an outcome or the turns run out. */
   function start(botId: string, threadId: string, text: string, options: OneOnOneGoalStart = {}): Message {
     const bot = store.bot(botId);
     if (!bot || !store.taskByThread(botId, threadId)) throw Object.assign(userErrorThrown("serverError.chat.missingConversation"), { status: 404 });
     if (live.has(threadId)) {
       throw Object.assign(userErrorThrown("serverError.goal.alreadyRunning"), { status: 409 });
     }
-    const message = store.appendMessage(threadId, {
-      role: "user",
-      kind: "text",
-      text,
-      channelMode: "goal",
-      origin: options.runId ? "routine" : "client",
-      ...(options.sendId ? { sendId: options.sendId } : {}),
-      ...(options.sender ? { sender: options.sender } : {}),
-    });
+    const message = store.appendMessage(threadId, options.byBot
+      ? {
+        role: "bot",
+        kind: "text",
+        text,
+        channelMode: "goal",
+        from: { botId: bot.id, name: bot.name, color: bot.color },
+      }
+      : {
+        role: "user",
+        kind: "text",
+        text,
+        channelMode: "goal",
+        origin: options.runId ? "routine" : "client",
+        ...(options.sendId ? { sendId: options.sendId } : {}),
+        ...(options.sender ? { sender: options.sender } : {}),
+      });
     store.titleTaskFromFirstMessage(botId, text, threadId);
     const goal: LiveGoal = {
       run: deps.cards.start(threadId, bot, text, options.runId ?? `goal-${Date.now().toString(36)}-${randomUUID()}`),
@@ -226,7 +236,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
       cancelled: false,
     };
     live.set(threadId, goal);
-    const request = { id: message.id, origin: options.runId ? OUTSIDE : workOrigin(message) };
+    const request = { id: message.id, origin: options.runId || options.byBot ? OUTSIDE : workOrigin(message) };
     void runGoalRun({
       run: goal.run,
       coordinator: bot,
@@ -249,7 +259,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
   }
 
   /** Ends the run on its card at once; the turn in flight is the caller's to interrupt. */
-  function stop(threadId: string, outcome: { status: "stopped" | "limit-reached"; detail: string } = { status: "stopped", detail: "Stopped by you." }): boolean {
+  function stop(threadId: string, outcome: { status: "stopped" | "limit-reached" | "completed"; detail: string } = { status: "stopped", detail: "Stopped by you." }): boolean {
     const goal = live.get(threadId);
     if (!goal || goal.cancelled) return false;
     goal.cancelled = true;
@@ -259,12 +269,31 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
     return true;
   }
 
+  function current(threadId: string): LiveGoalRun | undefined {
+    const goal = live.get(threadId);
+    return goal && !goal.cancelled && !goal.run.finished ? goal.run : undefined;
+  }
+
+  function update(threadId: string, text: string): LiveGoalRun {
+    const goal = live.get(threadId);
+    if (!goal || goal.cancelled || goal.run.finished) {
+      throw Object.assign(new Error("no live goal in this conversation. Create one with action create first."), { status: 409 });
+    }
+    goal.run.goal = text;
+    deps.cards.retitle(threadId, goal.run);
+    return goal.run;
+  }
+
+  function complete(threadId: string, detail: string): boolean {
+    return stop(threadId, { status: "completed", detail });
+  }
+
   function isLive(threadId: string, runId: string): boolean {
     const goal = live.get(threadId);
     return Boolean(goal && !goal.cancelled && goal.run.runId === runId);
   }
 
-  return { start, stop, isLive, resume, changed: (threadId: string) => live.get(threadId)?.wake?.() };
+  return { start, stop, update, complete, current, isLive, resume, changed: (threadId: string) => live.get(threadId)?.wake?.() };
 }
 
 export type OneOnOneGoals = ReturnType<typeof createOneOnOneGoals>;
