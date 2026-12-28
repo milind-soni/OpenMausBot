@@ -10,7 +10,7 @@ import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import type { SendTurnInput, StdioMcpSpec } from "../contracts.ts";
 import { SERVER_ENV_PREFIX } from "../mcp-server-env.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
-import { useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { processIsAlive, useCodexTurns } from "../testing/codex-driver-turns.ts";
 import { mountMcpServer } from "./codex-mcp-mount.ts";
 import { flushNativeLogs } from "./native.ts";
 
@@ -97,7 +97,7 @@ describe("the variables of a Codex bot's tool servers", () => {
 
 describe("servers with a long inline program", () => {
   const fx = useCodexTurns();
-  const PROGRAM = `require("node:fs").appendFileSync(process.argv[1], process.argv[2] + ":" + process.env.API_KEY + "\\n");
+  const PROGRAM = `require("node:fs").appendFileSync(process.argv[1], [process.argv[2], process.env.API_KEY, process.pid].join(" ") + "\\n");
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method } = JSON.parse(line);
   if (id === undefined) return;
@@ -115,10 +115,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "long.json");
     await fx.instance.adapter.sendTurn({ threadId: "t-long", text: "go", integrations: { custom: { answers: long("answers"), refuses: long("refuses") } } });
     expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true, mcpFailed: ["refuses"] });
-    expect(readFileSync(starts, "utf8").trim().split("\n").sort()).toEqual(["answers:key-of-answers", "refuses:key-of-refuses"]);
+    const started = readFileSync(starts, "utf8").trim().split("\n").sort().map((line) => line.split(" "));
+    expect(started.map(([name, key]) => [name, key])).toEqual([["answers", "key-of-answers"], ["refuses", "key-of-refuses"]]);
     const config = JSON.parse(readFileSync(dump, "utf8")).calls.find((call: { method: string }) => call.method === "thread/start").params.config;
     for (const name of ["answers", "refuses"]) expect(config[`mcp_servers.${name}.args`].at(-1)).toBe(SPAWNED_PROXIES.mcpStart);
-    await vi.waitFor(() => expect(readdirSync(temp)).toEqual([]), { timeout: 15_000, interval: 50 });
+    await vi.waitFor(() => expect(started.filter(([, , pid]) => processIsAlive(Number(pid)))).toEqual([]), { timeout: 15_000, interval: 50 });
+    // Windows ends a stopped launcher's children with it, before mcp-start.ts can remove its emptied folder: a later start does.
+    expect(readdirSync(temp).flatMap((folder) => readdirSync(join(temp, folder)))).toEqual([]);
+    if (process.platform !== "win32") await vi.waitFor(() => expect(readdirSync(temp)).toEqual([]), { timeout: 15_000, interval: 50 });
   }, 60_000);
 
   it("are the only ones whose OMB_MCP_START_ variables are the app's own", () => {
