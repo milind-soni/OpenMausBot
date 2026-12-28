@@ -131,6 +131,8 @@ export interface AgentCardArgs {
   serverCard?: true;
   /** With `serverCard`: the card is the bot's own suggestion. */
   botSuggestion?: true;
+  /** With `serverCard`: `Message.watchCard`. */
+  watchCard?: string;
   apps?: Pick<ChatApps, "createAppCard" | "recordMcpAppCall">;
   /** The bot's own folders, for a page shown from a folder. */
   folders?: BotFolders;
@@ -160,7 +162,7 @@ export function createAgentCard(args: AgentCardArgs): AgentCardResult | Promise<
   if (input.tool === "show_widget") {
     const widget = canonicalWidget(input);
     if (!widget.ok) return widget;
-    const message = store.appendMessage(threadId, { role: "bot", kind: "widget", text: widget.text, widget: { v: 1, root: widget.root }, ...speakerIn(store, threadId, bot), ...(args.serverCard ? { serverCard: true as const, ...(args.botSuggestion ? { botSuggestion: true as const } : {}) } : {}) });
+    const message = store.appendMessage(threadId, { role: "bot", kind: "widget", text: widget.text, widget: { v: 1, root: widget.root }, ...speakerIn(store, threadId, bot), ...(args.serverCard ? { serverCard: true as const, ...(args.botSuggestion ? { botSuggestion: true as const } : {}), ...(args.watchCard ? { watchCard: args.watchCard } : {}) } : {}) });
     args.authored?.(message.id);
     return { ok: true, messageId: message.id, ...(widget.masked ? { masked: true as const } : {}) };
   }
