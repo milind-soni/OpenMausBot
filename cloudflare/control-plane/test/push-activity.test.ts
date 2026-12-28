@@ -254,10 +254,10 @@ describe("Live Activities and ongoing notifications by push", () => {
     expect(new TextEncoder().encode(providers.apns()[1]!.text).length).toBeLessThan(4_096);
 
     const id = "x".repeat(120);
-    const escaped = { ...asked, botId: id, request: { ...request, threadId: id, requestId: id }, answers: [0, 1, 2].map(() => ({ label: "\\".repeat(60), refusal: false })) };
+    const escaped = { ...asked, botId: id, link: `openmausbot://chat/${id}`, request: { ...request, threadId: id, requestId: id }, answers: [0, 1, 2].map(() => ({ label: "\\".repeat(60), refusal: false })) };
     expect((await push(worker, environment, credential, { token: START_TOKEN, event: "start", alert: true, activity: escaped })).status).toBe(202);
     const trimmed = providers.apns()[2]!.text;
-    expect(new TextEncoder().encode(trimmed).length).toBeLessThan(4_096);
+    expect(new TextEncoder().encode(trimmed).length).toBeLessThanOrEqual(4_096);
     expect(JSON.parse((JSON.parse(trimmed) as { aps: { "content-state": { props: string } } }).aps["content-state"].props)).toMatchObject({ botId: id, ask: "approval", waiting: 1, answers: [] });
 
     const refused = [
