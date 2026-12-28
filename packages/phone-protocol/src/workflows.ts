@@ -247,3 +247,34 @@ export interface ModelReport {
   fingerprint:string;caseCount:number;estimatedUsd:number|null;canRun:boolean;canApply:boolean;canUndo:boolean;
   reason:string;results?:ModelScore[];recommend:boolean;
 }
+
+export interface BatchItem {key:string;kind:"direct"|"agency"|"excluded"|"unknown"}
+export interface BatchRow extends BatchItem {
+  id:string;state:"queued"|"running"|"done"|"failed"|"stopped";label?:string;waitMs:number;runMs:number;
+}
+export interface BatchView {
+  fingerprint:string;canStart:boolean;canStop:boolean;canRetry:boolean;parallel:boolean;reason:string;limit:number;
+  batch?:{id:string;state:"running"|"complete"|"partial"|"stopped"|"failed";slots:1|2;
+    rows:BatchRow[];reservedUsd:number;waitMs:number;runMs:number};
+}
+export type BatchAction="batch"|"start-batch"|"retry-failed"|"stop-batch";
+export interface BatchRequest {
+  origin:WorkflowOrigin;requestId?:string;fingerprint?:string;batchId?:string;items?:BatchItem[];slots?:1|2;
+}
+
+export function parseLeadBatch(text:string,limit:number):BatchItem[]|undefined {
+  const items:BatchItem[]=[],seen=new Set<string>();
+  let bytes=0;
+  for(const line of text.split(/\r?\n/)){
+    if(!line.trim())continue;
+    const parts=line.split(/[,\t]/);
+    const key=parts[0]?.trim(),kind=parts[1]?.trim().toLowerCase();
+    if(!key || parts.length!==2 || key.length>64 || seen.has(key.toLowerCase()) || items.length>=limit ||
+      !(kind==="direct"||kind==="agency"||kind==="excluded"||kind==="unknown"))return;
+    bytes+=new TextEncoder().encode(key).length;
+    if(bytes>1024)return;
+    seen.add(key.toLowerCase());
+    items.push({key,kind});
+  }
+  return items.length?items:undefined;
+}
