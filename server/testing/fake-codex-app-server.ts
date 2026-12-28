@@ -371,6 +371,8 @@ const startStdioMcp = (mount: Record<string, unknown>, handshake: unknown): Prom
   const done = (result: McpStartup) => { clearTimeout(timer); child.kill(); resolve(result); };
   const timer = setTimeout(() => done({ status: "failed", error: "startup timed out" }), 20_000);
   child.on("error", (error) => done({ status: "failed", error: mcpError(error) }));
+  child.on("close", () => done({ status: "failed", error: "connection closed: initialize response" }));
+  child.stdin.on("error", () => {});
   const write = (frame: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
   let pending = "";
   child.stdout.on("data", (chunk) => {

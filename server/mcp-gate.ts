@@ -599,7 +599,9 @@ const upstream: GateUpstream = builtin
       process.stdin.pause();
     },
   })
-  : await createChildUpstream(spec, childEnv, { name: NAME, onLine: fromUpstream, onExit });
+  : await createChildUpstream(spec, childEnv, { name: NAME, onLine: fromUpstream, onExit })
+    // node throws some refusals instead of reporting them on the child, such as an argument longer than the system allows.
+    .catch((error) => fail(`could not start ${spec.command}: ${String(error)}`));
 
 process.on("SIGTERM", () => leave(0));
 process.on("SIGINT", () => leave(0));

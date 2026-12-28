@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SendTurnInput } from "../contracts.ts";
 import * as procs from "../procs.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
-import { longArgsTool } from "../testing/long-args-tool.ts";
+import { longArgsTool, longProgramTool, refusedArgumentTool } from "../testing/long-args-tool.ts";
 import { codexLaunchFailure, codexTurnStart } from "./codex-launch-failed.ts";
 import { codexLaunchesStarting } from "./codex-process.ts";
 
@@ -84,6 +84,19 @@ describe("a Codex launch that throws", () => {
     expect(await seen("b")).not.toBe(first);
     await fx.instance.dispose();
     await vi.waitFor(() => expect(existsSync(first)).toBe(false));
+  });
+
+  it.each([
+    { what: "starts a tool whose program is one argument of 140,000 characters", tool: longProgramTool, status: "ready" },
+    { what: "runs on without a tool that has an argument the system refuses", tool: refusedArgumentTool, status: "failed" },
+  ])("$what", async ({ tool, status }) => {
+    await fx.create({ mode: "happy", environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
+    const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "dump.json");
+    process.env.FAKE_CODEX_MCP_START = "1";
+    const { done, events } = await run({ toolScope: { deny: ["mcp:other:write"] }, integrations: { custom: { long: tool() } } });
+    expect(events.filter((event) => event.type === "runtime.error")).toEqual([]);
+    expect(done).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(dump, "utf8")).mcpStartup.long).toMatchObject({ status });
   });
 });
 

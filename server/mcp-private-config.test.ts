@@ -11,7 +11,7 @@ import { gateServer } from "./mcp-gate-config.ts";
 import { PRIVATE_VALUES_MAX, PRIVATE_VALUE_MAX, joinPrivateValue, movePrivateConfigs, readPrivateConfig, splitPrivateValue, sweepPrivateConfigs } from "./mcp-private-config.ts";
 import { isSecretName } from "./redact.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
-import { LONG_ARGS_SIZE, listedTools, longArgsTool } from "./testing/long-args-tool.ts";
+import { LONG_ARGS_SIZE, LONG_PROGRAM_SIZE, listedTools, longArgsTool, longProgramTool, refusedArgumentTool } from "./testing/long-args-tool.ts";
 
 const GATE = join(dirname(fileURLToPath(import.meta.url)), "mcp-gate.ts");
 const name = (digit: string, kind = "GATE") => `OMB_${kind}_CONFIG_${digit.repeat(64)}`;
@@ -149,5 +149,23 @@ describe("a tool with 200,000 characters of arguments behind the gate", () => {
     expect(moved.files).toHaveLength(1);
     expect(await listedTools(start(moved.heldBy(() => gate(mount))))).toMatchObject(tools);
     expect(readFileSync(moved.files[0]!, "utf8")).toContain("OMB_GATE_UPSTREAM");
+  });
+
+  it("lists its tools when one argument, its program, is 140,000 characters", async () => {
+    const mount = gateServer({ ...input, server: longProgramTool(), configEnvName: name("a") })!;
+    const moved = movePrivateConfigs(mount.env);
+    expect(moved.files).toHaveLength(1);
+    expect(await listedTools(start(moved.heldBy(() => gate(mount))))).toMatchObject([{ name: "probe", description: `size ${LONG_PROGRAM_SIZE}` }]);
+    // The gate's configuration came in one file, and the gate hands the server its program in another.
+    expect(readdirSync(scratch).filter((entry) => entry.startsWith("omb-mcp-start-"))).toHaveLength(1);
+  });
+
+  it("says why a server cannot start when one argument is longer than the system takes", async () => {
+    const mount = gateServer({ ...input, server: refusedArgumentTool(), configEnvName: name("a") })!;
+    const moved = movePrivateConfigs(mount.env);
+    const refused = await listedTools(start(moved.heldBy(() => gate(mount)))).then(() => "", (error: Error) => error.message);
+    // One line with the system's own code: no stack, and none of the argument.
+    expect(refused).toMatch(/^ended with 1: mcp-gate\(long\): could not start .*: Error: spawn [A-Z0-9]+\n$/);
+    expect(refused).not.toContain("xxx");
   });
 });
