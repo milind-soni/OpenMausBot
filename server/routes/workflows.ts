@@ -92,6 +92,9 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
         return json(res,200,{workflows});
       }
       const source = request?.origin ?? deps.store().lookupOrigin(deps.tenant,id!) ?? missing();
+      const runId = request?.origin.kind === "routine" ? request.origin.runId :
+        action === "results" ? key.optional().parse(url.searchParams.get("runId") ?? undefined) : undefined;
+      const resultId = action === "results" ? key.optional().parse(url.searchParams.get("resultId") ?? undefined) : undefined;
       if (!deps.resolve(auth,source)) missing();
       const spend = auth.scopes.includes("admin") && !(auth.kind === "loopback" && auth.companionDevice);
       const rows = !teaching && spend && source.kind !== "work" ? await deps.usage() : [];
@@ -136,7 +139,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
           lessons: listLessons(store,teacher,binding.id),
           ...(canEdit && { rule: ruleVersion(store,teacher,binding.id) }),
         }),
-        ...readOutcomes(store,scope,binding,usage,offset,limit,message,visible)};
+        ...readOutcomes(store,scope,binding,usage,offset,limit,{messageId:message,runId,resultId},visible)};
       if (access.evidenceAllowed !== false) for (const result of view.results) {
         const evidence = explainResult(store, access, binding.id, result.id, teacher?.teaching.botId,
           origin => origin.kind !== "work" || (access.source.kind === "work" &&

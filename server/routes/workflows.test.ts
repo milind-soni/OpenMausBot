@@ -52,3 +52,27 @@ it("keeps the usage ledger off client-scoped sessions",async()=>{
   await callRoute(denied,{auth:{kind:"loopback",scopes:["client"],companionDevice:"phone"},method:"POST",path:"/api/workflows",body:{origin:{kind:"routine",routineId:"r"}}});
   expect(read).toBe(false);
 });
+
+it("looks up an authorized historical run or result before slicing the first page", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "workflow-filter-"));
+  const store = createWorkflowStore(join(dir, "workflows.sqlite"));
+  const scope = { tenant: "local", actor: "one", audience: { kind: "private", personKey: "one" } } as const;
+  const origin = { kind: "routine", routineId: "daily" } as const;
+  const runs = Array.from({ length: 55 }, (_, index) => ({
+    id: "run-" + index, routineId: "daily", botId: "bot", status: "completed" as const, createdAt: Date.now() + index,
+  }));
+  const handler = createWorkflowRoutes({ resolve: () => ({ scope, canEdit: true, source: { kind: "routine", runs } }),
+    store: () => store, tenant: scope.tenant, usage: async () => [] });
+  try {
+    const bound = await callRoute(handler, { method: "POST", path: "/api/workflows", auth,
+      body: { origin: { ...origin, runId: "run-0" } } });
+    const view = bound.body as unknown as WorkflowView;
+    expect(view).toMatchObject({ total: 1, results: [{ runId: "run-0" }], summary: { unreviewed: 55 } });
+    const get = async (query: string) => (await callRoute(handler, { method: "GET",
+      path: "/api/workflows/" + view.id + "/results" + query, auth })).body;
+    expect((await get("?runId=run-0&limit=1")).results).toEqual(view.results);
+    expect((await get("?resultId=" + view.results[0].id)).results).toEqual(view.results);
+    expect((await get("?resultId=unknown")).results).toEqual([]);
+    expect((await get("")).results).toHaveLength(50);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});

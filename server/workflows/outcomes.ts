@@ -230,8 +230,11 @@ function view(row: HistoryRow): WorkflowResult {
   return result;
 }
 
+type ResultFilter = { messageId?: string; runId?: string; resultId?: string };
+
 export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding,
-  usage: readonly UsageRow[] = [], offset = 0, limit = 50, messageId?: string, visible?: ReadonlySet<string>): WorkflowResults {
+  usage: readonly UsageRow[] = [], offset = 0, limit = 50,
+  filter: string | ResultFilter = {}, visible?: ReadonlySet<string>): WorkflowResults {
   const { current, rows, hasGaps } = store.transaction((sql, time) => {
     const current = store.requireBinding(scope, binding.id);
     const expired = sql.prepare("DELETE FROM workflow_results WHERE workflowId=? AND at<?").run(binding.id, time - retention);
@@ -261,7 +264,9 @@ export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding
     }
   }
   const start = Math.max(0, offset);
-  const selected = messageId ? rows.filter(row => row.messageId === messageId) : rows;
+  const { messageId, runId, resultId }: ResultFilter = typeof filter === "string" ? { messageId: filter } : filter;
+  const selected = rows.filter(row => (!messageId || row.messageId === messageId) &&
+    (!runId || row.runId === runId) && (!resultId || row.id === resultId));
   return { total: selected.length, summary, results: selected.slice(start, start + Math.max(0, Math.min(50, limit))).map(view) };
 }
 
