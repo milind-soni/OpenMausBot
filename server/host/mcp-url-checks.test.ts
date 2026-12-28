@@ -3,7 +3,7 @@ import { createServer, type IncomingHttpHeaders, type RequestListener, type Serv
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 
 import type { RemoteMcpSpec } from "../contracts.ts";
 import { createMcpUrlChecks, initializeAnswer, RECHECK_AFTER_ENGINE_MS, RECHECK_NOT_MCP_MS, RETRY_LISTED_MS, SAME_OUTAGE_MS, UNREACHABLE, type UrlAnswer } from "./mcp-url-checks.ts";
@@ -383,25 +383,6 @@ it("leaves it out only for the bots it can be judged for, and says so only to th
   expect(told).toHaveLength(1);
   expect(checks.offFor("wiki")).toEqual([PAUL.id]);
   expect(checks.unreachable("wiki")).toBe(true);
-});
-
-it("a message does not wait for a patient try that is still behind other names", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  try {
-    const { checks, down, message, hold } = addressesOf();
-    let finish = () => {};
-    hold(new Promise<void>((resolve) => { finish = resolve; }));
-    down.add(HOST);
-    checks.engineFailed(["wiki"]);
-    const mounted = message();
-    await vi.advanceTimersByTimeAsync(3_500);
-    expect(await mounted).toEqual(["wiki"]);
-    finish();
-    await checks.settled();
-    expect(await message()).toEqual([]);
-  } finally {
-    vi.useRealTimers();
-  }
 });
 
 it("a list that shows it as unreachable has it tried again, at most twice a minute", async () => {

@@ -31,8 +31,6 @@ export const RECHECK_AFTER_ENGINE_MS = 10 * 60_000;
 export const SAME_OUTAGE_MS = 30 * 60_000;
 /** A list that shows a server as unreachable has it tried again, at most this often. */
 export const RETRY_LISTED_MS = 30_000;
-/** A message waits this long for a patient try under way: the try's own 3 s, not one that waits behind other names. */
-const PATIENT_WAIT_MS = 3_500;
 
 type Bot = { id: string; name: string };
 type UrlServer = { url: string; type?: string; headers?: Record<string, string> };
@@ -279,14 +277,11 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
         return (away.has(address) || trying.patient.has(address)) && judged(about, name, server) ? [{ name, server, address }] : [];
       });
       if (!used.length) return;
-      let waited: ReturnType<typeof setTimeout> | undefined;
-      const longEnough = new Promise<void>((resolve) => { waited = setTimeout(resolve, PATIENT_WAIT_MS); });
       await Promise.all(used.map(async ({ name, server, address }) => {
-        if (!away.has(address)) return Promise.race([trying.patient.get(address), longEnough]);
+        if (!away.has(address)) return trying.patient.get(address);
         await tryAddress(name, server, "brief", about);
         if (away.has(address)) void tryAddress(name, server, "patient", about);
       }));
-      clearTimeout(waited);
       const news = used.filter(({ name, address }) => awayFor(about, name) && !offNow(name) && !toldAway.has(address));
       if (!news.length) return;
       for (const { address } of news) toldAway.add(address);

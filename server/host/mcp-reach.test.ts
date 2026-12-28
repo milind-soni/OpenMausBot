@@ -12,20 +12,14 @@ vi.mock("node:net", async (importOriginal) => {
     return Object.assign(new EventEmitter(), { destroy: () => {} });
   } };
 });
-const names = vi.hoisted(() => ({ asked: [] as string[], answer: new Map<string, () => void>() }));
-vi.mock("node:dns/promises", async (importOriginal) => ({
-  ...await importOriginal<typeof import("node:dns/promises")>(),
-  lookup: (host: string) => {
-    names.asked.push(host);
-    return new Promise((resolve) => { names.answer.set(host, () => resolve([{ address: "127.0.0.1", family: 4 }])); });
-  },
-}));
+const names = vi.hoisted(() => ({ lookUp: undefined as unknown as (host: string) => Promise<Array<{ address: string; family: number }>> }));
+vi.mock("./name-lookup.ts", async (importOriginal) => ({ ...await importOriginal<typeof import("./name-lookup.ts")>(), lookUpName: (host: string) => names.lookUp(host) }));
+const { NameLookupUnavailable } = await import("./name-lookup.ts");
 const { connects, opens } = await import("./mcp-reach.ts");
 
 const servers: Server[] = [];
 afterEach(async () => {
   net.silent = net.tries = 0;
-  names.asked.length = 0;
   vi.useRealTimers();
   await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))));
 });
@@ -84,24 +78,14 @@ it("tries briefly once", async () => {
   expect(net.tries).toBe(1);
 });
 
-it("looks up one name at a time however many hang, and once for all tries of it; the others get their turn and their full time", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearInterval", "setImmediate"] });
-  const port = new URL(await listen()).port, url = (host: string) => `http://${host}.example.test:${port}/mcp`;
-  const [gone, slow, fine] = ["gone", "slow", "fine"].map(url) as [string, string, string];
-  const verdicts: Record<string, boolean> = {};
-  const patient = [gone, slow, fine].map((each) => connects(each, true).then((open) => { verdicts[each] = open; }));
-  const brief = Promise.all([connects(gone, false), connects(fine, false)]);
-  await vi.advanceTimersByTimeAsync(400);
-  expect(await brief).toEqual([false, false]);
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(names.asked).toEqual(["gone.example.test"]);
-  expect(verdicts, "a name still waiting is not judged").toEqual({ [gone]: false });
-  names.answer.get("gone.example.test")!();
-  await vi.waitFor(() => expect(names.asked).toEqual(["gone.example.test", "slow.example.test"]));
-  names.answer.get("slow.example.test")!();
-  await vi.waitFor(() => expect(names.asked).toHaveLength(3));
-  names.answer.get("fine.example.test")!();
-  await vi.waitFor(() => expect(verdicts).toEqual({ [gone]: false, [slow]: true, [fine]: true }));
-  vi.useRealTimers();
-  await Promise.all(patient);
+it("finds a server by its name, none where the name has no address or no answer, and can't tell without a lookup", async () => {
+  const named = (await listen()).replace("127.0.0.1", "wiki.example.test");
+  names.lookUp = async () => [{ address: "127.0.0.1", family: 4 }];
+  expect(await opens(named, 10_000)).toBe(true);
+  names.lookUp = async () => { throw new Error("No address for this name (ENOTFOUND)."); };
+  expect(await opens(named, 10_000)).toBe(false);
+  names.lookUp = () => new Promise(() => {});
+  expect(await opens(named, 100)).toBe(false);
+  names.lookUp = async () => { throw new NameLookupUnavailable(); };
+  await expect(connects(named, true)).rejects.toThrow(NameLookupUnavailable);
 });
