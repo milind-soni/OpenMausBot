@@ -2,6 +2,7 @@
 import { Menu, app } from "electron";
 import nativeText from "./native-text.cjs";
 import { menuPage } from "./place-page.mjs";
+import { isChatBubblePage } from "./chat-bubble.mjs";
 
 const role = (t, name, key, params) => ({ role: name, label: t(key, params) });
 
@@ -14,8 +15,9 @@ const PAGE_COMMANDS = {
   forceReload: { accelerator: () => "Shift+CmdOrCtrl+R", owner: true, act: (page) => page.reloadIgnoringCache() },
   toggleDevTools: { accelerator: (isMac) => (isMac ? "Alt+Command+I" : "Ctrl+Shift+I"), owner: true, act: (page) => page.toggleDevTools() },
   resetZoom: { accelerator: () => "CommandOrControl+0", owner: false, act: (page) => { page.zoomLevel = 0; } },
-  zoomIn: { accelerator: () => "CommandOrControl+Plus", owner: false, act: (page) => { page.zoomLevel += 0.5; } },
-  zoomOut: { accelerator: () => "CommandOrControl+-", owner: false, act: (page) => { page.zoomLevel -= 0.5; } },
+  // The chat bubble has a fixed size: zoomed, its hide button falls outside it.
+  zoomIn: { accelerator: () => "CommandOrControl+Plus", owner: false, act: (page) => { if (!isChatBubblePage(page)) page.zoomLevel += 0.5; } },
+  zoomOut: { accelerator: () => "CommandOrControl+-", owner: false, act: (page) => { if (!isChatBubblePage(page)) page.zoomLevel -= 0.5; } },
 };
 const pageCommand = (t, name, key, isMac) => {
   const { accelerator, owner, act } = PAGE_COMMANDS[name];
@@ -132,8 +134,10 @@ const serverRows = (places, folders, how) => {
  *   menu on macOS and the File menu elsewhere; absent when this build cannot add a login item.
  * @param {{ enabled: boolean, onOpen: () => void, onReload: () => void } | null} [input.settingsFile] Open Settings File and
  *   Reload Settings, beside Settings… on macOS and in the File menu elsewhere; off unless This computer is on screen.
+ * @param {{ checked: boolean, onToggle: (on: boolean) => void } | null} [input.chatBubble] Chat Bubble, at the end of the
+ *   Window menu: the small window that stays on top of other apps.
  */
-export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, places = null, home = null, localPlace = true, openAtLogin = null, settingsFile = null, pointAt = null, t = nativeText.englishText.t }) {
+export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, places = null, home = null, localPlace = true, openAtLogin = null, settingsFile = null, pointAt = null, chatBubble = null, t = nativeText.englishText.t }) {
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
   const saved = (id) => environments.find((e) => e.id === id) ?? null;
@@ -190,6 +194,8 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
   const roleFile = !isMac && openAtLogin ? { ...roles.file, submenu: [...atLogin, { type: "separator" }, role(t, "quit", "native.role.quit")] } : roles.file;
   const file = !isMac && fileItems.length ? { ...roleFile, submenu: [...fileItems, { type: "separator" }, ...roleFile.submenu] } : roleFile;
   if (!isMac) file.submenu.push({ ...settings, visible: false });
+  const window = chatBubble ? { ...roles.window, submenu: [...roles.window.submenu, { type: "separator" },
+    { id: "chat-bubble", label: t("native.menu.chatBubble"), type: "checkbox", checked: chatBubble.checked, click: () => chatBubble.onToggle(!chatBubble.checked) }] } : roles.window;
   const appMenu = {
     label: app.name,
     submenu: [
@@ -213,7 +219,7 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
     roles.edit,
     ...(home && !others.length ? [] : [server]),
     roles.view,
-    roles.window,
+    window,
   ];
   return Menu.buildFromTemplate(template);
 }

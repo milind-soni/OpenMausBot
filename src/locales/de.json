@@ -6027,6 +6027,8 @@
   "places.health.offlineSeen": "Offline · zuletzt gesehen {when}",
   "places.health.signedOut": "Abgemeldet. Öffne {name}, um dich wieder anzumelden.",
   "places.health.outdated": "Braucht ein Update, um seine Bots hier zu zeigen. Öffne Geräte, um {name} zu aktualisieren.",
+  "native.menu.chatBubble": "Chat-Blase",
+  "native.bubble.hide": "Blase ausblenden",
   "browser.extensions.pin": "{name} an die Symbolleiste anheften",
   "browser.extensions.unpin": "{name} von der Symbolleiste lösen",
   "browser.extensions.pinned": "Angeheftete Erweiterungen",

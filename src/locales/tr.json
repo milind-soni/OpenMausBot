@@ -14363,6 +14363,8 @@
   "media.moreAria": "{name} için diğer",
   "media.zoomReset": "Yakınlaştırma %{zoom}: sığdırmaya dön",
   "media.loadFailed": "Görüntüleyici yüklenmedi. Kapatıp yeniden deneyin.",
+  "native.menu.chatBubble": "Sohbet Balonu",
+  "native.bubble.hide": "Balonu gizle",
   "edgePull.keepOpen.left": "Kenar çubuğunu açık tut",
   "browser.extensions.pin": "{name} uzantısını araç çubuğuna sabitle",
   "browser.extensions.unpin": "{name} uzantısını araç çubuğundan kaldır",

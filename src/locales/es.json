@@ -8303,6 +8303,8 @@
   "media.moreAria": "Más para {name}",
   "media.zoomReset": "Zoom {zoom} %: volver a ajustar",
   "media.loadFailed": "El visor no se cargó. Ciérralo y vuelve a intentarlo.",
+  "native.menu.chatBubble": "Burbuja de chat",
+  "native.bubble.hide": "Ocultar burbuja",
   "edgePull.keepOpen.left": "Mantener abierta la barra lateral",
   "browser.extensions.pin": "Fijar {name} en la barra de herramientas",
   "browser.extensions.unpin": "Dejar de fijar {name} en la barra de herramientas",
