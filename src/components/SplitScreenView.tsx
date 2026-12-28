@@ -6,6 +6,7 @@ import { QuickActionsInMenuContext } from "@/components/message-menu";
 import { RoomAudienceMark, sharedDepartmentName, TeamOwnHelperHeader, TeamPrivateHeader, TeamSharedHeader } from "@/components/TeamPrivateChatsLine";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
+import { listenLiveFrames } from "@/lib/live-events";
 import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { subscribeSplitScreenThread, useSplitScreenStore, type SplitScreenThread } from "@/lib/split-screen-store";
@@ -29,6 +30,7 @@ interface PaneState {
   threadId: string;
   messages: Message[];
   activeLeafId: string | null;
+  hasMore: boolean;
   loading: boolean;
   loadFailed: boolean;
 }
@@ -52,10 +54,12 @@ function resolveThreadOwner(
 }
 
 function usePaneMessages(threadId: string, retryKey: number): PaneState {
+  const [reloadKey, setReloadKey] = useState(0);
   const [state, setState] = useState<PaneState>({
     threadId,
     messages: [],
     activeLeafId: null,
+    hasMore: false,
     loading: true,
     loadFailed: false,
   });
@@ -63,18 +67,40 @@ function usePaneMessages(threadId: string, retryKey: number): PaneState {
   useEffect(() => {
     let cancelled = false;
     let hadPage = false;
-    setState({ threadId, messages: [], activeLeafId: null, loading: true, loadFailed: false });
+    let initialLeafSet = false;
+    let loadingHistory = true;
+    let seq = 0;
+    let explicitActiveAfter: number | null = null;
+    const pendingPatches = new Map<string, Message>();
+    const pendingAppends: Array<{ seq: number; message: Message }> = [];
+
+    setState({ threadId, messages: [], activeLeafId: null, hasMore: false, loading: true, loadFailed: false });
+
+    const unsubMissed = listenLiveFrames({
+      onFrame: () => {},
+      onMissedFrames: () => {
+        if (!cancelled) setReloadKey((k) => k + 1);
+      },
+    });
 
     const unsubscribe = subscribeSplitScreenThread(threadId, (event) => {
       if (cancelled) return;
       if (event.kind === "active") {
+        explicitActiveAfter = ++seq;
         setState((prev) => prev.threadId === threadId ? { ...prev, activeLeafId: event.activeLeafId } : prev);
         return;
+      }
+      const eventSeq = ++seq;
+      if (!event.patch && !initialLeafSet) {
+        pendingAppends.push({ seq: eventSeq, message: event.message });
       }
       setState((prev) => {
         if (prev.threadId !== threadId) return prev;
         const exists = prev.messages.some((m) => m.id === event.message.id);
-        if (event.patch && !exists) return prev;
+        if (event.patch && !exists) {
+          if (loadingHistory) pendingPatches.set(event.message.id, event.message);
+          return prev;
+        }
         const messages = exists
           ? prev.messages.map((m) => m.id === event.message.id ? event.message : m)
           : [...prev.messages, event.message];
@@ -90,38 +116,65 @@ function usePaneMessages(threadId: string, retryKey: number): PaneState {
         for await (const loaded of threadPagesNewestFirst(threadId)) {
           if (cancelled) return;
           hadPage = true;
+          const establishingLeaf = !initialLeafSet;
+          initialLeafSet = true;
           setState((prev) => {
             if (prev.threadId !== threadId) return prev;
             const live = new Map(prev.messages.map((m) => [m.id, m]));
             const seen = new Set(loaded.messages.map((m) => m.id));
             const messages = [
-              ...loaded.messages.map((m) => live.get(m.id) ?? m),
+              ...loaded.messages.map((m) => {
+                const patched = pendingPatches.get(m.id);
+                if (patched) {
+                  pendingPatches.delete(m.id);
+                  return patched;
+                }
+                return live.get(m.id) ?? m;
+              }),
               ...prev.messages.filter((m) => !seen.has(m.id)),
             ];
+            let activeLeafId = prev.activeLeafId ?? loaded.activeLeafId;
+            if (establishingLeaf) {
+              for (const entry of pendingAppends) {
+                if (explicitActiveAfter !== null && entry.seq <= explicitActiveAfter) continue;
+                if ((entry.message.parentId ?? null) === activeLeafId) {
+                  activeLeafId = entry.message.id;
+                }
+              }
+              pendingAppends.length = 0;
+            }
             return {
               threadId,
               messages,
-              activeLeafId: prev.activeLeafId ?? loaded.activeLeafId,
+              activeLeafId,
+              hasMore: loaded.hasMore,
               loading: false,
               loadFailed: false,
             };
           });
         }
+        loadingHistory = false;
+        pendingPatches.clear();
         if (!cancelled && !hadPage) {
-          setState((prev) => prev.threadId === threadId ? { ...prev, loading: false, loadFailed: false } : prev);
+          setState((prev) => prev.threadId === threadId ? { ...prev, loading: false, loadFailed: false, hasMore: false } : prev);
         }
       } catch {
-        if (!cancelled && !hadPage) {
-          setState((prev) => prev.threadId === threadId ? { ...prev, loading: false, loadFailed: true } : prev);
+        loadingHistory = false;
+        pendingPatches.clear();
+        if (!cancelled) {
+          setState((prev) => prev.threadId === threadId
+            ? { ...prev, loading: false, loadFailed: true, hasMore: hadPage ? true : false }
+            : prev);
         }
       }
     })();
 
     return () => {
       cancelled = true;
+      unsubMissed();
       unsubscribe();
     };
-  }, [threadId, retryKey]);
+  }, [threadId, retryKey, reloadKey]);
 
   return state;
 }
@@ -155,7 +208,7 @@ function SplitScreenPane({
         ...(botTask ? currentTaskBot(bot, thread.threadId) : { ...bot, threadId: thread.threadId }),
         messages: pane.messages,
         activeLeafId: pane.activeLeafId,
-        hasMore: false,
+        hasMore: pane.hasMore,
       }
     : null;
   const openedGroup: Group | null = group
@@ -163,7 +216,7 @@ function SplitScreenPane({
         ...group,
         threadId: thread.threadId,
         messages: pane.messages,
-        hasMore: false,
+        hasMore: pane.hasMore,
         working: groupTask?.working ?? false,
         busyBotId: groupTask?.busyBotId ?? null,
         pinnedCwd: groupTask?.pinnedCwd,
@@ -210,8 +263,8 @@ function SplitScreenPane({
       <div className="min-h-0 flex-1 overflow-hidden">
         {pane.loading ? (
           <p className="p-4 text-sm text-ink-secondary">{t("chat.loadingFork")}</p>
-        ) : pane.loadFailed ? (
-          <div className="flex items-center gap-3 p-4 text-sm text-ink-secondary">
+        ) : pane.loadFailed && pane.messages.length === 0 ? (
+          <div role="alert" className="flex items-center gap-3 p-4 text-sm text-ink-secondary">
             <span>{t("chat.forkUnavailable")}</span>
             <button
               type="button"
@@ -222,15 +275,31 @@ function SplitScreenPane({
             </button>
           </div>
         ) : (
-          <QuickActionsInMenuContext value={true}>
-            {openedBot ? (
-              <ChatView key={thread.threadId} bot={openedBot} inForkPanel />
-            ) : openedGroup ? (
-              <GroupView key={thread.threadId} group={openedGroup} inForkPanel />
-            ) : (
-              <p className="p-4 text-sm text-ink-secondary">{t("chat.forkUnavailable")}</p>
+          <div className="flex h-full min-h-0 flex-col">
+            {pane.loadFailed && (
+              <div role="alert" className="flex shrink-0 items-center justify-between gap-3 border-b border-hairline bg-control px-3 py-1.5 text-xs text-ink-secondary">
+                <span>{t("chat.forkUnavailable")}</span>
+                <button
+                  type="button"
+                  className="rounded px-2 py-0.5 text-ink hover:bg-raised"
+                  onClick={() => setRetryKey((k) => k + 1)}
+                >
+                  {t("chat.retry")}
+                </button>
+              </div>
             )}
-          </QuickActionsInMenuContext>
+            <div className="min-h-0 flex-1">
+              <QuickActionsInMenuContext value={true}>
+                {openedBot ? (
+                  <ChatView key={thread.threadId} bot={openedBot} inForkPanel />
+                ) : openedGroup ? (
+                  <GroupView key={thread.threadId} group={openedGroup} inForkPanel />
+                ) : (
+                  <p className="p-4 text-sm text-ink-secondary">{t("chat.forkUnavailable")}</p>
+                )}
+              </QuickActionsInMenuContext>
+            </div>
+          </div>
         )}
       </div>
     </section>
@@ -286,6 +355,7 @@ export function SplitScreenView({ left, right, onClose, onSwap, onOpenThread }: 
       <div className={cn("flex flex-1 min-h-0 overflow-hidden", horizontal ? "flex-row" : "flex-col")}>
         {left && (
           <SplitScreenPane
+            key={`${left.botId}:${left.threadId}`}
             thread={left}
             sideLabel={t("splitScreen.left")}
             className={horizontal ? "border-r border-hairline" : "border-b border-hairline"}
@@ -294,6 +364,7 @@ export function SplitScreenView({ left, right, onClose, onSwap, onOpenThread }: 
         )}
         {right && (
           <SplitScreenPane
+            key={`${right.botId}:${right.threadId}`}
             thread={right}
             sideLabel={t("splitScreen.right")}
             onOpenThread={onOpenThread}

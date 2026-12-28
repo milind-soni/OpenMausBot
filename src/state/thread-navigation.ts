@@ -27,7 +27,12 @@ export function visibleNotificationThread(
   state: NotificationRoutingState & Pick<AppState, "activeView" | "selectedId" | "forkPanel"> & Partial<Pick<AppState, "config" | "skillsFinder">>,
   threadId?: string,
 ): string | null {
-  if (state.skillsFinder || useSplitScreenStore.getState().isActive()) return null;
+  if (state.skillsFinder) return null;
+  const split = useSplitScreenStore.getState();
+  if (split.isActive()) {
+    if (!threadId) return null;
+    return split.left?.threadId === threadId || split.right?.threadId === threadId ? threadId : null;
+  }
   if (threadId && state.forkPanel?.threadId === threadId) return threadId;
   if (state.activeView !== "chat") return null;
   const room = state.groups.find((candidate) => candidate.id === state.selectedId);
