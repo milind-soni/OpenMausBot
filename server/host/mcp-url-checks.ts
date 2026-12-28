@@ -295,7 +295,8 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
       await Promise.all(used.map(async ({ name, server, address }) => {
         if (!away.has(address)) return trying.patient.get(address);
         await tryAddress(name, server, "brief", about);
-        if (away.has(address)) void tryAddress(name, server, "patient", about);
+        const still = serverOf(name);
+        if (still && addressOf(still) === address && away.has(address)) void tryAddress(name, still, "patient", about);
       }));
       const news = used.filter(({ name, address }) => awayFor(about, name) && !offNow(name) && !toldAway.has(address));
       if (!news.length) return;

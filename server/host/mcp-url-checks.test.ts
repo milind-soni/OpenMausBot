@@ -234,6 +234,20 @@ it("tells them too when an address that is back turns out to be no MCP endpoint,
   expect(reach.slice(3)).toEqual([[]]);
 });
 
+it("contacts no address again whose server was removed, blocked or moved during the brief try", async () => {
+  for (const change of [(all: Record<string, RemoteMcpSpec>) => { delete all.wiki; }, (all: Record<string, RemoteMcpSpec>) => { all.wiki = at("https://moved.example.test/"); }]) {
+    const { all, checks, down, tries, told, message, beforeTry } = addressesOf();
+    down.add(HOST);
+    checks.checkAll();
+    await checks.settled();
+    beforeTry((patient) => { if (!patient) change(all); });
+    await message();
+    await checks.settled();
+    expect(tries).toEqual([`patient ${HOST}`, `brief ${HOST}`]);
+    expect(told).toEqual([]);
+  }
+});
+
 it("takes no name for a URL server that isn't one, not even one every object has", async () => {
   const { checks, tries, told } = addressesOf();
   expect(checks.offFor("constructor")).toEqual([]);
