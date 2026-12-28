@@ -25,6 +25,13 @@ describe("table data", () => {
     expect(tableRowOrder(rows, " b ", null)).toEqual([1]);
     expect(tableRowOrder(rows, "", null)).toEqual([0, 1, 2, 3, 4]);
   });
+  it("sorts prices, grouped thousands and percentages by their value", () => {
+    const sorted = (cells: string[], descending = false) => tableRowOrder(cells.map((cell) => [cell]), "", { column: 0, descending }).map((index) => cells[index]);
+    expect(sorted(["$1,200", "$900", "$15", "$2,500.50"])).toEqual(["$15", "$900", "$1,200", "$2,500.50"]);
+    expect(sorted(["1,200", "900", "", "15"], true)).toEqual(["1,200", "900", "15", ""]);
+    expect(sorted(["3%", "-5%", "-10%", "0.5%"])).toEqual(["-10%", "-5%", "0.5%", "3%"]);
+    expect(sorted(["Item 10", "Item 2"])).toEqual(["Item 2", "Item 10"]);
+  });
   it("exports all results with quoting and spreadsheet formula escaping", () => {
     const rows = Array.from({ length: 2000 }, (_, i) => [String(i), i === 1999 ? '=HYPERLINK("bad")' : "A,B"]);
     const exported = parseTableFile(tableCsv(["ID", "Value"], rows), ",");
