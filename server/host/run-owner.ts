@@ -5,6 +5,7 @@
 // bot's own work, an app's or the API's line) is nobody's: anyone who may chat there stops it, and a person's line waits
 // only until it ends. A private chat, a personal install and a My Cloud have one person, so nothing here applies there.
 import type { ResolvedSender, WireTask } from "../../shared/wire.ts";
+import type { HandoffView } from "../coordinator.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { shownPersonName } from "../../shared/bot-owner.ts";
 import type { WorkOrigin } from "../peer-provenance.ts";
@@ -68,6 +69,11 @@ function linePerson(line: Line | undefined): RunAsker {
   return person && PERSON.test(person) ? { person, name: line.sender!.name } : null;
 }
 
+function handedAsker(origin: WorkOrigin | undefined): RunAsker {
+  const person = origin?.kind === "user" ? origin.person : undefined;
+  return person ? { person, name: person } : null;
+}
+
 export interface RunOwnersDeps {
   /** More than one person reads this conversation: a Team Cloud conversation that is not someone's private one. */
   shared(threadId: string): boolean;
@@ -93,10 +99,12 @@ export function createRunOwners(deps: RunOwnersDeps) {
     if (deps.isRoom(threadId)) return lineAsker(threadId, deps.roomRequestMessageId(threadId));
     const request = deps.directRequest(threadId);
     if (!request || request.stopped || request.automation !== undefined) return null;
-    const own = lineAsker(threadId, request.messageId);
-    if (own) return own;
-    const handedFor = request.origin?.kind === "user" ? request.origin.person : undefined;
-    return handedFor ? { person: handedFor, name: handedFor } : null;
+    return lineAsker(threadId, request.messageId) ?? handedAsker(request.origin);
+  };
+  const onlyAskerStops = (threadId: string, askedBy: () => RunAsker, by: Actor): string | null => {
+    const shared = deps.shared(threadId);
+    const owner = shared ? askedBy() : null;
+    return mayStop({ shared, asker: owner, by }) ? null : serverLine(deps.language(threadId), "server.runOwner.onlyAskerStops", { name: owner!.name });
   };
 
   return {
@@ -117,11 +125,11 @@ export function createRunOwners(deps: RunOwnersDeps) {
       return arrivalDecision({ shared: true, asker: asker(threadId), from: ownLine ? sender?.id : undefined });
     },
     /** The sentence someone who may not stop this conversation's run reads, or null when they may. */
-    stopRefusal(threadId: string, by: Actor): string | null {
-      const shared = deps.shared(threadId);
-      const owner = shared ? asker(threadId) : null;
-      return mayStop({ shared, asker: owner, by }) ? null : serverLine(deps.language(threadId), "server.runOwner.onlyAskerStops", { name: owner!.name });
-    },
+    stopRefusal: (threadId: string, by: Actor) => onlyAskerStops(threadId, () => asker(threadId), by),
+    /** The same for work `request` handed on from this conversation: its own asker's, whoever's request runs here now. A
+     * request that keeps no person (a group chat's) is the conversation's running one. */
+    workStopRefusal: (threadId: string, request: Pick<HandoffView, "threadId" | "sourceMessageId" | "origin"> | undefined, by: Actor) =>
+      onlyAskerStops(threadId, () => named(request ? lineAsker(request.threadId, request.sourceMessageId) ?? handedAsker(request.origin) : null) ?? asker(threadId), by),
     /** Where several read, the running request's asker: their own line added to it goes ahead of everyone else's waiting
      * lines, as it does in a private chat. */
     askerFirst(threadId: string): string | undefined {

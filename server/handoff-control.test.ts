@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CoordinateBotsCall, CoordinatorHost, HandoffView, HostTurnResult, RoomAddress } from "./coordinator.ts";
 import { createHandoffControl, type HandoffControlAnswer } from "./handoff-control.ts";
+import { redactSecretsInText } from "./redact.ts";
 import { RuntimeCoordinator } from "./runtime-coordinator.ts";
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -40,10 +41,14 @@ function world(script: Script = () => undefined) {
   let handle = createHandoffControl();
   let afterEnqueue: ((requestId: string) => HandoffControlAnswer | undefined) | undefined;
   let beforeEnqueue: (() => void) | undefined;
+  let onTheWay = (text: string) => text;
+  const askedByAnother = new Map<string, string>(), elsewhere = new Set<string>();
   const deps = () => ({
     outside: (threadId: string) => outsideThreads.has(threadId) ? "outside work stays here" : undefined,
     node: (id: string) => coordinator.node(id),
     name: (botId: string) => botId === "builder" ? "Builder" : undefined,
+    notTheirs: (_fromThreadId: string, request: HandoffView | undefined) => request && askedByAnother.get(request.id),
+    elsewhere: (botId: string) => elsewhere.has(botId),
     stop: (id: string) => coordinator.stopHandoff(id),
     openIn: (threadId: string) => coordinator.inThread(threadId, { open: true }),
     followUp: async (call: CoordinateBotsCall): Promise<HandoffControlAnswer> => {
@@ -52,7 +57,7 @@ function world(script: Script = () => undefined) {
       beforeEnqueue?.();
       const target = call.botIds[0] === tester.botId ? tester : builder;
       try {
-        const { node } = coordinator.enqueue(chief, generation, undefined, { botId: target.botId, threadId: call.thread }, call.message, { rework: true });
+        const { node } = coordinator.enqueue(chief, generation, undefined, { botId: target.botId, threadId: call.thread }, onTheWay(call.message), { rework: true });
         return afterEnqueue?.(node.id) ?? { status: 200, body: { receipts: [{ botId: target.botId, outcome: "queued", requestId: node.id }] } };
       } catch (error) {
         return { status: 409, body: { error: (error as Error).message } };
@@ -70,7 +75,10 @@ function world(script: Script = () => undefined) {
   };
   return { coordinator, runs, held, followUps, send, control, asChief, personAsks, markOutside: (threadId: string) => outsideThreads.add(threadId),
     restartControl: () => { handle = createHandoffControl(); },
-    failBeforeEnqueue: (error: Error | undefined) => { beforeEnqueue = error ? () => { throw error; } : undefined; },
+    askedByAnother: (requestId: string, refusal: string) => askedByAnother.set(requestId, refusal),
+    runsElsewhere: (botId: string) => elsewhere.add(botId),
+    maskSecretsOnTheWay: () => { onTheWay = redactSecretsInText; },
+    failBeforeEnqueue: (error: Error | undefined, meanwhile?: () => void) => { beforeEnqueue = error ? () => { meanwhile?.(); throw error; } : undefined; },
     failAfterEnqueue: (answer: HandoffControlAnswer | undefined) => { afterEnqueue = answer ? () => answer : undefined; } };
 }
 
@@ -120,6 +128,30 @@ describe("handoff control: stop", () => {
     expect((await w.control({ action: "stop", id: deeper.id, senderId: builder.botId, fromThreadId: builder.threadId })).status).toBe(200);
     expect(w.coordinator.node(deeper.id)?.status).toBe("cancelled");
     expect(w.coordinator.node(b.id)?.status).toBe("running");
+  });
+
+  it("leaves unfinished work of someone else's request alone, in the words their Stop would read", async () => {
+    const w = world(() => "hold");
+    const b = w.send(builder, "Build it");
+    w.coordinator.tick();
+    w.askedByAnother("gen-1", "Only Priya or an admin can stop this.");
+    expect(await w.asChief("stop", b.id)).toEqual({ status: 403, body: { error: "Only Priya or an admin can stop this." } });
+    expect(w.coordinator.node(b.id)?.status).toBe("running");
+    expect(w.runs[0]!.signal.aborted).toBe(false);
+    w.held.get(b.id)!({ ok: true, text: "built" });
+    await flush(); await flush();
+    expect(await w.asChief("stop", b.id)).toEqual({ status: 200, body: { outcome: "already-ended", status: "completed" } });
+  });
+
+  it("says that work already started on a server that takes no stop goes on there, and not so of work that never left", async () => {
+    const w = world(() => "hold");
+    w.runsElsewhere(builder.botId); w.runsElsewhere(tester.botId);
+    const waiting = w.send(builder, "Build it");
+    expect((await w.asChief("stop", waiting.id)).body).toEqual({ outcome: "stopped", status: "cancelled" });
+    const started = w.send(tester, "Test it");
+    w.coordinator.tick();
+    expect((await w.asChief("stop", started.id)).body).toEqual({ outcome: "stopped", status: "cancelled", goesOnElsewhere: true });
+    expect((await w.asChief("stop", started.id)).body).toEqual({ outcome: "already-ended", status: "cancelled" });
   });
 
   it("refuses every action from a conversation an outside event drove, before it reads the hand-off", async () => {
@@ -224,6 +256,31 @@ describe("handoff control: continue", () => {
     expect(failed).toEqual({ status: 502, body: { error: "the follow-up was not sent (registry save failed); try again" } });
     w.failBeforeEnqueue(undefined);
     expect((await w.asChief("continue", t.id, "Test CSV")).status).toBe(200);
+  });
+
+  it("takes no other work that reached the thread meanwhile for a follow-up that was not sent", async () => {
+    const w = world(node => node.text === "Test it" ? undefined : "hold");
+    const t = w.send(tester, "Test it");
+    w.coordinator.tick(); await flush();
+    const elsewhere: RoomAddress = { botId: "builder", threadId: "builder-chat" };
+    w.coordinator.beginTurn({ id: "gen-b", address: elsewhere, brief: "Ship it", level: "ask", origin: { kind: "user", request: "Ship it" } });
+    w.failBeforeEnqueue(new Error("registry save failed"), () => {
+      w.coordinator.enqueue(chief, "gen-1", undefined, tester, "Test the login", { rework: true });
+      w.coordinator.enqueue(elsewhere, "gen-b", undefined, tester, "Test CSV", {});
+    });
+    expect(await w.asChief("continue", t.id, "Test CSV")).toEqual({ status: 502, body: { error: "the follow-up was not sent (registry save failed); try again" } });
+  });
+
+  it("knows an accepted follow-up when a secret in its words was masked on the way", async () => {
+    const w = world(node => node.text === "Test it" ? undefined : "hold");
+    const t = w.send(tester, "Test it");
+    w.coordinator.tick(); await flush();
+    w.maskSecretsOnTheWay();
+    w.failAfterEnqueue({ status: 409, body: { error: "could not reopen the thread" } });
+    const answer = await w.asChief("continue", t.id, `Test the login with ghp_${"a1B2c3D4e5F6g7H8i9J0".repeat(2).slice(0, 36)}`);
+    expect(answer.status).toBe(200);
+    const accepted = (answer.body.receipts as Array<{ requestId: string }>)[0]!.requestId;
+    expect(w.coordinator.node(accepted)?.text).toMatch(/^Test the login with «redacted/u);
   });
 
   it("reports a follow-up accepted before sending failed, and holds the thread for it", async () => {

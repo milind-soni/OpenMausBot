@@ -131,6 +131,7 @@ const HANDOFF_DONE_WHEN_MAX = 1_000;
 const CHIEF_PROFILE_TARGET = " A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section.";
 const CHIEF_SKILL_ACTION = "teammates";
 const CHIEF_SKILLS_TARGET = " A Chief of Staff may switch teammates' skills in one go (action teammates).";
+const HANDOFF_POINTER = " To stop or continue one, use handoff.";
 const APPLIES_AT_ONCE = " It applies at once, with an Undo where possible: read the result before saying it did.";
 const APPLIES_OUTCOME = APPLIES_AT_ONCE + " It never raises another bot's execution permissions.";
 
@@ -186,12 +187,12 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_room_targets",
-    description: "Discover actual OpenMausBot teammates you can reach, in every department, and rooms. Works in a normal bot conversation too; no room is required. Returns bot and room IDs, roles and working folders, never other conversations' history. Use these bots, not native coding helpers with similar names, when the user asks their team to work together.",
+    description: "OpenMausBot teammates you can reach, in every department, and rooms, from any conversation: bot and room IDs, roles and working folders, never other conversations' history. Use these bots, not native coding helpers with similar names, when the user asks their team to work together.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: "coordinate_bots",
-    description: "Use for work a teammate owns. Ask or assign 1-4 teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. Results return here; end your turn after sending. Check the result against done_when and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them; don't send thanks as work or repeat a refused call unchanged. To amend a job, use its exact thread ID; do not create a new job.",
+    description: "Use for work a teammate owns. Ask or assign 1-4 teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. Results return here; end your turn after sending. Check the result against done_when and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them; don't send thanks as work or repeat a refused call unchanged. To amend a job, use its exact thread ID; do not create a new job." + HANDOFF_POINTER,
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Another room, from list_room_targets." },
       bot_ids: { type: "array", items: { type: "string", description: "A teammate's name, preferred, or its id from list_bots; an id's first 8 characters or more work too." }, minItems: 1, maxItems: 4, uniqueItems: true },
@@ -218,24 +219,24 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "handoff",
-    description: "Use when asked to stop, cancel or halt a hand-off (stop), or to carry on a stopped or finished one (continue, with follow_up).",
+    description: "When asked, stop a hand-off (id from coordinate_bots), or continue a stopped or finished one with follow_up.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       action: { type: "string", enum: ["stop", "continue"] },
-      id: { type: "string" },
+      id: { type: "string", description: "The assignment id: a coordinate_bots receipt's requestId." },
       follow_up: { type: "string", description: "Required for continue: what the teammate does next." },
     }, required: ["action", "id"] },
   },
   {
     name: "list_bots",
     description:
-      "List every other bot (agent) you can contact, in every department, with its department, model and current status. Call this to discover exact teammate IDs before assigning work or asking advice with coordinate_bots.",
+      "List every other bot you can contact, in every department, with its id, department, model and current status. Call this before assigning work or asking advice with coordinate_bots.",
     inputSchema: { type: "object", properties: {} },
   },
   USAGE_LIMITS_TOOL_DEFINITION,
   {
     name: "list_rooms",
     description:
-      "List the shared rooms (team channels) you belong to, with the other members of each. Call this before post_to_room. One-to-one bot channels are never listed; discover individual teammates with list_bots. A room you are in but cannot post into is named without an id, together with the reason, so you can tell the user why.",
+      "The shared rooms (team channels) you belong to, with their other members. Call this before post_to_room. One-to-one channels are never listed; find teammates with list_bots. A room you are in but cannot post into comes without an id, with the reason, so you can tell the user why.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
@@ -959,9 +960,12 @@ function catalogTools(profile: CatalogProfile) {
     (profile.hindsight === true || !HINDSIGHT_TOOL_NAMES.has(tool.name)) && (profile.callPhone === true || !CALL_PHONE_TOOL_NAMES.has(tool.name)) &&
     (profile.meetings === true || (!MEETING_TOOL_NAMES.has(tool.name) && tool.name !== "reset_cloud_computer")) &&
     (profile.skillBurger !== false || !WORKFLOW_TOOL_NAMES.has(tool.name)));
+  const PLACED_TOOLS = profile.room === true
+    ? BOT_SCOPED_TOOLS.map((tool) => ({ ...tool, description: tool.description.replace(HANDOFF_POINTER, "") }))
+    : BOT_SCOPED_TOOLS;
   const AUTHORING_TOOLS = profile.skillAuthoring
-    ? BOT_SCOPED_TOOLS
-    : BOT_SCOPED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));
+    ? PLACED_TOOLS
+    : PLACED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));
   const SHAREABLE_TOOLS = (profile.sharedComputers
     ? AUTHORING_TOOLS
     : AUTHORING_TOOLS.filter((tool) => !SHARED_COMPUTER_TOOL_NAMES.has(tool.name)))

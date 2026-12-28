@@ -104,6 +104,31 @@ describe("who asked", () => {
     expect(owners({ messageId: "m1" }).stopRefusal("t", { person: TOM, admin: false })).toBe("Only Priya or an admin can stop this.");
     expect(owners({ messageId: "m1" }).stopRefusal("t", { person: PRIYA, admin: false })).toBeNull();
   });
+
+  it("leaves work handed on to whoever asked for it, also while someone else's request runs in the conversation", () => {
+    const toms = { person: TOM, admin: false }, priyas = { person: PRIYA, admin: false };
+    const whileTomsRuns = owners({ messageId: "t1", origin: { kind: "user", request: "what is due", person: TOM } });
+    const hers = { threadId: "t", sourceMessageId: "m1" };
+    expect(whileTomsRuns.stopRefusal("t", toms)).toBeNull();
+    expect(whileTomsRuns.workStopRefusal("t", hers, toms)).toBe("Only Priya or an admin can stop this.");
+    expect(whileTomsRuns.workStopRefusal("t", hers, { admin: false })).toBe("Only Priya or an admin can stop this.");
+    expect(whileTomsRuns.workStopRefusal("t", hers, priyas)).toBeNull();
+    expect(whileTomsRuns.workStopRefusal("t", hers, { person: TOM, admin: true })).toBeNull();
+    const handedOnForTom = { threadId: "other", origin: { kind: "user" as const, request: "check the stock", person: TOM } };
+    expect(whileTomsRuns.workStopRefusal("t", handedOnForTom, priyas)).toBe("Only Tom or an admin can stop this.");
+    expect(whileTomsRuns.workStopRefusal("t", handedOnForTom, toms)).toBeNull();
+  });
+
+  it("falls back to the conversation's running request for work whose own request names nobody, and to no one after that", () => {
+    const toms = { person: TOM, admin: false };
+    for (const request of [undefined, { threadId: "t" }, { threadId: "t", origin: { kind: "outside" as const } }]) {
+      expect(owners(undefined, "m1").workStopRefusal("t", request, toms)).toBe("Only Priya or an admin can stop this.");
+      expect(owners(undefined).workStopRefusal("t", request, toms)).toBeNull();
+    }
+    const alone = createRunOwners({ shared: () => false, directRequest: () => ({ messageId: "m1" }), roomRequestMessageId: () => undefined, isRoom: () => false,
+      messages: () => lines, personName: () => undefined, language: () => undefined });
+    expect(alone.workStopRefusal("t", { threadId: "t", sourceMessageId: "m1" }, toms)).toBeNull();
+  });
 });
 
 describe("a route built without the rule", () => {

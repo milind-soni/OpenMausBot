@@ -599,6 +599,10 @@ export class RuntimeCoordinator implements Coordinator {
     return "stopped";
   }
 
+  stoppingOneHandoff(): boolean {
+    return this.stoppingHandoff;
+  }
+
   /** Runs a stop with its cause. A teammate's turn it ends stops that teammate's thread as well (the host's abort handler
    * calls stopAwaitingDirect with no reason), and that is still this stop: a cut the system made (a waiting line going
    * first, a restart, a deleted conversation) is never remembered as the person's stop. */

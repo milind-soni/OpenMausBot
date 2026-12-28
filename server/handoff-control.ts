@@ -1,4 +1,5 @@
 import type { CoordinateBotsCall, HandoffView } from "./coordinator.ts";
+import { redactSecretsInText } from "./redact.ts";
 import { STOPPED_AGAIN } from "./runtime-coordinator.ts";
 
 export const HANDOFF_ACTIONS = ["stop", "continue"] as const;
@@ -21,6 +22,11 @@ export interface HandoffControlDeps {
   outside(threadId: string): string | undefined;
   node(id: string): HandoffView | undefined;
   name(botId: string): string | undefined;
+  /** Security invariant: where several people write, work `request` handed on is stopped only for the person who asked
+   * for it or an admin; the refusal anyone else reads. */
+  notTheirs(fromThreadId: string, request: HandoffView | undefined): string | undefined;
+  /** The bot runs on a server that takes no stop: what it already started there goes on. */
+  elsewhere(botId: string): boolean;
   stop(id: string): "stopped" | "ended" | undefined;
   /** The unfinished assignments that run in this thread, read from the coordinator's saved rows. */
   openIn(threadId: string): HandoffView[];
@@ -56,9 +62,12 @@ export function createHandoffControl() {
     }
     const own = node!;
     if (req.action === "stop") {
+      const notTheirs = TERMINAL.has(own.status) ? undefined : deps.notTheirs(req.fromThreadId, deps.node(own.rootId));
+      if (notTheirs) return { status: 403, body: { error: notTheirs } };
       const outcome = deps.stop(own.id);
       if (!outcome) return { status: 404, body: { error: "that hand-off is gone" } };
-      return { status: 200, body: { outcome: outcome === "ended" ? "already-ended" : "stopped", status: deps.node(own.id)?.status ?? own.status } };
+      const goesOnElsewhere = outcome === "stopped" && own.executions > 0 && deps.elsewhere(own.botId);
+      return { status: 200, body: { outcome: outcome === "ended" ? "already-ended" : "stopped", status: deps.node(own.id)?.status ?? own.status, ...(goesOnElsewhere ? { goesOnElsewhere } : {}) } };
     }
     const message = req.message?.trim() ?? "";
     if (!message) return { status: 400, body: { error: "continue needs a follow_up" } };
@@ -66,16 +75,18 @@ export function createHandoffControl() {
     if (!TERMINAL.has(own.status)) {
       return { status: 409, body: { error: `that hand-off is still ${own.status}; send its teammate a message with coordinate_bots to change its course, or stop it` } };
     }
-    const openThere = () => deps.openIn(own.threadId).filter(other => other.botId === own.botId && !TERMINAL.has(other.status)).map(other => other.id);
+    const openThere = () => deps.openIn(own.threadId).filter(other => other.botId === own.botId && !TERMINAL.has(other.status));
+    const sentAs = [message, redactSecretsInText(message)];
+    const isFollowUp = (other: HandoffView) => other.mode === "work" && sentAs.includes(other.text) && other.parentId !== undefined && deps.node(other.parentId)?.threadId === req.fromThreadId;
     if (sending.has(own.threadId)) return { status: 409, body: { error: "a follow-up to that hand-off is being sent now" } };
     const live = openThere()[0];
-    if (live) return { status: 409, body: { error: `a follow-up to that hand-off is still open (${live}); stop that one, or continue it once it ends` } };
+    if (live) return { status: 409, body: { error: `a follow-up to that hand-off is still open (${live.id}); stop that one, or continue it once it ends` } };
     sending.add(own.threadId);
     let answer: HandoffControlAnswer;
     try {
       answer = await deps.followUp({ botIds: [own.botId], message, rework: true, thread: own.threadId, reply: "resume", consult: false, continues: own.id })
         .catch((error: unknown): HandoffControlAnswer => ({ status: 502, body: { error: `the follow-up was not sent (${error instanceof Error ? error.message : String(error)}); try again` } }));
-      const accepted = answer.status === 200 ? undefined : openThere()[0];
+      const accepted = answer.status === 200 ? undefined : openThere().find(isFollowUp)?.id;
       if (accepted) return { status: 200, body: { receipts: [{ botId: own.botId, outcome: "queued", requestId: accepted }], message: `The follow-up was accepted as ${accepted} and is under way, though sending it reported a problem afterwards: ${String(answer.body.error ?? "")}` } };
     } finally {
       sending.delete(own.threadId);
