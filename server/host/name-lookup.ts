@@ -62,8 +62,13 @@ export function lookUpName(host: string): Promise<LookupAddress[]> {
   let answer!: Asked["answer"], fail!: Asked["fail"];
   const addresses = new Promise<LookupAddress[]>((resolve, reject) => { answer = resolve; fail = reject; });
   asked.set(host, { addresses, answer, fail, timer });
-  helper ??= start();
-  const used = helper;
-  used.send(host, (error) => { if (error) lost(used); });
+  try {
+    helper ??= start();
+    const used = helper;
+    used.send(host, (error) => { if (error) lost(used); });
+  } catch {
+    // Without a free file descriptor spawn throws, or returns a child that has no channel to send on.
+    lost(helper);
+  }
   return addresses;
 }

@@ -8,12 +8,14 @@ class Helper extends EventEmitter {
   send = (host: string) => { this.asked.push(host); };
   kill = () => { this.killed = true; this.emit("exit"); };
 }
-const helpers = vi.hoisted(() => ({ started: [] as unknown[], real: false }));
+const helpers = vi.hoisted(() => ({ started: [] as unknown[], real: false, broken: undefined as "spawn throws" | "no channel" | undefined }));
 vi.mock("node:child_process", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:child_process")>();
   return { ...real, spawn: (...args: Parameters<typeof real.spawn>) => {
     if (helpers.real) return real.spawn(...args);
+    if (helpers.broken === "spawn throws") throw new Error("spawn EMFILE");
     const helper = new Helper();
+    if (helpers.broken === "no channel") Reflect.deleteProperty(helper, "send");
     helpers.started.push(helper);
     return helper;
   } };
@@ -28,6 +30,7 @@ afterEach(async () => {
   vi.useRealTimers();
   helpers.started.length = 0;
   helpers.real = false;
+  helpers.broken = undefined;
 });
 
 it("asks one helper for every name, each once however many wait, and stops it when none has for a while", async () => {
@@ -61,6 +64,18 @@ it("says so when the helper can't run, and starts another for the next name", as
   const next = lookUpName("wiki.example.test");
   expect(started()).toHaveLength(2);
   started()[1]!.emit("message", { host: "wiki.example.test", addresses: HOME });
+  expect(await next).toEqual(HOME);
+});
+
+it.each(["spawn throws", "no channel"] as const)("says so at once when the helper can't start (%s), leaves no lookup waiting, and starts another for the next name", async (broken) => {
+  helpers.broken = broken;
+  await expect(lookUpName("wiki.example.test")).rejects.toBeInstanceOf(NameLookupUnavailable);
+  await vi.runAllTimersAsync();
+  helpers.broken = undefined;
+  helpers.started.length = 0;
+  const next = lookUpName("wiki.example.test");
+  expect(started()).toHaveLength(1);
+  started()[0]!.emit("message", { host: "wiki.example.test", addresses: HOME });
   expect(await next).toEqual(HOME);
 });
 
