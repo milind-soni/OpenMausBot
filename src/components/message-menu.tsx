@@ -80,7 +80,7 @@ export function useBotMessageMenu({
   canSpeak,
   canWatch,
   viewRaw,
-  onTeach, onExplain,
+  onTeach, onExplain, onRepeat,
   onToggleRaw,
   onRegenerate,
   pin,
@@ -98,6 +98,7 @@ export function useBotMessageMenu({
   canSpeak: boolean;
   canWatch?: boolean;
   viewRaw: boolean;
+  onRepeat?: () => void;
   onExplain?: () => void;
   onTeach?: () => void;
   onToggleRaw: () => void;
@@ -146,6 +147,7 @@ export function useBotMessageMenu({
       onSelect: () => downloadMarkdownTranscript(replyFilename(reply.author, reply.at), formatReplyMarkdown({ text, ...reply })),
     });
   }
+  if (onRepeat && onTeach && text) items.push({ key:"repeat", icon:<RefreshCw {...ACTION_ICON} />, label:t("repeat.open"), onSelect:onRepeat, idleOnly:true });
   if (onExplain && onTeach && text) items.push({ key:"explain", icon:<Eye {...ACTION_ICON} />, label:t("evidence.why"), onSelect:onExplain, idleOnly:true });
   if (onTeach && text) items.push({ key: "teach", icon: <Pencil {...ACTION_ICON} />, label: t("lesson.teach"), onSelect: onTeach, idleOnly: true });
   if (onRegenerate) items.push({ key: "regenerate", icon: <RefreshCw {...ACTION_ICON} />, label: t("chat.regenerate"), onSelect: onRegenerate, idleOnly: true });

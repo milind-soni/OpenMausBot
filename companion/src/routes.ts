@@ -554,7 +554,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/presence\/active$/ },
 
   { method: "GET", path: /^\/api\/workflows(?:\/[\w-]+(?:\/results)?)?$/ },
-  { method: "POST", path: /^\/api\/workflows(?:\/[\w-]+\/(?:outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson))?$/ },
+  { method: "POST", path: /^\/api\/workflows(?:\/[\w-]+\/(?:outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|draft-setup|try-setup|activate))?$/ },
   { method: "GET", path: /^\/api\/routines$/ },
   { method: "POST", path: /^\/api\/routines$/ },
   { method: "PATCH", path: /^\/api\/routines\/[\w-]+$/ },

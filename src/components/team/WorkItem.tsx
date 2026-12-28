@@ -1,3 +1,4 @@
+import { RepeatSummary } from "@/components/workflows/RepeatSummary";
 import { TeachResult } from "@/components/workflows/TeachResult";
 import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -107,6 +108,7 @@ export function WorkItem({ item, words, limit, onOpen, onReassign, onTalk }: { i
       <div className="px-[9px]">
         <h3 dir="auto" className={cn("text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]", PAGE_SIDE)}>{item.title}</h3>
             {item.handoff?.deliveries.length ? <OutcomeRow origin={{ kind: "work", groupId: item.groupId, threadId: item.threadId }} updatedAt={item.updatedAt} /> : null}
+            {last && item.state==="done" && <RepeatSummary origin={{kind:"work",threadId:item.threadId,groupId:item.groupId,deliveryAt:last.at}}/>}
             {last && item.handoff?.deliveries.some(d=>d.feedback) && <TeachResult key={item.threadId+item.updatedAt} origin={{kind:"work",threadId:item.threadId,groupId:item.groupId,deliveryAt:last.at}} feedback={changes ? last.feedback : undefined} />}
         <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} /></p>
         {item.details && <div className="mt-4"><WorkText text={item.details} /></div>}
