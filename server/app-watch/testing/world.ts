@@ -1,10 +1,11 @@
 // A person's bots, chats, mailboxes and AI, for tests of the engine: the clock, the timers, the reads and the AI are
 // fakes, and everything else is the real thing on a folder of its own.
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
 
+import { OwnedFile } from "../../atomic.ts";
 import type { EmailHeader } from "../../connected-reads.ts";
 import type { SideJobTextOptions } from "../../side-jobs.ts";
 import type { BotRecord, Message, TaskRecord } from "../../store.ts";
@@ -31,6 +32,12 @@ export const askedAbout = (prompt: string) => [...prompt.matchAll(/^Item \d+\nFr
 export function world(options: { start?: string; zone?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "app-watch-engine-"));
   vi.useFakeTimers({ toFake: ["Date"], now: at(options.start ?? "10:00") });
+  // Without the real one's wait for the disk, which took most of the time of every test here.
+  vi.spyOn(OwnedFile.prototype, "write").mockImplementation(function (this: OwnedFile, text) {
+    writeFileSync(`${this.path}.tmp`, text);
+    renameSync(`${this.path}.tmp`, this.path);
+    return true;
+  });
   let count = 0;
   let timers: { due: number; run: () => Promise<void> }[] = [];
   const bots: BotRecord[] = [];
@@ -57,6 +64,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     order: [] as string[],
     /** How often the service was told that what is watched changed. */
     changes: 0,
+    changed: (): void => {},
     loseTimers: false,
     /** Every page of a list says that there is more. */
     crowded: false,
@@ -146,11 +154,12 @@ export function world(options: { start?: string; zone?: string } = {}) {
       vi.setSystemTime(Math.max(end, Date.now()));
     },
     seconds: (n: number) => w.pass(n * SECOND),
-    /** The server's tick once a minute, up to and at `local`. */
+    /** The server's tick once a minute, up to and at `local`; more than an hour before that, every ten minutes on the clock. */
     async until(local: string) {
       const end = at(local);
       while (Date.now() < end) {
-        await w.pass(Math.min(MINUTE, end - Date.now()));
+        const left = end - Date.now(), ten = 10 * MINUTE;
+        await w.pass(left > 60 * MINUTE ? ten - (Date.now() % ten) : Math.min(MINUTE, left));
         void w.engine.tick();
         await w.settle();
       }
@@ -251,7 +260,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     memory: (botId) => `Memory of ${botId}`,
     notify: (bot, threadId, title, urgent) => { w.order.push(`alert after ${w.engine.state.get().items.length} left`); w.alerts.push({ bot: bot.id, threadId, title, urgent }); },
     wrote: () => {},
-    watchesChanged: () => { w.changes += 1; },
+    watchesChanged: () => { w.changes += 1; w.changed(); },
     timeZone: () => w.zone,
     language: () => undefined,
     schedule: (ms, run) => { if (!w.loseTimers) timers.push({ due: Date.now() + ms, run }); },

@@ -27,6 +27,7 @@ import type { BotRecord, Store } from "../store.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { deciderEnabled, type Decider } from "../decider/index.ts";
 import type { Extractor } from "../extractor/index.ts";
+import { createAppWatchHost, type AppWatchHostDeps } from "./app-watch-host.ts";
 import { createBrief, type BriefDeps, type MorningDeps } from "./brief.ts";
 import { WATCH_EVERY_MINUTES, WATCH_INSTRUCTIONS, WATCH_NAME } from "./default-watch.ts";
 import { createHelperSuggestion } from "./helper-suggestion.ts";
@@ -99,6 +100,8 @@ export interface ProactiveDeps {
   maintenance?(): boolean;
   /** What the bots bring up themselves, from the person's own chats. */
   suggestions?: Omit<BotSuggestionsDeps, "store" | "dataDir" | "owner" | "mainThread" | "threadBusy" | "timeZone" | "language">;
+  /** The apps the bots watch for the person. */
+  appWatch?: Omit<AppWatchHostDeps, "store" | "relay">;
 }
 
 export function createProactive(deps: ProactiveDeps) {
@@ -233,9 +236,14 @@ export function createProactive(deps: ProactiveDeps) {
     level: () => (deps.frozen?.() ? "off" : deps.suggestions!.level()),
     mayRead: (botId, threadId) => !fence.confines(threadId) && deps.suggestions!.mayRead(botId, threadId),
   }) : null;
+  /** Security invariant: as the suggestions, never on a team's place. */
+  const appWatch = deps.appWatch && !deps.team ? createAppWatchHost({
+    ...deps.appWatch, store, relay: (payload, session, signal) => composio.relayMcp(cfg, payload as never, session, undefined, signal),
+  }, { dataDir: deps.dataDir, timeZone: brief.timeZone, language: brief.language, confines: fence.confines, // With its bots unreadable every watch would look like a deleted bot's.
+    stopped: () => Boolean(deps.frozen?.() || deps.maintenance?.() || store.botsUnreadable) }) : null;
   store.onChange((change) => {
-    if (change.type === "bot.deleted") suggestions?.forgetBot(change.botId);
-    if (change.type === "thread.deleted") suggestions?.forgetThread(change.threadId);
+    if (change.type === "bot.deleted") for (const one of [suggestions, appWatch]) one?.forgetBot(change.botId);
+    if (change.type === "thread.deleted") for (const one of [suggestions, appWatch]) one?.forgetThread(change.threadId);
   });
 
   const watchFile = join(deps.dataDir, WATCH_FILE);
@@ -312,7 +320,7 @@ export function createProactive(deps: ProactiveDeps) {
 
   let timer: ReturnType<typeof setInterval> | null = null;
   return {
-    checks: routineChecks, fence, brief, suggestions,
+    checks: routineChecks, fence, brief, suggestions, appWatch,
     /** The status lists the level only where there are suggestions, so nothing offers it elsewhere. */
     suggestionStatus: () => (suggestions ? { suggestions: deps.suggestions!.level() } : {}),
     /** A call in a checked run's conversation to an app whose account its checks read, naming none or another: what the
@@ -344,6 +352,7 @@ export function createProactive(deps: ProactiveDeps) {
       timer = setInterval(() => {
         brief.tick();
         if (!deps.maintenance?.()) void suggestions?.tick();
+        void appWatch?.tick().catch((error: unknown) => console.warn("app watch: not looked at", error));
         try { ensureWatch(); } catch (error) { console.warn("watch: not made yet", error); }
       }, 60_000);
       timer.unref?.();

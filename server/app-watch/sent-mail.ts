@@ -3,6 +3,7 @@
 import type { ConnectorCall } from "../../shared/outbound.ts";
 import { addressIn } from "../connected-reads.ts";
 import { parseMcpResponse } from "../connector-tools-list.ts";
+import type { EmailDraftCardData } from "../../shared/email-draft.ts";
 import type { MailApp, SentMail } from "./types.ts";
 
 type Row = Record<string, unknown>;
@@ -49,6 +50,10 @@ function answersTo(calls: readonly ConnectorCall[], bytes: Uint8Array, id: unkno
     return String(item?.tool_slug).toUpperCase() === call.slug && succeeded(item) ? record(item?.response)?.data : undefined;
   });
 }
+
+/** The email that went out when the person pressed Send on a draft card; `data` is Gmail's answer. */
+export const sentDraft = ({ to, cc, subject, account }: EmailDraftCardData, data: unknown): SentMail =>
+  ({ app: "gmail", ...(account ? { account } : {}), to: addressesIn(to, cc), subject, ...mailIds(data) });
 
 /** The emails `calls` sent, going by the relay's answer. Bcc is left out on purpose. Never throws. */
 export function sentMailFrom(calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown, draft?: DraftLookup): SentMail[] {

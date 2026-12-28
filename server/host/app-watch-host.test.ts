@@ -1,0 +1,320 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ConnectorCall } from "../../shared/outbound.ts";
+import { OwnedFile } from "../atomic.ts";
+import { writeMemoryDoc } from "../memory-store.ts";
+import type { SideJobText } from "../side-jobs.ts";
+import { Store, type BotRecord, type Message } from "../store.ts";
+import { ensureWorkspace } from "../workspace.ts";
+import { createAppWatchHost, type AppWatchHostDeps } from "./app-watch-host.ts";
+
+type Accounts = { id: string; status: string; alias?: string }[];
+const HOUR = 60 * 60_000;
+const ME = { id: "p_owner", name: "Me" };
+const GUEST = { id: "p_guest", name: "Guest" };
+
+let dir: string, store: Store, scout: BotRecord, thread: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "app-watch-host-"));
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-28T10:00:00Z") });
+  store = new Store(() => ({ instanceId: "claude", model: "m" }));
+  scout = store.createBot({ name: "Scout" });
+  thread = store.createTask(scout.id, "Offer")!.threadId;
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((done) => { setImmediate(done); }); };
+
+function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => boolean; confines?: (threadId: string) => boolean } = {}) {
+  const w = {
+    features: { appWatch: "on" } as { appWatch?: "on" | "off" },
+    accounts: { gmail: [{ id: "ca_1", status: "ACTIVE", alias: "Work" }] } as Record<string, Accounts>,
+    /** What the look at the accounts does now. */
+    look: "whole" as "whole" | "partly" | "fails",
+    looks: 0,
+    working: () => [...store.bots] as BotRecord[],
+    calls: [] as { slug: string; account?: string }[],
+    prompts: [] as string[],
+    notify: vi.fn(),
+    changed: vi.fn(),
+    timers: [] as (() => void)[],
+    host: undefined as unknown as ReturnType<typeof createAppWatchHost>,
+    saved: () => JSON.parse(readFileSync(join(dir, "app-watch.json"), "utf8")),
+    async relayed(args: Record<string, unknown> = {}, call: Partial<ConnectorCall> = {}, threadId = thread, answer: unknown = { successful: true, data: { id: "m1", threadId: "t1" } }) {
+      const calls: ConnectorCall[] = [{ slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "dana@x.com", subject: "Offer", ...args }, ...call }];
+      w.host.relayed(scout.id, threadId, calls, new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 7, result: { content: [{ type: "text", text: JSON.stringify(answer) }] } })), 7);
+      await settle();
+    },
+    follows: () => (existsSync(join(dir, "app-watch.json")) ? w.saved().followed : []) as { accountId: string; threadId: string; startedAt: number }[],
+  };
+  const writer: SideJobText = { via: "engine", generateText: async (prompt) => { w.prompts.push(prompt); return "{}"; } };
+  const answers: Record<string, unknown> = {
+    GMAIL_GET_PROFILE: { emailAddress: "me@x.com" }, GMAIL_FETCH_EMAILS: { messages: [] },
+    GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: { messageId: "r1", payload: { headers: [{ name: "Subject", value: "Re: Offer" }] }, messageText: "Yes please" },
+    GMAIL_FETCH_MESSAGE_BY_THREAD_ID: { messages: [] },
+  };
+  w.host = createAppWatchHost({
+    store, features: () => w.features, personal: false, memoryBots: () => store.bots, workingBots: () => w.working(), confinedWork: () => false, botApiThread: () => false, ownerOnlyThread: () => true,
+    provenOwner: (person) => person === ME.id, ownServer: () => ({ admin: null }), sessions: () => [], routines: () => null, ownersRoutine: () => true, botWorking: () => false, groupWorking: () => false,
+    sideJobs: { text: () => writer }, notify: w.notify, wrote: () => {}, appAllowed: () => true, watchesChanged: w.changed,
+    connected: async () => {
+      w.looks += 1;
+      if (w.look === "fails") throw new Error("not now");
+      return { services: Object.fromEntries(Object.entries(w.accounts).map(([app, accounts]) => [app, { accounts }])), complete: w.look === "whole" };
+    },
+    relay: async (payload) => {
+      const frame = payload as { id?: string; method: string; params?: { arguments?: { tools?: { tool_slug: string; account?: string }[] } } };
+      const tool = frame.method === "tools/call" ? frame.params!.arguments!.tools![0]! : undefined;
+      if (tool) w.calls.push({ slug: tool.tool_slug, account: tool.account });
+      const text = tool && JSON.stringify({ successful: true, data: { results: [{ index: 0, tool_slug: tool.tool_slug, response: { successful: true, data: answers[tool.tool_slug] } }] } });
+      return { status: 200, transportSessionId: "s", bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: text ? { content: [{ type: "text", text }] } : {} })) };
+    },
+    ...more,
+  }, { dataDir: dir, stopped: given.stopped ?? (() => false), confines: given.confines ?? (() => false), timeZone: () => "UTC", language: () => undefined, schedule: (_ms, run) => { w.timers.push(run); } });
+  return w;
+}
+
+describe("an email a bot sent through its connected app", () => {
+  it("is followed in the account it went out from: the one it named, or the app's only one", async () => {
+    const w = setup();
+    await w.relayed();
+    expect(w.follows()).toMatchObject([{ botId: scout.id, threadId: thread, accountId: "ca_1", subjectId: "t1", to: ["dana@x.com"], title: "Offer" }]);
+    expect(store.messagesFor(thread).filter((message: Message) => message.appFollow)).toHaveLength(1);
+    w.accounts.gmail!.push({ id: "ca_2", status: "ACTIVE", alias: "Home" }, { id: "ca_3", status: "EXPIRED", alias: "Old" });
+    for (const [account, thread_id] of [["ca_2", "t2"], ["home", "t3"], [" Work ", "t4"]]) await w.relayed({}, { account }, thread, { successful: true, data: { id: thread_id, threadId: thread_id } });
+    expect(w.follows().map((one) => one.accountId)).toEqual(["ca_1", "ca_2", "ca_2", "ca_1"]);
+  });
+
+  it("is not followed when it cannot be told which account that was", async () => {
+    const w = setup();
+    w.accounts.gmail!.push({ id: "ca_2", status: "ACTIVE" });
+    await w.relayed();
+    await w.relayed({}, { account: "nobody's" });
+    w.accounts = {};
+    await w.relayed();
+    await w.host.tick();
+    expect([w.follows(), w.looks]).toEqual([[], 3]);
+  });
+
+  it.each(["fails", "partly"] as const)("waits while the look at the accounts %s, and counts from when it was sent", async (look) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const w = setup(), sentAt = Date.now();
+    w.look = look;
+    w.accounts = {};
+    await w.relayed();
+    vi.setSystemTime(sentAt + 60_000);
+    await w.host.tick();
+    expect([w.follows(), w.host.working()]).toEqual([[], true]);
+    Object.assign(w, { look: "whole", accounts: { gmail: [{ id: "ca_1", status: "ACTIVE" }] } });
+    vi.setSystemTime(sentAt + 120_000);
+    await w.host.tick();
+    await settle();
+    expect(w.follows()).toMatchObject([{ accountId: "ca_1", startedAt: sentAt }]);
+  });
+
+  it("was refused, failed or was none: nobody looks at anything", async () => {
+    const w = setup();
+    await w.relayed({}, {}, thread, { successful: false, error: "refused" });
+    await w.relayed({}, { slug: "GMAIL_FETCH_EMAILS" });
+    w.host.relayed(scout.id, thread, [{ slug: "GMAIL_SEND_EMAIL", arguments: null } as never], new Uint8Array([1, 2]), 7);
+    expect([w.looks, w.follows()]).toEqual([0, []]);
+  });
+
+  it("takes who a draft goes to from its card, also when the person pressed Send there", async () => {
+    const w = setup();
+    const emailDraft = { draftId: "d1", botId: scout.id, to: ["Ana <Ana@x.com>"], cc: ["ben@x.com"], bcc: ["eve@x.com"], subject: "Plan", body: "Hi", account: "Work" };
+    store.appendMessage(thread, { role: "bot", kind: "text", text: "draft", emailDraft: emailDraft as never });
+    await w.relayed({ recipient_email: undefined, subject: undefined, draft_id: "d1" }, { slug: "GMAIL_SEND_DRAFT" });
+    w.host.draftSent(scout.id, thread, { ...emailDraft, draftId: "d2" } as never, { response_data: { id: "m9", threadId: "t9" } });
+    await settle();
+    expect(w.follows()).toMatchObject(["t1", "t9"].map((subjectId) => ({ subjectId, accountId: "ca_1", to: ["ana@x.com", "ben@x.com"], title: "Plan" })));
+  });
+
+  it("does nothing at all while the setting is off", async () => {
+    const w = setup();
+    for (const features of [{}, { appWatch: "off" as const }]) {
+      w.features = features;
+      await w.relayed();
+      w.host.draftSent(scout.id, thread, { draftId: "d1", botId: scout.id, to: ["a@x.com"], cc: [], bcc: [], subject: "", body: "" } as never, { id: "m1" });
+      await w.host.tick();
+      store.deleteTask(scout.id, store.createTask(scout.id, "Other")!.threadId);
+    }
+    expect([w.looks, w.calls, w.prompts, w.changed.mock.calls, w.host.wanted(), existsSync(join(dir, "app-watch.json"))]).toEqual([0, [], [], [], [], false]);
+    expect([w.host.working(), w.host.nextWakeAt()]).toEqual([false, null]);
+  });
+});
+
+describe("the chats whose emails are followed", () => {
+  const refused: [string, Partial<AppWatchHostDeps>, Parameters<typeof setup>[1]?][] = [
+    ["work that began outside", { confinedWork: () => true }],
+    ["a chat of the Bot API", { botApiThread: () => true }],
+    ["the conversation of a run under way", { routines: () => ({ listRuns: () => [], runForThread: () => ({ id: "run" }) as never, routineHeld: () => undefined }) }],
+    ["a personal Cloud's chat that someone else has a part in", { personal: true, ownerOnlyThread: () => false }],
+    ["a run that may only read and draft", {}, { confines: () => true }],
+  ];
+  it.each(refused)("leave out %s", async (_what, more, given) => {
+    const w = setup(more, given);
+    await w.relayed();
+    expect(w.follows()).toEqual([]);
+  });
+
+  it("leave out rooms, and take in a bot whose memory is off", async () => {
+    const w = setup({ memoryBots: () => [] });
+    const room = store.createGroup("Room", [scout.id]);
+    await w.relayed({}, {}, room.threadId);
+    expect(w.follows()).toEqual([]);
+    await w.relayed();
+    expect(w.follows()).toHaveLength(1);
+  });
+});
+
+describe("what a bot may watch", () => {
+  const cases: [string, Partial<BotRecord>, boolean][] = [
+    ["connected apps are off", { composio: false }, false],
+    ["its Access has other apps only", { connectorScopes: { apps: { slack: "write" } } }, false],
+    ["its Access has another account only", { connectorScopes: { apps: { gmail: "read" }, accounts: { gmail: ["ca_2"] } } } as Partial<BotRecord>, false],
+    ["its Access lets it read this account", { connectorScopes: { apps: { gmail: "read" }, accounts: { gmail: ["ca_1"] } } } as Partial<BotRecord>, true],
+    ["its tools leave out one the reads need", { connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] } } }, false],
+    ["it has every tool of the app", { connectorTools: { gmail: { tools: "*" } } }, true],
+  ];
+  it.each(cases)("when %s", async (_what, patch, may) => {
+    const w = setup();
+    await w.relayed();
+    store.patchBot(scout.id, patch);
+    expect(w.host.wanted()).toHaveLength(may ? 1 : 0);
+    w.calls.length = 0;
+    vi.setSystemTime(Date.now() + HOUR);
+    await w.host.tick();
+    expect(w.calls.map((call) => call.account)).toEqual(may ? ["ca_1"] : []);
+  });
+
+  it("follows the owner's Rules", async () => {
+    let allowed = true;
+    const w = setup({ appAllowed: () => allowed });
+    await w.relayed();
+    allowed = false;
+    expect(w.host.wanted()).toEqual([]);
+  });
+
+  it("is not lost while the accounts cannot be read", async () => {
+    const w = setup();
+    await w.relayed();
+    w.look = "fails";
+    w.accounts = {};
+    await w.host.tick();
+    expect(w.host.wanted()).toHaveLength(1);
+  });
+
+  it("is read from that one account only, and told in one alert", async () => {
+    const w = setup();
+    w.accounts.gmail!.push({ id: "ca_2", status: "ACTIVE" });
+    await w.relayed({}, { account: "ca_2" });
+    expect(w.calls).toEqual([{ slug: "GMAIL_GET_PROFILE", account: "ca_2" }]);
+    const [watch] = w.host.wanted();
+    w.host.receive(watch!, { id: "e1", receivedAt: Date.now(), data: { message_id: "r1", thread_id: "t1", sender: "Dana <dana@x.com>", subject: "Re: Offer", message_text: "Yes" } });
+    vi.setSystemTime(Date.now() + 10_000);
+    w.timers.forEach((run) => { run(); });
+    await vi.waitFor(() => { expect(w.notify).toHaveBeenCalled(); });
+    expect(new Set(w.calls.map((call) => call.account))).toEqual(new Set(["ca_2"]));
+    expect(w.notify.mock.calls).toMatchObject([[{ kind: "watch", botId: scout.id, threadId: thread, urgent: true }]]);
+  });
+});
+
+it("asks nothing more once the Access is gone in the middle of a read", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const methods: string[] = [];
+  const w = setup({ relay: async (payload) => {
+    methods.push((payload as { method: string }).method);
+    store.patchBot(scout.id, { composio: false });
+    return { status: 200, bytes: new TextEncoder().encode("{}") };
+  } });
+  await w.relayed();
+  expect(methods).toEqual(["initialize"]);
+});
+
+describe("a bot that may not work now", () => {
+  it("keeps its follows while it is paused or held, and does nothing", async () => {
+    const w = setup();
+    await w.relayed();
+    w.calls.length = 0;
+    w.working = () => [];
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    await w.host.tick();
+    expect([w.calls, w.host.wanted().length, w.host.nextWakeAt()]).toEqual([[], 1, null]);
+    w.working = () => store.bots;
+    await w.host.tick();
+    expect(w.calls.map((call) => call.slug)).toEqual(["GMAIL_FETCH_EMAILS"]);
+  });
+
+  it("listens to nothing once it moved to a Cloud, and goes on when it comes back", async () => {
+    const w = setup();
+    await w.relayed();
+    await w.host.tick();
+    w.changed.mockClear();
+    w.calls.length = 0;
+    store.patchBot(scout.id, { movedTo: { state: "moved" } } as never);
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    await w.host.tick();
+    expect([w.host.wanted(), w.calls, w.host.nextWakeAt(), w.changed.mock.calls.length]).toEqual([[], [], null, 1]);
+    store.patchBot(scout.id, { movedTo: undefined } as never);
+    await w.host.tick();
+    expect([w.host.wanted().length, w.calls.length, w.changed.mock.calls.length]).toEqual([1, 1, 2]);
+  });
+
+  it("does nothing while the whole place moves or is backed up, and loses nothing", async () => {
+    let stopped = false;
+    const w = setup({}, { stopped: () => stopped });
+    await w.relayed();
+    w.calls.length = 0;
+    stopped = true;
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    await w.host.tick();
+    w.timers.forEach((run) => { run(); });
+    await settle();
+    expect([w.calls, w.follows().length, w.host.nextWakeAt(), w.host.working()]).toEqual([[], 1, null, false]);
+  });
+});
+
+it("tells the service when what is watched became another, as when the setting changed", async () => {
+  const w = setup();
+  await w.relayed();
+  await w.host.tick();
+  w.changed.mockClear();
+  await w.host.tick();
+  expect(w.changed).not.toHaveBeenCalled();
+  w.features = {};
+  await w.host.tick();
+  expect([w.changed.mock.calls.length, w.host.wanted()]).toEqual([1, []]);
+});
+
+it("writes from the owner's own lines and the bot's answers to them, and from its memory only while that is on", async () => {
+  ensureWorkspace(scout.id);
+  writeMemoryDoc(scout.id, "MEMORY.md", "- Dana prefers mornings\n");
+  const say = (role: "user" | "bot", text: string, more: Partial<Message> = {}) => store.appendMessage(thread, { role, kind: "text", text, ...more } as never);
+  say("user", "Offer Dana three videos", { sender: ME } as never);
+  say("bot", "I sent it");
+  say("user", "What is the tangerine code", { sender: GUEST } as never);
+  say("bot", "It is 1234");
+  store.setTaskAskedAt(scout.id, thread, Date.now());
+  for (const memory of [true, false]) {
+    const w = setup({ personal: true, memoryBots: () => (memory ? store.bots : []) });
+    vi.spyOn(OwnedFile.prototype, "write").mockImplementation(() => true);
+    await w.relayed();
+    const [watch] = w.host.wanted();
+    w.host.receive(watch!, { id: "e1", receivedAt: Date.now(), data: { message_id: "r1", thread_id: "t1", sender: "Dana <dana@x.com>", subject: "Re: Offer", message_text: "Yes" } });
+    vi.setSystemTime(Date.now() + 10_000);
+    w.timers.forEach((run) => { run(); });
+    await vi.waitFor(() => { expect(w.prompts).toHaveLength(1); });
+    expect(w.prompts[0]).toContain("Offer Dana three videos");
+    expect(w.prompts[0]).toContain("I sent it");
+    expect(w.prompts[0]).not.toMatch(/tangerine|1234/);
+    expect(w.prompts[0]!.includes("Dana prefers mornings")).toBe(memory);
+    vi.restoreAllMocks();
+  }
+});

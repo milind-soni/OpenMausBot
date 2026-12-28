@@ -31,8 +31,11 @@ export interface WatchState {
   /** Saves `next`, and throws when it cannot, leaving what `get` returns as it was. When it gives a second bot an account one already watches, nothing is saved and that bot's id is
    *  returned. */
   set(next: WatchData): string | undefined;
-  forgetBot(botId: string): void;
-  forgetThread(threadId: string): void;
+  /** Each returns whether there was anything to forget. */
+  forgetBot(botId: string): boolean;
+  forgetThread(threadId: string): boolean;
+  /** One account of an app, or all of them. */
+  forgetAccount(app: string, accountId?: string): boolean;
   /** Whether this item was handled. Mark it by adding its `seenKey` to `seen` in the `set` that stores the outcome. */
   seen(item: SeenItem): boolean;
   /** Counts one more call and returns how many that makes on `day`. */
@@ -56,7 +59,7 @@ const stateSchema: z.ZodType<WatchData> = z.object({
     stage: z.enum(["waiting", "held", "roundup"]), since: z.number(), due: z.number().optional(), tries: z.number().optional(), failedAt: z.number().optional(), busy: z.literal(true).optional(),
   })),
   checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), page: z.object({ until: z.number(), startedAt: z.number() }).optional() })),
-  sending: z.object({ id: z.string(), threadId: z.string(), items: keys, answered: keys, offered: keys }).optional(),
+  sending: z.object({ id: z.string(), botId: z.string(), threadId: z.string(), title: z.string(), urgent: z.boolean(), items: keys, answered: keys, offered: keys }).optional(),
   botSent: z.array(z.object({ key: z.string(), at: z.number() })),
   lost: keys,
   seen: keys,
@@ -126,8 +129,11 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
     state = saved;
   }
 
-  const forget = (gone: (row: { botId: string; threadId: string }) => boolean, counts = state.counts) =>
-    save({ ...state, watches: state.watches.filter((one) => !gone(one)), followed: state.followed.filter((one) => !gone(one)), counts });
+  function forget(gone: (row: Watch | Followed) => boolean, counts = state.counts): boolean {
+    const found = state.watches.some(gone) || state.followed.some(gone);
+    if (found || counts !== state.counts) save({ ...state, watches: state.watches.filter((one) => !gone(one)), followed: state.followed.filter((one) => !gone(one)), counts });
+    return found;
+  }
 
   return {
     get: () => state,
@@ -137,10 +143,11 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
       return holder;
     },
     forgetBot(botId) {
-      const { [botId]: _gone, ...counts } = state.counts;
-      forget((one) => one.botId === botId, counts);
+      const { [botId]: counted, ...counts } = state.counts;
+      return forget((one) => one.botId === botId, counted ? counts : undefined);
     },
     forgetThread: (threadId) => forget((one) => one.threadId === threadId),
+    forgetAccount: (app, accountId) => forget((one) => one.app === app && (accountId === undefined || one.accountId === accountId)),
     seen: (item) => state.seen.includes(seenKey(item)),
     count(botId, kind, day) {
       const today = state.counts[botId]?.day === day ? state.counts[botId] : { day, decide: 0, write: 0 };

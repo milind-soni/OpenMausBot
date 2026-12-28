@@ -109,6 +109,23 @@ off, no chat is read for it and no model is called.
   what each card or coming deadline is about. Deleting the bot or the conversation removes them. A card is never saved
   to memory as something the person said.
 
+## Following up on emails a bot sent
+
+With `features.appWatch` set to `"on"` (absent means off, and Settings has no switch for it yet), a bot that sent an
+email from one of the chats suggestions may read waits for the answer and tells the person in that chat, with an answer
+prepared. It prepares only: nothing is sent. Only personal installs and personal Clouds have it, and while it is off
+nothing is followed, read or asked of a model.
+
+- **Parts.** `server/app-watch/` is the engine and knows mail only through `apps/mail.ts`.
+  `server/host/app-watch-host.ts` connects it to chats, accounts, reads, models and alerts, and
+  `server/host/proactive.ts` runs it beside suggestions.
+- **How an answer is found.** By the connected-apps service's new-email event, and by a check once an hour that finds
+  what no event told of. With a Composio key of the person's own there are no events, so only the check does.
+- **What it reads.** Through the bot's own connection, one account at a time, and only while the bot's Access and the
+  owner's Rules allow every read. An email whose account cannot be told is not followed.
+- **What it keeps.** `app-watch.json` in the data directory. Deleting the bot, the conversation or the connected account
+  removes what belongs to it.
+
 ## What loads, and the budget
 
 At the start of every turn the **first 200 lines or 24 KB of `MEMORY.md`,

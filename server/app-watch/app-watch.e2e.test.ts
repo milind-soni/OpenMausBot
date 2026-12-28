@@ -1,0 +1,357 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { cloudPairingSignature } from "../cloud-home.ts";
+import { startBrokerFake, type BrokerFake } from "../testing/broker-fake.ts";
+import { removeTempDir } from "../testing/cleanup.ts";
+import { startFakeComposioProject, type FakeComposioProject } from "../testing/fake-composio-project.ts";
+import { startFakeConnectedApps, ToolFailure, type FakeConnectedApps } from "../testing/fake-connected-apps.ts";
+import { launchRestartableServer, type RestartableServer } from "../testing/restartable-server.ts";
+import { openSse, type SseRecorder } from "../testing/sse.ts";
+import type { WatchData } from "./state.ts";
+
+// Following up on a real server (temporary home, the fake Claude CLI): a bot sends an email with a tool call of its own
+// turn, the answer comes in, and the person hears of it once. The connected-apps service is its own code over a fake
+// Composio, and a stand-in for Gmail answers the calls. The server's clock moves on by hand.
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
+const GATHER = 11_000;
+const WAIT = { timeout: 30_000 };
+// Midday when the suite starts, so nothing is held for the morning.
+const MIDDAY_ZONE = (() => { const offset = 12 - new Date().getUTCHours(); return `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`; })();
+const WRITING = "You are a person's bot. Something happened in an app you watch for them";
+const DECIDING = "You watch a connected app for a person and decide what they hear about";
+const FOLLOWING = "I'll tell you when they answer.";
+const SEND = "GMAIL_SEND_EMAIL";
+const TOLD = { title: "Dana accepts the quote", text: "Dana says yes to the quote. I prepared a short thank you.", reply: "Thank you, Dana. I will send the contract." };
+
+const scratch = mkdtempSync(join(tmpdir(), "omb-app-watch-"));
+const textLog = join(scratch, "text.jsonl"), routes = join(scratch, "routes.json"), toolCalls = join(scratch, "tool-calls.json");
+const engine = { TZ: MIDDAY_ZONE, FAKE_CLAUDE_TEXT_ROUTES: routes, FAKE_CLAUDE_TEXT_LOG: textLog, FAKE_CLAUDE_TEXT_DUMP: join(scratch, "text-dump.json"), FAKE_CLAUDE_TOOL_CALLS_FILE: toolCalls };
+
+let server: RestartableServer, apps: FakeConnectedApps;
+/** How far the server's clock is ahead of this one. */
+let ahead = 0;
+let headers: Record<string, string> = {};
+
+async function api(method: string, path: string, body?: unknown, token?: string): Promise<any> {
+  const response = await fetch(`${server.url}${path}`, {
+    method, headers: { origin: server.url, ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const value = await response.json();
+  expect(response.status, `${method} ${path}: ${JSON.stringify(value)}`).toBeLessThan(300);
+  return value;
+}
+
+type Chat = { id: string; threadId: string };
+const messages = async (chat: Chat) => (await api("GET", `/api/threads/${chat.threadId}/messages?limit=200`)).messages as any[];
+const asked = () => (existsSync(textLog) ? readFileSync(textLog, "utf8").split("\n").filter(Boolean) : []).map((line) => JSON.parse(line).prompt as string);
+const written = () => asked().filter((prompt) => prompt.includes(WRITING)).length;
+const stateFile = () => join(server.dataDir, "app-watch.json");
+const state = () => JSON.parse(readFileSync(stateFile(), "utf8")) as WatchData;
+const reads = () => apps.calls.filter(({ tool }) => tool !== SEND);
+/** How often the inbox was looked through. */
+const checks = () => apps.calls.filter(({ tool }) => tool === "GMAIL_FETCH_EMAILS").length;
+const idle = () => expect.poll(async () => (await api("GET", "/api/bots")).bots.some((bot: any) => bot.busy), WAIT).toBe(false);
+
+/** That long passes for the server, once no bot works and no AI or app call has begun for a moment. */
+async function pass(ms: number): Promise<void> {
+  await idle();
+  let before = -1;
+  await expect.poll(() => { const begun = asked().length + apps.calls.length, same = begun === before; before = begun; return same; }, { ...WAIT, interval: 400 }).toBe(true);
+  ahead += ms;
+  await server.pass(ms);
+}
+/** Minute by minute: just after a start the server's own minute may not be counted yet. */
+async function passUntil(check: () => boolean | Promise<boolean>): Promise<void> {
+  await expect.poll(async () => {
+    if (await check()) return true;
+    await pass(MINUTE);
+    return false;
+  }, { ...WAIT, interval: 2_000 }).toBe(true);
+}
+/** Stopped and started again, with its clock where it was. */
+async function restart(between: () => unknown = () => {}): Promise<void> {
+  await server.stop();
+  await between();
+  await server.start(ahead);
+}
+function setting(appWatch: "on" | "off"): void {
+  const file = join(server.dataDir, "config.json"), config = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...config, features: { ...config.features, appWatch } }));
+}
+
+/** The built-in routines read the inbox too; without them every read is the watch's. */
+async function noRoutines(): Promise<void> {
+  for (const { id } of (await api("GET", "/api/routines")).routines) await api("PATCH", `/api/routines/${id}`, { enabled: false });
+}
+
+async function newBot(name: string): Promise<Chat> {
+  const { bot } = await api("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+  await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "full" });
+  return { id: bot.id, threadId: bot.threadId };
+}
+/** The person asks, and the bot sends these emails in one call, or only drafts them. */
+async function sends(chat: Chat, ...mails: Array<{ to: string; subject: string; tool?: string }>): Promise<void> {
+  const text = `Do this now: ${mails.map((mail) => mail.subject).join(", ")}`;
+  writeFileSync(toolCalls, JSON.stringify({ [text]: [{ name: "COMPOSIO_MULTI_EXECUTE_TOOL", server: "composio", input: {
+    tools: mails.map(({ to, subject, tool = SEND }) => ({ tool_slug: tool, arguments: { recipient_email: to, subject, body: "Hello, here it is." } })),
+  } }] }));
+  const before = (await messages(chat)).length;
+  await api("POST", `/api/bots/${chat.id}/messages`, { threadId: chat.threadId, text });
+  await expect.poll(async () => (await messages(chat)).slice(before).some((message) => message.role === "bot" && message.kind === "text"), WAIT).toBe(true);
+  await idle();
+}
+/** An answer lies in the person's inbox; its fields are also those of the event Composio delivers for it. */
+function reply(subject: string, from: string, text: string) {
+  const messageId = `mail-${randomBytes(4).toString("hex")}`;
+  apps.emails.push({ messageId, threadId: `conversation of ${subject}`, sender: from, subject: `Re: ${subject}`, messageText: text, messageTimestamp: new Date(Date.now() + ahead).toISOString() });
+  return { message_id: messageId, thread_id: `conversation of ${subject}`, sender: from, subject: `Re: ${subject}`, message_text: text, message_timestamp: new Date(Date.now() + ahead).toISOString() };
+}
+const cards = async (chat: Chat) => (await messages(chat)).filter((message) => message.widget);
+const lines = async (chat: Chat) => (await messages(chat)).filter((message) => message.appFollow);
+const heard = () => expect.poll(() => state().items.length, WAIT).toBe(1);
+const oneCard = (chat: Chat) => expect.poll(async () => (await cards(chat)).length, WAIT).toBe(1);
+
+beforeAll(async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  writeFileSync(routes, JSON.stringify({ [WRITING]: JSON.stringify(TOLD) }));
+  apps = await startFakeConnectedApps();
+  apps.answers[SEND] = (args) => {
+    const { subject, recipient_email: to } = args as { subject: string; recipient_email: string };
+    if (to === "nobody@refused.test") throw new ToolFailure("Invalid To header");
+    return { id: `sent-${randomBytes(4).toString("hex")}`, threadId: `conversation of ${subject}`, labelIds: ["SENT"] };
+  };
+});
+
+afterEach(() => { apps.calls.length = 0; apps.emails.length = 0; });
+
+afterAll(async () => {
+  await apps?.close();
+  await removeTempDir(scratch);
+  vi.restoreAllMocks();
+});
+
+describe("with a service that tells of new email", () => {
+  let broker: BrokerFake;
+  const gmailTriggers = () => [...broker.harness.composio.instances.values()].filter((one) => one.trigger_name === "GMAIL_NEW_GMAIL_MESSAGE");
+  const listens = () => expect.poll(() => gmailTriggers().filter((one) => !one.disabled_at).length, WAIT).toBe(1);
+  const deliver = async (mail: ReturnType<typeof reply>) => { expect((await broker.deliver(gmailTriggers()[0]!.id, mail)).status).toBe(200); };
+
+  beforeAll(async () => {
+    broker = await startBrokerFake();
+    broker.toolsFrom = apps.url;
+    const owner = await broker.install();
+    broker.account(owner.userId, "gmail");
+    ahead = 0;
+    server = await launchRestartableServer({
+      clock: true, env: { ...process.env, ...engine, OMB_COMPOSIO_BROKER_URL: broker.url, OMB_COMPOSIO_BROKER_TOKEN: owner.token },
+      configure: (config) => { config.features = { smartSetupChoices: false }; },
+    });
+    await noRoutines();
+  }, 60_000);
+
+  afterAll(async () => {
+    await server?.close();
+    await broker?.close();
+  });
+
+  it("follows nothing, listens to nothing, reads nothing and asks no AI while the setting is off", async () => {
+    const chat = await newBot("Off");
+    await sends(chat, { to: "dana@acme.test", subject: "The old quote" });
+    expect(apps.calls.map(({ tool }) => tool)).toEqual([SEND]);
+    reply("The old quote", "Dana <dana@acme.test>", "Yes please.");
+    for (let hour = 0; hour < 3; hour += 1) await pass(HOUR + MINUTE);
+    expect(existsSync(stateFile())).toBe(false);
+    expect(gmailTriggers()).toEqual([]);
+    expect(reads()).toEqual([]);
+    expect(asked().filter((prompt) => prompt.includes(WRITING) || prompt.includes(DECIDING))).toEqual([]);
+    expect(await lines(chat)).toEqual([]);
+    expect(await cards(chat)).toEqual([]);
+  }, 60_000);
+
+  it("tells of the answer once, with one alert that each phone app and window gets in the form it knows", async () => {
+    await restart(() => setting("on"));
+    const token = async (label: string) => {
+      const { code } = await api("POST", "/api/auth/pairing", { label, scopes: ["admin", "client"] });
+      return (await api("POST", "/api/auth/pair", { code })).token as string;
+    };
+    const older = await token("Older phone"), newer = await token("Newer phone");
+    await api("PUT", "/api/push/device", { platform: "apns", token: "f6".repeat(32), watch: true }, newer);
+    const streams: SseRecorder[] = [];
+    try {
+      for (const [query, bearer] of [["", older], ["", newer], ["&window=1", older], ["&window=1", undefined]] as const) {
+        streams.push(await openSse(`${server.url}/api/events?screens=off${query}`, { origin: server.url, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) }));
+      }
+      const chat = await newBot("Quotes");
+      await sends(chat, { to: "dana@acme.test", subject: "The quote" });
+      await expect.poll(async () => (await lines(chat)).map((line) => line.tool.name), WAIT).toEqual([FOLLOWING]);
+      expect(state().followed).toMatchObject([{ botId: chat.id, threadId: chat.threadId, app: "gmail", to: ["dana@acme.test"], title: "The quote", subjectId: "conversation of The quote" }]);
+      await listens();
+
+      await deliver(reply("The quote", "Dana <dana@acme.test>", "Yes, we take it."));
+      await heard();
+      await pass(GATHER);
+      await oneCard(chat);
+      const [card] = await cards(chat);
+      for (const said of [TOLD.title, TOLD.text, TOLD.reply]) expect(JSON.stringify(card)).toContain(said);
+      expect(asked().find((prompt) => prompt.includes(WRITING))).toContain("Yes, we take it.");
+
+      const alerts = (stream: SseRecorder) => stream.frames.filter((frame) => frame.kind === "notify" && JSON.stringify(frame).includes(TOLD.title)).map(({ notification }) => [notification.kind, notification.urgent, notification.threadId]);
+      const watch = [["watch", true, chat.threadId]];
+      for (const [index, expected] of [[["done", undefined, chat.threadId]], watch, watch, watch].entries()) await expect.poll(() => alerts(streams[index]!), WAIT).toEqual(expected);
+
+      // The hourly check finds the same email, and the person hears nothing more.
+      await expect.poll(() => state().items, WAIT).toEqual([]);
+      const before = checks();
+      await pass(HOUR + MINUTE);
+      await expect.poll(checks, WAIT).toBeGreaterThan(before);
+      await pass(GATHER);
+      expect(await cards(chat)).toHaveLength(1);
+      expect(streams.map((stream) => alerts(stream).length)).toEqual([1, 1, 1, 1]);
+      expect(written()).toBe(1);
+      expect(apps.calls.filter(({ tool }) => tool === SEND), "nothing goes out by itself").toHaveLength(1);
+    } finally {
+      for (const stream of streams) stream.close();
+    }
+  }, 60_000);
+
+  it("follows each email of a batch that went out, and not the refused one", async () => {
+    const chat = await newBot("Batch");
+    await sends(chat, { to: "eli@acme.test", subject: "Lunch" }, { to: "nobody@refused.test", subject: "Refused" }, { to: "fay@acme.test", subject: "Dinner" });
+    expect(apps.calls.filter(({ tool }) => tool === SEND)).toHaveLength(3);
+    await expect.poll(() => state().followed.filter((one) => one.threadId === chat.threadId).map(({ title, to }) => [title, to]), WAIT).toEqual([["Lunch", ["eli@acme.test"]], ["Dinner", ["fay@acme.test"]]]);
+    await expect.poll(async () => (await lines(chat)).length, WAIT).toBe(1);
+  }, 60_000);
+
+  it("follows a draft once the person has pressed Send on its card, and not before", async () => {
+    const chat = await newBot("Drafts"), followed = () => state().followed.filter((one) => one.threadId === chat.threadId).map(({ title, to, subjectId }) => [title, to, subjectId]);
+    apps.answers.GMAIL_CREATE_EMAIL_DRAFT = () => ({ id: "draft-1", message: { id: "draft-mail-1", threadId: "conversation of The offer" } });
+    apps.answers.GMAIL_GET_DRAFT = () => ({ id: "draft-1", message: { to: "hal@acme.test", subject: "The offer", messageText: "Hello, here it is.", payload: { headers: [{ name: "To", value: "hal@acme.test" }, { name: "Subject", value: "The offer" }] } } });
+    apps.answers.GMAIL_SEND_DRAFT = () => ({ id: "sent-draft-1", threadId: "conversation of The offer", labelIds: ["SENT"] });
+    await sends(chat, { to: "hal@acme.test", subject: "The offer", tool: "GMAIL_CREATE_EMAIL_DRAFT" });
+    const card = (await messages(chat)).find((message) => message.emailDraft);
+    const { draftId, to, cc, bcc, subject, body } = card.emailDraft;
+    await pass(MINUTE);
+    expect(followed()).toEqual([]);
+    await api("POST", "/api/email-draft", { threadId: chat.threadId, messageId: card.id, action: "send", draftId, base: { to, cc, bcc, subject, body } });
+    await expect.poll(followed, WAIT).toEqual([["The offer", ["hal@acme.test"], "conversation of The offer"]]);
+    await expect.poll(async () => (await lines(chat)).length, WAIT).toBe(1);
+  }, 60_000);
+
+  it("loses nothing and says nothing twice across restarts", async () => {
+    const chat = await newBot("Restarts");
+    const before = written();
+    await sends(chat, { to: "gus@acme.test", subject: "The lease" });
+    await expect.poll(async () => (await lines(chat)).length, WAIT).toBe(1);
+    // The answer arrives while the server is down.
+    await restart(() => deliver(reply("The lease", "Gus <gus@acme.test>", "Signed.")));
+    await heard();
+    // And again before the person is told.
+    await restart();
+    await passUntil(async () => (await cards(chat)).length > 0);
+    await expect.poll(() => state().items, WAIT).toEqual([]);
+    await restart();
+    const checked = checks();
+    await pass(HOUR + MINUTE);
+    await passUntil(() => checks() > checked);
+    await pass(GATHER);
+    expect(await cards(chat)).toHaveLength(1);
+    expect(await lines(chat)).toHaveLength(1);
+    expect(written() - before).toBe(1);
+  }, 60_000);
+});
+
+describe("with a Composio key of the person's own", () => {
+  let project: FakeComposioProject;
+
+  afterAll(async () => {
+    await server?.close();
+    await project?.close();
+  });
+
+  it("finds the answer with the hourly check, since nothing tells of new email there", async () => {
+    project = await startFakeComposioProject("ak_isolated_fixture");
+    project.toolsFrom = apps.url;
+    project.connect("fixture-user", "gmail");
+    ahead = 0;
+    server = await launchRestartableServer({
+      clock: true, env: { ...process.env, ...engine, OMB_COMPOSIO_API: project.api, OMB_COMPOSIO_TOOLKITS_API: project.api },
+      configure: (config) => {
+        config.features = { smartSetupChoices: false, appWatch: "on" };
+        config.composio = { apiKey: "ak_isolated_fixture", userId: "fixture-user" };
+      },
+    });
+    await noRoutines();
+    const chat = await newBot("Own key"), before = written();
+    await sends(chat, { to: "dana@acme.test", subject: "The quote" });
+    await expect.poll(async () => (await lines(chat)).length, WAIT).toBe(1);
+    await pass(MINUTE);
+    reply("The quote", "Dana <dana@acme.test>", "Yes, we take it.");
+    await pass(HOUR + MINUTE);
+    await heard();
+    await pass(GATHER);
+    await oneCard(chat);
+    expect(JSON.stringify(await cards(chat))).toContain(TOLD.text);
+    expect(written() - before).toBe(1);
+    expect((await api("GET", "/api/notifications")).notifications.filter((one: any) => one.kind === "watch")).toHaveLength(1);
+    expect(project.requests.every(({ apiKey }) => apiKey === "ak_isolated_fixture")).toBe(true);
+  }, 60_000);
+});
+
+describe("on a Team Cloud", () => {
+  const HOST = "omb-t-0f1e2d3c4b5a.fly.dev", TEAM = { id: "team-acme-1", name: "Acme" };
+  let project: FakeComposioProject;
+
+  afterAll(async () => {
+    headers = {};
+    await server?.close();
+    await project?.close();
+  });
+
+  it("never follows anything, also with the setting on", async () => {
+    project = await startFakeComposioProject("ak_isolated_fixture");
+    project.toolsFrom = apps.url;
+    project.connect("fixture-user", "gmail");
+    const secret = randomBytes(32).toString("base64url");
+    ahead = 0;
+    server = await launchRestartableServer({
+      clock: true, env: { ...process.env, ...engine, OMB_COMPOSIO_API: project.api, OMB_COMPOSIO_TOOLKITS_API: project.api },
+      cloud: {
+        OMB_CLOUD_ROLE: "team", OMB_CLOUD_TEAM_ID: TEAM.id, OMB_CLOUD_TEAM_NAME: TEAM.name, OMB_CLOUD_MACHINE_ID: "7d2c9e4a-1b3f-4a6e-8c5d-0e9f8a7b6c51",
+        OMB_CLOUD_ADMIN_URL: "https://cloud.invalid", OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${HOST}`, OMB_BOT_BOX: "0",
+      },
+      configure: (config) => {
+        config.features = { smartSetupChoices: false, appWatch: "on" };
+        config.composio = { apiKey: "ak_isolated_fixture", userId: "fixture-user" };
+        config.instances.claude.environment = { ANTHROPIC_API_KEY: "sk-ant-fixture-team" };
+      },
+    });
+    headers = { host: HOST, origin: `https://${HOST}`, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" };
+    const signIn = async () => {
+      const { authorization: _old, ...edge } = headers;
+      const body = JSON.stringify({ label: "OpenMausBot app (Team Cloud)", ttlSeconds: 300, team: TEAM, member: { email: "olive@acme.test", role: "owner" } });
+      const timestamp = String(Math.floor((Date.now() + ahead) / 1000)), nonce = randomBytes(16).toString("base64url");
+      const grant = await (await fetch(`${server.url}/api/cloud/pairing`, { method: "POST", body, headers: { ...edge, "content-type": "application/json",
+        "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce, "x-omb-cloud-signature": `v1=${cloudPairingSignature(secret, timestamp, nonce, body)}` } })).json() as { code: string };
+      headers = { ...edge, authorization: `Bearer ${(await api("POST", "/api/auth/pair", { code: grant.code })).token}` };
+    };
+    await signIn();
+    const chat = await newBot("Team");
+    await sends(chat, { to: "dana@acme.test", subject: "The quote" });
+    expect(apps.calls.map(({ tool }) => tool)).toEqual([SEND]);
+    reply("The quote", "Dana <dana@acme.test>", "Yes, we take it.");
+    await pass(HOUR + MINUTE);
+    // A team's sign-in ends when its Admin has not been reached for that long.
+    await signIn();
+    await pass(GATHER);
+    expect(existsSync(stateFile())).toBe(false);
+    expect(reads()).toEqual([]);
+    expect(await lines(chat)).toEqual([]);
+    expect(await cards(chat)).toEqual([]);
+  }, 60_000);
+});

@@ -118,6 +118,9 @@ export interface DraftCardStore {
 const cardOf = (store: DraftCardStore, threadId: string, draftId: string, botId: string) =>
   store.messagesFor(threadId).find((message) => message.emailDraft?.draftId === draftId && message.emailDraft.botId === botId);
 
+/** The draft as its card in this conversation shows it. */
+export const draftShown = (store: DraftCardStore, threadId: string, draftId: string, botId: string) => cardOf(store, threadId, draftId, botId)?.emailDraft;
+
 /** Shows `card` in the thread: a draft already on a card there gets that card updated (and live again), else a new one. */
 export function showDraftCard(store: DraftCardStore, threadId: string, card: EmailDraftCardData, language?: string): Message | null {
   const shown = cardOf(store, threadId, card.draftId, card.botId);
@@ -164,7 +167,7 @@ export function showDraftAnswer(store: DraftCardStore, threadId: string, botId: 
     return;
   }
   try {
-    const card = draftCardFrom(calls, frame, botId, (draftId) => cardOf(store, threadId, draftId, botId)?.emailDraft);
+    const card = draftCardFrom(calls, frame, botId, (draftId) => draftShown(store, threadId, draftId, botId));
     if (card) showDraftCard(store, threadId, card, language);
     const sent = sentDraftFrom(calls, frame);
     const shown = sent ? cardOf(store, threadId, sent, botId) : undefined;
@@ -210,6 +213,8 @@ export interface EmailDraftRouteDeps {
   connection(auth: RequestAuth, botId: string, calls: ConnectorCall[]): Promise<DraftConnection>;
   /** The conversation's language for the card's line. */
   language?(threadId: string): string | undefined;
+  /** A Send went through; `answer` is Gmail's. */
+  sent?(botId: string, threadId: string, card: EmailDraftCardData, answer: unknown): void;
 }
 
 const address = z.string().trim().min(1).max(EMAIL_DRAFT_LIMITS.address);
@@ -392,6 +397,7 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
           const message = error instanceof Error ? error.message : String(error);
           return json(res, 502, known.errorKey ? { error: message, ...known } : userError("serverError.emailDraft.refused", { detail: message.slice(0, 300) }));
         }
+        if (asked.action === "send") deps.sent?.(now.botId, threadId, now, data);
         const current = card();
         if (!current) return json(res, 200, { ok: true });
         if (asked.action === "send") show({ ...current, sentAt: Date.now() });

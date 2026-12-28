@@ -2,7 +2,7 @@
 import { localDate } from "../host/check-plan.ts";
 import { quietCard } from "./card.ts";
 import { readQuiet } from "./check.ts";
-import { rowOf, sameAccount, type Context } from "./context.ts";
+import { appOf, rowOf, sameAccount, type Context } from "./context.ts";
 import { awake, nextMorning, quietAt } from "./hours.ts";
 import { quietPrompt } from "./prompts.ts";
 import { listenerFor } from "./sift.ts";
@@ -109,7 +109,13 @@ async function stillQuiet(ctx: Context, take: Take, one: Followed, round: Round)
   const startedAt = mine > one.startedAt + CLOCKS_MS ? mine : one.startedAt;
   if (startedAt !== one.startedAt) update({ startedAt });
   // An answer that neither an event nor the hourly check brought. An automatic one is only marked as seen.
-  take(said.filter((each) => !each.mine && each.happening.at > startedAt).map((each) => each.happening));
+  const answers = said.filter((each) => !each.mine && each.happening.at > startedAt).map((each) => each.happening);
+  take(answers);
   if (quietAt(startedAt, ctx.zone()) > ctx.now() || !waiting(ctx).some((other) => other.one.id === one.id)) return null;
+  // One that was dropped before anybody read it.
+  if (answers.some((happening) => !appOf(one).neverNews(happening, own, true))) {
+    update({ answeredAt: ctx.now() });
+    return null;
+  }
   return whole ? { ...one, startedAt } : "unknown";
 }

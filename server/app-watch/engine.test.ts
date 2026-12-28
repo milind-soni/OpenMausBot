@@ -71,6 +71,7 @@ describe("new mail that matters", () => {
     w.mail("Meanwhile");
     await w.until("12:00");
     w.on = true;
+    await w.until("12:01");
     await w.until("14:00");
     expect(w.allSaid()).toEqual([]);
     expect(w.reads.filter((read) => read.includes("list since"))).toEqual(["ca_1 list since 2026-12-28T11:01:00.000Z"]);
@@ -473,6 +474,47 @@ describe("a restart", () => {
     expect(w.saved()).not.toHaveProperty("sending");
   });
 
+  it.each([["a stop", true], ["a failed save", false]])("the alert that %s kept back goes out once, after the message is settled", async (_what, stops) => {
+    quietLog();
+    w.watcher();
+    w.arrive("Van price");
+    const { appendMessage } = w.store;
+    w.store.appendMessage = (threadId, message) => { const row = appendMessage(threadId, message); w.unwritable(); return row; };
+    await w.seconds(10);
+    w.store.appendMessage = appendMessage;
+    expect([titles("mailer-main"), w.alerts]).toEqual([["About Van price"], []]);
+    w.writable();
+    w.bots[0]!.tasks![0]!.unread = false;
+    if (stops) w.restart();
+    await w.until("10:05");
+    expect(w.alerts).toEqual([{ bot: "mailer", threadId: "mailer-main", title: "About Van price", urgent: true }]);
+    expect(w.order).toEqual(["message", "alert after 0 left"]);
+    expect(w.bots[0]!.tasks![0]!.unread).toBe(true);
+    w.restart();
+    await w.until("10:07");
+    expect([titles("mailer-main"), w.alerts.length]).toEqual([["About Van price"], 1]);
+  });
+
+  it("no alert goes out for a message whose chat is deleted, or once the setting is off", async () => {
+    for (const change of [() => { w.removeChat("mailer", "mailer-main"); }, () => { w.on = false; }]) {
+      quietLog();
+      w.watcher();
+      w.arrive("Van price");
+      const { appendMessage } = w.store;
+      w.store.appendMessage = (threadId, message) => { const row = appendMessage(threadId, message); w.unwritable(); return row; };
+      await w.seconds(10);
+      w.store.appendMessage = appendMessage;
+      w.writable();
+      change();
+      w.restart();
+      await w.until("10:05");
+      expect([w.alerts, w.saved().items]).toEqual([[], []]);
+      expect(w.saved()).not.toHaveProperty("sending");
+      w.end();
+      w = world();
+    }
+  });
+
   it("between saving that a message goes out and the message sends it", async () => {
     quietLog();
     w.watcher();
@@ -530,6 +572,41 @@ describe("a file that cannot be written", () => {
     expect(w.saved().followed).toEqual([]);
     // Nobody follows it any more, so it is ordinary mail for the email bot.
     expect(titles("mailer-main")).toEqual(["About Re: Offer"]);
+  });
+});
+
+describe("a chat that cannot be read", () => {
+  /** A message to the first bot is half done, and its chat cannot be read. */
+  async function halfDone() {
+    quietLog();
+    w.watcher("mailer");
+    w.watcher("second", "ca_2");
+    w.arrive("Van price");
+    const { appendMessage, messagesFor } = w.store;
+    w.store.appendMessage = () => { throw new Error("stopped"); };
+    await w.seconds(10);
+    w.store.appendMessage = appendMessage;
+    w.store.messagesFor = (threadId) => { if (threadId === "mailer-main") throw new Error("unreadable"); return messagesFor(threadId); };
+    return () => { w.store.messagesFor = messagesFor; };
+  }
+
+  it("holds up nobody's work, and the unfinished message is never written over", async () => {
+    const readable = await halfDone();
+    const before = w.saved().sending;
+    w.arrive("Other", {}, "ca_2");
+    await w.until("10:03");
+    expect(w.count("decide", "second")).toBeGreaterThan(0);
+    expect([w.said("second-main"), w.saved().sending]).toEqual([[], before]);
+    readable();
+    await w.until("10:05");
+    expect([titles("mailer-main"), titles("second-main"), w.alerts.length]).toEqual([["About Van price"], ["About Other"], 2]);
+  });
+
+  it("does not stop the clean-up once the setting is off", async () => {
+    await halfDone();
+    w.on = false;
+    await w.until("10:02");
+    expect(w.saved()).toMatchObject({ items: [], checks: [{ good: 0 }, { good: 0 }] });
   });
 });
 

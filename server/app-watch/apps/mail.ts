@@ -1,5 +1,5 @@
 import { GMAIL_APP, GMAIL_NEW_MESSAGE } from "../../../shared/app-triggers.ts";
-import { addressIn, type EmailHeader, type ThreadMail } from "../../connected-reads.ts";
+import { addressIn, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL, type EmailHeader, type ThreadMail } from "../../connected-reads.ts";
 import { bodyText } from "../../email-code.ts";
 import { automatedSender } from "../../host/check-plan.ts";
 import { clip } from "../../host/text-clip.ts";
@@ -61,6 +61,7 @@ async function outlookPages(reads: AppReads, folder: "inbox" | "sentitems", sinc
 /** Gmail and Outlook. The event's field names follow Composio's documentation and are not yet checked live. */
 export const mail: WatchedApp = {
   apps: ["gmail", "outlook"],
+  tools: (app) => (app === GMAIL_APP ? [GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL] : [OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL]),
   // The config of an ordinary "new email" automation with no filter, so the two share one trigger.
   events: (app) => (app === GMAIL_APP ? [{ event: GMAIL_NEW_MESSAGE, config: {} }] : []),
   happening(event, app, accountId) {

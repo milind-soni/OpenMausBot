@@ -40,7 +40,7 @@ describe("watch state", () => {
     const more: Partial<WatchData> = {
       items: [{ happening: { eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t1", from: "Ana", title: "Offer", preview: "Hi", at: NOW, bulk: false }, stage: "held", since: NOW, due: NOW + DAY, tries: 1, failedAt: NOW, busy: true }],
       checks: [{ app: "gmail", accountId: "ca_1", began: 1, good: 2, page: { until: 3, startedAt: 4 } }],
-      sending: { id: "d1", threadId: "a1", items: ["k"], answered: ["f1"], offered: ["f2"] },
+      sending: { id: "d1", botId: "b1", threadId: "a1", title: "T", urgent: true, items: ["k"], answered: ["f1"], offered: ["f2"] },
     };
     open().set({ ...empty, ...more });
     expect(open().get()).toEqual({ ...empty, ...more });

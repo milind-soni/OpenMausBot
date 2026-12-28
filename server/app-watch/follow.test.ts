@@ -58,6 +58,41 @@ describe("an email a bot sent", () => {
     expect([w.said("offer"), w.engine.state.get().followed, w.changes]).toEqual([[], [], 0]);
   });
 
+  it("is not followed by a bot that may not read there, and is still known as a bot's", async () => {
+    w.noAccess.add("scout");
+    await w.send("scout", "offer", "t1");
+    expect([w.said("offer"), w.saved().followed, w.engine.wanted(), w.saved().botSent.length]).toEqual([[], [], [], 1]);
+  });
+
+  it("counts from when it was sent, when its account took a while to look up", async () => {
+    w.engine.sent("scout", "offer", [{ app: "gmail", account: "ca_1", to: ["dana@x.com"], subject: "Offer", conversationId: "t1" }], at("09:58"));
+    await w.settle();
+    expect(w.saved().followed).toMatchObject([{ startedAt: at("09:58") }]);
+  });
+
+  it("keeps a Cloud awake for ten minutes while its account cannot be looked up, and is given up after a day", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    w.accounts.set("work", null);
+    await w.send("scout", "offer", "t1", { account: "work" });
+    expect(w.engine.working()).toBe(true);
+    await w.until("10:11");
+    expect(w.engine.working()).toBe(false);
+    await w.until("2026-12-29T10:01");
+    w.accounts.set("work", "ca_1");
+    await w.until("2026-12-29T10:03");
+    expect(w.engine.state.get().followed).toEqual([]);
+  });
+
+  it("is saved once, also when the service cannot be told of it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let told = 0;
+    w.changed = () => { told += 1; throw new Error("not now"); };
+    await w.send("scout", "offer", "t1");
+    const saved = w.engine.state.get().botSent;
+    await w.until("10:05");
+    expect([saved.length, w.saved().botSent, told, w.said("offer")]).toEqual([1, saved, 1, [LINE]]);
+  });
+
   it("does not break the bot's turn when it cannot be saved, and is followed once it can", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     w.unwritable();
@@ -166,5 +201,36 @@ describe("an account that is no longer connected", () => {
     w.down.clear();
     await w.until("15:02");
     expect(w.said("mailer-main").at(-1)).toMatch(/^About Meanwhile/);
+  });
+});
+
+describe("what is deleted", () => {
+  it("is no longer asked of the service, which hears of it at once", async () => {
+    w.watcher("mailer", "ca_1");
+    w.watcher("second", "ca_2");
+    await w.send("scout", "offer", "t1");
+    await w.send("scout", "scout-main", "t2", { accountId: "ca_2" });
+    const { changes } = w;
+    w.engine.forgetAccount("gmail", "ca_1");
+    expect([w.changes, w.engine.wanted().map((one) => [one.botId, one.accountId])]).toEqual([changes + 1, [["second", "ca_2"], ["scout", "ca_2"]]]);
+    w.removeChat("scout", "scout-main");
+    expect([w.changes, w.engine.wanted().map((one) => one.botId)]).toEqual([changes + 2, ["second"]]);
+    w.engine.forgetAccount("gmail");
+    expect([w.changes, w.engine.wanted(), w.saved().watches]).toEqual([changes + 3, [], []]);
+  });
+
+  it("an account's waiting mail is told by nobody, and nothing of it is said", async () => {
+    w.watcher("mailer", "ca_1");
+    w.arrive("Van price");
+    w.engine.forgetAccount("gmail", "ca_1");
+    w.engine.lost("ca_1");
+    await w.until("10:05");
+    expect([w.allSaid(), w.calls, w.saved().items, w.saved().checks]).toEqual([[], [], [], []]);
+  });
+
+  it("changes nothing when nothing of it was watched", async () => {
+    w.engine.forgetAccount("slack");
+    w.removeChat("scout", "offer");
+    expect(w.changes).toBe(0);
   });
 });

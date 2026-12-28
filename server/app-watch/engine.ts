@@ -19,12 +19,15 @@ export type { AppWatchDeps } from "./context.ts";
 const GATHER_MS = 10_000;
 const BATCH = 10;
 const WORDS_MAX = 300;
+/** How long an email that cannot be saved is tried again, and how long that keeps a Cloud awake. */
+const UNSAVED_MS = 24 * 60 * 60_000;
+const UNSAVED_AWAKE_MS = 10 * 60_000;
 
 interface Unsaved { botId: string; threadId: string; mails: SentMail[]; at: number }
 
 export interface AppWatchEngine extends AppEventWatches {
   readonly state: WatchState;
-  sent(botId: string, threadId: string, mails: SentMail[]): void;
+  sent(botId: string, threadId: string, mails: SentMail[], at?: number): void;
   /** Once a minute. */
   tick(): Promise<void>;
   /** Whether a bot watches this whole account. */
@@ -35,6 +38,8 @@ export interface AppWatchEngine extends AppEventWatches {
   nextWakeAt(): number | null;
   forgetBot(botId: string): void;
   forgetThread(threadId: string): void;
+  /** One account of an app, or all of them. */
+  forgetAccount(app: string, accountId?: string): void;
 }
 
 /** Tells a person what matters in the apps their bots watch. It never sends anything itself. */
@@ -50,6 +55,16 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   let timerAt: number | undefined;
 
   const warn = (what: string, error: unknown) => console.warn(`app watch: ${what}: ${errorName(error)}`);
+
+  /** An unfinished message that cannot be ended yet, as when its chat cannot be read, holds up nothing but the next message. */
+  function recover(): void {
+    try { ctx.recover(); } catch (error) { warn("an unfinished message waits", error); }
+  }
+
+  /** The hourly check covers what the service was not told of. */
+  function changed(): void {
+    try { deps.watchesChanged(); } catch (error) { warn("the service does not know of a change", error); }
+  }
 
   function arm(): void {
     if (timerAt !== undefined && timerAt > now() && timerAt <= now() + GATHER_MS) return;
@@ -120,7 +135,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   /** The person's setting is off: what waited is dropped, and what comes meanwhile is never told. */
   function rest(): void {
     unsaved.length = 0;
-    ctx.recover();
+    recover();
     if (state.get().items.length) ctx.drop(state.get().items);
     if (state.get().lost.length) ctx.change((data) => ({ ...data, lost: [] }));
     pauseChecks(ctx);
@@ -166,7 +181,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   function begin(): void {
     if (!deps.on()) return rest();
     saveSent();
-    ctx.recover();
+    recover();
     sweep();
     startLanes();
   }
@@ -194,7 +209,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
         return false;
       } catch (error) {
         warn("a sent email is not saved yet", error);
-        return true;
+        return now() - one.at < UNSAVED_MS;
       }
     });
     unsaved.push(...left);
@@ -208,14 +223,14 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       const accountId = deps.accountId(botId, mail.app, mail.account);
       if (accountId === null) continue;
       if (mail.messageId) data = { ...data, botSent: [...data.botSent, { key: seenKey({ app: mail.app, accountId, itemId: mail.messageId }), at }] };
-      if (!follows || onlyMine(mail.to, ctx.knownOwn({ app: mail.app, accountId }))) continue;
+      if (!follows || !deps.mayUse(botId, mail.app, accountId) || onlyMine(mail.to, ctx.knownOwn({ app: mail.app, accountId }))) continue;
       const next = followOf(data, { botId, threadId, accountId, at }, mail);
       data = { ...data, followed: [...data.followed.filter((other) => other.id !== next.id), next] };
       ids.push(next.id);
     }
     if (data !== state.get()) ctx.change(() => data);
     if (!ids.length) return;
-    deps.watchesChanged();
+    changed();
     void (async () => { for (const id of new Set(ids)) await greet(id); })().catch((error: unknown) => warn("the line about an email was not shown", error));
   }
 
@@ -240,16 +255,16 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     const own = await ctx.own(one).catch(() => []);
     if (onlyMine(one.to, own)) {
       ctx.change((data) => ({ ...data, followed: data.followed.filter((other) => other.id !== one.id) }));
-      deps.watchesChanged();
+      changed();
       return;
     }
     if (!ctx.able(one) || !state.get().followed.some((other) => other.id === one.id) || deps.store.messagesFor(one.threadId).some((message) => message.appFollow)) return;
     deps.store.appendMessage(one.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(), "watch.card.following"), ok: true }, appFollow: { id: one.id } });
   }
 
-  const forgets = (forget: () => void) => {
+  const forgets = (forget: () => boolean) => {
     try {
-      forget();
+      if (forget() && deps.on()) changed();
     } catch (error) {
       // The next pass drops what is left, once it can be saved.
       warn("not forgotten yet", error);
@@ -289,13 +304,13 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       else ctx.change((data) => ({ ...data, lost: [...new Set([...data.lost, accountId])] }));
     },
 
-    sent(botId, threadId, mails) {
+    sent(botId, threadId, mails, at = now()) {
       if (!deps.on() || !mails.length) return;
-      unsaved.push({ botId, threadId, mails, at: now() });
+      unsaved.push({ botId, threadId, mails, at });
       saveSent();
     },
     watches: (app, accountId) => deps.on() && ctx.live().watches.some((one) => one.state === "on" && one.app === app && one.accountId === accountId),
-    working: () => deps.on() && (running !== undefined || lanes.size > 0 || groups().size > 0),
+    working: () => deps.on() && (running !== undefined || lanes.size > 0 || unsaved.some((one) => now() - one.at < UNSAVED_AWAKE_MS) || groups().size > 0),
     nextWakeAt() {
       if (!deps.on()) return null;
       const live = ctx.live();
@@ -308,5 +323,6 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     },
     forgetBot: (botId) => forgets(() => state.forgetBot(botId)),
     forgetThread: (threadId) => forgets(() => state.forgetThread(threadId)),
+    forgetAccount: (app, accountId) => forgets(() => state.forgetAccount(app, accountId)),
   };
 }

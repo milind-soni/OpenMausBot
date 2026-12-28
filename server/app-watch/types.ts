@@ -33,8 +33,8 @@ export interface Item { happening: Happening; stage: "waiting" | "held" | "round
 export interface Check { app: string; accountId: string; began: number; good: number; page?: { until: number; startedAt: number } }
 /** What a message settles once it is in the chat: items by `seenKey`, conversations by id. */
 export interface Settles { items: string[]; answered: string[]; offered: string[] }
-/** A message on its way to a chat. `id` is also on the message, so after a stop in between it is not posted twice. */
-export interface Sending extends Settles { id: string; threadId: string }
+/** A message on its way to a chat, and the alert after it. `id` is also on the message, so after a stop in between it is not posted twice. */
+export interface Sending extends Settles { id: string; botId: string; threadId: string; title: string; urgent: boolean }
 
 /** The reads of one connected account. */
 export type AppReads = MailWatchSession;
@@ -47,6 +47,8 @@ export interface Round { since: number; lists: Map<string, Promise<{ emails: Ema
 /** All the base knows about one app. */
 export interface WatchedApp {
   apps: readonly string[];
+  /** Every tool of the app the reads call: a bot that lacks one watches nothing there. */
+  tools(app: string): readonly string[];
   /** The events to listen to, or none: then only the hourly check covers it. */
   events(app: string): { event: string; config: Record<string, unknown> }[];
   happening(event: { id: string; receivedAt: number; data: Record<string, unknown> }, app: string, accountId: string): Happening | null;

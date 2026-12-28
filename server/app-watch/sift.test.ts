@@ -59,6 +59,7 @@ describe("listenerFor", () => {
   it("a made-up second app works with no change to the base", () => {
     const github: WatchedApp = {
       apps: ["github"],
+      tools: () => ["GITHUB_GET_A_PULL_REQUEST"],
       events: () => [{ event: "GITHUB_PULL_REQUEST_EVENT", config: {} }],
       happening: (event, app, accountId) => ({ eventId: event.id, app, accountId, itemId: String(event.data.id), subjectId: String(event.data.pr), from: "octo", title: "New pull request", preview: "", at: event.receivedAt, bulk: false }),
       neverNews: (one, own) => own.includes(one.from),

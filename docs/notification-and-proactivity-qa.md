@@ -74,6 +74,7 @@ which phones get it. Two limits hold for an urgent suggestion:
 | Suggestions: a sleeping Cloud asks to be woken | `server/bot-suggestions/suggestions-cloud.e2e.test.ts` |
 | Suggestions: desktop and closed-phone alerts | `src/lib/notify.test.ts`, `server/phone-push.test.ts` |
 | What a bot watches: desktop and closed-phone alerts | `src/lib/notify.test.ts`, `server/phone-push.test.ts` |
+| What a bot watches: an answer to its email is told once on a real server, and nothing while off or in a team | `server/app-watch/app-watch.e2e.test.ts` |
 
 ## Manual release pass
 

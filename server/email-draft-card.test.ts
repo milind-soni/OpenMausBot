@@ -430,6 +430,17 @@ describe("POST /api/email-draft", () => {
     expect(errorKey(sent)).toBe("serverError.emailDraft.sendUnknown");
   });
 
+  it("reports what a Send sent, with Gmail's answer, and neither a Save nor a refused Send", async () => {
+    const told: unknown[] = [];
+    const reports = { sent: (...what: unknown[]) => { told.push(what); } };
+    for (const [press, ok] of [[save, true], [send, false], [send, true]] as const) {
+      const { row, route } = setup(reports, relayed(() => (ok ? { successful: true, data: { id: "m-1", threadId: "th-9" } } : { successful: false, error: "no" })).connection);
+      const { context } = request({ threadId: "t1", messageId: row.id, ...press });
+      await route(context);
+    }
+    expect(told).toEqual([["bot-1", "t1", expect.objectContaining({ ...shownDraft, draftId: "r-123", account: "ca_work" }), { id: "m-1", threadId: "th-9" }]]);
+  });
+
   it("leaves the card unsent when Gmail refuses the send", async () => {
     const { connection } = relayed(() => ({ successful: false, error: "Requested entity was not found." }));
     const { store, row, route } = setup({}, connection);

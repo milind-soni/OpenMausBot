@@ -104,18 +104,24 @@ export function createContext(deps: AppWatchDeps) {
   const answeredBy = (happening: Happening, followed?: Followed): string[] => state.get().followed
     .filter((one) => sameAccount(one, happening) && one.startedAt <= happening.at && (one.subjectId === happening.subjectId || one.id === followed?.id)).map((one) => one.id);
 
+  /** Settled before its alert: a stop in between can lose the alert, never repeat it. */
+  function finish(sending: Sending): void {
+    settle(sending);
+    if (deps.on() && there(sending)) tellPerson(botOf(sending.botId)!, sending.threadId, sending.title, sending.urgent);
+  }
+
   /** Ends a message a stop, or a failed write, left half done. */
   function recover(): void {
     const { sending } = state.get();
     if (!sending) return;
-    if (store.messagesFor(sending.threadId).some((message) => message.watchCard === sending.id)) settle(sending);
+    if (store.messagesFor(sending.threadId).some((message) => message.watchCard === sending.id)) finish(sending);
     else change(({ sending: _sending, ...data }) => data);
   }
 
-  /** Settles news nobody will be told of. Somebody did answer, so no follow-up may say otherwise. */
+  /** Settles news nobody will be told of. Somebody did answer, so no follow-up may say otherwise; mail nobody read may be an automatic answer. */
   function drop(items: readonly Item[]): void {
     const rows = live();
-    settle({ items: items.map(keyOf), answered: items.flatMap(({ happening }) => {
+    settle({ items: items.map(keyOf), answered: items.filter(({ happening }) => happening.automatic !== undefined).flatMap(({ happening }) => {
       const listener = listenerFor(rows, happening);
       return answeredBy(happening, listener && "followed" in listener ? listener.followed : undefined);
     }) });
@@ -182,20 +188,17 @@ export function createContext(deps: AppWatchDeps) {
       return { who: line(appOf(happening).who(happening.from)) || nobody, title: line(happening.title) };
     },
 
-    /** Saved as going out, then the message, then what it settles, then its alert: a stop in between can lose the alert, never repeat the message. */
+    /** Saved as going out, then the message, then what it settles, then its alert. */
     post({ botId, threadId }: Chat, { card, summary }: BuiltCard, urgent: boolean, settles: Settles): void {
       // One is kept at a time. While an unfinished one cannot be settled this throws, and the new one waits.
       recover();
       if (!settles.items.every((key) => state.get().items.some((item) => keyOf(item) === key))) return;
-      const bot = botOf(botId)!, sending = { id: randomUUID(), threadId, ...settles };
+      const bot = botOf(botId)!, sending = { id: randomUUID(), botId, threadId, title: summary, urgent, ...settles };
       change((data) => ({ ...data, sending }));
       const posted = createAgentCard({ store, bot, threadId, input: { tool: "show_widget", widget: card }, serverCard: true, watchCard: sending.id });
-      if (!posted.ok) console.warn("app watch: a card was refused");
-      try {
-        settle(sending);
-      } finally {
-        if (posted.ok) tellPerson(bot, threadId, summary, urgent);
-      }
+      if (posted.ok) return finish(sending);
+      console.warn("app watch: a card was refused");
+      settle(sending);
     },
   };
 }

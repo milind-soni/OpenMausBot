@@ -97,6 +97,22 @@ describe("a conversation that is not quiet", () => {
     expect([w.count("quiet"), w.said("offer").concat(w.said("scout-main")).filter((said) => said.startsWith("No answer"))]).toEqual([0, []]);
   });
 
+  it("mail that was dropped unread does not end it, but an answer found in the conversation does", async () => {
+    await w.send("scout", "offer", "t1");
+    await w.send("scout", "offer", "t2", { subject: "Second" });
+    w.time("2026-12-25T16:00");
+    w.event(w.mail("Away", { threadId: "t1", headers: [{ name: "Auto-Submitted", value: "auto-replied" }] }), { bare: true });
+    w.event(w.mail("Re: Second", { threadId: "t2" }), { bare: true });
+    w.on = false;
+    await w.engine.tick();
+    expect(w.saved().items).toEqual([]);
+    expect(w.saved().followed.map((one) => one.answeredAt)).toEqual([undefined, undefined]);
+    w.on = true;
+    await w.until("2026-12-31T09:30");
+    expect(w.saved().followed).toMatchObject([{ title: "Offer", followUpAt: expect.any(Number) }, { title: "Second", answeredAt: expect.any(Number) }]);
+    expect(w.saved().followed[1]).not.toHaveProperty("followUpAt");
+  });
+
   it("an automatic answer does not end it", async () => {
     await w.send("scout", "offer", "t1");
     w.arrive("I am away", { threadId: "t1", at: Date.now() + 1_000, headers: [{ name: "Auto-Submitted", value: "auto-replied" }] });
