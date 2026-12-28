@@ -1,0 +1,76 @@
+// Which emails a bot's app call sent. Answer shapes follow Composio's documentation and are not yet checked live, so an
+// answer of any other shape gives nothing.
+import type { ConnectorCall } from "../../shared/outbound.ts";
+import { addressIn } from "../connected-reads.ts";
+import { parseMcpResponse } from "../connector-tools-list.ts";
+import type { MailApp, SentMail } from "./types.ts";
+
+type Row = Record<string, unknown>;
+export type DraftLookup = (draftId: string) => { to: string[]; cc?: string[]; subject: string; account?: string } | undefined;
+
+const SENDS: Record<string, MailApp> = {
+  GMAIL_SEND_EMAIL: "gmail", GMAIL_REPLY_TO_THREAD: "gmail", GMAIL_SEND_DRAFT: "gmail",
+  OUTLOOK_SEND_EMAIL: "outlook", OUTLOOK_REPLY_EMAIL: "outlook",
+};
+
+const record = (value: unknown): Row | undefined => (value && typeof value === "object" && !Array.isArray(value) ? value as Row : undefined);
+const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+
+/** The conversation and message ids of a mail answer or event. */
+export function mailIds(data: unknown): { conversationId?: string; messageId?: string } {
+  const bodies = [record(data), record(record(data)?.response_data)];
+  const first = (...keys: string[]) => bodies.flatMap((body) => keys.map((key) => text(body?.[key]))).find((value) => value !== undefined);
+  return { conversationId: first("threadId", "thread_id", "conversationId", "conversation_id"), messageId: first("id", "message_id", "messageId") };
+}
+
+/** The bare addresses in recipient fields, each a string (commas outside quotes separate) or a list. */
+const addressesIn = (...fields: unknown[]): string[] => [...new Set(fields.flat()
+  .flatMap((value) => (typeof value === "string" ? value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/) : []))
+  .map(addressIn).filter(Boolean))];
+
+/** The answer to each call, in the calls' order; undefined where the app refused it or the answer is not its own. */
+function answersTo(calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown): unknown[] {
+  const result = record(parseMcpResponse(new TextDecoder().decode(bytes), id)?.result);
+  const part = (Array.isArray(result?.content) ? result.content : []).map(record).find((one) => typeof one?.text === "string");
+  const body = record(JSON.parse(String(part?.text)));
+  const results = record(body?.data)?.results;
+  if (Array.isArray(results)) {
+    // A batch that partly failed says so at the top, so only each item's own answer counts.
+    return calls.map((call, index) => {
+      const item = record(results[index]);
+      const response = record(item?.response);
+      return String(item?.tool_slug).toUpperCase() === call.slug && response?.successful !== false ? response?.data : undefined;
+    });
+  }
+  return result?.isError !== true && body?.successful !== false && calls.length === 1 ? [body?.data] : [];
+}
+
+/** The emails `calls` sent, going by the relay's answer. Bcc is left out on purpose. Never throws. */
+export function sentMailFrom(calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown, draft?: DraftLookup): SentMail[] {
+  if (!calls.some((call) => Object.hasOwn(SENDS, call.slug))) return [];
+  let answers: unknown[];
+  try {
+    answers = answersTo(calls, bytes, id);
+  } catch {
+    return [];
+  }
+  return calls.flatMap((call, index): SentMail[] => {
+    if (!Object.hasOwn(SENDS, call.slug) || answers[index] === undefined) return [];
+    const args = record(call.arguments) ?? {};
+    const drafted = call.slug === "GMAIL_SEND_DRAFT" ? draft?.(String(args.draft_id)) : undefined;
+    const ids = mailIds(answers[index]);
+    const conversationId = ids.conversationId ?? (call.slug === "GMAIL_REPLY_TO_THREAD" ? text(args.thread_id) : undefined);
+    const to = drafted ? addressesIn(drafted.to, drafted.cc) : addressesIn(args.recipient_email, args.to, args.to_email, args.extra_recipients, args.cc, args.cc_emails);
+    // Nothing to follow it by.
+    if (!conversationId && !to.length) return [];
+    const account = call.account ?? drafted?.account;
+    return [{
+      app: SENDS[call.slug]!,
+      ...(account ? { account } : {}),
+      to,
+      subject: drafted?.subject ?? (typeof args.subject === "string" ? args.subject : ""),
+      ...(conversationId ? { conversationId } : {}),
+      ...(ids.messageId ? { messageId: ids.messageId } : {}),
+    }];
+  });
+}
