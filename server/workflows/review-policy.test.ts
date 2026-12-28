@@ -19,7 +19,8 @@ async function fixture(work = false) {
   const host = workflowState(dir, work);
   disposals.push(() => { host.close(); rmSync(dir, { recursive: true, force: true }); });
   const modelSelection = { instanceId: "fake", model: "first" };
-  const state = { actor: work ? "owner" : "local", editable: true, visible: true, level: "edit" };
+  const grants:Record<string,unknown>={};
+  const state = { rules:"", actor: work ? "owner" : "local", editable: true, visible: true, level: "edit" };
   const routine = {
     id: "daily", name: "Lead review", prompt: "Classify this lead. Reply keep, downrank, ask or exclude.",
     target: "bot", botId: "bot", runOn: "maus", schedule: { type: "cron" },
@@ -30,9 +31,9 @@ async function fixture(work = false) {
     handoff: {phase:"review",review:true, target:{kind:"bot",id:"bot"},
       deliveries:[{at:Date.now(),text:"private answer",by:"bot"}]} };
   const route = host.routes({
-    routineRoutes: { moveFrozen: () => false },
+    routineRoutes: { moveFrozen: () => false }, everyBotRules:()=>state.rules,
     board: { get: () => item, onChange: () => () => {} },
-    store: { bot: () => ({id:"bot", modelSelection}), botByThread: () => ({ id: "bot" }),
+    store: { bot: () => ({id:"bot", modelSelection,...grants}), botByThread: () => ({ id: "bot" }),
       group: () => ({id:"room", memberIds:["bot"]}), groupTaskByThread: () => ({}), activePath: () => [] },
     routines: () => ({ listRoutines: () => [routine], listRuns: () => runs, runById: (id:string) => runs.find(run=>run.id===id) }),
     privateTo: () => null, home: () => null, actor: () => state.actor, setupDriver: () => "claudeAgent",
@@ -86,7 +87,7 @@ async function fixture(work = false) {
   }
   const servicePost = (resultId:string) => callRoute(route, {method:"POST",path:path+"/outcomes",
     auth:{kind:"loopback",scopes:["admin"]},body:{requestId:"machine",expectedRevision:1,input:{resultId,version:1,verdict:"accepted"}}});
-  return {plan,change,post,get,deliver,results,review,train,modelSelection,routine,state,item,runs,servicePost};
+  return {plan,change,post,get,deliver,results,review,train,modelSelection,routine,state,item,runs,servicePost,grants};
 }
 
 it("offers review only after 30 human reviews, samples only future results and restores full review after a reversal", async () => {
@@ -134,12 +135,16 @@ it("ignores unverified runs and disallows client supplied assertions, invalid ra
   expect(await f.plan()).toMatchObject({mode:"full",eligible:false,required:true});
 });
 
-it.each(["model","tools","permission","expired","output"] as const)("invalidates delegated review on %s changes", async reason=>{
+it.each(["model","tools","permission","expired","output","rules","composio","connectorTools","toolsOff"] as const)("invalidates delegated review on %s changes", async reason=>{
   vi.useFakeTimers({toFake:["Date"]});
   const f = await fixture();
   await f.train();
   const response = await f.change(await f.plan());
   expect(response.body.mode).toBe("exceptions");
+  if (reason==="rules") f.state.rules="Check new buyers first";
+  if (reason==="composio") f.grants.composio=false;
+  if (reason==="connectorTools") f.grants.connectorTools={};
+  if (reason==="toolsOff") f.grants.toolsOff=["pages"];
   if (reason==="output") f.runs[0].output="ask";
   if (reason==="model") f.modelSelection.model = "second";
   if (reason==="permission") {
@@ -199,4 +204,20 @@ it("retains the owner's full review choice on replay and records a serious issue
     mode:"full",canFlag:false,eligible:false,reason:expect.stringMatching(/serious/i),
   });
   expect((await f.results()).find(r=>r.id===old)!.verdict).toBe("accepted");
+});
+
+it.each([
+  ["Summarize the available reports.", "The sources disagree."],
+  ["Draft a reply for internal review.", "I don’t know the answer."],
+])("keeps freeform text under full review after 30 acceptances for %s", async (prompt, conflict) => {
+  const f = await fixture();
+  f.routine.prompt=prompt;
+  for (let i=0;i<30;i++) f.deliver("The report is available.");
+  for (const row of await f.results()) await f.review(row.id,"accepted");
+  const plan=await f.plan();
+  expect(plan).toMatchObject({mode:"full",required:true,eligible:false,canEdit:false});
+  expect((await f.change(plan)).status).toBe(403);
+  const runId=f.deliver(conflict);
+  const result=(await f.results()).find(row=>row.runId===runId)!;
+  expect(await f.plan(result.id)).toMatchObject({mode:"full",required:true});
 });

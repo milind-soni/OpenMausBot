@@ -7,7 +7,9 @@ import type { AuthorityResult, JobContext, SourceChange } from "../../shared/wor
 import { layerId, roomAudience } from "../audience.ts";
 import { createBoard } from "../board/host.ts";
 import { workflowState } from "../host/workflows.ts";
-import type { RoutineRun } from "../routines.ts";
+import { reviewSource } from "../host/workflow-review.ts";
+import type { BotRecord } from "../store.ts";
+import type { Routine, RoutineRun } from "../routines.ts";
 import { createTeamMemorySaves } from "../host/team-memory-saves.ts";
 import { readMemoryDoc, writeMemoryDoc } from "../memory-store.ts";
 import { callRoute } from "../routes/call-route.ts";
@@ -332,4 +334,28 @@ it("refreshes both unsubmitted Work records on retake even if the board change w
     .toEqual([{holderSince}]);
   expect(f.store.db.prepare("SELECT attempt FROM workflow_source_uses WHERE workflowId=?").all(binding.id))
     .toEqual([{attempt:key}]);
+});
+
+it("keeps a one-time source override out of the underlying job's review evidence after dispatch",async()=>{
+  const f=fixture();
+  f.write("- price: USD 10\n- price: EUR 10");
+  const first=await f.price();
+  expect((await f.change(first,f.choose(first,0))).status).toBe(200);
+  const routine={id:"one",target:"bot",botId:f.botId,name:"Quote",prompt:"Classify the price",
+    schedule:{type:"cron"},runOn:"maus",access:"read-and-draft",updatedAt:10} as Routine;
+  const modelSelection={instanceId:"engine",model:"model"};
+  const bot={id:f.botId,modelSelection} as BotRecord;
+  const source=(id:string)=>reviewSource(f.store,f.scope,f.binding,routine,bot,"claudeAgent","",f.memory,{
+    turn:{botId:f.botId,threadId:"thread",runId:id,...modelSelection},
+    run:{id,routineId:routine.id,prompt:routine.prompt,routineRevision:10,access:routine.access,runOn:routine.runOn} as RoutineRun,
+  });
+  const baseline=source("first");
+  expect(baseline.material).toBeDefined();
+  const second=await f.price();
+  expect((await f.change(second,f.choose(second,1,"once"))).status).toBe(200);
+  const once=f.prepare("quote","once");
+  expect(once.prompt).toContain("EUR 10");
+  once.dispatch();
+  expect(source("once").material).toBeUndefined();
+  expect(source("next")).toEqual(baseline);
 });

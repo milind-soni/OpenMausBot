@@ -39,6 +39,10 @@ function reset(sql:DatabaseSync, id:string, reason:string) {
     WHERE workflowId=?`).run(reason,randomUUID(),id);
 }
 
+function supportsSampling(row:Policy) {
+  return row.stepId==="classification" && !!row.material;
+}
+
 function measure(sql:DatabaseSync, id:string, row:Policy, at:number) {
   const counts = sql.prepare(`SELECT COUNT(*) reviewed, COUNT(*) FILTER(WHERE o.verdict='accepted') firstPass
     FROM workflow_review_runs a JOIN workflow_results r ON r.id=a.resultId AND r.workflowId=a.workflowId
@@ -47,7 +51,7 @@ function measure(sql:DatabaseSync, id:string, row:Policy, at:number) {
       AND o.at BETWEEN r.at AND ? AND o.actor IS NOT NULL AND o.verdict IN ('accepted','changes')
       AND r.version=1 AND r.previousResultId IS NULL`).get(id,row.cohort,at-recent,at,at)!;
   const reviewed=Number(counts.reviewed), firstPass=Number(counts.firstPass);
-  const eligible=!!row.material && reviewed>=30 && firstPass*100>=reviewed*95;
+  const eligible=supportsSampling(row) && reviewed>=30 && firstPass*100>=reviewed*95;
   if (row.auditRate && !eligible) {
     row.reason="Recent reviews no longer meet the threshold. Review every result.";
     row.auditRate=null;
@@ -76,15 +80,9 @@ function category(step:string, run:Output) {
   const text=run.output?.trim();
   if (run.status!=="completed" || !text || run.partial || run.attention || run.asked || run.error ||
       run.denials?.length || run.checkKey!=null) return "exception";
-  if (step==="classification") {
-    if (/^exclude$/i.test(text)) return "excluded";
-    return /^(keep|downrank)$/i.test(text) ? "ordinary" : "exception";
-  }
-  if (step!=="summary" && step!=="draft") return "exception";
-  if (!/^\p{L}[^\r\n]{8,1998}[.!]$/u.test(text) ||
-      /[?？]|\b(?:ask|conflict\w*|unknown|unclear|uncertain|unsure|invalid|missing|cannot|unable|error|maybe|possibly|incomplete|review|exclude\w*)\b/i.test(text))
-    return "exception";
-  return "ordinary";
+  if (step!=="classification") return "exception";
+  if (/^exclude$/i.test(text)) return "excluded";
+  return /^(keep|downrank)$/i.test(text) ? "ordinary" : "exception";
 }
 
 export function selected(resultId:string, excluded:boolean, rate:number) {
@@ -135,11 +133,11 @@ function inspect(access:Access, at:number) {
   const row=policy(store.db,id,source);
   const evidence=measure(store.db,id,row,at);
   const fingerprint=digest(id,revision,row.stepId,row.cohort,row.version,evidence);
-  const canEdit=access.canEdit && binding.owner===scope.actor && !!row.material;
+  const canEdit=access.canEdit && binding.owner===scope.actor && supportsSampling(row);
   const mode:ReviewPlan["mode"]=row.auditRate===0.5 ? "sampled" : row.auditRate ? "exceptions" : "full";
   const reason=mode!=="full" ? "Only future results use the selected audit rate." :
     evidence.eligible ? "This step qualifies for fewer checks. Every result still gets review until you choose." :
-    row.reason ?? (!row.material ? "This step needs full review." : "Collect 30 reviews in 30 days with at least 95% accepted on the first pass.");
+    row.reason ?? (!supportsSampling(row) ? "This step needs full review." : "Collect 30 reviews in 30 days with at least 95% accepted on the first pass.");
   const plan:ReviewPlan = {stepId:row.stepId,fingerprint,revision,canEdit,...evidence,checks,
     mode,required:true,reason,canFlag:false,auditRate:row.auditRate ?? 0.2};
   const result=store.db.prepare(`SELECT r.status,a.sampled,a.category,a.version,a.cohort,

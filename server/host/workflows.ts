@@ -25,7 +25,10 @@ import type { LessonSkill } from "../workflows/lessons.ts";
 import { reconcile, recordDownstream } from "../workflows/outcomes.ts";
 import { createWorkflowStore, WorkflowError, type WorkflowScope, type WorkflowStore, type WorkflowBinding } from "../workflows/store.ts";
 
-type WorkflowHost = ExampleHost & Pick<DecisionHost,"parked"|"askedPerson"> & { groupMadeBy?(actor:string,group:GroupRecord):boolean };
+type WorkflowHost = ExampleHost & Pick<DecisionHost,"parked"|"askedPerson"> & {
+  groupMadeBy?(actor:string,group:GroupRecord):boolean;
+  everyBotRules?():string;
+};
 
 function humanSession(auth: RequestAuth) {
   if (auth.kind === "loopback") return !auth.trust && Boolean(auth.desktopViewer || auth.companionDevice);
@@ -165,7 +168,7 @@ export function workflowState(dataDir:string, team:boolean) {
         const allowed = (!team || (owner && owner.mayChangeRoutine(routine) && owner.level(botId)==="edit")) &&
           !current.routineRoutes.moveFrozen() && !current.routineRoutes.authorBarred?.(routine.id);
         const source = reviewSource(store,scope,binding,routine,allowed ? current.store.bot(botId) : undefined,
-          current.setupDriver(botId),memory,{turn,run});
+          current.setupDriver(botId),current.everyBotRules?.(),memory,{turn,run});
         beginReviewRun(store,binding.id,source,run);
       });
       guards.delete(turn.threadId);
@@ -295,7 +298,8 @@ export function workflowState(dataDir:string, team:boolean) {
             if (!evidenceAllowed || !access.canEdit || !deps.routineRoutes || deps.routineRoutes.moveFrozen() ||
                 deps.routineRoutes.authorBarred?.(routine.id) || visible.level(routine.botId)!=="edit" ||
                 !routineRunVisible(routine,visible)) return {stepId:"result"};
-            return reviewSource(store,access.scope,binding,routine,deps.store.bot(routine.botId),deps.setupDriver(routine.botId),memory);
+            return reviewSource(store,access.scope,binding,routine,deps.store.bot(routine.botId),deps.setupDriver(routine.botId),
+              deps.everyBotRules?.(),memory);
           } : undefined;
         return {...access,memory,botId:routine.botId,teaching,evidenceAllowed,seesUsage,copySchedule,review,source:{kind:"routine",runs}};
       }

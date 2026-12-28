@@ -10,11 +10,12 @@ import type { WorkflowBinding, WorkflowScope, WorkflowStore } from "../workflows
 import type { Turn } from "./workflow-execution.ts";
 
 export function reviewSource(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding,
-  routine: Routine, bot: BotRecord | null | undefined, driver: string | undefined, memory?: MemoryAccess,
+  routine: Routine, bot: BotRecord | null | undefined, driver: string | undefined, everyBotRules: string | undefined,
+  memory?: MemoryAccess,
   executing?: {turn:Turn;run:RoutineRun}): ReviewSource {
   const stepId = reviewStep(routine);
   const full = {stepId:stepId ?? "result"};
-  if (!stepId || !bot || bot.hidden || bot.movedTo || bot.id!==binding.botId ||
+  if (everyBotRules===undefined || !stepId || !bot || bot.hidden || bot.movedTo || bot.id!==binding.botId ||
       scope.audience.kind!=="private" || scope.actor!==binding.owner || !isReadAndDraftEngine(driver) ||
       !bot.modelSelection?.model || !bot.modelSelection.instanceId || routine.modelSelection) return full;
   if (executing) {
@@ -30,12 +31,13 @@ export function reviewSource(store: WorkflowStore, scope: WorkflowScope, binding
   const step=routine.name+" "+routine.prompt;
   try {
     if (sourceStep(step) && !memory) return full;
-    const sources = memory && sourcePlan({store,scope,memory,canEdit:false},binding,step);
+    const sources = memory && sourcePlan({store,scope,memory,canEdit:false,attempt:executing?.run.id},binding,step);
     if (sources?.once.length) return full;
     const rule = store.rule(scope,binding.id);
     const material=createHash("sha256").update(JSON.stringify([stepId,routine.id,routine.updatedAt,step,
       routine.sourceThreadId,routine.resultsThreadId,scope.audience,binding.owner,binding.revision,rule.ruleFingerprint,
       rule.skillDigest,sources?.digest,bot.id,bot.soul,bot.section,bot.modelSelection,driver,bot.toolScope,
+      everyBotRules,bot.replyStyle,bot.composio,bot.connectorTools,bot.toolsOff,bot.mcpServers,
       bot.connectorScopes,bot.approvalMode,routine.access])).digest("hex");
     return {stepId,material};
   } catch { return full; }
