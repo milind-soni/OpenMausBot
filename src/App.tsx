@@ -680,6 +680,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
             const { left, right } = splitScreen;
             splitScreen.setBoth(right, left);
           }}
+          onOpenThread={(thread) => {
+            splitScreen.clear();
+            dispatch({ type: "select", id: thread.botId });
+          }}
         />
       )}
     </div>
