@@ -5,12 +5,12 @@
 // or from the line the person wrote for that routine, opaque ids. On unless `features.phonePush: false` (or
 // OMB_PHONE_PUSH=0). Nothing leaves this server until a paired phone registers: with no registered phone there is no
 // relay call, no timer and no connection.
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import { COMPANION_INSTALLATION_CREDENTIAL_FIELD } from "../electron/companion-account-service.mjs";
-import { readPairedDevices } from "../electron/companion-settings.mjs";
+import { companionDevicesFile, readPairedDevices } from "../electron/companion-settings.mjs";
 import { normalizeControlPlaneURL } from "../electron/control-plane-client.mjs";
 import {
   APNS_TOKEN,
@@ -258,12 +258,14 @@ export class PhonePush {
       this.log("[phone-push] the saved phone registrations could not be read; phones register again when they connect");
       return;
     }
-    // A desktop unpair can outlive a failed write to the push store.
+    // A desktop unpair can outlive a failed write to the push store. No pairing list at that place says nothing about a
+    // phone: a companion started on its own may keep its list elsewhere (OMB_COMPANION_DIR, another user's home).
     const devices = parsed.data.devices;
-    const paired = devices.some(({ key }) => key.startsWith("companion:"))
-      ? readPairedDevices(options.companionDevicesFile) : null;
+    const pairingFile = options.companionDevicesFile ?? companionDevicesFile();
+    const paired = devices.some(({ key }) => key.startsWith("companion:")) && existsSync(pairingFile)
+      ? readPairedDevices(pairingFile) : undefined;
     const registrations = devices.filter((device) => {
-      if (!device.key.startsWith("companion:")) return true;
+      if (paired === undefined || !device.key.startsWith("companion:")) return true;
       if (paired === null) {
         // Preserve the record across unrelated writes without admitting it for delivery.
         this.unverified.add(device);
@@ -423,8 +425,9 @@ export class PhonePush {
       updatedAt: now,
     };
     const devices = [...others, next];
-    this.save(devices);
+    // First here, then on disk: what the person just switched off stops now, even when the save fails.
     this.applyDevices(devices);
+    this.save(devices);
     if (previous && previous.token !== next.token) this.dropFromRelay(previous);
     if (previous?.ringToken && previous.ringToken !== next.ringToken) await this.dropRingFromRelay(previous);
     if (this.status() !== "on") return { ...this.answer(key), relay: "off" };

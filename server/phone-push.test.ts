@@ -273,6 +273,14 @@ describe("registering a phone", () => {
     expect(restart().push.answer(OTHER).device?.reportsWithoutChat).toBe(true);
   });
 
+  it("keeps a companion phone across a restart when there is no pairing list at that place", async () => {
+    await harness().push.register(OTHER, { platform: "apns", token: APNS });
+    const { push, relay } = harness({ companionDevicesFile: join(dataDir, "elsewhere", "devices.json") });
+    push.offer({ notification: notification(), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends().map((call) => call.body.token)).toEqual([APNS]);
+  });
+
   it.each(["remove", "forget", "dead"])("stops an active push on %s despite a failed save", async (reason) => {
     const { push, relay } = harness();
     await push.register(PHONE, { platform: "apns", token: APNS });
@@ -446,17 +454,19 @@ describe("offering a notify frame", () => {
     expect(push.pending()).toBe(0);
   });
 
-  it("keeps report consent consistent with disk when a withdrawal cannot be saved", async () => {
-    const { push } = harness();
+  it("honours a withdrawal at once even when it cannot be saved", async () => {
+    const { push, relay } = harness();
     const phone = { platform: "apns" as const, token: APNS, kinds: [] };
     await push.register(PHONE, { ...phone, reportsWithoutChat: true });
     const saved = join(dataDir, PHONE_PUSH_FILE);
     renameSync(saved, saved + ".bak");
     mkdirSync(saved);
     await expect(push.register(PHONE, phone)).rejects.toThrow();
+    push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends()).toHaveLength(0);
     rmSync(saved, { recursive: true });
     renameSync(saved + ".bak", saved);
-    expect(push.answer(PHONE).device?.reportsWithoutChat).toBe(true);
     await push.register(PHONE, phone);
     expect(harness().push.answer(PHONE).device?.reportsWithoutChat).toBe(false);
   });
