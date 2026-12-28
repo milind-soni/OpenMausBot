@@ -135,9 +135,9 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+room": 62413,
   "default+room+meeting": 63652,
   "non-chief+room": 53879,
-  "skills+shared+voice+x+team+images": 81638,
+  "skills+shared+voice+x+team+images": 83556,
   "default+images": 71088,
-  "skills+shared+voice+x+team+images+hosting": 83613,
+  "skills+shared+voice+x+team+images+hosting": 85480,
   "default+hosting": 69655,
   "default+tools-off": 62352,
   "skills+shared+voice+x+team+board": 81409,
@@ -449,7 +449,7 @@ describe("agents proxy tools/list golden", () => {
     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
     for (const name of ["default", "non-chief"]) {
-      const expected = names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "automation_event", "check_back", "swarm", "set_main_thread", "chat_folders"].includes(tool))
+      const expected = names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "automation_event", "check_back", "swarm", "set_main_thread", "chat_folders", "goal"].includes(tool))
         .flatMap((tool) => tool === "react" ? [tool, ...ROOM_ONLY_TOOLS] : [tool]);
       expect(names(`${name}+room`), name).toEqual(expected);
     }

@@ -52,6 +52,7 @@ function goalChat(startTurn: (call: number, lead: GoalLeadTurn, settle: (outcome
     cards: {
       start: () => run,
       progress: () => {},
+      retitle: () => {},
       // As the real cards do, keep the first end; the run's own cleanup reports a second one.
       finish: (_threadId, _run, status, detail) => {
         if (run.finished) return;
@@ -168,5 +169,20 @@ describe("a one-on-one goal whose turn keeps losing its slot", () => {
       ? [{ status: "blocked", detail: expect.stringMatching(/^Solo stayed busy/) }]
       : [{ status: "completed", detail: "Fallback." }]);
     expect(chat.starts()).toBe(mode === "timeout" ? 1 : 2);
+  });
+});
+
+describe("a bot changing the live one-on-one goal", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("updates the live goal text, then completes it", async () => {
+    vi.useFakeTimers();
+    const chat = goalChat(() => new Promise(() => {}));
+    expect(chat.goals.current("t")?.goal).toBe("Fix the build");
+    expect(chat.goals.update("t", "Ship the fix").goal).toBe("Ship the fix");
+    expect(chat.goals.complete("t", "The fix is in.")).toBe(true);
+    expect(chat.finished).toEqual([{ status: "completed", detail: "The fix is in." }]);
+    expect(chat.goals.current("t")).toBeUndefined();
+    expect(chat.goals.complete("t", "again")).toBe(false);
   });
 });

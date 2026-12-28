@@ -262,6 +262,32 @@
       }
     },
     {
+      "name": "goal",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update",
+              "complete"
+            ]
+          },
+          "goal": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
       "name": "run_workflow",
       "inputSchema": {
         "type": "object",
