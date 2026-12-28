@@ -5,6 +5,7 @@ export {
   isPhoneKeyPatch,
   isPhoneProviderUrl,
   isPhoneSettingsPatch,
+  isPlainPhoneSettings,
   phoneBotPatchViolation,
   phoneConfigGoesToHarness,
   phoneWriteLists,

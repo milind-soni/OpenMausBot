@@ -22,7 +22,7 @@ import {
   isMessageFileDownload,
   isNativeConsentRoute, isSpeechRegistration,
 } from "./routes.ts";
-import { phoneConfigGoesToHarness, phoneWriteLists } from "../../shared/phone-writes.ts";
+import { isPlainPhoneSettings, phoneConfigGoesToHarness, phoneWriteLists } from "../../shared/phone-writes.ts";
 import { sendTunnelJson } from "./tunnel-gzip.ts";
 import { allowLongUpload } from "./upload-pace.ts";
 import { forwardWebSession, forwardWebSessionUpgrade, webSessionPeer, type WebSessionTarget } from "./session-route.ts";
@@ -410,8 +410,15 @@ export function createProxyHandler(options: ProxyOptions) {
     if (device) allowLongUpload(req);
 
     // A provider key never crosses the LAN in the clear: on the plain listener it must arrive inside an encrypted session.
-    if (!e2e && listener === "lan" && KEY_CARRYING.test(`${method} ${path}`)) {
-      return sendJson(res, 403, { error: "API keys can only be sent over an encrypted connection. Update the app and try again." });
+    if (!e2e && listener === "lan" && settings === undefined && KEY_CARRYING.test(`${method} ${path}`)) {
+      const refuse = () => sendJson(res, 403, { error: "API keys can only be sent over an encrypted connection. Update the app and try again." });
+      if (`${method} ${path}` !== "PUT /api/config") return refuse();
+      // The same route saves plain settings, and a computer nobody has signed in to has no encrypted connection to offer.
+      readJson(req, 2 * 1024 * 1024).then(
+        (body) => isPlainPhoneSettings(body) ? handle(req, res, listener, JSON.stringify(body)) : refuse(),
+        (error: Error) => sendJson(res, 400, { error: error.message }),
+      ).catch(() => sendJson(res, 502, { error: "the settings could not be saved on this computer" }));
+      return;
     }
     // Nor does a Vault secret or password.
     if (!e2e && listener === "lan" && VAULT_VALUE_CARRYING.test(`${method} ${path}`)) {
