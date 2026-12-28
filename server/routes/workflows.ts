@@ -9,6 +9,7 @@ import { buildContext, changeMemory, choice } from "../workflows/context.ts";
 import type { MemoryAccess } from "../workflows/context-facts.ts";
 import { applyLesson, compareRules, ruleVersion, undoLesson, type ComparisonModel } from "../workflows/compare.ts";
 import { previewExample, installExample, type ExampleAccess } from "../workflows/examples.ts";
+import { prepareFinding, shareFinding, type FindingAccess } from "../workflows/findings.ts";
 import { explainResult } from "../workflows/evidence.ts";
 import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
 import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
@@ -37,6 +38,17 @@ const install = mutation(z.union([
     researcher:key, qualifier:key, writer:key, reviewer:key,
   })}),
 ]));
+const findingInput = z.strictObject({
+  excerpt:z.string().trim().max(1000),
+  destinations:z.array(key).max(10).refine(ids=>new Set(ids).size===ids.length),
+  reason:z.string().regex(/^[a-z0-9_-]{1,48}$/).optional(),
+});
+const previewFinding = mutation(findingInput);
+const approvedFinding = mutation(findingInput.extend({
+  fingerprint:z.string().regex(/^[a-f0-9]{64}$/),
+  excerpt:findingInput.shape.excerpt.min(1),
+  destinations:findingInput.shape.destinations.min(1),
+}));
 const outcome = mutation(z.strictObject({
   resultId:key, version:z.number().int().positive(), verdict:z.enum(["accepted","changes","rejected","reversed"]),
   reasonCode:z.string().regex(/^[a-z0-9_-]{1,48}$/).optional(), activeMs:z.number().int().min(0).max(86_400_000).optional(),
@@ -78,6 +90,7 @@ type Resolved = WorkflowAccess & {memory?:MemoryAccess;setup?:SetupTarget;source
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
+  finding?(auth:RequestAuth,access:WorkflowAccess,binding:WorkflowBinding): FindingAccess | undefined;
   decisions?(auth:RequestAuth,now:number): DecisionAccess | undefined;
   examples?(auth:RequestAuth): ExampleAccess | undefined;
   existing?(): WorkflowStore | undefined;
@@ -90,7 +103,7 @@ function missing():never { throw new WorkflowError(404, "Workflow unavailable");
 
 export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
   return async ({req,res,path,url,method,auth,readBody,json}) => {
-    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(context|change-memory|resolve-source|clear-source|results|outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|draft-setup|try-setup|activate))?)?$/.exec(path);
+    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(prepare-finding|share-finding|context|change-memory|resolve-source|clear-source|results|outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|draft-setup|try-setup|activate))?)?$/.exec(path);
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
@@ -100,8 +113,9 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const teaching = action === "lessons" || action === "discard-lesson" ||
       action === "compare" || action === "apply-lesson" || action === "undo-lesson";
     const settingUp = action === "draft-setup" || action === "try-setup" || action === "activate";
+    const finding = action === "prepare-finding" || action === "share-finding";
     const choosing = action === "resolve-source" || action === "clear-source";
-    if (post ? (id && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !decision) : sample || method !== "GET" || (action && action !== "results" && action !== "context")) return PASS;
+    if (post ? (id && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !decision) : sample || method !== "GET" || (action && action !== "results" && action !== "context")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
       if (decision) {
@@ -198,6 +212,17 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
           action==="clear-source" ? clearSource.parse(raw) : resolveSource.parse(raw)));
         if (post) return json(res,200,await changeMemory(store,resolve,change.parse(raw)));
         return json(res,200,buildContext(store,resolve(),z.string().trim().max(256).parse(url.searchParams.get("query") ?? "")));
+      }
+      if (finding) {
+        const command = action === "prepare-finding" ? previewFinding.parse(raw) : approvedFinding.parse(raw);
+        const access = deps.resolve(auth,source) ?? missing();
+        const store = deps.store();
+        const binding = store.get(access.scope,id!) ?? missing();
+        const current = deps.finding?.(auth,access,binding);
+        if (!current) throw new WorkflowError(403,"Finding unavailable");
+        return json(res,200,action === "prepare-finding"
+          ? prepareFinding(store,current,binding,command,reconcile(store,access.scope,binding,access.source))
+          : shareFinding(store,current,binding,command));
       }
       if (settingUp) {
         const resolve = () => {

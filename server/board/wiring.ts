@@ -171,6 +171,7 @@ export function createTeamBoard(deps: TeamBoardDeps) {
 
   return {
     board, routes, dispatcher,
+    finding: { person: deps.person, opened: deps.opened, roomRefusal: deps.roomRefusal, sender: deps.sender },
     /** The bots' tools, for one internal request: its capability's bot and thread. */
     toolRoutes: (turn: { requireActive(): void; botId(): string; threadId(): string; readBody(): Promise<unknown> }) => createBoardToolRoutes({
       ...turn, board, on, minuteMs: 60_000 * scale,

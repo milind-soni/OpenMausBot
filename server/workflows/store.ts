@@ -162,6 +162,18 @@ const decisionSchema = `
   PRAGMA user_version = 10;
 `;
 
+const findingSchema = `
+  CREATE TABLE workflow_finding_key (secret BLOB NOT NULL);
+  INSERT INTO workflow_finding_key VALUES(randomblob(32));
+  CREATE TABLE workflow_findings (
+    workflowId TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    destinationId TEXT NOT NULL, digest TEXT NOT NULL, actor TEXT, requestId TEXT NOT NULL,
+    creationKey TEXT NOT NULL UNIQUE, threadId TEXT UNIQUE, reason TEXT, createdAt INTEGER NOT NULL,
+    PRIMARY KEY(workflowId, destinationId, digest)
+  );
+  PRAGMA user_version = 11;
+`;
+
 export const SETUP_RETENTION_MS = 7 * 86_400_000;
 
 function atomic<T>(db: DatabaseSync, action: () => T): T {
@@ -221,7 +233,8 @@ function open(path: string, now: number) {
       }
       if (typeof version === "number" && version >= 0 && version < 9) db.exec(authoritySchema);
       if (typeof version === "number" && version >= 0 && version < 10) db.exec(decisionSchema);
-      else if (version !== 10) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (typeof version === "number" && version >= 0 && version < 11) db.exec(findingSchema);
+      else if (version !== 11) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;
@@ -401,6 +414,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
   function forget(tenant: string, source: Source) {
     transaction((sql, time) => {
       if ("personKey" in source) {
+        sql.prepare(`UPDATE workflow_findings SET actor=NULL,requestId='',reason=NULL
+          WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(source.personKey,tenant);
         sql.prepare("DELETE FROM workflow_snoozes WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare("DELETE FROM workflow_example_requests WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare(`UPDATE workflow_examples AS e SET actor=COALESCE((

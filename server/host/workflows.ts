@@ -14,6 +14,7 @@ import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { noInstruction, prepareExecution, type Execution } from "../workflows/evidence.ts";
 import { executionFor, privateRoutine, privateThread, type ExecutionHost, type Turn } from "./workflow-execution.ts";
 import { decisionHost, type DecisionHost } from "./workflow-decisions.ts";
+import { findingAccess, type FindingHost } from "./workflow-findings.ts";
 import { exampleAccess, type ExampleHost } from "./workflow-examples.ts";
 import { setupTarget, type SetupHost } from "./workflow-setup.ts";
 import { workflowAccess } from "../workflows/access.ts";
@@ -183,6 +184,7 @@ export function workflowState(dataDir:string, team:boolean) {
     catch { return null; }
   }
   function routes(deps:WorkflowHost & Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
+    finding?:FindingHost;
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
     visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
     privateTo(threadId:string):string|null;
@@ -336,6 +338,11 @@ export function workflowState(dataDir:string, team:boolean) {
     const existing = () => existsSync(file) ? store : undefined;
     decisions=decisionHost(deps,team,tenant,store,existing,resolve);
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
+      finding(auth,access,binding) {
+        if (!deps.finding || !humanSession(auth) || deps.routineRoutes.moveFrozen() ||
+            (auth.kind==="session" && (auth.session.installation || auth.installation))) return;
+        return findingAccess(deps,deps.finding,auth,team,access,binding);
+      },
       decisions(auth,now) {
         const actor=deps.actor(auth);
         if (!actor || !humanSession(auth) || (auth.kind==="session" && auth.session.installation)) return;

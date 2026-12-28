@@ -101,6 +101,10 @@ export function createBoard(deps: BoardDeps) {
     return loaded().items.filter((item) => !gone.has(item.threadId));
   }
 
+  function full(groupId: string, items: readonly BoardItem[]): boolean {
+    return items.filter(item => item.groupId === groupId && isOpen(item.state)).length >= BOARD_LIMITS.openPerRoom;
+  }
+
   function found(threadId: string): BoardItem {
     const item = live().find((candidate) => candidate.threadId === threadId);
     if (!item) throw new BoardError(404, "board_not_found", "No board item on that thread.");
@@ -159,6 +163,8 @@ export function createBoard(deps: BoardDeps) {
   }
 
   return {
+    full: (groupId: string) => full(groupId, live()),
+
     /** Items oldest first. */
     list(filter: BoardFilter = {}): BoardItem[] {
       return live().filter((item) => (!filter.groupId || item.groupId === filter.groupId) && (!filter.state || item.state === filter.state))
@@ -176,7 +182,7 @@ export function createBoard(deps: BoardDeps) {
       if (!deps.roomBots(input.groupId)) throw new BoardError(404, "board_not_found", "No such room.");
       if (input.threadId && !deps.alive(input.groupId, input.threadId)) throw new BoardError(404, "board_not_found", "No such thread in that room.");
       if (input.threadId && items.some((item) => item.threadId === input.threadId)) throw new BoardError(409, "board_exists", "That thread is already a board item.");
-      if (items.filter((item) => item.groupId === input.groupId && isOpen(item.state)).length >= BOARD_LIMITS.openPerRoom) {
+      if (full(input.groupId, items)) {
         throw new BoardError(409, "board_full", `This room already has ${BOARD_LIMITS.openPerRoom} open items, the most it may. Finish or cancel some first.`);
       }
       const title = boardTitle(input.title);
