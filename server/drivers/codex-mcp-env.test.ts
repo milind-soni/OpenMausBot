@@ -9,6 +9,7 @@ import { boxEnvironment } from "../bot-box/env.ts";
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import type { SendTurnInput, StdioMcpSpec } from "../contracts.ts";
 import { SERVER_ENV_PREFIX } from "../mcp-server-env.ts";
+import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
 import { mountMcpServer } from "./codex-mcp-mount.ts";
 import { flushNativeLogs } from "./native.ts";
@@ -91,6 +92,40 @@ describe("the variables of a Codex bot's tool servers", () => {
     const { resumeCursor } = await fx.recorder.until((event) => event.type === "session.started") as { resumeCursor?: string };
     await run({ resumeCursor, integrations: { custom: { one: server("one", { API_KEY: "new" }), two } } });
     expect([received(fx.scratch, "one").API_KEY, received(fx.scratch, "two").API_KEY]).toEqual(["new", "value-of-two"]);
+  });
+});
+
+describe("servers with a long inline program", () => {
+  const fx = useCodexTurns();
+  const PROGRAM = `require("node:fs").appendFileSync(process.argv[1], process.argv[2] + ":" + process.env.API_KEY + "\\n");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  const answer = process.argv[2] === "refuses" ? { error: { code: -32000, message: "no" } }
+    : { result: method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } } : { tools: [] } };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...answer }) + "\\n");
+}).on("close", () => process.exit(0));`;
+
+  it("are each started once from a file, and only one that fails is named at the turn's end", async () => {
+    await fx.create();
+    process.env.FAKE_CODEX_MCP_START = "1";
+    const temp = join(fx.scratch, "server-tmp"), starts = join(fx.scratch, "starts");
+    mkdirSync(temp);
+    const long = (name: string): StdioMcpSpec => ({ command: process.execPath, args: ["-e", PROGRAM, starts, name, "x".repeat(20_000)], env: { API_KEY: `key-of-${name}`, TMPDIR: temp, TEMP: temp, TMP: temp } });
+    const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "long.json");
+    await fx.instance.adapter.sendTurn({ threadId: "t-long", text: "go", integrations: { custom: { answers: long("answers"), refuses: long("refuses") } } });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true, mcpFailed: ["refuses"] });
+    expect(readFileSync(starts, "utf8").trim().split("\n").sort()).toEqual(["answers:key-of-answers", "refuses:key-of-refuses"]);
+    const config = JSON.parse(readFileSync(dump, "utf8")).calls.find((call: { method: string }) => call.method === "thread/start").params.config;
+    for (const name of ["answers", "refuses"]) expect(config[`mcp_servers.${name}.args`].at(-1)).toBe(SPAWNED_PROXIES.mcpStart);
+    await vi.waitFor(() => expect(readdirSync(temp)).toEqual([]), { timeout: 15_000, interval: 50 });
+  }, 60_000);
+
+  it("are the only ones whose OMB_MCP_START_ variables are the app's own", () => {
+    const env: Record<string, string | undefined> = {}, config: Record<string, unknown> = {};
+    mountMcpServer(config, env, "small", { command: "small", args: [], env: { OMB_MCP_START_KEY: "value-of-small" } }, "prompt", {}, new Set(), [], true);
+    expect(JSON.stringify(config)).not.toContain("value-of-small");
+    expect(Object.values(env)).toEqual(["value-of-small"]);
   });
 });
 

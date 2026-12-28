@@ -57,8 +57,9 @@ export function mountMcpServer(
   const own = alone && personal ? withinBox(mounted, forward) : mounted;
   // The program goes in the thread's config, where its arguments would have been, and never on Codex's own command line.
   const start = Array.isArray(target) ? own : directStart(own);
-  const program = Object.fromEntries(Object.entries(start.env).filter(([key]) => key.startsWith(START_ENV_PREFIX)));
-  const asNode: Record<string, string> = start === own ? {} : { ELECTRON_RUN_AS_NODE: "1" };
+  const fromFile = start !== own;
+  const program = fromFile ? Object.fromEntries(Object.entries(start.env).filter(([key]) => key.startsWith(START_ENV_PREFIX))) : {};
+  const asNode: Record<string, string> = fromFile ? { ELECTRON_RUN_AS_NODE: "1" } : {};
   const server = alone ? withOwnEnvNames(name, { ...start, env: { ...own.env, ...asNode } }) : { ...start, env: own.env };
   Object.assign(env, server.env);
   for (const name of Object.keys(server.env)) written.add(name);
