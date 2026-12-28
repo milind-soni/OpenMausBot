@@ -33,22 +33,21 @@ function receipt(id: string, input: ExampleInstall): ExampleReceipt {
 export function previewExample(access: ExampleAccess, slug: string, version: number, rule: SampleRule = "direct",
   existing?: WorkflowStore): SampleView {
   const {team, bots, groups, tenant, actor} = access;
-  const {cases, fingerprint, missingConnections} = leadTemplate(slug, version, rule);
+  const {cases, fingerprint, missingConnections, job} = leadTemplate(slug, version, rule);
   const view: SampleView = {
     slug: "lead-shortlist", version: 1, rule, cases, fingerprint, missingConnections, team, bots, groups,
     canInstall: team ? groups.length > 0 : bots.length > 0,
     roles: team ? [...sampleRoles] : [], footprint: team ? "draft-kit" : "paused-routine",
   };
   if (team && existing && view.canInstall) {
-    const rows = existing.db.prepare(`SELECT id,selection FROM workflow_examples
-      WHERE tenant=? AND id IN (SELECT exampleId FROM workflow_example_requests WHERE tenant=? AND actor=?)
-      AND status='paused' AND json_extract(selection,'$.fingerprint')=?
-      ORDER BY createdAt DESC`).iterate(tenant, tenant, actor, fingerprint);
-    for (const row of rows) {
+    const row = existing.db.prepare(`SELECT e.id,e.selection,e.job FROM workflow_example_requests r
+      JOIN workflow_examples e ON e.id=r.exampleId AND e.tenant=r.tenant
+      WHERE r.tenant=? AND r.actor=? AND e.status='paused' AND json_extract(e.selection,'$.fingerprint')=?
+      ORDER BY r.rowid DESC LIMIT 1`).get(tenant, actor, fingerprint);
+    if (row) {
       const target: ExampleInstall = JSON.parse(String(row.selection));
-      if ("groupId" in target && eligible(access, target)) {
+      if ("groupId" in target && eligible(access, target) && (!row.job || row.job === JSON.stringify(job(target)))) {
         view.installed = receipt(String(row.id), target);
-        break;
       }
     }
   }
@@ -73,16 +72,20 @@ export function installExample(store: WorkflowStore, access: ExampleAccess,
   const stage = body && access.prepare(body);
   // Reserve the schedule ID before the JSON write. A retry may only recover this same paused draft.
   const selection = JSON.stringify(input);
+  const job = "groupId" in input ? JSON.stringify(template.job(input)) : null;
   const {id, pending} = store.transaction((sql, now) => {
     const key = [tenant, actor, requestId] as const;
     if (sql.prepare("SELECT 1 FROM workflow_commands WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
     const prior = sql.prepare("SELECT exampleId FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?")
       .get(...key);
-    const found = sql.prepare("SELECT id,status FROM workflow_examples WHERE tenant=? AND selection=?").get(tenant, selection);
+    const found = sql.prepare("SELECT id,status,job FROM workflow_examples WHERE tenant=? AND selection=?").get(tenant, selection);
     if (prior && prior.exampleId !== found?.id) stale();
     const id = found ? String(found.id) : randomUUID();
-    if (!found) sql.prepare("INSERT INTO workflow_examples(id,tenant,actor,selection,status,createdAt) VALUES(?,?,?,?,?,?)")
-      .run(id, tenant, actor, selection, team ? "paused" : "pending", now);
+    if (!found) sql.prepare("INSERT INTO workflow_examples(id,tenant,actor,selection,status,createdAt,job) VALUES(?,?,?,?,?,?,?)")
+      .run(id, tenant, actor, selection, team ? "paused" : "pending", now, job);
+    else if (found.job === null && job) sql.prepare("UPDATE workflow_examples SET job=? WHERE tenant=? AND id=?")
+      .run(job, tenant, id);
+    else if (found.job !== job) stale();
     if (!prior) sql.prepare("INSERT INTO workflow_example_requests(tenant,actor,requestId,exampleId) VALUES(?,?,?,?)")
       .run(...key, id);
     return {id, pending: found?.status !== "paused"};

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readShareFolder } from "../../shared/share-folder.ts";
-import { leadSample, sampleRoles, type SampleRule } from "../../shared/workflows.ts";
+import { leadSample, sampleRoles, type ExampleTeam, type SampleRule } from "../../shared/workflows.ts";
 import type { RoutineInput } from "../routines.ts";
 import { WorkflowError } from "./store.ts";
 
@@ -37,7 +37,7 @@ export function leadTemplate(slug: string, version: number, rule: SampleRule) {
   if (folder.kind !== "package" || folder.scope !== "department") throw new WorkflowError(422, "Invalid example");
   const pkg = folder.document.package;
   if (pkg.id !== slug || pkg.release !== version + ".0.0" || pkg.agents.length !== sampleRoles.length ||
-      !sampleRoles.every((role, index) => pkg.agents[index].key === role) ||
+      !sampleRoles.every((role, index) => pkg.agents[index].key === role && pkg.agents[index].soul) ||
       pkg.skills || pkg.connections || pkg.routines) throw new WorkflowError(422, "Invalid example");
   const cases = leadSample(rule);
   const prompt = [
@@ -47,7 +47,18 @@ export function leadTemplate(slug: string, version: number, rule: SampleRule) {
     "Paste the lead list below before starting.",
   ].join("\n");
   const fingerprint = createHash("sha256").update(JSON.stringify([pkg, rule, cases, prompt])).digest("hex");
-  return { cases, fingerprint, missingConnections: ["Lead list"],
+  const missingConnections = ["Lead list"];
+  return { cases, fingerprint, missingConnections,
+    job({groupId, reviewerId, assignments}: ExampleTeam) {
+      return {
+        enabled: false, outreach: false, groupId, reviewerId, missing: missingConnections,
+        objective: pkg.tagline, instructions: prompt,
+        steps: sampleRoles.map((role, index) => ({
+          role, botId: assignments[role],
+          instruction: pkg.agents[index].soul! + (role === "qualifier" ? " " + rules[rule] : ""),
+        })),
+      };
+    },
     routine(botId: string, timeZone: string): RoutineInput {
       return {
         botId, name: "Lead shortlist", prompt, target: "bot", access: "read-and-draft",

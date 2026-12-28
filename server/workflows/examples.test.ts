@@ -180,3 +180,51 @@ it("restores a shared draft only to people who saved it and still have access", 
   f.host.forget({botId: "writer"});
   expect((await f.read()).installed).toBeUndefined();
 });
+
+it("retains a saved team draft for another editor when the installer leaves", async () => {
+  const f = fixture(true);
+  f.reviewers.push({id: "sam", name: "Sam", visible: f.visible});
+  const setup = {...kit, reviewerId: "sam"};
+  const view = await f.read();
+  const result = await f.install(view, setup);
+  f.state.actor = "sam";
+  expect(await f.install(view, setup)).toEqual(result);
+  f.reviewers.shift();
+  f.host.forget({personKey: "alex"});
+  f.host.close();
+  expect((await f.read()).installed).toEqual(result.body);
+  expect(await f.install(view, setup)).toEqual(result);
+  f.host.forget({personKey: "sam"});
+  expect(f.store.db.prepare("SELECT count(*) n FROM workflow_examples").get()?.n).toBe(0);
+});
+
+it("stores a disabled four-step job and updates only the editor's selection, including restoring an earlier draft", async () => {
+  const f = fixture(true);
+  f.reviewers.push({id: "sam", name: "Sam", visible: f.visible});
+  const view = await f.read();
+  const first = await f.install(view, kit);
+  f.state.actor = "sam";
+  expect(await f.install(view, kit)).toEqual(first);
+  const edits = {...kit, reviewerId: "sam", assignments: {...kit.assignments, writer: "bot"}};
+  const next = await f.install(view, edits, "edit");
+  expect(next.status).toBe(200);
+  expect(next.body.id).not.toBe(first.body.id);
+  f.host.close();
+  expect((await f.read()).installed).toEqual(next.body);
+  expect(await f.install(view, kit)).toEqual(first);
+  expect((await f.read()).installed).toEqual(next.body);
+  f.state.actor = "alex";
+  expect((await f.read()).installed).toEqual(first.body);
+  f.state.actor = "sam";
+  expect(await f.install(view, kit, "restore")).toEqual(first);
+  expect((await f.read()).installed).toEqual(first.body);
+  const row = f.store.db.prepare("SELECT job FROM workflow_examples WHERE id=?").get(String(next.body.id));
+  const job = JSON.parse(String(row?.job));
+  expect(job).toMatchObject({enabled: false, outreach: false, groupId: "room", reviewerId: "sam",
+    missing: ["Lead list"], objective: expect.stringContaining("shortlist"),
+    steps: [{role: "researcher"}, {role: "qualifier", instruction: expect.stringContaining("Downrank agencies")},
+      {role: "writer", botId: "bot", instruction: expect.stringContaining("Never send outreach")}, {role: "reviewer"}]});
+  for (const item of view.cases) expect(row?.job).not.toContain(item.input);
+  expect(f.routines.listRoutines()).toEqual([]);
+  expect(f.start).not.toHaveBeenCalled();
+});

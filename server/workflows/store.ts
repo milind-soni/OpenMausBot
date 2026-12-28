@@ -174,7 +174,9 @@ function open(path: string, now: number) {
       if (version === 0 || version === 1 || version === 2 || version === 3) db.exec(evidenceSchema);
       if (typeof version === "number" && version >= 0 && version < 5) db.exec(setupSchema);
       if (typeof version === "number" && version >= 0 && version < 6) db.exec(exampleSchema);
-      else if (version !== 6) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (typeof version === "number" && version >= 0 && version < 7) {
+        db.exec("ALTER TABLE workflow_examples ADD COLUMN job TEXT; PRAGMA user_version = 7");
+      } else if (version !== 7) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;
@@ -351,6 +353,11 @@ export function createWorkflowStore(path: string, now = Date.now) {
     transaction((sql, time) => {
       if ("personKey" in source) {
         sql.prepare("DELETE FROM workflow_example_requests WHERE tenant=? AND actor=?").run(tenant, source.personKey);
+        sql.prepare(`UPDATE workflow_examples AS e SET actor=COALESCE((
+          SELECT r.actor FROM workflow_example_requests r WHERE r.tenant=e.tenant AND r.exampleId=e.id
+          ORDER BY r.rowid DESC LIMIT 1), e.actor)
+          WHERE tenant=? AND actor=? AND json_extract(selection,'$.groupId') IS NOT NULL`)
+          .run(tenant, source.personKey);
         sql.prepare("DELETE FROM workflow_examples WHERE tenant=? AND (actor=? OR json_extract(selection,'$.reviewerId')=?)")
           .run(tenant, source.personKey, source.personKey);
         sql.prepare("DELETE FROM workflows WHERE tenant=? AND audience=?")
