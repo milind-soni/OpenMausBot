@@ -79,3 +79,25 @@ it("drops a late preview after closing",async()=>{
   await act(async()=>finish(preview));
   expect(node.textContent).not.toContain("Use direct buyers");
 });
+it("keeps edits on focus and reflects saved and discarded drafts immediately",async()=>{
+  const job={id:"job",revision:1,teaching:"edit"};
+  api.mockResolvedValueOnce(job).mockResolvedValueOnce(job).mockResolvedValueOnce(preview)
+    .mockResolvedValueOnce({...preview,id:"new",status:"saved"})
+    .mockResolvedValueOnce({...preview,id:"new",status:"discarded"});
+  await mount();
+  await click("Use for future work");
+  const editor=node.querySelector("textarea");
+  await act(async()=>{window.dispatchEvent(new Event("focus"))});
+  expect(node.querySelector("textarea")).toBe(editor);
+  await click("Preview rule");
+  await click("Suggest a rule");
+  await click("Close");
+  await click("Use for future work");
+  await click("Saved drafts");
+  await click("Use direct buyers");
+  await click("Discard");
+  await click("Close");
+  await click("Use for future work");
+  await click("Saved drafts");
+  expect(node.textContent).toContain("No saved drafts yet.");
+});

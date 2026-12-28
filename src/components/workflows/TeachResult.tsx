@@ -15,30 +15,40 @@ export function TeachResult(props:Props) {
 function WorkTeaching(props:Props) {
   const [job,setJob]=useState<WorkflowView>();
   const [open,setOpen]=useState(false);
+  const generation=useRef(0);
   const origin=props.origin;
   const key=JSON.stringify(origin);
   useEffect(()=>{
-    let request=0;
+
     const refresh=()=>{
-      const id=++request;
-      setJob(undefined);
-      void openWorkflow(JSON.parse(key)).then(value=>{if(request===id)setJob(value)},()=>{});
+      const id=++generation.current;
+      void openWorkflow(JSON.parse(key)).then(value=>{if(generation.current===id)setJob(value)},()=>{if(generation.current===id)setJob(undefined)});
     };
     refresh();
     window.addEventListener("focus",refresh);
     window.addEventListener("online",refresh);
-    return ()=>{++request;window.removeEventListener("focus",refresh);window.removeEventListener("online",refresh)};
+    return ()=>{++generation.current;window.removeEventListener("focus",refresh);window.removeEventListener("online",refresh)};
   },[key]);
   if (!job?.teaching || (job.teaching==="history" && !job.lessons?.length)) return null;
   if (!open) return <button type="button" className={option} onClick={()=>setOpen(true)}>
     {t(job.teaching==="suggest"?"lesson.suggest":job.teaching==="history"?"lesson.earlier":"lesson.future")}
   </button>;
-  return <Editor {...props} initial={job} onClose={()=>setOpen(false)} onLost={()=>setJob(undefined)}/>;
+  const changed=(saved:LessonView)=>{
+    if (!saved.id) return;
+    ++generation.current;
+    setJob(current=>{
+      if (!current || current.id!==job.id) return current;
+      const other=current.lessons?.filter(item=>item.id!==saved.id)??[];
+      return {...current,lessons:saved.status==="discarded"?other:[saved,...other]};
+    });
+  };
+  return <Editor key={job.id+job.teaching} {...props} initial={job} changed={changed} onClose={()=>setOpen(false)} onLost={()=>setJob(undefined)}/>;
 }
-function Editor({origin,feedback,answer,onClose,initial,onLost}:Props & {initial?:WorkflowView;onLost?:()=>void}) {
+function Editor({origin,feedback,answer,onClose,initial,onLost,changed}:Props & {changed?:(saved:LessonView)=>void;initial?:WorkflowView;onLost?:()=>void}) {
   const work=origin.kind==="work";
   const historyOnly=initial?.teaching==="history";
   const [view,setView]=useState<WorkflowView|undefined>(initial);
+  const earlier=(initial??view)?.lessons;
   const [draft,setDraft]=useState<RuleDraft>({when:t("lesson.defaultWhen"),doThis:feedback??"",reason:feedback?t("lesson.defaultReason"):""});
   const [history,setHistory]=useState(historyOnly);
   const [lesson,setLesson]=useState<LessonView>();
@@ -66,6 +76,7 @@ function Editor({origin,feedback,answer,onClose,initial,onLost}:Props & {initial
         expectedRevision:bound.revision,requestId:request.current.id,input,
       });
       request.current=undefined;
+      changed?.(saved);
       setDraft(saved.draft);
       setLesson(saved);
       if (saved.status==="discarded") setView(undefined);
@@ -98,7 +109,7 @@ function Editor({origin,feedback,answer,onClose,initial,onLost}:Props & {initial
           } catch {setNotice(t("lesson.failed"))}
           finally {setBusy(false)}
         }}>{t("lesson.earlier")}</button>}
-        {history && <div>{view?.lessons?.length ? view.lessons.map(saved=><button key={saved.id} type="button" className={option}
+        {history && <div>{earlier?.length ? earlier.map(saved=><button key={saved.id} type="button" className={option}
           onClick={()=>{setLesson(saved);setDraft(saved.draft);setHistory(false)}}>{saved.draft.doThis}</button>) : t("lesson.none")}</div>}
         {!historyOnly && <>
         {fields.map(key=><label className="block" key={key}>{t(`lesson.${key}`)}
