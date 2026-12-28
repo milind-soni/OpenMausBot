@@ -708,6 +708,24 @@ describe("what a bot watches", () => {
     expect(titles(relay)).toEqual(["Scout: due today", NEWS, NEWS, "Scout: due today"]);
   });
 
+  it("goes to a connected phone as a finished reply until its app registers the field, on or off", async () => {
+    const { push } = harness();
+    const frame = { kind: "notify", notification: watch({ body: "Dana answered", urgent: true, id: "n1" }) };
+    const { urgent: _urgent, ...plain } = frame.notification as Record<string, unknown>;
+    const asDone = { kind: "notify", notification: { ...plain, kind: "done" } };
+    expect(push.frameFor(PHONE, frame)).toEqual(asDone);
+    await push.register(PHONE, { platform: "apns", token: APNS, suggestions: true });
+    expect(push.frameFor(PHONE, frame)).toEqual(asDone);
+    for (const value of [true, false]) {
+      await push.register(PHONE, { platform: "apns", token: APNS, watch: value });
+      expect(push.frameFor(PHONE, frame)).toBe(frame);
+    }
+    expect(push.frameFor(OTHER, frame)).toEqual(asDone);
+    expect(push.frameFor(undefined, frame)).toBe(frame);
+    for (const other of [{ kind: "notify", notification: notification({ kind: "suggestion", urgent: "today" }) }, { kind: "bot", notification: { kind: "watch" } }]) expect(push.frameFor(OTHER, other)).toBe(other);
+    expect(push.frameFor(OTHER, null)).toBeNull();
+  });
+
   it("near the hour's cap a roundup gives way and an urgent one still goes out", async () => {
     const { push, relay } = harness();
     await push.register(PHONE, { platform: "apns", token: APNS });

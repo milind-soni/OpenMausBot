@@ -452,6 +452,15 @@ export class PhonePush {
       : { v: PHONE_PUSH_WIRE_VERSION, platform: "fcm", token: device.token };
   }
 
+  /** A live frame as the phone behind `key` takes it. Released phone apps hide an alert's words, when the person asked for
+   * that, only on a finished reply, so a watch goes as one to a phone that never sent the `watch` field. */
+  frameFor(key: string | undefined, payload: Record<string, unknown> | null): Record<string, unknown> | null {
+    const alert = payload?.kind === "notify" ? payload.notification as Notification : undefined;
+    if (!key || alert?.kind !== "watch" || this.devices.some((device) => device.key === key && device.watch !== undefined)) return payload;
+    const { urgent: _urgent, ...rest } = alert;
+    return { ...payload, notification: { ...rest, kind: "done" } };
+  }
+
   /**
    * A `notify` frame left this server as frame `seq`. Each registered phone that holds no live stream, wants this kind
    * and would have been shown the frame (`reaches`, the event stream's own audience rule) gets a push queued. Never

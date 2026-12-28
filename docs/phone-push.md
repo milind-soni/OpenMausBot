@@ -163,6 +163,9 @@ leaves the server this way.
   `done`, absent follows `done`, and `device.watch` is always listed. Neither
   field changes the other's alerts. Something told at once is urgent; a roundup
   and a follow-up are not.
+- A connected phone that never sent `watch` gets the live `notify` frame as
+  `done`, without `urgent`: phone app 3.1.0 and older hide an alert's words only
+  on a finished reply. An app that knows the kind sends the field, on or off.
 
 **A routine's own line.** The routine editor has an optional field, "Words for
 the phone alert" (under More options in the simple editor). Only a person can

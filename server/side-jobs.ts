@@ -136,8 +136,8 @@ const OWN_MODEL_ONLY: ReadonlySet<SideJob> = new Set(["meeting-route", "meeting-
 
 /** A turn or a person is waiting on these, or the caller already holds a slot. */
 const NEVER_QUEUED: ReadonlySet<SideJob> = new Set(["compaction", "representative", "status-reply", "thread-title", "side-question", "meeting-route", "meeting-director"]);
-/** A person sees these soon (a new bot's suggestions card): they wait ahead of memory upkeep and skill review. */
-const SEEN_SOON: ReadonlySet<SideJob> = new Set(["setup-suggestions", "quick-actions", "skill-burger", "suggested-reply"]);
+/** A person sees these soon (a new bot's suggestions card, a mail that matters): they wait ahead of memory upkeep and skill review. */
+const SEEN_SOON: ReadonlySet<SideJob> = new Set(["setup-suggestions", "quick-actions", "skill-burger", "suggested-reply", "app-watch"]);
 
 function memoryModelFailure(error: unknown): MemoryModelFailure {
   if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";

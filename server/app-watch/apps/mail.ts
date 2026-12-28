@@ -1,6 +1,7 @@
 import { GMAIL_APP, GMAIL_NEW_MESSAGE } from "../../../shared/app-triggers.ts";
 import { addressIn } from "../../connected-reads.ts";
 import { automatedSender } from "../../host/check-plan.ts";
+import { clip } from "../../host/text-clip.ts";
 import { mailIds } from "../sent-mail.ts";
 import type { WatchedApp } from "../types.ts";
 
@@ -46,7 +47,7 @@ export const mail: WatchedApp = {
       subjectId: conversationId ?? messageId,
       from: flat(data.sender ?? data.from),
       title: flat(data.subject ?? preview?.subject),
-      preview: flat(preview?.body ?? data.snippet ?? data.message_text).slice(0, PREVIEW_MAX),
+      preview: clip(flat(preview?.body ?? data.snippet ?? data.message_text), PREVIEW_MAX),
       at: Number.isFinite(sentAt) ? sentAt : event.receivedAt,
       ...(Array.isArray(headers) && headers.length ? mailFacts(headers) : {}),
     };

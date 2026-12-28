@@ -1,4 +1,7 @@
+import { redactSecretsInText } from "../../shared/redact.ts";
 import { answerObject, isRealTime, isRecord, within } from "../ai-answer.ts";
+import { latinDigits } from "../bot-suggestions/check.ts";
+import { codesIn } from "../email-code.ts";
 
 export const TITLE_MAX = 80;
 export const TEXT_MAX = 600;
@@ -37,14 +40,62 @@ export function readDecisions(answer: string, asked: readonly string[]): Decisio
   });
 }
 
-/** Without control characters and the marks that reorder what is shown, lines kept. */
-const visible = (raw: unknown) => (typeof raw === "string" ? raw.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/[^\P{Cc}\n\t]|[\u202a-\u202e\u2066-\u2069]/gu, "") : undefined);
+/** Digits and letters in one spelling, without the characters that show nothing. */
+const plain = (text: string) => latinDigits(text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, ""));
+const squeezed = (text: string) => plain(text).replace(/[^\p{L}\p{N}]/gu, "").toUpperCase();
 
-/** Null when there is no message to post. Any other key of the answer, such as an address, is never read. */
-export function readWritten(answer: string): Written | null {
+function passesLuhn(digits: string): boolean {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i += 1) {
+    const digit = Number(digits.at(-1 - i));
+    sum += i % 2 ? (digit * 2) % 10 + Math.floor(digit / 5) : digit;
+  }
+  return sum % 10 === 0;
+}
+
+/** 13 to 19 digits that pass the card check, in groups or not. Each run of groups is tried, since a date may follow the card. */
+function holdsCardNumber(text: string): boolean {
+  return (plain(text).match(/\d+(?:[\s.\p{Pd}]{1,3}\d+)*/gu) ?? []).some((run) => {
+    const groups = run.match(/\d+/g)!;
+    return groups.some((_, from) => {
+      let digits = "";
+      for (let i = from; i < groups.length && digits.length < 19; i += 1) {
+        digits += groups[i];
+        if (digits.length >= 13 && digits.length <= 19 && passesLuhn(digits)) return true;
+      }
+      return false;
+    });
+  });
+}
+
+const holdsKeyOrCard = (text: string) => holdsCardNumber(text) || redactSecretsInText(text) !== text;
+
+/** What the message is about, as it came in. */
+export interface Source { title: string; body: string }
+
+/** Security invariant: a line that says this never reaches a banner, the feed or a lock screen: a sign-in code its source
+ * holds, a card number, or a key. */
+export function holdsSecret(line: string, source: Source): boolean {
+  const said = squeezed(line);
+  return [...codesIn(source.title, source.body)].some((code) => said.includes(squeezed(code))) || holdsKeyOrCard(line);
+}
+
+/** Without control characters and the marks that reorder what is shown, lines kept; undefined when nothing in it can be seen. */
+function visible(raw: unknown): string | undefined {
+  const text = typeof raw === "string" ? raw.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/[^\P{Cc}\n\t]|[\u202a-\u202e\u2066-\u2069]/gu, "") : "";
+  return /[^\s\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(text) ? text : undefined;
+}
+
+/** On one line, with only the invisible characters that Persian, Indic and emoji text needs. */
+const titleOf = (raw: unknown) => visible(raw)?.replace(/(?!\u200c|\u200d|\ufe0f)\p{Default_Ignorable_Code_Point}/gu, "").replace(/\s+/g, " ");
+
+/** Null when there is no message to post, or it holds a secret; a reply that holds one is left out alone. Any other key of
+ * the answer, such as an address, is never read. */
+export function readWritten(answer: string, source: Source): Written | null {
   const raw = answerObject(answer);
-  const title = within(visible(raw?.title)?.replace(/\s+/g, " "), TITLE_MAX);
+  const title = within(titleOf(raw?.title), TITLE_MAX);
   const text = within(visible(raw?.text), TEXT_MAX);
   const reply = within(visible(raw?.reply), REPLY_MAX);
-  return title && text ? { title, text, ...(reply ? { reply } : {}) } : null;
+  if (!title || !text || holdsSecret(title, source) || holdsSecret(text, source)) return null;
+  return { title, text, ...(reply && !holdsKeyOrCard(reply) ? { reply } : {}) };
 }

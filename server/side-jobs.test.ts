@@ -225,6 +225,26 @@ describe("what a bot watches", () => {
     expect(openrouter.calls).toEqual([]);
   });
 
+  it("app-watch runs on the chosen model through the background call of an engine that has only that", async () => {
+    const { state, jobs, codex, claude } = setup();
+    state.bots.get("codex")!.modelSelection = { instanceId: "codex", model: "gpt-fake-large", effort: "high" };
+    await jobs.text("app-watch", "codex")!.generateText("Does this matter?");
+    expect(codex.calls[0]?.options).toMatchObject({ model: "gpt-fake-large", effort: "high", requireModel: true });
+    expect(codex.calls[0]?.options?.fallback).toBeUndefined();
+    expect(claude.calls).toEqual([]);
+  });
+
+  it("app-watch goes ahead of memory upkeep that is still waiting", async () => {
+    const { state, jobs, claude } = setup({ slots: createJobSlots(1) });
+    state.bots.get("claude")!.modelSelection = { instanceId: "claude", model: "claude-opus-5-6" };
+    await Promise.all([
+      jobs.text("memory", "claude")!.generateText("first"),
+      jobs.text("memory", "claude")!.generateText("second"),
+      jobs.text("app-watch", "claude")!.generateText("third"),
+    ]);
+    expect(claude.calls.map((call) => call.prompt)).toEqual(["first", "third", "second"]);
+  });
+
   it("app-watch makes no call for a bot at its usage cap", async () => {
     const { state, jobs, claude } = setup();
     state.bots.get("claude")!.modelSelection = { instanceId: "claude", model: "claude-opus-5-6" };

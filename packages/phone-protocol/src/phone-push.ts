@@ -83,8 +83,9 @@ export interface PhonePushRegistration {
    * `kinds`. Absent: suggestions follow `done`. Send it only to a computer whose readback lists `suggestions`. */
   suggestions?: boolean;
   /** The same for what a bot watches in an app (`watch`), apart from `suggestions`: `false`: no push, urgent or not.
-   * `true`: an urgent one is pushed even without `done` in `kinds`. Absent: it follows `done`. Send it only to a computer
-   * whose readback lists `watch`. */
+   * `true`: an urgent one is pushed even without `done` in `kinds`. Absent: it follows `done`, and a connected phone
+   * gets a `watch` frame as `done`, so an app that knows the kind always sends this. Send it only to a computer whose
+   * readback lists `watch`. */
   watch?: boolean;
 }
 

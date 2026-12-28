@@ -1,12 +1,11 @@
 // One sanitiser for text the server hands a model from outside: mail and invites in records blocks, connected-app
 // events, webhook payloads, and connected-app results inside an unattended run. It cannot make a model ignore what the
 // text says; it only keeps the text from passing for our own markers.
-import { escapeNotes } from "./peer-provenance.ts";
+import { escapeNotes, seenAs } from "./peer-provenance.ts";
 
 export const RECORDS_END = "[end of records]";
 // Characters with no width: dropped, so a marker split by one is whole again before it is checked. The two joiners
-// (U+200C, U+200D) and the emoji selector (U+FE0F) stay: Persian, Indic and emoji text need them, so marker checks skip
-// them instead of the text losing them.
+// (U+200C, U+200D) and the emoji selector (U+FE0F) stay: Persian, Indic and emoji text need them.
 const INVISIBLE = /[\u00ad\u200b\u200e\u200f\u2060-\u2064\ufeff\u061c\u180e\u115f\u3164\u{e0000}-\u{e007f}]|\u034f|[\ufe00-\ufe0e]/gu;
 // Line separators and bidi overrides: a space, so they never glue two words together or reorder what is shown.
 const LINE_AND_BIDI = /[\u2028-\u202e\u2066-\u2069]/g;
@@ -16,26 +15,25 @@ const FORGED_END = /\[\s*end\s+of\s+records\s*\]/gi;
 // instructions block, or one of OpenMausBot's own notes.
 const FORGED_START = /\[(?=\s*\/?\s*(?:records\s+from\b|scheduled\s+routine\b|routine\s+"|untrusted\b|user-configured\b|authenticated\b|default\b|openmausbot\b))/gi;
 
-/** The text without its joiners and emoji selectors, and where each remaining code unit sits in `text`, with the end at the last index. */
-function withoutJoinersAndSelectors(text: string): { plain: string; at: number[] } {
+/** The text as a reader takes it (`seenAs`), and where each of its code units came from in `text`, with the end at the last index. */
+function asSeen(text: string): { plain: string; at: number[] } {
   let plain = "";
   const at: number[] = [];
   for (let i = 0; i < text.length;) {
-    const code = text.codePointAt(i)!;
-    const char = String.fromCodePoint(code);
-    if (code !== 0x200c && code !== 0x200d && code !== 0xfe0f) {
-      plain += char;
-      for (let offset = 0; offset < char.length; offset += 1) at.push(i + offset);
-    }
+    const char = String.fromCodePoint(text.codePointAt(i)!);
+    const read = seenAs(char);
+    plain += read;
+    for (let offset = 0; offset < read.length; offset += 1) at.push(i);
     i += char.length;
   }
   at.push(text.length);
   return { plain, at };
 }
 
-/** A marker split by a joiner still reads as a marker to a model, so it is found on the joined-out text and cut from the original. */
+/** A marker in look-alike letters or brackets, or split by a character that shows nothing, still reads as one to a model:
+ * it is found on the text as seen and cut from the original. */
 function defuseMarkers(text: string): string {
-  const { plain, at } = withoutJoinersAndSelectors(text);
+  const { plain, at } = asSeen(text);
   const cuts: Array<{ start: number; end: number; text: string }> = [];
   for (const match of plain.matchAll(FORGED_END)) cuts.push({ start: match.index!, end: match.index! + match[0].length, text: "(end of records)" });
   for (const match of plain.matchAll(FORGED_START)) cuts.push({ start: match.index!, end: match.index! + match[0].length, text: "(" });
@@ -44,9 +42,9 @@ function defuseMarkers(text: string): string {
   return out;
 }
 
-/** Note detection has a bounded look-ahead, so a run of joiners before a forged note must not hide it: read the same text without them and map each replacement back. */
+/** Note detection has a bounded look-ahead, so a run of unseen characters before a forged note must not hide it: read the text as seen and map each replacement back. */
 function defuseNotes(text: string): string {
-  const { plain, at } = withoutJoinersAndSelectors(text);
+  const { plain, at } = asSeen(text);
   const escaped = escapeNotes(plain);
   if (escaped === plain) return text;
   const out = text.split("");

@@ -25,6 +25,15 @@ describe("the mail app", () => {
     expect(event({ subject: "no id" })).toBeNull();
   });
 
+  it("cuts a long preview without halving a character", () => {
+    for (const lead of ["", "a"]) {
+      const { preview } = event({ id: "m1", message_text: lead + "😀".repeat(400) })!;
+      expect(preview.length).toBeGreaterThan(296);
+      expect(preview.length).toBeLessThanOrEqual(300);
+      expect(preview).not.toMatch(/\p{Cs}/u);
+    }
+  });
+
   const headers = (...pairs: [name: string, value: string][]) => ({ payload: { headers: pairs.map(([name, value]) => ({ name, value })) } });
 
   it("reads list mail and automatic answers from the headers", () => {
