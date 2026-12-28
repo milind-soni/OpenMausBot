@@ -185,21 +185,29 @@ Use the same ID and arguments if that event is redelivered or the request loses 
 }
 ```
 
-Keep the receipt with the event. A queued message may still be waiting behind another turn.
-Call `wait_for_conversation` on the saved task, even if the operator has selected another one.
+Keep the receipt with the event. For the first `wait_for_conversation`, pass the receipt's `at`
+(here `1735689600123`) as `since_ms`, including for a queued send. Otherwise the wait starts at
+the server's current time and can miss work that has already finished. Keep using the saved task
+even if the operator has selected another one.
 
 ```json
 {
   "target_type": "bot",
   "target_id": "bot-1",
-  "task_id": "task-23"
+  "task_id": "task-23",
+  "since_ms": 1735689600123
 }
 ```
 
 After a timeout, continue waiting with the previous job's `since` and `version` as `since_ms` and
 `after_version`. Check `state` and match the reply to the original request before forwarding it.
-If the match is uncertain, hold the reply. Keep a separate receipt for delivery to the room so a
-bridge restart cannot turn a repeated MCP result into a second chat message.
+If the match is uncertain, hold the reply.
+
+Track outbound delivery separately. Persist a delivery ID before sending to the room and use it
+as the provider's idempotency key where supported. Record the provider's receipt on success.
+If the bridge restarts before saving the receipt, reconcile the delivery with the provider before
+retrying. Without idempotency or a way to check delivery, leave the outcome unknown and ask for
+manual confirmation.
 
 ## Safety and data scope
 
