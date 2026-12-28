@@ -111,7 +111,8 @@ export interface SetupDraft {
   budget:string;
   nextRunAt?:number;
   sample?:string;
-  matches:{routineId:string;name:string;exact:boolean}[];
+  paused?:boolean;
+  matches:{routineId:string;name:string;exact:boolean;paused?:boolean}[];
   changes:string[];
   routineId?:string;
 }
