@@ -227,7 +227,7 @@ export type ReviewAction="set-review"|"revoke-review"|"flag-review";
 
 export interface WeeklyJob{
   id:string;botId?:string;name:string;owner:string;objective:string;department?:string;departmentKey?:string;enabled:boolean;canEdit:boolean;
-  revision:number;runs:number;reviewed:number;accepted:number;activeMs:number;costUsd:number|null;downstream:number;
+  revision:number;resumeRevision?:number;runs:number;reviewed:number;accepted:number;activeMs:number;costUsd:number|null;downstream:number;
   blockers:string[];status:"useful"|"monitor"|"seasonal"|"unknown"|"review";reason:string;
 }
 export interface MergePreview{keepId:string;pauseId:string;fingerprint:string;details:string[];allowed:boolean}
