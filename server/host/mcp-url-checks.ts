@@ -189,10 +189,11 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
       off.set(name, { key, at: now(), error: notMcpError(answer.status) });
       if (!wasOff) deps.reachChanged?.();
       if (told.has(id)) return;
+      const about = deps.users(name)[0];
+      if (!about) return;
       told.add(id);
       saveTold();
-      const about = deps.users(name)[0];
-      if (about) deps.tell(offNotice(name, null), about);
+      deps.tell(offNotice(name, null), about);
     }).finally(() => running.delete(id));
     running.set(id, work);
     return work;
@@ -232,7 +233,7 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
         if (!upSince.has(address)) upSince.set(address, now());
         opened.set(address, (opened.get(address) ?? 0) + 1);
         if (!back()) return;
-        for (const [name, other] of Object.entries(deps.servers())) if (addressOf(other) === address && deps.users(name).length) void check(name, false);
+        for (const [other, same] of Object.entries(deps.servers())) if (addressOf(same) === address && (other === name || deps.users(other).length)) void check(other, false);
         return;
       }
       if (open === undefined) { back(); return; }
