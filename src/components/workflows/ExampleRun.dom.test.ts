@@ -55,3 +55,16 @@ it("offers only an owner description without install authority",async()=>{
   expect(node.textContent).toContain("Copy for owner");
   expect(node.textContent).not.toContain("Save team draft");
 });
+it("reopens a saved Teams draft for editing without sharing the old reviewer's identity after losing access",async()=>{
+  const assignments={researcher:"bot",qualifier:"bot",writer:"bot",reviewer:"bot"};
+  const installed={id:"saved",paused:true,groupId:"room",reviewerId:"owner",assignments};
+  const job={team:true,canInstall:true,bots:[{id:"bot",name:"Sales"}],groups:[{id:"room",name:"Deals",botIds:["bot"],reviewers:[{id:"owner",name:"Alex"}]}],installed,fingerprint:"v1"};
+  api.mockResolvedValueOnce(job).mockResolvedValueOnce(job).mockRejectedValueOnce({status:403});
+  await mount(true);
+  await click("Use my data");
+  await click("Edit");
+  expect([...node.querySelectorAll("select")].map(s=>s.value)).toEqual(["room","owner","bot","bot","bot","bot"]);
+  await click("Save team draft");
+  expect(node.textContent).not.toContain("Alex");
+  expect(node.textContent).not.toContain("Deals");
+});

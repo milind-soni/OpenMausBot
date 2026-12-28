@@ -57,8 +57,9 @@ function Pick({label,value,options,choose}:{label:string;value:string;options:Op
   return <label className="grid min-w-0 gap-1">{label}<select value={value} onChange={event=>choose(event.target.value)} className="min-h-10 min-w-0 rounded-lg border border-hairline bg-inset p-2 text-ink">
     {!value && <option value="">—</option>}{options.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>;
 }
-function Install({view,botId,rule,failed}:{view:SampleView;botId?:string;rule:SampleRule;failed:()=>void}){
-  const [receipt,setReceipt]=useState<ExampleReceipt|undefined>(view.installed);
+function Install({view:initial,botId,rule,failed}:{view:SampleView;botId?:string;rule:SampleRule;failed:()=>void}){
+  const [view,setView]=useState(initial);
+  const [receipt,setReceipt]=useState<ExampleReceipt|undefined>(initial.installed);
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
   const [bot,setBot]=useState(view.bots.some(b=>b.id===botId)?botId!:view.bots[0]?.id??"");
@@ -70,6 +71,18 @@ function Install({view,botId,rule,failed}:{view:SampleView;botId?:string;rule:Sa
   const ready=view.team?group?.reviewers.some(r=>r.id===reviewer) && sampleRoles.every(role=>options.some(b=>b.id===assign[role])):!!bot;
   const serial=useRef(0);
   useEffect(()=>()=>{serial.current++},[]);
+  async function edit(){
+    const token=++serial.current;
+    setBusy(true);
+    try{
+      const fresh=await workflowPost<SampleView>("/try-example",{...info,rule});
+      if(token!==serial.current) return;
+      const saved=fresh.installed;
+      if(!fresh.canInstall || !fresh.team || !saved?.assignments || !saved.groupId || !saved.reviewerId) return failed();
+      setView(fresh);setRoom(saved.groupId);setReviewer(saved.reviewerId);setAssign(saved.assignments);setReceipt(undefined);
+    }catch{if(token===serial.current)failed()}
+    finally{if(token===serial.current)setBusy(false)}
+  }
   async function save(){
     if(!ready||busy||!view.canInstall) return;
     const token=++serial.current;
@@ -83,6 +96,8 @@ function Install({view,botId,rule,failed}:{view:SampleView;botId?:string;rule:Sa
     finally{if(token===serial.current)setBusy(false)}
   }
   if(receipt) return <div role="status"><strong>{t(view.team?"sample.saved":"sample.paused")}</strong>
+    {receipt.groupId && <p>{view.groups.find(g=>g.id===receipt.groupId)?.name} · {view.groups.find(g=>g.id===receipt.groupId)?.reviewers.find(r=>r.id===receipt.reviewerId)?.name}</p>}
+    {receipt.assignments && <button type="button" className={button} disabled={busy} onClick={()=>void edit()}>{t("lesson.edit")}</button>}
     {receipt.assignments && sampleRoles.map(role=><p key={role}>{t(roleKeys[role])} · {view.bots.find(b=>b.id===receipt.assignments?.[role])?.name}</p>)}</div>;
   if(!view.canInstall && !view.team) return <p>{t("repeat.engine")}</p>;
   if(!view.canInstall) return <div><p>{t("sample.description")}</p><button type="button" className={button} onClick={async()=>setNotice(t(await copyText(t("sample.description"))==="copied"?"lesson.copied":"lesson.failed"))}>{t("sample.copy")}</button><p role="status">{notice}</p></div>;
