@@ -45,7 +45,7 @@ import { newEventId, newId } from "../contracts.ts";
 import { codexSelectedProviderArgs, codexThreadSelection, decodeCodexSelection, endpointCatalogRefresh, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
 import { codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
 import { augmentedPath } from "../env-path.ts";
-import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts"; import { assertPipes, codexLaunchFailure, codexTurnStart } from "./codex-launch-failed.ts"; import { redactSecretsInText } from "../redact.ts";
+import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts"; import { movePrivateConfigs } from "../mcp-private-config.ts"; import { assertPipes, codexLaunchFailure, codexTurnStart } from "./codex-launch-failed.ts"; import { redactSecretsInText } from "../redact.ts";
 import { appendNative } from "./native.ts";
 import { mayAnswerAlone } from "./auto-approve-gate.ts"; import { permissionLaunchCwd, shellRequest } from "./permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
@@ -484,7 +484,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
 
         // Codex hands MCP children its shell environment, so mounted variables leave that shell.
-        const customBox = withSkillBox({}, turn.skillReadRoots);
+        const customBox = withSkillBox({}, turn.skillReadRoots), privateConfigs = movePrivateConfigs(env);
         const mountedEnv = [...mountedNames].filter((name) => env[name] !== undefined && !SHELL_ESSENTIALS.has(name) && !name.startsWith("LC_")
           && (name === "ELECTRON_RUN_AS_NODE" || baseEnv.get(name) !== env[name]));
         const privateEnv = [...new Set([
@@ -510,11 +510,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const reused = contract && attempt === 0 ? warm.take(threadId, contract, typeof turn.resumeCursor === "string" ? turn.resumeCursor : null) : null;
         const releaseSlot = reused ? () => {} : tryCodexLaunchSlot() ?? await waitForLaunchSlot();
         if (!releaseSlot) return;
-        const spawned = reused ? null : assertPipes(spawnHoldingSlot(releaseSlot, () => spawnCli(...codexLaunch(config.cli, appServerArgs), {
+        const spawned = reused ? null : assertPipes(spawnHoldingSlot(releaseSlot, () => privateConfigs.heldBy(() => spawnCli(...codexLaunch(config.cli, appServerArgs), {
           cwd: turn.cwd ?? homedir(),
           env,
-          stdio: ["pipe", "pipe", "pipe"], box: { ...customBox.box, engine: DRIVER_KIND, ...(authBridge ? { rw: [authBridge.socketPath] } : {}) },
-        }, "bot")));
+          stdio: ["pipe", "pipe", "pipe"], box: { ...withSkillBox(customBox, [...(customBox.box?.ro ?? []), ...privateConfigs.files]).box, engine: DRIVER_KIND, ...(authBridge ? { rw: [authBridge.socketPath] } : {}) },
+        }, "bot"))));
         const connection = reused?.connection ?? new CodexConnection(spawned instanceof Promise ? await spawned : spawned!), child = connection.child;
 
       let abandoned = false, resumedNativeThread = false, busySession = false;

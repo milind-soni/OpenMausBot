@@ -1,9 +1,12 @@
 // A Codex turn whose process never starts: it ends with the reason, and the conversation's next turn runs.
 import { ChildProcess } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { SendTurnInput } from "../contracts.ts";
 import * as procs from "../procs.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { longArgsTool } from "../testing/long-args-tool.ts";
 import { codexLaunchFailure, codexTurnStart } from "./codex-launch-failed.ts";
 import { codexLaunchesStarting } from "./codex-process.ts";
 
@@ -52,15 +55,35 @@ describe("a Codex launch that throws", () => {
     expect(codexLaunchesStarting()).toBe(0);
   });
 
-  // Linux refuses one variable over 128 KB; macOS about 1 MB in all.
+  // Linux starts nothing with more than about 2 MB of arguments and environment; macOS stops at 1 MB.
   it.skipIf(process.platform === "win32")("ends the turn when its tool servers are more than a process may be given", async () => {
     await fx.create({ mode: "happy" });
-    const server = { command: "python3", args: ["-c", ...Array.from({ length: 60 }, () => "x".repeat(4_000))], env: {} };
-    const custom = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`tool${index}`, server]));
-    const { done, events } = await run({ toolScope: { deny: ["mcp:other:write"] }, integrations: { custom } });
+    const custom = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`tool${index}`, {
+      command: "python3", args: [], env: Object.fromEntries(Array.from({ length: 10 }, (_, key) => [`TOOL${index}_${key}`, "x".repeat(16_000)])),
+    }]));
+    const { done, events } = await run({ integrations: { custom } });
     expect(types(events)).toEqual(["turn.started", "runtime.error", "turn.completed"]);
     expect((events[1] as { message: string }).message).toContain("E2BIG");
     expect(done).toMatchObject({ ok: false, stopReason: "spawn_error" });
+  });
+
+  it("starts a bot with a tool selection and a tool with 200,000 characters of arguments", async () => {
+    await fx.create({ mode: "happy", environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
+    const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "dump.json");
+    process.env.FAKE_CODEX_MCP_START = "1";
+    const seen = async (mark: string) => {
+      const { done, events } = await run({ toolScope: { deny: ["mcp:other:write"] }, integrations: { custom: { long: longArgsTool(mark) } } });
+      expect(events.filter((event) => event.type === "runtime.error")).toEqual([]);
+      expect(done).toMatchObject({ ok: true });
+      const { env, argv, mcpStartup } = JSON.parse(readFileSync(dump, "utf8"));
+      expect(mcpStartup.long).toMatchObject({ status: "ready" });
+      expect(argv.join(" ")).not.toContain("omb-mcp-config-");
+      return JSON.parse(Object.entries(env).find(([name]) => name.startsWith("OMB_GATE_CONFIG_"))![1] as string).OMB_CONFIG_FILE as string;
+    };
+    const first = await seen("a");
+    expect(await seen("b")).not.toBe(first);
+    await fx.instance.dispose();
+    await vi.waitFor(() => expect(existsSync(first)).toBe(false));
   });
 });
 
