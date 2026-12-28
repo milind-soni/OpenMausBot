@@ -24,7 +24,7 @@ afterEach(async () => {
 
 const CODE = "await tools.app('github', 'GITHUB_X', {}); return { state: args };";
 
-async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
+async function serve(visible = new VisibleSet([], [], { kind: "all" }), limitResetWarning?: (engine: string) => string | undefined) {
   const folder = mkdtempSync(join(tmpdir(), "omb-routine-routes-"));
   folders.push(folder);
   let open: (() => void) | undefined;
@@ -48,7 +48,7 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
   const started: string[] = [];
   const manager = new RoutineManager({
     file: join(folder, "routines.json"), botState: () => "ready", createTask: () => ({ threadId: "thread-1" }),
-    startTurn: async () => {}, checks,
+    startTurn: async () => {}, checks, limitResetWarning,
   });
   const routes = [createRoutineRoutes({
     routines: () => manager, visibleFor: () => visible, hiddenRoutineTarget: () => null,
@@ -97,6 +97,15 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     release: () => { open?.(); },
   };
 }
+
+it("returns a useful 400 for an unsupported reset without saving an automation", async () => {
+  const { call, manager } = await serve(undefined, engine => engine === "personal" ? "Choose a time" : undefined);
+  const response = await call("/api/routines", {
+    name: "Finish", prompt: "Finish the report.", botId: "bot", schedule: { type: "limit_reset", engine: "personal" },
+  });
+  expect(response).toEqual({ status: 400, body: { error: "Choose a time" } });
+  expect(manager.listRoutines()).toEqual([]);
+});
 
 describe("whose work a team's routine is once someone else saves it", () => {
   const patched = async (previous: string | undefined, barred: boolean, body: Record<string, unknown>, member = false) => {

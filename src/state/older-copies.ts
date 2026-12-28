@@ -27,19 +27,23 @@ interface Heard {
 }
 
 const NOTHING = (): Heard => ({ threads: new Map(), listedAt: 0 });
+/** Between the names that are older than the first list and those that are newer. */
+const FIRST_STREAM = 1_000;
 
 /** The reducer, with an older copy of a bot never undoing what this page heard later. `unsaved` puts what this page is
  * still saving on top of what the server said. */
 export function keepNewer(reduce: Reduce, unsaved: (bot: BotAnnouncement) => BotAnnouncement): Reduce {
   const heard = new Map<string, Heard>();
-  /** A server that starts again counts from 1 under a new name. The names met here, oldest first. */
-  const streams: string[] = [];
+  /** A server that starts again counts from 1 under a new name. The names met here, and how new each is. */
+  const streams = new Map<string, number>();
 
-  /** A cursor as a number that only grows, whichever name it was counted under. */
-  const moment = (cursor: string): number => {
-    const [stream = "", seq] = cursor.split(":");
-    if (!streams.includes(stream)) streams.push(stream);
-    return streams.indexOf(stream) * 1e12 + Number(seq);
+  /** A cursor as a number that only grows, whichever name it was counted under. `frameOf`: the bot of a live frame. The
+   * frames of this page's own server wait for its list, so a name that is met first in one of them is older than the list
+   * that is here: the server started again while the page was opening. Those of another place do not wait. */
+  const moment = (cursor: string, frameOf?: string): number => {
+    const [stream = "", seq] = cursor.split(":"), met = [FIRST_STREAM, ...streams.values()];
+    if (!streams.has(stream)) streams.set(stream, frameOf !== undefined && !isPlaceId(frameOf) ? Math.min(...met) - 1 : Math.max(...met) + 1);
+    return streams.get(stream)! * 1e12 + Number(seq);
   };
 
   const heardGone = (at: number, botId: string): void => {
@@ -97,15 +101,15 @@ export function keepNewer(reduce: Reduce, unsaved: (bot: BotAnnouncement) => Bot
         if (action.asOf) heardList(moment(action.asOf), action.bots);
         break;
       case "deleteBot":
-        if (action.asOf) heardGone(moment(action.asOf), action.botId);
+        if (action.asOf) heardGone(moment(action.asOf, action.botId), action.botId);
         break;
       case "threadsDeleted":
-        if (action.asOf) for (const threadId of action.threadIds) heard.get(action.botId)?.threads.set(threadId, { at: moment(action.asOf), task: null });
+        if (action.asOf) for (const threadId of action.threadIds) heard.get(action.botId)?.threads.set(threadId, { at: moment(action.asOf, action.botId), task: null });
         break;
       case "botPatched": case "taskSwitched": case "botAdded": {
         const known = heard.get(action.bot.id), { threadId } = action.bot;
         if (action.type === "botPatched" && action.frame) {
-          const { asOf, bot } = action.frame, at = moment(asOf);
+          const { asOf, bot } = action.frame, at = moment(asOf, bot.id);
           heardFrame(at, { ...bot, asOf }, action.tasksPartial === true);
           // How many runs a newer list left out still stands.
           const listed = !action.tasksPartial && known?.whole && known.whole.at > at ? known.whole.bot : null;

@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { usePlaces } from "@/lib/places";
 
 import { captionChrome, DesktopCapabilitiesProvider, useDesktopCapabilities, windowFrameable, windowFramed } from "./DesktopCapabilities";
+import { WindowCaptionButtons } from "./WindowCaptionButtons";
 
 /** The top bar's height where the places are tabs, as WindowFrameBar draws it: main centres the traffic lights in it. */
 const BAR_HEIGHT = 40;
@@ -39,10 +40,17 @@ function PageFrameBar() {
   );
 }
 
+/** Windows gives this window no minimize, maximize and close buttons, so a page that stands in for the app draws them too. */
+function PageCaptionButtons() {
+  const { capabilities } = useDesktopCapabilities();
+  if (capabilities.windowChrome !== "win-caption" || !window.ogb?.windowControls) return null;
+  return <div className="fixed right-0 top-0 z-40"><WindowCaptionButtons visible /></div>;
+}
+
 /** A page of this app's own under the window frame's top bar (PageFrameBar). In a browser it is the page alone.
  * The bar comes after the page on purpose: Electron builds the window's drag region in document order, whatever the
  * z-index, so a page that drags the window (HomeScreen's <main> covers it all) would cover the tabs' room again if it came
  * later, and the tabs would take no clicks. The bar is fixed and on top, so it still paints over the page. */
 export function PageFrame({ children }: { children: ReactNode }) {
-  return <DesktopCapabilitiesProvider>{children}<PageFrameBar /></DesktopCapabilitiesProvider>;
+  return <DesktopCapabilitiesProvider>{children}<PageFrameBar /><PageCaptionButtons /></DesktopCapabilitiesProvider>;
 }

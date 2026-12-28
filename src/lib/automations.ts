@@ -198,10 +198,12 @@ const keepsCase = (word: string) => /\p{Lu}/u.test(word.slice(1));
 const TECHNICAL_TAIL = /\s+(?:in|from|of|inside)\s+(?:the\s+)?(?:(?:incoming|webhook|trigger|app)\s+)?(?:event(?:'s)?(?:\s+(?:data|payload|body))?|payload|webhook(?:\s+(?:data|body|payload|call))?|trigger(?:\s+(?:data|payload))?)$/i;
 
 export function doesPhrase(instructions: string, english = activeLocale().startsWith("en")): string {
-  let clause = instructions.replace(/^\s*please\s+/i, "").split(/[.:;!?\n]|\s[—–-]\s/)[0]?.trim().replace(TECHNICAL_TAIL, "") ?? "";
+  let clause = instructions.replace(/^\s*please\s+/i, "").split(/[.:;!?]+(?=\s|$)|\n|\s[—–-]\s/)[0]?.trim().replace(TECHNICAL_TAIL, "") ?? "";
   if (!clause) return t("automations.does.default");
   if (english) {
-    clause = clause.replace(/\bme\b/gi, "you").replace(/\bmy\b/gi, "your").replace(/\bmine\b/gi, "yours").replace(/\bI\b/g, "you");
+    // Not inside an address: "my.example.com" stays as it is.
+    clause = clause.replace(/\S+/g, (word) => /[.:@][\p{L}\p{N}]|:\/\//u.test(word) ? word
+      : word.replace(/\bme\b/gi, "you").replace(/\bmy\b/gi, "your").replace(/\bmine\b/gi, "yours").replace(/\bI\b/g, "you"));
     const [first = "", ...rest] = clause.split(/\s+/);
     clause = keepsCase(first) ? clause : /^[A-Za-z]+$/.test(first) && !NOT_A_VERB.has(first.toLowerCase())
       // "Summarize the inbox and post the top three" → "summarizes the inbox and posts the top three".

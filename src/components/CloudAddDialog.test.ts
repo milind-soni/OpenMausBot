@@ -450,8 +450,12 @@ describe("the sheet", () => {
     expect(JSON.stringify(events)).not.toMatch(/person@|48201937/);
   });
 
-  it("attributes activation after dismissal to the original entry and deduplicates account updates", async () => {
-    f.state.cloudAdd = { source: "app_missed_runs" };
+  it.each([
+    { source: "app_missed_runs", cue: undefined },
+    { source: "app_routines", cue: { kind: "chat_result", botId: "private-bot", routineId: "private-routine" } },
+    { source: "app_settings", cue: { kind: "phone_paired" } },
+  ])("attributes activation after dismissal to $source and deduplicates account updates", async ({ source, cue }) => {
+    f.state.cloudAdd = { source, cue };
     account = free;
     await settle();
     await buy("pro");
@@ -463,7 +467,8 @@ describe("the sheet", () => {
     push(paid({ checkout, trial: trial(), machine: { status: "ready" } }));
     push(paid({ checkout, trial: trial(), machine: { status: "ready" } }));
     const events = vi.mocked(track).mock.calls.filter(([name]) => name === "cloud_funnel").map(([, props]) => props!);
-    expect(events.every(p => p.source === "app_missed_runs")).toBe(true);
+    expect(events.every(p => p.source === source && p.placement === cue?.kind)).toBe(true);
+    expect(JSON.stringify(events)).not.toContain("private-");
     expect(events.filter(p => p.step !== "screen").map(p => p.step)).toEqual([
       "entered", "plan_selected", "checkout_requested", "checkout_opened", "closed", "activated", "ready",
     ]);
@@ -599,6 +604,26 @@ describe("the sheet", () => {
     vi.advanceTimersByTime(5000); await settle();
     expect(bridge.connectHome).not.toHaveBeenCalled();
     expect(listeners.has("blur"), "not listening once it stopped").toBe(false);
+  });
+
+  it("keeps the original bot on this computer pending an explicit move confirmation", async () => {
+    vi.useFakeTimers();
+    const moveBots = vi.fn();
+    const botMoveState = vi.fn(async () => ({ available: true, moving: [] }));
+    Object.assign(window.ogb!, { cloudSendPage: { moveBots, botMoveState } });
+    f.state.cloudAdd = { source: "app_routines", cue: { kind: "chat_result", botId: "b", routineId: "r" } };
+    f.state.bots = [{ id: "b", name: "Pepper" }];
+    f.state.routines = [{ id: "r", botId: "b", target: "bot", enabled: true, nextRunAt: NOW + DAY, schedule: { type: "daily" } }];
+    account = paid({ machine: ready, checkout: { plan: "pro", startedAt: NOW - 120_000, link: true } });
+    const shown = await settle();
+    expect(shown).toContain("Move Pepper to My Cloud?");
+    expect(shown).not.toContain("Opening in");
+    vi.advanceTimersByTime(5000);
+    await settle();
+    expect(bridge.connectHome).not.toHaveBeenCalled();
+    await press("Move Pepper to My Cloud?");
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "closeCloudAdd" });
+    expect(moveBots).not.toHaveBeenCalled();
   });
 
   it("ready shown ends the purchase for main; a later Add a Cloud… (bought, opened or told) is one Cloud for now, with no countdown", async () => {

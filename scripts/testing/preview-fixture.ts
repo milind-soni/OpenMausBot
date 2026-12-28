@@ -138,7 +138,12 @@ export async function mountPreview(
     });
     return server.listen().catch(async (error: unknown) => { await server.close(); throw error; });
   };
+  // Vite 7 exits the process itself on SIGTERM, before the launcher can close its browser and server.
+  const signalListeners = process.listeners("SIGTERM");
   const ui = await start().catch(async (error: unknown) => { await removeTempDir(cacheRoot); throw error; });
+  for (const listener of process.listeners("SIGTERM")) {
+    if (!signalListeners.includes(listener)) process.off("SIGTERM", listener);
+  }
   const close = async () => {
     try { await ui.close(); }
     finally { await removeTempDir(cacheRoot); }

@@ -79,6 +79,8 @@ export type RuntimeEvent = RuntimeEventBase &
         invalidatedSessionId?: string;
         cost?: number | null;
         denials?: string[];
+        /** the turn's `custom` MCP servers the engine could not start, from an engine that learns it after `session.started` */
+        mcpFailed?: string[];
         /** THIS turn's token total, as the provider reports it at the end: the
          * one figure the harness accumulates. thread.token-usage.updated means
          * something different per driver and must never be summed. */

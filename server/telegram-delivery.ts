@@ -102,6 +102,7 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
           if (!item.notified) {
             await api.send(chatId, "MausBot needs your input. Open the Telegram conversation in OpenMausBot to continue.", topic);
             item.notified = true;
+            s.issue = undefined;
             delivered();
           }
           return;

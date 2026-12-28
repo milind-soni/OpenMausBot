@@ -74,6 +74,14 @@ describe("an owner-only page's files", () => {
     expect(restarted.read(PAGE, "old.csv")).toBeNull();
   });
 
+  it("never reads a path outside the page's folder, including a Windows drive-absolute or drive-relative one", () => {
+    const files = new PublishedPageFiles(dir);
+    files.save(PAGE, index("old"));
+    for (const path of ["../config.json", "..\\config.json", "sub/../../config.json", "C:/Windows/win.ini", "C:../x", "C:secret.txt", "/etc/passwd", "\\\\server\\share\\x"]) {
+      expect(files.read(PAGE, path), path).toBeNull();
+    }
+  });
+
   it("removes an interrupted replacement's backup instead of reviving it later", () => {
     const files = new PublishedPageFiles(dir);
     files.save(PAGE, index("old"));

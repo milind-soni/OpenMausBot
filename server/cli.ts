@@ -40,7 +40,7 @@ import { routeCli } from "./cli-usage.ts";
 import { api, readGivenToken, refusedAsService, SERVICE_TRUST_HELP, setServeOwnerToken } from "./cli-local-server.ts";
 import { normalizePhoneOrigin, runPhoneSetup } from "./cli-phone-setup.ts";
 import { desktopOwnedRefusal, formatSessions, pairingBlock, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
-import { cliCommand, cliPrefix, commandFor } from "./cli-invocation.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
+import { cliCommand, cliPrefix, commandFor } from "./cli-invocation.ts"; import { atRunningServer, onFreePort, serverUp } from "./cli-ports.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
 import { endsWithConnection, inMargin, nextText, openDashboard, phoneLaterText, phoneText, runningText, sayStarted, starting, stopFirstText, stoppedText } from "./cli-running.ts";
 import { personsTerminal } from "./headless/bot-shell.ts"; import type { Terminal } from "./terminal/terminal.ts";
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
@@ -73,6 +73,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export interface CliOptions {
   command: "setup" | "start" | "serve" | "pair" | "sessions" | "status" | "login" | "logout" | "access" | "service" | "browser" | "fleet" | "help" | "version";
   port: number;
+  /** `--port`, OMB_PORT or OMB_WEBHOOK_PORT named it. */
+  portChosen?: boolean;
   dataDir: string;
   label?: string;
   publicUrl?: string;
@@ -135,7 +137,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
   }
   const options: CliOptions = {
     command: command === "--help" || command === "-h" ? "help" : command === "--version" || command === "-v" ? "version" : command === "devices" ? "sessions" : (command as CliOptions["command"]),
-    port: Number(env.OMB_PORT || 8799),
+    port: Number(env.OMB_PORT || 8799), ...(env.OMB_PORT || env.OMB_WEBHOOK_PORT ? { portChosen: true } : {}),
     dataDir: rest.includes("--data-dir") ? "" : defaultDataDir(env, homes.under, homes.realHome),
     tailscale: false,
     tunnel: false,
@@ -154,7 +156,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
       return v;
     };
     try {
-      if (arg === "--port") options.port = Number(value());
+      if (arg === "--port") { options.port = Number(value()); options.portChosen = true; }
       else if (arg === "--data-dir") options.dataDir = resolve(value());
       else if (arg === "--label") options.label = value();
       else if (arg === "--public-url") options.publicUrl = value().replace(/\/+$/, "");
@@ -253,13 +255,6 @@ export function defaultIo(): CliIo {
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-async function serverUp(port: number, pid?: number): Promise<boolean> {
-  try {
-    const { status, body } = await api(port, "/api/health");
-    return status === 200 && body?.app === "openmausbot" && (pid === undefined || body.pid === pid);
-  } catch { return false; }
-}
 
 /** Never attach to another workspace just because it listens on the requested port. */
 export async function isWorkspaceRunning(options: CliOptions): Promise<boolean> {
@@ -880,8 +875,8 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
 }
 
 /** A server exiting with RESTART_EXIT_CODE is started again here at the same address, without a second pairing code. */
-export async function serveUntilStopped(options: CliOptions, run: (options: CliOptions) => Promise<number> = runServe, now: () => number = Date.now): Promise<number> {
-  const policy = restartPolicy(now);
+export async function serveUntilStopped(given: CliOptions, run: (options: CliOptions) => Promise<number> = runServe, now: () => number = Date.now): Promise<number> {
+  const policy = restartPolicy(now), options = await onFreePort(given);
   let launch = options;
   for (;;) {
     const code = await run(launch);
@@ -964,9 +959,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (argv[0] === "sentinel") return runSentinelCli(argv.slice(1));
   if (argv[0] === "config") return (await import("./config-cli.ts")).runConfigCli(argv.slice(1));
   const routed = routeCli(argv); if (routed.headless) return (await import("./headless/main.ts")).runHeadless(routed.argv); argv = routed.argv;
-  const options = parseArgs(argv);
-  if ("error" in options) return (await import("./headless/help.ts")).refuse(options.error, argv);
-  process.env.OMB_DATA_DIR = options.dataDir;
+  const parsed = parseArgs(argv);
+  if ("error" in parsed) return (await import("./headless/help.ts")).refuse(parsed.error, argv);
+  process.env.OMB_DATA_DIR = parsed.dataDir;
+  const options = parsed.command === "service" ? parsed : await atRunningServer(parsed);
   switch (options.command) {
     case "setup":
     case "start":
