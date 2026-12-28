@@ -2,6 +2,7 @@ import { approvalModeFor, type ApprovalMode } from "../../shared/approval-mode.t
 import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar.ts";
 import type { CommandAllowlistResponse } from "../../shared/command-allowlist.ts";
 import type { WireBot } from "../../shared/wire.ts";
+import { MAX_READ_THREADS } from "../../shared/read-threads.ts";
 import { deleteAttachment, saveImage } from "../attachments.ts";
 import { MAX_ALWAYS_ALLOW, withAlwaysAllowKey } from "../always-allow.ts";
 import { avatarGenerationRequestSchema, avatarGenerationStateMatches, generateAvatarImage, snapshotAvatarGenerationState } from "../avatar-image.ts";
@@ -15,6 +16,7 @@ import type { hostedModelPolicy } from "../hosted-models.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { batchSaves } from "../save-batch.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { ModelSelectionCheck } from "./bots-create.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -176,24 +178,29 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
     m = path.match(/^\/api\/bots\/([\w-]+)\/read$/);
     if (m && method === "POST") {
       const body = await readBody(req);
-      requirePinnedClientThread(m[1], body?.threadId);
-      const current = requestedTaskBot(m[1], body?.threadId);
-      // "seen": the conversation is only on screen. A mark the person made with it open holds against that.
-      if (body?.reason === "seen" && (deps.personHeldUnread?.(auth, current.threadId) ??
-        stillHeldUnread(store.branchEnd(current.threadId), store.taskByThread(current.id, current.threadId)?.heldUnread))) {
-        return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
+      const botId = m[1], several: unknown = body?.threadIds;
+      const markRead = (threadId: string): void => {
+        // "seen": the conversation is only on screen. A mark the person made with it open holds against that.
+        if (body?.reason === "seen" && (deps.personHeldUnread?.(auth, threadId) ??
+          stillHeldUnread(store.branchEnd(threadId), store.taskByThread(botId, threadId)?.heldUnread))) return;
+        sawThread(threadId);
+        deps.threadRead?.(auth, threadId);
+        if (!deps.personMarkThread?.(auth, threadId, false)) {
+          const task = store.taskByThread(botId, threadId), cursor = readCursor(threadId);
+          const changed = Boolean(task?.unread) || task?.heldUnread !== undefined || (cursor.lastReadMessageId !== undefined && task?.lastReadMessageId !== cursor.lastReadMessageId);
+          if (changed) store.patchTask(botId, threadId, { unread: false, ...cursor });
+        }
+        readThreadNotifications(threadId, broadcast, notificationListed(auth));
+      };
+      if (several !== undefined) {
+        if (!Array.isArray(several) || !several.length || several.length > MAX_READ_THREADS) return json(res, 400, { error: `threadIds must be 1 to ${MAX_READ_THREADS} of the bot's conversations` });
+        const threadIds = [...new Set(several.map((threadId: unknown) => requestedTaskBot(botId, threadId).threadId))];
+        batchSaves(() => threadIds.forEach(markRead));
+        return json(res, 200, { bot: wireBot(store.bot(botId)!), read: threadIds.length });
       }
-      sawThread(current.threadId);
-      deps.threadRead?.(auth, current.threadId);
-      if (deps.personMarkThread?.(auth, current.threadId, false)) {
-        readThreadNotifications(current.threadId, broadcast, notificationListed(auth));
-        return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
-      }
-      const task = store.taskByThread(current.id, current.threadId), cursor = readCursor(current.threadId);
-      const changed = Boolean(task?.unread) || task?.heldUnread !== undefined || (cursor.lastReadMessageId !== undefined && task?.lastReadMessageId !== cursor.lastReadMessageId);
-      if (changed) store.patchTask(current.id, current.threadId, { unread: false, ...cursor });
-      readThreadNotifications(current.threadId, broadcast, notificationListed(auth));
-      return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
+      requirePinnedClientThread(botId, body?.threadId);
+      markRead(requestedTaskBot(botId, body?.threadId).threadId);
+      return json(res, 200, { bot: wireBot(store.bot(botId)!) });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/command-allowlist(?:\/([\w-]+))?$/);
     if (m && ["GET", "POST", "DELETE"].includes(method)) {

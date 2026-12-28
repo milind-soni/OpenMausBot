@@ -1,10 +1,13 @@
 import type { Bot, BotAnnouncement, Group } from "@/state/store";
+import { MAX_READ_THREADS } from "../../shared/read-threads.ts";
 
 type FolderBot = Pick<Bot, "id" | "threadId" | "unread" | "tasks">;
 type DepartmentBot = FolderBot & Pick<Bot, "section" | "hidden">;
 type DepartmentGroup = Pick<Group, "id" | "threadId" | "unread" | "section" | "dm"> & {
   tasks?: Array<Pick<NonNullable<Group["tasks"]>[number], "threadId" | "unread">>;
 };
+
+type ReadRequest = (path: string, init?: RequestInit) => Promise<{ bot: BotAnnouncement; read?: number }>;
 
 export function botUnreadThreadIds(bot: FolderBot): string[] {
   if (!bot.tasks?.length) return bot.unread ? [bot.threadId] : [];
@@ -22,7 +25,7 @@ export function folderUnreadThreadIds(bot: FolderBot, projectId: string): string
 export async function markFolderRead(
   bot: FolderBot,
   projectId: string,
-  request: (path: string, init?: RequestInit) => Promise<{ bot: BotAnnouncement }>,
+  request: ReadRequest,
   onRead: (bot: BotAnnouncement) => void,
 ): Promise<void> {
   await markThreadsRead(bot.id, folderUnreadThreadIds(bot, projectId), request, onRead);
@@ -30,7 +33,7 @@ export async function markFolderRead(
 
 export async function markBotRead(
   bot: FolderBot,
-  request: (path: string, init?: RequestInit) => Promise<{ bot: BotAnnouncement }>,
+  request: ReadRequest,
   onRead: (bot: BotAnnouncement) => void,
 ): Promise<void> {
   await markThreadsRead(bot.id, botUnreadThreadIds(bot), request, onRead);
@@ -39,16 +42,22 @@ export async function markBotRead(
 async function markThreadsRead(
   botId: string,
   threadIds: readonly string[],
-  request: (path: string, init?: RequestInit) => Promise<{ bot: BotAnnouncement }>,
+  request: ReadRequest,
   onRead: (bot: BotAnnouncement) => void,
 ): Promise<void> {
-  for (const threadId of threadIds) {
-    const result = await request(`/api/bots/${botId}/read`, {
-      method: "POST",
-      body: JSON.stringify({ threadId }),
-    });
+  const read = (body: { threadId: string; threadIds?: readonly string[] }) => request(`/api/bots/${botId}/read`, { method: "POST", body: JSON.stringify(body) });
+  let left = threadIds;
+  while (left.length > 1) {
+    const listed = left.slice(0, MAX_READ_THREADS);
+    // A refused list marks nothing, so one conversation that is gone must not keep the others unread.
+    const result = await read({ threadId: listed[0]!, threadIds: listed }).catch(() => null);
+    if (!result) break;
     onRead(result.bot);
+    // A server without lists marks `threadId` alone and names no number.
+    if (result.read === undefined) { left = left.slice(1); break; }
+    left = left.slice(listed.length);
   }
+  for (const threadId of left) onRead((await read({ threadId })).bot);
 }
 
 /** What a department's "Mark all as read" covers: its shown bots, each with every conversation, and its group chats. */
@@ -66,7 +75,7 @@ export async function markDepartmentRead(
   onBot: (bot: BotAnnouncement) => void,
   onGroup: (group: Partial<Group> & { id: string }) => void,
 ): Promise<void> {
-  for (const bot of unread.bots) await markBotRead(bot, request as (path: string, init?: RequestInit) => Promise<{ bot: BotAnnouncement }>, onBot);
+  for (const bot of unread.bots) await markBotRead(bot, request as ReadRequest, onBot);
   for (const group of unread.groups) {
     const threadIds = group.tasks?.filter((task) => task.unread).map((task) => task.threadId) ?? [group.threadId];
     for (const threadId of threadIds) {

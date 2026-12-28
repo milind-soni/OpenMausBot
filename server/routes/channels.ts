@@ -55,6 +55,7 @@ import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { MeetingLineHandlers } from "./room-meeting.ts";
 import { parseMeetingCutOff } from "../../shared/meeting-cut-off.ts";
+import { MAX_READ_THREADS } from "../../shared/read-threads.ts";
 import { sawThread } from "../thread-presence.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
 import { readDepartmentMeta, writeEveryoneRemoved } from "../section-context.ts";
@@ -146,8 +147,6 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
 }
 
 const createGroupTaskRequestSchema = z.object({ title: z.string().optional(), activate: z.boolean().optional() });
-/** The most threads one read request may name. */
-const MAX_READ_THREADS = 500;
 
 type StopAnswer = { status: 200 | 403 | 409; body: { ok: true } | { error: string; code?: "stop_not_yours" } };
 
