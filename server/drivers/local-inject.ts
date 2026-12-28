@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import type { ModelCatalog, ProviderInstance } from "../contracts.ts";
 import { isContextName, pickedName, servedModel, serveWithWindow } from "./ollama-context.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./openai-chat-fetch.ts";
 
 export interface LocalHost {
   id: string;
@@ -81,6 +82,11 @@ export function decodeInjectId(id: string | null | undefined): { host: string; m
   return { host, model: (isOllamaHost(host) ? servedModel(hostOrigin(known), model)?.model : undefined) ?? model };
 }
 
+/** A `host::model` pick is a local endpoint, so the ACP session does not run the CLI's subscription sign-in. */
+export function skipSubscriptionAuthForLocalInject(model: string | undefined): boolean {
+  return Boolean(decodeInjectId(model));
+}
+
 /** The window a local pick will run with, once its turn has decided it. */
 export function injectedContextWindow(id: string | null | undefined): number | undefined {
   const sep = id?.indexOf(INJECT_SEP) ?? -1;
@@ -106,10 +112,6 @@ export function withLocalContext(instance: ProviderInstance): ProviderInstance {
 
 export function localHost(id: string): LocalHost | undefined {
   return HOST_BY_ID.get(id);
-}
-
-export function injectedApiModel(id: string | null | undefined): string | null {
-  return decodeInjectId(id)?.model ?? null;
 }
 
 /** Claude Code's settings.model is its last slug and not host-encoded, so a Custom pick of it maps
@@ -249,7 +251,7 @@ async function timedJson(
     if (rapidMlx && response.status === 401 && env.RAPID_MLX_API_KEY) {
       const healthResponse = await fetchImpl(`${anthropicBaseUrl(host)}/health`, { signal: controller.signal, redirect: "manual" });
       if (!healthResponse.ok) return null;
-      const health: unknown = await healthResponse.json();
+      const health: unknown = await readBoundedJson(healthResponse, JSON_BODY_LIMIT_BYTES);
       if (!health || typeof health !== "object" || Array.isArray(health)) return null;
       const row = health as Record<string, unknown>;
       if (typeof row.ready !== "boolean" || typeof row.model_loaded !== "boolean" ||
@@ -261,7 +263,7 @@ async function timedJson(
       });
     }
     if (!response.ok) return null;
-    return await response.json();
+    return await readBoundedJson(response, JSON_BODY_LIMIT_BYTES);
   } catch {
     return null;
   } finally {
@@ -470,20 +472,6 @@ export async function mergeLocalInject(
     });
   }
   return { default: catalog.default, options };
-}
-
-export function applyOpenAIInject(
-  env: Record<string, string | undefined>,
-  modelId: string | null | undefined,
-): { model: string | null; injected: boolean } {
-  const inject = decodeInjectId(modelId);
-  if (!inject) return { model: modelId ?? null, injected: false };
-  const host = localHost(inject.host);
-  if (!host) return { model: modelId ?? null, injected: false };
-  const key = hostApiKey(host, env);
-  env.OPENAI_BASE_URL = host.baseUrl;
-  env.OPENAI_API_KEY = key;
-  return { model: inject.model, injected: true };
 }
 
 export function applyClaudeInject(

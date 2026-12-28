@@ -1,7 +1,13 @@
-import { BookmarkPlus, Code, Copy, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
+import { inboxIsChat, openInboxWork } from "@/state/inbox";
+import { useStoreSelector } from "@/state/store-select";
+import { Bell, Share, BookmarkPlus, CircleCheck, Code, Copy, Download, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
+import { ChangeAlertContext } from "./routines/ChangeAlerts";
+import { changeSources } from "@/lib/change-alert";
 import { copyText } from "@/lib/copy-text";
+import { downloadMarkdownTranscript, formatReplyMarkdown, replyFilename } from "@/lib/export-transcript";
 import { t } from "@/lib/i18n";
-import { useContext } from "react";
+import { isLiveReply } from "@/state/live-reply";
+import { createContext, useContext } from "react";
 import type { ConfigStatus, Group, Message, useStore } from "@/state/store";
 import { ACTION_ICON, type MessageMenuItem } from "@/components/MessageActions";
 import { useSpeakAction } from "@/components/SpeakButton";
@@ -9,20 +15,33 @@ import { openConversationDialog, TEAM_MEMORY_ITEM, TeamMemorySavesContext } from
 
 export type PinAction = { pinned: boolean; onToggle: () => void; hint?: string };
 
+export function useShareWork(text: string, groupId?: string): MessageMenuItem[] {
+  return shareWorkItems(useStoreSelector(state => Boolean(state.config?.team)), text, groupId);
+}
+
+/** A chat's rows read `team` from their shared context, so a row does not subscribe to the store for it. */
+export function shareWorkItems(team: boolean, text: string, groupId?: string): MessageMenuItem[] {
+  const assigns = inboxIsChat(), Icon = assigns ? CircleCheck : Share;
+  return team && text.trim() ? [{ key: "team-work", icon: <Icon {...ACTION_ICON} />, label: t(assigns ? "home.assign" : "home.share"),
+    onSelect: () => openInboxWork({ text, groupId }) }] : [];
+}
+
+export const QuickActionsInMenuContext = createContext(false);
+
 export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem[] {
   return [
     { key: "reply", icon: <Reply {...ACTION_ICON} />, label: t("chat.reply"), onSelect: onReply },
-    ...(text.trim() ? [{ key: "copy", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessage"), onSelect: () => { void copyText(text); } }] : []),
+    ...(text.trim() ? [{ key: "copy", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessage"), onSelect: () => copyText(text) }] : []),
   ];
 }
 
-export function roomPin(group: Pick<Group, "id" | "pinnedMessageId">, message: Message, dispatch: ReturnType<typeof useStore>["dispatch"]): PinAction | undefined {
+export function roomPin(group: Pick<Group, "id" | "threadId" | "pinnedMessageId">, message: Message, dispatch: ReturnType<typeof useStore>["dispatch"]): PinAction | undefined {
   if (window.ogb?.remoteClient?.active) return undefined;
   const pinned = group.pinnedMessageId === message.id;
   return {
     pinned,
     hint: t("room.pinHint"),
-    onToggle: () => dispatch({ type: "patchGroup", groupId: group.id, patch: { pinnedMessageId: pinned ? "" : message.id } }),
+    onToggle: () => dispatch({ type: "pinGroupMessage", groupId: group.id, threadId: group.threadId, messageId: pinned ? "" : message.id }),
   };
 }
 
@@ -38,7 +57,7 @@ function pinItem(pin: PinAction | undefined): MessageMenuItem[] {
 }
 
 function idItem(messageId: string): MessageMenuItem {
-  return { key: "copy-id", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessageId"), onSelect: () => { void copyText(messageId); } };
+  return { developer: true, key: "copy-id", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessageId"), onSelect: () => copyText(messageId) };
 }
 
 /** "Save to team memory" on a message of a team bot's conversation; nothing in a group chat or off a team. */
@@ -59,10 +78,12 @@ export function useBotMessageMenu({
   tts,
   localVoice,
   canSpeak,
+  canWatch,
   viewRaw,
   onToggleRaw,
   onRegenerate,
   pin,
+  reply,
 }: {
   text: string;
   botId?: string;
@@ -74,12 +95,15 @@ export function useBotMessageMenu({
   tts: ConfigStatus["tts"];
   localVoice: boolean;
   canSpeak: boolean;
+  canWatch?: boolean;
   viewRaw: boolean;
   onToggleRaw: () => void;
   onRegenerate?: () => void;
   pin?: PinAction;
+  reply?: { author: string; at: number };
 }): MessageMenuItem[] {
   const speak = useSpeakAction({ text, botId, messageId, voiceId, playbackRate, tts, localVoice });
+  const watch = useContext(ChangeAlertContext);
   const teamMemory = useTeamMemoryItem(text, messageId, botId, threadId);
   const items: MessageMenuItem[] = [];
   // Once a voice is set up, Read this aloud is its own button in the hover bar; the menu keeps only the setup hint.
@@ -96,9 +120,27 @@ export function useBotMessageMenu({
   if (text) {
     items.push({
       key: "raw",
+      developer: !viewRaw, // Simple keeps the row only to get back from raw text already showing
       icon: viewRaw ? <Eye {...ACTION_ICON} /> : <Code {...ACTION_ICON} />,
       label: t(viewRaw ? "chat.showRenderedMarkdown" : "chat.showRawMarkdown"),
       onSelect: onToggleRaw,
+    });
+  }
+  if (reply && text.trim() && !isLiveReply({ id: messageId })) {
+    if (watch && botId && threadId && canWatch && !messageId.startsWith("optimistic-")) {
+      const sources = changeSources(text);
+      if (sources.length) items.push({ key: "watch", icon: <Bell {...ACTION_ICON} />, label: t("changeAlert.menu"), onSelect: () => watch(sources) });
+    }
+    items.push({
+      key: "share-result",
+      icon: <Share {...ACTION_ICON} />,
+      label: t("result.share"),
+      onSelect: () => openConversationDialog({ kind: "result", messageId, text }),
+    }, {
+      key: "download",
+      icon: <Download {...ACTION_ICON} />,
+      label: t("chat.export.download"),
+      onSelect: () => downloadMarkdownTranscript(replyFilename(reply.author, reply.at), formatReplyMarkdown({ text, ...reply })),
     });
   }
   if (onRegenerate) items.push({ key: "regenerate", icon: <RefreshCw {...ACTION_ICON} />, label: t("chat.regenerate"), onSelect: onRegenerate, idleOnly: true });

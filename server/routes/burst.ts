@@ -31,7 +31,7 @@ export function createBurstRoutes(deps: BurstRoutesDeps): RouteHandler {
     if (!match) return PASS;
     const [, id, action] = match;
     const owner = deps.owner(id!);
-    if (!owner || !deps.sees(auth, owner.threadId)) return json(res, 404, { error: "That burst is gone." });
+    if (!owner || !deps.sees(auth, owner.threadId)) return json(res, 404, { error: "That swarm is gone." });
     if (!action) {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
       return json(res, 200, deps.view(id!));
@@ -76,7 +76,7 @@ export function createBurstProposalRoutes(deps: BurstProposalDeps): RouteHandler
     const refused = deps.refusal();
     if (refused) return json(res, 403, { error: refused });
     const parsed = proposalSchema.safeParse(await deps.readBody());
-    if (!parsed.success) return json(res, 400, { error: "A burst needs a task, instructions and a list of items." });
+    if (!parsed.success) return json(res, 400, { error: "A swarm needs a task, instructions and a list of items." });
     const model = deps.model();
     const card = deps.propose({ ...parsed.data, model: model.selection, modelName: model.name });
     return "refused" in card ? json(res, 400, { error: card.refused }) : json(res, 201, card);

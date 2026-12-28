@@ -8,6 +8,7 @@ import {
   serializeThreadRefs,
   splitThreadRefsForDisplay,
   takeThreadLinkFromLocation,
+  threadLinkServer,
   threadRefUrl,
   threadWebRefUrl,
   threadTokenFromPaste,
@@ -178,6 +179,33 @@ describe("canonical thread links", () => {
     }
   });
 
+  it("names the server a chat lives on, and still opens that link here", () => {
+    expect(threadRefUrl({ botId: "scout", threadId: uuid }, "chat.example")).toBe(`openmausbot://thread/${uuid}?bot=scout&server=chat.example`);
+    expect(threadRefUrl({ botId: "scout", threadId: uuid }, null)).toBe(`openmausbot://thread/${uuid}?bot=scout`);
+    expect(parseThreadRefUrl(threadRefUrl({ botId: "scout", threadId: uuid }, "10.0.0.5:8810"))).toEqual({ threadId: uuid, botId: "scout" });
+    expect(parseThreadRefUrl(`openmausbot://thread/${uuid}?server=chat.example&bot=scout`)).toEqual({ threadId: uuid, botId: "scout" });
+    expect(parseThreadRefUrl(`openmausbot://thread/${uuid}?server=chat.example`)).toEqual({ threadId: uuid });
+    for (const miss of [
+      `openmausbot://thread/${uuid}?bot=scout&server=`,
+      `openmausbot://thread/${uuid}?bot=scout&server=a&server=b`,
+      `openmausbot://thread/${uuid}?bot=a&bot=b`,
+      `openmausbot://thread/${uuid}?bot=scout&server=%7F`,
+      `openmausbot://thread/${uuid}?bot=scout&server=chat%C2%85.example`,
+      `openmausbot://thread/${uuid}?bot=scout&server=${"a".repeat(254)}:8443`,
+    ]) {
+      expect(parseThreadRefUrl(miss)).toBeNull();
+    }
+    const longHost = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}`;
+    expect(longHost).toHaveLength(253);
+    expect(parseThreadRefUrl(threadRefUrl({ botId: "scout", threadId: uuid }, `${longHost}:8443`))).toEqual({ threadId: uuid, botId: "scout" });
+    expect(threadLinkServer("https://chat.example/")).toBe("chat.example");
+    expect(threadLinkServer("https://chat.example:443/app")).toBe("chat.example");
+    expect(threadLinkServer("http://10.0.0.5:8810/")).toBe("10.0.0.5:8810");
+    for (const refused of ["ftp://chat.example/", "https://me:pw@chat.example/", "not an address"]) {
+      expect(threadLinkServer(refused)).toBeNull();
+    }
+  });
+
   it("turns a pasted link or raw UUID into the title token, and leaves unknown ids plain", () => {
     const link = threadRefUrl({ botId: "scout", threadId: uuid });
     expect(threadTokenFromPaste(link, uuidThreads)).toEqual({ token: "#QA PR 245", ref: expect.objectContaining({ threadId: uuid, botId: "scout" }) });
@@ -253,23 +281,52 @@ describe("canonical thread links", () => {
       .toBe(`[Release notes](${link}) and \`#Release notes\``);
   });
 
+  it("reads a backtick with no closing match as literal text, and still reads what follows it", () => {
+    expect(splitThreadRefsForDisplay("A literal ` character before [brief](https://example.com)", threads)).toEqual([
+      { text: "A literal ` character before " },
+      { text: "brief", href: "https://example.com" },
+    ]);
+    const link = threadRefUrl({ botId: "ada", threadId: "release" });
+    expect(serializeThreadRefs("a ` then #Release notes", threads)).toBe(`a \` then [Release notes](${link})`);
+    expect(serializeThreadRefs("`` one `#Release notes` ``", threads), "a closed span still guards its text").toBe("`` one `#Release notes` ``");
+    expect(serializeThreadRefs("```\n#Release notes", threads), "an open fence still runs to the end").toBe("```\n#Release notes");
+  });
+
   it("leaves quoted titles as text on display too", () => {
     expect(splitThreadRefsForDisplay("run `#Release notes` now", threads))
       .toEqual([{ text: "run " }, { text: "`#Release notes`" }, { text: " now" }]);
   });
 
   it("protects balanced-paren, titled, and angle-bracket link destinations", () => {
-    const forms = [
-      "[see #Release notes](https://example.test/a_(b))",
-      "[see #Release notes](https://example.test/a_(b_(c))_(d))",
-      "[see #Release notes](https://example.test/a \"Official\")",
-      "[see #Release notes](https://example.test/a (Official))",
-      "[see #Release notes](<https://example.test/a b>)",
+    const forms: Array<[string, ReturnType<typeof splitThreadRefsForDisplay>]> = [
+      ["[see #Release notes](https://example.test/a_(b))", [{ text: "see #Release notes", href: "https://example.test/a_(b)" }]],
+      ["[see #Release notes](https://example.test/a_(b_(c))_(d))", [{ text: "see #Release notes", href: "https://example.test/a_(b_(c))_(d)" }]],
+      ["[see #Release notes](https://example.test/a \"Official\")", [{ text: "see #Release notes", href: "https://example.test/a" }]],
+      ["[see #Release notes](https://example.test/a (Official))", [{ text: "see #Release notes", href: "https://example.test/a" }]],
+      ["[see #Release notes](<https://example.test/a b>)", [{ text: "[see #Release notes](<https://example.test/a b>)" }]],
     ];
-    for (const form of forms) {
+    for (const [form, display] of forms) {
       expect(serializeThreadRefs(form, threads)).toBe(form);
-      expect(splitThreadRefsForDisplay(form, threads)).toEqual([{ text: form }]);
+      expect(splitThreadRefsForDisplay(form, threads)).toEqual(display);
     }
+  });
+
+  it("shows a web link's label and keeps its address, with escaped brackets read back", () => {
+    expect(splitThreadRefsForDisplay("Read the [project \\[v2\\] brief](https://example.com/brief%28draft%29) today", threads)).toEqual([
+      { text: "Read the " },
+      { text: "project [v2] brief", href: "https://example.com/brief%28draft%29" },
+      { text: " today" },
+    ]);
+  });
+
+  it.each([
+    "[click](javascript:alert(1))",
+    "[mail](mailto:someone@example.com)",
+    "[file](file:///etc/passwd)",
+    "[](https://example.com)",
+    "[relative](/brief)",
+  ])("keeps a link that is not an http or https address with a label as raw text: %s", (form) => {
+    expect(splitThreadRefsForDisplay(form, threads)).toEqual([{ text: form }]);
   });
 
   it("treats an unterminated inline link as a plain run instead of hanging", () => {

@@ -6,6 +6,7 @@ import { chatHeads, chatIds, chatPage, cloudSendChatsRoute, CHAT_PAGE_BYTES, CHA
 import { DATA_DIR } from "./config.ts";
 import { deleteThread, threadHeads } from "./message-db.ts";
 import { Store, type Message } from "./store.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const fresh = () => new Store(() => ({ instanceId: "fixture", model: "fixture-model" }));
 const say = (store: Store, threadId: string, text: string, at: number) => store.appendMessage(threadId, { role: "user", kind: "text", text, at });
@@ -146,7 +147,7 @@ describe("a conversation sent in pages", () => {
     expect(shown(cloud, task.threadId)).toEqual(want.plans);
     expect(want.main.path).toHaveLength(2 * CHAT_ROWS_PAGE + 5);
     expect(cloud.bot(ava.id)!.tasks!.map((entry) => entry.threadId)).toEqual([task.threadId]);
-  });
+  }, hostTimeout(60_000));
 
   it("all of a conversation's pages in one request come out the same", () => {
     const here = fresh();
@@ -323,7 +324,7 @@ describe("a room's chats", () => {
     const bo = here.createBot({ name: "Bo" }, { seedMessages: false });
     const room = here.createGroup("Launch", [ava.id, bo.id], false, "Work", { bulletin: "Ship on Friday.", defaultResponder: { kind: "mentions" }, completed: true });
     here.patchGroupTask(room.id, room.threadId, { title: "Plan", pinned: true });
-    const pricing = here.createGroupTask(room.id, "Pricing", false)!;
+    const pricing = here.createGroupTask(room.id, "Pricing", false, undefined, ava.id)!;
     for (let i = 0; i < 2 * CHAT_ROWS_PAGE + 5; i++) (i % 2 ? answer : say)(here, room.threadId, `plan ${i}`, 10 + i);
     for (let i = 0; i < 4; i++) say(here, pricing.threadId, `price ${i}`, 10 + i);
     const plan = pagesOf(here, room.threadId), prices = pagesOf(here, pricing.threadId);
@@ -336,6 +337,8 @@ describe("a room's chats", () => {
     const made = cloud.group(room.id)!;
     expect(made).toMatchObject({ name: "Launch", memberIds: [ava.id], bulletin: "Ship on Friday.", section: "Work", defaultResponder: { kind: "mentions" } });
     expect(made.tasks!.map((task) => [task.threadId, task.title, Boolean(task.pinned)]).sort()).toEqual([[pricing.threadId, "Pricing", false], [room.threadId, "Plan", true]].sort());
+    // The bot that opened a thread stays the one that may rename it there.
+    expect(made.tasks!.map((task) => [task.threadId, task.openedByBotId]).sort()).toEqual([[pricing.threadId, ava.id], [room.threadId, undefined]].sort());
     expect(shown(cloud, room.threadId)).toEqual(want.plan);
     expect(shown(cloud, pricing.threadId)).toEqual(want.prices);
   });

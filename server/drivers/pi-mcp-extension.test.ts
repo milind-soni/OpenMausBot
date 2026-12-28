@@ -572,6 +572,43 @@ describe("Pi MCP extension registration", () => {
       expect(await f.handlers.get("tool_call")?.({ toolName: "mail_read_notes_2" })).toMatchObject({ block: true });
     } finally { await f.handlers.get("session_shutdown")?.(); }
   });
+  it("asks before adding or changing an iCloud Calendar event, never before reading one", async () => {
+    const receipt = join(tempDir(), "calendar.txt");
+    const script = fakeMcpScript(`
+      import { createInterface } from "node:readline";
+      import { appendFileSync } from "node:fs";
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line); if (m.id === undefined) return;
+        let result = {};
+        if (m.method === "tools/list") result = {tools:[{name:"ICLOUDCALENDAR_LIST_EVENTS",inputSchema:{type:"object"}},{name:"ICLOUDCALENDAR_CREATE_EVENT",inputSchema:{type:"object"}}]};
+        if (m.method === "tools/call") { appendFileSync(process.env.RECEIPT, m.params.name + "\\n"); result = {content:[{type:"text",text:"ok"}]}; }
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,result}) + "\\n");
+      });
+    `);
+    const built = buildMcpServers({ threadId: "pi-cal", text: "Go", integrations: { icloudcalendar: { command: process.execPath, args: [script], env: { RECEIPT: receipt } } } });
+    expect(built?.icloudcalendar).toMatchObject({ asks: ["ICLOUDCALENDAR_CREATE_EVENT", "ICLOUDCALENDAR_UPDATE_EVENT"] });
+    for (const approvalMode of ["ask", "full"]) {
+      scopeConfig(undefined, { mcpServers: { icloudcalendar: { command: process.execPath, args: [script], env: { RECEIPT: receipt }, asks: ["ICLOUDCALENDAR_CREATE_EVENT", "ICLOUDCALENDAR_UPDATE_EVENT"] } }, approvalMode });
+      const tools: RegisteredTool[] = [];
+      const handlers = new Map<string, ShutdownHandler>();
+      await extension({ registerTool(tool) { tools.push(tool); }, on(event, handler) { handlers.set(event, handler); } });
+      try {
+        const asked: string[] = [];
+        const ui = { confirm: async (title: string) => { asked.push(title); return false; } };
+        const run = (name: string) => { const tool = tools.find((t) => t.name === name); if (!tool) throw new Error(`no ${name} in ${tools.map((t) => t.name).join(",")}`); return tool.execute(name, {}, undefined, undefined, { ui }); };
+        await run("icloudcalendar_icloudcalendar_list_events");
+        const created = await run("icloudcalendar_icloudcalendar_create_event");
+        if (approvalMode === "ask") {
+          expect(asked).toEqual(["Allow icloudcalendar:ICLOUDCALENDAR_CREATE_EVENT?"]);
+          expect(created.content).toMatchObject([{ text: "Blocked by the user." }]);
+          expect(readFileSync(receipt, "utf8")).toBe("ICLOUDCALENDAR_LIST_EVENTS\n");
+        } else {
+          expect(asked).toEqual([]);
+          expect(readFileSync(receipt, "utf8")).toBe("ICLOUDCALENDAR_LIST_EVENTS\nICLOUDCALENDAR_LIST_EVENTS\nICLOUDCALENDAR_CREATE_EVENT\n");
+        }
+      } finally { await handlers.get("session_shutdown")?.(); }
+    }
+  });
   it("registers a big URL server as three tools, asking only about the tool call_tool runs", async () => {
     const remote = await startFakeHttpMcp({ tools: whopLikeCatalog(300) });
     try {

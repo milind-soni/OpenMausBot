@@ -98,7 +98,7 @@ it("shows an image made from a reference attached in the chat once, on the gener
   writeFileSync(orb, png);
   const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: [{ b64_json: png.toString("base64") }] })));
   const routes = createImageToolRoutes({
-    config: () => ({ imageGen: { key: "openai-secret", primary: { provider: "openai" as const } } }), dataDir: dir, fetchImpl,
+    config: () => ({ imageGen: { key: "openai-secret", primary: { provider: "openai" as const } } }), fetchImpl,
     liveTurn: () => turn.turnId, key: (threadId, turnId) => `${threadId}:${turnId}`, images: t.cards.shownImages, card: t.cards.open,
     keep: (image) => ({ path: "/store/gladiators.png", mime: image.mime }),
     conversationImage: (threadId, file) => (threadId === turn.threadId && file === orb ? orb : null),

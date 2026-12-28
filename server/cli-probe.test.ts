@@ -31,6 +31,17 @@ vi.mock("./procs.ts", async (importOriginal) => {
   return { ...actual, execCli };
 });
 
+it("says a data-folder path outside the mounted tool folders cannot start a boxed turn", async () => {
+  const cli = "/srv/omb-data/tools/grok/grok";
+  const roots = ["tools/npm", "tools/antigravity-acp", "tools/standalone"];
+  const result = await testCliBinary(cli, OpenCodeDriver, () => roots);
+  expect(result.ok).toBe(false);
+  expect(result.message).toContain("tools/npm, tools/antigravity-acp, tools/standalone");
+  expect(result.messageCode).toEqual({ code: "cli-outside-box-mounts", params: { cli, roots: roots.join(", ") } });
+  const visible = await testCliBinary("omb-vibe-acp-exe", MistralVibeAgentDriver, () => null);
+  expect(visible).toEqual({ ok: true, version: "vibe-acp.EXE 3.1.2" });
+});
+
 it("offers the install steps for a CLI that is missing, without the server-only download pins", async () => {
   const result = await testCliBinary("omb-missing-cli-for-this-test", OpenCodeDriver);
   expect(result.ok).toBe(false);

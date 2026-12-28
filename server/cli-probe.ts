@@ -1,6 +1,11 @@
 // Settings → engines "Test": run a CLI's `--version` with only PATH, never inherited credentials.
-import { PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "./config.ts";
+import { relative } from "node:path";
+
+import { botBox } from "./bot-box/box.ts";
+import { DATA_DIR, PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "./config.ts";
 import { clientInstall } from "./contracts.ts";
+import { cliOutsideBoxMounts, engineInstallRoots } from "./engine-roots.ts";
+import { INSTALLED_COPY_ENV } from "./engine-versions.ts";
 import type { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { notThisCli, notThisCliCode } from "./drivers/acp/version-probe.ts";
 import { augmentedPath } from "./env-path.ts";
@@ -13,7 +18,24 @@ type CliTestResult = { ok: boolean; version?: string; message?: string; messageC
 const CLI_TEST_TIMEOUT_SECONDS = 10;
 const CLI_TEST_MAX_OUTPUT_KIB = 64;
 
-export async function testCliBinary(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | undefined): Promise<CliTestResult> {
+/** The tool folders a custom CLI inside the data folder must sit under for a boxed turn to see it, or null while turns
+ * are not boxed — and for a path outside the data folder or under one of them already. */
+export function cliBoxMountRoots(cli: string): string[] | null {
+  if (!botBox.enabled() && !botBox.refusing()) return null;
+  if (!cliOutsideBoxMounts(cli, DATA_DIR)) return null;
+  return engineInstallRoots(DATA_DIR).map((root) => relative(DATA_DIR, root));
+}
+
+export async function testCliBinary(
+  cli: string,
+  driver: (typeof BUILT_IN_DRIVERS)[number] | undefined,
+  mountRoots: (cli: string) => string[] | null = cliBoxMountRoots,
+): Promise<CliTestResult> {
+  const roots = mountRoots(cli);
+  if (roots) {
+    const shown = roots.join(", ");
+    return { ok: false, message: `\`${cli}\` is in the data folder, which the bots' sandbox hides from turns. Put it under ${shown}, or set a path outside the data folder.`, messageCode: { code: "cli-outside-box-mounts", params: { cli, roots: shown } } };
+  }
   if (driver?.driverKind === "antigravityAgent") {
     const antigravity = await import("./drivers/antigravity-runtime.ts");
     if (antigravity.isAntigravityNativeAlias(cli) || antigravity.isAntigravityPinnedAlias(cli) || antigravity.isAntigravityAgyPath(cli)) {
@@ -84,7 +106,7 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
 
 /** Only PATH: never hand inherited credentials to an arbitrary wrapper selected through Settings. */
 export function cliProbeEnvironment(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath() };
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath(), ...INSTALLED_COPY_ENV };
   stripWorkspaceCredentialEnv(env);
   stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
   return env;

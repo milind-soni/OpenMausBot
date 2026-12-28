@@ -4,7 +4,7 @@ import { setLocale } from "@/lib/i18n";
 import type { Routine, RoutineRun } from "@/lib/routines";
 import type { WebhookTrigger } from "@/lib/webhooks";
 import {
-  automationSentence, automationsFrom, automationStatus, doesPhrase, lastReceived, lastWhen, nextWhen, orderAutomations, plainWhen, runAwaitingAnswer, runLine, sourcePhrase, statusLine,
+  automationSentence, automationsFrom, automationStatus, doesPhrase, lastReceived, lastWhen, nextWhen, orderAutomations, plainWhen, runAwaitingAnswer, runLine, scriptRunText, scriptUsesText, sourcePhrase, statusLine, statusWord,
   webhookCalls, type Automation,
 } from "./automations";
 import type { WebhookAttempt } from "@/lib/webhooks";
@@ -26,6 +26,17 @@ const run = (status: RoutineRun["status"], startedAt: number, extra: Partial<Rou
 });
 const automation = (runs: RoutineRun[], overrides: Partial<Routine> = {}): Automation => automationsFrom({ routines: [routine(overrides)], webhooks: [], runs })[0]!;
 
+it("keeps each automation's runs newest first without reordering the store or breaking ties", () => {
+  const early = run("completed", NOW - 1);
+  const hook = run("completed", NOW, { routineId: "hook" });
+  const first = run("completed", NOW);
+  const second = run("queued", NOW, { startedAt: undefined });
+  const runs = [early, hook, first, second];
+  const list = automationsFrom({ routines: [routine(), routine({ id: "empty" })], webhooks: [webhook()], runs });
+  expect(list.map((item) => item.runs)).toEqual([[first, second, early], [], [hook]]);
+  expect(runs).toEqual([early, hook, first, second]);
+});
+
 describe("the plain sentence", () => {
   it("says when, who and what for a schedule, turning the instructions into a short phrase addressed to the person", () => {
     expect(automationSentence(automation([]), "Scout")).toBe("Every weekday at 9 AM, Scout sends you a summary of your inbox");
@@ -46,6 +57,16 @@ describe("the plain sentence", () => {
     expect(doesPhrase("Reply to each new lead")).toBe("replies to each new lead");
     expect(doesPhrase("Watch the build")).toBe("watches the build");
     expect(doesPhrase("Summarize the inbox and post the three priorities")).toBe("summarizes the inbox and posts the three priorities");
+  });
+
+  it("reads a web address, a time or a version as part of the sentence", () => {
+    expect(doesPhrase("Check https://news.example.com and send me the top five")).toBe("checks https://news.example.com and sends you the top five");
+    expect(doesPhrase("Summarize new posts on my.example.com. Then post them")).toBe("summarizes new posts on my.example.com");
+    expect(doesPhrase("Send me the 9:30 standup notes")).toBe("sends you the 9:30 standup notes");
+    expect(doesPhrase("Compare Node.js 22.4 with my version: be brief")).toBe("compares Node.js 22.4 with your version");
+    expect(doesPhrase("Check my.中国 for updates")).toBe("checks my.中国 for updates");
+    expect(doesPhrase("Notify me/my team when the build fails")).toBe("notifies you/your team when the build fails");
+    expect(doesPhrase("Check the inbox... then post a summary"), "a run of dots ends it like one").toBe("checks the inbox");
   });
 
   it("keeps a first word that is a name or an acronym as it is: no lowercase letter put in, no verb made of it", () => {
@@ -128,6 +149,12 @@ describe("status: Working, Paused, Needs you", () => {
     expect(automationStatus(once(at(1, 9)), NOW).state).toBe("paused");
     expect(automationStatus(once(at(1, 9), true), NOW).state).toBe("working");
     expect(statusLine(automation([run("completed", at(0, 9))], { enabled: false, schedule: { type: "once", at: at(0, 9) }, nextRunAt: null }), NOW)).toBe("Done · last ran today 9:00 AM");
+    const failedOnce = automation([run("failed", at(0, 9), { error: "OpenMausBot restarted while this routine was running" })], { enabled: false, schedule: { type: "once", at: at(0, 9) }, nextRunAt: null });
+    expect(automationStatus(failedOnce, NOW), "a one-time run that failed is never called Done").toEqual({ state: "done", unfinished: true });
+    expect(statusWord(automationStatus(failedOnce, NOW))).toBe("Didn't finish");
+    expect(statusLine(failedOnce, NOW)).toBe("Didn't finish · last ran today 9:00 AM ✗");
+    expect(statusLine(failedOnce, NOW, false), "a card with a status chip leaves the word out of its line").toBe("last ran today 9:00 AM ✗");
+    expect(statusWord(automationStatus({ ...failedOnce, runs: [run("cancelled", at(0, 9))] }, NOW)), "one that was stopped did not finish either").toBe("Didn't finish");
     expect(orderAutomations([once(at(-1, 9)), automation([], { id: "p", enabled: false })]).map((item) => item.id)).toEqual(["p", `once-${at(-1, 9)}`]);
   });
 
@@ -218,6 +245,7 @@ describe("order and the grey line", () => {
     expect(statusLine(automation([]), NOW)).toBe("First run Monday 9:00 AM");
     expect(statusLine(automation([], { nextRunAt: at(1, 9) }), NOW)).toBe("First run tomorrow 9:00 AM");
     expect(statusLine(automation([], { enabled: false }), NOW)).toBe("Paused · hasn't run yet");
+    expect(statusLine(automation([], { schedule: { type: "once", at: at(0, 9) }, nextRunAt: at(0, 9) }), NOW), "one that waits for its bot has no next time").toBe("On · hasn't run yet");
     expect(statusLine(automation([run("completed", at(-1, 9))], { enabled: false }), NOW)).toBe("Paused · last ran yesterday");
   });
 
@@ -261,5 +289,24 @@ describe("order and the grey line", () => {
 
   it("says a run that found nothing to tell found nothing new, whatever its last words were", () => {
     expect(runLine(run("completed", at(0, 9, 2), { output: "Checked 14 emails.\nNOTHING NEW", report: { state: "quiet" } }), NOW)).toEqual({ when: "Today 9:02 AM", mark: "✓", text: "Nothing new" });
+  });
+});
+
+describe("a routine with a script", () => {
+  const script = { code: "return;", sha256: "a".repeat(64), uses: ["app:github", "fetch"] };
+
+  it("says it runs a script first, and when it last checked", () => {
+    const watching = automation([], { script, checkedAt: at(0, -1), scriptRun: { runs: 3, failures: 0, outcome: "quiet", at: at(0, -1) } });
+    expect(watching.script?.uses).toEqual(["app:github", "fetch"]);
+    expect(statusLine(watching, NOW)).toContain("script first, no AI until it wakes the bot");
+    expect(scriptRunText(watching.scriptRun, NOW)).toMatch(/^Last check .*: nothing for the AI$/);
+    expect(scriptUsesText(script.uses)).toBe("Uses: github, web requests");
+    expect(scriptRunText(undefined, NOW)).toBe("Not run yet");
+    expect(scriptRunText({ runs: 0, failures: 2, outcome: "failed", at: at(0, -1) }, NOW)).toMatch(/failed \(2 in a row\)$/);
+  });
+
+  it("is done, not paused, once its script ended it", () => {
+    expect(automationStatus(automation([], { script, enabled: false, scriptRun: { runs: 4, failures: 0, outcome: "done", at: at(0, -1) } }), NOW).state).toBe("done");
+    expect(automationStatus(automation([], { script, enabled: false }), NOW).state).toBe("paused");
   });
 });

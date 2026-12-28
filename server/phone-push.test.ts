@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -31,14 +31,14 @@ const FCM = `fcmInstance_1:APA91b${"x".repeat(140)}`;
 const PHONE = "session:phone-1";
 const OTHER = "companion:device-2";
 
-interface RelayCall { path: string; body: Record<string, unknown>; authorization: string | null }
+interface RelayCall { direct?: string; preview?: string; path: string; body: Record<string, unknown>; authorization: string | null }
 
 function fakeRelay() {
   const calls: RelayCall[] = [];
   const answers: Array<{ status: number; error?: string; retryAfter?: number } | "unreachable"> = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
-    calls.push({ path: url.pathname, body: JSON.parse(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
+    calls.push({ direct: new Headers(init?.headers).get("x-omb-direct-reply") ?? undefined, preview: new Headers(init?.headers).get("x-omb-reply-preview") ?? undefined, path: url.pathname, body: JSON.parse(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
     const answer = answers.shift();
     if (answer === "unreachable") throw new TypeError("fetch failed");
     const status = answer?.status ?? (url.pathname.endsWith("/send") ? 202 : url.pathname.endsWith("/unregister") ? 204 : 200);
@@ -192,7 +192,7 @@ describe("registering a phone", () => {
   it("keeps the token on this computer only (0600), registers it at the relay and never echoes it", async () => {
     const { push, relay } = harness();
     const answer = await push.register(PHONE, { platform: "apns", token: APNS, environment: "sandbox", pairing: "pair-tag-0001" });
-    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], updatedAt: clock } });
+    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], routineReports: true, reportsWithoutChat: false, ring: false, updatedAt: clock } });
     expect(JSON.stringify(answer)).not.toContain(APNS);
     expect(relay.calls).toEqual([{ path: "/v1/installations/self/push/register", body: { v: 1, platform: "apns", token: APNS, environment: "sandbox" }, authorization: `Bearer ${CREDENTIAL}` }]);
     const file = join(dataDir, PHONE_PUSH_FILE);
@@ -228,6 +228,104 @@ describe("registering a phone", () => {
     expect(await push.remove(PHONE)).toBe(false);
   });
 
+  it("stops queued and future reports for an unpaired phone even when saving fails", async () => {
+    const { push, relay } = harness();
+    await push.register(OTHER, { platform: "apns", token: APNS, kinds: [], reportsWithoutChat: true });
+    const report = notification({ kind: "done", routine: true });
+    relay.answers.push({ status: 503 });
+    push.offer({ notification: report, seq: 1 }, everyone);
+    await push.flush();
+    expect(push.pending()).toBe(1);
+    const saved = join(dataDir, PHONE_PUSH_FILE);
+    renameSync(saved, saved + ".bak");
+    mkdirSync(saved);
+    push.forget(OTHER);
+    expect(push.pending()).toBe(0);
+    expect(push.answer(OTHER).device).toBeNull();
+    push.offer({ notification: report, seq: 2 }, everyone);
+    await advance(push, PUSH_RETRY_MS[0]);
+    expect(relay.sends()).toHaveLength(1);
+    expect(relay.calls.at(-1)).toMatchObject({ path: "/v1/installations/self/push/unregister", body: { token: APNS } });
+  });
+
+  it("only restores companion registrations still admitted after a restart", async () => {
+    const { push } = harness();
+    const file = join(dataDir, "devices.json");
+    await push.register(OTHER, { platform: "apns", token: APNS, kinds: [], reportsWithoutChat: true });
+    const paired = { id: "device-2", tokenHash: "hash" };
+    writeFileSync(file, JSON.stringify({ devices: [paired] }));
+    const restart = () => harness({ companionDevicesFile: file });
+    expect(restart().push.answer(OTHER).device).not.toBeNull();
+    writeFileSync(file, JSON.stringify({ devices: [] }));
+    const after = restart();
+    after.push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+    await after.push.flush();
+    expect(after.relay.calls).toHaveLength(0);
+    writeFileSync(file, "{");
+    const unavailable = restart();
+    expect(unavailable.push.answer(OTHER).device).toBeNull();
+    expect(unavailable.push.deviceOf(OTHER)).toBeUndefined();
+    await unavailable.push.register(PHONE, { platform: "apns", token: APNS_2 });
+    unavailable.push.offer({ notification: notification({ kind: "done", routine: true }), seq: 2 }, key => key === OTHER);
+    await unavailable.push.flush();
+    expect(unavailable.relay.calls).toHaveLength(1);
+    writeFileSync(file, JSON.stringify({ devices: [paired] }));
+    expect(restart().push.answer(OTHER).device?.reportsWithoutChat).toBe(true);
+  });
+
+  it("keeps a companion phone across a restart when there is no pairing list at that place", async () => {
+    await harness().push.register(OTHER, { platform: "apns", token: APNS });
+    const { push, relay } = harness({ companionDevicesFile: join(dataDir, "elsewhere", "devices.json") });
+    push.offer({ notification: notification(), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends().map((call) => call.body.token)).toEqual([APNS]);
+  });
+
+  it.each(["remove", "forget", "dead"])("stops an active push on %s despite a failed save", async (reason) => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    const file = join(dataDir, PHONE_PUSH_FILE);
+    renameSync(file, file + ".bak");
+    mkdirSync(file);
+    relay.answers.push({ status: reason === "dead" ? 410 : 503 });
+    push.offer({ notification: notification(), seq: 1 }, everyone);
+    if (reason === "remove") await expect(push.remove(PHONE)).rejects.toThrow();
+    if (reason === "forget") push.forget(PHONE);
+    await push.flush();
+    expect(push.answer(PHONE).device).toBeNull();
+    expect(push.pending()).toBe(0);
+    rmSync(file, { recursive: true });
+    renameSync(file + ".bak", file);
+    if (reason === "remove") {
+      await push.remove(PHONE);
+      expect(harness().push.answer(PHONE).device).toBeNull();
+    }
+  });
+
+  it.each([410, 429])("ignores a stale %s after re-registration", async (status) => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    relay.answers.push({ status });
+    push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+    const token = status === 410 ? APNS : APNS_2;
+    await push.register(PHONE, { platform: "apns", token });
+    push.offer({ notification: notification(), seq: 2 }, everyone);
+    await push.flush();
+    expect(push.answer(PHONE).device).not.toBeNull();
+    expect(relay.sends()).toHaveLength(2);
+    expect(relay.sends()[1]?.body.token).toBe(token);
+  });
+
+  it("keeps other phones delivering when one lost registration cannot recover", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    await push.register(OTHER, { platform: "fcm", token: FCM });
+    relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice }, { status: 503 });
+    push.offer({ notification: notification(), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends().map((call) => call.body.token)).toEqual([APNS, FCM]);
+  });
+
   it("caps the phones one computer keeps", async () => {
     const { push } = harness();
     for (let index = 0; index < MAX_PUSH_DEVICES; index += 1) {
@@ -240,6 +338,7 @@ describe("registering a phone", () => {
     expect(registrationSchema.safeParse({ platform: "apns", token: APNS.toUpperCase() }).data).toEqual({ platform: "apns", token: APNS, environment: "production" });
     for (const platform of ["apns", "fcm"] as const) {
       expect(registrationSchema.safeParse({ platform, token: platform === "apns" ? APNS : FCM, mutedBots: ["bot_1"] }).data?.mutedBots).toEqual(["bot_1"]);
+      expect(registrationSchema.safeParse({ platform, token: platform === "apns" ? APNS : FCM, routineReports: false }).data?.routineReports).toBe(false);
     }
     for (const body of [
       { platform: "apns", token: FCM },
@@ -253,11 +352,151 @@ describe("registering a phone", () => {
       { platform: "fcm", token: FCM, botChannels: ["not a bot id"] },
       { platform: "apns", token: APNS, mutedBots: ["not a bot id"] },
       { platform: "fcm", token: FCM, mutedBots: Array.from({ length: 201 }, (_, index) => `bot_${index}`) },
+      { platform: "apns", token: APNS, routineReports: "off" },
     ]) expect(registrationSchema.safeParse(body).success, JSON.stringify(body)).toBe(false);
   });
 });
 
 describe("offering a notify frame", () => {
+  it("shows the line the person wrote for a routine after the bot's name, and only when its run finished", () => {
+    const title = (over: Parameters<typeof notification>[0]) => phonePushNotification(notification(over))?.title;
+    const usual = title({ kind: "done" });
+    expect(title({ kind: "done", pushLine: "Morning brief is ready" })).toBe("Scout: Morning brief is ready");
+    for (const pushLine of ["", "   ", "\n\t", "\uFEFF", "\u200B\u200D"]) expect(title({ kind: "done", pushLine }), JSON.stringify(pushLine)).toBe(usual);
+    for (const kind of ["approval", "question"] as const) expect(title({ kind, pushLine: "Morning brief is ready" })).toBe(title({ kind }));
+    expect(title({ kind: "done", pushLine: " Brief\r\nis\u2028ready " })).toBe("Scout: Brief is ready");
+    expect(title({ kind: "done", pushLine: "\u{1F426}".repeat(150) })).toBe(`Scout: ${"\u{1F426}".repeat(100)}`);
+  });
+
+  it("sends the relay the routine's line as the title and nothing else of the report", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS, routineReports: false });
+    await push.register(OTHER, { platform: "fcm", token: FCM });
+    push.offer({ notification: notification({ kind: "done", routine: true, body: "Revenue fell 12%", pushLine: "Morning brief is ready" }), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends().map((call) => call.body.token)).toEqual([FCM]);
+    expect(relay.sends()[0]!.body.notification).toMatchObject({ kind: "done", title: "Scout: Morning brief is ready" });
+    expect(relay.sends()[0]!.body.notification).not.toHaveProperty("pushLine");
+    expect(JSON.stringify(relay.sends())).not.toContain("Revenue");
+  });
+
+  it("sends no routine report to a phone that turned them off, while its chat replies and other phones still get theirs", async () => {
+    const { push, relay } = harness();
+    const routineReport = (threadId: string, seq: number) => push.offer({ notification: notification({ kind: "done", routine: true, threadId }), seq }, everyone);
+    expect((await push.register(PHONE, { platform: "apns", token: APNS, routineReports: false })).device?.routineReports).toBe(false);
+    expect((await push.register(OTHER, { platform: "fcm", token: FCM })).device?.routineReports).toBe(true);
+    routineReport("th_routine", 1);
+    push.offer({ notification: notification({ kind: "done", threadId: "th_chat" }), seq: 2 }, everyone);
+    await push.flush();
+    const sent = () => relay.sends().map((call) => [call.body.token, (call.body.notification as { threadId: string }).threadId]);
+    expect(sent()).toEqual([[FCM, "th_routine"], [APNS, "th_chat"], [FCM, "th_chat"]]);
+    expect(relay.sends().every((call) => !("routine" in (call.body.notification as object)))).toBe(true);
+    const restarted = new PhonePush({ dataDir, access: () => ACCESS, enabled: () => true, live: () => false, room: () => undefined, fetchImpl: relay.fetchImpl, log: () => {} });
+    expect(restarted.answer(PHONE).device?.routineReports).toBe(false);
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    routineReport("th_routine_2", 3);
+    await push.flush();
+    expect(sent().slice(3)).toEqual([[FCM, "th_routine_2"], [APNS, "th_routine_2"]]);
+  });
+
+  it("wakes a chat-muted phone only for explicitly enabled reports from unmuted bots", async () => {
+    const { push, relay } = harness();
+    const phone = { platform: "apns" as const, token: APNS, kinds: [], routineReports: true };
+    await push.register(OTHER, { platform: "fcm", token: FCM, kinds: [], routineReports: true });
+    await push.register(PHONE, { ...phone, reportsWithoutChat: true, mutedBots: ["bot_2"] });
+    const offer = (seq: number, routine: boolean, botId = "bot_1") =>
+      push.offer({ notification: notification({ kind: "done", routine, botId, threadId: `th_${seq}` }), seq }, everyone);
+    offer(1, false);
+    offer(2, true, "bot_2");
+    offer(3, true);
+    await push.flush();
+    expect(relay.sends().map(({ body }) => [body.token, (body.notification as { threadId: string }).threadId])).toEqual([[APNS, "th_3"]]);
+    relay.answers.push("unreachable");
+    offer(4, true);
+    await push.flush();
+    expect(push.pending()).toBe(1);
+    await push.register(PHONE, phone);
+    expect(push.pending()).toBe(0);
+    offer(5, true);
+    await push.flush();
+    expect(relay.sends()).toHaveLength(2);
+  });
+
+  it.each([{ status: 503 }, { status: 404, error: PUSH_RELAY_ERRORS.unknownDevice }])(
+    "discards an in-flight report on withdrawal even if the phone opts back in after $status",
+    async (answer) => {
+      const { push, relay } = harness();
+      const phone = { platform: "apns" as const, token: APNS, kinds: [] };
+      const optedIn = { ...phone, reportsWithoutChat: true };
+      await push.register(PHONE, optedIn);
+      relay.answers.push(answer);
+      push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+      expect(relay.sends()).toHaveLength(1);
+      await push.register(PHONE, phone);
+      await push.flush();
+      await push.register(PHONE, optedIn);
+      await advance(push, PUSH_RETRY_MS[0]);
+      expect(relay.sends()).toHaveLength(1);
+    },
+  );
+
+  it("checks current bot access again before retrying a report", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS, kinds: [], reportsWithoutChat: true });
+    let allowed = true;
+    relay.answers.push({ status: 503 });
+    push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, () => allowed);
+    await push.flush();
+    expect(push.pending()).toBe(1);
+    allowed = false;
+    await advance(push, PUSH_RETRY_MS[0]);
+    expect(relay.sends()).toHaveLength(1);
+    expect(push.pending()).toBe(0);
+  });
+
+  it("honours a withdrawal at once even when it cannot be saved", async () => {
+    const { push, relay } = harness();
+    const phone = { platform: "apns" as const, token: APNS, kinds: [] };
+    await push.register(PHONE, { ...phone, reportsWithoutChat: true });
+    const saved = join(dataDir, PHONE_PUSH_FILE);
+    renameSync(saved, saved + ".bak");
+    mkdirSync(saved);
+    await expect(push.register(PHONE, phone)).rejects.toThrow();
+    push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends()).toHaveLength(0);
+    rmSync(saved, { recursive: true });
+    renameSync(saved + ".bak", saved);
+    await push.register(PHONE, phone);
+    expect(harness().push.answer(PHONE).device?.reportsWithoutChat).toBe(false);
+  });
+
+  it("negotiates reports without chat on both platforms and respects an explicit report mute", async () => {
+    const { push, relay } = harness();
+    for (const [platform, token] of [["apns", APNS], ["fcm", FCM]] as const) {
+      const input = registrationSchema.parse({ platform, token, kinds: [], reportsWithoutChat: true });
+      expect((await push.register(PHONE, input)).device?.reportsWithoutChat).toBe(true);
+      expect((await push.register(PHONE, { ...input, routineReports: false })).device?.reportsWithoutChat).toBe(false);
+    }
+    push.offer({ notification: notification({ kind: "done", routine: true }), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends()).toHaveLength(0);
+  });
+
+  it("drops a routine report still waiting for a retry once the phone turns routine reports off", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    relay.answers.push("unreachable", "unreachable");
+    push.offer({ notification: notification({ kind: "done", routine: true, threadId: "th_routine" }), seq: 1 }, everyone);
+    push.offer({ notification: notification({ kind: "done", threadId: "th_chat" }), seq: 2 }, everyone);
+    await push.flush();
+    expect(push.pending()).toBe(2);
+    await push.register(PHONE, { platform: "apns", token: APNS, routineReports: false });
+    expect(push.pending()).toBe(1);
+    for (const wait of PUSH_RETRY_MS) await advance(push, wait);
+    expect(relay.sends().map((call) => (call.body.notification as { threadId: string }).threadId)).toEqual(["th_routine", "th_chat", "th_chat"]);
+  });
+
   it("sends no push for a bot muted on that phone, while its other bots and other phones still get theirs", async () => {
     const { push, relay } = harness();
     expect((await push.register(PHONE, { platform: "apns", token: APNS, mutedBots: ["bot_1", "bot_1"] })).device?.mutedBots).toEqual(["bot_1"]);
@@ -572,4 +811,145 @@ describe("where the relay credential comes from", () => {
     expect(at({ OMB_PUSH_CREDENTIAL: "not-a-credential" })).toBeNull();
     expect(at({ OMB_INSTALLATION_CREDENTIAL: CREDENTIAL, OMB_CONTROL_PLANE_URL: "http://127.0.0.1:8787" })).toEqual({ controlPlane: "http://127.0.0.1:8787", credential: CREDENTIAL });
   });
+});
+
+it("marks only confirmed direct replies for a paired iPhone", async () => {
+  const { push, relay } = harness({ room: n => n.threadId === "room" ? { id: "grp", name: "" } : undefined });
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  await push.register(OTHER, { platform: "fcm", token: FCM, pairing: "pair-tag-0002" });
+  for (const [seq, threadId] of ["direct", "notice", "room", "scheduled", "group"].entries()) {
+    const item = notification({ kind: "done", id: crypto.randomUUID(), threadId,
+      routine: threadId === "scheduled", groupId: threadId === "group" ? "grp" : undefined });
+    push.offer({ notification: item, seq: seq + 1, directReply: threadId !== "notice" }, everyone);
+    await push.flush();
+  }
+  expect(relay.sends().filter(call => call.direct === "1").map(call => call.body.pairing)).toEqual(["pair-tag-0001"]);
+  expect(relay.sends().find(call => call.direct)?.body.notification).toMatchObject({ threadId: "direct" });
+});
+
+it("identifies an ordinary completed iPhone reply without relaying text", async () => {
+  const { push, relay } = harness();
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  await push.register(OTHER, { platform: "fcm", token: FCM, pairing: "pair-tag-0002" });
+  push.offer({ notification: notification({ kind: "done", id }), seq: 10 }, everyone);
+  await push.flush();
+  expect(relay.sends().map(call => call.body.collapseId)).toEqual(["openmaus.th_1.10", "openmaus.th_1.10"]);
+  expect(relay.sends().map(call => call.preview)).toEqual([id, undefined]);
+  expect(JSON.stringify(relay.sends())).not.toContain("PRIVATE");
+});
+
+it("keeps the reply preview id when a paired iPhone must register again", async () => {
+  const { push, relay } = harness();
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  await push.register(OTHER, { platform: "apns", token: APNS_2 });
+  relay.answers.push({ status: 404, error: "push_device_unknown" });
+  push.offer({ notification: notification({ kind: "done", id }), seq: 1 }, everyone);
+  await push.flush();
+  expect(relay.sends().map(call => [call.body.token, call.preview])).toEqual([
+    [APNS, id], [APNS, id], [APNS_2, undefined],
+  ]);
+});
+
+it.each([undefined, "pair-tag-0002"])("does not transfer direct reply eligibility during relay recovery to %s", async (pairing) => {
+  const relay = fakeRelay();
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  let updated = false;
+  const { push } = harness({
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const answer = await relay.fetchImpl(input, init);
+      if (!updated && String(input).endsWith("/register") && relay.sends().length === 1) {
+        updated = true;
+        await push.register(PHONE, { platform: "apns", token: APNS, ...(pairing ? { pairing } : {}) });
+      }
+      return answer;
+    }) as typeof fetch,
+  });
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice });
+  push.offer({ notification: notification({ kind: "done", id }), seq: 1, directReply: true }, everyone);
+  await push.flush();
+  expect(relay.sends().map(call => [call.body.pairing, call.preview, call.direct])).toEqual([
+    ["pair-tag-0001", id, "1"], [pairing, pairing ? id : undefined, undefined],
+  ]);
+});
+
+it("uses the latest reply preview when a newer reply replaces a queued retry", async () => {
+  const { push, relay } = harness();
+  const first = "499ef901-cdb0-432a-b032-8db07899d321";
+  const latest = "7eaea276-d791-4908-8951-e85918948351";
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  relay.answers.push("unreachable");
+  push.offer({ notification: notification({ kind: "done", id: first }), seq: 1 }, everyone);
+  await push.flush();
+  expect(push.pending()).toBe(1);
+  push.offer({ notification: notification({ kind: "done", id: latest }), seq: 2 }, everyone);
+  await push.flush();
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends().map(call => [call.body.collapseId, call.preview])).toEqual([
+    ["openmaus.th_1.1", first], ["openmaus.th_1.2", latest],
+  ]);
+});
+
+it.each(["token", "kind", "live"] as const)("rechecks %s changes during relay recovery", async (change) => {
+  const relay = fakeRelay();
+  const liveKeys = new Set<string>();
+  let updated = false;
+  const { push } = harness({
+    liveKeys,
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const answer = await relay.fetchImpl(input, init);
+      if (!updated && String(input).endsWith("/register") && relay.sends().length === 1) {
+        updated = true;
+        if (change === "live") liveKeys.add(PHONE);
+        else if (change === "kind") await push.register(PHONE, { platform: "apns", token: APNS, kinds: [] });
+        else await push.register(PHONE, { platform: "apns", token: APNS_2 });
+      }
+      return answer;
+    }) as typeof fetch,
+  });
+  await push.register(PHONE, { platform: "apns", token: APNS });
+  relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice });
+  push.offer({ notification: notification({ kind: "done" }), seq: 1 }, everyone);
+  await push.flush();
+  expect(updated).toBe(true);
+  expect(relay.sends().map(call => call.body.token)).toEqual([APNS]);
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends().map(call => call.body.token)).toEqual(change === "token" ? [APNS, APNS_2] : [APNS]);
+});
+
+it("drops a queued retry when the phone disables that kind", async () => {
+  const { push, relay } = harness();
+  await push.register(PHONE, { platform: "apns", token: APNS });
+  relay.answers.push("unreachable");
+  push.offer({ notification: notification({ kind: "done" }), seq: 1 }, everyone);
+  await push.flush();
+  expect(push.pending()).toBe(1);
+  await push.register(PHONE, { platform: "apns", token: APNS, kinds: [] });
+  await advance(push, PUSH_RETRY_MS[0]);
+  expect(relay.sends()).toHaveLength(1);
+});
+
+it.each([true, false])("ties a direct reply retry to the original registration (removed: %s)", async (removed) => {
+  const relay = fakeRelay();
+  const registration = { platform: "apns", token: APNS, pairing: "pair-tag-0001" } as const;
+  const { push } = harness({
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const answer = await relay.fetchImpl(input, init);
+      if (String(input).endsWith("/send") && answer.status === 503) {
+        if (removed) await push.remove(PHONE);
+        await push.register(PHONE, registration);
+      }
+      return answer;
+    }) as typeof fetch,
+  });
+  await push.register(PHONE, registration);
+  relay.answers.push({ status: 503 });
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  push.offer({ notification: notification({ kind: "done", id }), seq: 1, directReply: true }, everyone);
+  await push.flush();
+  await advance(push, PUSH_RETRY_MS[0]);
+  // An unpaired phone's push is not tried again, even when the phone is back by then.
+  expect(relay.sends().map(call => call.direct)).toEqual(removed ? ["1"] : ["1", "1"]);
 });

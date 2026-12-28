@@ -11,15 +11,18 @@ export function PayScreen({ plan, offer, browser, late, link, email, busy, copie
 }) {
   const sold = offer?.plans.find(entry => entry.tier === plan) ?? null;
   const name = sold ? offerPlanLabel(sold) : cloudPlanLabel(plan);
-  const detail = sold?.trialDays === 1 ? t("cloudBuy.pay.planTrial.one", { plan: name, due: dueToday(0) })
-    : sold?.trialDays ? t("cloudBuy.pay.planTrial.many", { plan: name, days: sold.trialDays, due: dueToday(0) })
+  const trial = sold?.trialDays;
+  const detail = trial === 1 ? t("cloudBuy.pay.planTrial.one", { plan: name, due: dueToday(0) })
+    : trial ? t("cloudBuy.pay.planTrial.many", { plan: name, days: trial, due: dueToday(0) })
     : sold ? t("cloudBuy.pay.planPaid", { plan: name, price: usd(sold.amount / 100) }) : name;
+  const sub = trial ? t(late ? "cloudBuy.pay.trialLateSub" : "cloudBuy.pay.trialSub")
+    : late ? t("cloudBuy.pay.lateSub") : t(browser === "signin" ? "cloudBuy.pay.subSignIn" : "cloudBuy.pay.sub");
   return <div data-cloud-add={late ? "waiting-late" : browser === "signin" ? "waiting-signin" : "waiting"} className={SCREEN}>
-    <Heading title={late ? t("cloudBuy.pay.lateTitle") : t("cloudAdd.browserTitle")}
-      sub={late ? t("cloudBuy.pay.lateSub") : t(browser === "signin" ? "cloudBuy.pay.subSignIn" : "cloudBuy.pay.sub")} />
+    <Heading title={late ? t(trial ? "cloudBuy.pay.trialLateTitle" : "cloudBuy.pay.lateTitle") : t("cloudAdd.browserTitle")} sub={sub} />
     <Checklist items={[
       { key: "signed-in", state: "done", title: t("cloudBuy.pay.signedIn"), detail: email },
-      { key: "payment", state: "now", title: t("cloudBuy.pay.waiting"), detail },
+      { key: "payment", state: "now", title: t(trial ? "cloudBuy.pay.trialWaiting" : "cloudBuy.pay.waiting"),
+        detail: sold && trial ? t("cloudBuy.pay.renewal", { detail, price: usd(sold.amount / 100) }) : detail },
       { key: "setup", state: "next", title: t("cloudBuy.pay.setup"), detail: t("cloudBuy.pay.setupHint") },
     ]} />
     <div className="flex flex-wrap items-center gap-2">

@@ -6,25 +6,40 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import type { SettingSource, StoredSdkCredentials } from "@cursor/sdk";
-import { AgentHost, BridgeError, type GrokBuildSdk } from "./agent-host.ts";
+import type { CursorConfigureOptions, SettingSource, StoredSdkCredentials } from "@cursor/sdk";
+import { readStdioLines } from "../../stdio-lines.ts";
+import { followParent } from "../follow-parent.ts";
+import { AgentHost, BridgeError, type GrokBuildSdk, type GrokBuildToolSelection } from "./agent-host.ts";
 
 const KEY_ENV = ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
 const SETTING_SOURCES: readonly SettingSource[] = ["project", "user", "team", "mdm", "plugins"];
 export const LOGIN_LINK_PREFIX = "Open a browser and navigate to this link: ";
 
 interface SdkModule extends GrokBuildSdk {
-  Cursor: { auth: { login(options: Record<string, unknown>): Promise<{ apiKey: string; email?: string; apiKeyExpiresAtMs: number }> } };
+  Cursor: NonNullable<GrokBuildSdk["Cursor"]> & { auth: { login(options: Record<string, unknown>): Promise<{ apiKey: string; email?: string; apiKeyExpiresAtMs: number }> } };
+  configureCursorSdk(options: CursorConfigureOptions): void;
 }
+
+/** Node reads NODE_USE_ENV_PROXY for node:http and node:https from 24.5 on (fetch alone from 24.0). */
+const envProxyRoutes = (() => {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  return major > 24 || (major === 24 && minor >= 5);
+})();
 
 /** The SDK from OpenMausBot's native module folder (outside the app archive), else beside this file. A test's fake module
  * is only ever named by the test harness itself. */
 function loadSdk(sdkDir: string | undefined, fake: string | undefined): SdkModule {
   if (fake) return createRequire(import.meta.url)(fake) as SdkModule;
   const anchor = sdkDir ? join(sdkDir, "node_modules", "openmausbot-grok-build-anchor.js") : import.meta.url;
-  return createRequire(anchor)("@cursor/sdk") as SdkModule;
+  const sdk = createRequire(anchor)("@cursor/sdk") as SdkModule;
+  // Cursor SDK 1.5.3's HTTP/2 transport ignores NODE_USE_ENV_PROXY; its public HTTP/1.1 switch uses Node's proxy-aware client.
+  if (process.env.NODE_USE_ENV_PROXY === "1") {
+    // An older Node would send the switch's requests straight out, past the box's gate: refuse rather than bypass it.
+    if (!envProxyRoutes) throw new Error(`Node ${process.versions.node} cannot route node:http through NODE_USE_ENV_PROXY; this engine needs Node 24.5 or later to stay inside the bot box's gate`);
+    sdk.configureCursorSdk({ local: { useHttp1ForAgent: true } });
+  }
+  return sdk;
 }
 
 function settingSources(value: string | undefined): SettingSource[] {
@@ -35,13 +50,11 @@ function write(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
-/** Follow the spawning server down; on Windows ppid does not change after the parent exits. */
-function watchParent(): void {
-  const parent = process.ppid;
-  setInterval(() => {
-    if (process.ppid !== parent) process.exit(0);
-    try { process.kill(parent, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") process.exit(0); }
-  }, 1_000).unref();
+function toolSelection(params: Record<string, any>): GrokBuildToolSelection {
+  const meta = params?._meta?.grokBuild ?? {};
+  const names = (value: unknown) => Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value as string[] : undefined;
+  const tools = names(meta.tools), disallowedTools = names(meta.disallowedTools);
+  return { ...(tools ? { tools } : {}), ...(disallowedTools ? { disallowedTools } : {}) };
 }
 
 async function login(sdk: SdkModule, directory: string | undefined): Promise<void> {
@@ -98,9 +111,9 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         host.authenticate(params?._meta?.apiKey);
         return {};
       case "session/new":
-        return { sessionId: await host.newSession(params?.cwd, params?.mcpServers), models: { currentModelId: options.model, availableModels: [] } };
+        return { sessionId: await host.newSession(params?.cwd, params?.mcpServers, toolSelection(params)), models: { currentModelId: options.model, availableModels: [] } };
       case "session/load":
-        await host.loadSession(params?.sessionId, params?.cwd, params?.mcpServers);
+        await host.loadSession(params?.sessionId, params?.cwd, params?.mcpServers, toolSelection(params));
         return { models: { currentModelId: host.model(params?.sessionId), availableModels: [] } };
       case "session/set_model":
         host.setModel(params?.sessionId, params?.modelId);
@@ -117,8 +130,7 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         throw new BridgeError(-32601, `Method not found: ${method}`);
     }
   };
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  lines.on("line", (line) => {
+  readStdioLines(process.stdin, (line) => {
     let message: { id?: unknown; method?: unknown; params?: unknown };
     try { message = JSON.parse(line); } catch { return; }
     if (typeof message.method !== "string") return;
@@ -135,8 +147,7 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         write({ jsonrpc: "2.0", id, error: { code: failure.code, message: failure.message, ...(failure.data ? { data: failure.data } : {}) } });
       },
     );
-  });
-  lines.on("close", () => { void host.closeAll().finally(() => process.exit(0)); });
+  }, () => { void host.closeAll().finally(() => process.exit(0)); });
 }
 
 async function main(): Promise<void> {
@@ -153,7 +164,7 @@ async function main(): Promise<void> {
   });
   // Keys reach this process only through `authenticate`; one in the environment would reach every shell command too.
   for (const name of KEY_ENV) delete process.env[name];
-  watchParent();
+  followParent();
   const sdk = loadSdk(values["sdk-dir"], values["sdk-module"]);
   if (positionals[0] === "login") {
     await login(sdk, process.env.OMB_GROK_BUILD_DIR);

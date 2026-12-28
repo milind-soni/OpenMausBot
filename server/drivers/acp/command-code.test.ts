@@ -10,8 +10,8 @@ import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
 import {
-  classifyCommandCodeError, CommandCodeAgentDriver, commandCodeAuthFile, commandCodeSignedIn, forgetCommandCodeDiscoverySession,
-  resolveCommandCodeModels,
+  classifyCommandCodeError, CommandCodeAgentDriver, commandCodeAuthFile, commandCodePromptText, commandCodeSignedIn,
+  COMMAND_CODE_AGENT_PROMPT, forgetCommandCodeDiscoverySession, resolveCommandCodeModels,
 } from "./command-code.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
@@ -44,7 +44,7 @@ describe("Command Code ACP driver", () => {
     instance = await CommandCodeAgentDriver.create({
       instanceId: `command-code-contract-${Math.random().toString(36).slice(2)}`, displayName: "Command Code", enabled: true,
       environment: { FAKE_ACP_MODELS: MODELS, FAKE_ACP_MODES: MODES, FAKE_ACP_VARIANTS: VARIANTS,
-        FAKE_ACP_DUMP: join(scratch, "launch.json"), ...environment },
+        FAKE_ACP_DUMP: join(scratch, "launch.json"), FAKE_ACP_DUMP_PROMPT: "1", ...environment },
       config: { cli: FAKE_CLI, fullAuto: false },
     });
     recorder = recordEvents(instance.adapter);
@@ -186,5 +186,43 @@ describe("Command Code ACP driver", () => {
     expect(await instance.adapter.respondToRequest("command-code-permission", ask.requestId!, { behavior: "deny" })).toBe("rejected");
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     expect(readFileSync(answer, "utf8")).toBe("reject");
+  });
+
+  it("fences the bot's persona away from the person's request, so skill names in it read as instructions, not commands", () => {
+    const persona = "You are MSC Dev. Use /bro for a plain-language version of the previous answer.";
+    const text = "hey chief";
+    const prompt = commandCodePromptText({ system: persona, text } as never);
+    const instructions = /<omb_assistant_instructions>\n([\s\S]*?)\n<\/omb_assistant_instructions>/u.exec(prompt)?.[1];
+    const request = /<omb_person_message>\n([\s\S]*?)\n<\/omb_person_message>/u.exec(prompt)?.[1];
+    expect(instructions).toBe(persona);
+    expect(request).toBe(text);
+    // The skill name the agent fired on stays inside the instructions, never in the person's request.
+    expect(instructions).toContain("/bro");
+    expect(request).not.toContain("/bro");
+    expect(prompt.indexOf(instructions!)).toBeLessThan(prompt.indexOf(request!));
+  });
+
+  it("leaves a bare message bare, so a person's own /bro still reads as a slash command", () => {
+    expect(commandCodePromptText({ system: "", text: "/bro that answer" } as never)).toBe("/bro that answer");
+    expect(commandCodePromptText({ text: "hey chief" } as never)).toBe("hey chief");
+  });
+
+  it("sends an agent prompt as the last text block: no planning in the reply, skills only on the person's slash command", async () => {
+    expect(COMMAND_CODE_AGENT_PROMPT).toMatch(/must never be carried out as a task/u);
+    expect(COMMAND_CODE_AGENT_PROMPT).toMatch(/Keep planning, reasoning and tool narration internal/u);
+    expect(COMMAND_CODE_AGENT_PROMPT).toMatch(/person's own message explicitly calls it with a \/name command/u);
+
+    const { instance, recorder } = await create();
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "command-code-agent-prompt", text: "hey chief",
+      system: "You are MSC Dev. Use /bro for a plain-language version.", model: "agent-default", approvalMode: "ask",
+    });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    const blocks = JSON.parse(readFileSync(join(scratch, "launch.json.prompt.json"), "utf8")) as Array<{ type: string; text: string }>;
+    expect(Array.isArray(blocks)).toBe(true);
+    expect(blocks.at(-1)).toEqual({ type: "text", text: COMMAND_CODE_AGENT_PROMPT });
+    const first = blocks[0]!.text;
+    expect(first).toContain("<omb_assistant_instructions>");
+    expect(first).toContain("<omb_person_message>\nhey chief\n</omb_person_message>");
   });
 });

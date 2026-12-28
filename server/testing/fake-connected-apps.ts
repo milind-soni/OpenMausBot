@@ -2,6 +2,7 @@
 // endpoint that answers the Google tools the way Composio's multi-execute tool does, as the default connected account.
 import { createServer } from "node:http";
 
+import { returnsFileLink } from "../../shared/outbound.ts";
 import { CALENDAR_LIST_TOOL, CALENDARS_TOOL, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL } from "../connected-reads.ts";
 
 export interface FakeConnectedApps {
@@ -12,6 +13,8 @@ export interface FakeConnectedApps {
   accounts: Record<string, Array<{ id: string; status: string }>>;
   /** While set, the connected list answers this many more times, then HTTP 503 until cleared. */
   inventoryFailsAfter?: number;
+  /** Every request for the connected list, a failed one's retries included. */
+  listReads: number;
   address: string;
   /** Google Calendar event resources of the primary calendar. */
   events: unknown[];
@@ -28,6 +31,13 @@ export interface FakeConnectedApps {
   calls: Array<{ tool: string; arguments: unknown; item: Record<string, unknown> }>;
   /** Each file a tool call was to read: the upload request, then the bytes put to its link. */
   uploads: Array<{ request: unknown; key: string; bytes?: Buffer; contentType?: string }>;
+  /** Files a file-fetching tool (a download, an attachment) answers with a link to, by the id its call names (`file_id`,
+   * `attachment_id`), as Composio stages a copy on its storage; served at `/storage/<id>` with `status` (default 200). */
+  staged: Record<string, { bytes: Buffer; contentType: string; status?: number; name?: string }>;
+  /** The signature every staged link carries: what must never reach a bot where the server saves the file. */
+  signature: string;
+  /** Each request for a staged file, by id. */
+  storageHits: string[];
   close(): Promise<void>;
 }
 
@@ -41,6 +51,7 @@ const field = (value: unknown, name: string): unknown => (value && typeof value 
 export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
   const fake: Omit<FakeConnectedApps, "url" | "token" | "close"> = {
     connected: { gmail: true, googlecalendar: true }, accounts: {}, address: "me@example.test", events: [], emails: [], calls: [], threads: {}, outlook: [], uploads: [],
+    staged: {}, signature: "fake-signature", storageHits: [], listReads: 0,
     calendars: [{ id: "me@example.test", primary: true, accessRole: "owner", selected: true }],
   };
 
@@ -62,6 +73,11 @@ export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
       return message;
     }
     if (slug === GMAIL_PROFILE_TOOL) return { emailAddress: fake.address };
+    const stagedId = String(field(args, "file_id") ?? field(args, "attachment_id") ?? "");
+    if (returnsFileLink(slug) && fake.staged[stagedId]) {
+      const port = (server.address() as { port: number }).port;
+      return { file: { name: fake.staged[stagedId]!.name ?? `${stagedId}.pdf`, mimetype: fake.staged[stagedId]!.contentType, s3url: `http://127.0.0.1:${port}/storage/${stagedId}?X-Amz-Signature=${fake.signature}` } };
+    }
     if (slug === GMAIL_MESSAGE_TOOL) {
       const message = fake.emails.find((one) => field(one, "messageId") === field(args, "message_id"));
       if (!message) throw new ToolFailure(NOT_FOUND);
@@ -90,7 +106,19 @@ export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
       Object.assign(fake.uploads[Number(put[1]) - 1]!, { bytes: Buffer.concat(chunks), contentType: req.headers["content-type"] });
       return res.end("{}");
     }
+    const storage = req.method === "GET" ? /^\/storage\/([\w-]+)\?/.exec(req.url ?? "") : null;
+    if (storage) {
+      fake.storageHits.push(storage[1]!);
+      const file = fake.staged[storage[1]!];
+      res.statusCode = file?.status ?? (file ? 200 : 404);
+      res.setHeader("content-type", file?.contentType ?? "text/plain");
+      return res.end(res.statusCode === 200 ? file!.bytes : "AccessDenied");
+    }
+    // A Cloud home registers its own installation (electron/managed-composio.mjs) and checks it later.
+    if (req.method === "POST" && req.url === "/v1/installations") return res.end(JSON.stringify({ token: "c".repeat(64), installationId: "fake-installation" }));
+    if (req.method === "GET" && req.url === "/v1/me") return res.end(JSON.stringify({ installationId: "fake-installation" }));
     if (req.method === "GET" && req.url === "/v1/connectors/connected") {
+      fake.listReads += 1;
       if (fake.inventoryFailsAfter !== undefined && fake.inventoryFailsAfter-- <= 0) {
         res.statusCode = 503;
         return res.end(JSON.stringify({ error: "fake connected apps: account inventory down" }));

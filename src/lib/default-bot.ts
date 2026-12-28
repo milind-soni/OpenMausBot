@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react";
 
+import { activeLocale, documentLanguage, resolveLocale } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { chiefScope, type OwnedBot } from "../../shared/bot-owner";
-import { defaultBotPerson, viewersDefaultBot, type DefaultBotFields } from "../../shared/default-bot";
+import { defaultBotPerson, viewersDefaultBot, type DefaultBotFields, type HelperIntroField, type HelperWords } from "../../shared/default-bot";
 
 export { DEFAULT_BOT_NAME } from "../../shared/default-bot";
 
@@ -66,17 +67,23 @@ export function createChiefPatch(maus: DefaultBotFields, chief: { id: string } |
   return { welcomed: true, ...(maus.sidebarHidden ? { sidebarHidden: false as const } : {}), ...(chief ? {} : { chiefOfStaff: true as const }) };
 }
 
+/** The operator's words on this intro in the language the app shows, else in English. */
+export function shownHelperWords({ helperWords }: Pick<HelperIntroField, "helperWords">): HelperWords | undefined {
+  return helperWords?.[resolveLocale(documentLanguage(activeLocale()), new Set(Object.keys(helperWords)))];
+}
+
 export type SetupStep = "ai" | "bots" | "apps" | "phone" | "cloud";
 
 /** What MausBot's intro offers to set up in Advanced mode, each optional: only what is still to do, and on a place with
- * bots of the person's own only an AI, which nothing works without. On a Team Cloud the team's admins set those up. */
-export function setupSteps(input: { aiReady: boolean; ownBots: number; onCloud: boolean; team: boolean; remote: boolean }): SetupStep[] {
+ * bots of the person's own only an AI, which nothing works without. On a Team Cloud the team's admins set those up. The
+ * Cloud is offered only while Promotional messages are on (`promotions`). */
+export function setupSteps(input: { aiReady: boolean; ownBots: number; onCloud: boolean; team: boolean; remote: boolean; promotions: boolean }): SetupStep[] {
   if (input.team) return [];
   const fresh = input.ownBots === 0;
   return [
     ...(input.aiReady ? [] : ["ai" as const]),
     ...(fresh ? ["bots" as const, "apps" as const, "phone" as const] : []),
-    ...(fresh && !input.onCloud && !input.remote ? ["cloud" as const] : []),
+    ...(fresh && !input.onCloud && !input.remote && input.promotions ? ["cloud" as const] : []),
   ];
 }
 
@@ -88,6 +95,8 @@ export interface IntroFacts {
   onCloud: boolean;
   team: boolean;
   remote: boolean;
+  /** Settings → Features → Promotional messages: the Cloud chip is an offer. */
+  promotions: boolean;
   /** Known to have a connected app or a paired phone; unknown counts as not yet. */
   appsConnected?: boolean;
   phonePaired?: boolean;
@@ -111,7 +120,7 @@ export function introChips(input: IntroFacts): IntroChip[] {
     ...(fresh && input.importFound ? ["import" as const] : []),
     ...(fresh && !input.phonePaired ? ["phone" as const] : []),
     ...(fresh && input.notificationsOff ? ["notify" as const] : []),
-    ...(fresh && !input.onCloud && !input.remote ? ["cloud" as const] : []),
+    ...(fresh && !input.onCloud && !input.remote && input.promotions ? ["cloud" as const] : []),
   ];
 }
 

@@ -1,13 +1,17 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { renderWorkflowSkillMd, WORKFLOW_FILE, type Workflow } from "../../shared/skill-burger/format.ts";
 import { burgerSource } from "../../shared/skill-burger/saved.ts";
+import { DATA_DIR } from "../config.ts";
 import { librarySkillDirectory, readSkillLibraryIndex } from "../skill-library.ts";
 import { installSkill, listSkills, setSkillEnabled } from "../skills.ts";
-import { findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillsPrompt } from "./store.ts";
+import {
+  findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removedWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill,
+  saverOf, workflowSkillListed, workflowSkillsPrompt,
+} from "./store.ts";
 
 const workflow: Workflow = {
   version: 1,
@@ -79,6 +83,31 @@ describe("saved burgers", () => {
     expect(removeWorkflowSkill(again.name, again.sha256, root)).toEqual({ stale: true });
   });
 
+  it("tells a burger no longer listed from one whose bot manifest can't be read", () => {
+    const { root, bot } = fixture();
+    saveWorkflowSkill({ workflow, origin: bot, botIds: [bot], root });
+    expect(workflowSkillListed(bot, "gone-burger", root)).toBe(false);
+    oldBotBurger(bot, "own-burger");
+    expect(workflowSkillListed(bot, "own-burger", root)).toBe(true);
+    const manifest = join(DATA_DIR, "skill-state", bot, "skills.json");
+    mkdirSync(join(DATA_DIR, "skill-state", bot), { recursive: true });
+    writeFileSync(manifest, "{ not json");
+    expect(workflowSkillListed(bot, "own-burger", root)).toBeNull();
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("treats a bot manifest it can't look up as unknown, not as no manifest", () => {
+    const { root, bot } = fixture();
+    oldBotBurger(bot, "own-burger");
+    expect(workflowSkillListed(bot, "own-burger", root)).toBe(true);
+    const state = join(DATA_DIR, "skill-state", bot);
+    chmodSync(state, 0o000);
+    try {
+      expect(workflowSkillListed(bot, "own-burger", root)).toBeNull();
+    } finally {
+      chmodSync(state, 0o755);
+    }
+  });
+
   it("moves each bot's own burgers into every chat once, keeping both on a name clash and overwriting nothing", () => {
     const { root, bot } = fixture();
     const other = `${bot}-b`;
@@ -114,4 +143,14 @@ it("saving the same run again from the same bot gives back the burger it already
   const again = saveWorkflowSkill({ workflow, origin: bot, botIds: [bot], root });
   expect(again).toEqual(first);
   expect(listWorkflowSkills(root)).toHaveLength(1);
+});
+
+it("keeps what a removal took away for a day, and nothing of a removal it refused", () => {
+  const { root, bot, botIds } = fixture();
+  saveWorkflowSkill({ workflow, name: "sales-email", origin: bot, savedBy: "ada@acme.test", botIds, root });
+  expect(removeWorkflowSkill("sales-email", "0".repeat(64), root)).toEqual({ stale: true });
+  expect(removedWorkflowSkill("sales-email", root)).toBeNull();
+  expect(removeWorkflowSkill("sales-email", undefined, root)).toEqual({ removed: true });
+  expect(removedWorkflowSkill("sales-email", root)).toMatchObject({ workflow, botId: bot, saver: "ada@acme.test" });
+  expect(removedWorkflowSkill("sales-email", root, Date.now() + 25 * 60 * 60_000)).toBeNull();
 });

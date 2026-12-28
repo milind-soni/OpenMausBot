@@ -121,8 +121,9 @@ there is no brief at all. Its row says
    mail it is) and Clef decides important, needs a reply, or skip, hearing the
    senders the person recently dismissed. Only important and needs-a-reply
    mail becomes rows; the why is built in plain code from what was read. The
-   helper models can't act, so no fence is needed. If they fail, the mail
-   waits for the next check. A full AI turn runs only for meeting prep, or when
+   helper models can't act, so no fence is needed. An email whose decision
+   fails waits for the next check, or goes to the AI run on Claude; the emails
+   they did sort are kept. A full AI turn runs only for meeting prep, or when
    the person presses Draft a reply. Without any helper model, the AI run sorts
    mail as above, on Claude only.
 4. **Deliver to the brief** (`deliver: "brief"`): results become brief rows,
@@ -140,6 +141,14 @@ there is no brief at all. Its row says
   never fails for being busy.
 - **Throttle.** At most 24 AI runs in any 24 hours; then items wait.
 - **Boot.** The first checks wait two minutes after start.
+- **Connected apps.** A check reads the list of connected apps once and keeps to
+  the accounts it found. While no app the routine may read is connected, only
+  about one check an hour reads the list, so an app connected on another device
+  or on Composio's own site is noticed within about an hour, or when a sleeping
+  Cloud next wakes. The next check always reads it while an app is being
+  connected here, after one is removed or drops off the list, once the routine
+  or its bot may read another app, after a read that failed and after a Cloud's
+  sleep; **Run now** always does.
 - **Wake.** Only the checks' next on-time job (a reminder, a prep) keeps the
   desktop awake or wakes a sleeping Cloud. Plain mail checks run whenever the
   machine is awake anyway.

@@ -82,6 +82,7 @@ posixOnly("conversation branching e2e (fake ACP fleet)", () => {
     );
 
     const env: NodeJS.ProcessEnv = {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(PORT),

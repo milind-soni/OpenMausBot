@@ -4,6 +4,7 @@ import type { Routine } from "@/lib/routines";
 import type { DepartmentMetaSnapshot } from "../../shared/wire";
 import { otherSignInOfSameSubscription } from "../../shared/limit-backup";
 import { isGlmOrigin } from "../../shared/glm-provider";
+import { isPlaceId } from "../../shared/place-ids";
 import { recoveryCapabilityProblem } from "../../shared/recovery-compatibility";
 import { t } from "@/lib/i18n";
 
@@ -80,6 +81,23 @@ export function usedInstanceIds({ bots, routines = [], config, departmentMeta }:
   add(config?.threadTitles?.model);
   for (const defaults of Object.values(departmentMeta?.defaults ?? {})) add(defaults.modelSelection);
   if (config?.automaticRecovery?.enabled) add(config.automaticRecovery.backup);
+  return used;
+}
+
+type WarnedUses = Omit<EngineUses, "bots" | "config"> & {
+  bots: readonly (EngineUse & Partial<Pick<Bot, "id">>)[];
+  config?: (NonNullable<EngineUses["config"]> & Pick<ConfigStatus, "reliedOnEngines">) | null;
+};
+
+/** A bot as it is used now: its archived threads run nothing until they are put back. */
+export const withoutArchivedThreads = <T extends EngineUse>(bot: T): T => ({ ...bot, tasks: bot.tasks?.filter((task) => task.archivedAt === undefined) });
+
+/** The engines whose trouble is worth a warning: usedInstanceIds without archived threads, with the ones only the server
+ * runs or gives out (its helper, and the saved model for new bots). A bot of another place opened in place here runs on
+ * that place's engines, whatever their ids. Which engines the picker lists stays usedInstanceIds'. */
+export function warnedInstanceIds({ bots, ...uses }: WarnedUses): Set<string> {
+  const used = usedInstanceIds({ ...uses, bots: bots.filter((bot) => !isPlaceId(bot.id)).map(withoutArchivedThreads) });
+  for (const id of uses.config?.reliedOnEngines ?? []) used.add(id);
   return used;
 }
 

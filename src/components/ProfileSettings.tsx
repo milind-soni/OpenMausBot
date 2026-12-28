@@ -11,8 +11,13 @@ import { EveryBotRules } from "./EveryBotRules";
 import { SETTINGS_INPUT, SettingsField } from "./SettingsPrimitives";
 import { profileInitials } from "@/lib/profile-name";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useTeamPeople } from "@/state/team-people";
+import { useTeamShell } from "@/lib/team-shell";
+import { PersonFace } from "./TeamOwner";
 import { serverFetch } from "@/lib/relay-server";
 
+// DISPLAY_NAME_MAX in server/host/person-names.ts, which PUT /api/me holds a member's name to.
+const MEMBER_NAME_MAX = 60;
 const PHOTO_MIN_SIDE = 64;
 const PHOTO_MAX_SIDE = 8192;
 /** What is stored is always this square WebP, drawn fresh: the original's metadata (location, camera) never leaves the picker. */
@@ -68,6 +73,7 @@ function croppedPhoto(file: File, zoom: number): Promise<File> {
 function ProfilePhoto({ initials }: { initials: string }) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const avatarUrl = state.config?.profile?.avatarUrl ?? "";
+  const me = useTeamPeople()?.me, teamLayout = useTeamShell();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<PhotoDraft | null>(null);
@@ -81,9 +87,9 @@ function ProfilePhoto({ initials }: { initials: string }) {
   useEffect(() => () => {
     if (draftRef.current) URL.revokeObjectURL(draftRef.current.previewUrl);
   }, []);
-  const team = Boolean(state.config?.team);
+  const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
   const store = async (next: string) => {
-    const profile = team
+    const profile = own
       ? await saveTeamProfile({ avatarUrl: next })
       : (await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ profile: { avatarUrl: next } }) })).profile;
     dispatch({ type: "profileSaved", profile: { avatarUrl: profile?.avatarUrl } });
@@ -138,6 +144,7 @@ function ProfilePhoto({ initials }: { initials: string }) {
             </div>
           </div>
         ) : avatarUrl ? <img {...avatarMarks("person", "picture")} src={avatarUrl} alt="" className="size-10 rounded-full object-cover" />
+          : teamLayout && me ? <PersonFace person={me} size={40} />
           : <span {...avatarMarks("person", "initials")} aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-ink/[0.08] text-[14px] font-medium leading-[18px] text-ink-secondary">{initials}</span>}
         <label className="ui-button ui-button-md cursor-pointer rounded-full">
           {busy ? t("settings.profile.avatar.uploading") : t(avatarUrl ? "settings.profile.avatar.change" : "settings.profile.avatar.choose")}
@@ -154,7 +161,7 @@ function ProfilePhoto({ initials }: { initials: string }) {
   );
 }
 
-export function ProfileFields() {
+export function ProfileFields({ personal = false }: { personal?: boolean }) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const [name, setName] = useState(state.config?.profile?.name ?? "");
   const [email, setEmail] = useState(state.config?.profile?.email ?? "");
@@ -163,12 +170,19 @@ export function ProfileFields() {
     setEmail(state.config?.profile?.email ?? "");
   }, [state.config?.profile?.name, state.config?.profile?.email]);
 
-  const team = Boolean(state.config?.team);
+  const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
+  // A member of a self-hosted server: their name goes to PUT /api/me, which keeps it to DISPLAY_NAME_MAX characters
+  // (server/host/person-names.ts). The route counts code points, so the field trims by code point rather than with
+  // maxLength, which counts UTF-16 units and would cut an emoji name short. A team's own limit and the owner's are the
+  // ones they already had.
+  const member = !state.config?.team && state.config?.ownProfile === true;
+  const [failed, setFailed] = useState(false);
   const save = () => {
-    if (team) {
+    if (own) {
+      setFailed(false);
       void saveTeamProfile({ name: name.trim() })
         .then((profile) => dispatch({ type: "profileSaved", profile: { name: profile.name, email: profile.email } }))
-        .catch(() => {});
+        .catch(() => { if (member) setFailed(true); });
       return;
     }
     void serverFetch("/api/config", {
@@ -187,22 +201,23 @@ export function ProfileFields() {
     <div className="flex flex-col gap-4">
       <ProfilePhoto initials={profileInitials({ name, email })} />
       <SettingsField label={t("settings.profile.name")}>
-        <input id="profile-name" aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={SETTINGS_INPUT} />
+        <input id="profile-name" aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(member ? [...e.target.value].slice(0, MEMBER_NAME_MAX).join("") : e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={`${SETTINGS_INPUT} touch:text-[16px]`} />
+        {failed && <div role="alert" className="text-[12px] text-danger">{t("settings.profile.displayNameError")}</div>}
       </SettingsField>
-      <SettingsField label={t("phone.signIn.email")}>
+      {!personal && <SettingsField label={t("phone.signIn.email")}>
         <input
           type="email"
           aria-label={t("phone.signIn.email")}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          onBlur={team ? undefined : save}
-          readOnly={team}
+          onBlur={own ? undefined : save}
+          readOnly={own}
           placeholder={t("common.emailPlaceholder")}
           className={SETTINGS_INPUT}
         />
-      </SettingsField>
+      </SettingsField>}
       <AboutMeSettings />
-      <EveryBotRules />
+      {!personal && <EveryBotRules />}
     </div>
   );
 }

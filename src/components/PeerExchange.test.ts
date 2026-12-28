@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { PEER_HOW, PeerCompactRow, PeerExchangeView, PeerOpenedActions } from "./PeerExchange";
+import { peerExchange } from "@/lib/peer-message";
 
 const peer = { botId: "L", name: "Liaison", delivery: "coordinate_bots" as const, body: "Long request" };
 
@@ -29,6 +30,18 @@ describe("PeerOpenedActions", () => {
 });
 
 describe("PeerExchangeView", () => {
+  it("keeps the delivery warning separate from the peer's words and off confirmed lines", () => {
+    const ask = { role: "user", kind: "text", peerAsk: { botId: "L", name: "Liaison" } } as const;
+    const lines = peerExchange([
+      { ...ask, id: "p1", text: "First request", at: 1 },
+      { ...ask, id: "p2", text: "And the tests", at: 2, steerUnconfirmed: true },
+    ], "me", peer);
+    expect(lines.map((line) => line.text)).toEqual(["First request", "And the tests"]);
+    const html = renderToStaticMarkup(createElement(PeerExchangeView, { lines, peerName: peer.name, botName: "Helper", onClose: () => {} }));
+    expect(html.match(/Delivery unconfirmed/g)).toHaveLength(1);
+    expect(html.indexOf("Delivery unconfirmed")).toBeGreaterThan(html.indexOf("And the tests"));
+  });
+
   it("lists both bots' lines in order, named, beside the chat", () => {
     const html = renderToStaticMarkup(createElement(PeerExchangeView, {
       lines: [

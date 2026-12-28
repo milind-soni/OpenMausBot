@@ -7,9 +7,10 @@
 // schedule has no next occurrence (a once-only one, an interval past its end) keeps its tries, up to the same count.
 // The row is saved queued with its `retryAt` and `wakeRetryUntil` like any other queued run, so a restart in between
 // keeps it, and a try still waiting at `wakeRetryUntil` (the server or the computer it runs on was asleep) is given up.
-// Only the plain "did not wake" reason is tried again: a computer that woke and did not answer was already waited for
-// and restarted, and the provider refusing the wake (a plan or start limit) answers the same way later.
-import { RUN_COMPUTER_LINES } from "../shared/cloud-computer-recovery.ts";
+// Only the plain "did not wake" reason is tried again, and the two plan limits that lift in minutes (the plan's computers
+// all in use, its use not checkable for now: RUN_WAKE_PASSING_LIMITS): a computer that woke and did not answer was already
+// waited for and restarted, and a refusal the next try meets too (the plan's hours, a rejected key) answers the same later.
+import { RUN_COMPUTER_LINES, RUN_WAKE_PASSING_LIMITS } from "../shared/cloud-computer-recovery.ts";
 import { runsOnce } from "../shared/limit-reset.ts";
 import { intervalAllowsOccurrence, isSameLocalDay } from "./routine-intervals.ts";
 import { codedLine } from "./routine-lines.ts";
@@ -64,7 +65,8 @@ export function wakeGiveUp(run: Run, routine: Pick<Routine, "nextRunAt"> | undef
  * schedule started. true: queued again, with its `retryAt` and line. A string: the line to fail it with, its codes
  * already on the run. */
 export function wakeRetry(run: Run, reason: string, routine: Scheduled | undefined, now: number): true | string {
-  if (reason !== RUN_COMPUTER_LINES.noWake || run.target !== "bot" || !routine || run.startedAt != null || run.retried !== undefined) return reason;
+  const passing = reason === RUN_COMPUTER_LINES.noWake || (RUN_WAKE_PASSING_LIMITS as readonly string[]).includes(reason);
+  if (!passing || run.target !== "bot" || !routine || run.startedAt != null || run.retried !== undefined) return reason;
   const tries = run.wakeRetries ?? 0;
   const at = tries < WAKE_RETRY_AFTER_MS.length ? Math.max(run.scheduledFor + WAKE_RETRY_AFTER_MS[tries]!, now + WAKE_RETRY_GAP_MS) : null;
   const next = routine.nextRunAt, last = next === null && lastOccurrence(routine, run);

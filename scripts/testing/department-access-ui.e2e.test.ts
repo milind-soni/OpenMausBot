@@ -61,7 +61,7 @@ async function openApp(token: string, session = "d0") {
     throw new Error(`${js} never held`, { cause });
   });
   const skin = async (name: string) => {
-    await evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(name)}); return true; })`);
+    await evaluate(`document.documentElement.dataset.skin = ${JSON.stringify(name)}; true`);
     await new Promise((resolve) => setTimeout(resolve, 700));
   };
   return {
@@ -121,7 +121,7 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     leo = (await team.pair(LEO)).token!;
     for (const other of OTHERS) await team.pair(other);
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     for (const token of [olive, mira, leo]) await team.as(token, "PUT", "/api/me/welcome", { welcomed: true });
     const bot = async (name: string, open = false) => {
       const made = await team.as(olive, "POST", "/api/bots", { name, ...(open ? { visibility: "everyone" } : {}) });

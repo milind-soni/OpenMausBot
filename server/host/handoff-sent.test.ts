@@ -9,6 +9,24 @@ const recipient = { id: "buyer", name: "Buyer Research", color: "green" };
 const sales = { id: "sales", name: "Sales", here: true };
 
 describe("sentRow", () => {
+  it("marks a hand-off it sent as a spawn of the turn that sent it, so the chat can group that turn's children; a room's chip opens none", () => {
+    const sent = sentRow({ sender, recipient, threadId: "buyer-work", via: "direct", turnId: "turn-1" });
+    expect(sent.spawn).toEqual({ turnId: "turn-1" });
+    // The row's own turnId stays unset: a guarded request reads a row with one as its turn's output (guardedRequestSnapshot).
+    expect(sent).not.toHaveProperty("turnId");
+    expect(sentRow({ sender, recipient, threadId: "buyer-work", via: "direct" }).spawn).toEqual({});
+    expect(sentRow({ sender, recipient, threadId: "sales-thread", room: sales, via: "room" })).not.toHaveProperty("spawn");
+  });
+
+  it("records the request only for a direct turn in its own conversation", () => {
+    const input = { sender, recipient, threadId: "work", via: "direct", turnId: "t", requestMessageId: "first" } as const;
+    expect(sentRow(input)).toMatchObject({ spawn: { turnId: "t" }, requestMessageId: "first" });
+    expect(sentRow(input)).not.toHaveProperty("turnId");
+    expect(sentRow({ ...input, room: sales })).not.toHaveProperty("requestMessageId");
+    expect(sentRow({ ...input, via: "lane" })).not.toHaveProperty("requestMessageId");
+    expect(sentRow({ ...input, turnId: undefined })).not.toHaveProperty("requestMessageId");
+  });
+
   it("carries the files passed with the hand-off, for the line's chips", () => {
     const report = { kind: "file" as const, path: "/data/attachments/1f0c.pdf", mime: "application/pdf", name: "report.pdf" };
     expect(sentRow({ sender, recipient, threadId: "buyer-work", via: "direct", attachments: [report] }).attachments).toEqual([report]);

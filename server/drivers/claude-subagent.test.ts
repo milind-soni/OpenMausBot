@@ -23,7 +23,7 @@ async function replay(frames: { before: unknown[]; after: unknown[] }, check: (e
     await instance.adapter.sendTurn({ threadId, text: "Answer briefly." });
     await recorder.until(event => event.type === "turn.completed");
     let log = "";
-    await expect.poll(async () => { flushNativeLog(threadId); log = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8"); return log.includes(LATE_CHILD_REPORT); }).toBe(true);
+    await expect.poll(async () => { await flushNativeLog(threadId); log = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8"); return log.includes(LATE_CHILD_REPORT); }).toBe(true);
     check(recorder.events, log);
   } finally { recorder.stop(); await instance.dispose(); await removeTempDir(scratch); }
 }

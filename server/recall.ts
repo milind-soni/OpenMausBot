@@ -1,9 +1,10 @@
 // Recall rides in front of the turn's message, never the system prompt; fence markers are neutralised so a note cannot close the block.
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
-import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
+import { recallMatchTerm, recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
-import { listMemoryTopics, memoryDate, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
+import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
 import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
+import { archiveIndex, matchNotes, noteSnippet, noteTerms, recallSlice, replaces, sameWord } from "./recall-notes.ts";
 import { hasCjk } from "./cjk-search.ts";
 import { join } from "node:path";
 
@@ -29,6 +30,7 @@ export const RECALL_MIN_CHARS = 8;
 export const RECALL_QUERY_CHARS = 500;
 export const RECALL_MAX_CHARS = 6_000;
 const MEMORY_HITS = 4;
+const ARCHIVE_HITS = 2;
 const CONVERSATION_HITS = 4;
 export const MIN_TERMS_FOR_TWO = 5;
 const NOT_RECALLED = new Set(["MEMORY.md", "memory/archive.md"]);
@@ -58,22 +60,30 @@ export interface RecallResult {
 export function recallQuery(text: string): string | null {
   const trimmed = withoutCitationMarkers(text).trim();
   if (trimmed.length + [...trimmed].filter(hasCjk).length < RECALL_MIN_CHARS) return null;
-  return recallTerms(trimmed.slice(0, RECALL_QUERY_CHARS)).length ? trimmed.slice(0, RECALL_QUERY_CHARS) : null;
+  const query = recallSlice(trimmed, 0, RECALL_QUERY_CHARS);
+  return recallTerms(query).length ? query : null;
 }
 
 /** FTS5 brackets the matched terms in a snippet; overlapping CJK bigrams share one bracket, so those count by term. */
 const plain = (snippet: string) => snippet.replace(/\[([^[\]]+)\]/g, "$1");
-function matchedTerms(terms: readonly string[], snippet: string): number {
-  const bigrams = terms.filter(hasCjk);
-  const regions = [...snippet.matchAll(/\[([^[\]]+)\]/g)].map((m) => m[1]!.toLowerCase());
-  return new Set(regions.flatMap((region) => (hasCjk(region) ? bigrams.filter((term) => region.includes(term)) : [region]))).size;
+const lettersOf = (text: string) => text.normalize("NFD").replace(/[^\p{L}\p{N}]+/gu, "");
+/** The bracketed matches. FTS5 splits a word at its vowel signs and drops them, so "दिल्ली" also matches "दाल ली": a match that has the letters of such a word but does not begin with a searched word is left out. */
+function matchedRegions(terms: readonly string[], snippet: string): { regions: string[]; leftOut: boolean } {
+  const words = terms.map((term) => term.normalize("NFC"));
+  const signed = new Set(words.filter((word) => /\p{M}/u.test(word)).map(lettersOf));
+  const all = [...snippet.toLowerCase().matchAll(/\[([^[\]]+)\](\p{M}*)/gu)];
+  const kept = all.filter(([, region, signs]) => !signed.has(lettersOf(region!)) || words.some((word) => `${region}${signs}`.normalize("NFC").startsWith(word)));
+  return { regions: kept.map((match) => match[1]!), leftOut: kept.length < all.length };
 }
 
 /** A Chinese word spans about two overlapping bigrams, so bigrams count half toward the content words of a question. */
 export function enoughMatches(query: string, snippet: string): boolean {
-  const terms = recallTerms(query);
-  const bigrams = terms.filter(hasCjk).length;
-  return terms.length - bigrams + Math.ceil(bigrams / 2) < MIN_TERMS_FOR_TWO || matchedTerms(terms, snippet) >= 2;
+  // A single letter with its vowel signs is never searched, so it asks for no match either; any other word counts.
+  const terms = recallTerms(query).filter((term) => !/\p{M}/u.test(term) || recallMatchTerm(term) !== null);
+  const bigrams = terms.filter(hasCjk);
+  const { regions, leftOut } = matchedRegions(terms, snippet);
+  const needed = terms.length - bigrams.length + Math.ceil(bigrams.length / 2) >= MIN_TERMS_FOR_TWO ? 2 : leftOut ? 1 : 0;
+  return new Set(regions.flatMap((region) => (hasCjk(region) ? bigrams.filter((term) => region.includes(term)) : [region]))).size >= needed;
 }
 
 function day(at?: number): string {
@@ -126,14 +136,6 @@ export interface RecallInput {
 
 const TOPIC_PASSAGE_CHARS = 600;
 
-function sameWord(term: string, word: string): boolean {
-  if (term === word) return true;
-  if (hasCjk(term)) return word.includes(term);
-  if (!/^\p{L}{4,}$/u.test(term) || word.length < 4) return false;
-  const stem = term.length > 4 && term.endsWith("s") && !term.endsWith("ss") ? term.slice(0, -1) : term;
-  return word.startsWith(stem) || (stem.startsWith(word) && stem.length - word.length <= 3);
-}
-
 export function topicPassages(botId: string, query: string): RecallPassage[] {
   const terms = recallTerms(query);
   if (!terms.length) return [];
@@ -146,13 +148,32 @@ export function topicPassages(botId: string, query: string): RecallPassage[] {
       if (!terms.some((term) => words.some((word) => sameWord(term, word)))) continue;
       const body = topicBody(withoutSuperseded(withoutExpired(readMemoryTopic(botId, topic.name) ?? "", memoryDate()).text));
       if (!body) continue;
-      out.push({ source: "memory", memoryId: botId, label: `memory/${topic.name}`, snippet: body.length > TOPIC_PASSAGE_CHARS ? `${body.slice(0, TOPIC_PASSAGE_CHARS)}…` : body });
+      out.push({ source: "memory", memoryId: botId, label: `memory/${topic.name}`, snippet: body.length > TOPIC_PASSAGE_CHARS ? `${recallSlice(body, 0, TOPIC_PASSAGE_CHARS)}…` : body });
       if (out.length >= MEMORY_HITS) break;
     }
   } catch {
     return out;
   }
   return out;
+}
+
+/** Entries MEMORY.md moved out once it filled up: still true, but no longer in the prompt. Each memory a turn reads is
+ * checked against every MEMORY.md it reads, so a member's newer value hides the team's archived one, and on the same day
+ * the first memory in `memoryIds` (the turn's own) wins; of those nothing replaced, the two holding most of the message come back. Every archived line that reaches a prompt passes through here. */
+export function archivePassages(memoryIds: readonly string[], query: string): RecallPassage[] {
+  const terms = noteTerms(query);
+  if (!terms.length) return [];
+  const notebook = () => memoryIds.map((id) => readMemoryFile(id).text).join("\n");
+  const found = memoryIds.flatMap((id, layer) => {
+    const index = archiveIndex(id);
+    return index ? (matchNotes(index, terms, notebook, memoryDate(), ARCHIVE_HITS) ?? []).map((match) => ({ id, layer, ...match })) : [];
+  }).sort((a, b) => b.note.date.localeCompare(a.note.date) || a.layer - b.layer);
+  return found.filter((hit, at) => !found.slice(0, at).some((other) => replaces(other, hit)))
+    .sort((a, b) => b.score - a.score || b.note.date.localeCompare(a.note.date) || a.layer - b.layer)
+    .slice(0, ARCHIVE_HITS)
+    .map(({ id, note }) => ({
+      source: "memory" as const, memoryId: id, label: `memory/${note.file}`, at: Date.parse(`${note.date}T12:00:00`), snippet: noteSnippet(note.text, terms),
+    }));
 }
 
 export function memoryPassages(botId: string, query: string): RecallPassage[] {
@@ -191,7 +212,7 @@ export function buildRecall(input: RecallInput): RecallResult | null {
   if (!query) return null;
   const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
   const topics = memoryIds.flatMap((id) => topicPassages(id, query));
-  const notes = selectMemoryPassages(memoryIds.flatMap((id) => memoryPassages(id, query)), topics);
+  const notes = selectMemoryPassages([...memoryIds.flatMap((id) => memoryPassages(id, query)), ...archivePassages(memoryIds, query)], topics);
   return renderRecall([...notes, ...conversationPassages(input, query)]);
 }
 

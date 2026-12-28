@@ -1,9 +1,11 @@
 // A bot reading its own files never needs the person: its standing instructions (SOUL.md), its skills with every
 // revision, its memory and its conversation folders are its own, and an unattended run that waits for an approval to
-// read them only stalls. Only plain reads count: one of the reading commands below made of plain words alone, or a read
-// tool's own paths, with every path inside the bot's own folders once every link is followed.
-import { realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+// read them only stalls. The files the person attached to this conversation are the bot's to read too, each by its own
+// path. Only plain reads count: one of the reading commands below made of plain words alone, a look inside an archive
+// that writes nothing, or a read tool's own paths, with every path inside the bot's own folders, or exactly one of the
+// conversation's uploads, once every link is followed.
+import { realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 /** Commands that only read the files they name, with the flags that keep them that way: none that follows links out
  * (grep -R, rg -L), runs a program (rg --pre), follows a file forever (tail -f) or writes (sed -i). */
@@ -66,6 +68,59 @@ export function readOnlyPaths(command: string): string[] | null {
   return scriptTaken && patternTaken && paths.length ? paths : null;
 }
 
+/** Unzip and zipinfo listing an archive, or writing a member to the output: never extracting to disk, never a
+ * second archive or an option after the archive (unzip's -d and -x come there). No tar: GNU tar opens an archive
+ * named host:path on another machine. */
+const ARCHIVE_LOOKS: Record<string, { flags: RegExp; mode?: RegExp }> = {
+  unzip: { flags: /^-(?:[lvtpq]+|Z[12lmsht]*)$/, mode: /[lvtpZ]/ },
+  zipinfo: { flags: /^-[12lsmhtTvz]+$/ },
+};
+
+/** The archive a command only looks inside, as a one-path list, or null when it might write or do anything else. */
+export function archiveReadPaths(command: string): string[] | null {
+  const parts = words(command);
+  if (!parts) return null;
+  const [name, ...rest] = parts;
+  const look = ARCHIVE_LOOKS[name!];
+  if (!look) return null;
+  let at = 0, modes = "";
+  while (at < rest.length && rest[at]!.startsWith("-")) {
+    if (!look.flags.test(rest[at]!)) return null;
+    modes += rest[at]!.slice(1);
+    at += 1;
+  }
+  if (look.mode && (modes.match(new RegExp(look.mode.source, "g"))?.length ?? 0) !== 1) return null;
+  const archive = rest[at];
+  if (!archive || archive === "-" || archive.startsWith("-")) return null;
+  // What follows are member names matched inside the archive, never paths on disk.
+  if (rest.slice(at + 1).some((member) => member.startsWith("-"))) return null;
+  return [archive];
+}
+
+/** The name the upload store gives a file (attachments.ts): an id and a short extension. */
+const STORED_NAME = /^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/;
+
+/** The real paths of the uploads a conversation carries: each one its messages name directly in the upload `store`, by a
+ * name the store writes, and the conversation's own read-only copy of it in `copies` (a boxed bot's). A path in a message
+ * is untrusted text, so no other file, folder or link can become one of these. */
+export function carriedUploads(paths: readonly string[], store: string, copies: readonly string[] = []): Set<string> {
+  const storeDir = real(store), copyDirs = copies.flatMap((folder) => real(folder) ?? []);
+  const found = new Set<string>();
+  if (!storeDir) return found;
+  for (const path of paths) {
+    // realpath folds "a/missing/../b" to "a/b" without looking, so a path with a dot segment is never taken.
+    if (!isAbsolute(path) || path.split(/[\\/]/).some((part) => part === "." || part === "..")) continue;
+    const name = basename(path), stored = real(path);
+    if (!STORED_NAME.test(name) || !stored || stored !== join(storeDir, name) || !isFile(stored)) continue;
+    found.add(stored);
+    for (const dir of copyDirs) {
+      const copy = real(join(dir, name));
+      if (copy && dirname(copy) === dir && isFile(copy)) found.add(copy);
+    }
+  }
+  return found;
+}
+
 /** The files a read tool's ask names (Claude's Read, Grep, Glob, LS, NotebookRead), or undefined for any other tool or
  * a search that could reach past the path it names. */
 export function readToolPaths(tool: unknown, input: unknown): string[] | undefined {
@@ -92,6 +147,10 @@ const inside = (path: string, root: string) => {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 };
 
+function isFile(path: string): boolean {
+  try { return statSync(path).isFile(); } catch { return false; }
+}
+
 function real(path: string): string | null {
   try { return realpathSync(path); } catch { return null; }
 }
@@ -103,19 +162,25 @@ export function ownReadRoots(dataDir: string, botId: string): string[] {
     .flatMap((root) => real(root) ?? []);
 }
 
-/** Every path exists and is inside one of `roots` once its links are followed. */
-export function readsOnly(paths: readonly string[], cwd: string, roots: readonly string[]): boolean {
-  if (!paths.length || !roots.length) return false;
+/** Every path exists and, once its links are followed, is inside one of `roots` or is exactly one of `files`. */
+export function readsOnly(paths: readonly string[], cwd: string, roots: readonly string[], files: ReadonlySet<string> = new Set()): boolean {
+  if (!paths.length || (!roots.length && !files.size)) return false;
   return paths.every((path) => {
     const full = real(resolve(cwd, path));
-    return full !== null && roots.some((root) => inside(full, root));
+    return full !== null && (files.has(full) || roots.some((root) => inside(full, root)));
   });
 }
 
-/** Whether this ask only reads the bot's own files: a plain reading command in its shell, or a read tool's paths. */
-export function readsOwnFiles(dataDir: string, botId: string, ask: { command?: { command: string; cwd: string }; reads?: readonly string[] }): boolean {
+/** Whether this ask only reads the bot's own files or `uploads` (carriedUploads): a plain reading command in its shell,
+ * a look inside an archive, or a read tool's paths. */
+export function readsOwnFiles(
+  dataDir: string,
+  botId: string,
+  ask: { command?: { command: string; cwd: string }; reads?: readonly string[] },
+  uploads: ReadonlySet<string> = new Set(),
+): boolean {
   const roots = ownReadRoots(dataDir, botId);
-  if (ask.reads?.length) return readsOnly(ask.reads, "/", roots);
-  const paths = ask.command ? readOnlyPaths(ask.command.command) : null;
-  return Boolean(paths && ask.command && readsOnly(paths, ask.command.cwd, roots));
+  if (ask.reads?.length) return readsOnly(ask.reads, "/", roots, uploads);
+  const paths = ask.command ? readOnlyPaths(ask.command.command) ?? archiveReadPaths(ask.command.command) : null;
+  return Boolean(paths && ask.command && readsOnly(paths, ask.command.cwd, roots, uploads));
 }

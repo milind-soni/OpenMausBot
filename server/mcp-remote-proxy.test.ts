@@ -10,6 +10,7 @@ import { build } from "esbuild";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { CALL_TOOL, DESCRIBE_TOOL, INSTRUCTIONS_CHARS, SEARCH_TOOL, SIGNATURE_CHARS } from "./mcp-directory.ts";
+import { mcpFailureKind } from "./mcp-failure.ts";
 import { gateServer, mcpStdioServer } from "./mcp-gate-config.ts";
 import { SERVER_ROOT } from "./proxy-paths.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -24,7 +25,19 @@ import { TEXT_ONLY_TOOLS_ENV } from "./mcp-text-only.ts";
 const TOKEN = "disposable-remote-fixture-token";
 type Frame = { id?: string | number; method?: string; params?: Record<string, unknown> };
 
-async function remoteFixture(mode: "http" | "event-stream" | "sse", options: { strictMetaVersion?: boolean; echoProtocolVersion?: string } = {}) {
+async function remoteFixture(mode: "http" | "event-stream" | "sse", options: {
+  strictMetaVersion?: boolean;
+  echoProtocolVersion?: string;
+  /** after server/discover, refuse any request that leaves out one of the three io.modelcontextprotocol/* _meta
+   * fields Fastmail's remote MCP requires, as HTTP 400 "missing session ID" */
+  requireDiscoveryMeta?: boolean;
+  /** answer server/discover as a server that only knows the initialize handshake does */
+  refuseDiscover?: boolean;
+  /** 2026-07-28 Streamable HTTP: a request whose MCP-Protocol-Version header disagrees with its _meta is 400 */
+  requireMatchingVersion?: boolean;
+  /** answer every initialize after the first with this HTTP status */
+  refuseReopening?: number;
+} = {}) {
   const calls: string[] = [];
   const frames: Frame[] = [];
   const headers: IncomingMessage["headers"][] = [];
@@ -52,8 +65,33 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: { s
       if (options.strictMetaVersion && frame.method !== "server/discover" && !!meta && typeof meta === "object" && Object.hasOwn(meta, "io.modelcontextprotocol/protocolVersion")) {
         return res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32600, message: "Unsupported protocol version" } }));
       }
+      // Fastmail's remote MCP: discovery opens a session keyed by the client identity it named, and any
+      // later request without all three fields is answered 400 as a session that was never opened.
+      if (options.requireDiscoveryMeta && frame.method !== "server/discover" && frame.method !== "initialize"
+        && ["notifications/initialized", "notifications/cancelled"].includes(String(frame.method)) === false) {
+        const required = ["io.modelcontextprotocol/protocolVersion", "io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/clientCapabilities"];
+        const carried = meta && typeof meta === "object" ? meta as Record<string, unknown> : undefined;
+        if (!carried || required.some((key) => !Object.hasOwn(carried, key))) {
+          return res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32603, message: "Bad Request: missing session ID" },
+          }));
+        }
+      }
+      if (options.requireMatchingVersion && frame.method !== "server/discover" && frame.method !== "initialize" && typeof meta === "object" && meta !== null
+        && typeof (meta as Record<string, unknown>)["io.modelcontextprotocol/protocolVersion"] === "string"
+        && req.headers["mcp-protocol-version"] !== (meta as Record<string, unknown>)["io.modelcontextprotocol/protocolVersion"]) {
+        return res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32600, message: "Bad Request: protocol version mismatch" },
+        }));
+      }
       let result: unknown;
       let error: unknown;
+      if (options.refuseDiscover && frame.method === "server/discover") {
+        return res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32601, message: "Method not found" } }));
+      }
+      if (options.refuseReopening && frame.method === "initialize" && frames.filter((sent) => sent.method === "initialize").length > 1) {
+        return res.writeHead(options.refuseReopening).end();
+      }
       if (frame.method === "initialize") {
         result = { protocolVersion: options.echoProtocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "disposable", version: "1" } };
       } else if (frame.method === "server/discover") {
@@ -71,6 +109,8 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: { s
         }
         const refusedWith = (frame.params?.arguments as Record<string, unknown>)?.status;
         if (typeof refusedWith === "number") return res.writeHead(refusedWith).end(TOKEN);
+        const jsonError = (frame.params?.arguments as Record<string, unknown>)?.jsonError as { status?: number; body?: unknown } | undefined;
+        if (jsonError) return res.writeHead(jsonError.status ?? 400, { "content-type": "application/json" }).end(JSON.stringify(jsonError.body));
         if ((frame.params?.arguments as Record<string, unknown>)?.html) return res.writeHead(200, { "content-type": "text/html" }).end("<html><body>Sign in required</body></html>");
         if ((frame.params?.arguments as Record<string, unknown>)?.drop) {
           if (mode === "event-stream") return res.writeHead(200, { "content-type": "text/event-stream", "mcp-session-id": "disposable-session" }).end();
@@ -198,7 +238,7 @@ describe("scoped remote MCP subprocess", () => {
 
   it.each([
     [403, "HTTP 403", "permission (scope)"],
-    [404, "HTTP 404", "Check its URL"],
+    [404, "HTTP 404", "A new session is open, but this request was not retried"],
     [429, "HTTP 429", "Try again in a moment"],
     [503, "HTTP 503", "Try again later"],
     [418, "Remote MCP request failed (HTTP 418)", "HTTP 418"],
@@ -213,6 +253,21 @@ describe("scoped remote MCP subprocess", () => {
     expect(reply.error.message).toContain(hint);
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
     expect(JSON.stringify(reply)).not.toContain(fixture.spec.url);
+  });
+
+  it.each([
+    [401, "then refused the new session's credentials (HTTP 401)", "refused"],
+    [503, "a new session could not be opened", "cant-connect"],
+  ] as const)("says why when a server ends its session and answers the next handshake with HTTP %i", async (status, said, kind) => {
+    fixture = await remoteFixture("http", { refuseReopening: status });
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+    await initialize();
+    send({ id: 2, method: "tools/call", params: { name: "read", arguments: { status: 404 } } });
+    const { message } = (await answer()).error;
+    expect(message).toContain(said);
+    expect(message).toContain("was not retried");
+    expect(mcpFailureKind(message)).toBe(kind);
+    expect(fixture.calls).toEqual(["read"]);
   });
 
   it("names a protocol failure instead of the bare remote error", async () => {
@@ -284,7 +339,89 @@ describe("scoped remote MCP subprocess", () => {
     send({ id: 2, method: "tools/list" });
     await answer();
     expect(fixture.headers.length).toBeGreaterThan(1);
-    for (const header of fixture.headers.slice(1)) expect(header["mcp-protocol-version"]).toBe("2025-06-18");
+    for (const header of fixture.headers.slice(1)) expect(header["mcp-protocol-version"]).toBe("2025-11-25");
+  });
+
+  it("keeps the discovered client identity on every later request, so a Fastmail-style session is not lost", async () => {
+    fixture = await remoteFixture("http", { requireDiscoveryMeta: true });
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+    await initialize();
+    send({ id: 2, method: "server/discover", params: { _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
+      "io.modelcontextprotocol/clientCapabilities": { roots: { listChanged: true } },
+    } } });
+    expect((await answer()).result.supportedVersions).toEqual(["2026-07-28", "2025-06-18"]);
+    send({ id: 3, method: "tools/list" });
+    const listed = await answer();
+    expect(listed.error).toBeUndefined();
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
+    const upstreamList = fixture.frames.find((frame) => frame.method === "tools/list")!;
+    expect(upstreamList.params?._meta).toEqual({
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
+      "io.modelcontextprotocol/clientCapabilities": { roots: { listChanged: true } },
+    });
+  });
+
+  it("carries those fields on the catalog pages the proxy builds itself", async () => {
+    fixture = await remoteFixture("http", { requireDiscoveryMeta: true });
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", directory: true, toolScope: { allow: ["mcp:notes:read", "mcp:notes:write"] } })!);
+    await initialize();
+    send({ id: 2, method: "server/discover", params: { _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "antigravity", version: "1.5.29" },
+      "io.modelcontextprotocol/clientCapabilities": { elicitation: {} },
+    } } });
+    expect((await answer()).error).toBeUndefined();
+    send({ id: 3, method: "tools/list" });
+    const reply = await answer();
+    expect(reply.error).toBeUndefined();
+    const names = reply.result.tools.map((tool: { name: string }) => tool.name);
+    expect(names).toEqual(["read", "write"]);
+    const pages = fixture.frames.filter((frame) => frame.method === "tools/list");
+    expect(pages).toHaveLength(2);
+    for (const page of pages) {
+      expect(page.params?._meta).toMatchObject({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { name: "antigravity", version: "1.5.29" },
+        "io.modelcontextprotocol/clientCapabilities": { elicitation: {} },
+      });
+    }
+    expect(pages[1].params?.cursor).toBe("next");
+  });
+
+  it("sends the discovered revision in the header as well as the _meta", async () => {
+    fixture = await remoteFixture("http", { requireDiscoveryMeta: true, requireMatchingVersion: true });
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+    await initialize();
+    send({ id: 2, method: "server/discover", params: { _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
+      "io.modelcontextprotocol/clientCapabilities": { roots: { listChanged: true } },
+    } } });
+    expect((await answer()).error).toBeUndefined();
+    send({ id: 3, method: "tools/list" });
+    const listed = await answer();
+    expect(listed.error).toBeUndefined();
+    const discovered = fixture.frames.findIndex((frame) => frame.method === "server/discover");
+    const upstreamList = fixture.frames.findIndex((frame) => frame.method === "tools/list");
+    expect(fixture.headers[discovered]?.["mcp-protocol-version"]).toBe("2025-06-18");
+    expect(fixture.headers[upstreamList]?.["mcp-protocol-version"]).toBe("2026-07-28");
+  });
+
+  it("keeps working with a server that refuses discovery and only knows initialize", async () => {
+    fixture = await remoteFixture("http", { refuseDiscover: true });
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+    await initialize();
+    send({ id: 2, method: "server/discover", params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } });
+    expect((await answer()).error).toBeDefined();
+    send({ id: 3, method: "tools/list" });
+    const listed = await answer();
+    expect(listed.error).toBeUndefined();
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
+    const upstreamList = fixture.frames.find((frame) => frame.method === "tools/list")!;
+    expect(upstreamList.params?._meta).toBeUndefined();
   });
 
   it("writes an upstream failure to stderr as well as the reply", async () => {
@@ -296,6 +433,90 @@ describe("scoped remote MCP subprocess", () => {
     expect(reply.error.message).toContain("HTTP 400");
     expect(stderr).toContain("mcp-remote-proxy: tools/call failed: Remote MCP request failed (HTTP 400)");
     expect(stderr).not.toContain(TOKEN);
+  });
+
+  it("surfaces redacted JSON-RPC error details from HTTP 400 responses", async () => {
+    fixture = await remoteFixture("http");
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+    await initialize();
+    send({
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "read",
+        arguments: {
+          jsonError: {
+            status: 400,
+            body: {
+              jsonrpc: "2.0",
+              id: 2,
+              error: { code: -32022, message: `Unsupported protocol version for ${TOKEN}`, data: { supported: ["2025-11-25"] } },
+            },
+          },
+        },
+      },
+    });
+    const reply = await answer();
+    expect(reply.error.message).toBe("Remote MCP request failed (HTTP 400): Unsupported protocol version for «redacted» (supported: 2025-11-25)");
+    expect(stderr).toContain("mcp-remote-proxy: tools/call failed: Remote MCP request failed (HTTP 400): Unsupported protocol version for «redacted» (supported: 2025-11-25)");
+    expect(stderr).not.toContain(TOKEN);
+
+    send({
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "read",
+        arguments: {
+          jsonError: {
+            status: 400,
+            body: {
+              jsonrpc: "2.0",
+              id: 3,
+              error: { code: -32022, message: `${"p".repeat(280)} ${TOKEN}` },
+            },
+          },
+        },
+      },
+    });
+    const boundary = await answer();
+    expect(boundary.error.message).toContain("«redacted»");
+    expect(boundary.error.message).not.toContain("disposable-remote");
+    expect(stderr).not.toContain(TOKEN);
+
+    const closed = once(child!, "close"); child!.kill(); await closed;
+    const shortSecret = "abc123";
+    const shortServer = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; }).on("end", () => {
+        const frame = JSON.parse(body || "{}") as { id?: unknown; method?: string };
+        if (frame.method === "initialize") {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "short", version: "1" } },
+          }));
+          return;
+        }
+        if (frame.method === undefined || frame.method.startsWith("notifications/")) {
+          res.writeHead(202).end();
+          return;
+        }
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32022, message: `Rejected credential ${shortSecret}` },
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => shortServer.listen(0, "127.0.0.1", resolve));
+    try {
+      const shortUrl = `http://127.0.0.1:${(shortServer.address() as AddressInfo).port}/mcp`;
+      start(gateServer({ name: "notes", server: { type: "http", url: shortUrl, headers: { Authorization: `Bearer ${shortSecret}` } }, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+      send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } });
+      expect((await answer()).result.serverInfo.name).toBe("short");
+      send({ id: 2, method: "tools/list" });
+      const shortReply = await answer();
+      expect(shortReply.error.message).toBe("Remote MCP request failed (HTTP 400): Rejected credential «redacted»");
+      expect(stderr).not.toContain(shortSecret);
+    } finally {
+      await new Promise((resolve) => shortServer.close(resolve));
+    }
   });
 
   it("runs the shipped helpers without a TypeScript source tree", async () => {
@@ -432,6 +653,12 @@ describe("remote MCP tool directory", () => {
     start(mcpStdioServer(spec(fake.url))!);
     await initialize();
     expect((await request("tools/list")).result.tools).toEqual(tools);
+  });
+
+  it("says to check the address of a server that answers 404 before it opened a session", async () => {
+    fake = await startFakeHttpMcp({ exactPath: true });
+    start(mcpStdioServer(spec(`${fake.url}/moved`))!);
+    expect((await request("initialize", {})).error?.message).toBe("This MCP server's address was not found (HTTP 404). Check its URL in Plugins → MCP servers.");
   });
 
   it("lists no more of a remote server's tools than its share of the model's tool limit", async () => {

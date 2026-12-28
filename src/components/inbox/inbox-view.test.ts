@@ -31,6 +31,9 @@ describe("a row's actions", () => {
     expect(quickActions(messageRow)).toEqual(["done", "open"]);
     expect(quickActions(reportRow)).toEqual(["done", "open"]);
     expect(quickActions(settledRow)).toEqual(["open"]);
+    const { card: _card, ...routineAsk } = questionRow;
+    expect(quickActions(routineAsk), "a routine's question in words is let go with Done").toEqual(["done", "open"]);
+    expect(quickActions({ ...routineAsk, signIn: { url: "https://shop.test", site: "shop.test" } } as typeof routineAsk), "a sign-in is settled by signing in").toEqual(["open"]);
   });
 
   it("names each line's subject plainly, or by the conversation a message came from", () => {

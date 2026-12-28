@@ -12,9 +12,10 @@
 //   - a folder about to go is renamed first, inside its own open parent, and never put back (tree.ts): a later pass
 //     finishes what a removal that stopped part-way left.
 // With the switch off nothing is read, started or deleted: no state file read, no timer, no routes.
-import { readFile, rename, statfs, writeFile } from "node:fs/promises";
+import { readFile, statfs } from "node:fs/promises";
 import { join } from "node:path";
 
+import { writeFileAtomic } from "../atomic.ts";
 import { APP_CAP_ENV, EMERGENCY_BACKOFF_MS, EMERGENCY_FULL, EMERGENCY_TARGET, SWEEP_EVERY_MS, TICK_EVERY_MS, TOOL_CAP_ENV, capBytes, cacheSweepOn } from "./limits.ts";
 import { rootsInUse } from "./in-use.ts";
 import { Pacer, anchoredSupported, close, recent, type Folder, type Pace, type Tally } from "./tree.ts";
@@ -90,6 +91,16 @@ export function parseState(text: string): State {
   };
 }
 
+/** Writes the counters through the fsync'd atomic save, owner-only: a crash after the rename never leaves the
+ * state file torn or empty. A failed save is logged and the sweep goes on; the counters re-derive on the next pass. */
+export async function saveCacheSweepState(dataDir: string, state: State, log: (line: string) => void): Promise<void> {
+  try {
+    writeFileAtomic(join(dataDir, CACHE_SWEEP_STATE), JSON.stringify(state), { mode: 0o600 });
+  } catch (error) {
+    log(`cache sweep: could not save ${CACHE_SWEEP_STATE}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 export async function volumeOf(path: string): Promise<{ total: number; free: number }> {
   const stat = await statfs(path);
   return { total: Number(stat.blocks) * Number(stat.bsize), free: Number(stat.bavail) * Number(stat.bsize) };
@@ -127,8 +138,7 @@ export function createCacheSweeper(deps: CacheSweeperDeps) {
   };
   const save = async () => {
     if (!state) return;
-    const temporary = `${stateFile}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify(state)).then(() => rename(temporary, stateFile)).catch((error: unknown) => log(`cache sweep: could not save ${CACHE_SWEEP_STATE}: ${error instanceof Error ? error.message : String(error)}`));
+    await saveCacheSweepState(deps.dataDir, state, log);
   };
   const counted = async (reason: string, bytes: number, entries: number) => {
     const current = await load();

@@ -11,17 +11,24 @@
  */
 
 /**
- * @param {{ open(target: Target): Promise<OwnerSession> }} deps `open`: a new owner session at `target.origin`.
+ * @param {{ open(target: Target): Promise<OwnerSession>, pauseMs?: number, now?(): number }} deps `open`: a new owner
+ * session at `target.origin`. `pauseMs`: after a session could not be opened (first, or to replace one My Cloud no longer
+ * knows), none is asked for again for this long, so a move that keeps trying does not spend code after code.
  */
-export function createMoveSession({ open }) {
+export function createMoveSession({ open, pauseMs = 0, now = Date.now }) {
   /** @type {null | { origin: string, session: Promise<OwnerSession>, renewed: boolean }} */
-  let held = null;
+  let held = null, failedAt = -Infinity;
 
   function current(target, renewed = false) {
     if (held && held.origin !== target.origin) void end();
+    if (!held && now() - failedAt < pauseMs) {
+      const paused = Promise.reject(Object.assign(new Error("My Cloud could not be signed in to just now. The move tries again shortly."), { code: "unreachable" }));
+      paused.catch(() => {});
+      return { origin: target.origin, renewed, session: paused };
+    }
     if (!held) {
       const entry = { origin: target.origin, renewed, session: open(target) };
-      entry.session.catch(() => { if (held === entry) held = null; });
+      entry.session.catch(() => { failedAt = now(); if (held === entry) held = null; });
       held = entry;
     }
     return held;

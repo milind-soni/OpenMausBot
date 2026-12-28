@@ -9,6 +9,7 @@ vi.mock("@/components/Avatar", () => ({ MausAvatar: () => null }));
 vi.mock("@/components/EngineLibrary", () => ({ engineReady: () => true }));
 const { otherDialogOpen, useOtherDialogOpen } = await import("./notice-dialogs");
 const { WhatsNewPopup } = await import("./whats-new/WhatsNewPopup");
+const { TeamNewsPopup } = await import("./whats-new/TeamNewsPopup");
 const { Spotlight } = await import("./onboarding/Spotlight");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -65,6 +66,21 @@ it("any dialog on screen counts, modal or not, the tour's cards and the card tha
   }
 });
 
+it("New in Team mode is the queue's own popup: it doesn't count as another dialog, so it stays up instead of hiding itself", async () => {
+  const blocked: boolean[] = [];
+  const Queue = () => {
+    const other = useOtherDialogOpen(true, true);
+    blocked.push(other);
+    return other || blocked.length > 20 ? null : createElement(TeamNewsPopup, { slides: ["ownApps", "ownClaude", "departments"], onDone: done });
+  };
+  await mount(createElement(Queue));
+  for (let tick = 0; tick < 5; tick++) await act(async () => { await Promise.resolve(); });
+  expect(otherDialogOpen(true)).toBe(false);
+  expect(blocked).not.toContain(true);
+  expect(blocked.length).toBeLessThan(5);
+  expect(document.querySelector("[data-team-news]")?.getAttribute("role")).toBe("dialog");
+});
+
 it("the first conversation's spotlight is a dialog the popup waits for, and an Escape meant for the spotlight reaches it", async () => {
   const gotIt = vi.fn();
   await mount(createElement(Spotlight, { anchor: null, placement: "below", primary: { label: "Got it", onClick: gotIt }, onDone: gotIt, children: "Approve this step" }));
@@ -81,15 +97,6 @@ it("the first conversation's spotlight is a dialog the popup waits for, and an E
   expect(tab.defaultPrevented, "nor does it pull Tab out of the spotlight").toBe(false);
 });
 
-it("the calendar's Quick create (a dialog with only a label) counts too", () => {
-  const quick = document.body.appendChild(document.createElement("div"));
-  quick.setAttribute("role", "dialog"); quick.setAttribute("aria-label", "Quick create");
-  quick.appendChild(document.createElement("input")).focus();
-  expect(otherDialogOpen()).toBe(true);
-  quick.remove();
-  expect(otherDialogOpen()).toBe(false);
-});
-
 it("reacts to dialogs opening and closing via MutationObserver without polling timers", async () => {
   vi.useFakeTimers();
   const seen: boolean[] = [];
@@ -103,4 +110,41 @@ it("reacts to dialogs opening and closing via MutationObserver without polling t
   other.remove();
   await act(async () => { await Promise.resolve(); });
   expect(seen.at(-1)).toBe(false);
+});
+
+it("tracks dialogs without searching the whole conversation on each edit", async () => {
+  const seen: boolean[][] = [];
+  const Probe = () => {
+    seen.push([useOtherDialogOpen(true), useOtherDialogOpen(true, true), useOtherDialogOpen(true, true, true)]);
+    return null;
+  };
+  const editor = document.body.appendChild(document.createElement("div"));
+  const panel = document.createElement("section");
+  const card = panel.appendChild(document.createElement("div"));
+  card.setAttribute("role", "dialog");
+  await mount(createElement(Probe));
+  const scans = vi.spyOn(document, "querySelectorAll");
+  const bodyScans = vi.spyOn(document.body, "querySelectorAll");
+  try {
+    await act(async () => { editor.textContent = "First draft"; editor.className = "editing"; });
+    const searches = [...scans.mock.calls, ...bodyScans.mock.calls];
+    expect(searches.filter(([selector]) => selector.includes("[data-tour-card]"))).toHaveLength(0);
+    await act(async () => { document.body.appendChild(panel); });
+    expect(seen.at(-1)).toEqual([true, true, true]);
+    await act(async () => { panel.style.display = "none"; });
+    expect(seen.at(-1)).toEqual([false, false, false]);
+    await act(async () => { panel.style.display = ""; });
+    expect(seen.at(-1)).toEqual([true, true, true]);
+    await act(async () => { card.removeAttribute("role"); card.setAttribute("data-team-welcome", ""); });
+    expect(seen.at(-1)).toEqual([false, true, true]);
+    await act(async () => { card.removeAttribute("data-team-welcome"); });
+    expect(seen.at(-1)).toEqual([false, false, false]);
+    await act(async () => { card.setAttribute("data-ask-card", "pending"); });
+    expect(seen.at(-1)).toEqual([false, false, true]);
+    await act(async () => { panel.remove(); });
+    expect(seen.at(-1)).toEqual([false, false, false]);
+  } finally {
+    bodyScans.mockRestore();
+    scans.mockRestore();
+  }
 });

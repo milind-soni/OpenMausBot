@@ -4,6 +4,7 @@
  */
 
 export interface WebhookRequestDefinition {
+  automationId?: string;
   name: string;
   /** Instructions for every call; empty means each call's own task is used. */
   instructions: string;

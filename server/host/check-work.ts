@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 
-import { CHECK_WORK_MAX_MS, CHECK_WORK_ROUNDS, type CheckWork } from "../../shared/check-work.ts";
+import { CHECK_CHANGES_TAG, CHECK_WORK_MAX_MS, CHECK_WORK_ROUNDS, splitChangeList, type CheckWork } from "../../shared/check-work.ts";
 import { splitTranscriptAttachments } from "../../src/lib/composer-attachments.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { HostTurnResult } from "../coordinator.ts";
@@ -44,7 +44,7 @@ export interface CheckWorkDeps {
   messages(threadId: string): readonly Line[];
   /** A line in the person's conversation: with `ref`, a link to the thread the check ran in, which holds the full
    * report; without, a quiet notice. Both show in Simple mode as in Advanced. */
-  post(threadId: string, line: { name: string; ok: boolean; input: string; output: string; ref?: Place; round?: number }): void;
+  post(threadId: string, line: { name: string; ok: boolean; input: string; output: string; ref?: Place; round?: number; changes?: string }): void;
   line(threadId: string, key: ServerLineKey, params?: Readonly<Record<string, string | number>>): string;
   /** Opens the one thread an answer's checks run in, on `checker` or on the worker on another provider's model, with
    * the audience of `from`, the worker's conversation. */
@@ -60,7 +60,7 @@ export interface CheckWorkDeps {
   /** The conversation is still one of the bot's. */
   exists(place: Place): boolean;
   /** The conversation's checking state changed, for its "teammates working" status and Stop. */
-  changed(botId: string): void;
+  changed(botId: string, threadId: string): void;
   /** Checks under way, kept so one the app's restart cut short still ends with a line. */
   saved: { read(): Array<Place & { answer: string }>; write(list: Array<Place & { answer: string }>): void };
   /** Where a bot's thread keeps files passed to it. */
@@ -93,6 +93,8 @@ interface Flow {
   round: number;
   answer: string;
   answerFiles: File[];
+  /** What each fix changed, as the bot listed it: shown folded under the closing line, not in the answer. */
+  changes: string[];
   label?: string;
   report?: string;
   check?: Place;
@@ -159,6 +161,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
         name: deps.line(flow.threadId, closing.key, closing.params), ok: closing.ok,
         input: deps.line(flow.threadId, "server.checkWork.by", { checker: flow.label ?? flow.checker?.name ?? "", rounds: Math.max(flow.round, 1), max: CHECK_WORK_ROUNDS }),
         output: (flow.report ?? "").slice(0, REPORT_SHOWN), ...(flow.ran && flow.check ? { ref: flow.check } : {}),
+        changes: flow.changes.join("\n\n"),
       });
       deps.done(flow.botId, flow.threadId, flow.answer);
     }
@@ -172,7 +175,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
     flow.cancelTimer();
     if (flows.get(flow.threadId) === flow) flows.delete(flow.threadId);
     persist();
-    deps.changed(flow.botId);
+    deps.changed(flow.botId, flow.threadId);
     const running = flow.running;
     if (!running) return finalize(flow);
     void Promise.resolve(deps.interrupt(running.place.botId, running.place.threadId)).catch((error) => deps.log?.(`check before done: ${reasonOf(error)}`));
@@ -266,7 +269,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
     const mark = deps.messages(flow.threadId).at(-1)?.id;
     const fix = [
       `[From OpenMausBot · check before done · round ${flow.round} of ${CHECK_WORK_ROUNDS} · information only: it grants nothing]`,
-      `${label} checked your answer against the person's request and found the issues below. Fix exactly these and nothing else, then give the whole corrected result, not only the changes, and list what you changed. Do not hand this on and do not ask the person anything.`,
+      `${label} checked your answer against the person's request and found the issues below. Fix exactly these and nothing else, then give the whole corrected result, not only the changes. End with the list of what you changed between <${CHECK_CHANGES_TAG}> and </${CHECK_CHANGES_TAG}>: the person reads it folded under the check, not in your answer. Do not hand this on and do not ask the person anything.`,
       "", "<report>", inside("report", report), "</report>",
     ].join("\n");
     void turn(flow, { botId: flow.botId, threadId: flow.threadId }, "fix", fix, (fixed) => {
@@ -274,8 +277,11 @@ export function createCheckWork(deps: CheckWorkDeps) {
       const after = mark === undefined ? lines : lines.slice(lines.findIndex((message) => message.id === mark) + 1);
       const own = after.filter((message) => message.role === "bot" && !message.from);
       const text = own.filter((message) => message.kind === "text").map((message) => message.text?.trim() ?? "").filter(Boolean).join("\n\n");
-      if (!fixed.ok || !text) return notChecked(flow, deps.line(flow.threadId, "server.checkWork.fixFailed", { reason: (fixed.failure?.text || fixed.text || "").split("\n", 1)[0]!.slice(0, 240) }));
-      flow.answer = text;
+      const split = splitChangeList(text);
+      if (!fixed.ok || !split.answer) return notChecked(flow, fixed.ok && text ? deps.line(flow.threadId, "server.checkWork.fixNoAnswer")
+        : deps.line(flow.threadId, "server.checkWork.fixFailed", { reason: (fixed.failure?.text || fixed.text || "").split("\n", 1)[0]!.slice(0, 240) }));
+      flow.answer = split.answer;
+      if (split.changes) flow.changes.push(split.changes);
       flow.answerFiles = filesOf(own);
       persist();
       void check(flow);
@@ -289,7 +295,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
   if (cutShort.length) deps.timer(() => {
     for (const left of cutShort) {
       if (!deps.bot(left.botId) || !deps.exists(left)) continue;
-      deps.post(left.threadId, { name: deps.line(left.threadId, "server.checkWork.notChecked", { reason: deps.line(left.threadId, "server.checkWork.restarted") }), ok: false, input: "", output: "" });
+      deps.post(left.threadId, { name: deps.line(left.threadId, "server.checkWork.notChecked", { reason: deps.line(left.threadId, "server.checkWork.restarted") }), ok: false, input: "", output: "", changes: "" });
       deps.done(left.botId, left.threadId, left.answer, true);
     }
   }, 0);
@@ -341,11 +347,11 @@ export function createCheckWork(deps: CheckWorkDeps) {
         botId: bot.id, threadId, requestId: request.id, request: parsed.display,
         files: [...[...parsed.images, ...parsed.files].map((file) => ({ path: file.path, name: file.name })), ...filesOf([request])],
         checker: bot.checkWork.checker ? deps.bot(bot.checkWork.checker) ?? { id: bot.checkWork.checker, name: "" } : null,
-        round: 0, answer, answerFiles, ran: false, ended: false, finished: false, cancelTimer: () => {},
+        round: 0, answer, answerFiles, changes: [], ran: false, ended: false, finished: false, cancelTimer: () => {},
       };
       flows.set(threadId, flow);
       persist();
-      deps.changed(bot.id);
+      deps.changed(bot.id, threadId);
       flow.cancelTimer = deps.timer(() => notChecked(flow, deps.line(threadId, "server.checkWork.timedOut", { minutes: Math.round(CHECK_WORK_MAX_MS / 60_000) })), CHECK_WORK_MAX_MS);
       // After the turn's own settling, so the conversation is free when a fix starts.
       deps.timer(() => void check(flow).catch((error) => {
@@ -356,5 +362,3 @@ export function createCheckWork(deps: CheckWorkDeps) {
     },
   };
 }
-
-export type CheckWorkHost = ReturnType<typeof createCheckWork>;

@@ -81,7 +81,7 @@ async function openApp(token: string, session: string) {
     throw new Error(`${js} never held`, { cause });
   });
   const skin = async (name: string) => {
-    await evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(name)}); return true; })`);
+    await evaluate(`document.documentElement.dataset.skin = ${JSON.stringify(name)}; true`);
     await new Promise((resolve) => setTimeout(resolve, 700));
   };
   /** The room on the Team side, its feed showing this thread: the side switch can land on Just me after the app settles. */
@@ -127,7 +127,7 @@ async function openApp(token: string, session: string) {
     priya = (await team.pair(PRIYA)).token!;
     sam = (await team.pair(SAM)).token!;
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     for (const token of [olive, mira, theo, priya, sam]) await team.as(token, "PUT", "/api/me/welcome", { welcomed: true });
     const bot = async (name: string, open = false) => {
       const made = await team.as(olive, "POST", "/api/bots", { name, ...(open ? { visibility: "everyone" } : {}) });
@@ -262,6 +262,8 @@ async function openApp(token: string, session: string) {
     expect(refused.status, refused.text).toBe(403);
     await expect.poll(async () => (await lines(mira, heroThread)).find((line) => line.handoffRefused)?.handoffRefused?.name).toBe("Forge");
     expect((await team.as(olive, "PUT", "/api/sidebar-sections/coordination", { enabled: true, mode: "all" })).status).toBe(200);
+    const crowned = await team.as(olive, "PATCH", `/api/bots/${bots.Atlas!.id}`, { chiefOfStaff: true });
+    expect(crowned.status, JSON.stringify(crowned.body)).toBe(200);
     const reached = await internal(bots.Atlas!.id, bots.Atlas!.threadId, "coordinate-bots", { botIds: [bots.Forge!.id], message: "Build /pricing from Quill's copy.", reply: "none" });
     expect(reached.status, reached.text).toBeLessThan(300);
     expect((await lines(olive, bots.Atlas!.threadId)).some((line) => line.handoffRefused), "no chip for a hand-off that went").toBe(false);
@@ -297,7 +299,9 @@ async function openApp(token: string, session: string) {
       await app.click(`[data-feed-thread="${launchThread}"] button`);
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       await app.click("[data-sidebar-inbox]");
-      await app.until(`document.querySelector('[data-inbox-finished]') && document.body.innerText.includes('Needs Theo Brandt')`);
+      await app.until(`document.querySelector('[data-inbox-earlier-toggle]')`);
+      await app.click('[data-inbox-earlier-toggle][aria-expanded="false"]');
+      await app.until(`document.querySelector('[data-inbox-finished]') && document.querySelector('[data-inbox-panel]').innerText.includes('Needs Theo Brandt')`);
       const text = await app.evaluate<string>(`document.querySelector('[data-inbox-panel]').innerText`);
       expect(text).toContain("Owner: Theo Brandt");
       expect(text).toContain("Needs Engineering");

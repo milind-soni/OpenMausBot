@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  botCallVoice, clampAppend, commentaryChunks, DEFAULT_LIVE_HISTORY_LIMITS, formatCallDuration, FULL_ANSWER_IN_CHAT,
-  geminiLiveVoice, isBotLiveVoice, joinFragments, LIVE_HISTORY_MIN, LIVE_HISTORY_PROVIDER_CAPS, LIVE_VOICE_OPTIONS,
-  LiveTranscript, liveCallRowText, liveHistoryCaps, resolveLiveHistoryLimits, SpokenLines,
+  botCallVoice, callPauseMs, CALL_PAUSE_MS_CHOICES, CALL_PAUSE_MS_DEFAULT, clampAppend, commentaryChunks, DEFAULT_LIVE_HISTORY_LIMITS,
+  formatCallDuration, FULL_ANSWER_IN_CHAT, geminiLiveVoice, isBotLiveVoice, joinFragments, LIVE_HISTORY_MIN, LIVE_HISTORY_PROVIDER_CAPS,
+  LIVE_VOICE_OPTIONS, LiveTranscript, liveCallRowText, liveHistoryCaps, resolveLiveHistoryLimits, SpokenLines,
 } from "./live-call.ts";
+
+describe("The pause that ends a person's turn in a call", () => {
+  it("keeps the 1.7 s default among the offered choices, and falls back for values this build cannot use", () => {
+    expect(CALL_PAUSE_MS_CHOICES).toContain(CALL_PAUSE_MS_DEFAULT);
+    expect(callPauseMs(CALL_PAUSE_MS_DEFAULT)).toBe(CALL_PAUSE_MS_DEFAULT);
+    expect(callPauseMs(2_500)).toBe(2_500);
+    for (const value of [undefined, null, "2500", 100, 5_001, 1_700.5, Number.NaN]) expect(callPauseMs(value)).toBe(CALL_PAUSE_MS_DEFAULT);
+  });
+});
 
 describe("Live call voices", () => {
   it.each(["nuri", "juni", "flitz", "brise", "sillage", "nira", "harema", "shida", "noeul"])("offers %s as a bot's OpenAI voice without using it for Gemini", (voice) => {

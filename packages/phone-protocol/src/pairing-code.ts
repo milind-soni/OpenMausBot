@@ -65,6 +65,8 @@ export type PairingErrorCode =
   | "pairing_device_limit"
   /** A personal Cloud pairs only its owner's devices. */
   | "cloud_personal"
+  /** A renewal code for a copy of MausBot that this place removed: only a code issued without renewal pairs it again. */
+  | "installation_removed"
   | "pairing_failed";
 
 export const PAIRING_INPUT_PROBLEM_CODE: Record<Exclude<PairingInputProblem, "notACode">, PairingErrorCode> = {

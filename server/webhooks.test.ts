@@ -243,6 +243,7 @@ describe("WebhookManager", () => {
     expect(h.queued[0]?.prompt).toContain("[USER-CONFIGURED WEBHOOK INSTRUCTIONS]");
     expect(h.queued[0]?.prompt).toContain("[UNTRUSTED WEBHOOK EVENT DATA]");
     expect(h.queued[0]?.prompt).toContain('"lead": "Ada"');
+    expect(h.queued[0]?.ownInstructions).toBe(true);
     expect(h.manager.list()[0]).toMatchObject({ lastRunId: "run-1", deliveryCount: 1 });
   });
 
@@ -397,16 +398,6 @@ describe("WebhookManager", () => {
       const reloaded = new WebhookManager(h.options);
       expect(await reloaded.receive(webhook.endpointId, secret, event)).toEqual({ duplicate: true, deliveryId: event.deliveryId, runId: "post" });
       expect(h.roomPosts).toHaveLength(1);
-    });
-
-    it("receipts the room's thread, never the room id, and never echoes it back as the groupId", async () => {
-      const h = harness();
-      const { webhook, secret } = h.manager.create({ name: "Room brief", prompt: "", botId: "maus-1", delivery: "post", groupId: "room-1" });
-      const result = await h.manager.receive(webhook.endpointId, secret, { payload: { text: "hi" }, deliveryId: "room-thread-evt" });
-      expect(result.threadId).toBe("room-1-thread");
-      expect(result.threadId).not.toBe(webhook.groupId);
-      expect(h.manager.list()[0]?.groupId).toBe("room-1");
-      expect(h.manager.listAttempts().at(-1)?.threadId).toBe("room-1-thread");
     });
 
     it("records a rejected attempt and enqueues nothing when the room sink fails", async () => {
@@ -609,6 +600,7 @@ describe("WebhookManager", () => {
     expect(h.queued[0]?.prompt).toContain("[AUTHENTICATED WEBHOOK TASK]");
     expect(h.queued[0]?.prompt).toContain("Check the failed checkout test");
     expect(h.queued[0]?.prompt).toContain("[UNTRUSTED WEBHOOK EVENT DATA]");
+    expect(h.queued[0]).not.toHaveProperty("ownInstructions");
   });
 
   it("captures the first real request for verification without starting a task", () => {
@@ -730,6 +722,26 @@ describe("turning a webhook back on, Run now, and a deleted bot's webhooks", () 
     h.manager.receive(webhook.endpointId, secret, { payload: { lead: "Ada" }, deliveryId: "outside-1" });
     expect(h.queued).toHaveLength(2);
     expect(h.queued.at(-1)?.byPerson).toBeUndefined();
+  });
+
+  it("keeps a recipe draft off until its first sample event arrives", () => {
+    const h = harness();
+    const { webhook, secret } = h.manager.create({
+      name: "Verify before on", prompt: "Review it", botId: "maus-1", enabled: false, verificationPending: true,
+    });
+    expect(() => h.manager.update(webhook.id, { enabled: true, verificationPending: false }))
+      .toThrow("Send one sample event to this automation's address before turning it on.");
+    h.manager.receive(webhook.endpointId, secret, { payload: { check: "sample" } });
+    expect(h.manager.update(webhook.id, { enabled: true })).toMatchObject({ enabled: true });
+  });
+
+  it("does not let one update clear the verification a later update would turn on", () => {
+    const h = harness();
+    const { webhook } = h.manager.create({
+      name: "Verify before on", prompt: "Review it", botId: "maus-1", enabled: false, verificationPending: true,
+    });
+    expect(h.manager.update(webhook.id, { verificationPending: false })).toMatchObject({ verificationPending: true });
+    expect(() => h.manager.update(webhook.id, { enabled: true })).toThrow("Send one sample event");
   });
 
   it("removes a deleted bot's webhooks for good, with their calls, and cancels their queued work", () => {

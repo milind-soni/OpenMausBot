@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RuntimeEvent } from "./contracts.ts";
 import { classifyError } from "./drivers/retry.ts";
 import type { Message } from "./store.ts";
-import { TurnStops, outwardActions, stoppedTurnOutcome, turnEvidence } from "./turn-outcome.ts";
+import { TurnStops, noRecordedWork, outwardActions, stoppedTurnOutcome, turnEvidence } from "./turn-outcome.ts";
 
 const event = (fields: Record<string, unknown>): RuntimeEvent =>
   ({ eventId: "e", provider: "fake", threadId: "t1", createdAt: "", ...fields }) as unknown as RuntimeEvent;
@@ -11,6 +11,27 @@ const STEP_CAP = "Stopped after 64 steps without a final answer. The steps so fa
 
 const tool = (name: string, ok: boolean, turnId = "turn-1"): Message =>
   ({ id: `m-${Math.random()}`, role: "bot", kind: "activity", at: 1, turnId, tool: { name, ok, itemId: `i-${Math.random()}` } }) as Message;
+
+describe("noRecordedWork", () => {
+  const notice: Message = { ...tool("stall", false), tool: { name: "error: engine exited", ok: false } };
+  it("allows the watchdog notice alone", () => {
+    expect(noRecordedWork([notice], 1, notice.id)).toBe(true);
+  });
+
+  it("blocks an earlier failure even with the same error text", () => {
+    expect(noRecordedWork([{ ...notice, id: "earlier" }, notice], 1, notice.id)).toBe(false);
+  });
+
+  it("requires the actual watchdog notice on the current path", () => {
+    expect(noRecordedWork([notice], 1, undefined)).toBe(false);
+    expect(noRecordedWork([], 1, notice.id)).toBe(false);
+  });
+
+  it.each([true, false])("blocks activity without an item ID (ok=%s)", ok => {
+    const action: Message = { ...tool("Bash", ok), tool: { name: "Bash", ok } };
+    expect(noRecordedWork([action, notice], 1, notice.id)).toBe(false);
+  });
+});
 
 describe("TurnStops", () => {
   it("keeps the runtime's error and the step cap's handoff for the turn that failed", () => {

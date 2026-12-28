@@ -71,11 +71,11 @@ describe("German approval cards", () => {
     setLocale("de");
     const { pending } = commandApproval();
 
-    const markup = renderToStaticMarkup(createElement(PendingApprovalPanel, {
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(PendingApprovalPanel, {
       pending,
       count: 3,
       index: 1,
-    }));
+    })));
 
     expect(markup).toContain('aria-label="Ausstehende Freigabe"');
     expect(markup).toContain("Ausstehende Freigabe");
@@ -111,7 +111,7 @@ describe("German approval cards", () => {
     expect(markup).toContain("Ausführung abbrechen");
     expect(markup).toContain("Ablehnen");
     expect(markup).toContain("Immer erlauben");
-    expect(markup).toContain("Einmal erlauben");
+    expect(markup).toContain("Genehmigen");
     expect(markup).toContain("Bei Mochi nicht mehr nach Bash:pnpm test fragen");
   });
 });
@@ -175,18 +175,18 @@ describe("Brazilian Portuguese approval cards", () => {
 
     const markup = renderToStaticMarkup(createElement(ApprovalCard, { message }));
 
-    expect(markup).toContain("Negado");
+    expect(markup).toContain("Recusado");
   });
 
   it("renders the pending approval strip in Brazilian Portuguese", () => {
     setLocale("pt-BR");
     const { pending } = commandApproval();
 
-    const markup = renderToStaticMarkup(createElement(PendingApprovalPanel, {
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(PendingApprovalPanel, {
       pending,
       count: 3,
       index: 1,
-    }));
+    })));
 
     expect(markup).toContain('aria-label="Aprovação pendente"');
     expect(markup).toContain("Aprovação pendente");
@@ -276,9 +276,9 @@ describe("Brazilian Portuguese approval cards", () => {
     ));
 
     expect(markup).toContain("Cancelar sessão");
-    expect(markup).toContain("Negar");
+    expect(markup).toContain("Recusar");
     expect(markup).toContain("Sempre permitir");
-    expect(markup).toContain("Permitir uma vez");
+    expect(markup).toContain("Aprovar");
     expect(markup).toContain("Não perguntar mais a Mochi sobre Bash:pnpm test");
   });
 });

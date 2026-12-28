@@ -95,3 +95,11 @@ test("sessions are independent and errors carry no transcript", () => {
   assert.deepEqual(first({ error: "recognition-error" }), { error: "recognition-error" });
   assert.equal(createSpeechTranscript()({ text: "新しい入力", partial: true }).text, "新しい入力");
 });
+
+test("keeps both parts of a meeting question when Apple starts a second utterance", () => {
+  const transcript = createSpeechTranscript();
+  transcript(utterance("So are there any pending", 0));
+  transcript({ text: "tasks", partial: true });
+  assert.equal(transcript({ ...utterance("tasks for me today", 4), partial: false }).text,
+    "So are there any pending tasks for me today");
+});

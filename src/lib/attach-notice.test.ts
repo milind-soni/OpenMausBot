@@ -33,6 +33,17 @@ describe("attachment notices", () => {
     expect(attachNoticeText([{ kind: "upload-failed", name: "c.pdf", reason: "disk full" }])).toBe("c.pdf: não foi possível enviar. Motivo: disk full");
   });
 
+  it("show a full upload store in the person's language, through intake, with the English kept on the error", async () => {
+    const english = "attachments storage is full (512 MB limit)";
+    const refused = Object.assign(new Error(english), { status: 507, errorKey: "serverError.attachment.storageFull", errorParams: { limit: "512 MB" } });
+    const file = { name: "testes.zip", size: 1, type: "application/zip", text: async () => "" };
+    const out = await intakeFiles([file], { allowImages: false, getPath: () => "", uploadImage: async () => null, uploadFile: async () => { throw refused; } });
+    expect(out.problems).toEqual([{ kind: "upload-failed", name: "testes.zip", reason: english, errorKey: "serverError.attachment.storageFull", errorParams: { limit: "512 MB" } }]);
+    expect(attachNoticeText(out.problems)).toBe(`testes.zip: ${english}`);
+    setLocale("pt-br");
+    expect(attachNoticeText(out.problems)).toBe("testes.zip: não foi possível enviar. Motivo: o armazenamento de anexos está cheio (limite de 512 MB)");
+  });
+
   it("carry an oversized image's limit through intake, keeping the English message on the error", async () => {
     const error = new AttachError("big.png", 10 * 1024 * 1024);
     expect(error).toMatchObject({ message: "big.png exceeds 10 MB", status: 413, problem: { kind: "too-large", name: "big.png", limitMb: 10 } });

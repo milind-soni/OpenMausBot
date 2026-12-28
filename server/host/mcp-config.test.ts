@@ -6,7 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import * as probeModule from "../mcp-probe.ts";
 import { McpOAuthManager } from "../mcp-oauth.ts";
+import { McpOAuthStore } from "../mcp-oauth-store.ts";
 import { listMcpServers, type StoredMcpServer } from "../mcp-registry.ts";
+import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES } from "../../shared/google-mcp.ts";
 import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { startFakeOAuth } from "../testing/fake-oauth-server.ts";
 import { createMcpConfig } from "./mcp-config.ts";
@@ -181,7 +183,8 @@ describe("Test of a signed-in MCP server that refuses the access token it was se
   async function signedIn(options: { rejectRefresh?: boolean; refuseEveryToken?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "mcp-config-refused-"));
     const oauth = await startFakeOAuth({ rejectRefresh: options.rejectRefresh });
-    const mcp = await startFakeHttpMcp({ acceptBearer: (header) => !options.refuseEveryToken && oauth.isValid(header), wwwAuthenticate: oauth.challenge });
+    const ended = new Set<string>();
+    const mcp = await startFakeHttpMcp({ acceptBearer: (header) => !options.refuseEveryToken && !ended.has(header ?? "") && oauth.isValid(header), wwwAuthenticate: oauth.challenge });
     const mcpOAuth = new McpOAuthManager({ file: join(dir, "mcp-oauth.json") });
     const started = await mcpOAuth.start("granola", mcp.url);
     await fetch(started.authorizationUrl!, { redirect: "follow" });
@@ -196,7 +199,21 @@ describe("Test of a signed-in MCP server that refuses the access token it was se
       return "body" in result ? result.body as { ok: boolean; auth?: string } : null;
     };
     const close = async () => { mcpOAuth.dispose(); await mcp.close(); await oauth.close(); rmSync(dir, { recursive: true, force: true }); };
-    return { oauth, mcp, mcpOAuth, test, close };
+    /** A renewal under way brings its token just before the first refusal is reported. */
+    const renewedMeanwhile = () => {
+      const refuse = mcpOAuth.tokenRefused.bind(mcpOAuth);
+      const brought = { bearer: "" };
+      vi.spyOn(mcpOAuth, "tokenRefused").mockImplementationOnce(async (...refusal) => {
+        const record = mcpOAuth.signInRecord("granola", mcp.url)!;
+        const answer = await fetch(record.tokenEndpoint!, { method: "POST", body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: record.tokens!.refresh!, client_id: record.clientId! }) });
+        const fresh = await answer.json() as { access_token: string; refresh_token?: string };
+        mcpOAuth.adopt("granola", mcp.url, { ...record, tokens: { ...record.tokens!, access: fresh.access_token, refresh: fresh.refresh_token ?? record.tokens!.refresh } }, () => true);
+        brought.bearer = `Bearer ${fresh.access_token}`;
+        return refuse(...refusal);
+      });
+      return brought;
+    };
+    return { oauth, mcp, mcpOAuth, test, close, ended, renewedMeanwhile };
   }
 
   it("refreshes the sign-in and passes when the refresh token still works", async () => {
@@ -204,6 +221,27 @@ describe("Test of a signed-in MCP server that refuses the access token it was se
     try {
       expect(await test()).toMatchObject({ ok: true });
       expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in");
+    } finally { await close(); }
+  });
+
+  it("tries the token a renewal under way brought in meanwhile, instead of renewing once more", async () => {
+    const { oauth, test, close, renewedMeanwhile } = await signedIn();
+    try {
+      renewedMeanwhile();
+      expect(await test()).toMatchObject({ ok: true });
+      expect(oauth.counts.refresh, "only the renewal that was under way").toBe(1);
+    } finally { await close(); }
+  });
+
+  it("renews once more before it ends a sign-in whose token from a renewal under way is refused too", async () => {
+    const { oauth, mcp, mcpOAuth, test, close, ended, renewedMeanwhile } = await signedIn();
+    try {
+      const brought = renewedMeanwhile();
+      const withSignIn = mcpOAuth.accessToken.bind(mcpOAuth);
+      vi.spyOn(mcpOAuth, "accessToken").mockImplementation(async (...server) => { ended.add(brought.bearer); return withSignIn(...server); });
+      expect(await test()).toMatchObject({ ok: true });
+      expect(oauth.counts.refresh).toBe(2);
       expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in");
     } finally { await close(); }
   });
@@ -234,6 +272,38 @@ describe("Test of a signed-in MCP server that refuses the access token it was se
       expect(oauth.counts.refresh).toBe(1);
       expect(mcpOAuth.authState("granola", mcp.url)).toBe("needs-sign-in");
     } finally { await close(); }
+  });
+});
+
+describe("a Google sign-in a probe refused", () => {
+  const gmail = GOOGLE_SERVICES.find((service) => service.id === "gmail")!;
+
+  /** A Google sign-in for gmail whose access token is still good here: `sentAt` marks its refresh token as one that went
+   * out then, so a forced renewal waits for an answer that may still arrive instead of asking again. */
+  function googleSignIn(sentAt?: number) {
+    const dir = mkdtempSync(join(tmpdir(), "mcp-config-google-refused-"));
+    const file = join(dir, "mcp-oauth.json");
+    const store = new McpOAuthStore(file);
+    const tokens = { access: "ya29.kept", refresh: "1//refresh", expiresAt: Date.now() + 3_600_000, scope: gmail.scopes.join(" ") };
+    const kept = { state: "signed-in" as const, clientId: "own-app.apps.googleusercontent.com", tokenEndpoint: "https://oauth2.googleapis.com/token", tokens };
+    store.put("google-gmail", { ...kept, url: gmail.url });
+    store.put(GOOGLE_ACCOUNT_KEY, { ...kept, url: GOOGLE_ACCOUNT_URL });
+    if (sentAt !== undefined) store.markSpentRefresh(GOOGLE_ACCOUNT_KEY, tokens.refresh, sentAt);
+    const mcpOAuth = new McpOAuthManager({ file });
+    const { cfg, config } = fixture({ mcpOAuth });
+    cfg.mcpServers = { [gmail.name]: { ...remote(gmail.url), enabled: true } };
+    return { file, config, close: () => { mcpOAuth.dispose(); rmSync(dir, { recursive: true, force: true }); } };
+  }
+
+  it("does not say its app was not made for an agent when the bearer it sent was never renewed", async () => {
+    const { file, config, close } = googleSignIn(Date.now());
+    const probe = vi.spyOn(probeModule, "probeMcpServer").mockResolvedValue({ ok: false, auth: "required" } as never);
+    try {
+      const tested = await config.test("google-gmail", { signal: AbortSignal.timeout(10_000) });
+      expect("body" in tested ? tested.body : null).toMatchObject({ ok: false, auth: "required" });
+      expect(probe, "the refused bearer is the one already held: no renewal was sent").toHaveBeenCalledOnce();
+      expect(new McpOAuthStore(file).get(GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL)?.refused).toBeUndefined();
+    } finally { probe.mockRestore(); await close(); }
   });
 });
 

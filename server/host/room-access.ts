@@ -111,7 +111,7 @@ export function createRoomAccess({ store, privateTo = () => null, lookedAfterBy,
       hasMarker &&
       group.setupCompletedAt == null &&
       group.setupSkippedAt == null &&
-      store.messagesFor(group.threadId).length === 0
+      store.newestMessageId(group.threadId) === undefined
     );
   }
 

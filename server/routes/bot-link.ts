@@ -22,8 +22,9 @@ import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 
 import { createDialers, type Dialer, type Dialers } from "../bot-link/dial.ts";
+import type { LinkGrants } from "../bot-link/link-grants.ts";
 import type { BotLink } from "../bot-link/link.ts";
-import { BOTS_PATH, DIAL_PATH, FILE_PATH, INVITE_MS, LEVEL_HEADER, PAIR_PATH, PROTOCOL_LEVEL, SEEN_MS, STATE_PATH, SYNC_PATH, cloudOriginAllowed, fileWay, levelOf, linkOriginAllowed, peerKey, placeSchema, syncRequest, type PlaceKind } from "../bot-link/protocol.ts";
+import { BOTS_PATH, COMMANDS_PATH, DIAL_PATH, FILE_PATH, INVITE_MS, LEVEL_HEADER, PAIR_PATH, PROTOCOL_LEVEL, SEEN_MS, STATE_PATH, SYNC_PATH, cloudOriginAllowed, fileWay, levelOf, linkOriginAllowed, peerKey, placeSchema, syncRequest, type PlaceKind } from "../bot-link/protocol.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
 import { answerAsleep } from "../cloud-power.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -61,6 +62,8 @@ const dialBody = z.union([
   z.object({ on: z.literal(false) }).strict(),
   z.object({ cloud: z.enum(["asleep", "awake"]), origin, heardMsAgo: z.number().int().nonnegative().max(24 * 60 * 60_000) }).strict(),
 ]);
+/** One place's commands grant here, by its key (`links[].key`, with or without the `s`). */
+const commandsBody = z.object({ peer: z.string().regex(/^s?[0-9a-f]{8}$/u), on: z.boolean() }).strict();
 const KIND_OWED = "send { computer: { id, name }, name, kind: \"computer\" | \"server\" }: say what kind of place is asking.";
 const NOT_OWN = "This place is no longer one person's own, so its links to that person's other places ended.";
 
@@ -116,6 +119,8 @@ export interface BotLinkRouteDeps {
   level?: number;
   /** How a server asks My Cloud to pair it, with the one-time pairing its owner's app got there. */
   fetch?: typeof fetch;
+  /** On a server or a Cloud: which of the person's other places may run commands here. */
+  commands?: LinkGrants;
 }
 
 export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
@@ -204,6 +209,27 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
     return { on: true as const, origin: target.origin, ...(account ? { account } : {}), place: { id: link.identityOf(known.peer) ?? "", name: link.placeName(known.peer) }, online: link.online(known.peer),
       asleep: asking?.asleep === true, needsPairing: asking?.needsPairing === true, ...(parked ? { parkedMsAgo: parked.ms } : {}), ...(answered ? { answeredMsAgo: answered.ms } : {}) };
   };
+  /** The places linked here now whose work a grant decides: a server's or a Cloud's (a computer's runs at the bot's own
+   * level here, grant or not). Never an address or a sign-in. */
+  const grantable = () => { const status = link.status(); return status.on ? status.links.filter((one) => one.kind === "server" || one.kind === "cloud") : []; };
+  const commandsState = (grants: LinkGrants) => ({ places: grantable().map((one) => ({ key: one.key, kind: one.kind, id: one.environmentId, name: one.name, on: grants.granted(one.key) })) });
+  /** On a server or a Cloud: its owner reads and sets which of their other places may run commands here
+   * (link-grants.ts). Security: only the owner's own sign-in, while this place is still theirs alone; only a place linked
+   * here now as a server or a Cloud; turning one on is the person's own act, never a link's or the switch's. */
+  async function commandsAt(req: Parameters<RouteHandler>[0]["req"], res: ServerResponse, method: string, auth: RequestAuth, json: Parameters<RouteHandler>[0]["json"], readBody: Parameters<RouteHandler>[0]["readBody"]) {
+    const grants = deps.commands;
+    if (!grants || (deps.kind !== "server" && deps.kind !== "cloud")) { req.resume(); return json(res, 403, { error: "Only a server or a Cloud of the person's own keeps which places may run commands on it." }); }
+    if (!ownersOwn(auth)) { req.resume(); return json(res, 403, { error: "Only this place's owner, signed in from their own app, can let their other places run commands here." }); }
+    if (!stillOwn()) { req.resume(); return json(res, 403, { error: NOT_OWN }); }
+    if (method === "GET") { req.resume(); return json(res, 200, commandsState(grants)); }
+    if (method !== "PUT") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
+    const body = commandsBody.safeParse(await readBody(req, 4 * 1024));
+    if (!body.success) return json(res, 400, { error: "send { peer, on }" });
+    const peer = body.data.peer.replace(/^s/u, "");
+    if (!grantable().some((one) => one.key === peer)) return json(res, 404, { error: "That place is not linked to this one now, so there is nothing to let it do here." });
+    try { grants.set(peer, body.data.on); } catch { return json(res, 500, { error: "That couldn't be saved on this place. Try again." }); }
+    return json(res, 200, commandsState(grants));
+  }
   /** On a server: its owner's app has it link My Cloud with a one-time pairing, ends that link, or passes on the Admin's
    * word on the Cloud's sleep. The pairing is used here, once, at the address the app named, and must answer as the Cloud
    * the app read there; the sign-in it gives is kept here and never answered. */
@@ -254,9 +280,10 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
   }
 
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
-    if (path !== STATE_PATH && path !== PAIR_PATH && path !== SYNC_PATH && path !== FILE_PATH && path !== BOTS_PATH && path !== DIAL_PATH) return PASS;
+    if (path !== STATE_PATH && path !== PAIR_PATH && path !== SYNC_PATH && path !== FILE_PATH && path !== BOTS_PATH && path !== DIAL_PATH && path !== COMMANDS_PATH) return PASS;
     res.setHeader("cache-control", "no-store");
     if (path === DIAL_PATH) return dial(req, res, method, auth, json, readBody);
+    if (path === COMMANDS_PATH) return commandsAt(req, res, method, auth, json, readBody);
 
     if (path === BOTS_PATH) {
       req.resume();

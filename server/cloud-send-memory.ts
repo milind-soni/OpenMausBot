@@ -12,7 +12,7 @@ import { MEMORY_INDEX, memoryOverview, parseMemoryPath, readMemoryDoc } from "./
 import { adoptLearned, learnedState, type LearnedFact } from "./profile-learned.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { RouteContext } from "./routes/table.ts";
-import { readSectionContext, readSections, sectionContextKey, writeSectionContext } from "./section-context.ts";
+import { ensureSections, readNoteReview, writeNoteReview, readSectionContext, readSections, sectionContextKey, writeSectionContext } from "./section-context.ts";
 import type { BotRecord } from "./store.ts";
 import type { TeamMemory, TeamMemoryEntry } from "./team-memory.ts";
 import { readMemoryFile } from "./workspace.ts";
@@ -84,10 +84,10 @@ export function memoryFiles(botId: string): Array<{ path: string; text: string }
 }
 
 /** Each team's shared context and memory entries; General's too. */
-export function teamsHere(teamMemory: Pick<TeamMemory, "list">): Array<{ section: string; context: string | null; memory: TeamMemoryEntry[] }> {
+export function teamsHere(teamMemory: Pick<TeamMemory, "list">): Array<{ section: string; context: string | null; memory: TeamMemoryEntry[]; review?: boolean }> {
   return ["", ...readSections()].map((section) => ({ section, context: readSectionContext(section)?.text ?? null,
-    memory: teamMemory.list(section).map(({ revision: _revision, ...entry }) => entry) }))
-    .filter((team) => team.context !== null || team.memory.length);
+    memory: teamMemory.list(section).map(({ revision: _revision, ...entry }) => entry), ...(readNoteReview(section) ? { review: true } : {}) }))
+    .filter((team) => team.context !== null || team.memory.length || team.review);
 }
 
 export function journalIds(botId: string): string[] {
@@ -102,7 +102,7 @@ const mergeSchema = z.object({
   files: z.array(fileSchema).max(2_000).optional(),
   journal: z.array(z.record(z.string(), z.unknown())).max(JOURNAL_ROWS).optional(),
   about: z.object({ learned: z.array(learnedSchema).max(500), removed: z.array(z.string().max(400)).max(1_000) }).optional(),
-  teams: z.array(z.object({ section: z.string().max(60), context: z.string().max(24_000).nullable(), memory: z.array(z.unknown()).max(2_000) })).max(200).optional(),
+  teams: z.array(z.object({ section: z.string().max(60), context: z.string().max(24_000).nullable(), memory: z.array(z.unknown()).max(2_000), review: z.boolean().optional() })).max(200).optional(),
 });
 
 /** Merges what arrived into My Cloud's memory; how many files, journal rows, About me lines and team entries changed,
@@ -129,6 +129,7 @@ async function merge(deps: MoveMemoryDeps, body: z.infer<typeof mergeSchema>) {
   }
   for (const team of body.teams ?? []) {
     const section = sectionContextKey(team.section);
+    if (team.review || team.context?.trim() || team.memory.length) ensureSections([section]);
     if (team.context?.trim()) {
       const current = readSectionContext(section)?.text ?? "";
       const next = mergeMemoryText(current, team.context);
@@ -136,6 +137,7 @@ async function merge(deps: MoveMemoryDeps, body: z.infer<typeof mergeSchema>) {
         try { writeSectionContext(section, next); out.teams++; } catch { out.failed.push(`team:${section}`); }
       }
     }
+    if (team.review) writeNoteReview(section, true);
     out.teams += deps.teamMemory.adopt(section, team.memory);
   }
   return out;

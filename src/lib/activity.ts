@@ -82,7 +82,7 @@ export function formatValue(value: unknown): string {
 
 import type { ActivityOutcome, ActivityRow } from "../../shared/activity";
 
-export type { ActivityOutcome, ActivityRow };
+export type { ActivityRow };
 
 export interface ActivityDay {
   label: string;

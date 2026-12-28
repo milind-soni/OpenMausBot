@@ -10,14 +10,20 @@ const names: Record<string, string> = { writer: "Writer" };
 const status = (extra: Partial<BoardItem>, viewer: string | null = "p_me") => workStatus(item(extra), viewer, (id) => names[id]);
 
 describe("a work thread's one status", () => {
-  it("is Up next while it waits for a bot or for what it needs", () => {
+  it("separates ready work from dependencies and only names visible items", () => {
     expect(status({ state: "ready" })).toEqual({ kind: "next", label: "Up next" });
-    expect(status({ state: "waiting", needs: ["t0"] })).toEqual({ kind: "next", label: "Up next" });
+    expect(status({ state: "waiting", needs: ["t0"] })).toEqual({ kind: "next", label: "Waiting for earlier work" });
+    const child = item({ state: "waiting", needs: ["t0"] });
+    const first = item({ threadId: "t0", title: "Approve claims" });
+    const items = new Map([[first.threadId, first]]);
+    expect(workStatus(child, null, () => undefined, items)?.label).toBe("Waiting for Approve claims");
+    first.state = "cancelled";
+    expect(workStatus(child, null, () => undefined, items)).toEqual({ kind: "stopped", label: "Blocked by Approve claims" });
   });
 
   it("is a person's or a department's while it is theirs and no bot holds it", () => {
     expect(status({ state: "ready", forPerson: { key: "p_theo", name: "Theo" } })).toEqual({ kind: "needs", label: "Needs Theo", someoneElse: true });
-    expect(status({ state: "waiting", needs: ["t0"], forPerson: { key: "p_me", name: "Me" } })).toEqual({ kind: "needs", label: "Needs you" });
+    expect(status({ state: "waiting", needs: ["t0"], forPerson: { key: "p_me", name: "Me" } })).toEqual({ kind: "next", label: "Waiting for earlier work" });
     expect(status({ state: "ready", forDepartment: "Engineering" })).toEqual({ kind: "needs", label: "Needs Engineering", someoneElse: true });
     expect(status({ state: "working", forDepartment: "Engineering", holder: { botId: "writer", since: 1 } })).toEqual({ kind: "working", label: "Writer working" });
   });

@@ -1,0 +1,49 @@
+---
+title: GitHub Copilot
+description: Run bots on your GitHub Copilot plan.
+---
+
+If you have a GitHub Copilot plan, your bots can use it. MausBot runs GitHub’s own command-line app, Copilot CLI, with your account.
+
+## Connect your GitHub account
+
+<Steps>
+<Step>
+Open **Settings** → **AI** and press **Set up** next to **GitHub Copilot**. It may be under **More providers**. If Copilot CLI isn’t installed yet, the window helps you with that.
+</Step>
+<Step>
+Press **Sign in to GitHub**. Copy the code, press **Open GitHub sign-in**, and enter it there. You can finish on any device.
+</Step>
+<Step>
+When it says **GitHub Copilot connected**, choose it in the model menu of a chat.
+</Step>
+</Steps>
+
+Already signed in to Copilot or the GitHub CLI (`gh`) in a terminal? MausBot uses that sign-in, and there’s nothing to do.
+
+The steps are the same on MausBot Cloud and on your own server.
+
+## Choose a model
+
+The model menu lists what your plan has. **Copilot Fusion** picks a model for each task, and plans without it have **Auto**. A number after a name, such as 0.33x, is what a message costs in premium requests.
+
+Models you added to Copilot’s own `providers.json` are there too. They work without a GitHub account.
+
+## Good to know
+
+- [Approvals](/docs/bots/approvals) work as they do with Claude. With **Approve for me**, Copilot reviews its own steps and asks you about the ones it isn’t sure of. If your company doesn’t allow that, the bot asks about each step.
+- Copilot’s commands work in a chat: `/review`, `/security-review`, `/research`, `/rubber-duck` and `/init`. So do your Copilot skills, by name.
+- Your settings in Copilot count here as well, such as its sandbox and the addresses it may open. Your company’s rules always do.
+- What is left of your plan this month is under [**AI plan limits**](/docs/providers/usage#see-whats-left-of-your-plan).
+
+## Use another account
+
+Open the same window and press **Switch account**. **Sign out** signs Copilot out in your terminal too. It isn’t there while Copilot uses the GitHub CLI’s sign-in: press **Switch account** to give Copilot a sign-in of its own. Running `gh auth logout` also ends it, but signs you out of `gh` too.
+
+## If something is off
+
+- It says your Copilot CLI is too old: press **Install GitHub Copilot here** in that window, or run `npm install -g @github/copilot`.
+- It says your account has no Copilot plan: [sign up for one](https://github.com/features/copilot), or ask your company for access.
+- A model is missing: your plan doesn’t have it, or your company turned it off.
+- It says the conversation is open in another Copilot client: you opened it in a terminal. Close it there, then send your message again.
+- Your company signs in at an address of its own, such as `acme.ghe.com`: run `copilot login --host https://acme.ghe.com` in a terminal instead.

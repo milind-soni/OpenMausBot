@@ -92,12 +92,12 @@ export function SoulField({
 
   return (
     <div className="block">
-      <div className="mb-1.5 flex items-center justify-between gap-3">
-        <label htmlFor={`bot-soul-${bot.id}`} className={simple ? "text-[12px] text-ink-secondary" : "text-[13px] text-ink-secondary"}>
+      {simple ? <label htmlFor={`bot-soul-${bot.id}`} className="sr-only">{label}</label> : <div className="mb-1.5 flex items-center justify-between gap-3">
+        <label htmlFor={`bot-soul-${bot.id}`} className="text-[13px] text-ink-secondary">
           {label}
         </label>
         <div className="flex items-center gap-1">
-          {!simple && canMigrate && (
+          {canMigrate && (
             <button
               type="button"
               disabled={resolving}
@@ -113,7 +113,7 @@ export function SoulField({
             </button>
           )}
         </div>
-      </div>
+      </div>}
       {info?.drift && (
         <div className="mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-[12px] text-ink">
           <div className="font-medium">{t("botIdentity.soul.externalEdit")}</div>

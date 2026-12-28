@@ -14,10 +14,11 @@ export const CLOUD_OFFER_SOURCE = "update_popup";
 /** How long the window has to be quiet (nothing else on screen, no bot working) before it shows. */
 export const CLOUD_OFFER_IDLE_MS = 4_000;
 
-export type CloudOfferAction = "shown" | "clicked" | "dismissed";
+export type CloudOfferAction = "shown" | "clicked" | "dismissed" | "never";
 
-export function reportCloudOffer(action: CloudOfferAction): void {
-  track("cloud_offer_popup", { action, campaign: CLOUD_OFFER_CAMPAIGN });
+/** `variant`: only where the popup comes back (src/lib/cloud-popup.ts): what MausBot Cloud is, or what the next plan adds. */
+export function reportCloudOffer(action: CloudOfferAction, variant?: "cloud" | "upgrade"): void {
+  track("cloud_offer_popup", { action, campaign: CLOUD_OFFER_CAMPAIGN, ...(variant ? { variant } : {}) });
 }
 
 /** What decides whether this person is offered MausBot Cloud: none of them is the person's own data. */

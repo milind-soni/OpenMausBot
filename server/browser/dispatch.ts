@@ -7,6 +7,7 @@
 import { describePageChange, sanitizeUrl, type PageState } from "../browser-tool-shape.ts";
 import type { CdpBrowser } from "./cdp/browser.ts";
 import type { Download } from "./cdp/downloads.ts";
+import type { PendingDialog } from "./cdp/dialogs.ts";
 import { DriverError, isUnanswered } from "./cdp/errors.ts";
 import { callOnNode, valueInWorld } from "./cdp/evaluate.ts";
 import type { PointerReporter } from "./cdp/actions.ts";
@@ -67,13 +68,15 @@ export interface ToolContext {
 /** A typed address with its scheme: a bare host means https, loopback http. */
 const withScheme = (text: string) => /^[a-z][a-z\d+.-]*:\/\//iu.test(text) ? text : `${/^(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)/iu.test(text) ? "http" : "https"}://${text}`;
 
-/** What a bot passed as an address. */
+/** What a bot passed as an address. A URL with embedded credentials is refused, as the person's own
+ * `personUrl` and every sibling validator do: one shows a trusted host and connects to another. */
 export function agentUrl(raw: string): string {
   const text = raw.trim();
   if (text === "about:blank" || /^data:/iu.test(text)) return text;
   let url: URL;
   try { url = new URL(withScheme(text)); } catch { throw new DriverError("refused", `${text.slice(0, 200)} is not an address the browser can open.`); }
   if (!navigable(url.href)) throw new DriverError("refused", `Only http(s), about:blank and data: addresses open here, not ${url.protocol}.`);
+  if (url.username || url.password) throw new DriverError("refused", "An address with a username or password in it does not open here. Sign in on the page instead.");
   return url.href;
 }
 
@@ -255,6 +258,14 @@ async function readText(tab: Tab, input: ToolInput<"agent_browser_read">): Promi
   return `${part}${more ? `\n… (more text: call again with offset ${offset + part.length})` : ""}`;
 }
 
+/** What the agent reads after answering: the page the dialog came from, so an embedded frame's alert is never taken for the page's. */
+export function dialogAnswerText(accepted: boolean, dialog: Pick<PendingDialog, "type" | "url">): string {
+  const line = `${accepted ? "Accepted" : "Dismissed"} the ${dialog.type} dialog.`;
+  // An address the sanitizer cannot read is left out rather than shown unredacted.
+  const page = dialog.url ? sanitizeUrl(dialog.url) : "";
+  return page ? `${line} It was raised by ${page}.` : line;
+}
+
 function element(input: { ref?: string; selector?: string; x?: number; y?: number }, point = true) {
   const target = targetOf(input, { point });
   if (typeof target === "string") throw new DriverError("invalid-selector", target);
@@ -297,9 +308,11 @@ export async function executeTool(context: ToolContext, call: ToolCall): Promise
       if ((url === undefined) === (action === undefined)) return errorResult("Pass url or action (back, forward or reload), not both.");
       return act(context, tab, async () => {
         const options = { readiness, timeoutMs: remaining(context) };
+        // The address is checked before the page is touched: a refused one must leave an open dialog alone.
+        const target = url === undefined ? null : agentUrl(url);
         const dismissed = await leaving(tab);
-        const result = url !== undefined
-          ? await tab.page.navigate(agentUrl(url), options)
+        const result = target !== null
+          ? await tab.page.navigate(target, options)
           : action === "back" ? await tab.page.back(options) : action === "forward" ? await tab.page.forward(options) : await tab.page.reload(options);
         if (result.signInPrompt) return textResult(signInWait(tab, result.url, result.signInPrompt));
         return textResult(`${dismissed ? `${dismissed} ` : ""}${tab.id} is now at ${sanitizeUrl(result.url) || result.url}${result.status && result.status >= 400 ? ` (HTTP ${result.status})` : ""}. Refs from earlier snapshots do not apply to it; take a snapshot before acting on refs.`);
@@ -318,9 +331,10 @@ export async function executeTool(context: ToolContext, call: ToolCall): Promise
       const read = readsDuringHold(call) && heldRead(context, tab);
       return act(context, tab, async () => {
         if (!read) await tab.page.bringToFront();
-        const going = call.input.url !== undefined && call.input.url.trim() !== "";
-        const dismissed = going ? await leaving(tab) : null;
-        if (going) await tab.page.navigate(agentUrl(call.input.url!), { readiness: "load", timeoutMs: remaining(context) });
+        // Checked before the page is touched, so a refused address leaves an open dialog in place.
+        const target = call.input.url !== undefined && call.input.url.trim() !== "" ? agentUrl(call.input.url) : null;
+        const dismissed = target !== null ? await leaving(tab) : null;
+        if (target !== null) await tab.page.navigate(target, { readiness: "load", timeoutMs: remaining(context) });
         return textResult(`${dismissed ? `${dismissed}\n` : ""}${pageLabel(describe(tab))}\n${await readText(tab, call.input)}`);
       }, { read });
     }
@@ -447,7 +461,7 @@ export async function executeTool(context: ToolContext, call: ToolCall): Promise
       const tab = tabOf(context, call.input.tab);
       if (context.control.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
       const answered = await tab.page.answerDialog({ accept: call.input.accept, ...(call.input.promptText === undefined ? {} : { promptText: call.input.promptText }) });
-      return textResult(`${call.input.accept ? "Accepted" : "Dismissed"} the ${answered.type} dialog.`);
+      return textResult(dialogAnswerText(call.input.accept, answered));
     }
     case "agent_browser_tabs": {
       const { action, url, tab: which } = call.input;

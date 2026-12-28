@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CLOUD_SWATCH_COLORS } from "../../../electron/cloud-list.mjs";
-import type { AddCloudView } from "../../../electron/cloud-rail.mjs";
+import { addCloudView, type AddCloudView } from "../../../electron/cloud-rail.mjs";
 import { addCloudScreen, addCloudStop, SWATCH_COLOR, swatchFill } from "@/lib/cloud-extra";
 import { setLocale } from "@/lib/i18n";
 
@@ -94,6 +94,47 @@ it("sends where the person started with the checkout, when the sheet was opened 
   expect(bridge.start.mock.calls).toEqual([["pro", "Cloud 2", "blue", "app_whats_new_team"]]);
 });
 
+it("its steps are counted with where the person started, and with no source when none was given", async () => {
+  const { track } = await import("@/lib/analytics");
+  await mount({ source: "app_menu" });
+  await click(host.querySelector("[data-plan-buy='pro']"));
+  await click(buttonNamed("Continue to checkout"));
+  expect(vi.mocked(track).mock.calls).toEqual([
+    ["cloud_add_another", { step: "plan", plan: "pro", source: "app_menu" }],
+    ["cloud_add_another", { step: "checkout_opened", plan: "pro", source: "app_menu" }],
+  ]);
+  await act(async () => root?.unmount()); root = null;
+  vi.mocked(track).mockClear();
+  await mount();
+  await click(host.querySelector("[data-plan-buy='pro']"));
+  expect(vi.mocked(track).mock.calls).toEqual([["cloud_add_another", { step: "plan", plan: "pro" }]]);
+});
+
+it("Start a team or Create a team opens at the Team plan while it is sold, with its own tag; Back is the plans; otherwise the plans", async () => {
+  const team = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
+  for (const source of ["app_whats_new_team", "app_team_menu"] as const) {
+    view = base({ offer: { ...OFFER, plans: [...OFFER.plans, team] } });
+    bridge.start.mockClear();
+    await mount({ source });
+    const name = host.querySelector("[data-cloud-add='extra-name']");
+    expect(name?.textContent, source).toContain("Team · $40/month + tax");
+    expect(name?.textContent, "Team's own trial, as its card says it").toContain("Free for 3 days, then $40/month + tax");
+    expect(name?.textContent).not.toContain("today");
+    await click(buttonNamed("Continue to checkout"));
+    expect(bridge.start.mock.calls).toEqual([["team", "Cloud 2", "blue", source]]);
+    await act(async () => root?.unmount()); root = null;
+  }
+  view = base({ offer: { ...OFFER, plans: [...OFFER.plans, team] } });
+  await mount({ source: "app_team_menu" });
+  await click(buttonNamed("Plans"));
+  expect(host.querySelector("[data-plan-buy='team']"), "Plans goes back to every plan").toBeTruthy();
+  await act(async () => root?.unmount()); root = null;
+  view = base({ offer: { ...OFFER, plans: [...OFFER.plans, team] } });
+  await mount({ source: "app_settings" });
+  expect(host.querySelector("[data-cloud-add='extra-name']"), "anywhere else, the plans").toBeNull();
+  expect(host.querySelector("[data-plan-buy='team']")).toBeTruthy();
+});
+
 it("another Cloud's checkout still open: the sheet follows that one, with its page to reopen, and sign-ups closed is said calmly", async () => {
   await mount();
   await click(host.querySelector("[data-plan-buy='pro']"));
@@ -134,4 +175,63 @@ it("the Admin refusing to add (its cap) is the calm one-Cloud word; no Cloud of 
   view = base({ hasCloud: false });
   const done = await mount();
   expect(done.first).toBe(1);
+});
+
+it("the Team step says what adding it charges today, by the Admin's word for this account; an older Admin's says neither; other plans as before", async () => {
+  const team = { tier: "team", label: "Team", amount: 4000 };
+  // As main builds the sheet's view: the session (its Cloud, its list, and what adding a team plan starts) and the offer it has.
+  const viewOf = (addCloud: object | null, plans: object[]) => addCloudView({ status: "connected", account: { id: "acct-1" }, machine: { status: "ready", origin: "https://omb-u-1.fly.dev" },
+    clouds: [{ id: "c-home", name: "My Cloud", color: null, role: "owner", tier: "pro", status: "ready", origin: "https://omb-u-1.fly.dev", primary: true }], ...(addCloud ? { addCloud } : {}) },
+  { recommended: "pro", plans: plans as never });
+  const step = async (next: AddCloudView, source: "app_team_menu" | null = "app_team_menu", tier = "team") => {
+    if (root) { await act(async () => root?.unmount()); root = null; }
+    view = next;
+    await mount(source ? { source } : {});
+    if (!source) await click(host.querySelector(`[data-plan-buy='${tier}']`));
+    return host.querySelector("[data-cloud-add='extra-name']")?.textContent ?? "";
+  };
+  // (a) A first team's trial for this person: free today, as the checkout starts it.
+  const eligible = await step(viewOf({ canAdd: true, trialDays: { team: 1 } }, [...OFFER.plans, team]));
+  expect(eligible).toContain("Free for 1 day, then $40/month + tax");
+  expect(eligible).not.toContain("today");
+  // (b) Their team's trial used, or the Admin's team trial off: charged today.
+  const used = await step(viewOf({ canAdd: true, trialDays: { team: 0 } }, [...OFFER.plans, team]));
+  expect(used).toContain("$40 + tax today, then each month");
+  expect(used).not.toContain("Free for");
+  // (c) A Cloud that ended: its session's offer is a first Cloud's (7 days on every plan), but adding one starts none.
+  const endedView = viewOf({ canAdd: true, trialDays: { team: 0 } }, [...OFFER.plans, { ...team, trialDays: 7 }].map(plan => ({ ...plan, trialDays: 7 })));
+  const ended = await step(endedView);
+  expect(ended).toContain("$40 + tax today, then each month");
+  expect(ended).not.toContain("Free for");
+  // Its Pro card, too, says today's charge: the Admin gives a Cloud added beside one no trial on a plan of one's own.
+  await act(async () => root?.unmount()); root = null;
+  view = endedView;
+  await mount();
+  expect(host.querySelector("[data-cloud-add='offer']"), "no trial on this sheet").toBeTruthy();
+  const proCard = host.querySelector("[data-plan='pro']")?.textContent ?? "";
+  expect(proCard).toContain("$49 + tax today, then each month");
+  expect(proCard).not.toMatch(/Free for|Start free trial/);
+  // An older Admin says nothing: the plan and its monthly price only, no trial and no charge today.
+  for (const plans of [[...OFFER.plans, team], [...OFFER.plans, { ...team, trialDays: 1 }]]) {
+    const older = await step(viewOf(null, plans));
+    expect(older).toContain("Team · $40/month + tax");
+    expect(older).not.toMatch(/Free for|today/);
+  }
+  // From the plans: Team's card says the same as its step; an older Admin's card says neither.
+  view = viewOf({ canAdd: true, trialDays: { team: 1 } }, [...OFFER.plans, team]);
+  await act(async () => root?.unmount()); root = null;
+  await mount();
+  const card = () => host.querySelector("[data-plan='team']")?.textContent ?? "";
+  expect(card()).toContain("Free for 1 day, then $40/month + tax");
+  await act(async () => root?.unmount()); root = null;
+  view = viewOf(null, [...OFFER.plans, team]);
+  await mount();
+  expect(card()).not.toMatch(/Free for|today/);
+  expect(card()).toContain("Get Team");
+  // A plan of one's own has no trial on another Cloud, whatever the Admin or the offer says: charged today, as before.
+  for (const addCloud of [{ canAdd: true, trialDays: { team: 1 } }, null]) {
+    const pro = await step(viewOf(addCloud, [...OFFER.plans.map(plan => ({ ...plan, trialDays: 7 })), team]), null, "pro");
+    expect(pro).toContain("$49 + tax today, then each month");
+    expect(pro).not.toContain("Free for");
+  }
 });

@@ -4,9 +4,10 @@ import type { ServerResponse } from "node:http";
 
 import type { Audience } from "../audience.ts";
 import type { InstanceConfigMap, ProviderSnapshot } from "../contracts.ts";
-import { engineLimitsFor, type EngineLimitInstance } from "../engine-limits.ts";
+import { accountReadableFrom, engineLimitsFor, type EngineLimitInstance } from "../engine-limits.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import type { PlanAccount, PlanUsageReport } from "../plan-usage.ts";
+import { livePlanAccounts } from "../plan-usage-cache.ts";
 import { planAccountsFromInstances } from "../plan-usage.ts";
 import { PASS } from "./table.ts";
 
@@ -37,9 +38,24 @@ export function createEngineLimitsRoutes(deps: EngineLimitsDeps) {
   return async (ctx: EngineLimitsContext): Promise<typeof PASS | void> => {
     if (ctx.method !== "GET" || ctx.path !== LIMITS) return PASS;
     if (deps.guestDriven(ctx.threadId)) return void ctx.json(ctx.res, 403, { error: ENGINE_LIMITS_GUEST });
-    const configs = deps.configs();
-    const report = await deps.load(planAccountsFromInstances(configs)).catch(() => null);
-    const accounts = engineLimitsFor({ instances: deps.instances(), configs, status: deps.status, report, turn: deps.audienceOf(ctx.threadId), dataDir: deps.dataDir });
+    const eligible = livePlanAccounts(() => {
+      if (deps.guestDriven(ctx.threadId)) return [];
+      const configs = deps.configs();
+      const turn = deps.audienceOf(ctx.threadId);
+      const instances = deps.instances();
+      return planAccountsFromInstances(configs).filter(({ id, driver }) => {
+        if (!accountReadableFrom(configs[id], turn, deps.dataDir)) return false;
+        if (driver !== "grok") return true;
+        const snapshot = deps.status(id);
+        return instances.some(instance => instance.instanceId === id && instance.enabled && instance.driverKind === "grokAgent")
+          && snapshot?.state === "available" && snapshot.authenticated !== false && snapshot.billing !== "local" && snapshot.billing !== "metered";
+      });
+    });
+    const report = await deps.load(eligible).catch(() => null);
+    if (deps.guestDriven(ctx.threadId)) return void ctx.json(ctx.res, 403, { error: ENGINE_LIMITS_GUEST });
+    const changed = new Set(eligible.filter(account => account.stillCurrent && !account.stillCurrent()).map(account => account.id));
+    const accounts = engineLimitsFor({ instances: deps.instances(), configs: deps.configs(), status: deps.status, report, changed,
+      turn: deps.audienceOf(ctx.threadId), dataDir: deps.dataDir });
     return void ctx.json(ctx.res, 200, { text: JSON.stringify({ accounts }) });
   };
 }

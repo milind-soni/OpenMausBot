@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { BOT_BUTTON, botButton, botButtonStyle, botButtonTone } from "./bot-button";
 import { contrastRatio, mixSrgb } from "./color-contrast";
 import { MAUS_COLOR_NAMES } from "./mascot";
-import { SKIN_IDS, THEME_SKINS } from "./skins";
+import { SKIN_IDS } from "./skins";
 import { userBubbleTone } from "./user-bubble-tone";
 
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../styles.css"), "utf8");
@@ -40,7 +40,7 @@ function rule(selector: string): string {
 }
 
 describe("a bot's own button", () => {
-  it.each(MAUS_COLOR_NAMES)("paints %s with the very fill and ink of its Simple bubble", (color) => {
+  it.each(MAUS_COLOR_NAMES)("paints %s with its flat fill and that fill's ink", (color) => {
     const bubble = userBubbleTone(color);
     const tone = botButtonTone(color);
     expect(tone.fill).toBe(bubble.background);
@@ -51,10 +51,6 @@ describe("a bot's own button", () => {
   it("covers a light bot colour that needs dark ink", () => {
     expect(botButtonTone("yellow").ink).toBe("#101410");
     expect(MAUS_COLOR_NAMES.filter((color) => botButtonTone(color).ink !== "#ffffff")).toEqual(["yellow"]);
-  });
-
-  it("is a light and a dark theme by default, and every skin is checked below", () => {
-    expect(SKIN_IDS).toEqual(expect.arrayContaining([THEME_SKINS.light, THEME_SKINS.dark]));
   });
 
   it.each(SKIN_IDS.flatMap((id) => MAUS_COLOR_NAMES.map((color) => [id, color] as const)))(

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronLeft, Search, UserPlus } from "lucide-react";
 
-import { sharedLevel, type BotAccess } from "../../../shared/bot-access";
+import { GRANTED_LEVELS, higherLevel, levelRank, sharedLevel, type BotAccess, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
+import type { DepartmentMetaSnapshot } from "../../../shared/departments";
+import { QuietMenu, choiceItem } from "./ShareControls";
 import { botOwner } from "../../../shared/bot-owner";
 import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
@@ -27,7 +29,17 @@ const LIST = "flex flex-col divide-y divide-hairline/30 overflow-hidden rounded-
 export const sharedBots = (bots: readonly Bot[]): Bot[] =>
   bots.filter((bot) => !bot.hidden && !bot.defaultBot?.person).sort((a, b) => a.name.localeCompare(b.name));
 
-const hasAccess = (bot: Bot, email: string): boolean => botOwner(bot) === email || sharedLevel(accessOfBot(bot), email) !== "none";
+type Members = DepartmentMetaSnapshot["members"];
+
+function departmentGrant(bot: Bot, email: string, members: Members): BotAccessLevel {
+  if (!bot.section || bot.defaultBot) return "none";
+  const roster = members?.[bot.section.trim()] ?? [];
+  const matches = roster.filter(entry => entry.email?.trim().toLowerCase() === email);
+  return matches.some(entry => entry.lead) ? "edit" : matches.length ? "chat" : "none";
+}
+
+const hasAccess = (bot: Bot, email: string, members: Members) =>
+  botOwner(bot) === email || sharedLevel(accessOfBot(bot), email) !== "none" || departmentGrant(bot, email, members) !== "none";
 
 const ownerLine = (bot: Bot, team: TeamPeople): string => {
   const owner = ownerOf(bot, team);
@@ -36,9 +48,8 @@ const ownerLine = (bot: Bot, team: TeamPeople): string => {
 
 const includes = (wanted: string, ...parts: Array<string | undefined>): boolean => parts.some((part) => part?.toLowerCase().includes(wanted));
 
-/** Settings → Bot access on a team, for its admins: the team's bots, or its people, each opening what can change there.
- * A person's stored level stays as it is; the page shows who is added and lets them be removed. */
 export function AccessOverview() {
+  const membersByDepartment = useStoreSelector(s => s.departmentMeta?.members);
   const allBots = useStoreSelector((s) => s.bots);
   const team = useTeamPeople();
   const teamName = useTeamName();
@@ -77,10 +88,10 @@ export function AccessOverview() {
   return (
     <div ref={rootRef} className="flex min-w-0 flex-col gap-3" data-access-overview>
       {person ? (
-        <PersonBots person={person} bots={bots.filter((bot) => hasAccess(bot, person.email))} team={team} teamName={teamName} apply={apply}
+        <PersonBots person={person} bots={bots.filter((bot) => hasAccess(bot, person.email, membersByDepartment))} team={team} teamName={teamName} apply={apply}
           onBack={() => { cameFrom.current = person.email; setPersonEmail(null); }} />
       ) : <>
-        <p className="ps-4 text-[13px] leading-relaxed text-ink-secondary">{t("botAccess.overview.introUse", { team: teamName })}</p>
+        <p className="ps-4 text-[13px] leading-relaxed text-ink-secondary">{t("botAccess.overview.introUse", { team: teamName })} {t("botAccess.overview.ownBot")}</p>
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[180px] flex-1">
             <Search size={14} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-ink-secondary" />
@@ -155,12 +166,13 @@ function NoPeople() {
 }
 
 function PeopleList({ people, anyPeople, bots, onOpen }: { people: TeamPerson[]; anyPeople: boolean; bots: Bot[]; onOpen: (email: string) => void }) {
+  const members = useStoreSelector(s => s.departmentMeta?.members);
   if (!anyPeople) return <NoPeople />;
   if (!people.length) return <p className="text-[13px] text-ink-secondary">{t("botAccess.noMatch")}</p>;
   return (
     <ul className={LIST}>
       {people.map((person) => {
-        const count = bots.filter((bot) => hasAccess(bot, person.email)).length;
+        const count = bots.filter((bot) => hasAccess(bot, person.email, members)).length;
         return (
           <li key={person.email} className="min-w-0">
             <button type="button" data-access-person={person.email} onClick={() => onOpen(person.email)} className={cn(ROW, "hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06] focus-visible:outline-none")}>
@@ -211,20 +223,41 @@ function PersonBotRow({ bot, person, team, teamName, apply }: {
   const access = accessOfBot(bot);
   const owns = botOwner(bot) === person.email;
   const own = access.people[person.email];
-  const level = sharedLevel(access, person.email);
+  const members = useStoreSelector(s => s.departmentMeta?.members);
+  const department = departmentGrant(bot, person.email, members);
+  const cleared = withPerson(access, person.email, null);
+  const inherited = higherLevel(sharedLevel(cleared, person.email), department);
+  const level = higherLevel(inherited, own ?? "none");
+  const label = (value: GrantedLevel) => t(value === "edit" ? "botAccess.editShare" : value === "chat" ? "botAccess.chat" : "botAccess.view");
+  const [busy, setBusy] = useState(false);
+  const grant = async (value: GrantedLevel | null) => {
+    if (busy || value === own || !team.admin || bot.yourAccess !== "edit" || owns) return;
+    setBusy(true);
+    try {
+      await apply(bot, value ? withPerson(access, person.email, value) : cleared,
+        t(!value && inherited === "none" ? "botAccess.overview.toastRemoved" : "botAccess.updated", { bot: bot.name, name: person.name }));
+    } finally { setBusy(false); }
+  };
+  const choices = GRANTED_LEVELS.filter(value => levelRank(value) > levelRank(inherited))
+    .map(value => choiceItem(value, label(value), value === level, () => void grant(value), { disabled: busy }));
+  if (inherited !== "none" && (own || choices.length)) {
+    choices.unshift(choiceItem("default", t("botAccess.useDefault", { level: label(inherited) }),
+      !own, () => void grant(null), { disabled: busy || !own }));
+  } else if (own) {
+    choices.push(choiceItem("remove", t("botAccess.remove"), false, () => void grant(null), { disabled: busy, separatorBefore: true }));
+  }
   return (
     <li className={ROW} data-access-person-bot={bot.id}>
       <BotAvatar bot={bot} size={32} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[14px] leading-[18px] text-ink">{bot.name}</span>
-        <span className="block truncate text-[12px] leading-4 text-ink-secondary">{!own && !owns && level === access.everyone ? t("botAccess.everyoneUse", { team: teamName }) : ownerLine(bot, team)}</span>
+        <span className="block truncate text-[12px] leading-4 text-ink-secondary">{!owns && department !== "none" && department === level ? bot.section : !owns && level === access.everyone ? t("botAccess.everyoneUse", { team: teamName }) : ownerLine(bot, team)}</span>
       </span>
       <span className="min-w-0 shrink-0 text-[13px] text-ink-secondary">
-        {owns ? <span className="px-2">{t("lookedAfter.owner")}</span> : own ? (
-          <button type="button" data-access-remove={bot.id} aria-label={t("botAccess.overview.removeFrom", { name: person.name, bot: bot.name })}
-            onClick={() => void apply(bot, withPerson(access, person.email, null), t("botAccess.overview.toastRemoved", { name: person.name, bot: bot.name }))}
-            className="rounded-md px-2 py-1 hover:bg-ink/[0.06] hover:text-ink">{t("botAccess.remove")}</button>
-        ) : null}
+        {owns ? <span className="px-2">{t("lookedAfter.owner")}</span> : level === "none" ? null :
+          choices.length && team.admin && bot.yourAccess === "edit" ?
+            <QuietMenu label={t("botAccess.grantFor", { name: person.name, bot: bot.name })} shown={label(level)} items={choices} /> :
+            <span className="px-2">{label(level)}</span>}
       </span>
     </li>
   );

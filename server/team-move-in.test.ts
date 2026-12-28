@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { personKey } from "./person-key.ts";
 import type { RequestAuth } from "./request-auth.ts";
+import { RoutineScheduleError } from "./routine-schedules.ts";
 import { PASS, type RouteContext } from "./routes/table.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { createTeamMoveIn, moveInBot, moveInRefusal, type TeamMoveInDeps } from "./team-move-in.ts";
@@ -96,6 +97,23 @@ describe("beginning a move-in", () => {
     expect((await call(plain.moveIn.routes, "POST", "/api/team-move-in", session(), { v: 1, bot: { id: "fresh-0003", name: "Quill" } })).answer?.body.name).toBe("Quill");
   });
 
+  it("follows the team's rule on who makes bots, and still finishes a move whose bot is already here", async () => {
+    const refused = { error: "Only admins of Acme can make bots. Ask Ada to make one for you.", code: "team_rule" as const, rule: "makeBots" as const };
+    const { moveIn, issued, bots } = setup({ makeRefusal: () => refused });
+    const begin = () => call(moveIn.routes, "POST", "/api/team-move-in", session(), { v: 1, bot: { id: SCOUT, name: "Scout" } });
+    expect((await begin()).answer).toEqual({ status: 403, body: refused });
+    expect([issued, moveIn.list()]).toEqual([[], {}]);
+    let held = false;
+    const later = setup({ makeRefusal: () => (held ? refused : null) });
+    const again = () => call(later.moveIn.routes, "POST", "/api/team-move-in", session(), { v: 1, bot: { id: SCOUT, name: "Scout" } });
+    expect((await again()).answer?.status).toBe(200);
+    held = true;
+    expect((await again()).answer?.status, "begun, but its bot was never made").toBe(403);
+    later.bots.push({ id: SCOUT, name: "Scout", threadId: "scout-main" });
+    expect((await again()).answer?.status).toBe(200);
+    expect(bots.some((bot) => bot.id === SCOUT)).toBe(false);
+  });
+
   it("refuses a bot the team already has, one someone else is moving, a sign-in that is not a member's own, and says done once it arrived", async () => {
     const { moveIn } = setup();
     expect((await call(moveIn.routes, "POST", "/api/team-move-in", session(), { v: 1, bot: { id: OTHER, name: "Inbox" } })).answer).toEqual({ status: 409, body: { error: "Acme already has this bot." } });
@@ -111,8 +129,8 @@ describe("beginning a move-in", () => {
 });
 
 describe("what a move-in may write", () => {
-  async function moving() {
-    const made = setup();
+  async function moving(over: Partial<TeamMoveInDeps> = {}) {
+    const made = setup(over);
     await call(made.moveIn.routes, "POST", "/api/team-move-in", session(), { v: 1, bot: { id: SCOUT, name: "Scout", threadId: "my-main" }, label: "Ada" });
     made.bots.push({ id: SCOUT, name: "Scout (Ada)", threadId: `${SCOUT}-teammain` });
     return made;
@@ -208,6 +226,19 @@ describe("what a move-in may write", () => {
     expect(moveIn.owner(moveInSession())).toBeNull();
     expect(moveIn.scope(moveInSession())).toBeNull();
     expect((await call(moveIn.routes, "POST", `/api/team-move-in/${OTHER}/done`, moveInSession(), { v: 1, on: [] })).answer?.status).toBe(403);
+  });
+
+  it("still ends when the time of one of its routines can't come here, and leaves that one off", async () => {
+    const all = [{ id: "r-reset", botId: SCOUT, enabled: false }, { id: "r-daily", botId: SCOUT, enabled: false }];
+    const { moveIn, revoked } = await moving({ routines: () => ({ listRoutines: () => all as never, update: (id: string, patch: { enabled?: boolean }) => {
+      if (id === "r-reset") throw new RoutineScheduleError("Choose a time instead.");
+      return Object.assign(all.find((routine) => routine.id === id)!, patch) as never;
+    } }) });
+    const done = await call(moveIn.routes, "POST", `/api/team-move-in/${SCOUT}/done`, moveInSession(), { v: 1, on: ["routine:r-reset", "routine:r-daily"] });
+    expect(done.answer).toEqual({ status: 200, body: { v: 1, switched: 1 } });
+    expect(all.map((routine) => routine.enabled)).toEqual([false, true]);
+    expect(moveIn.list()[SCOUT]?.state).toBe("done");
+    expect(revoked).toEqual([SCOUT]);
   });
 
   it("names the mover as the lines and routines that arrive name them, and keeps reads to its bot", async () => {

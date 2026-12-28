@@ -1,0 +1,76 @@
+---
+title: Private desktop
+description: A separate desktop on your computer that a bot can use freely.
+---
+
+A private desktop is a second desktop inside your computer: Linux, with its own browser, apps and files. A bot can install things, click around and make a mess there while you keep working. It sees only the folders you share with it.
+
+<Prompt to="Dev" face="dev">On your desktop, open our sign-up page in a browser window the size of a phone. Fill it in with made-up details and send me a picture of anything that looks broken.</Prompt>
+
+<Shot name="computer-panel" alt="Dev’s private desktop open beside the chat, with a sign-up page on it" />
+
+## Set it up
+
+You need a free app to run the desktop in, and up to 4 GB of memory while it’s on.
+
+<Steps>
+<Step>
+Install Podman and start it. Docker works too, but Docker Desktop may need a paid license in larger companies.
+
+<Tabs items={['Mac', 'Windows', 'Linux']}>
+<Tab value="Mac">
+
+```bash
+brew install podman
+podman machine init
+podman machine start
+```
+
+</Tab>
+<Tab value="Windows">
+
+```powershell
+winget install -e --id RedHat.Podman-Desktop
+```
+
+</Tab>
+<Tab value="Linux">
+Install Podman or Docker Engine from your system’s packages, and start it.
+</Tab>
+</Tabs>
+</Step>
+<Step>
+Turn on [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced). Open **Settings** → **Desktops & browser**, and next to **Private desktops** press **Set up**. MausBot checks each step for you.
+</Step>
+<Step>
+Press **Details**, then **Prepare Cua desktop**. This downloads and builds the desktop, once. Then press **Start the private desktop**.
+</Step>
+<Step>
+In the bot’s settings, open **Where Dev works** and choose **Private desktop**.
+</Step>
+</Steps>
+
+An unused desktop stops after 8 hours. It starts again with its files and apps when a bot needs it.
+
+## Give each bot its own
+
+All your bots share one desktop and take turns. For a desktop each, set **Isolation** to **Per bot** in the same window. **Maximum per-bot desktops** starts at 2 and goes up to 8. Each one uses its own memory.
+
+## Move files in and out
+
+To get a file out, ask for it. The bot attaches it to the chat.
+
+To let a bot work in a folder of yours, open **Where Dev works** and add it under **Shared folders**. The bot can read the folder. **Allow edits** also lets it change and delete files there. This needs Docker and **Per bot**, and it has to be done before the bot’s desktop is first made.
+
+## Start over
+
+Under **Desktops & browser** → **Desktop details**, delete the desktop. The next one keeps the bot’s own folder and its website sign-ins. Apps it installed are gone.
+
+## If it won’t start
+
+| What you see | What to do |
+|---|---|
+| “No container app is running” | Open Podman or Docker, wait until it has started, then press **Check again**. |
+| “The private desktop is out of date” | Press **Delete and recreate**. |
+| A bot can’t use `sudo` on Linux | Use Podman without root. Docker Engine doesn’t allow it. |
+| MausBot runs in Docker on a server | Private desktops don’t work there. Use a [cloud desktop](/docs/computers/cloud-desktop). |

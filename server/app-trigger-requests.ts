@@ -39,6 +39,7 @@ const filterSchema = z.object({
   text: z.string().trim().max(200).optional(),
 }).strict();
 const definitionSchema = z.object({
+  automationId: z.string().uuid().optional(),
   name: z.string().trim().min(1, "An automation needs a name").max(80),
   instructions: z.string().trim().max(20_000).default(""),
   app: z.string().trim().min(1).max(80),
@@ -84,7 +85,8 @@ export function appWhenText(trigger: Described): string {
 }
 
 /** What the card and the tool result say it does; the app shows its own translated sentence. */
-export function appTriggerSentence(trigger: Described & Pick<AppTrigger, "prompt">, botName: string): string {
+export function appTriggerSentence(trigger: Described & Pick<AppTrigger, "prompt" | "automationId">, botName: string): string {
+  if (trigger.automationId) return appWhenText(trigger) + " → " + trigger.automationId;
   const instructions = redactSecretsInText(trigger.prompt).trim();
   return `${appWhenText(trigger)}, ${botName} ${instructions ? `follows: ${instructions.slice(0, 400)}` : "reviews the event"}`;
 }

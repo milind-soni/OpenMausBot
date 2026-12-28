@@ -1,8 +1,9 @@
 // Where the enterprise licence comes from: `<data>/license.key`, OMB_LICENSE_KEY, and `<data>/license.last-good` (the
 // last licence this server accepted, so a restart with a broken or missing file keeps a licence still in its paid period).
-// A pasted licence and one the MausBot connector refreshes land in license.key and take effect without a restart: on a
-// server install the file is checked once a minute (size, change time, inode; never its folder, where the databases
-// write constantly) and read every hour. Reading never throws or hangs; which licence wins is decided in enterprise.ts.
+// A pasted licence and one the MausBot connector refreshes land in license.key; one automatic renewal fetches
+// (enterprise/server/renewal.ts) is kept in license.last-good alone, and license.key stays as it was installed. All take
+// effect without a restart: on a server install license.key is checked once a minute (size, change time, inode; never its
+// folder, where the databases write constantly) and everything is read every hour. Reading never throws or hangs; which licence wins is decided in enterprise.ts.
 import { constants } from "node:fs";
 import { open, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,6 +13,8 @@ import { installKind } from "./update-check.ts";
 
 export const LICENSE_FILE = "license.key";
 export const LAST_GOOD_FILE = "license.last-good";
+/** Automatic renewal's state between restarts (when it last asked and heard back; never a licence). */
+export const RENEWAL_FILE = "license.renewal";
 export const LICENSE_REREAD_MS = 60 * 60_000;
 /** How often the file's size, change time and inode are compared: one stat a minute. */
 export const LICENSE_CHECK_MS = 60_000;
@@ -87,9 +90,15 @@ export async function readLicenseFile(dataDir: string, name: string = LICENSE_FI
 
 /** Keeps the licence just accepted, replaced in one step (a temporary file, then a rename), readable by this user only. */
 export async function writeLastGood(dataDir: string, key: string): Promise<void> {
-  const path = licenseFilePath(dataDir, LAST_GOOD_FILE);
   const kept = await readLicenseFile(dataDir, LAST_GOOD_FILE);
   if (kept.state === "present" && kept.key === key) return;
+  await writeLicenseFile(dataDir, key, LAST_GOOD_FILE);
+}
+
+/** Writes `name` (license.key by default) in the data folder in one step (a temporary file, then a rename), readable by this
+ * user only: a reader never sees half a file. */
+export async function writeLicenseFile(dataDir: string, key: string, name: string = LICENSE_FILE): Promise<void> {
+  const path = licenseFilePath(dataDir, name);
   const temporary = `${path}.${process.pid}.tmp`;
   try {
     await writeFile(temporary, `${key}\n`, { mode: 0o600 });

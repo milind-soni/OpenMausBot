@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { cloudRequestSignature } from "./cloud-home.ts";
 import {
-  CLOUD_IDLE_ACTIVITY_MS, CLOUD_IDLE_AWAKE_MS, CLOUD_IDLE_WORK_MS, CLOUD_POWER_PATH, CLOUD_POWER_SLEEP_PATH, CLOUD_SLEEP_PENDING_MS,
+  CLOUD_IDLE_ACTIVITY_MS, CLOUD_IDLE_AWAKE_MS, CLOUD_IDLE_WORK_MS, CLOUD_POWER_PATH, CLOUD_POWER_SLEEP_PATH, CLOUD_PROBE_HEADER, CLOUD_SLEEP_PENDING_MS,
   countsAsActivity, createCloudPower, wakeCode, wokeFromSleep, WOKE_BY_MS, type CloudPowerProbes,
 } from "./cloud-power.ts";
 import { createCloudSignedRoutes } from "./routes/cloud-signed.ts";
@@ -68,6 +68,15 @@ describe("telling the Admin it woke", () => {
     fromSleep.jump(10 * 60_000);
     fromSleep.power.arrived("/api/events", {});
     expect(requests).toEqual([START + 1_200]);
+    // The provider's own check by address is not what a boot from a stopped sleep was waiting for.
+    const afterProbe: number[] = [];
+    const probed = home({}, undefined, true, (at) => afterProbe.push(at));
+    probed.jump(800);
+    probed.power.arrived("/api/health", { [CLOUD_PROBE_HEADER]: "address" });
+    expect(afterProbe).toEqual([]);
+    probed.jump(400);
+    probed.power.arrived("/api/events", {});
+    expect(afterProbe).toEqual([START + 1_200]);
   });
 });
 
@@ -198,6 +207,35 @@ describe("what woke the home", () => {
     h.pass(WOKE_BY_MS + 5_000);
     h.power.arrived("/api/bots", {});
     expect(h.power.report().wokeBy).toBeNull();
+  });
+
+  it("leaves out the health check that reached the edge by address: it comes every few seconds, whatever woke the home", () => {
+    const probe = { [CLOUD_PROBE_HEADER]: "address" };
+    const h = home();
+    h.power.arrived("/api/health", probe);
+    h.pass(5_000);
+    h.power.arrived("/api/health", { [CLOUD_PROBE_HEADER]: ["address"] });
+    expect(h.power.report().wokeBy, "a probe never takes the first request's place").toBeNull();
+    h.power.arrived("/api/bots", {});
+    expect(h.power.report().wokeBy).toEqual({ by: "api", background: false });
+    // Resumed with only probes reaching it in the window: nothing is named, and the Admin records an unknown wake.
+    h.pass(CLOUD_IDLE_AWAKE_MS);
+    h.jump(3600_000);
+    h.power.arrived("/api/health", probe);
+    expect(h.power.report(), "a probe still notices the resume").toMatchObject({ wokeAt: h.now(), wokeBy: null });
+    h.pass(15_000);
+    h.power.arrived("/api/health", probe);
+    h.pass(WOKE_BY_MS);
+    h.power.arrived("/api/bots", {});
+    expect(h.power.report().wokeBy).toBeNull();
+    // The mark means something on the health check alone.
+    h.jump(3600_000);
+    h.power.arrived("/api/bots", probe);
+    expect(h.power.report().wokeBy).toEqual({ by: "api", background: false });
+    // Someone's own health check, by the home's name, is still what woke it.
+    h.jump(3600_000);
+    h.power.arrived("/api/health", {});
+    expect(h.power.report().wokeBy).toEqual({ by: "health", background: true });
   });
 
   it("names each kind of request by its path alone", () => {

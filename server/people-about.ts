@@ -2,7 +2,7 @@
 // the name and picture they chose, and the address of their verified sign-in). Each is that person's own, read into their
 // own turns and shown to them as "you". The server's one profile (config.json's profile) describes the owner of a My
 // Cloud, and on a team never anyone.
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { botAvatarUrlSchema } from "../shared/bot-avatar.ts";
@@ -34,12 +34,21 @@ export interface PersonProfile {
 /** A change to a person's profile: "" clears a field, an absent field is kept. */
 export type PersonProfilePatch = { name?: string; email?: string; avatarUrl?: string; seeded?: SeedField[] };
 
+/** An About me as it is kept: the line endings and the surrounding space a save settles on, so a length checked before
+ * the save is the length that reaches disk. */
+export function normalizeAboutMe(text: string): string {
+  return text.replace(/\r\n/g, "\n").trim();
+}
+
 export interface PeopleAbout {
   read(person: string): string;
   write(person: string, aboutMe: string): string;
   profile(person: string): PersonProfile;
   hasProfile(person: string): boolean;
   saveProfile(person: string, patch: PersonProfilePatch): PersonProfile;
+  /** Every picture a person here chose, as its /api/attachments/ url: a profile that cannot be read is left out. The
+   * attachment cleanup counts these as kept, so a Clear never takes a member's own photo. */
+  avatarUrls(): string[];
 }
 
 export function createPeopleAbout(dataDir: string): PeopleAbout {
@@ -71,7 +80,7 @@ export function createPeopleAbout(dataDir: string): PeopleAbout {
     },
     write(person, aboutMe) {
       const path = join(folder(person), "about.json");
-      const text = aboutMe.replace(/\r\n/g, "\n").trim().slice(0, ABOUT_ME_MAX);
+      const text = normalizeAboutMe(aboutMe).slice(0, ABOUT_ME_MAX);
       ensureFolder(person);
       writeFileAtomic(path, JSON.stringify({ version: 1, aboutMe: text }) + "\n", { mode: 0o600 });
       return text;
@@ -82,6 +91,13 @@ export function createPeopleAbout(dataDir: string): PeopleAbout {
         return existsSync(profilePath(person));
       } catch {
         return false;
+      }
+    },
+    avatarUrls() {
+      try {
+        return readdirSync(join(dataDir, "people")).flatMap((person) => readProfile(person).avatarUrl ?? []);
+      } catch {
+        return [];
       }
     },
     saveProfile(person, patch) {

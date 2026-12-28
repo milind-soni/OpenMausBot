@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import localOrigin from "./local-origin.cjs";
 import environments from "./environments.cjs";
+import { withPlacePage } from "./place-page-test-fixture.mjs";
 
 // The preload bridge and the main IPC handler run from their real sources without Electron; the client behind them is a stub.
 const ORIGIN = "http://127.0.0.1:48993";
@@ -21,7 +22,7 @@ function preload({ company = true } = {}) {
         invoke: (...args) => { invoked.push(args); return Promise.resolve({ status: "connecting" }); },
       } };
     },
-  });
+  }); withPlacePage(context);
   vm.runInContext(readFileSync(new URL("./preload.cjs", import.meta.url), "utf8"), context);
   return { bridge, invoked };
 }
@@ -51,7 +52,7 @@ function main() {
     localOnly: localOrigin.localOnly, workspaceSenderAllowed: environments.workspaceSenderAllowed,
     mainWindow: { webContents: contents }, rendererOrigin: () => ORIGIN, environmentsState: { environments: [], activeId: "local" },
     ensureManagedDesktop: () => client, organizationEntry: {},
-  });
+  }); withPlacePage(context);
   vm.runInContext(registrations, context, { filename: "main.mjs (organization IPC fixture)" });
   return { handlers, calls, context, event: { sender: contents, senderFrame: frame } };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { InstanceInfo } from "@/state/store";
-import { backupNote, configuredModelInstances, hidesSignInForOwn, isClaudeAccount, modelsAwaitEngine, pickerModelInstances, signInFamily, splitEngineRail, usedInstanceIds } from "./engine-rail";
+import { backupNote, configuredModelInstances, hidesSignInForOwn, isClaudeAccount, modelsAwaitEngine, pickerModelInstances, signInFamily, splitEngineRail, usedInstanceIds, warnedInstanceIds } from "./engine-rail";
 
 describe("splitEngineRail", () => {
   it("groups sign-in plans, pasted provider keys and Local engines", () => {
@@ -214,35 +214,25 @@ describe("usedInstanceIds", () => {
   });
 });
 
-describe("Claude in the picker when Claude Code is signed out or not found", () => {
-  const official = [{ id: "claude-opus-5-5", label: "Opus 5.5" }, { id: "claude-sonnet-5", label: "Sonnet 5" }];
-  const ollama = { id: "ollama:qwen3", label: "qwen3", custom: true, provider: "Ollama" };
-  const claude = (snapshot: InstanceInfo["snapshot"], options: InstanceInfo["models"]["options"] = official): InstanceInfo => ({
-    instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription", snapshot,
-    models: { default: "claude-opus-5-5", options },
+describe("warnedInstanceIds", () => {
+  const on = (instanceId: string) => ({ modelSelection: { instanceId, model: "m" } });
+  const archived = { ...on("claude"), tasks: [
+    { threadId: "open", title: "Open", createdAt: 1, modelSelection: { instanceId: "codex", model: "m" } },
+    { threadId: "put-away", title: "Put away", createdAt: 1, archivedAt: 2, modelSelection: { instanceId: "grok", model: "m" } },
+  ] };
+
+  it("leaves out an engine only an archived thread is on, which the picker's list still counts", () => {
+    expect([...warnedInstanceIds({ bots: [archived] })]).toEqual(["claude", "codex"]);
+    expect(usedInstanceIds({ bots: [archived] }).has("grok")).toBe(true);
   });
 
-  it("shows a signed-in Claude", () => {
-    expect(configuredModelInstances([claude({ state: "available", authenticated: true })])).toHaveLength(1);
+  it("counts the engines the server itself relies on", () => {
+    expect([...warnedInstanceIds({ bots: [], config: { reliedOnEngines: ["helper", "new-bots"] } })]).toEqual(["helper", "new-bots"]);
+    expect([...warnedInstanceIds({ bots: [], config: null })]).toEqual([]);
   });
 
-  it("keeps a signed-out Claude and its official models, whichever engine the bot is on", () => {
-    const signedOut = claude({ state: "available", authenticated: false });
-    for (const selected of [undefined, "codex", "claude"]) {
-      expect(configuredModelInstances([signedOut], selected)).toEqual([signedOut]);
-    }
-  });
-
-  it("keeps local models found at startup next to the official ones for a signed-out Claude", () => {
-    const [kept] = configuredModelInstances([claude({ state: "available", authenticated: false }, [...official, ollama])]);
-    expect(kept.models.options).toEqual([...official, ollama]);
-  });
-
-  it("keeps a Claude whose CLI is not found only while the bot runs on it", () => {
-    const missing = claude({ state: "unavailable", reason: "`claude` CLI not found" });
-    expect(configuredModelInstances([missing], "claude")).toEqual([missing]);
-    expect(configuredModelInstances([missing])).toEqual([]);
-    expect(configuredModelInstances([missing], "codex")).toEqual([]);
+  it("leaves out a bot of another place opened in place: its engines are that place's, whatever their ids", () => {
+    expect([...warnedInstanceIds({ bots: [{ id: "atlas", ...on("claude") }, { id: "cloud:scout", ...on("grok") }] })]).toEqual(["claude"]);
   });
 });
 

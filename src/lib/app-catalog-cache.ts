@@ -1,6 +1,8 @@
 import type { ToolkitCard } from "@/components/ServiceIcon";
+import { mayAskAsAdmin } from "@/lib/admin-scope";
 import { onAppCatalogAnnounced } from "@/lib/app-catalog-signal";
 import { api } from "@/state/store";
+import { teamChats } from "@/state/team-chats";
 
 // The Apps catalog as this page last read it. The Apps panel and a bot's apps share the one copy and the one request, so a
 // re-opened panel paints from it at once and reads again behind.
@@ -42,9 +44,14 @@ function keepingKnownCards(next: ToolkitCard[], known: ToolkitCard[]): ToolkitCa
   });
 }
 
+async function asAdmin(may: boolean): Promise<Partial<AppCatalog>> {
+  if (!may) throw new Error("Only an owner or admin of a team reads its apps catalog.");
+  return api("/api/connectors/catalog");
+}
+
 /** Reads the catalog, one request however many ask at once. Cards that came back unchanged stay the same array. */
 export function loadAppCatalog(): Promise<AppCatalog> {
-  request ??= api("/api/connectors/catalog")
+  request ??= (teamChats() ? mayAskAsAdmin().then(asAdmin) : asAdmin(true))
     .then((r: Partial<AppCatalog>) => {
       const cards = r.cards ?? [];
       const text = JSON.stringify(cards);

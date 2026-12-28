@@ -69,7 +69,7 @@ person.
 2. **The phone gives the token to its computer or Cloud,** over the link it
    already uses and with the credential it already has:
    `PUT /api/push/device {platform, token, environment?, pairing, kinds,
-   botChannels?, mutedBots?}`. The
+   botChannels?, mutedBots?, routineReports?, reportsWithoutChat?}`. The
    server knows which phone is asking from what authenticated the request (the
    phone's paired session, or the device the desktop's companion vouched for),
    never from the body. The phone does this after it connects, whenever the
@@ -96,7 +96,7 @@ person.
      "Rate limits").
 5. **The server asks the control plane to send**
    (`POST /v1/installations/self/push/send`) with the kind, a title made from
-   names, ids, the phone's tag for this computer, and a notification
+   names (or from the line you wrote for that routine), ids, the phone's tag for this computer, and a notification
    identifier. The send is queued in a small outbox: a failure the relay may
    recover from is retried after 5 s, 30 s and 2 min; a push still waiting
    after 10 minutes, or for a phone that connected in the meantime, is
@@ -112,13 +112,14 @@ person.
 
 ## What a push contains
 
-Never message text. The control plane's schema refuses any field that could
+Never message text: the only free words it can carry are a line you wrote
+yourself for a routine (see below). The control plane's schema refuses any field that could
 carry it (`400 invalid_request`, not silently dropped).
 
 | Field | Example | Notes |
 | --- | --- | --- |
 | kind | `approval` | `approval`, `question`, `sign-in`, `done` |
-| title | `Scout needs approval` | the server's own notification line for that kind, from the bot's name only (never the room's), in the conversation's language |
+| title | `Scout needs approval` | the server's own notification line for that kind, from the bot's name only (never the room's), in the conversation's language; for a finished routine run with a line of its own, the bot's name and that line |
 | bot id, bot name | `bot_…`, `Scout` | |
 | thread id | `th_…` | which conversation to open |
 | room id, room name | `grp_…`, `Launch` | only in a room; for the app once it is open, not on the lock screen |
@@ -131,8 +132,20 @@ What the lock screen reads, by kind:
 - question: "Scout has a question"
 - sign-in: "Scout needs you to sign in to a website" (the website is left out)
 - finished reply: "Scout finished"
+- finished run of a routine with a line of its own: "Scout: Morning brief is
+  ready"
 
-On iPhone the payload is `{aps: {alert: {title}, sound, thread-id, category,
+**A routine's own line.** The routine editor has an optional field, "Words for
+the phone alert" (under More options in the simple editor). Only a person can
+write it there: a bot's routine tools can't set it, and no text a bot writes
+ever goes into it. The server keeps one line of at most 100 characters, and
+changing it doesn't change a run that has already started. A run that ends by
+asking you something, that only partly finished, or that reports through the
+bot's brief, sends the usual title instead, and so does an empty line, the default. The line is part of the
+title, so the control plane, Apple or Google, and anyone who can see the lock
+screen can read it.
+
+On iPhone the payload is `{aps: {alert: {title}, sound, thread-id, category, mutable-content,
 interruption-level}, omb: {...}, body: {...}}`. On Android it is a data-only
 FCM message with `title`, `tag`, `channelId`, `categoryId`, `threadIdentifier`
 and `body` (the same fields as JSON), and no message text. The exact shapes are
@@ -353,6 +366,50 @@ in order (all done; kept as the record and for a new environment):
 5. Turn `OMB_CLOUD_PHONE_PUSH` on in the Admin's Cloud operations → Switches.
 6. Run "Test plan on real devices" against a Cloud.
 
+## Rings
+
+A bot can ring its owner's phone to start a Live call. The phone shows an ordinary
+incoming call with the bot's name; Answer opens the same Live call the person could
+start themselves, in the chat the bot rang from.
+
+- **Opt-in on the phone.** Settings → Notifications → Let bots call me, off by
+  default. On, the phone adds `call` to `kinds` in `PUT /api/push/device` and, on
+  iPhone, its PushKit VoIP token as `ringToken`; Android rings through its FCM
+  token. Without `call` the server keeps no ring token, and a token that goes away
+  (switch off, a new token, the phone removed) is unregistered at the relay at
+  once: a phone that said no is never sent a VoIP push it would have to show. The
+  readback's `device.ring` says whether this computer can ring the phone now. A
+  computer that can ring sends `capabilities.ring: 1` in its endpoints snapshot.
+- **The bot tool.** `call_phone` (with a short `reason` that stays in the bot's own
+  transcript) is listed in a direct chat only when the owner has a phone that can be
+  rung and Live calls are set up; never in a room, never on a Team Cloud. The server
+  refuses it on any turn that is not the owner's own (the phone tools' rule). It
+  rings, waits up to 35 seconds and tells the bot `answered`, `declined`, `missed`
+  or `unavailable` (no phone, a limit, the relay refused).
+- **Per bot.** A bot's `mayCallPhone: false` (May call your phone in its desktop
+  settings, May call me on a paired phone, which may set it through
+  `capabilities.botFields`) leaves `call_phone` out for that bot, and the server
+  answers its ring `unavailable` without ringing. Absent means yes, so the phone's
+  switch alone decides until the owner turns a bot off. The desktop shows the
+  switch when `phoneRing` in its config says a bot could ring a phone now.
+- **Limits, on the server.** One ring at a time per phone, a bot once in 10
+  minutes, a phone 4 times an hour, and a ring lasts 30 seconds. Rings count in the
+  phone's hourly push cap as asks. Quiet hours are the phone's own Focus or Do Not
+  Disturb. Ring records live in memory and are gone 2 minutes after a ring began.
+- **The push.** `POST /v1/installations/self/push/ring` with names and ids only:
+  `{ v, token, platform, ring: { id, botId, botName, threadId, pairing?, expiresAt } }`.
+  On iPhone an APNs `voip` push to `<bundle id>.voip` (a token registered with
+  purpose `call`, migration `0020`), expiring with the ring; on Android a
+  high-priority FCM data message with `type: "call"`. The control plane refuses
+  any other field, an alert to a `call` token and a ring to any other APNs token.
+- **The answer.** The phone posts `POST /api/live/ring/:id {answer: "answered" |
+  "declined" | "missed"}` over its usual link; an unknown, expired or other
+  phone's ring is `404`, and the same answer twice is not. `answered` is followed by
+  the phone's ordinary `POST /api/live/session`.
+- **Not in v1.** Cloud homes relayed by their Admin (the Admin has no ring route
+  yet; a home with its own installation credential can ring), rooms, quiet hours
+  of our own.
+
 ## Always-on and the grace period
 
 - **iPhone.** For about 25 seconds after the app leaves the screen it keeps
@@ -401,6 +458,18 @@ in order (all done; kept as the record and for a new environment):
   muted bots (empty when none) on a computer that takes the field, and the
   phone sends its list only to a computer that answers with it, as with
   `botChannels`.
+- A phone can turn off scheduled routine reports (`routineReports: false`, on
+  both platforms). A finished reply the server marks `routine` (the report of
+  a scheduled routine run) then wakes that phone no more, while replies in a
+  chat still follow the `done` switch; a waiting one is dropped. Absent means
+  on, so older phones are unchanged. The answer's `device` always lists
+  `routineReports` on a computer that takes the field, and the phone sends it
+  only to a computer that answers with it.
+- When chat replies are muted (`done` absent), scheduled reports stay silent
+  unless the person explicitly opts in. A phone may send `reportsWithoutChat: true`
+  only when the device readback lists that field. Never derive it from a saved
+  or default `routineReports: true`. Bot mutes and `routineReports: false`
+  still take precedence. Omitting the opt-in on registration clears it.
 - The categories (Allow and Deny on an approval, Answer on a question) are the
   ones the app registers today.
 

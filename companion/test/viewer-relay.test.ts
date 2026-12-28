@@ -1,9 +1,10 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { createConnection, type Socket } from "node:net";
+import { createConnection, Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createE2EOrigin } from "../src/e2e/origin.ts";
 import { CompanionViewerRelay, type ControlCheck } from "../src/viewer-relay.ts";
 
 const servers: Server[] = [];
@@ -300,6 +301,57 @@ describe("VPS companion viewer relay", () => {
     await vi.waitFor(() => expect(response).toContain("viewer-ready"));
     client.write("four");
     await vi.waitFor(() => expect(vm.received()).toBe("one,two,three,four"));
+  });
+
+  it("closes the viewer's socket when a phone that stopped reading cancels its encrypted stream", async () => {
+    const { relay, sessionPath, upstream } = await viewerFixture();
+    const device = { id: "device-1", cloudDesktopAccess: true };
+    const origin = createE2EOrigin(() => {}, (req, socket, head) => relay.handleUpgrade(req, socket, head, device));
+    const stream = await origin.connect({ peer: { kind: "device", id: "device-1" }, route: "relay" });
+    sockets.push(stream);
+    stream.write(
+      `GET ${sessionPath}/websockify HTTP/1.1\r\nHost: phone\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n`
+        + "Sec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+    );
+    const viewer = await upstream;
+    const closed = new Promise<void>((resolve) => viewer.once("close", () => resolve()));
+    await once(stream, "data");
+    stream.pause();
+    // How much the system buffers for `viewer` differs by platform, so wait for the relay itself to stop reading.
+    const { localPort } = viewer as Socket;
+    const pause = Socket.prototype.pause;
+    const paused = vi.spyOn(Socket.prototype, "pause");
+    try {
+      const relayPaused = new Promise<void>((resolve) => paused.mockImplementation(function (this: Socket) {
+        if (this.remotePort === localPort) resolve();
+        return pause.call(this);
+      }));
+      viewer.resume().end(Buffer.alloc(32 * 1024 * 1024));
+      await relayPaused;
+    } finally {
+      paused.mockRestore();
+    }
+    stream.destroy();
+    await closed;
+  });
+
+  it("closes a Local VM upgrade that keeps sending while its lease check is in flight", async () => {
+    const answers: Array<(owned: boolean) => void> = [];
+    const vm = await localVmViewer(() => new Promise((resolve) => answers.push(resolve)));
+    const client = createConnection({ host: "127.0.0.1", port: vm.port });
+    sockets.push(client);
+    client.on("error", () => {});
+    client.write(upgradeRequest(vm.path));
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    const closed = new Promise<void>((resolve) => client.once("close", () => resolve()));
+    client.write(Buffer.alloc(256 * 1024));
+    await Promise.race([
+      closed,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("oversized preface stayed open")), 2_000)),
+    ]);
+    answers[0]!(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(vm.upgrades).toHaveLength(0);
   });
 
   it("pins HTTP and WebSocket traffic to the session, device, and loopback viewer", async () => {

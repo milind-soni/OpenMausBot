@@ -107,6 +107,37 @@ describe("per-bot tool selection", () => {
     expect(allowsTool({ allow: ["mcp:notes:batch"] }, { kind: "mcp", server: "notes", name: "batch" })).toBe(true);
   });
 
+  describe("a computer's file tools", () => {
+    const allowed = (scope: unknown, name: string) => allowsTool(scope, { kind: "mcp", server: "computer", name });
+
+    it("refuses a newer tool that does what a refused older one does", () => {
+      expect(allowed({ deny: ["mcp:computer:write_file"] }, "edit_file")).toBe(false);
+      expect(allowed({ deny: ["mcp:computer:read_file"] }, "search_text")).toBe(false);
+      expect(allowed({ allow: ["mcp:computer:*"], deny: ["mcp:computer:write_file"] }, "edit_file")).toBe(false);
+      expect(allowed({ allow: ["mcp:computer:edit_file"], deny: ["mcp:computer:write_file"] }, "edit_file")).toBe(false);
+      expect(canUseMcpServer({ allow: ["mcp:computer:edit_file"], deny: ["mcp:computer:write_file"] }, "computer")).toBe(false);
+    });
+
+    it("takes nothing else away", () => {
+      expect(allowed({ deny: ["mcp:computer:edit_file"] }, "write_file")).toBe(true);
+      expect(allowed({ deny: ["mcp:computer:search_text"] }, "read_file")).toBe(true);
+      const neither = { deny: ["mcp:computer:read_file", "mcp:computer:write_file"] };
+      for (const name of ["list_files", "make_folder", "click"]) expect(allowed(neither, name), name).toBe(true);
+      expect(allowed({ deny: ["mcp:computer:read_file"] }, "edit_file")).toBe(true);
+      expect(allowsTool({ deny: ["mcp:notes:write_file"] }, { kind: "mcp", server: "notes", name: "edit_file" })).toBe(true);
+    });
+
+    it("gives no newer tool to a selection that lists only the older ones", () => {
+      const older = { allow: ["mcp:computer:read_file", "mcp:computer:write_file"] };
+      expect(allowed(older, "edit_file")).toBe(false);
+      expect(allowed(older, "search_text")).toBe(false);
+    });
+
+    it("counts a lifted refusal of the older tool as widening for the newer", () => {
+      expect(toolScopeWidens({ allow: ["mcp:computer:edit_file"], deny: ["mcp:computer:write_file"] }, { allow: ["mcp:computer:edit_file"] })).toBe(true);
+    });
+  });
+
   it("detects added authority without mistaking narrower or equivalent selections for widening", () => {
     expect(toolScopeWidens({ allow: ["native:read"] }, { allow: ["native:edit", "native:read"] })).toBe(true);
     expect(toolScopeWidens({ allow: ["native:*"] }, { allow: ["native:read"] })).toBe(false);

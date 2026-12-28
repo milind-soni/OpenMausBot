@@ -390,6 +390,7 @@ describe("OpenRouter failures in plain words", () => {
     ["requires more credits", raw(402, "This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 1200."), "vendor/paid", OPENROUTER_FAILURES.credits],
     ["data policy", raw(404, "No endpoints found matching your data policy (Free model publication). Configure: https://openrouter.ai/settings/privacy"), PREFERRED, OPENROUTER_FAILURES.privacy],
     ["tool use", raw(404, "No endpoints found that support tool use. To learn more about provider routing, visit: https://openrouter.ai/docs/guides/routing/provider-selection"), "vendor/no-tools", OPENROUTER_FAILURES.tools],
+    ["image input", raw(404, "No endpoints found that support image input. To learn more about provider routing, visit: https://openrouter.ai/docs/guides/routing/provider-selection"), "vendor/paid", OPENROUTER_FAILURES.images],
     ["free daily limit", raw(429, "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day"), PREFERRED, OPENROUTER_FAILURES.freeLimit],
     ["429 upstream on a free model", raw(429, "Provider returned error"), PREFERRED, OPENROUTER_FAILURES.freeLimit],
   ])("maps %s", (_name, text, model, message) => {
@@ -408,6 +409,7 @@ describe("OpenRouter failures in plain words", () => {
     expect(engineFailureKind(OPENROUTER_FAILURES.credits)).toBe("credits");
     expect(classifyError({ text: OPENROUTER_FAILURES.privacy })).toEqual({ transient: false, reason: "not_found" });
     expect(classifyError({ text: OPENROUTER_FAILURES.tools })).toEqual({ transient: false, reason: "not_found" });
+    expect(classifyError({ text: OPENROUTER_FAILURES.images })).toEqual({ transient: false, reason: "not_found" });
     expect(classifyError({ text: OPENROUTER_FAILURES.freeLimit })).toEqual({ transient: true, reason: "rate_limited" });
     expect(engineFailureKind(OPENROUTER_FAILURES.freeLimit)).toBe("rate_limit");
   });

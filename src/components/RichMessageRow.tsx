@@ -20,7 +20,6 @@ export function richRowKind(message: Message): Message["kind"] {
   return message.kind;
 }
 
-/** `room`: shown to everyone in a room, view-only. */
 export function RichMessageRow({ botId, botName, threadId, groupId, message, room }: { botId: string; botName: string; threadId?: string; groupId?: string; message: Message; room?: boolean }) {
   return (
     <MessageBoundary fallbackText={message.text ?? ""}>
@@ -38,12 +37,12 @@ export function RichMessageRow({ botId, botName, threadId, groupId, message, roo
           ? <GoalRunRow botId={botId} threadId={threadId} message={message} />
           : message.kind === "app"
             ? <LazyAppMessage botId={botId} botName={botName} threadId={threadId} groupId={groupId} message={message} room={room} />
-            : <LazyWidgetMessage botId={botId} threadId={threadId} message={message} viewOnly={room} />}
+            : <LazyWidgetMessage botId={botId} threadId={threadId} groupId={room ? groupId : undefined} message={message} viewOnly={room && (!groupId || !threadId || !message.from || ("serverCard" in message && message.serverCard === true))} />}
     </MessageBoundary>
   );
 }
 
-/** A page, an app or a widget a room member showed: the same row as in its own chat, view-only. */
+/** A page, an app or a widget a room member showed: shown in its room thread. */
 export function RoomRichRow({ message, from, threadId, groupId }: { message: Message; from: NonNullable<Message["from"]>; threadId: string; groupId?: string }) {
   return (
     <div className="flex justify-start">

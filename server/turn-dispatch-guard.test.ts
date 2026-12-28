@@ -6,28 +6,9 @@ import {
   ProviderTurnGenerationRegistry,
   RetiredTurnRegistry,
   guardTurnDispatch,
-  isTurnAdmissionBlocked,
   isTurnEventQuarantined,
+  stoppedTurnsReported,
 } from "./turn-dispatch-guard.ts";
-
-describe("retryable turn admission", () => {
-  it("recognizes busy and capacity codes independently of their wording", () => {
-    for (const code of ["thread_busy", "thread_limit"]) {
-      expect(isTurnAdmissionBlocked(Object.assign(new Error("The admission message changed"), { status: 409, code }))).toBe(true);
-      expect(isTurnAdmissionBlocked({ code })).toBe(true);
-    }
-  });
-
-  it("does not retry other failures just because they mention working", () => {
-    for (const error of [
-      new Error("already working but the provider is unavailable"),
-      Object.assign(new Error("already working"), { status: 409, code: "guarded_busy" }),
-      { status: 409 }, { code: "provider_unavailable" }, null, undefined, "thread_limit",
-    ]) {
-      expect(isTurnAdmissionBlocked(error)).toBe(false);
-    }
-  });
-});
 
 describe("provider turn capability correlation", () => {
   it("rejects a bind when completion arrived before sendTurn resolved", () => {
@@ -229,5 +210,28 @@ describe("turn dispatch cancellation boundary", () => {
     pending.clear("thread-1", "direct-b");
     await waiting;
     expect(admitted).toBe(true);
+  });
+});
+
+describe("the last reports of stopped turns", () => {
+  const waited = async (reportsAfterMs: number) => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      const reported = stoppedTurnsReported(() => Date.now() - startedAt < reportsAfterMs, 5_000).then(() => Date.now() - startedAt);
+      await vi.runAllTimersAsync();
+      return await reported;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("are not waited for once every turn has reported", async () => {
+    expect(await waited(0)).toBe(0);
+    expect(await waited(1_000)).toBe(1_000);
+  });
+
+  it("are given up on when an engine never sends one", async () => {
+    expect(await waited(Infinity)).toBe(5_000);
   });
 });

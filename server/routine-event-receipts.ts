@@ -1,8 +1,10 @@
+import type { RoutineRun } from "./routines.ts";
 // Which run each outside event (a webhook delivery or a connected-app event) went to, kept 7 days so a retry of the
 // same event is answered with the same run instead of starting another.
 import { z } from "zod";
 
 const receiptSchema = z.object({
+  code: z.literal(true).optional(),
   webhookId: z.string().min(1).max(200),
   deliveryId: z.string().min(1).max(200),
   runId: z.string().min(1),
@@ -31,4 +33,11 @@ export function loadEventReceipts(
     known.add(key);
   }
   return receipts;
+}
+
+export function eventReceipt(receipts: readonly EventRunReceipt[], runs: readonly RoutineRun[], webhookId: string, deliveryId: string, now: number): { id: string } | null {
+  const receipt = receipts.find(candidate => candidate.webhookId === webhookId && candidate.deliveryId === deliveryId && candidate.acceptedAt >= now - EVENT_RETRY_WINDOW_MS);
+  if (receipt) return { id: receipt.runId };
+  const active = runs.find(run => run.webhookId === webhookId && run.deliveryId === deliveryId && ["queued", "running", "waiting"].includes(run.status));
+  return active ? { id: active.id } : null;
 }

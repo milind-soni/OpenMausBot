@@ -26,6 +26,10 @@ const sample = (name: string) => parsed(WIDGET_SAMPLES[name]);
 const payload = (name: string): WidgetPayload => ({ v: 1, root: sample(name) });
 
 describe("parseWidgetInput", () => {
+  it("refuses an oversized JSON string on size before parsing it", () => {
+    expect(refusal("x".repeat(WIDGET_LIMITS.bytes + 1))).toContain(`keep it under ${WIDGET_LIMITS.bytes}`);
+    expect(refusal(JSON.stringify({ type: "Card", pad: "x".repeat(WIDGET_LIMITS.bytes) }))).toContain(`keep it under ${WIDGET_LIMITS.bytes}`);
+  });
   it("normalises every sample, and the samples use every node type", () => {
     const used = new Set<string>();
     for (const name of Object.keys(WIDGET_SAMPLES)) for (const node of all(sample(name))) used.add(node.type);

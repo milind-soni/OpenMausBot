@@ -9,19 +9,19 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
-import { TEAM_AWAY_ADMIN_PATH, type AwayRequest } from "./host/team-away.ts";
+import { AWAY_GAP_MS, AWAY_WINDOW_MS, TEAM_AWAY_ADMIN_PATH, type AwayRequest } from "./host/team-away.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const CLEO = { email: "cleo@acme.test", role: "owner" as const };
 const BEN = { email: "ben@acme.test", role: "member" as const };
-const WINDOW_MS = 10_000;
+const awayClock = new URL("./testing/away-clock-hooks.mjs", import.meta.url).href;
 const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
 process.env.FAKE_CLAUDE_REPLY_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/reply.txt";`;
 
 type Bot = { id: string; name: string; threadId: string; mainThreadId?: string; busy?: boolean; activity?: string };
 const asked: { raw: string; body: AwayRequest; signed: boolean }[] = [];
 let adminServer: Server, fx: CloudSendFixture, team: CloudTeamFixture;
-let cleo = "", ben = "", scout: Bot;
+let cleo = "", ben = "", scout: Bot, clockAhead = 0;
 const streams = new Map<string, AbortController>();
 
 const notices = () => asked.flatMap((request) => request.body.notices);
@@ -51,6 +51,17 @@ async function here(name: string, token: string) {
   await new Promise((resolve) => setTimeout(resolve, 300));
 }
 function away(name: string) { streams.get(name)?.abort(); streams.delete(name); }
+/** Moves the clock the emails go by (server/testing/away-clock-hooks.mjs). */
+const moveClock = (ms: number) => writeFileSync(file(".openmausbot/away-clock-ms"), String(clockAhead += ms));
+/** Moves it on and waits until every email then due has been asked for: reading a switch asks the Admin about it at most
+ * once a minute, so the next such request can only follow the move, and what was due went out with the move itself. */
+async function pass(ms: number) {
+  const read = () => team.as(ben, "GET", "/api/me/away-emails");
+  await read();
+  const before = asked.length;
+  moveClock(ms);
+  await until(async () => { await read(); return asked.slice(before).some((request) => !request.body.notices.length); });
+}
 
 beforeAll(async () => {
   adminServer = createServer((req, res) => {
@@ -68,8 +79,8 @@ beforeAll(async () => {
   });
   await new Promise<void>((resolve) => adminServer.listen(0, "127.0.0.1", resolve));
   fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-away", team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: {
-    OMB_BOT_BOX: "0", FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}`, OMB_TEAM_AWAY_WINDOW_MS: String(WINDOW_MS),
-  } } });
+    OMB_BOT_BOX: "0", FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}`, OMB_TEST_AWAY_CLOCK: "1",
+  }, execArgv: ["--import", awayClock], alone: true } });
   team = fx.team!;
   cleo = (await team.pair(CLEO)).token!;
   ben = (await team.pair(BEN)).token!;
@@ -88,11 +99,10 @@ afterAll(async () => {
 it("Ben is away: Cleo's @Ben in Scout's shared chat asks for one email naming Cleo and Scout, never the words", async () => {
   await here("cleo", cleo);
   await turn(cleo, scout.mainThreadId ?? scout.threadId, "@Scout @Ben can you check the Globex numbers before Friday?");
-  await until(() => notices().length === 1, 40_000);
+  await pass(AWAY_WINDOW_MS);
   expect(asked.every((request) => request.signed)).toBe(true);
   expect(notices()).toEqual([{ id: expect.stringMatching(/^n_[\w-]{22}$/), to: BEN.email, items: [{ kind: "mention", key: expect.stringMatching(/^[0-9a-f]{64}$/), who: "Cleo", place: "Scout" }] }]);
   expect(asked.map((request) => request.raw).join("")).not.toMatch(/Globex|numbers|Friday/);
-  await new Promise((resolve) => setTimeout(resolve, WINDOW_MS * 2));
   expect(notices().filter((notice) => notice.to === CLEO.email), "Cleo was here when her request finished").toEqual([]);
 }, hostTimeout(120_000));
 
@@ -102,7 +112,7 @@ it("Cleo is away: Ben's @Cleo from his own private chat says only that Ben wrote
   expect(own.status, JSON.stringify(own.body)).toBe(201);
   await turn(ben, own.body.task.threadId as string, "@Cleo I am interviewing at Globex on Thursday, keep it quiet", "Noted.");
   await turn(cleo, scout.mainThreadId ?? scout.threadId, "Summarise the week for the board", "Here is the week.");
-  await until(() => notices().some((notice) => notice.to === CLEO.email), 40_000);
+  await pass(AWAY_WINDOW_MS);
   const [toCleo, ...more] = notices().filter((notice) => notice.to === CLEO.email);
   expect(more).toEqual([]);
   expect(toCleo).toEqual({ id: expect.stringMatching(/^n_[\w-]{22}$/), to: CLEO.email, items: [
@@ -116,11 +126,13 @@ it("someone who is here gets nothing, and the switch in their profile reaches th
   await here("ben", ben);
   const before = notices().length;
   await turn(cleo, scout.mainThreadId ?? scout.threadId, "@Scout @Ben one more thing", "Sure.");
-  await new Promise((resolve) => setTimeout(resolve, WINDOW_MS * 2));
+  // Past the pause after his first email too, which would hold a second one back.
+  await pass(AWAY_GAP_MS);
   expect(notices().slice(before).filter((notice) => notice.to === BEN.email)).toEqual([]);
 
   expect((await team.as(ben, "GET", "/api/me/away-emails")).body).toEqual({ on: true });
   expect((await team.as(ben, "PUT", "/api/me/away-emails", { on: false })).body).toEqual({ on: false });
+  moveClock(2_000);
   await until(() => asked.some((request) => request.body.prefs?.some((pref) => pref.to === BEN.email && !pref.on)), 10_000);
   expect((await team.as(ben, "GET", "/api/me/away-emails")).body).toEqual({ on: false });
 }, hostTimeout(120_000));

@@ -83,6 +83,10 @@ pnpm exec vitest run server/drivers/grok-build/grok-build.test.ts server/drivers
 
 They cover the sign-in (the key kept in the instance's private folder, a cancelled sign-in keeping nothing, an expired key not counting, sign-out), a turn on `CURSOR_API_KEY` that never reaches the engine's environment, resume, stop, steering into a running turn, the policy for each approval level, to-do lists as plan steps, failed runs, the account's models and the plan usage lines. They do not prove a live account, a real model turn or the hosted reviewer.
 
+## GitHub Copilot
+
+GitHub Copilot runs the person's own CLI through `@microsoft/copilot-sdk` in an engine process of its own ([design](../copilot.md)). Its checks have a page of their own: [GitHub Copilot engine](copilot-engine.md).
+
 ## Slow or empty CLI version responses
 
 ```sh

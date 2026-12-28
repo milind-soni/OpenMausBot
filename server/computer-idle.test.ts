@@ -194,6 +194,20 @@ describe("ComputerIdleTimer", () => {
     expect(retries.map(ms => ms / minute)).toEqual([10, 20, 40, 60, 60, 60, 60]);
   });
 
+  it("caps the retry at an hour even when the idle window is longer", async () => {
+    const minute = 60_000;
+    const attempts: number[] = [];
+    const retries: number[] = [];
+    const suspend = vi.fn(async () => { attempts.push(Date.now()); throw new Error("provider 503"); });
+    const idle = new ComputerIdleTimer(480 * minute, () => false, suspend, (_error, retryInMs) => retries.push(retryInMs));
+    const start = Date.now();
+
+    idle.touch();
+    await vi.advanceTimersByTimeAsync(600 * minute);
+    expect(attempts.map(at => (at - start) / minute)).toEqual([480, 540, 600]);
+    expect(retries.map(ms => ms / minute)).toEqual([60, 60, 60]);
+  });
+
   it("a touch after failures starts a full window again, with the backoff reset", async () => {
     const suspend = vi.fn().mockRejectedValueOnce(new Error("down")).mockRejectedValueOnce(new Error("down")).mockResolvedValue(undefined);
     const idle = new ComputerIdleTimer(1_000, () => false, suspend);

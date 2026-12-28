@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { detectBox } from "./bot-box/detect.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const posix = process.platform !== "win32";
@@ -46,6 +47,7 @@ async function turn(token: string, threadId: string, text: string, command?: str
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
     await expect.poll(async () => await idle(token) && (await messages(token, threadId)).length >= before + 2 && existsSync(join(team.home, "dump.json")),
       { timeout: 60_000, interval: 100 }).toBe(true);
+    expect(failedTurns((await messages(token, threadId)).slice(before))).toEqual([]);
   } finally {
     rmSync(file, { force: true });
   }
@@ -60,7 +62,7 @@ const newThread = async (token: string, title: string) => {
 
 beforeAll(async () => {
   if (!posix) return;
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-box", name: "Acme", engine: SHELL }, cloudEngine: SHELL });
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-box", name: "Acme", alone: true, engine: SHELL } });
   team = fx.team!;
   dataDir = join(team.home, ".openmausbot");
   owner = (await team.pair(OWNER)).token!;
@@ -110,7 +112,7 @@ it.runIf(boxed)("a shell in Mira's private chat reads the team's notes but canno
   expect(readFileSync(teamNotes, "utf8")).toBe(before);
   // The turn ended as any other: the refusal is the shell's answer, not a failed turn.
   const last = (await messages(mira, miraThread)).filter((message) => message.role === "bot" && message.kind !== "activity").at(-1);
-  expect(JSON.stringify(last)).not.toMatch(/error|failed/i);
+  expect(last).toMatchObject({ kind: "digest", turnSucceeded: true });
 }, hostTimeout(120_000));
 
 it.runIf(posix)("the team's chat still writes the team's notes", async () => {

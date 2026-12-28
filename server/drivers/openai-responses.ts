@@ -5,6 +5,7 @@ import type { Completion, OpenAIChatMessage } from "./openai-chat.ts";
 import type { ChatContentPart } from "./chat-images.ts";
 import type { ChatToolDefinition } from "./chat-mcp-tools.ts";
 import { ChatProtocolError, ChatToolCalls, object } from "./openai-chat-protocol.ts";
+import { SseFrames, sseFrameData } from "./sse-frames.ts";
 
 export type ResponseItem = Record<string, unknown>;
 
@@ -257,24 +258,30 @@ export async function readResponsesStream(body: ReadableStream<Uint8Array> | nul
 
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  let buffer = "";
+  const frames = new SseFrames(MAX_FRAME_CHARS);
+  const consumeFrame = (frame: string): boolean => {
+    const data = sseFrameData(frame);
+    if (data === undefined) return false;
+    let event: Record<string, unknown> | undefined;
+    try { event = object(JSON.parse(data)); }
+    catch { throw new ChatProtocolError("provider stream contained a malformed event"); }
+    return event ? consume(event) : false;
+  };
   let ended = false;
   try {
     while (!ended) {
       const { done: closed, value } = await reader.read();
-      if (closed) throw new ChatProtocolError("Stream ended before completion");
+      if (closed) {
+        ended = frames.push(decoder.decode()).some((frame) => consumeFrame(frame));
+        // Keep accepting a complete final event when the provider omits only the blank separator.
+        if (!ended && frames.tail.endsWith("\n")) ended = frames.end().some((frame) => consumeFrame(frame));
+        if (ended) break;
+        throw new ChatProtocolError("Stream ended before completion");
+      }
       handlers.onBytes();
-      buffer += decoder.decode(value, { stream: true });
-      if (buffer.length > MAX_FRAME_CHARS) throw new ChatProtocolError("provider stream frame exceeded the size limit");
-      let newline: number;
-      while (!ended && (newline = buffer.indexOf("\n")) !== -1) {
-        const line = buffer.slice(0, newline).trim();
-        buffer = buffer.slice(newline + 1);
-        if (!line.startsWith("data:")) continue;
-        let event: Record<string, unknown> | undefined;
-        try { event = object(JSON.parse(line.slice(5).trim())); }
-        catch { throw new ChatProtocolError("provider stream contained a malformed event"); }
-        if (event) ended = consume(event);
+      for (const frame of frames.push(decoder.decode(value, { stream: true }))) {
+        ended = consumeFrame(frame);
+        if (ended) break;
       }
     }
   } finally {

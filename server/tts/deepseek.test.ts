@@ -131,6 +131,18 @@ describe("DeepSeek speech", () => {
     expect(seen).toEqual([]);
   });
 
+  it("accepts the shared speech text limit at the provider's WAV rate within the audio cap", async () => {
+    const { synthesize, TTS_MAX_CHARS } = await deepseek();
+    const { SPEECH_TEXT_MAX_CHARS } = await import("../drivers/agents-speech-tools.ts");
+    // The shared tool limit must remain accepted by DeepSeek at its WAV rate.
+    expect(TTS_MAX_CHARS).toBeGreaterThanOrEqual(SPEECH_TEXT_MAX_CHARS);
+    reply = wav(200, 24_000);
+    const audio = await synthesize("a".repeat(SPEECH_TEXT_MAX_CHARS), "stella", KEY);
+    expect(audio.mime).toBe("audio/wav");
+    expect(Buffer.from(audio.bytes).equals(reply)).toBe(true);
+    expect(seen).toHaveLength(1);
+  });
+
   it("rejects unexpected, empty and truncated audio", async () => {
     const { synthesize } = await deepseek();
     contentType = "audio/mpeg";

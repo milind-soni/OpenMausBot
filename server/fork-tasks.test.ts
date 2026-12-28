@@ -100,12 +100,15 @@ it("keeps a background room fork unread when the shown conversation is read", as
   const room = store.createGroup("Review", [store.createBot().id]);
   const anchor = store.appendMessage(room.threadId, { role: "user", kind: "text", text: "Review this" });
   const fork = store.forkGroupTask(room.id, room.threadId, anchor.id)!;
+  store.markGroupThreadUnread(room.id, fork.threadId, true, undefined, true);
   store.markGroupThreadUnread(room.id, fork.threadId, true);
+  expect(store.groupTaskByThread(room.id, fork.threadId)?.manualUnread).toBe(true);
   expect(store.groupTaskByThread(room.id, fork.threadId)?.unread).toBe(true);
   store.markGroupThreadUnread(room.id, room.threadId, false);
   expect(store.group(room.id)?.unread).toBe(true);
   expect(store.groupTaskByThread(room.id, fork.threadId)?.unread).toBe(true);
   store.markGroupThreadUnread(room.id, fork.threadId, false);
+  expect(store.groupTaskByThread(room.id, fork.threadId)?.manualUnread).toBeUndefined();
   expect(store.group(room.id)?.unread).toBe(false);
   store.switchGroupTask(room.id, fork.threadId);
   expect(store.group(room.id)?.lastReadMessageId).toBe(anchor.id);

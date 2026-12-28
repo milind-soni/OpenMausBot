@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { listTriggers, parseTriggerRequest, triggerTarget } from "./trigger-tools.ts";
+import { agentRoutine, listTriggers, parseTriggerRequest, triggerTarget } from "./trigger-tools.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 import type { WebhookTrigger } from "./webhooks.ts";
 import type { AppTrigger } from "../shared/app-triggers.ts";
@@ -20,6 +20,12 @@ const run = (id: string, routineId: string, botId: string, output = "done"): Rou
 });
 
 describe("listTriggers", () => {
+  it("shows a blocked reset without promising a run or disclosing unrelated host paths", () => {
+    const item: Routine = { ...routine("r1", "bot-a"), schedule: { type: "limit_reset", engine: "claude", at: null, repeat: "once" }, nextRunAt: null, warning: "private path" };
+    expect(agentRoutine(item).schedule).toMatchObject({ at: expect.stringContaining("not known yet") });
+    expect(agentRoutine({ ...item, resetWarning: "Choose a time" }).schedule).toMatchObject({ at: "Choose a time" });
+  });
+
   it.each(["schedule", "webhook", "app_event"])("reads complete %s instructions only for an owned trigger id", (kind) => {
     const prompt = "Review the queue.\n".repeat(250) + "Keep this final instruction.";
     const input = {
@@ -49,6 +55,19 @@ describe("listTriggers", () => {
       expect(JSON.stringify(full)).not.toContain("fixture-password");
       expect(listTriggers(input).triggers![0]!.instructionsRedacted).toBe(true);
     } finally { remove(); }
+  });
+
+  it("gives a script's code and args with their secrets hidden, saying so, and keeps the saved script whole", () => {
+    const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB";
+    const code = `const r = await fetch("https://api.github.com/x", { headers: { authorization: "Bearer ${secret}" } }); return;`;
+    const scripted = { ...routine("r1", "bot-a"), script: { code, args: { token: secret, repo: "web" }, sha256: "a".repeat(64), uses: ["fetch"] } };
+    const full = listTriggers({ botId: "bot-a", routines: [scripted], webhooks: [], runs: [], timeZone: "UTC", now, triggerId: "r1" }).trigger! as unknown as { script: { code: string; args: { repo: string }; redacted?: string } };
+    expect(JSON.stringify(full)).not.toContain(secret);
+    expect(full.script).toMatchObject({ args: { repo: "web" }, redacted: expect.stringContaining("hidden here") });
+    expect(full.script.code).toContain("https://api.github.com/x");
+    expect(scripted.script.code).toContain(secret);
+    const plain = listTriggers({ botId: "bot-a", routines: [{ ...scripted, script: { ...scripted.script, code: "return;", args: { repo: "web" } } }], webhooks: [], runs: [], timeZone: "UTC", now, triggerId: "r1" }).trigger! as unknown as { script: object };
+    expect(plain.script).not.toHaveProperty("redacted");
   });
 
   it("scrubs a stored run for its own bot only", () => {

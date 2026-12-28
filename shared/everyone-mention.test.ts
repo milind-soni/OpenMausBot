@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { everyoneTagAt, tagsEveryone } from "./everyone-mention";
+import { everyoneCallsBots, everyoneTagAt, tagsEveryone } from "./everyone-mention";
 
 describe("everyone tag", () => {
+  it("speaks to the people in the team layout's own Everyone, and to the bots in every other group", () => {
+    const team = { defaultKind: "team" } as const, department = { defaultKind: "department" } as const;
+    expect([everyoneCallsBots(team, true), everyoneCallsBots(team, false), everyoneCallsBots(department, true), everyoneCallsBots({}, true)]).toEqual([false, true, true, true]);
+  });
+
   it("reads @everyone and @all, in any case", () => {
     expect(everyoneTagAt("everyone hello")).toBe(8);
     expect(everyoneTagAt("All, hello")).toBe(3);

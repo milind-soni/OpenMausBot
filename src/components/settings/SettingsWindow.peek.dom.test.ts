@@ -30,7 +30,7 @@ vi.mock("@/state/store", async (original) => {
   };
 });
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: fx.setAdvancedMode }));
-vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, setAnalyticsEnabled: vi.fn(), track: vi.fn(), onAnalyticsChange: () => () => {}, remoteIconsAllowed: () => false }));
+vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, setAnalyticsEnabled: vi.fn(), track: vi.fn(), onAnalyticsChange: () => () => {} }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("../DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({ capabilities: {} }) }));
 beforeAll(async () => { const { preloadSettingsPages } = await import("./pages/SettingsPageBody"); await preloadSettingsPages(); });
@@ -125,7 +125,7 @@ describe("an Advanced setting found from Simple", () => {
     flushSync(() => hit("analytics").click());
     expect(fx.section).toBe("privacy");
     await vi.waitFor(() => expect(body().querySelector('[data-settings-block="privacy"]')).not.toBeNull());
-    expect(body().textContent).toContain("Share usage data and fetch website icons");
+    expect(body().textContent).toContain("Share usage data");
     expect(document.querySelector("[data-settings-peek]")).toBeNull();
     expect(fx.setAdvancedMode).not.toHaveBeenCalled();
   });
@@ -173,5 +173,46 @@ describe("an Advanced setting found from Simple", () => {
     flushSync(() => hit("saved-steps").click());
     await vi.waitFor(() => expect(document.querySelector('[data-settings-peek="automation"]')?.textContent).toContain("Advanced setting"));
     expect(body().querySelector('[data-settings-block="automation"]')?.textContent).toContain("Repeat computer tasks without AI");
+  });
+});
+
+
+describe("Settings search keyboard navigation", () => {
+  it("returns focus to search when cleared and reaches key results with arrows", () => {
+    flushSync(() => root.render(createElement(SettingsModal)));
+    search("OpenAI");
+    const results = [...document.querySelectorAll<HTMLButtonElement>("[data-settings-hit], [data-settings-key-result]")];
+    expect(results.some((result) => result.hasAttribute("data-settings-key-result"))).toBe(true);
+    field().focus();
+    const press = (key: string) => flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(results[0]);
+    for (const result of results.slice(1)) {
+      press("ArrowDown");
+      expect(document.activeElement).toBe(result);
+    }
+    press("Home");
+    expect(document.activeElement).toBe(results[0]);
+    press("End");
+    expect(document.activeElement).toBe(results.at(-1));
+    const clear = document.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]')!;
+    clear.focus();
+    flushSync(() => clear.click());
+    expect(field().value).toBe("");
+    expect(document.activeElement).toBe(field());
+  });
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])("leaves composition keys to the text input: %j", (composition) => {
+    flushSync(() => root.render(createElement(SettingsModal)));
+    search("OpenAI");
+    field().focus();
+    for (const key of ["ArrowDown", "Escape"]) {
+      const event = new KeyboardEvent("keydown", { key, ...composition, bubbles: true, cancelable: true });
+      flushSync(() => field().dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(field());
+      expect(field().value).toBe("OpenAI");
+    }
+    expect(fx.dispatch).not.toHaveBeenCalledWith({ type: "toggleAppSettings", open: false });
   });
 });

@@ -23,9 +23,12 @@ import {
   simpleOrderedSections,
   simpleSidebarSections,
   sectionsInUse,
+  tilePinned,
   sidebarBotRows,
   nextUnreadHold,
   unreadBotsApart,
+  unreadFilterOrder,
+  unreadFilterSince,
   unreadSinceByBot,
   userSectionId,
   userSectionName,
@@ -319,6 +322,31 @@ describe("the primary tile", () => {
     expect(tiled.unsectionedBots.map((candidate) => candidate.id)).toEqual(["bea"]);
   });
 
+  it("makes an unpinned Chief of Staff a normal row, first in the bot list, with no tile", () => {
+    const parts = partitionSidebarBots([bot("atlas", { pinned: true }), bot("bea"), bot("chief", { chiefOfStaff: true, pinned: false })], { universalPins: true });
+    const tiled = withPrimaryTile(parts, undefined);
+    expect(tiled.primary).toBeNull();
+    expect(tiled.unsectionedChief).toBeNull();
+    expect(tiled.pinnedBots.map((candidate) => candidate.id)).toEqual(["atlas"]);
+    expect(tiled.unsectionedBots.map((candidate) => candidate.id)).toEqual(["chief", "bea"]);
+  });
+
+  it("leaves the person's MausBot in the list when they unpin their Chief of Staff", () => {
+    const parts = partitionSidebarBots([bot("chief", { chiefOfStaff: true, pinned: false }), bot("mausbot"), bot("bea")], { universalPins: true });
+    const tiled = withPrimaryTile(parts, "mausbot");
+    expect(tiled.primary).toBeNull();
+    expect(tiled.unsectionedBots.map((candidate) => candidate.id)).toEqual(["chief", "mausbot", "bea"]);
+  });
+
+  it("counts the main tile's bot as pinned, so its menu offers Unpin, and the main Chief until it is unpinned", () => {
+    expect(tilePinned({ id: "mausbot" }, "mausbot")).toBe(true);
+    expect(tilePinned({ id: "mausbot", pinned: false })).toBe(false);
+    expect(tilePinned({ id: "bea" }, "mausbot")).toBe(false);
+    expect(tilePinned({ id: "chief", chiefOfStaff: true })).toBe(true);
+    expect(tilePinned({ id: "chief", chiefOfStaff: true, pinned: false })).toBe(false);
+    expect(tilePinned({ id: "lead", chiefOfStaff: true, section: "Work" })).toBe(false);
+  });
+
   it("falls back to the person's MausBot, and leaves a department's Chief in its department", () => {
     const parts = partitionSidebarBots([bot("lead", { chiefOfStaff: true, section: "Work" }), bot("mausbot"), bot("bea")]);
     const tiled = withPrimaryTile(parts, "mausbot");
@@ -469,5 +497,32 @@ describe("the workspace's department order", () => {
     const ids = [userSectionId("Ops"), BOTS_SECTION_ID, userSectionId("Sales"), userSectionId("Local only")];
     expect(withDepartmentOrder(ids, ["Sales", "Gone", "Ops"])).toEqual([userSectionId("Sales"), BOTS_SECTION_ID, userSectionId("Ops"), userSectionId("Local only")]);
     expect(departmentsIn(ids)).toEqual(["Ops", "Sales", "Local only"]);
+  });
+});
+
+describe("the Unread filter", () => {
+  const bots = [
+    { id: "a", unread: true, messages: [{ at: 30 }] },
+    { id: "b", unread: false, messages: [{ at: 50 }] },
+    { id: "c", unread: false, activity: "waiting-on-you", messages: [{ at: 10 }] },
+    { id: "d", unread: true, tasks: [{ unread: true, routineRunId: "r", updatedAt: 90 }] },
+  ];
+  const waiting = (bot: { activity?: string }) => bot.activity === "waiting-on-you";
+
+  it("lists bots showing unread and bots waiting on the person, as their dots do", () => {
+    expect([...unreadFilterSince(bots, waiting)]).toEqual([["a", 30], ["c", 10]]);
+  });
+
+  it("opens oldest first and adds each newcomer at the end without moving the rest", () => {
+    const first = unreadFilterOrder([], new Map([["a", 30], ["c", 10]]));
+    expect(first).toEqual(["c", "a"]);
+    expect(unreadFilterOrder(first, new Map([["a", 99], ["b", 5], ["c", 10]]))).toEqual(["c", "a", "b"]);
+  });
+
+  it("drops a read bot, except the one held open, which keeps its place", () => {
+    const order = ["c", "a", "b"];
+    expect(unreadFilterOrder(order, new Map([["c", 10], ["b", 50]]))).toEqual(["c", "b"]);
+    expect(unreadFilterOrder(order, new Map([["c", 10], ["b", 50]]), { id: "a", since: 30 })).toEqual(order);
+    expect(unreadFilterOrder([], new Map(), null)).toEqual([]);
   });
 });

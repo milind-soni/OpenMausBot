@@ -2,13 +2,17 @@ import { userError } from "../user-errors.ts";
 // A Team Cloud's connections, the team's or each person's.
 //   PUT /api/team/connection-scopes { kind: "app" | "mcp", id, scope: "team" | "person" }   an admin: who connects it
 //   GET /api/team/my-connections                                                           the person's own, and what is theirs to connect
-//   POST /api/team/my-connections/apps/:slug/connect            → { url }   their own sign-in to the app (a new tab)
+//   GET /api/team/my-connections?catalog=1                      → { cards } the apps they could connect as their own
+//   GET /api/team/my-connections?shared=1                       → also `shared`, what the team's own connections are called
+//   POST /api/team/my-connections/apps/:slug/connect {add?}     → { url }   their own sign-in to the app (a new tab)
+//                                                      add: an app nobody connected here yet becomes each person's own
 //   DELETE /api/team/my-connections/apps/:slug
 //   POST /api/team/my-connections/mcp/:name/sign-in             → { auth }  their own sign-in to the server (a new tab)
 //   PUT /api/team/my-connections/mcp/:name/key { value, url? }              their own key, never read back
 //   DELETE /api/team/my-connections/mcp/:name
 // The Admin's Cloud page calls these with a session it opened for the person asking (a User's is a client session).
 // Every one acts on the session's own person only, and none answers with a key, a token or a path of an address.
+import { createHmac, randomBytes } from "node:crypto";
 import type { AdminActionRow } from "../admin-activity.ts";
 import { canonicalToolkitSlug } from "../composio-project.ts";
 import type { AppConfig } from "../config.ts";
@@ -27,12 +31,15 @@ export const MY_CONNECTIONS_PATH = "/api/team/my-connections";
 
 export interface TeamConnectionRouteDeps {
   host: TeamConnectionsHost;
+  sessionLive?(id: string): boolean;
   cfg: () => AppConfig;
-  composio: Pick<typeof Composio, "configured" | "connectedServices" | "authorizeService" | "removeService">;
+  composio: Pick<typeof Composio, "configured" | "connectedServices" | "authorizeService" | "removeService" | "listToolkits">;
   /** This server's own https address, where a member's MCP sign-in comes back. */
   publicOrigin: string | null;
   /** The team's rules: an app or server they don't allow can't be connected by anyone. */
   policy?: { appRefusal(slug: string): string | undefined; mcpRefusal(name: string, url?: string): string | undefined };
+  /** Whether this app was already connected for the whole team, so choosing who connects it adds nothing. */
+  brought?(slug: string): boolean;
   /** An admin's change, for the team's admin activity. */
   record?(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
 }
@@ -53,6 +60,8 @@ export async function connectOwnApp(deps: OwnAppDeps, who: { person: string; ema
   if (refused) return { status: 403, body: { error: refused, code: "managed_policy" } };
   if (deps.host.ownAppsNeedKey()) return { status: 409, body: { ...userError("serverError.team.ownAppsNeedKey", { team: deps.host.team?.name ?? "" }), code: "own_apps_need_key" } };
   try {
+    const ruled = await deps.host.addRefusal(who.person, [slug]);
+    if (ruled) return { status: 403, body: ruled };
     const access = await deps.host.people.ensureAppsAccess(who.person, who.email);
     if (!access) return { status: 503, body: { error: "Connected apps aren't available on this Cloud right now. Try again in a minute." } };
     const [asThem, installation] = deps.host.via(access);
@@ -67,12 +76,19 @@ export async function connectOwnApp(deps: OwnAppDeps, who: { person: string; ema
 
 export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): RouteHandler {
   const team = deps.host.team;
+  // Bind a mobile key submission to the endpoint the member saw without disclosing its private URL path.
+  const revisionKey = randomBytes(32);
+  const keyTarget = (person: string, name: string, url: string) =>
+    createHmac("sha256", revisionKey).update(JSON.stringify([person, name, url])).digest("base64url");
   const server = (name: string) => {
     const raw = deps.cfg().mcpServers?.[name];
     const parsed = raw === undefined ? null : parseStoredMcpServer(name, raw);
     return parsed?.ok ? parsed.server : null;
   };
-  return async ({ req, res, path, method, auth, json, readBody }) => {
+  /** Security: an app the team's rules or the person's role refuse is never recorded as each person's own by asking. */
+  const claimed = (person: string, slug: string): boolean | Promise<boolean> =>
+    deps.host.personApps().includes(slug) || (!deps.policy?.appRefusal(slug) && !deps.host.tierRefusal(person, [slug]) && deps.host.claimOwnApp(slug));
+  return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path !== CONNECTION_SCOPES_PATH && path !== MY_CONNECTIONS_PATH && !path.startsWith(`${MY_CONNECTIONS_PATH}/`)) return PASS;
     if (!team) return json(res, 404, { error: "Only a team's Cloud has connections for each person." });
 
@@ -89,10 +105,10 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         if (!found) return json(res, 404, { error: mcpServerNotFound(id) });
         if (scope === "person" && !isRemoteMcpServer(found)) return json(res, 409, { error: "Only a server reached by its address can be connected by each person." });
       }
-      const before = deps.host.scopes.scope(kind, id);
-      if (before !== scope || !deps.host.scopes.recorded(kind, id)) deps.host.scopes.set(kind, id, scope);
+      const before = deps.host.scopes.scope(kind, id), added = kind === "app" && scope === "person" && !deps.host.scopes.chosen(id) && !deps.brought?.(id);
+      if (before !== scope || !(kind === "app" ? deps.host.scopes.chosen(id) : deps.host.scopes.recorded(kind, id))) deps.host.scopes.set(kind, id, scope);
       if (before !== scope) {
-        deps.record?.(auth, { category: kind === "mcp" ? "mcp" : "config", action: `${kind}.update`, target: { kind, id },
+        deps.record?.(auth, { category: kind === "mcp" ? "mcp" : "config", action: added ? "app.add" : `${kind}.update`, target: { kind, id },
           changed: [scope === "person" ? "each person connects their own" : "connected for the whole team"] });
       }
       return json(res, 200, { scopes: { apps: deps.host.scopes.person("app"), mcp: deps.host.scopes.person("mcp") } });
@@ -106,6 +122,16 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
 
     if (path === MY_CONNECTIONS_PATH) {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      const mayConnect = (slug: string) => !deps.policy?.appRefusal(slug) && deps.host.tierAllows(person, slug) && !deps.host.ruleRefusal(person, canonicalToolkitSlug(slug));
+      const shared = ["catalog", "shared"].some((asked) => url.searchParams.get(asked) === "1") ? await deps.host.teamConnectionNames() : null;
+      if (shared && url.searchParams.get("catalog") === "1") {
+        const held = new Set(shared.apps.map((app) => canonicalToolkitSlug(app.slug)));
+        const cards = deps.host.ownAppsPossible() ? (await deps.composio.listToolkits(deps.cfg())).cards : [];
+        return json(res, 200, { cards: cards.filter(({ slug }) => {
+          const app = canonicalToolkitSlug(slug);
+          return !held.has(app) && mayConnect(slug) && (deps.host.scopes.scope("app", app) === "person" || !deps.host.scopes.recorded("app", app));
+        }) });
+      }
       const apps = deps.host.personApps().filter((slug) => deps.host.tierAllows(person, slug));
       const access = deps.host.people.appsAccess(person);
       const states = access && apps.length ? await deps.composio.connectedServices(...deps.host.via(access)).catch(() => null) : null;
@@ -115,7 +141,9 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         link: deps.host.link(),
         email,
         ...(deps.host.ownAppsNeedKey() ? { ownApps: "needs-key" as const } : {}),
-        apps: apps.map((slug) => {
+        canAddApps: deps.host.ownAppsPossible() && !deps.host.ruleRefusal(person, ""),
+        ...(shared ? { shared } : {}),
+        apps: apps.filter((slug) => !deps.host.ruleRefusal(person, slug) || (access && (!states || (states[slug]?.accounts ?? []).length > 0))).map((slug) => {
           const state = states?.[slug];
           return { slug, name: appLabel(slug), connected: state?.connected === true,
             ...(again && state?.connected !== true ? { reconnect: true as const } : {}),
@@ -124,10 +152,14 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         mcp: deps.host.personMcp().flatMap((name) => {
           const stored = server(name);
           if (!stored || !isRemoteMcpServer(stored)) return [];
-          const signedIn = deps.host.people.oauth(person).authState(name, stored.url) === "signed-in";
+          const oauth = deps.host.people.oauth(person), state = oauth.authState(name, stored.url);
+          const signedIn = state === "signed-in";
           const key = deps.host.people.key(person, name, stored.url) !== null;
           return [{ name, host: host(stored.url), connected: signedIn || key, how: signedIn ? "sign-in" : key ? "key" : null,
-            offers: stored.oauth || !Object.keys(stored.headers).length ? "sign-in" : "key" }];
+            ...(!stored.oauth && Object.keys(stored.headers).length && new URL(stored.url).protocol === "https:" ? { keyTarget: keyTarget(person, name, stored.url) } : {}),
+            offers: stored.oauth || !Object.keys(stored.headers).length ? "sign-in" : "key",
+            ...(oauth.waiting(name, auth.session.id) ? { signingIn: true as const } : {}),
+            ...(state === "needs-sign-in" && !key && oauth.signInRecord(name, stored.url)?.issuer ? { reconnect: true as const } : {}) }];
         }),
       });
     }
@@ -136,10 +168,14 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
     if (app) {
       let slug: string;
       try { slug = decodeURIComponent(app[1]!).toLowerCase(); } catch { return json(res, 404, { error: "not found" }); }
-      if (!APP_SLUG.test(slug) || !deps.host.personApps().includes(slug)) {
+      const connecting = Boolean(app[2]) && method === "POST";
+      const adding = connecting && (await readBody(req, 1024).catch(() => null) as { add?: unknown } | null)?.add === true;
+      const ruled = adding && !deps.host.scopes.recorded("app", canonicalToolkitSlug(slug)) ? deps.host.ruleRefusal(person, slug) : null;
+      if (ruled) return json(res, 403, ruled);
+      if (!APP_SLUG.test(slug) || !(adding ? await claimed(person, slug) : deps.host.personApps().includes(slug))) {
         return json(res, 409, { error: `${appLabel(slug)} is ${team.name}'s, connected once for everyone by an admin.` });
       }
-      if (app[2] && method === "POST") {
+      if (connecting) {
         const answer = await connectOwnApp(deps, { person, email }, slug);
         return json(res, answer.status, answer.body);
       }
@@ -151,14 +187,15 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
       return json(res, 405, { error: "method not allowed" });
     }
 
-    const mcp = /^\/api\/team\/my-connections\/mcp\/([a-z][a-z0-9_-]{0,31})(\/sign-in|\/key)?$/.exec(path);
+    const mcp = /^\/api\/team\/my-connections\/mcp\/([a-z][a-z0-9_-]{0,31})(\/sign-in|\/key|\/bound-key)?$/.exec(path);
     if (mcp) {
       const name = mcp[1]!, stored = server(name);
       if (!stored || !deps.host.personMcp().includes(name) || !isRemoteMcpServer(stored)) {
         return json(res, 409, { error: `${name} is ${team.name}'s, connected once for everyone by an admin.` });
       }
       deps.host.people.remember(person, email);
-      if ((mcp[2] === "/sign-in" || mcp[2] === "/key") && method !== "DELETE") {
+      const bound = mcp[2] === "/bound-key";
+      if (mcp[2] && method !== "DELETE") {
         const refused = deps.policy?.mcpRefusal(name, stored.url);
         if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
       }
@@ -174,13 +211,19 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
           return json(res, 502, { error: error instanceof Error ? error.message : "Sign-in could not start." });
         }
       }
-      if (mcp[2] === "/key" && method === "PUT") {
+      if ((bound || mcp[2] === "/key") && method === "PUT") {
         const body = await readBody(req, 4096);
         const value = typeof body?.value === "string" ? body.value.trim() : "";
         if (value.length < 8 || value.length > 512 || !/^[\x21-\x7e]+(?: [\x21-\x7e]+)?$/.test(value)) return json(res, 400, { error: "Paste the key alone." });
         if (body?.url !== undefined && (typeof body.url !== "string" || !body.url)) return json(res, 400, { ...userError("serverError.mcp.addressAsText") });
         const current = server(name);
-        if (!current || !isRemoteMcpServer(current) || (body?.url !== undefined && current.url !== body.url)) return json(res, 409, { ...userError("serverError.mcp.addressChanged") });
+        if (!current || !isRemoteMcpServer(current) || !deps.host.personMcp().includes(name)
+          || ((bound || body?.keyTarget !== undefined) && (current.oauth || !Object.keys(current.headers).length
+            || new URL(current.url).protocol !== "https:" || body?.keyTarget !== keyTarget(person, name, current.url)))
+          || (body?.url !== undefined && current.url !== body.url)) return json(res, 409, { ...userError("serverError.mcp.addressChanged") });
+        if (!deps.host.memberActive(person) || deps.sessionLive?.(auth.session.id) === false) return json(res, 403, { error: "Team membership required" });
+        const refused = deps.policy?.mcpRefusal(name, current.url);
+        if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
         const headerKeys = Object.keys(current.headers);
         deps.host.people.putKey(person, email, name, { url: current.url, ...personKeyHeader(headerKeys, value) });
         return json(res, 200, { ok: true });

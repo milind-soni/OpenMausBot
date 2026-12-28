@@ -32,4 +32,4 @@ export declare function createTalkShortcut(options: {
   close(): void;
 };
 type Sender = { on(event: string, listener: () => void): unknown; removeListener(event: string, listener: () => void): unknown };
-export declare function createCallPresence(): { set(sender: Sender, active: boolean): void; active(): boolean };
+export declare function createCallPresence(): { set(sender: Sender, active: boolean): void; has(sender: Sender): boolean; active(): boolean };

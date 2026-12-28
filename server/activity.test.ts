@@ -244,6 +244,37 @@ describe("readBotActivity", () => {
     ]);
   });
 
+  it("gives a run two approvals compete for to the first one recorded, and keeps the other as its own row", () => {
+    decision({ at: "2026-09-07T09:00:00.000Z", requestId: "r1", summary: "git status" });
+    decision({ at: "2026-09-07T09:00:02.000Z", requestId: "r2", summary: "git diff" });
+    toolRun("t1", "i1", "Bash", "2026-09-07T09:00:02.100Z", true);
+    expect(read().map((row) => [row.requestId, row.summary, row.outcome])).toEqual([
+      ["r1", "git status", "ran"],
+      ["r2", "git diff", "allowed"],
+    ]);
+  });
+
+  it("gives an approval as near to one run as to another to the run that started first", () => {
+    toolRun("t1", "i1", "Bash", "2026-09-07T09:00:00.000Z", true);
+    toolRun("t1", "i2", "Bash", "2026-09-07T09:00:02.000Z", true);
+    decision({ at: "2026-09-07T09:00:01.000Z", requestId: "r1", summary: "git status" });
+    expect(read().map((row) => [row.at, row.requestId])).toEqual([
+      ["2026-09-07T09:00:02.000Z", undefined],
+      ["2026-09-07T09:00:00.000Z", "r1"],
+    ]);
+  });
+
+  it("attaches an approval to the run in its own thread when another thread ran the same tool nearer to it", () => {
+    decision({ at: "2026-09-07T09:00:00.000Z", threadId: "t2", requestId: "r2", summary: "git diff" });
+    decision({ at: "2026-09-07T09:00:00.500Z", threadId: "t1", requestId: "r1", summary: "git status" });
+    toolRun("t1", "i1", "Bash", "2026-09-07T09:00:00.000Z", true);
+    toolRun("t2", "i1", "Bash", "2026-09-07T09:00:01.000Z", true);
+    expect(read({ threadIds: ["t1", "t2"] }).map((row) => [row.threadId, row.requestId, row.summary, row.outcome])).toEqual([
+      ["t2", "r2", "git diff", "ran"],
+      ["t1", "r1", "git status", "ran"],
+    ]);
+  });
+
   it("ignores other bots' decisions and threads it was not asked about", () => {
     decision({ at: "2026-09-07T09:00:00.000Z", requestId: "r1", botId: "b2", summary: "not mine" });
     toolRun("t2", "i1", "Read", "2026-09-07T09:00:00.000Z", true);
@@ -258,6 +289,37 @@ describe("readBotActivity", () => {
     expect(read({ limit: 2 }).map((row) => row.at)).toEqual([
       "2026-09-07T09:04:00.000Z",
       "2026-09-07T09:03:00.000Z",
+    ]);
+  });
+
+  it("merges item.updated step details into the started run while preserving known tool identity and decision folding", () => {
+    event("t1", "2026-09-07T09:00:00.000Z", { type: "item.started", itemType: "tool", itemId: "b1", title: "Bash" });
+    event("t1", "2026-09-07T09:00:01.000Z", { type: "item.updated", itemType: "tool", itemId: "b1", title: "grep -n foo notes.md", step: { activity: "command", target: "grep foo", detail: "grep -n foo notes.md" } });
+    event("t1", "2026-09-07T09:00:02.000Z", { type: "item.completed", itemType: "tool", itemId: "b1", ok: true });
+
+    decision({ at: "2026-09-07T09:01:00.000Z", requestId: "r-shell", tool: "shell", summary: "ls -la" });
+    event("t1", "2026-09-07T09:01:00.200Z", { type: "item.started", itemType: "tool", itemId: "s1", title: "shell" });
+    event("t1", "2026-09-07T09:01:01.000Z", { type: "item.updated", itemType: "tool", itemId: "s1", title: "ls -la", step: { activity: "command", target: "ls -la", detail: "ls -la" } });
+    event("t1", "2026-09-07T09:01:02.000Z", { type: "item.completed", itemType: "tool", itemId: "s1", ok: true });
+
+    event("t1", "2026-09-07T09:02:00.000Z", { type: "item.started", itemType: "tool", itemId: "g1", title: "tool" });
+    event("t1", "2026-09-07T09:02:01.000Z", { type: "item.updated", itemType: "tool", itemId: "g1", title: "Read", step: { activity: "read", target: "notes.md" } });
+    event("t1", "2026-09-07T09:02:02.000Z", { type: "item.completed", itemType: "tool", itemId: "g1", ok: true });
+
+    expect(read()).toEqual([
+      expect.objectContaining({ tool: "Read", label: "Read a file", labelKey: "activity.tool.readFile", summary: "notes.md", outcome: "ran" }),
+      expect.objectContaining({ tool: "shell", summary: "ls -la", requestId: "r-shell", outcome: "ran" }),
+      expect.objectContaining({ tool: "Bash", label: "Ran a command", labelKey: "activity.tool.ranCommand", summary: "grep -n foo notes.md", outcome: "ran" }),
+    ]);
+  });
+
+  it("refreshes input-dependent labels on item.updated without overriding known tool identity", () => {
+    event("t1", "2026-09-07T09:00:00.000Z", { type: "item.started", itemType: "tool", itemId: "x1", title: "mcp__agents__research_call" });
+    event("t1", "2026-09-07T09:00:01.000Z", { type: "item.updated", itemType: "tool", itemId: "x1", input: "{\"id\":\"anyapi.x.search.posts\"}" });
+    event("t1", "2026-09-07T09:00:02.000Z", { type: "item.completed", itemType: "tool", itemId: "x1", ok: true });
+
+    expect(read()).toEqual([
+      expect.objectContaining({ tool: "mcp__agents__research_call", app: "X", label: "Searched X", outcome: "ran" }),
     ]);
   });
 
