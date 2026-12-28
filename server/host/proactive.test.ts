@@ -417,7 +417,7 @@ describe("the apps bots watch", () => {
     const s = setup({ ...more, configured: () => false, appWatch: {
       features: () => ({ appWatch: "on" }), personal: false, memoryBots: () => [], workingBots: () => s.store.bots, confinedWork: () => false, botApiThread: () => false, ownerOnlyThread: () => true,
       provenOwner: () => false, ownServer: () => ({ admin: null }), sessions: () => [], routines: () => null, ownersRoutine: () => true, botWorking: () => false, groupWorking: () => false,
-      sideJobs: { text: () => null }, notify: () => {}, wrote: () => {}, appAllowed: () => true, watchesChanged: changed, held: () => undefined,
+      sideJobs: { text: () => null }, notify: () => {}, wrote: () => {}, appAllowed: () => true, watchesChanged: changed, held: () => undefined, pressDraft: async () => ({ status: 200, body: { ok: true } }),
       connected: async () => ({ services: { gmail: { accounts: [{ id: "ca_1", status: "ACTIVE" }] } }, complete: true }),
     } });
     const thread = s.store.createTask(s.chief.id, "Offer")!.threadId;

@@ -28,13 +28,17 @@ export interface EmailDraftCardData {
 }
 
 export interface EmailDraftFrom {
+  /** The connected account's id. */
+  account: string;
   name: string;
   /** The person's other accounts it can go from instead; absent when it cannot be moved. */
   others?: { account: string; name: string }[];
   /** An answer: it goes from the account that got the email. */
   reply?: true;
-  /** The account that still holds the old draft after a move. */
-  left?: string;
+  /** The accounts that still hold an old draft after a move. */
+  left?: string[];
+  /** The accounts that may hold a copy: the answer to a move there never came. */
+  copy?: string[];
 }
 
 export interface EmailDraftField {

@@ -53,14 +53,14 @@ function Line({ label, value }: { label: string; value: string }) {
 }
 
 /** The address the draft goes from: a choice while it can still go from another one. */
-function From({ from, account, onChange, disabled }: { from: EmailDraftFrom; account: string; onChange?: (account: string) => void; disabled: boolean }) {
+function From({ from, onChange, disabled }: { from: EmailDraftFrom; onChange?: (account: string) => void; disabled: boolean }) {
   const label = t("chat.emailDraft.from");
   if (!onChange || !from.others?.length) return <Line label={label} value={from.name} />;
   return (
     <div className="flex min-w-0 items-center gap-2 text-[13px]">
       <span className="w-14 shrink-0 text-ink-tertiary">{label}</span>
-      <Select size="sm" variant="quiet" className="max-w-full" aria-label={label} value={account} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-        <option value={account}>{from.name}</option>
+      <Select size="sm" variant="quiet" className="max-w-full" aria-label={label} value={from.account} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+        <option value={from.account}>{from.name}</option>
         {from.others.map((one) => <option key={one.account} value={one.account}>{one.name}</option>)}
       </Select>
     </div>
@@ -138,7 +138,7 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
       ) : (
         <div className="text-[12px] font-medium text-ink-tertiary">{t("chat.emailDraft.title")}</div>
       )}
-      {card.from && !folded && <From from={card.from} account={card.account ?? ""} onChange={live && !card.html ? move : undefined} disabled={saving} />}
+      {card.from && !folded && <From from={card.from} onChange={live && !card.html ? move : undefined} disabled={saving} />}
       {editing && live ? (
         <form className="flex flex-col gap-2" onSubmit={(event) => {
           event.preventDefault();
@@ -168,7 +168,10 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
           </div>}
         </>
       )}
-      {card.from?.left && !folded && <p dir="auto" className="text-[13px] text-ink-secondary">{t("chat.emailDraft.oldStays", { account: card.from.left })}</p>}
+      {!folded && [
+        ...(card.from?.left ?? []).map((account) => t("chat.emailDraft.oldStays", { account })),
+        ...(card.from?.copy ?? []).map((account) => t("chat.emailDraft.mayHaveCopy", { account })),
+      ].map((line) => <p key={line} dir="auto" className="text-[13px] text-ink-secondary">{line}</p>)}
       {!card.sentAt && error && <p role="alert" dir="auto" className="text-[13px] text-danger">{error}</p>}
     </div>
   );

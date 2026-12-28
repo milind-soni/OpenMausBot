@@ -1,5 +1,6 @@
 // Which address an email goes from. With several email accounts the person says which, once per chat; until then a bot's
-// new email is refused before it goes out and the chat asks. A bot naming an account is not the person's choice.
+// new email is refused before it goes out and the chat asks. A bot naming an account is not the person's choice, and
+// neither is a sentence that mentions one: no list of words tells "from work" and "not from work" apart in every language.
 import type { EmailDraftFrom } from "../../shared/email-draft.ts";
 import type { ConnectorCall } from "../../shared/outbound.ts";
 import { widgetActions, type WidgetAction } from "../../shared/widget.ts";
@@ -7,70 +8,31 @@ import type { TurnKind } from "../agents-turn.ts";
 import { createAgentCard } from "../chat-widgets.ts";
 import { draftIdsIn, draftShown, GMAIL_CREATE_DRAFT, GMAIL_SEND_DRAFT, GMAIL_UPDATE_DRAFT, isDraftTool } from "../email-draft-card.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
-import type { Message, Store } from "../store.ts";
+import type { Message, Store, TaskRecord } from "../store.ts";
 import { EMAIL_FROM, sendFromCard } from "./card.ts";
 import { errorName } from "./state.ts";
 import type { Note } from "./types.ts";
 
-export interface MailAccount { app: string; accountId: string; name: string; alias?: string }
+interface MailAccount { app: string; accountId: string; name: string; alias?: string }
+type Unnamed = { app: string; accountId: string; name?: string };
 export type Services = Record<string, { accounts?: readonly { id: string; alias?: string; status: string }[] }>;
+type Choice = NonNullable<TaskRecord["sendFrom"]>;
 
 const NEW_EMAIL: Record<string, string> = { gmail: "GMAIL_SEND_EMAIL", outlook: "OUTLOOK_SEND_EMAIL" };
 /** Every tool that sends a new email. A bot's own send of a draft is one: it would lead around the question. */
 const SENDS: Record<string, string> = { GMAIL_SEND_EMAIL: "gmail", [GMAIL_SEND_DRAFT]: "gmail", OUTLOOK_SEND_EMAIL: "outlook", OUTLOOK_SEND_DRAFT: "outlook" };
 const isSend = ({ slug }: ConnectorCall) => Object.hasOwn(SENDS, slug);
 
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** The person's words for a mailbox, next to which an account's name means the account and not just a word. */
-const MAILBOX = "(?:e-?mails?|g-?mail|outlook|mail|mailbox|inbox|accounts?|address|adresse|postfach|konto|account|compte|cuenta|conta|correo|courriel|posta|konta|hesab\\p{L}*|почт\\p{L}*|аккаунт\\p{L}*)";
-const NOT = /(?<!\p{L})(?:not|never|no|don['’]?t|do not|nicht|nie|kein\p{L}*|pas|jamais|nunca|jamás|não|non|mai|niet|nooit|geen|не|ні|değil|jangan|bukan|không|नहीं|मत)(?!\p{L})|[不别別勿]|ない|말고|아니|لا/iu;
-
-function names(text: string, { name, alias }: MailAccount): boolean {
-  if (name.includes("@") && new RegExp(`(?<![a-z0-9._%+-])${escaped(name)}(?!@|[a-z0-9-]|\\.[a-z0-9])`, "i").test(text)) return true;
-  // An alias can be any word ("Work"), so "does this work?" must not count.
-  return [name, alias].some((one) => {
-    const word = one?.trim();
-    if (!word) return false;
-    const it = `(?<![\\p{L}\\p{N}])${escaped(word)}(?![\\p{L}\\p{N}])`;
-    return text.trim().toLowerCase() === word.toLowerCase() || new RegExp(`${it}[\\s-]+${MAILBOX}(?!\\p{L})|(?<!\\p{L})${MAILBOX}[\\s:-]+${it}`, "iu").test(text);
-  });
-}
-
-/** Whom an email goes to: naming that address says nothing about where it comes from. */
-const goesTo = ({ arguments: args }: ConnectorCall): string =>
-  JSON.stringify(Object.entries((args ?? {}) as Record<string, unknown>).filter(([key]) => /recipient|^to(?:_|$)|cc/i.test(key)).map(([, value]) => value)).toLowerCase();
-
-/** The account the person's newest words name; null when those say not that one; undefined when none name just one. */
-function named(words: readonly string[], accounts: readonly MailAccount[], to: string): MailAccount | null | undefined {
-  for (const text of words.toReversed()) {
-    const [one, another] = accounts.filter((account) => names(text, account));
-    if (!one || another) continue;
-    const said = text.toLowerCase(), address = one.name.toLowerCase();
-    if (address.includes("@") && said.includes(address) && to.includes(address)) continue;
-    // Without the address itself, whose own letters may read as a "no".
-    return NOT.test(said.replaceAll(address, "")) ? null : one;
-  }
-  return undefined;
-}
+/** A message without its case and the punctuation at its end; a question mark stays, since that is no answer. */
+const plain = (text: string) => text.trim().toLowerCase().replace(/[\s.!,;:。！，、…]+$/u, "");
+/** The whole message is one of this account's names. */
+const isName = (text: string, ...names: (string | undefined)[]) => names.some((name) => name && plain(name) === plain(text));
 
 /** The account a call uses, by id, then by alias, or else the app's only one. */
 function accountOf(accounts: readonly MailAccount[], app: string, account: string | undefined): MailAccount | undefined {
   const mine = accounts.filter((one) => one.app === app), said = account?.trim().toLowerCase();
   if (!said) return mine.length === 1 ? mine[0] : undefined;
   return mine.find((one) => one.accountId.toLowerCase() === said) ?? mine.find((one) => one.alias?.trim().toLowerCase() === said);
-}
-
-export type SendFrom = { ok: true; chosen?: MailAccount } | { ok: false; ask: MailAccount[] } | { ok: false; use: MailAccount };
-
-/** Whether these calls may go out. `accounts`: those the bot may send with. `ownerWords`: the person's own, oldest first,
- *  since the choice was last looked at. */
-export function sendFrom({ calls, accounts, chosen, ownerWords, unattended }: { calls: readonly ConnectorCall[]; accounts: MailAccount[]; chosen?: string; ownerWords: readonly string[]; unattended: boolean }): SendFrom {
-  const sends = calls.filter(isSend);
-  if (unattended || !sends.length || accounts.length < 2) return { ok: true };
-  const said = named(ownerWords, accounts, sends.map(goesTo).join("\n"));
-  const use = said === undefined ? accounts.find((one) => one.accountId === chosen) : said;
-  if (!use) return { ok: false, ask: accounts };
-  return sends.every((call) => accountOf(accounts, SENDS[call.slug]!, call.account) === use) ? { ok: true, chosen: use } : { ok: false, use };
 }
 
 export interface SendFromDeps {
@@ -85,7 +47,11 @@ export interface SendFromDeps {
   ownChat(botId: string, threadId: string): boolean;
   isOwners(message: Message): boolean;
   /** The accounts with the names the person knows them by, no two alike. */
-  named(botId: string, accounts: { app: string; accountId: string; name?: string }[]): Promise<{ app: string; accountId: string; name: string }[]>;
+  named(botId: string, accounts: Unnamed[]): Promise<{ app: string; accountId: string; name: string }[]>;
+  /** The same without a read. */
+  knownNames(accounts: Unnamed[]): { app: string; accountId: string; name: string }[];
+  /** Moves the draft on a card here to another account, as a changed From on the card does. Null, or why it stays. */
+  move(botId: string, threadId: string, draftId: string, account: string): Promise<string | null>;
   language(): string | undefined;
 }
 
@@ -97,12 +63,15 @@ export interface SendRequest {
   /** One per turn. */
   turn: string;
   active(): boolean;
+  /** The check right before the call goes out: it holds the drafts the call names, so none can move. */
+  last?: true;
 }
 
 type Row = Record<string, unknown>;
 const HELD = "This email was not sent, and nothing in this call was done.";
 const STOP = "Stop here and end your turn; do not send it or try another way until they have answered.";
-const listed = (accounts: readonly MailAccount[]) => accounts.map((one) => one.name).join(", ");
+const called = (one: Pick<MailAccount, "accountId" | "name">) => `${one.name} (account "${one.accountId}")`;
+const listed = (accounts: readonly MailAccount[]) => accounts.map(called).join(", ");
 
 /** A press on the server's own question which address to send from. */
 export const fromPressed = (store: Pick<Store, "messagesFor">, threadId: string, messageId: string, action: WidgetAction): Message | undefined =>
@@ -110,8 +79,8 @@ export const fromPressed = (store: Pick<Store, "messagesFor">, threadId: string,
 
 export function createSendFrom(deps: SendFromDeps) {
   const { store } = deps;
-  /** What each chat's running turn was already told. */
-  const told = new Map<string, { turn: string; use?: true }>();
+  /** The turn in which each chat's bot was last told about its emails. */
+  const told = new Map<string, string>();
   let pressed: { botId: string; threadId: string; messageId: string; account: MailAccount } | undefined;
 
   const usable = (services: Services | undefined, botId: string, toolOf: (app: string) => string | undefined) => Object.entries(NEW_EMAIL).flatMap(([app, send]) => (services?.[app]?.accounts ?? [])
@@ -121,10 +90,14 @@ export function createSendFrom(deps: SendFromDeps) {
     const all = await deps.named(botId, accounts.map(({ app, accountId, alias }) => ({ app, accountId, name: alias })));
     return accounts.map((one, i) => ({ ...one, name: all[i]!.name }));
   };
-  const save = (botId: string, threadId: string, account: Pick<MailAccount, "app" | "accountId"> | undefined, at: number) => {
-    const before = store.taskByThread(botId, threadId)?.sendFrom;
-    if (before?.accountId !== account?.accountId || before?.at !== at) store.patchTask(botId, threadId, { sendFrom: { ...(account ? { app: account.app, accountId: account.accountId } : {}), at } });
-  };
+  const saved = (botId: string, threadId: string): Choice | undefined => store.taskByThread(botId, threadId)?.sendFrom;
+  const save = (botId: string, threadId: string, sendFrom: Choice | undefined) => { store.patchTask(botId, threadId, { sendFrom }); };
+  /** The drafts that were held stay: the answer is about them. */
+  function choose(botId: string, threadId: string, { app, accountId, name }: MailAccount): void {
+    const { drafts } = saved(botId, threadId) ?? {};
+    save(botId, threadId, { app, accountId, name, ...(drafts ? { drafts } : {}) });
+    close(botId, threadId, name);
+  }
 
   const choicesOf = (message: Message): MailAccount[] => (message.serverCard && message.widget ? widgetActions(message.widget.root) : [])
     .flatMap(({ action }) => (action.type === EMAIL_FROM ? [action.payload as unknown as MailAccount] : []));
@@ -141,16 +114,16 @@ export function createSendFrom(deps: SendFromDeps) {
   }
   const openIn = (path: Message[]) => path.findLastIndex((message) => choicesOf(message).length > 0);
   /** The choice was made another way: a press on the question now would have the bot send its email again. */
-  function close(botId: string, threadId: string, { name }: MailAccount): void {
+  function close(botId: string, threadId: string, name: string): void {
     const path = store.activePath(threadId), at = openIn(path);
     if (at >= 0) show(botId, threadId, [], { key: "watch.card.sendFromChosen", params: { account: name } }, path[at]);
   }
-  /** One open question per chat: true when it is there, now or already. */
-  function ask(botId: string, threadId: string, accounts: MailAccount[]): boolean {
+  /** One open question per chat. "open": it is there already. */
+  function ask(botId: string, threadId: string, accounts: MailAccount[], now: MailAccount | undefined): "asked" | "open" | false {
     const path = store.activePath(threadId), at = openIn(path);
-    if (at >= 0 && !path.slice(at).some(deps.isOwners)) return true;
+    if (at >= 0 && !path.slice(at).some(deps.isOwners)) return "open";
     if (at >= 0) show(botId, threadId, [], undefined, path[at]);
-    return show(botId, threadId, accounts);
+    return show(botId, threadId, accounts, now && { key: "watch.card.sendFromChosen", params: { account: now.name } }) && "asked";
   }
 
   /** The draft's new id where the bot still names the one a move of its From removed. */
@@ -160,45 +133,94 @@ export function createSendFrom(deps: SendFromDeps) {
     return card ? `Nothing in this call was done. The person moved that draft to another of their addresses. It is now draft_id "${card.draftId}" with account "${card.account}". Use those.` : null;
   }
 
+  /** A draft the question was about goes to the chosen account before it is sent. What the bot is told. */
+  async function moveHeld({ botId, threadId }: SendRequest, draftId: string, to: MailAccount): Promise<string> {
+    const why = await deps.move(botId, threadId, draftId, to.accountId);
+    if (why) {
+      const choice = saved(botId, threadId);
+      // The next try asks again: they may rather send it from where it is.
+      save(botId, threadId, { ...choice, drafts: choice?.drafts?.map((one) => (one.id === draftId ? { ...one, stays: true } : one)) });
+      return `Draft "${draftId}" could not be moved to ${to.name}: ${why} Tell the person that it was not sent, and why.`;
+    }
+    const now = store.messagesFor(threadId).find(({ emailDraft }) => emailDraft?.botId === botId && emailDraft.moved?.includes(draftId))?.emailDraft;
+    return `The person chose ${to.name}, so their draft was moved there. It is now draft_id "${now?.draftId}" with account "${to.accountId}". Send that one, once, with ${GMAIL_SEND_DRAFT}.`;
+  }
+
   async function judge(input: SendRequest): Promise<string | null> {
     const { botId, threadId, turn } = input;
     // An answer goes out from the account that got the email.
     const calls = input.calls.filter(isSend).flatMap((call) => {
-      const draft = call.slug === GMAIL_SEND_DRAFT ? draftShown(store, threadId, String((call.arguments as Row | undefined)?.draft_id), botId) : undefined;
-      return draft?.from?.reply ? [] : [{ ...call, account: call.account ?? draft?.account }];
+      const id = call.slug === GMAIL_SEND_DRAFT ? String((call.arguments as Row | undefined)?.draft_id) : undefined, card = id ? draftShown(store, threadId, id, botId) : undefined;
+      return card?.from?.reply ? [] : [{ app: SENDS[call.slug]!, slug: call.slug, id, card, account: card?.from?.account ?? call.account ?? card?.account }];
     });
     if (!calls.length) return null;
-    const toolOf = (app: string) => calls.find((call) => SENDS[call.slug] === app)?.slug;
+    const toolOf = (app: string) => calls.find((call) => call.app === app)?.slug;
     let all = usable(deps.held(), botId, toolOf);
     if (!all.length) return null;
     // Connected since: only then is it worth another read.
-    if (calls.some((call) => call.account && !accountOf(all, SENDS[call.slug]!, call.account))) {
+    if (calls.some((call) => call.account && !accountOf(all, call.app, call.account))) {
       all = await deps.connected().then(({ services }) => usable(services, botId, toolOf), () => all);
     }
     if (all.length < 2) return null;
-    const accounts = await withNames(botId, all), saved = store.taskByThread(botId, threadId)?.sendFrom;
-    const words = store.activePath(threadId).filter((message) => deps.isOwners(message) && !message.fromApp && message.at > (saved?.at ?? 0));
-    const answer = sendFrom({ calls, accounts, chosen: saved?.accountId, ownerWords: words.map((message) => message.text ?? ""), unattended: false });
-    const chosen = "use" in answer ? answer.use : "chosen" in answer ? answer.chosen : undefined;
-    // These words were looked at: what they say about this email's own people must not count for the next one.
-    save(botId, threadId, chosen, words.at(-1)?.at ?? saved?.at ?? 0);
-    if (chosen) close(botId, threadId, chosen);
-    if (answer.ok) return null;
-    const before = told.get(threadId), again = before?.turn === turn ? before : undefined;
-    told.set(threadId, { turn, ...("use" in answer ? { use: true as const } : {}) });
-    if ("use" in answer) {
-      return again?.use
-        ? `${HELD} The person chose ${answer.use.name} for this chat (account "${answer.use.accountId}"), and you used another account again. Stop here and tell them that the email was not sent.`
-        : `${HELD} In this chat the person sends from ${answer.use.name}. Send it once more with ${NEW_EMAIL[answer.use.app]} and account "${answer.use.accountId}"; if it was a draft, write the email there again. For an answer to an email, use the reply tool instead, from the account that got it.`;
+    const accounts = await withNames(botId, all), path = store.activePath(threadId), asked = openIn(path), question = path[asked];
+    const newest = path.findLastIndex((message) => deps.isOwners(message) && !message.fromApp), line = path[newest], words = line?.text ?? "";
+    let open = question !== undefined;
+    if (question && newest > asked && (!line!.replyToId || line!.replyToId === question.id)) {
+      const [one, another] = choicesOf(question).flatMap((choice) => {
+        const now = accounts.find(({ accountId }) => accountId === choice.accountId);
+        return now && isName(words, choice.name, now.name, now.alias) ? [now] : [];
+      });
+      if (one && !another) {
+        choose(botId, threadId, one);
+        open = false;
+      }
+    }
+    let choice = saved(botId, threadId);
+    const now = accounts.find((one) => one.accountId === choice?.accountId);
+    // The bot may no longer use it: were it allowed again later, the person is asked anew.
+    if (choice?.accountId && !now) save(botId, threadId, choice = choice.drafts ? { drafts: choice.drafts } : {});
+    const answered = now && !open ? now : undefined;
+    const wrong = calls.map((call) => ({ ...call, mine: accountOf(accounts, call.app, call.account), held: choice?.drafts?.find((one) => one.id === call.id) })).filter(({ id, card, mine, held }) => {
+      if (mine && mine === answered) return false;
+      // The person's newest words came after its card said where it goes from: "send it". Not when they chose another account for it.
+      const seen = mine && card?.from && path.slice(0, Math.max(newest, 0)).some(({ emailDraft }) => emailDraft?.draftId === id && emailDraft?.botId === botId);
+      return !seen || (held && answered) || accounts.some((one) => one !== mine && isName(words, one.name, one.alias));
+    });
+    if (!wrong.length) return null;
+
+    const again = told.get(threadId) === turn, unnamed = wrong.find((call) => !call.account && !call.mine && (call.id || answered?.app === call.app));
+    told.set(threadId, turn);
+    if (unnamed) {
+      const said = unnamed.id ? `Name the account that holds draft "${unnamed.id}".` : `This chat sends from ${called(answered!)}: name that account.`;
+      return again ? `${HELD} ${said} You named none again. Stop here and tell the person that the email was not sent.` : `${HELD} ${said}`;
     }
     if (!input.active()) return `${HELD} ${STOP}`;
-    if (!ask(botId, threadId, accounts)) return `${HELD} The person has several addresses (${listed(accounts)}) and has not said which one to send from. Ask the person in your message, and wait. ${STOP}`;
+    if (answered && wrong.every(({ held }) => held && !held.stays)) {
+      if (input.last) return `${HELD} The person chose ${answered.name} meanwhile. Make the same call once more.`;
+      const said: string[] = [];
+      for (const { id } of wrong) said.push(await moveHeld(input, id!, answered));
+      return `${HELD} ${said.join(" ")}`;
+    }
+    const shown = ask(botId, threadId, accounts, now);
+    if (!shown) return `${HELD} The person has several addresses (${listed(accounts)}) and has to choose one, but they could not be asked now. Tell the person that it was not sent, and that they can ask again. ${STOP}`;
+    const drafts = [...(shown === "open" ? choice?.drafts ?? [] : []), ...wrong.flatMap(({ id, account }) => (id ? [{ id, account: account! }] : []))].filter((one, i, list) => list.findIndex(({ id }) => id === one.id) === i);
+    if (drafts.length || choice?.drafts) save(botId, threadId, { ...choice, drafts });
+    const uses = now ? ` This chat sends from ${called(now)} now.` : "";
     return again
-      ? `${HELD} The person has not chosen the address yet. ${STOP}`
-      : `${HELD} The person has several addresses (${listed(accounts)}), and a card in this chat now asks them which one to send from. You cannot choose it. ${STOP} You are told when they choose; then send the email once.`;
+      ? `${HELD} The person has not chosen the address yet.${uses} ${STOP}`
+      : `${HELD} The person has several addresses: ${listed(accounts)}. A card in this chat now asks them which one to send from.${uses} You cannot choose it. ${STOP} You are told when they choose, or they answer with one of these addresses; then send the email once, from that account.`;
   }
 
-  const gmailFor = (botId: string) => usable(deps.held(), botId, () => GMAIL_CREATE_DRAFT).filter((one) => one.app === "gmail");
+  const gmailFor = (services: Services | undefined, botId: string) => usable(services, botId, () => GMAIL_CREATE_DRAFT).filter((one) => one.app === "gmail");
+
+  /** The person sent a draft from this Gmail account, or moved one there. Never throws. */
+  function chosen(botId: string, threadId: string, { account, name }: Pick<EmailDraftFrom, "account" | "name">): void {
+    try {
+      if (deps.ownChat(botId, threadId)) choose(botId, threadId, { app: "gmail", accountId: account, name });
+    } catch (error) {
+      console.warn(`send from: a choice was not kept: ${errorName(error)}`);
+    }
+  }
 
   return {
     /** Why these calls may not go out, for the bot, or null. Only in a turn the person began, in their own chat. Never throws. */
@@ -217,42 +239,68 @@ export function createSendFrom(deps: SendFromDeps) {
     },
 
     /** What the draft card of these calls says about where the draft is; undefined where the person has no choice. Never throws. */
-    async draftFrom(botId: string, threadId: string, calls: readonly ConnectorCall[]): Promise<EmailDraftFrom | undefined> {
+    draftFrom(botId: string, threadId: string, calls: readonly ConnectorCall[]): EmailDraftFrom | undefined {
       const call = calls.find(({ slug }) => isDraftTool(slug));
       try {
         if (!call || !deps.ownChat(botId, threadId)) return undefined;
         const args = (call.arguments ?? {}) as Row, shown = call.slug === GMAIL_UPDATE_DRAFT ? draftShown(store, threadId, String(args.draft_id), botId) : undefined;
+        // An address that appears now was not there when the person last wrote.
+        if (shown && !shown.from) return undefined;
         const all = usable(deps.held(), botId, () => undefined);
         if (all.length < 2) return undefined;
-        const accounts = await withNames(botId, all), mine = accountOf(accounts, "gmail", call.account ?? shown?.account);
+        const accounts = deps.knownNames(all.map(({ app, accountId, alias }) => ({ app, accountId, name: alias })));
+        const mine = accounts[all.indexOf(accountOf(all, "gmail", shown?.from?.account ?? call.account)!)];
         if (!mine) return undefined;
-        if (args.thread_id || shown?.from?.reply) return { name: mine.name, reply: true };
-        if (call.slug === GMAIL_UPDATE_DRAFT && !shown?.from?.others) return { name: mine.name };
-        const may = new Set(gmailFor(botId).map((one) => one.accountId));
-        const others = accounts.filter((one) => one !== mine && may.has(one.accountId)).map(({ accountId, name }) => ({ account: accountId, name }));
-        return { name: mine.name, others };
+        const from = { account: mine.accountId, name: mine.name };
+        // A thread that only a new draft made has no email in it to answer.
+        const own = store.messagesFor(threadId).some(({ emailDraft: one }) => one?.botId === botId && one.threadId === args.thread_id && one.from?.others && !one.sentAt);
+        if (shown?.from?.reply || (args.thread_id && !own)) return { ...from, reply: true };
+        if (call.slug === GMAIL_UPDATE_DRAFT && !shown?.from?.others) return from;
+        const may = new Set(gmailFor(deps.held(), botId).map((one) => one.accountId));
+        return { ...from, others: accounts.filter((one) => one !== mine && may.has(one.accountId)).map(({ accountId, name }) => ({ account: accountId, name })) };
       } catch (error) {
         console.warn(`send from: a draft's account is not shown: ${errorName(error)}`);
         return undefined;
       }
     },
 
-    /** The Gmail accounts a draft here may be moved to now, by the owner or an admin. */
-    async accounts(auth: RequestAuth, botId: string, threadId: string): Promise<{ account: string; name: string }[]> {
-      if (!ownerOrAdmin(auth) || !deps.ownChat(botId, threadId)) return [];
-      return (await withNames(botId, gmailFor(botId))).map(({ accountId, name }) => ({ account: accountId, name }));
+    /** These draft calls ran and their card shows it. One that was sent is the choice; the bot's answer does not wait for
+     *  the addresses, which come onto the cards once they are read. Never throws. */
+    drafted(botId: string, threadId: string, calls: readonly ConnectorCall[]): void {
+      try {
+        for (const { slug, arguments: args } of calls) {
+          const card = slug === GMAIL_SEND_DRAFT ? draftShown(store, threadId, String((args as Row | undefined)?.draft_id), botId) : undefined;
+          if (card?.sentAt && card.from && !card.from.reply) chosen(botId, threadId, card.from);
+        }
+        const all = calls.some(({ slug }) => isDraftTool(slug)) && deps.ownChat(botId, threadId) ? usable(deps.held(), botId, () => undefined) : [];
+        if (all.length < 2) return;
+        void withNames(botId, all).then((accounts) => {
+          const named = <T extends { account: string; name: string }>(one: T): T => ({ ...one, name: accounts.find(({ accountId }) => accountId === one.account)?.name ?? one.name });
+          for (const { id, emailDraft: card } of store.messagesFor(threadId)) {
+            if (card?.botId !== botId || !card.from || card.sentAt) continue;
+            const from = { ...named(card.from), ...(card.from.others ? { others: card.from.others.map(named) } : {}) };
+            if (JSON.stringify(from) !== JSON.stringify(card.from)) store.patchMessage(threadId, id, { emailDraft: { ...card, from } });
+          }
+        }).catch((error: unknown) => { console.warn(`send from: the addresses are not shown: ${errorName(error)}`); });
+      } catch (error) {
+        console.warn(`send from: a draft was missed: ${errorName(error)}`);
+      }
     },
 
-    /** The person sent a draft from this account, or moved one there. Never throws. */
-    async chosen(botId: string, threadId: string, account: string | undefined): Promise<void> {
-      try {
-        const found = deps.ownChat(botId, threadId) ? accountOf(usable(deps.held(), botId, () => GMAIL_CREATE_DRAFT), "gmail", account) : undefined;
-        if (!found) return;
-        save(botId, threadId, found, Date.now());
-        close(botId, threadId, (await withNames(botId, [found]))[0]!);
-      } catch (error) {
-        console.warn(`send from: a choice was not kept: ${errorName(error)}`);
-      }
+    /** The Gmail accounts a draft here may be moved to now, by the owner or an admin. Throws when they cannot be read. */
+    async accounts(auth: RequestAuth, botId: string, threadId: string): Promise<{ account: string; name: string }[]> {
+      if (!ownerOrAdmin(auth) || !deps.ownChat(botId, threadId)) return [];
+      const services = deps.held() ?? (await deps.connected()).services;
+      return (await withNames(botId, gmailFor(services, botId))).map(({ accountId, name }) => ({ account: accountId, name }));
+    },
+
+    chosen,
+
+    /** For the bot's instructions: which address this chat sends from, or "". */
+    sendsFrom(botId: string, threadId: string): string {
+      const choice = saved(botId, threadId);
+      if (!choice?.app || !choice.accountId || !choice.name || !deps.mayUse(botId, choice.app, choice.accountId, [NEW_EMAIL[choice.app]!]) || !deps.ownChat(botId, threadId)) return "";
+      return `\nIn this chat the person sends new emails from ${called({ accountId: choice.accountId, name: choice.name })}. Name that account when you send one. Only when they ask for another address, name that one; a card then asks them.`;
     },
 
     /** Security invariant: only the owner or an admin chooses, and only on the server's own card, whose account is read from
@@ -278,16 +326,21 @@ export function createSendFrom(deps: SendFromDeps) {
       const press = pressed;
       pressed = undefined;
       if (action.type !== EMAIL_FROM || !press || press.botId !== bot.id) return null;
-      const { threadId, account } = press, message = store.messagesFor(threadId).find((one) => one.id === press.messageId);
-      save(bot.id, threadId, account, Date.now());
-      show(bot.id, threadId, [], { key: "watch.card.sendFromChosen", params: { account: account.name } }, message);
-      return `The person chose to send from ${account.name}. The email that was held back has not been sent. Unless they said since that they do not want it, send it now, once, with ${NEW_EMAIL[account.app]} and account "${account.accountId}". Use that account for new emails in this chat until the person says otherwise.`;
+      const { threadId, account } = press;
+      choose(bot.id, threadId, account);
+      const drafts = saved(bot.id, threadId)?.drafts ?? [], ids = drafts.map((one) => `draft_id "${one.id}" with account "${one.account}"`).join(", ");
+      return [
+        `The person chose to send from ${account.name}. Nothing that was held back has been sent. Unless they said since that they do not want it, send everything that was held back now, each email once: a new one with ${NEW_EMAIL[account.app]} and account "${account.accountId}".`,
+        ids && `A draft that was held goes out as it is, with ${GMAIL_SEND_DRAFT}: ${ids}. If it is in another account, that call moves it to ${account.name} first and tells you its new id.`,
+        "Never write a held draft anew as another email.",
+        "Use the chosen account for new emails in this chat until the person asks for another.",
+      ].filter(Boolean).join(" ");
     },
 
-    /** An account (or all of an app's) is no longer connected. Words from before do not bring the choice back. */
+    /** An account (or all of an app's) is no longer connected. */
     forgetAccount(app: string, accountId?: string): void {
       for (const bot of store.bots) for (const { threadId, sendFrom: choice } of bot.tasks ?? []) {
-        if (choice?.app === app && (accountId === undefined || choice.accountId === accountId)) save(bot.id, threadId, undefined, choice.at);
+        if (choice?.app === app && (accountId === undefined || choice.accountId === accountId)) save(bot.id, threadId, undefined);
       }
     },
   };

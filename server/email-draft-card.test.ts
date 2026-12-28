@@ -5,7 +5,7 @@ import type { EmailDraftCardData, EmailDraftEdit } from "../shared/email-draft.t
 import type { ConnectorCall } from "../shared/outbound.ts";
 import { RelayResponseTooLarge } from "./composio-relay-body.ts";
 import {
-  createDraftGuard, createEmailDraftRoutes, draftCardFrom, DraftRefused, showDraftAnswer, showDraftCard,
+  createDraftGuard, createEmailDraftPresses, createEmailDraftRoutes, draftCardFrom, DraftRefused, showDraftAnswer, showDraftCard,
   type DraftCardStore, type DraftConnection, type EmailDraftRouteDeps,
 } from "./email-draft-card.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -190,10 +190,10 @@ function setup(over: Partial<EmailDraftRouteDeps> = {}, connection: DraftConnect
   const card: EmailDraftCardData = draftCardFrom([createCall], created(), "bot-1")!;
   const row = showDraftCard(store, "t1", card)!;
   const checked: ConnectorCall[][] = [];
-  const route = createEmailDraftRoutes({
+  const route = createEmailDraftRoutes(createEmailDraftPresses({
     store, guard, sees: () => true, inRoom: () => false, mayChat: () => true,
     connection: async (_auth, _bot, calls) => { checked.push(calls); return connection; }, ...over,
-  });
+  }));
   return { store, row, route, checked, guard };
 }
 
@@ -646,7 +646,7 @@ describe("POST /api/email-draft", () => {
     const rowA = showDraftCard(store, "tA", card)!;
     const rowB = showDraftCard(store, "tB", card)!;
     const { connection, ran, gmail } = relayed(() => ({ successful: true, data: { id: "r-123" } }));
-    const route = createEmailDraftRoutes({ store, guard: createDraftGuard(), sees: () => true, inRoom: () => false, mayChat: () => true, connection: async () => connection });
+    const route = createEmailDraftRoutes(createEmailDraftPresses({ store, guard: createDraftGuard(), sees: () => true, inRoom: () => false, mayChat: () => true, connection: async () => connection }));
     const fromB = request({ threadId: "tB", messageId: rowB.id, action: "save", base: shownDraft, draft: { ...shownDraft, to: ["ana@example.com", "dan@example.com"] } });
     await route(fromB.context);
     expect(fromB.sent.status).toBe(200);

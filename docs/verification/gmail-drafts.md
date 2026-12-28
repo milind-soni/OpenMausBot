@@ -57,20 +57,32 @@ person chooses, once per chat, and a bot naming an account is not their choice.
   `OUTLOOK_SEND_EMAIL`, and a draft the bot sends itself, unless it is an answer. The whole call is refused before
   anything goes out, the chat shows one card with a button per address, and the bot is told to wait. After the press it
   goes on and sends once.
-- **What counts as the choice.** The press, sending a draft card or changing its From, or the person's own words in that
-  chat: an address in full, or an account's name next to a word for a mailbox ("my work email"). Words that name two
-  accounts, or say not from there, choose none. The newest choice wins.
+- **What counts as the choice.** A press on the question. Sending a draft card, or changing its From. While the question
+  is open, a message that is one of the offered addresses or names and nothing else. "Send it" for a draft whose card,
+  with its From, was in the chat before those words: exactly that draft goes out from its account. A sentence that
+  mentions an address is never read as a choice, since no list of words tells "from work" and "not from work" apart in
+  every language. The newest choice wins.
 - **How long.** It is kept with the chat, across restarts, until the account is disconnected or the bot may no longer
-  use it. A bot that sends from another account is refused and told the right one; the second time it is told to stop.
+  use it. The bot is told the address at the start of each turn. When it uses another account all the same, nothing goes
+  out and the chat asks again, saying which address it uses now: the person may just have asked for the other one.
+- **A held draft.** It is remembered with the question. After the press the bot sends that same draft. When another
+  account was pressed, the bot's next call for it has the server move the draft first, as a changed From does, and tells
+  the bot the new id, or why the draft stays. The bot is never told to write it again, so what the person changed on the
+  card is what goes out.
 - **What stays as it was.** Answers go from the account that got the email. Rooms, chats others write in, Team Clouds,
   routines, webhooks, the Bot API and handed-on jobs are not asked. When the accounts are not known, nothing is held.
-- **The draft card.** It shows From. Changing it (`action: "from"` in `server/email-draft-card.ts`) saves the person's edits,
-  makes the draft in the new account and then removes the old one. When the old one cannot be removed, the card says that
-  it is still there. An answer, an HTML draft and a draft with an attachment cannot be moved.
+- **The draft card.** It shows From, first with the account's name and with the address once that was read; the bot's
+  answer never waits for it. Changing it (`action: "from"` in `server/email-draft-card.ts`) saves the person's edits, makes
+  the draft in the new account without that account's signature, and then removes the old one. The card names every
+  account that still holds an old draft, and every one that may hold a copy because its answer never came.
+- **What cannot be moved.** An answer, an HTML draft, a draft with an attachment, and one that holds more than the card
+  shows: an HTML part that says or looks like more than its text, an address for answers, or a part that is not known
+  here. A draft is an answer when its thread was there before it, not when a new draft made that thread itself.
 
 ```sh
 pnpm exec vitest run server/app-watch/send-from.test.ts server/app-watch/send-from.e2e.test.ts server/email-draft-move.test.ts src/components/EmailDraftCard.dom.test.ts
 ```
 
 The e2e runs a disposable server with two Gmail accounts at a loopback stand-in for Gmail. It does not verify the names
-and answers of Gmail's and Outlook's draft tools against the live service.
+and answers of Gmail's and Outlook's draft tools against the live service. How `GMAIL_GET_DRAFT` describes a draft's
+parts is not documented, so check a move once with a real account: an answer it does not know means "not moved".

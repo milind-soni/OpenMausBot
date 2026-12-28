@@ -204,7 +204,7 @@ describe("the Gmail draft card", () => {
   it("says where it goes from only where there is a choice of accounts, and lets the person change it", async () => {
     await shown();
     expect(container.textContent).not.toContain("From");
-    await shown(withFrom({ name: WORK, others }));
+    await shown(withFrom({ account: "ca_work", name: WORK, others }));
     expect(container.textContent).toContain("From");
     expect(trigger()!.getAttribute("aria-label")).toContain("From");
     await openSelect(trigger()!);
@@ -216,7 +216,7 @@ describe("the Gmail draft card", () => {
   it("does not say Sending while the draft moves, and waits", async () => {
     let open!: () => void;
     answered.when = new Promise((done) => { open = done; });
-    await shown(withFrom({ name: WORK, others }));
+    await shown(withFrom({ account: "ca_work", name: WORK, others }));
     await pickOption(trigger()!, "ca_home");
     expect([buttonNamed("Send")!.disabled, trigger()!.disabled, buttonNamed("Sending…")]).toEqual([true, true, undefined]);
     await act(async () => { open(); });
@@ -224,7 +224,7 @@ describe("the Gmail draft card", () => {
   });
 
   it("takes what the person is editing along, and keeps the editor open when it did not move", async () => {
-    await shown(withFrom({ name: WORK, others }));
+    await shown(withFrom({ account: "ca_work", name: WORK, others }));
     await click("Edit");
     await act(async () => { type(container.querySelectorAll<HTMLInputElement>("form input")[3]!, "Launch day"); });
     answered.fail = new Error("The draft could not be moved.");
@@ -238,18 +238,23 @@ describe("the Gmail draft card", () => {
   });
 
   it.each([
-    ["an answer", withFrom({ name: WORK, reply: true }), false],
-    ["an HTML draft", withFrom({ name: WORK, others }, { html: true }), false],
-    ["a draft with no other account", withFrom({ name: WORK, others: [] }), false],
-    ["a view-only copy", withFrom({ name: WORK, others }), true],
+    ["an answer", withFrom({ account: "ca_work", name: WORK, reply: true }), false],
+    ["an HTML draft", withFrom({ account: "ca_work", name: WORK, others }, { html: true }), false],
+    ["a draft with no other account", withFrom({ account: "ca_work", name: WORK, others: [] }), false],
+    ["a view-only copy", withFrom({ account: "ca_work", name: WORK, others }), true],
   ])("only names the address of %s", async (_what, message, viewOnly) => {
     await shown(message, viewOnly);
     expect(container.textContent).toContain(WORK);
     expect(selectBehind(container.firstElementChild)).toBeNull();
   });
 
-  it("says that the old draft is still in the other account", async () => {
-    await shown(withFrom({ name: "me@home.com", others: [], left: WORK }));
-    expect(container.textContent).toContain(`The old draft is still in ${WORK}.`);
+  it("shows the account it is in, also when the bot named it another way", async () => {
+    await shown(withFrom({ account: "ca_work", name: WORK, others }, { account: "Work" }));
+    expect(selectBehind(container.firstElementChild)!.value).toBe("ca_work");
+  });
+
+  it("says in which accounts an old draft or a copy may still be", async () => {
+    await shown(withFrom({ account: "ca_home", name: "me@home.com", others: [], left: [WORK, "me@old.com"], copy: ["me@office.com"] }));
+    for (const line of [`The old draft is still in ${WORK}.`, "The old draft is still in me@old.com.", "A copy may also be in me@office.com."]) expect(container.textContent).toContain(line);
   });
 });

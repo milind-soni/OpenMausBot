@@ -42,8 +42,8 @@ const draft: Message = {
       ? "<p>Hi Ana,</p><p>Here is the launch timeline we discussed:</p><ul><li>Design freeze on the 8th</li><li>Copy review on the 10th</li><li>Release on the 14th</li></ul><p>Let me know if the dates still work for your team.</p>"
       : "Hi Ana,\n\nHere is the launch timeline we discussed:\n\n- Design freeze on the 8th\n- Copy review on the 10th\n- Release on the 14th\n\nLet me know if the dates still work for your team.",
     ...(html ? { html: true as const } : {}),
-    ...(state === "from" ? { account: "ca_work", from: { name: "ana.maria@work.com", others: [{ account: "ca_home", name: "me@home.com" }] } } : {}),
-    ...(state === "moved" ? { account: "ca_home", from: { name: "me@home.com", others: [{ account: "ca_work", name: "ana.maria@work.com" }], left: "ana.maria@work.com" } } : {}),
+    ...(state === "from" ? { account: "ca_work", from: { account: "ca_work", name: "ana.maria@work.com", others: [{ account: "ca_home", name: "me@home.com" }] } } : {}),
+    ...(state === "moved" ? { account: "ca_home", from: { account: "ca_home", name: "me@home.com", others: [{ account: "ca_work", name: "ana.maria@work.com" }], left: ["ana.maria@work.com"], copy: ["ana.maria@old.com"] } } : {}),
     ...(sent ? { sentAt: Date.now() } : {}),
   },
 };

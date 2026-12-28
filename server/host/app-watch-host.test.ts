@@ -52,6 +52,8 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
     refuses: undefined as string | undefined,
     /** An account's own address, where it is not me@x.com. */
     addresses: {} as Record<string, string>,
+    /** The calls so far, and what each waits for. */
+    asked: 0, slow: undefined as Promise<void> | undefined,
     prompts: [] as string[],
     notify: vi.fn(),
     changed: vi.fn(),
@@ -85,6 +87,7 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
     relay: async (payload, _session, _signal, beforeSend) => {
       const frame = payload as { id?: string; method: string; params?: { arguments?: { tools?: { tool_slug: string; account?: string; arguments: Record<string, unknown> }[] } } };
       const tool = frame.method === "tools/call" ? frame.params!.arguments!.tools![0]! : undefined;
+      if (tool) { w.asked += 1; await w.slow; }
       if (tool?.tool_slug === "GMAIL_REPLY_TO_THREAD") {
         w.beforeSend();
         await beforeSend?.();
@@ -98,7 +101,7 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
       const text = tool && JSON.stringify({ successful: true, data: { results: [{ index: 0, tool_slug: tool.tool_slug, response: { successful: true, data: tool.tool_slug === "GMAIL_GET_PROFILE" ? { emailAddress: w.addresses[tool.account ?? ""] ?? "me@x.com" } : answers[tool.tool_slug] } }] } });
       return { status: 200, transportSessionId: "s", bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: text ? { content: [{ type: "text", text }] } : {} })) };
     },
-    ...more,
+    pressDraft: async () => ({ status: 200, body: { ok: true } }), ...more,
   }, { dataDir: dir, stopped: given.stopped ?? (() => false), confines: given.confines ?? (() => false), mainThread: (id) => store.bot(id)?.threadId, toldElsewhere: () => false, timeZone: () => "UTC", language: () => undefined, schedule: (_ms, run) => { w.timers.push(run); } });
   return w;
 }
@@ -615,7 +618,7 @@ describe("which address an email goes from", () => {
   it("is asked of a bot that may send but not read", async () => {
     store.patchBot(scout.id, { connectorTools: { gmail: { tools: ["GMAIL_SEND_EMAIL"] } } } as Partial<BotRecord>);
     const w = two();
-    expect(await sends(w)).toContain("Work, Home");
+    expect(await sends(w)).toContain('Work (account "ca_1"), Home (account "ca_2")');
     expect(w.calls).toEqual([]);
   });
 
@@ -631,11 +634,64 @@ describe("which address an email goes from", () => {
     expect([cards(), cards(other)]).toEqual([[], []]);
   });
 
+  it("is asked by the accounts' names when reading their addresses takes too long, and they are not read again for a while", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.parse("2026-12-28T10:00:00Z") });
+    let open = () => {};
+    const w = two();
+    w.slow = new Promise((done) => { open = done; });
+    const labels = () => widgetActions(cards().at(-1)!.widget!.root).map((one) => one.label);
+    const asked = sends(w);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await asked).toContain("not sent");
+    expect(labels()).toEqual(["Work", "Home"]);
+    const before = w.asked;
+    expect(await sends(w), "at once").toContain("not sent");
+    expect(w.asked).toBe(before);
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    const again = sends(w);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await again;
+    expect(w.asked, "later").toBeGreaterThan(before);
+    open();
+    await vi.advanceTimersByTimeAsync(10);
+    await sends(w);
+    expect(labels()).toEqual(["me@work.com", "me@home.com"]);
+  });
+
+  it("does not keep a draft waiting for the addresses: they come onto its card once they are read", async () => {
+    const w = two(), call: ConnectorCall = { slug: "GMAIL_CREATE_EMAIL_DRAFT", arguments: { recipient_email: "dana@x.com" }, account: "ca_1" };
+    store.appendMessage(thread, { role: "user", kind: "text", text: "Draft it" });
+    const from = w.host.draftFrom(scout.id, thread, [call]);
+    expect([from, w.calls]).toEqual([{ account: "ca_1", name: "Work", others: [{ account: "ca_2", name: "Home" }] }, []]);
+    const { id } = store.appendMessage(thread, { role: "bot", kind: "text", text: "x", serverCard: true, emailDraft: { app: "gmail", draftId: "d1", botId: scout.id, to: [], cc: [], bcc: [], subject: "", body: "", account: "ca_1", from } });
+    w.host.relayed(scout.id, thread, [call], new Uint8Array(), 7);
+    await settle();
+    expect(store.messagesFor(thread).find((one) => one.id === id)!.emailDraft!.from).toEqual({ account: "ca_1", name: "me@work.com", others: [{ account: "ca_2", name: "me@home.com" }] });
+  });
+
+  it("is chosen by a draft the bot sent for the person, once it went out", async () => {
+    const w = two(), call: ConnectorCall = { slug: "GMAIL_SEND_DRAFT", arguments: { draft_id: "d1" }, account: "ca_2" };
+    store.appendMessage(thread, { role: "bot", kind: "text", text: "x", serverCard: true, emailDraft: { app: "gmail", draftId: "d1", botId: scout.id, to: [], cc: [], bcc: [], subject: "", body: "", account: "ca_2", from: { account: "ca_2", name: "me@home.com", others: [] }, sentAt: 1 } });
+    w.host.relayed(scout.id, thread, [call], new Uint8Array(), 7);
+    expect(store.taskByThread(scout.id, thread)?.sendFrom).toMatchObject({ accountId: "ca_2" });
+    expect(w.host.sendsFrom(scout.id, thread)).toContain('"ca_2"');
+  });
+
+  it("moves a held draft by the card's own way, as the owner, and passes on why it stays", async () => {
+    const pressed: unknown[] = [], stays = { status: 409, body: { error: "This draft has an attachment." } };
+    const w = two({ pressDraft: async (auth, asked) => { pressed.push(auth, asked); return stays; } }), { id } = store.appendMessage(thread, { role: "bot", kind: "text", text: "x", serverCard: true, emailDraft: { app: "gmail", draftId: "d1", botId: scout.id, to: ["dana@x.com"], cc: [], bcc: [], subject: "Offer", body: "As edited", account: "ca_1", from: { account: "ca_1", name: "me@work.com", others: [] } } });
+    const send: ConnectorCall = { slug: "GMAIL_SEND_DRAFT", arguments: { draft_id: "d1" }, account: "ca_1" };
+    store.patchTask(scout.id, thread, { sendFrom: { app: "gmail", accountId: "ca_2", name: "me@home.com", drafts: [{ id: "d1", account: "ca_1" }] } });
+    expect(await sends(w, {}, thread, send)).toContain("This draft has an attachment.");
+    const draft = { to: ["dana@x.com"], cc: [], bcc: [], subject: "Offer", body: "As edited" };
+    expect(pressed).toEqual([{ kind: "loopback", scopes: ["admin", "client"] }, { action: "from", threadId: thread, messageId: id, account: "ca_2", base: draft, draft }]);
+  });
+
   it("is chosen by a draft card the person sent, also with watching off, but not by an answer", async () => {
     const w = two(), card = { app: "gmail" as const, draftId: "d1", botId: scout.id, to: ["dana@x.com"], cc: [], bcc: [], subject: "Offer", body: "Hi", account: "ca_2" };
-    w.host.draftSent(scout.id, thread, { ...card, from: { name: "me@home.com", reply: true } }, {});
+    w.host.draftSent(scout.id, thread, { ...card, from: { account: "ca_2", name: "me@home.com", reply: true } }, {});
     expect(store.taskByThread(scout.id, thread)?.sendFrom).toBeUndefined();
-    w.host.draftSent(scout.id, thread, { ...card, from: { name: "me@home.com", others: [] } }, {});
+    w.host.draftSent(scout.id, thread, { ...card, from: { account: "ca_2", name: "me@home.com", others: [] } }, {});
     expect(store.taskByThread(scout.id, thread)?.sendFrom).toMatchObject({ accountId: "ca_2" });
     expect(await sends(w)).toContain('"ca_2"');
   });

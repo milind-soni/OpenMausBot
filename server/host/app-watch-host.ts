@@ -16,7 +16,7 @@ import { isOthersLine, isOwnersLine, ownersChat } from "../bot-suggestions/mater
 import type { AppConfig } from "../config.ts";
 import { createConnectedReads } from "../connected-reads.ts";
 import { evaluateConnectorTools } from "../connector-verdict.ts";
-import { draftShown, openSession, type DraftConnection } from "../email-draft-card.ts";
+import { draftShown, openSession, type DraftConnection, type EmailDraftPresses } from "../email-draft-card.ts";
 import { buildNotification } from "../notify.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { loadMemory } from "../workspace.ts";
@@ -42,6 +42,8 @@ export interface AppWatchHostDeps extends SuggestionsHostDeps {
   held(): Services | undefined;
   /** The connected-apps service as this place reaches it, also with a Composio key of the person's own. */
   relay: Extract<DraftConnection, { ok: true }>["relay"];
+  /** Runs a press on a draft card here. */
+  pressDraft: EmailDraftPresses;
   watchesChanged(): void;
 }
 
@@ -143,9 +145,17 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   });
 
   const from = createSendFrom({
-    store, held: deps.held, connected: deps.connected, mayUse: mayCall, named: engine.named, language: place.language,
+    store, held: deps.held, connected: deps.connected, mayUse: mayCall, named: engine.named, knownNames: engine.knownNames, language: place.language,
     ownChat: (botId, threadId) => !place.confines(threadId) && ownChat(botId, threadId) && !store.messagesFor(threadId).some((line) => isOthersLine(line, isOwner)),
     isOwners: (message) => isOwnersLine(message, isOwner),
+    // In the owner's own chat, on their choice, so it runs as the owner.
+    async move(botId, threadId, draftId, account) {
+      const message = store.messagesFor(threadId).find(({ emailDraft }) => emailDraft?.draftId === draftId && emailDraft.botId === botId);
+      if (!message) return "It has no card in this chat, so nobody knows whether it answers an email. It stays where it is.";
+      const { to, cc, bcc, subject, body } = message.emailDraft!, draft = { to, cc, bcc, subject, body };
+      const answer = await deps.pressDraft({ kind: "loopback", scopes: ["admin", "client"] }, { action: "from", threadId, messageId: message.id, account, base: draft, draft });
+      return "error" in answer.body ? answer.body.error : null;
+    },
   });
 
   /** Follows these emails once it is known which accounts they went out from. */
@@ -173,14 +183,16 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
     },
     known: () => !store.botsUnreadable,
     /** A bot's call to a connected app that ran, and its answer. Never throws. */
-    relayed: (botId: string, threadId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown) =>
-      quietly(() => sent(botId, threadId, sentMailFrom(calls, bytes, id, (draftId) => draftShown(store, threadId, draftId, botId)))),
+    relayed(botId: string, threadId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown): void {
+      from.drafted(botId, threadId, calls);
+      quietly(() => sent(botId, threadId, sentMailFrom(calls, bytes, id, (draftId) => draftShown(store, threadId, draftId, botId))));
+    },
     /** The person pressed Send on a draft card, and Gmail sent it. Never throws. */
     draftSent(botId: string, threadId: string, card: EmailDraftCardData, data: unknown): void {
-      if (card.from && !card.from.reply) void from.chosen(botId, threadId, card.account);
+      if (card.from && !card.from.reply) from.chosen(botId, threadId, card.from);
       quietly(() => sent(botId, threadId, [sentDraft(card, data)]));
     },
-    sendRefusal: from.refusal, draftFrom: from.draftFrom, sendAccounts: from.accounts, sendChosen: from.chosen,
+    sendRefusal: from.refusal, draftFrom: from.draftFrom, sendAccounts: from.accounts, sendChosen: from.chosen, sendsFrom: from.sendsFrom,
     serverPress: ((bot, threadId, messageId, action, auth) => engine.serverPress(bot, threadId, messageId, action, auth) ?? from.serverPress(bot, threadId, messageId, action, auth)) satisfies typeof engine.serverPress,
     pressRecords: ((bot, action) => engine.pressRecords(bot, action) ?? from.pressRecords(bot, action)) satisfies typeof engine.pressRecords,
     forgetAccount(app: string, accountId?: string): void {

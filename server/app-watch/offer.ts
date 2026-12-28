@@ -29,6 +29,10 @@ export function appOfBot(bot: Pick<BotRecord, "name" | "title" | "description" |
   return fits.length === 1 ? fits[0]! : [];
 }
 
+/** How long a person's question waits for an account's address, and how long one that did not come is not asked for again. */
+const NAME_WAIT_MS = 4_000, NAME_AGAIN_MS = 10 * 60_000;
+type Unnamed = Omit<Account, "name"> & { name?: string };
+
 export type Offers = ReturnType<typeof createOffers>;
 
 /** `begin`: another account is watched now. */
@@ -52,9 +56,24 @@ export function createOffers(ctx: Context, begin: () => void) {
     return named(botId, lists.flat().filter(which));
   }
 
+  /** When an account's address last did not come. */
+  const unread = new Map<string, number>();
+  /** Reads the addresses that are not known yet, for a few seconds at most. */
+  async function named(botId: string, all: Unnamed[]): Promise<Account[]> {
+    await Promise.all(all.map(async (one) => {
+      const key = JSON.stringify([botId, one.app, one.accountId]);
+      if (ctx.knownOwn(one).length || ctx.now() - (unread.get(key) ?? -Infinity) < NAME_AGAIN_MS) return;
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<false>((done) => { timer = setTimeout(done, NAME_WAIT_MS, false); });
+      const read = await Promise.race([ctx.own({ ...one, botId, threadId: "" }).then(() => true, () => false), late]);
+      clearTimeout(timer);
+      if (!read) unread.set(key, ctx.now());
+    }));
+    return knownNames(all);
+  }
   /** The names a person knows these accounts by, no two alike. `name`: what the service calls it. */
-  async function named(botId: string, all: (Omit<Account, "name"> & { name?: string })[]): Promise<Account[]> {
-    const names = await Promise.all(all.map(async (one) => (await ctx.own({ ...one, botId, threadId: "" }).catch(() => []))[0] ?? one.name ?? watchedApp(one.app)!.name(one.app)));
+  function knownNames(all: Unnamed[]): Account[] {
+    const names = all.map((one) => ctx.knownOwn(one)[0] ?? one.name ?? watchedApp(one.app)!.name(one.app));
     return all.map((one, i) => ({ ...one, name: names.indexOf(names[i]!) === names.lastIndexOf(names[i]!) ? names[i]! : `${names[i]} ${names.slice(0, i + 1).filter((name) => name === names[i]).length}` }));
   }
 
@@ -142,7 +161,7 @@ export function createOffers(ctx: Context, begin: () => void) {
   }
 
   return {
-    start, nameOf, named, accountsOf, holderOf, mayOffer, post, showAgain,
+    start, nameOf, named, knownNames, accountsOf, holderOf, mayOffer, post, showAgain,
 
     /** The person's own turn with this bot is over: the one moment an offer comes by itself, once per bot and app. */
     turnDone(botId: string, threadId: string): void {

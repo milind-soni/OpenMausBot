@@ -100,6 +100,7 @@ export const USER_ERROR = {
   "serverError.emailDraft.htmlUnsendable": "This draft has an HTML body, which the card can't check against Gmail's copy. Open it in Gmail to send it.",
   "serverError.emailDraft.moveFixed": "This draft can only go from {account}.",
   "serverError.emailDraft.moveAttachment": "This draft has an attachment, so it can't be moved to another address. It is still in {account}.",
+  "serverError.emailDraft.moveMore": "This draft holds more than plain text, so it can't be moved to another address. It is still in {account}.",
   "serverError.emailDraft.moveGone": "This draft can't go from that address any more. It is still in {account}.",
   "serverError.emailDraft.moveUnknown": "The draft could not be moved. It is still in {account}.",
   "serverError.chat.busyFresh": "the thread is working — stop it before starting fresh",
