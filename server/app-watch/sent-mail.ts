@@ -1,7 +1,7 @@
 // Which emails a bot's app call sent. Answer shapes follow Composio's documentation and are not yet checked live, so an
 // answer of any other shape gives nothing.
 import type { ConnectorCall } from "../../shared/outbound.ts";
-import { addressIn } from "../connected-reads.ts";
+import { addressEntries, addressIn } from "../connected-reads.ts";
 import { parseMcpResponse } from "../connector-tools-list.ts";
 import type { EmailDraftCardData } from "../../shared/email-draft.ts";
 import type { MailApp, SentMail } from "./types.ts";
@@ -25,7 +25,7 @@ export function mailIds(data: unknown): { conversationId?: string; messageId?: s
 }
 
 const addressesIn = (...fields: unknown[]): string[] => [...new Set(fields.flat()
-  .flatMap((value) => (typeof value === "string" ? value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/) : []))
+  .flatMap((value) => (typeof value === "string" ? addressEntries(value) : []))
   .map(addressIn).filter(Boolean))];
 
 function answersTo(calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown): unknown[] {

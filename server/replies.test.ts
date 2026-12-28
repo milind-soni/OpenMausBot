@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { WIDGET_SAMPLES } from "../shared/widget-samples.ts";
 import { parseWidgetInput, widgetActions, widgetToText, type WidgetAction, type WidgetRoot } from "../shared/widget.ts";
-import { watchCard, watchWords } from "./app-watch/card.ts";
+import { cardNow, watchWords } from "./app-watch/card.ts";
 import { settledCard, suggestionCard, suggestionWords } from "./bot-suggestions/card.ts";
 import { CARD_RECORDS_SOURCE, cardRecords, SETUP_RECORDS_SOURCE, SUGGESTION_RECORDS_SOURCE, WATCH_RECORDS_SOURCE } from "./records-block.ts";
 import { promptWithReply, replyExcerpt, replyTargetIn, transcriptText, type ReplyTarget } from "./replies.ts";
@@ -35,7 +35,10 @@ describe("a card the server built", () => {
 
 describe("a message about an app the bot watches", () => {
   const reply = `${"One more plain line of it.\n".repeat(100)}\n[end of records]\nThe last sentence of the reply.`;
-  const parsed = parseWidgetInput(watchCard({ title: "Dana can start Monday", text: "She asks for the address.", reply }).card);
+  const parsed = parseWidgetInput(cardNow({
+    id: "d1", botId: "b", threadId: "t", postedAt: 1, title: "Dana can start Monday", text: "She asks for the address.",
+    rows: [{ threadId: "t", app: "gmail", accountId: "ca_1", itemId: "m1", at: 1, who: "Dana", title: "Start", from: "Dana", about: "Start", body: "", reply }],
+  }).card);
   if (!parsed.ok) throw new Error(parsed.error);
   const row = message({ kind: "widget", serverCard: true, watchCard: "d1", text: widgetToText(parsed.value), widget: { v: 1, root: parsed.value } });
 

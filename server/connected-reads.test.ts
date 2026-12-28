@@ -320,6 +320,22 @@ describe("a check's reads", () => {
     expect([await session.gmailMail("gone"), await session.outlookMail("gone")]).toEqual([null, null]);
   });
 
+  it("reads who an email went to from its headers only, and is null when it is gone", async () => {
+    const headers = [
+      { name: "From", value: "Dana <dana@x.com>" }, { name: "reply-to", value: "offers@x.com" }, { name: "To", value: "\"Me, Myself\" <me@x.com>, bo@x.com" },
+      { name: "To", value: "eve@x.com" }, { name: "CC", value: "Li <li@x.com>" }, { name: "Subject", value: "Offer" },
+    ];
+    const { deps, frames } = relay({
+      GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: ({ message_id: id }) => (id === "gone" ? { successful: false, error: "Requested entity was not found." }
+        : { successful: true, data: { messageId: id, to: "evil@y.com", messageText: "Reply to: evil@y.com", payload: { headers: id === "bare" ? [] : headers } } }),
+    });
+    const session = createConnectedReads(deps).session("b1", { gmail: "ca_1" });
+    expect(await session.replyHeaders("m1")).toEqual({ from: "Dana <dana@x.com>", replyTo: "offers@x.com", to: ["\"Me, Myself\" <me@x.com>", "bo@x.com", "eve@x.com"], cc: ["Li <li@x.com>"], subject: "Offer" });
+    expect(frames.at(-1)!.args).toMatchObject({ message_id: "m1", format: "metadata" });
+    expect(await session.replyHeaders("gone")).toBeNull();
+    await expect(session.replyHeaders("bare")).rejects.toThrow("no sender");
+  });
+
   it("reads mail up to a time, and Outlook's sent folder, saying when more may wait", async () => {
     const { deps, frames } = relay({
       GMAIL_FETCH_EMAILS: () => ({ successful: true, data: { messages: [] } }),

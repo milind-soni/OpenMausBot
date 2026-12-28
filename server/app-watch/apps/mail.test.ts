@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { EmailHeader, ThreadMail } from "../../connected-reads.ts";
+import type { EmailHeader, ReplyHeaders, ThreadMail } from "../../connected-reads.ts";
 import type { AppReads, Happening } from "../types.ts";
 import { watchedApp } from "./index.ts";
-import { mailFacts } from "./mail.ts";
+import { mailFacts, replyRecipients } from "./mail.ts";
 
 const mail = watchedApp("gmail")!;
 const event = (data: Record<string, unknown>) => mail.happening({ id: "e1", receivedAt: 50, data }, "gmail", "ca_1");
@@ -163,5 +163,32 @@ describe("the mail app", () => {
     expect(found).toEqual({ more: true, happenings: [{ eventId: "check:m1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t-m1", from: "Ana <ana@x.com>", title: "Offer", preview: "Hello", at: 5 }] });
     await mail.since(reads({ outlookFolder: page as AppReads["outlookFolder"] }), "outlook", "ca_2", 1, 10);
     expect(asked).toEqual([[1, 10, 9], ["inbox", 1, 10, undefined]]);
+  });
+});
+
+describe("who an answer goes to", () => {
+  const to = (more: Partial<ReplyHeaders> = {}, own = ["me@x.com"]) => replyRecipients({ from: "Dana <Dana@x.com>", to: ["Me <me@x.com>"], cc: [], subject: "Offer", ...more }, own);
+
+  it("Send goes to the sender and the others on that email, never to the person themselves", () => {
+    expect(to()).toEqual({ to: ["dana@x.com"], cc: [] });
+    expect(to({ to: ["me@x.com", "Bo <bo@x.com>", "dana@x.com"], cc: ["ME+offers@x.com", "li@x.com", "bo@x.com"] })).toEqual({ to: ["dana@x.com", "bo@x.com"], cc: ["li@x.com"] });
+    expect(to({ to: ["m.e@gmail.com", "bo@x.com"] }, ["me@gmail.com"])).toEqual({ to: ["dana@x.com", "bo@x.com"], cc: [] });
+    expect(to({ to: ["undisclosed-recipients:;"] })).toEqual({ to: ["dana@x.com"], cc: [] });
+  });
+
+  it("Reply-To is used when present, and named when it is not the sender", () => {
+    expect(to({ replyTo: "Offers <offers@y.com>", to: ["bo@x.com"] })).toEqual({ to: ["offers@y.com", "bo@x.com"], cc: [], replyTo: "offers@y.com" });
+    expect(to({ replyTo: "dana@X.com" })).toEqual({ to: ["dana@x.com"], cc: [] });
+  });
+
+  it("goes by the address, not by a name that looks like one", () => {
+    expect(to({ from: "\"<bo@x.com>\" <eve@y.com>" })).toEqual({ to: ["eve@y.com"], cc: [] });
+  });
+
+  it("is nobody when an address cannot be read, none is left, or there are too many to show", () => {
+    expect(to({ from: "Dana" })).toBeNull();
+    expect(to({ cc: ["o'brien@x.com"] })).toBeNull();
+    expect(to({ from: "me@x.com", to: ["me@x.com"] })).toBeNull();
+    expect(to({ to: Array.from({ length: 60 }, (_, i) => `p${i}@x.com`) })).toBeNull();
   });
 });

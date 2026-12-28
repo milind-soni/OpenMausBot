@@ -119,6 +119,12 @@ function canonicalWidget(input: Record<string, unknown>): CanonicalWidget {
   return { ok: true, root, text: text || EMPTY_FALLBACK, masked: stable(root) !== stable(parsed.value) };
 }
 
+/** Whether `root` still shows this very card, with nothing in it masked. */
+export function showsWidget(root: WidgetRoot | undefined, card: WidgetRoot): boolean {
+  const widget = canonicalWidget({ widget: card });
+  return widget.ok && !widget.masked && stable(widget.root) === stable(root);
+}
+
 /** The route has already checked that the conversation is the calling bot's own. */
 export interface AgentCardArgs {
   store: AgentCardStore;

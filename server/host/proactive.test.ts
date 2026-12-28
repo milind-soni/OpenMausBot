@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectorScopes } from "../../shared/connector-scopes.ts";
+import { WATCH_SEND } from "../app-watch/card.ts";
 import type { AppConfig } from "../config.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import { CHECK_WAKE_MS, UNSEEN_CHECK_WAKE_MS } from "../routine-due.ts";
 import { RoutineManager } from "../routines.ts";
 import { Store } from "../store.ts";
@@ -430,6 +432,14 @@ describe("the apps bots watch", () => {
   it("are watched by no engine on a team's place", () => {
     expect(watching({ team: true }).proactive.appWatch).toBeNull();
     expect(setup().proactive.appWatch).toBeNull();
+  });
+
+  it("have a message whose buttons do nothing on a team's place, and start no turn there", () => {
+    const { proactive, store, chief, thread } = watching({ team: true });
+    const { id } = store.appendMessage(thread, { role: "bot", kind: "text", text: "Dana says yes", watchCard: "c1" });
+    const other = store.appendMessage(thread, { role: "bot", kind: "text", text: "Another card" });
+    const press = (messageId: string) => proactive.appWatchPress(chief, thread, messageId, { type: WATCH_SEND, payload: { row: 0 } }, { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth);
+    expect([press(id), press(other.id)]).toEqual(["handled", null]);
   });
 
   it("are told of a deleted chat and a deleted bot", async () => {

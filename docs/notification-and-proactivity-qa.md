@@ -75,6 +75,7 @@ which phones get it. Two limits hold for an urgent suggestion:
 | Suggestions: desktop and closed-phone alerts | `src/lib/notify.test.ts`, `server/phone-push.test.ts` |
 | What a bot watches: desktop and closed-phone alerts | `src/lib/notify.test.ts`, `server/phone-push.test.ts` |
 | What a bot watches: an answer to its email is told once on a real server, and nothing while off or in a team | `server/app-watch/app-watch.e2e.test.ts` |
+| What a bot watches: one press of Send sends one email to the right people, and what stops it | `server/app-watch/press.test.ts`, `server/host/app-watch-host.test.ts`, `server/app-watch/app-watch.e2e.test.ts` |
 
 ## Manual release pass
 

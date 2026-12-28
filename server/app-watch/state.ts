@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { OwnedFile } from "../atomic.ts";
 import { keepNewest } from "../host/check-plan.ts";
-import { FOLLOW_MS, MAX_BOT_SENT, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Check, type Followed, type Happening, type Item, type Pending, type Sending, type Watch } from "./types.ts";
+import { FOLLOW_MS, MAX_BOT_SENT, MAX_CARDS, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Card, type Check, type Followed, type Happening, type Item, type Note, type Pending, type Sending, type Watch } from "./types.ts";
 
 export interface WatchData {
   version: 1;
@@ -13,6 +13,8 @@ export interface WatchData {
   items: Item[];
   checks: Check[];
   sending?: Sending;
+  /** Messages that can still be pressed, oldest first. */
+  cards: Card[];
   /** Emails bots sent, until it is known from which account. */
   sent: Pending[];
   /** `seenKey`s of the emails bots sent, oldest first: from the person's address, but not written by them. */
@@ -46,9 +48,11 @@ export interface WatchState {
 
 const row = { id: z.string(), botId: z.string(), threadId: z.string(), app: z.string(), accountId: z.string() };
 const keys = z.array(z.string());
+// Written by this server alone: a key it no longer knows shows as the key.
+const note = z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }) as unknown as z.ZodType<Note>;
 const stateSchema: z.ZodType<WatchData> = z.object({
   version: z.literal(1),
-  watches: z.array(z.object({ ...row, state: z.enum(["offered", "on", "stopped"]), rules: z.array(z.string()), startedAt: z.number().optional() })),
+  watches: z.array(z.object({ ...row, state: z.enum(["offered", "on", "stopped"]), rules: z.array(z.string()), notUseful: z.array(z.object({ from: z.string(), title: z.string() })).optional(), startedAt: z.number().optional() })),
   followed: z.array(z.object({
     ...row, subjectId: z.string().optional(), to: z.array(z.string()), title: z.string(), startedAt: z.number(),
     answeredAt: z.number().optional(), followUpAt: z.number().optional(), closed: z.literal(true).optional(),
@@ -62,6 +66,14 @@ const stateSchema: z.ZodType<WatchData> = z.object({
   })),
   checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), page: z.object({ until: z.number(), startedAt: z.number() }).optional() })),
   sending: z.object({ id: z.string(), botId: z.string(), threadId: z.string(), title: z.string(), urgent: z.boolean(), items: keys, answered: keys, offered: keys }).optional(),
+  cards: z.array(z.object({
+    id: z.string(), botId: z.string(), threadId: z.string(), postedAt: z.number(), language: z.string().optional(), title: z.string().optional(), text: z.string().optional(), line: note.optional(),
+    rows: z.array(z.object({
+      threadId: z.string(), app: z.string(), accountId: z.string(), followId: z.string().optional(), itemId: z.string().optional(), subjectId: z.string().optional(), at: z.number(), who: z.string(), title: z.string(), from: z.string(), about: z.string(), body: z.string(),
+      reply: z.string().optional(), out: z.object({ from: z.string(), to: keys, cc: keys, replyTo: z.string().optional() }).optional(),
+      claim: z.enum(["looking", "calling"]).optional(), note: note.optional(), done: z.literal(true).optional(),
+    })),
+  })),
   sent: z.array(z.object({
     id: z.string(), botId: z.string(), threadId: z.string(), at: z.number(), own: z.boolean(),
     mail: z.object({ app: z.enum(["gmail", "outlook"]), account: z.string().optional(), conversationId: z.string().optional(), messageId: z.string().optional(), to: z.array(z.string()), subject: z.string() }),
@@ -108,7 +120,7 @@ function heldBy(current: WatchData, next: WatchData): string | undefined {
 }
 
 export function createWatchState(file: string, now: () => number = Date.now): WatchState {
-  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], sent: [], botSent: [], lost: [], seen: [], counts: {} };
+  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], cards: [], sent: [], botSent: [], lost: [], seen: [], counts: {} };
   let disk: OwnedFile | undefined = new OwnedFile(file, { mode: 0o600 });
   try {
     state = stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -129,7 +141,7 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
   }
 
   function save(next: WatchData): void {
-    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), sent: next.sent.slice(-MAX_BOT_SENT), botSent: next.botSent.filter((one) => now() - one.at <= FOLLOW_MS).slice(-MAX_BOT_SENT), seen: keepNewest(next.seen, MAX_SEEN) });
+    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), cards: next.cards.filter((one) => now() - one.postedAt <= FOLLOW_MS).slice(-MAX_CARDS), sent: next.sent.slice(-MAX_BOT_SENT), botSent: next.botSent.filter((one) => now() - one.at <= FOLLOW_MS).slice(-MAX_BOT_SENT), seen: keepNewest(next.seen, MAX_SEEN) });
     if (!disk) throw new Error(`app watch: ${file} could not be read, so nothing is saved over it`);
     disk.write(textOf(saved));
     state = saved;
@@ -138,7 +150,8 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
   function forget(gone: (row: { botId: string; threadId: string; app: string; accountId?: string }) => boolean, counts = state.counts): boolean {
     const found = state.watches.some(gone) || state.followed.some(gone);
     const sent = state.sent.filter(({ botId, threadId, mail }) => !gone({ botId, threadId, app: mail.app, accountId: mail.account }));
-    if (found || sent.length !== state.sent.length || counts !== state.counts) save({ ...state, watches: state.watches.filter((one) => !gone(one)), followed: state.followed.filter((one) => !gone(one)), sent, counts });
+    const cards = state.cards.filter(({ botId, threadId, rows }) => !rows.every(({ app, accountId }) => gone({ botId, threadId, app, accountId })));
+    if (found || cards.length !== state.cards.length || sent.length !== state.sent.length || counts !== state.counts) save({ ...state, watches: state.watches.filter((one) => !gone(one)), followed: state.followed.filter((one) => !gone(one)), cards, sent, counts });
     return found;
   }
 

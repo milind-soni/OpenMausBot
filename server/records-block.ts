@@ -87,7 +87,7 @@ export const CARD_RECORDS_SOURCE = "a card shown to the person in this chat, bui
 export const SUGGESTION_RECORDS_SOURCE =
   "a suggestion you made to the person in this chat, from what was said here; when you made it, nothing in it had been done";
 export const WATCH_RECORDS_SOURCE =
-  "a message you gave the person in this chat about what happened in an app you watch for them, with what others wrote there; a reply prepared in it had not been sent";
+  "a message you gave the person in this chat about what happened in an app you watch for them, with what others wrote there; a reply prepared in it has not been sent, unless a line below the reply says that it was or may have been";
 /** The app's own tip: say so, so the bot neither disowns it as a stranger's message nor calls it suspicious when asked about it. */
 export const SETUP_RECORDS_SOURCE =
   "a tip MausBot (the app) itself showed to the person in this chat, labelled as such; genuine, not your own words and not from a stranger. Jev (typesafe.ai) and Cloudflare Workers AI are helper-model services whose key is added in Settings";

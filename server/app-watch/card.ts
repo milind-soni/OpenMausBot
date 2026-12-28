@@ -1,10 +1,14 @@
+import { tagsDevs } from "../../shared/devs-mention.ts";
 import type { WidgetNode, WidgetRoot } from "../../shared/widget.ts";
 import { column, suggestionWords } from "../bot-suggestions/card.ts";
-import { caption, root, text, words, type BuiltCard } from "../host/brief-cards.ts";
+import { button, buttons, caption, root, text, words, type BuiltCard } from "../host/brief-cards.ts";
 import { oneLine } from "../host/text-clip.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
+import type { Card, CardRow } from "./types.ts";
 
 const SUMMARY_MAX = 140;
+const NAME_MAX = 40;
+const PARAM_MAX = 400;
 
 /** One of the server's lines, whose params may be a stranger's words. */
 export interface CardLine { key: ServerLineKey; params?: Record<string, string | number>; language?: string }
@@ -14,24 +18,6 @@ const small = (line: CardLine) => caption(lineText(line), words(line.key, line.p
 const summaryOf = (line: CardLine) => oneLine(lineText(line), SUMMARY_MAX);
 const titled = (line: CardLine, children: Record<string, unknown>[]): BuiltCard =>
   ({ card: root(lineText(line), undefined, children, { title: words(line.key, line.params) }), summary: summaryOf(line) });
-
-/** `from` and `to`: the addresses the answer goes from and to. */
-export function watchCard(input: { title: string; text: string; reply?: string; from?: string; to?: readonly string[]; language?: string }): BuiltCard {
-  const { title, reply, from, to, language } = input;
-  return {
-    card: root(title, undefined, [
-      column(input.text),
-      ...(reply ? [
-        { type: "Divider" },
-        small({ key: "watch.card.reply", language }),
-        ...(from ? [small({ key: "watch.card.from", params: { from }, language })] : []),
-        ...(to?.length ? [small({ key: "watch.card.to", params: { to: to.join(", ") }, language })] : []),
-        column(reply),
-      ] : []),
-    ]),
-    summary: title,
-  };
-}
 
 /** The message when there is none of the bot's own. */
 export const plainCard = (line: CardLine): BuiltCard => ({ card: root("", undefined, [text(lineText(line), words(line.key, line.params))]), summary: summaryOf(line) });
@@ -46,24 +32,73 @@ export function roundupCard(input: { app: string; lines: readonly string[]; coun
   ]);
 }
 
-/** The conversations nobody answered. `text`: the follow-up, when one was prepared. */
-export function quietCard({ rows, language }: { rows: readonly { who: string; title: string; text?: string }[]; language?: string }): BuiltCard {
-  const who = rows[0]!.who || rows[0]!.title;
+export const WATCH_SEND = "watch.send";
+export const WATCH_EDIT = "watch.edit";
+export const WATCH_LATER = "watch.later";
+export const WATCH_NOT_USEFUL = "watch.notUseful";
+
+/** No two alike, and none that reads as a call for the MausBot team: a card with such a button is refused, and `who` is the other side's own word. */
+function sendLabels(rows: readonly CardRow[]): string[] {
+  const names = rows.map((row) => { const name = oneLine(row.who || row.title, NAME_MAX); return tagsDevs(name) ? name.replaceAll("@", "") : name; });
+  return names.map((name, i) => (names.indexOf(name) === i && names.lastIndexOf(name) === i && name ? name : `${name} ${i + 1}`.trim()));
+}
+
+/** The prepared answer with where it goes, or what became of it, and the buttons that are left. */
+function rowNodes(card: Card, row: CardRow, index: number, name: string): Record<string, unknown>[] {
+  const { language } = card, { out, reply, note, claim } = row, one = card.rows.length === 1;
+  // Whole, unlike `small`: what is not shown is not sent to. A param is cut where it is stored, so a long line has none.
+  const people = (key: ServerLineKey, params: Record<string, string>) => {
+    const value = serverLine(language, key, params);
+    return { type: "Caption", value, ...(value.length <= PARAM_MAX ? { i18n: { value: words(key, params) } } : {}) };
+  };
+  const press = (key: ServerLineKey, type: string, primary = false, params?: Record<string, string>) =>
+    button(serverLine(language, key, params), { type, payload: { card: card.id, row: index } }, primary, words(key, params));
+  return [
+    ...(reply && out ? [
+      people("watch.card.from", { from: out.from }),
+      people("watch.card.to", { to: out.to.join(", ") }),
+      ...(out.cc.length ? [people("watch.card.cc", { cc: out.cc.join(", ") })] : []),
+      ...(out.replyTo ? [people("watch.card.replyTo", { address: out.replyTo })] : []),
+    ] : []),
+    ...(reply ? [column(reply)] : []),
+    ...(claim ? [small({ key: "watch.card.sending", language })] : []),
+    // Text, not a small line: the bot reads it again with the rest of the message.
+    ...(note ? [{ ...text(serverLine(language, note.key, note.params), words(note.key, note.params)), size: "sm", color: "secondary" }] : []),
+    ...(claim || row.done ? [] : buttons([
+      ...(reply && out ? [one ? press("watch.card.send", WATCH_SEND, true) : press("watch.card.sendTo", WATCH_SEND, false, { who: name })] : []),
+      ...(one && reply ? [press("watch.card.change", WATCH_EDIT)] : []),
+      ...(one ? [press("watch.card.later", WATCH_LATER), press("watch.card.notUseful", WATCH_NOT_USEFUL)] : []),
+    ])),
+  ];
+}
+
+/** Whether there is nothing left to press: of several answers in one message, only the sending is offered. */
+export const isOver = ({ rows }: Card): boolean => rows.every((row) => row.done || (rows.length > 1 && !(row.reply && row.out)));
+
+/** A message as it is now, with the buttons that are left. */
+export function cardNow(card: Card): BuiltCard {
+  const { rows, line, language } = card, names = sendLabels(rows), first = rows[0]!;
+  if (line || card.title !== undefined) {
+    const own = rowNodes(card, first, 0, names[0]!);
+    const { card: top, summary } = line ? plainCard({ ...line, language }) : { card: root(card.title!, undefined, [column(card.text ?? "")]), summary: card.title! };
+    return { card: { ...top, children: [...(top.children ?? []), ...(first.reply ? [{ type: "Divider" }, small({ key: "watch.card.reply", language })] : []), ...own] as WidgetNode[] }, summary };
+  }
+  const who = first.who || first.title;
   const title: CardLine = rows.length > 1
     ? { key: "watch.card.quietMore", params: { who, count: rows.length - 1 }, language }
     : { key: "watch.card.quiet", params: { who }, language };
   return titled(title, rows.flatMap((row, i) => [
     ...(i ? [{ type: "Divider" }] : []),
     { ...text([row.who, row.title].filter(Boolean).join(": ")), weight: "medium" },
-    ...(row.text ? [column(row.text)] : []),
-  ]));
+    ...rowNodes(card, row, i, names[i]!),
+  ]).concat(rows.length > 1 && rows.some((row) => !row.done && !row.claim && row.reply && row.out) ? buttons([button(serverLine(language, "watch.card.later"), { type: WATCH_LATER, payload: { card: card.id, row: 0 } }, false, words("watch.card.later"))]) : []));
 }
 
-const ENDED = { sent: "watch.card.sent", alreadyAnswered: "watch.card.alreadyAnswered", noted: "watch.card.noted" } as const;
+const pressable = (node: WidgetNode): boolean => node.type === "Button" || (node.children ?? []).some(pressable);
 
-/** A card once the person has dealt with it: no answers left, and how it ended. */
-export function settledCard({ root: { confirm: _confirm, cancel: _cancel, ...kept }, how, language }: { root: WidgetRoot; how: keyof typeof ENDED; language?: string }): WidgetRoot {
-  return { ...kept, children: [...(kept.children ?? []), small({ key: ENDED[how], language }) as WidgetNode] };
+/** A card this server knows no more about: its words, and that nothing can be sent from it. */
+export function overCard(root: WidgetRoot, language?: string): WidgetRoot {
+  return { ...root, children: [...(root.children ?? []).filter((node) => !pressable(node)), small({ key: "watch.card.over", language }) as WidgetNode] };
 }
 
 /** What a card says, without the app's own small lines and buttons. */

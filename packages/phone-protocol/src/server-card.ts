@@ -6,6 +6,7 @@ export interface ServerCardFields {
   botSuggestion?: true; // with `serverCard`: the bot's own suggestion, replayed to it whole and as its own
   /** With `serverCard`: the bot's own message about an app it watches, replayed the same way; the server's id for it. */
   watchCard?: string;
-  /** The quiet line of a chat whose bot follows something it sent; `id` is what it follows. `tool.name` is the line. */
-  appFollow?: { id: string };
+  /** The quiet line of a chat whose bot follows something it sent; `id` is what it follows. `tool.name` is the line.
+   * `closed`: the person did not want it. */
+  appFollow?: { id: string; closed?: true };
 }

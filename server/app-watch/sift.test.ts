@@ -11,7 +11,7 @@ const NOW = Date.parse("2026-12-28T12:00:00Z");
 const watch = (more: Partial<Watch> = {}): Watch => ({ id: "w1", botId: "mail-bot", threadId: "m1", app: "gmail", accountId: "ca_1", state: "on", rules: [], ...more });
 const followed = (more: Partial<Followed> = {}): Followed => ({ id: "f1", botId: "scout", threadId: "s1", app: "gmail", accountId: "ca_1", subjectId: "t1", to: ["ana@x.com"], title: "Offer", startedAt: NOW - 1000, ...more });
 const happening = (more: Partial<Happening> = {}): Happening => ({ eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m9", subjectId: "t1", from: "Ana <Ana@x.com>", title: "Re: Offer", preview: "Yes", at: NOW, bulk: false, ...more });
-const data = (watches: Watch[], rows: Followed[]): WatchData => ({ version: 1, watches, followed: rows, items: [], checks: [], sent: [], botSent: [], lost: [], seen: [], counts: {} });
+const data = (watches: Watch[], rows: Followed[]): WatchData => ({ version: 1, watches, followed: rows, items: [], checks: [], cards: [], sent: [], botSent: [], lost: [], seen: [], counts: {} });
 
 describe("listenerFor", () => {
   it("a reply goes to the bot that sent the email, not the email bot", () => {
@@ -63,6 +63,8 @@ describe("listenerFor", () => {
       events: () => [{ event: "GITHUB_PULL_REQUEST_EVENT", config: {} }],
       happening: (event, app, accountId) => ({ eventId: event.id, app, accountId, itemId: String(event.data.id), subjectId: String(event.data.pr), from: "octo", title: "New pull request", preview: "", at: event.receivedAt, bulk: false }),
       neverNews: (one, own) => own.includes(one.from),
+      sender: () => null,
+      redraft: () => "a comment",
       matters: { now: "review asked", roundup: "new issues", never: "bot noise" },
       words: ["github"],
       name: () => "GitHub",

@@ -113,8 +113,8 @@ off, no chat is read for it and no model is called.
 
 With `features.appWatch` set to `"on"` (absent means off, and Settings has no switch for it yet), a bot that sent an
 email from one of the chats suggestions may read waits for the answer and tells the person in that chat, with an answer
-prepared. It prepares only: nothing is sent. Only personal installs and personal Clouds have it, and while it is off
-nothing is followed, read or asked of a model.
+prepared. Nothing goes out until the person presses **Send**. Only personal installs and personal Clouds have it, and
+while it is off nothing is followed, read or asked of a model.
 
 - **Parts.** `server/app-watch/` is the engine and knows mail only through `apps/mail.ts`.
   `server/host/app-watch-host.ts` connects it to chats, accounts, reads, models and alerts, and
@@ -123,8 +123,22 @@ nothing is followed, read or asked of a model.
   what no event told of. With a Composio key of the person's own there are no events, so only the check does.
 - **What it reads.** Through the bot's own connection, one account at a time, and only while the bot's Access and the
   owner's Rules allow every read. An email whose account cannot be told is not followed.
-- **What it keeps.** `app-watch.json` in the data directory. Deleting the bot, the conversation or the connected account
-  removes what belongs to it. An email whose account is not known yet waits there for up to a day.
+- **The buttons** (`press.ts`). Only the owner or an admin can press them.
+  - **Send** sends what the server saved with the message, in the same conversation, from the account the email came in.
+    Who gets it comes only from the headers of that email (of a follow-up: from the bot's own email), read again at the
+    press. When they are not those on the card, when the person has answered since, or when that cannot be checked,
+    nothing is sent and the card says so. The press is the person's yes, so Rules that ask first do not ask again;
+    Access and Rules that forbid it do, also right before the call.
+  - One press sends at most once. The claim is saved before the call, so a second press, another device or a restart
+    sends nothing. When the answer to the call was lost, the card says that it may have gone out, and has no Send.
+  - **Change it** starts a turn that knows the email and the prepared answer, and asks what to change. The new version
+    comes as an email draft card.
+  - **Not useful** gives the model that decides an example of what the person does not want to hear of. It blocks no
+    sender. For a followed email it ends the follow. **Not now** ends the message and nothing else.
+  - **Don't** on the line "I'll tell you when they answer." ends that follow (`POST /api/threads/<chat>/app-follows/<id>/stop`).
+  - Outlook has no Send: its reply tool names no recipients, so it cannot be told who would get the answer.
+- **What it keeps.** `app-watch.json` in the data directory: also the prepared answers that can still be sent, for up to
+  30 days. Deleting the bot, the conversation or the connected account removes what belongs to it. An email whose account is not known yet waits there for up to a day.
 - **A move or a restored backup.** In a restored copy, and on a computer that goes on after its bots moved away,
   following ends as other automations do and what waited to be told is dropped, so two computers never follow the same
   email. It does not go on by itself in the new home.

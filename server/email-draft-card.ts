@@ -299,9 +299,9 @@ function draftTooLarge(error: unknown): boolean {
 
 type RunCall = (call: ConnectorCall, dispatch: () => void) => Promise<unknown>;
 
-/** Opens one MCP session for the card's calls, each with its own id and time limit. Each call's `dispatch` runs right
+/** Opens one MCP session for a card's calls, each with its own id and time limit. Each call's `dispatch` runs right
  *  before it goes out to Gmail, and may refuse it by throwing DraftRefused. */
-async function openSession(connection: Extract<DraftConnection, { ok: true }>): Promise<RunCall> {
+export async function openSession(connection: Extract<DraftConnection, { ok: true }>): Promise<RunCall> {
   const opening = AbortSignal.timeout(CALL_TIMEOUT_MS);
   const init = await connection.relay({
     jsonrpc: "2.0", id: `${CALL_ID}-init`, method: "initialize",

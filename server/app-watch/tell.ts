@@ -1,15 +1,21 @@
 // What a bot does with one batch of news: read it, decide, and tell the person, keep it for a roundup or drop it.
-import { plainCard, roundupCard, watchCard } from "./card.ts";
+import { randomUUID } from "node:crypto";
+
+import { clip } from "../host/text-clip.ts";
+import { cardNow, roundupCard } from "./card.ts";
 import { readDecisions, readWritten, type Written } from "./check.ts";
 import { appOf, keyOf, type Context, type Row } from "./context.ts";
 import { awake, nextMorning } from "./hours.ts";
 import { decidePrompt, writePrompt } from "./prompts.ts";
-import type { Followed, Happening, Item, Watch } from "./types.ts";
+import type { Presses } from "./press.ts";
+import type { Card, Followed, Happening, Item, Watch } from "./types.ts";
 
 const READ_AGAIN_MS = 30 * 60_000;
 /** More than this at once are one message that lists them. */
 const ONE_BY_ONE = 3;
 const DECIDE_TRIES = 2;
+/** Of what the other side wrote, for a bot that is asked to change its answer. */
+const BODY_MAX = 2_000;
 
 /** An item, and the watch or the conversation it belongs to. */
 export type Heard = { item: Item } & ({ watch: Watch; followed?: undefined } | { followed: Followed; watch?: undefined });
@@ -22,7 +28,7 @@ export function goesOut(ctx: Context, due: number | undefined): boolean {
 }
 
 /** Tells one batch, all of one watch or of one chat's conversations. Returns "unanswered" when the AI gave no decision. */
-export async function tellBatch(ctx: Context, batch: readonly Heard[]): Promise<"unanswered" | undefined> {
+export async function tellBatch(ctx: Context, offer: Presses["offer"], batch: readonly Heard[]): Promise<"unanswered" | undefined> {
   const loaded = (await Promise.all(batch.map((heard) => load(ctx, heard)))).filter((one) => one !== undefined);
   const told = loaded.filter((one) => one.heard.followed || one.item.stage === "held");
   const undecided = loaded.filter((one) => !told.includes(one));
@@ -38,7 +44,7 @@ export async function tellBatch(ctx: Context, batch: readonly Heard[]): Promise<
     now = now.filter((one, i) => open[i] && still(ctx, one));
   }
   if (now.length > ONE_BY_ONE) tellTogether(ctx, now);
-  else for (const one of now) await tellOne(ctx, one);
+  else for (const one of now) await tellOne(ctx, offer, one);
   return decided ? undefined : "unanswered";
 }
 
@@ -79,7 +85,7 @@ async function load(ctx: Context, heard: Heard): Promise<Loaded | undefined> {
 
 /** Those to tell at once; the rest is dropped or put in the roundup. Null when the AI gave no answer. */
 async function decide(ctx: Context, asked: readonly Loaded[]): Promise<Loaded[] | null> {
-  const { botId } = asked[0]!.row, { rules } = asked[0]!.heard.watch!;
+  const { botId } = asked[0]!.row, { rules, notUseful } = asked[0]!.heard.watch!;
   const mayAsk = () => asked.every((one) => still(ctx, one));
   if (!mayAsk()) return [];
   const writer = ctx.deps.writer(botId);
@@ -88,7 +94,7 @@ async function decide(ctx: Context, asked: readonly Loaded[]): Promise<Loaded[] 
     return [];
   }
   const answer = writer && await ctx.ask(botId, writer, decidePrompt({
-    happenings: asked.map(({ happening, body }) => ({ ...happening, body })), matters: appOf(asked[0]!.row).matters, rules, now: ctx.nowText(),
+    happenings: asked.map(({ happening, body }) => ({ ...happening, body })), matters: appOf(asked[0]!.row).matters, rules, notUseful, now: ctx.nowText(),
   }), mayAsk);
   const left = asked.filter((one) => still(ctx, one));
   if (!answer) {
@@ -137,19 +143,23 @@ function tellTogether(ctx: Context, all: readonly Loaded[]): void {
 
 export const lineOf = ({ who, title }: { who: string; title: string }) => (title ? `${who}: ${title}` : who);
 
-async function tellOne(ctx: Context, one: Loaded): Promise<void> {
+async function tellOne(ctx: Context, offer: Presses["offer"], one: Loaded): Promise<void> {
   const { heard, item, row, happening, body } = one, language = ctx.deps.language();
   if (!(await unanswered(ctx, one)) || !still(ctx, one)) return;
   const written = await write(ctx, one);
   if (!still(ctx, one)) return;
-  const answered = await ctx.answered(row, happening).catch(() => false);
+  const { itemId, subjectId, at, from, title: about } = happening;
+  const [answered, out] = await Promise.all([ctx.answered(row, happening).catch(() => false), written?.reply ? offer(row, { itemId, subjectId }) : undefined]);
   if (answered) ctx.settle({ items: [keyOf(item)], answered: ctx.answeredBy(happening, heard.followed) });
   if (answered || !still(ctx, one)) return;
   const safe = ctx.safe(heard.followed?.title ? { ...happening, title: heard.followed.title } : happening, body);
-  const card = written && ctx.ownAi(row)
-    ? watchCard({ ...written, language })
-    : plainCard({ key: appOf(row).line(heard.followed !== undefined, safe.title !== ""), params: { who: safe.who, title: safe.title }, language });
-  ctx.post(row, card, true, settles(ctx, [one]));
+  const own = written && ctx.ownAi(row) ? written : null, { botId, threadId, app, accountId } = row;
+  const card: Card = {
+    id: randomUUID(), botId, threadId, postedAt: ctx.now(), language,
+    ...(own ? { title: own.title, text: own.text } : { line: { key: appOf(row).line(heard.followed !== undefined, safe.title !== ""), params: { ...safe } } }),
+    rows: [{ threadId, app, accountId, ...(heard.followed ? { followId: heard.followed.id } : {}), itemId, subjectId, at, ...safe, from, about, body: clip(body || happening.preview, BODY_MAX), ...(own?.reply ? { reply: own.reply, out } : {}) }],
+  };
+  ctx.post(row, cardNow(card), true, settles(ctx, [one]), card);
 }
 
 /** The bot's own message, or null when the day's are used up or none came that can be shown. */

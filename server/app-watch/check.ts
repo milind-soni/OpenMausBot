@@ -91,15 +91,22 @@ function visible(raw: unknown): string | undefined {
 /** On one line, with only the invisible characters that Persian, Indic and emoji text needs. */
 const titleOf = (raw: unknown) => visible(raw)?.replace(/(?!\u200c|\u200d|\ufe0f)\p{Default_Ignorable_Code_Point}/gu, "").replace(/\s+/g, " ");
 
-/** Null when there is no message to post, or it holds a secret; a reply that holds one is left out alone. Any other key of
- * the answer, such as an address, is never read. */
+/** What the person would send. Security invariant: a character nobody sees could carry what a stranger's text asked the AI
+ * to smuggle out, so only the joiners that Persian, Indic and emoji text needs stay, and only beside such text. */
+const sendable = (raw: unknown, max: number) =>
+  within(visible(raw)?.replace(/(?!\u200c|\u200d|\ufe0f)\p{Default_Ignorable_Code_Point}/gu, "").replace(/(?<=^|[\p{ASCII}\u200c\u200d])[\u200c\u200d]+/gu, ""), max);
+
+/** Null when there is no message to post, or it holds a secret. A reply that cannot be shown costs the whole message, whose
+ * text may promise it. Any other key of the answer, such as an address, is never read. */
 export function readWritten(answer: string, source: Source): Written | null {
   const raw = answerObject(answer);
   const title = within(titleOf(raw?.title), TITLE_MAX);
   const text = within(visible(raw?.text), TEXT_MAX);
-  const reply = within(visible(raw?.reply), REPLY_MAX);
   if (!title || !text || holdsSecret(title, source) || holdsSecret(text, source)) return null;
-  return { title, text, ...(reply && !holdsKeyOrCard(reply) ? { reply } : {}) };
+  const given = raw?.reply;
+  if (given === undefined || given === null || (typeof given === "string" && !visible(given)?.trim())) return { title, text };
+  const reply = sendable(given, REPLY_MAX);
+  return reply && !holdsKeyOrCard(reply) ? { title, text, reply } : null;
 }
 
 /** The follow-ups by the place `quietPrompt` gave their conversation, undefined where there is none to use. */
@@ -108,7 +115,7 @@ export function readQuiet(answer: string, asked: number): (string | undefined)[]
   const rows = (Array.isArray(list) ? list : []).filter(isRecord);
   return Array.from({ length: asked }, (_, i) => {
     const own = rows.filter((row) => String(row.item) === String(i + 1));
-    const text = own.length === 1 ? within(visible(own[0]!.text), QUIET_MAX) : null;
+    const text = own.length === 1 ? sendable(own[0]!.text, QUIET_MAX) : null;
     return text && !holdsKeyOrCard(text) ? text : undefined;
   });
 }

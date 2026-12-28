@@ -1,17 +1,18 @@
 // The follow-ups: what a bot sent and nobody answered, once per conversation.
+import { randomUUID } from "node:crypto";
+
 import { localDate } from "../host/check-plan.ts";
-import { quietCard } from "./card.ts";
+import { cardNow, isOver } from "./card.ts";
 import { readQuiet } from "./check.ts";
 import { appOf, rowOf, sameAccount, type Context } from "./context.ts";
 import { awake, nextMorning, quietAt } from "./hours.ts";
 import { quietPrompt } from "./prompts.ts";
+import { CLOCKS_MS, type Presses } from "./press.ts";
 import { listenerFor } from "./sift.ts";
-import type { Followed, Happening, Round } from "./types.ts";
+import type { Card, CardRow, Followed, Happening, Round } from "./types.ts";
 
 const AT_ONCE = 5;
 const TRY_AGAIN_MS = 30 * 60_000;
-/** The other clock's time of the bot's own email may be a little later than ours. */
-const CLOCKS_MS = 5 * 60_000;
 /** A conversation without an id is only known to be quiet from a check that found no answer. */
 const CHECKED_MS = 2 * 60 * 60_000;
 
@@ -40,7 +41,7 @@ export function nextFollowUp(ctx: Context): number | null {
 type Take = (found: readonly Happening[]) => void;
 
 /** Offers a bot's follow-ups when they are due, and is null when none are. */
-export function createFollowUps(ctx: Context, take: Take): (botId: string) => Promise<void> | null {
+export function createFollowUps(ctx: Context, take: Take, prepare: Presses["offer"]): (botId: string) => Promise<void> | null {
   const triedAt = new Map<string, number>();
   /** Conversations whose mailbox was too full to tell, and the day that was found out: they are looked at again the next. */
   const unknown = new Map<string, string>();
@@ -50,7 +51,7 @@ export function createFollowUps(ctx: Context, take: Take): (botId: string) => Pr
     const ready = waiting(ctx).filter(({ one, at }) => one.botId === botId && at <= now && unknown.get(one.id) !== ctx.today()).map(({ one }) => one);
     if (!ready.length) return null;
     triedAt.set(botId, now);
-    return offer(ctx, botId, ready, async (one, round) => {
+    return offer(ctx, prepare, botId, ready, async (one, round) => {
       const outcome = await stillQuiet(ctx, take, one, round);
       if (outcome === "unknown") unknown.set(one.id, ctx.today());
       return outcome === "unknown" ? null : outcome;
@@ -58,7 +59,7 @@ export function createFollowUps(ctx: Context, take: Take): (botId: string) => Pr
   };
 }
 
-async function offer(ctx: Context, botId: string, ready: readonly Followed[], look: (one: Followed, round: Round) => Promise<Followed | null>): Promise<void> {
+async function offer(ctx: Context, prepare: Presses["offer"], botId: string, ready: readonly Followed[], look: (one: Followed, round: Round) => Promise<Followed | null>): Promise<void> {
   const quiet: Followed[] = [], account = ctx.accountOf(botId);
   // The message goes to the chat that waited longest. On another AI account it is a plain one about that chat alone.
   let prepared = true;
@@ -83,9 +84,14 @@ async function offer(ctx: Context, botId: string, ready: readonly Followed[], lo
   const texts = answer ? readQuiet(answer, quiet.length) : [];
   const last: Round = { since: lookedAt - CLOCKS_MS, lists: new Map() };
   const after = await Promise.all(quiet.map((one) => look(one, last).catch(() => one)));
-  const rows = quiet.map((one, i) => ({ one, text: texts[i] })).filter((_, i) => after[i]);
+  const rows = await Promise.all(quiet.map((one, i) => ({ one, text: texts[i] })).filter((_, i) => after[i]).map(async ({ one, text }) => ({ one, text, out: text ? await prepare(one, one) : undefined })));
   if (!rows.length || !holds(rows.map(({ one }) => one))) return;
-  ctx.post(rows[0]!.one, quietCard({ rows: rows.map(({ one, text }) => ({ ...named(ctx, one), ...(text ? { text } : {}) })), language: ctx.deps.language() }), false, { items: [], answered: [], offered: rows.map(({ one }) => one.id) });
+  const card: Card = {
+    id: randomUUID(), botId, threadId: rows[0]!.one.threadId, postedAt: ctx.now(), language: ctx.deps.language(),
+    rows: rows.map(({ one: { id: followId, threadId, app, accountId, subjectId, startedAt, to, title: about }, text, out }, i): CardRow =>
+      ({ threadId, app, accountId, followId, subjectId, at: startedAt, ...named(ctx, rows[i]!.one), from: to[0] ?? "", about, body: "", reply: text, out })),
+  };
+  ctx.post(card, cardNow(card), false, { items: [], answered: [], offered: rows.map(({ one }) => one.id) }, isOver(card) ? undefined : card);
 }
 
 /** What the message calls a conversation; both are "" when nothing safe is known. */

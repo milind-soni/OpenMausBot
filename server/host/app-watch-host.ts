@@ -12,9 +12,9 @@ import { errorName } from "../app-watch/state.ts";
 import type { SentMail } from "../app-watch/types.ts";
 import { ownersChat } from "../bot-suggestions/material.ts";
 import type { AppConfig } from "../config.ts";
-import { createConnectedReads, type ConnectedReadDeps } from "../connected-reads.ts";
+import { createConnectedReads } from "../connected-reads.ts";
 import { evaluateConnectorTools } from "../connector-verdict.ts";
-import { draftShown } from "../email-draft-card.ts";
+import { draftShown, openSession, type DraftConnection } from "../email-draft-card.ts";
 import { buildNotification } from "../notify.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { loadMemory } from "../workspace.ts";
@@ -34,7 +34,7 @@ export interface AppWatchHostDeps extends SuggestionsHostDeps {
   /** The connected accounts; `complete`: none are missing from the answer. */
   connected(): Promise<Connected>;
   /** The connected-apps service as this place reaches it, also with a Composio key of the person's own. */
-  relay: ConnectedReadDeps["relay"];
+  relay: Extract<DraftConnection, { ok: true }>["relay"];
   watchesChanged(): void;
 }
 
@@ -53,6 +53,8 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   const on = () => appWatchOn(deps.features());
   /** As last read. Not `complete`: an account that is not in it may be connected all the same. */
   let connected: Connected = { services: {}, complete: false };
+  /** The last look failed, so `connected` is from before it. */
+  let failed = false;
   /** An email's account could not be told from `connected`. */
   let unknown = false;
   let looking = 0;
@@ -67,19 +69,23 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   /** Its bot lives in another place now, or is on its way there. */
   const moved = (botId: string) => Boolean((store.bot(botId) as { movedTo?: unknown } | null)?.movedTo);
 
-  /** Security invariant: a bot's Access and the owner's Rules hold for what is read for it, with nobody there to ask. */
-  function mayUse(botId: string, app: string, account: string): boolean {
-    const bot = store.bot(botId), tools = watchedApp(app)?.tools(app);
-    return Boolean(bot && tools) && bot!.composio !== false && deps.appAllowed(app)
-      && connectorAccessDecision(bot!.connectorScopes, tools!.map((slug) => ({ slug, account })), [app]).ok && evaluateConnectorTools([...tools!], bot!.connectorTools, [app]).allowed;
+  /** Security invariant: a bot's Access and the owner's Rules hold for what is read for it, with nobody there to ask, and
+   *  for what the person sends from its message with `tool`. */
+  function mayUse(botId: string, app: string, account: string, tool?: string): boolean {
+    const bot = store.bot(botId), reads = watchedApp(app)?.tools(app);
+    if (!bot || !reads || bot.composio === false || !deps.appAllowed(app)) return false;
+    const tools = [...reads, ...(tool ? [tool] : [])];
+    return connectorAccessDecision(bot.connectorScopes, tools.map((slug) => ({ slug, account })), [app]).ok && evaluateConnectorTools(tools, bot.connectorTools, [app]).allowed;
   }
 
   async function lookUp(): Promise<void> {
     looking += 1;
     try {
       connected = await deps.connected();
+      failed = false;
     } catch (error) {
       connected = { ...connected, complete: false };
+      failed = true;
       console.warn(`app watch: the connected accounts could not be read: ${errorName(error)}`);
     } finally {
       looking -= 1;
@@ -97,8 +103,8 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
       const accounts = connected.services[app]?.accounts ?? [], name = named?.trim().toLowerCase();
       // Composio refuses a call that names no account when the app has several, so one that ran used the only one.
       const active = accounts.filter((one) => /^active$/i.test(one.status));
-      if (!name && active.length > 1) return null;
-      const found = name ? accounts.find((one) => one.id.toLowerCase() === name) ?? accounts.find((one) => one.alias?.trim().toLowerCase() === name) : active[0];
+      if (!name && !failed && active.length > 1) return null;
+      const found = !name && failed ? undefined : name ? accounts.find((one) => one.id.toLowerCase() === name) ?? accounts.find((one) => one.alias?.trim().toLowerCase() === name) : active[0];
       if (found || connected.complete) return found?.id ?? null;
       unknown = true;
       return undefined;
@@ -109,6 +115,7 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
         return deps.relay(payload, session, signal);
       },
     }).session(botId, { [app]: account }),
+    send: async (_botId, _app, account, call, dispatch) => (await openSession({ ok: true, relay: deps.relay }))({ ...call, account }, dispatch),
     writer: (botId) => deps.sideJobs.text("app-watch", botId),
     chat: (botId, threadId) => ownersChat(store, botId, threadId, isOwner).flatMap(({ lines }) => lines.map(({ by, text }) => ({ who: by === "person" ? "person" : "bot", text }))),
     memory: (botId) => (deps.memoryBots().some((bot) => bot.id === botId) ? loadMemory(botId)?.text ?? "" : ""),
@@ -154,7 +161,7 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
       await engine.tick();
       if (looks) pause = unknown ? Math.min(Math.max(pause * 2, MINUTE), 60 * MINUTE) : 0;
     },
-    working: () => on() && (looking > 0 || engine.working()),
+    working: () => engine.working() || (on() && looking > 0),
   };
   return host;
 }

@@ -198,6 +198,10 @@ export function addressIn(sender: string): string {
   return ADDRESS.test(candidate) ? candidate : "";
 }
 
+/** The entries of address lines ("Ana <ana@x.com>, ben@x.com"), split on commas outside quotes. */
+export const addressEntries = (...lines: string[]): string[] =>
+  lines.flatMap((line) => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)).map((one) => one.trim()).filter(Boolean);
+
 function calendarEvent(raw: unknown, calendar: { id: string; owned: boolean }): CalendarEvent | null {
   const item = record(raw);
   if (!item || typeof item.id !== "string" || !item.id) return null;
@@ -334,6 +338,18 @@ export function gmailMailFromData(data: unknown): WholeMail {
     body: gmailText(item),
     headers: Array.isArray(headers) ? headers : [],
   };
+}
+
+/** Who a message is from and went to, as its headers say. */
+export interface ReplyHeaders { from: string; replyTo?: string; to: string[]; cc: string[]; subject: string }
+
+/** Only the headers are read: a field beside them, or the text, may be anybody's. */
+export function replyHeadersFromData(data: unknown): ReplyHeaders {
+  const { headers } = gmailMailFromData(data);
+  const values = (name: string) => headers.map(record).flatMap((header) => (flat(header?.name).toLowerCase() === name && flat(header?.value) ? [flat(header?.value)] : []));
+  const [from] = values("from"), replyTo = values("reply-to").join(", ");
+  if (!from) throw new Error("the Gmail message named no sender");
+  return { from, ...(replyTo ? { replyTo } : {}), to: addressEntries(...values("to")), cc: addressEntries(...values("cc")), subject: values("subject")[0] ?? "" };
 }
 
 /** A Gmail message's body text; a message with none to read is an error. */
@@ -505,6 +521,8 @@ export interface MailWatchSession extends MailBodySession {
   emails(sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }>;
   /** Null only when Gmail says the message is gone. */
   gmailMail(messageId: string): Promise<WholeMail | null>;
+  /** Null only when Gmail says the message is gone. */
+  replyHeaders(messageId: string): Promise<ReplyHeaders | null>;
   /** The thread's messages; of one too long to come back at once, those since `sinceMs`, `whole` when that is all of them. */
   gmailThread(threadId: string, sinceMs: number): Promise<{ messages: ThreadMail[]; whole: boolean }>;
   /** One Outlook folder between two times, newest first; `more` when there may be more than that. */
@@ -701,6 +719,10 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       async gmailMail(id) {
         const data = await call(GMAIL_MESSAGE_TOOL, { user_id: "me", message_id: id, format: "full" }, { gone: messageGone });
         return data === GONE ? null : parsed("gmail", () => gmailMailFromData(data));
+      },
+      async replyHeaders(id) {
+        const data = await call(GMAIL_MESSAGE_TOOL, { user_id: "me", message_id: id, format: "metadata" }, { gone: messageGone });
+        return data === GONE ? null : parsed("gmail", () => replyHeadersFromData(data));
       },
       async gmailThread(threadId, sinceMs) {
         const data = await call(GMAIL_THREAD_TOOL, { user_id: "me", thread_id: threadId }, { shortened: true });

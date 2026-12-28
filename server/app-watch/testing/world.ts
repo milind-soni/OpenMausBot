@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { vi } from "vitest";
 
 import { OwnedFile } from "../../atomic.ts";
-import type { EmailHeader } from "../../connected-reads.ts";
+import { prepareWidgetPress } from "../../chat-widgets.ts";
+import type { EmailHeader, ReplyHeaders } from "../../connected-reads.ts";
+import type { RequestAuth } from "../../request-auth.ts";
 import type { SideJobTextOptions } from "../../side-jobs.ts";
 import type { BotRecord, Message, TaskRecord } from "../../store.ts";
 import type { AppWatchDeps } from "../context.ts";
@@ -14,12 +16,15 @@ import { createAppWatch } from "../engine.ts";
 import type { WatchData } from "../state.ts";
 import type { AppReads, SentMail } from "../types.ts";
 import { watchWords } from "../card.ts";
+import { widgetActions } from "../../../shared/widget.ts";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 export const ME = "me@x.com";
+export const OWNER = { kind: "loopback", trust: "owner" } as unknown as RequestAuth;
+export const GUEST = { kind: "session", scopes: ["bots"], session: { id: "guest" } } as unknown as RequestAuth;
 
-export interface Mail { id: string; threadId: string; at: number; from: string; subject: string; body: string; headers: { name: string; value: string }[]; folder: "inbox" | "sent" | "drafts" | "archive" }
+export interface Mail { id: string; threadId: string; at: number; from: string; subject: string; body: string; headers: { name: string; value: string }[]; folder: "inbox" | "sent" | "drafts" | "archive"; people?: Partial<ReplyHeaders> }
 type Verdict = "now" | "roundup" | "nothing" | { verdict: "now"; due: string };
 type Kind = "decide" | "write" | "quiet";
 
@@ -67,6 +72,13 @@ export function world(options: { start?: string; zone?: string } = {}) {
     changed: (): void => {},
     wrote: (): void => {},
     loseTimers: false,
+    /** The answers that went out. */
+    sends: [] as { botId: string; accountId: string; slug: string; args: Record<string, unknown> }[],
+    /** Runs before a Send goes out, and right after it went out: a throw there is a lost answer. */
+    beforeSend: (): void | Promise<void> => {},
+    onSend: (): void | Promise<void> => {},
+    /** Bots that lack this tool. */
+    lacks: new Map<string, string>(),
     /** Every page of a list says that there is more. */
     crowded: false,
     verdict: (_title: string): Verdict => "now",
@@ -139,8 +151,25 @@ export function world(options: { start?: string; zone?: string } = {}) {
     /** The person writes in a conversation from the mail app itself. */
     writes: (threadId: string, accountId = "ca_1") => w.mail("Re: mine", { threadId, from: ME, folder: "sent" }, accountId),
 
+    /** Presses a button of the newest card that has it, as the messages route does. `rev`: the card as another client still shows it. */
+    press(threadId: string, label: string, { auth = OWNER, rev, sendId }: { auth?: RequestAuth; rev?: number; sendId?: string } = {}): { got: "handled" | "refused" | "changed" | "turn"; records?: string | null } {
+      const buttons = (message: Message) => widgetActions(message.widget!.root).filter((one) => one.label === label);
+      const message = w.cards(threadId).findLast((one) => buttons(one).length > 0);
+      if (!message) throw new Error(`no ${label} in ${threadId}`);
+      return w.pressRef(threadId, message.id, buttons(message)[0]!.ref, { auth, rev: rev ?? message.widget!.rev, sendId });
+    },
+    pressRef(threadId: string, messageId: string, ref: string, { auth = OWNER, rev, sendId }: { auth?: RequestAuth; rev?: number; sendId?: string } = {}): { got: "handled" | "refused" | "changed" | "turn"; records?: string | null } {
+      const press = prepareWidgetPress(deps.store, threadId, { messageId, ref, ...(rev === undefined ? {} : { rev }) }, sendId);
+      if (!press.ok) return { got: "changed" };
+      const bot = bots.find((one) => one.tasks!.some((each) => each.threadId === threadId))!;
+      const got = w.engine.serverPress(bot, threadId, messageId, press.action, auth);
+      return got ? { got } : { got: "turn", records: w.engine.pressRecords(bot, press.action) };
+    },
+    /** The labels of the newest card's buttons. */
+    buttons: (threadId: string) => widgetActions(w.cards(threadId).at(-1)!.widget!.root).map((one) => one.label),
+
     /** Until everything that does not hang is done: the fakes answer at once. */
-    settle: async () => { for (let i = 0; i < 3; i += 1) await new Promise((done) => { setImmediate(done); }); },
+    settle: async () => { for (let i = 0; i < 4; i += 1) await new Promise((done) => { setImmediate(done); }); },
     /** Lets time pass with the engine's own timers only. */
     async pass(ms: number) {
       const end = Date.now() + ms;
@@ -209,9 +238,13 @@ export function world(options: { start?: string; zone?: string } = {}) {
       gmailMail: (id: string) => read("mail", () => whole(id)),
       outlookMail: (id: string) => read("mail", () => whole(id)),
       gmailThread: (threadId: string) => read("thread", () => ({
-        whole: true,
+        whole: !w.down.has("older mail"),
         messages: box().filter((mail) => mail.threadId === threadId).map((mail) => ({ ...header(mail), headers: mail.headers, ...(mail.folder === "drafts" ? { draft: true as const } : mail.folder === "sent" ? { sent: true as const } : {}) })),
       })),
+      replyHeaders: (id: string) => read("headers", () => {
+        const mail = box().find((one) => one.id === id);
+        return mail ? { from: mail.from, to: [ME], cc: [], subject: mail.subject, ...mail.people } : null;
+      }),
       emails: (since: number, limit: number, until?: number) => read(`list since ${new Date(since).toISOString()}`, () => { if (w.down.has("list")) throw new Error("list is down"); return listed("inbox", since, limit, until); }),
       outlookFolder: (folder: "inbox" | "sentitems", since: number, limit: number, until?: number) => read(folder, () => listed(folder === "inbox" ? "inbox" : "sent", since, limit, until)),
     } as Partial<AppReads> as AppReads;
@@ -233,19 +266,34 @@ export function world(options: { start?: string; zone?: string } = {}) {
       groupByThread: () => null,
       messagesFor: path,
       appendMessage: (threadId: string, message: Partial<Message>) => { w.order.push("message"); return append(threadId, message); },
-      patchMessage: () => null,
+      patchMessage: (threadId: string, messageId: string, patch: Partial<Message>) => {
+        const old = path(threadId).find((one) => one.id === messageId);
+        if (!old) return null;
+        const next = { ...old, ...patch };
+        chats.set(threadId, path(threadId).map((one) => (one === old ? next : one)));
+        return next;
+      },
       patchTask: (botId: string, threadId: string, patch: Partial<TaskRecord>) => Object.assign(task(botId, threadId)!, patch),
     } as unknown as AppWatchDeps["store"],
     dataDir: dir,
     on: () => w.on,
     paused: (botId) => w.paused.has(botId),
     mayFollow: (_botId, threadId) => !w.forbidden.has(threadId),
-    mayUse: (botId) => !w.noAccess.has(botId),
+    mayUse: (botId, _app, _accountId, tool) => !w.noAccess.has(botId) && !(tool !== undefined && w.lacks.get(botId) === tool),
     accountId: (_botId, _app, named) => {
       const id = named && w.accounts.get(named);
       return id === null ? undefined : id || (named ?? null);
     },
     reads: (_botId, _app, accountId) => readsOf(accountId),
+    async send(botId, _app, accountId, { slug, arguments: args }, dispatch) {
+      await w.beforeSend();
+      dispatch();
+      const { thread_id: threadId, message_body: body } = args as { thread_id: string; message_body: string };
+      w.sends.push({ botId, accountId, slug, args: args as Record<string, unknown> });
+      const { id } = w.mail("Re: sent", { threadId, from: ME, folder: "sent", body }, accountId);
+      await w.onSend();
+      return { id, threadId };
+    },
     writer: (botId) => (w.mute.has(botId) ? null : { via: "engine", generateText: async (prompt: string, given: SideJobTextOptions = {}) => {
       given.started?.();
       given.signal?.throwIfAborted();

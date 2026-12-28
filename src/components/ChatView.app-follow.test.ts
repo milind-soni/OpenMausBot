@@ -2,8 +2,9 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { isToolStep } from "@/lib/activity-runs";
+import en from "@/locales/en.json";
 import type { AppState, Bot, InstanceInfo, Message } from "@/state/store";
 
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
@@ -33,27 +34,49 @@ const bot: Bot = {
   tasks: [{ threadId: "pepper-thread", title: "Thread", createdAt: 1, busy: false, activity: "idle", modelSelection, approvalMode: "ask" }],
 };
 
-it.each([false, true])("says that it tells when they answer, as one quiet line with nothing to press (tool calls shown: %s)", (showToolCalls) => {
-  vi.stubGlobal("fetch", () => new Promise(() => {}));
+let done = () => {};
+afterEach(() => { done(); vi.unstubAllGlobals(); });
+
+function draw(line = follow, showToolCalls = false) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
+  const shown = { ...bot, messages: [...messages.slice(0, -1), line] };
   const state: AppState = {
-    ...initialState, connected: true, selectedId: "pepper", bots: [bot],
+    ...initialState, connected: true, selectedId: "pepper", bots: [shown],
     instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" } } as InstanceInfo],
     config: { features: { showToolCalls }, rooms: { turnTimeoutMinutes: 30 } } as unknown as AppState["config"],
   };
   const value = { state, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
-  try {
-    flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot }) })));
-    const lines = container.querySelectorAll("[data-app-follow]");
-    expect([...lines].map((line) => line.textContent)).toEqual(["I'll tell you when they answer."]);
-    expect(lines[0]!.querySelector("button")).toBeNull();
-  } finally {
-    root.unmount();
-    container.remove();
-    vi.unstubAllGlobals();
-  }
+  flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot: shown }) })));
+  done = () => { root.unmount(); container.remove(); };
+  return container;
+}
+const lines = (container: HTMLElement) => [...container.querySelectorAll("[data-app-follow]")].map((line) => line.textContent);
+
+it.each([false, true])("says that it tells when they answer, as one quiet line with a Don't (tool calls shown: %s)", (showToolCalls) => {
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  expect(lines(draw(follow, showToolCalls))).toEqual(["I'll tell you when they answer.·Don't"]);
+});
+
+it("Don't asks the server to stop following that conversation, and says when that failed", async () => {
+  const asked = vi.fn(async (url: string, init?: RequestInit) => {
+    if (!url.includes("/app-follows/")) return new Promise<Response>(() => {});
+    void init;
+    return new Response(JSON.stringify({ error: "no" }), { status: 500 });
+  });
+  vi.stubGlobal("fetch", asked);
+  const container = draw();
+  container.querySelector<HTMLButtonElement>("[data-app-follow] button")!.click();
+  await vi.waitFor(() => expect(lines(container)).toEqual(["I'll tell you when they answer.·Don'tCouldn't change this. Try again."]));
+  expect(asked.mock.calls.filter(([url]) => url.includes("/app-follows/"))).toEqual([[expect.stringMatching(/\/api\/threads\/pepper-thread\/app-follows\/f1\/stop$/), expect.objectContaining({ method: "POST" })]]);
+});
+
+it("says that it does not tell any more once the conversation is closed, with nothing to press", () => {
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  const container = draw({ ...follow, appFollow: { id: "f1", closed: true } });
+  expect(lines(container)).toEqual([en["watch.card.notFollowing"]]);
+  expect(container.querySelector("[data-app-follow] button")).toBeNull();
 });
 
 it("is never folded into the turn's tool steps", () => {

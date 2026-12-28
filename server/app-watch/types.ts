@@ -19,11 +19,14 @@ export const FOLLOW_MS = 30 * 24 * 60 * 60_000;
 export const MAX_FOLLOWED_PER_ACCOUNT = 200;
 export const MAX_SEEN = 2000;
 export const MAX_BOT_SENT = 1000;
+export const MAX_CARDS = 100;
+export const MAX_NOT_USEFUL = 20;
 
 /** Something that happened in any app. `subjectId`: the conversation, pull request or payment it is about. `bulk`
  *  (sent to many) and `automatic` (an autoresponder's answer) are absent when the event does not say. */
 export interface Happening { eventId: string; app: string; accountId: string; itemId: string; subjectId: string; from: string; title: string; preview: string; at: number; bulk?: boolean; automatic?: boolean }
-export interface Watch { id: string; botId: string; threadId: string; app: string; accountId: string; state: "offered" | "on" | "stopped"; rules: string[]; startedAt?: number }
+/** `notUseful`: what the person was told of and did not want, in the other side's own words. */
+export interface Watch { id: string; botId: string; threadId: string; app: string; accountId: string; state: "offered" | "on" | "stopped"; rules: string[]; notUseful?: { from: string; title: string }[]; startedAt?: number }
 export interface Followed { id: string; botId: string; threadId: string; app: string; accountId: string; subjectId?: string; to: string[]; title: string; startedAt: number; answeredAt?: number; followUpAt?: number; closed?: true }
 export type Listener = { watch: Watch } | { followed: Followed };
 
@@ -38,6 +41,38 @@ export interface Check { app: string; accountId: string; began: number; good: nu
 export interface Settles { items: string[]; answered: string[]; offered: string[] }
 /** A message on its way to a chat, and the alert after it. `id` is also on the message, so after a stop in between it is not posted twice. */
 export interface Sending extends Settles { id: string; botId: string; threadId: string; title: string; urgent: boolean }
+
+/** Who a prepared answer goes to, as addresses or logins. `replyTo`: where the other side asked for answers, when that is not the sender. */
+export interface People { to: string[]; cc: string[]; replyTo?: string }
+/** An answer on its way out, from one account into one conversation. `title`: what the conversation is about. */
+export interface Outgoing extends People { app: string; accountId: string; subjectId: string; title: string; text: string }
+/** How an app sends what a bot prepared. */
+export interface Sender {
+  /** The one tool it calls, which the bot must be allowed to use. */
+  tool: string;
+  /** Who an answer to this item goes to, read from the item as it is now. Null when it is gone or its people cannot be told. */
+  people(reads: AppReads, itemId: string, own: readonly string[]): Promise<People | null>;
+  /** The call that sends the answer as plain text. */
+  args(out: Outgoing): Record<string, unknown>;
+  /** What was sent, by the app's own answer. */
+  sent(out: Outgoing, answer: unknown): SentMail;
+  /** The line when nobody knows whether it went out. */
+  unknown: ServerLineKey;
+}
+
+/** One of the server's lines under what a card shows. */
+export interface Note { key: ServerLineKey; params?: Record<string, string> }
+/** One thing on a card. `threadId`: the chat its conversation belongs to, which may be another than the card's. `itemId`: what `reply` answers; without one it is a follow-up. `at`: anything the person wrote in
+ *  `subjectId` after it makes `reply` needless. `who` and `title` may be shown; `from`, `about` and `body` are the other
+ *  side's own words. `out`: Send is offered, to these people. `claim`: a Send is under way; from "calling" on it may have
+ *  gone out. `done`: nothing more can be pressed. */
+export interface CardRow {
+  threadId: string; app: string; accountId: string; followId?: string; itemId?: string; subjectId?: string; at: number; who: string; title: string; from: string; about: string; body: string;
+  reply?: string; out?: People & { from: string }; claim?: "looking" | "calling"; note?: Note; done?: true;
+}
+/** A message with buttons, kept until it is settled. `id` is on the message too, as `watchCard`. Its own words are `title`
+ *  and `text`, or `line` when there are none of the bot's; neither: it lists conversations nobody answered. */
+export interface Card { id: string; botId: string; threadId: string; postedAt: number; language?: string; title?: string; text?: string; line?: Note; rows: CardRow[] }
 
 /** The reads of one connected account. */
 export type AppReads = MailWatchSession;
@@ -69,6 +104,10 @@ export interface WatchedApp {
   who(from: string): string;
   /** The line for something no message could be written about, with `{who}` and, when `titled`, `{title}`. */
   line(answered: boolean, titled: boolean): ServerLineKey;
+  /** Null while the app has no safe way to send an answer: then no message offers it. */
+  sender(app: string): Sender | null;
+  /** How a bot leaves a changed answer for the person to send, for its prompt. */
+  redraft(app: string): string;
   /** The person's own addresses or logins, lower case. */
   own(reads: AppReads, app: string): Promise<string[]>;
   /** The whole item as text, and what the event may not have said about it. Null when it is gone. */

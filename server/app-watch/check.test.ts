@@ -67,12 +67,13 @@ describe("the message", () => {
     for (const bad of [{ title: "Dana" }, { text: "Yes" }, { title: " ", text: "Yes" }, { title: "Dana", text: "\u0000\n" }, { title: ["Dana"], text: "Yes" }]) expect(written(bad), JSON.stringify(bad)).toBeNull();
   });
 
-  it("is refused over a limit, never cut, and a reply over its own is only left out", () => {
+  it("is refused over a limit, never cut, and without the reply its text may promise", () => {
     const longest = { title: "t".repeat(80), text: "x".repeat(600), reply: "r".repeat(4_000) };
     expect(written(longest)).toEqual(longest);
     expect(written({ ...longest, title: "t".repeat(81) })).toBeNull();
     expect(written({ ...longest, text: "x".repeat(601) })).toBeNull();
-    for (const reply of ["r".repeat(4_001), " ", null, { to: "eve@evil.test" }]) expect(written({ ...good, reply })).toEqual({ title: good.title, text: good.text });
+    for (const reply of [" ", null]) expect(written({ ...good, reply })).toEqual({ title: good.title, text: good.text });
+    for (const reply of ["r".repeat(4_001), { to: "eve@evil.test" }]) expect(written({ ...good, reply })).toBeNull();
   });
 
   it("has a title of one line, and no character that hides or reorders words", () => {
@@ -87,6 +88,12 @@ describe("the message", () => {
     }
     expect(written({ ...good, title: "\u200eDa\u200bna\u061c \u2069said yes\u200f" })!.title).toBe("Dana said yes");
     for (const title of ["می\u200cخواهم", "👩\u200d💻 ❤\ufe0f", "👍"]) expect(written({ ...good, title })!.title).toBe(title);
+  });
+
+  it("a reply carries nothing the person cannot see before they send it", () => {
+    const hidden = Array.from("pin 1234", (letter) => String.fromCodePoint(0xe0000 + letter.codePointAt(0)!)).join("");
+    expect(written({ ...good, reply: `Hi${hidden} Da\u200b\u200c\u200dna 👩\u200d💻 می\u200cخواهم` })!.reply).toBe("Hi Dana 👩\u200d💻 می\u200cخواهم");
+    expect(readQuiet(JSON.stringify({ followUps: [{ item: 1, text: `Any news?${hidden}` }] }), 1)).toEqual(["Any news?"]);
   });
 
   it("there is no field for an address or a rule", () => {
@@ -126,9 +133,9 @@ describe("a secret in a message", () => {
     }
   });
 
-  it("costs a prepared reply only the reply, and a reply may name the mail's code", () => {
+  it("in a prepared reply costs the message, which may promise it, and a reply may name the mail's code", () => {
     const message = { title: "Acme sent a code", text: "It ends in 10 minutes." };
-    for (const secret of ["4242 4242 4242 4242", KEY]) expect(written({ reply: `Here: ${secret}` })).toEqual(message);
+    for (const secret of ["4242 4242 4242 4242", KEY]) expect(written({ reply: `Here: ${secret}` })).toBeNull();
     expect(written({ reply: "Is 482913 still good?" })).toEqual({ ...message, reply: "Is 482913 still good?" });
   });
 

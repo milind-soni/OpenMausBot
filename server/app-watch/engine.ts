@@ -10,6 +10,7 @@ import { awake, nextMorning } from "./hours.ts";
 import { createFollowUps, nextFollowUp } from "./quiet.ts";
 import { tellRoundups } from "./roundup.ts";
 import { listenerFor } from "./sift.ts";
+import { createPresses, type Presses } from "./press.ts";
 import { errorName, seenKey, type WatchData, type WatchState } from "./state.ts";
 import { goesOut, tellBatch, type Heard } from "./tell.ts";
 import { FOLLOW_MS, type Check, type Followed, type Happening, type Item, type Pending, type SentMail } from "./types.ts";
@@ -23,11 +24,13 @@ const WORDS_MAX = 300;
 const PENDING_MS = 24 * 60 * 60_000;
 const UNSAVED_AWAKE_MS = 10 * 60_000;
 
-export interface AppWatchEngine extends AppEventWatches {
+export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPress" | "pressRecords"> {
   readonly state: WatchState;
   /** Saved at once, and followed as soon as `accountId` knows the account. */
   sent(botId: string, threadId: string, mails: SentMail[]): void;
   accountsKnown(): void;
+  /** The person does not want to hear when this conversation is answered. */
+  stopFollowing(threadId: string, id: string): void;
   /** Once a minute. */
   tick(): Promise<void>;
   /** Whether a bot watches this whole account. */
@@ -46,11 +49,12 @@ export interface AppWatchEngine extends AppEventWatches {
   forgetAccount(app: string, accountId?: string): void;
 }
 
-/** Tells a person what matters in the apps their bots watch. It never sends anything itself. */
+/** Tells a person what matters in the apps their bots watch, and sends what a bot prepared when they press Send. */
 export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   const ctx = createContext(deps);
   const { state, now } = ctx;
-  const followUps = createFollowUps(ctx, take);
+  const presses = createPresses(ctx, { sent, stopFollowing });
+  const followUps = createFollowUps(ctx, take, presses.offer);
   /** The bots at work now. */
   const lanes = new Set<string>();
   /** Emails that could not be saved yet. */
@@ -62,7 +66,9 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
 
   /** An unfinished message that cannot be ended yet, as when its chat cannot be read, holds up nothing but the next message. */
   function recover(): void {
-    try { ctx.recover(); } catch (error) { warn("an unfinished message waits", error); }
+    for (const part of [ctx, presses]) {
+      try { part.recover(); } catch (error) { warn("an unfinished message waits", error); }
+    }
   }
 
   /** The hourly check covers what the service was not told of. */
@@ -119,7 +125,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     if (!ready) return followUps(botId);
     const [group, heard] = ready, batch = heard.slice(0, BATCH);
     for (const { item } of batch) tried.add(keyOf(item));
-    return tellBatch(ctx, batch).then((outcome) => { if (outcome === "unanswered") tried.add(group); });
+    return tellBatch(ctx, presses.offer, batch).then((outcome) => { if (outcome === "unanswered") tried.add(group); });
   }
 
   /** Every bot works by itself, one thing at a time: an AI call that hangs holds up nobody else's news. */
@@ -148,7 +154,9 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   /** Drops what belongs to a bot or a chat that is gone, and items nobody may hear of any more or that waited too long. */
   function sweep(): void {
     const data = state.get(), live = ctx.live();
-    if (live.watches.length !== data.watches.length || live.followed.length !== data.followed.length) ctx.change((current) => ({ ...current, watches: live.watches, followed: live.followed }));
+    if (live.watches.length !== data.watches.length || live.followed.length !== data.followed.length || !data.cards.every(ctx.there)) {
+      ctx.change((current) => ({ ...current, watches: live.watches, followed: live.followed, cards: current.cards.filter(ctx.there) }));
+    }
     const over = live.items.filter((item) => {
       const listener = listenerFor(live, item.happening), row = listener && rowOf(listener);
       return !row || now() - item.since > FOLLOW_MS || !deps.mayUse(row.botId, row.app, row.accountId);
@@ -268,8 +276,26 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       changed();
       return;
     }
-    if (!ctx.able(one) || !state.get().followed.some((other) => other.id === one.id) || deps.store.messagesFor(one.threadId).some((message) => message.appFollow)) return;
+    if (!ctx.able(one) || !state.get().followed.some((other) => other.id === one.id) || deps.store.messagesFor(one.threadId).some((message) => message.appFollow && !message.appFollow.closed)) return;
     deps.store.appendMessage(one.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(), "watch.card.following"), ok: true }, appFollow: { id: one.id } });
+  }
+
+  function stopFollowing(threadId: string, id: string): void {
+    const mine = (one: Followed) => one.id === id && one.threadId === threadId && !one.closed;
+    if (state.get().followed.some(mine)) {
+      ctx.change((data) => ({ ...data, followed: data.followed.map((one) => (mine(one) ? { ...one, closed: true } : one)) }));
+      changed();
+    }
+    // Also when that follow is long over: its line still says otherwise.
+    const line = deps.store.messagesFor(threadId).find((message) => message.appFollow?.id === id && !message.appFollow.closed);
+    if (line) deps.store.patchMessage(threadId, line.id, { tool: { name: serverLine(deps.language(), "watch.card.notFollowing"), ok: true }, appFollow: { id, closed: true } });
+  }
+
+  function sent(botId: string, threadId: string, mails: SentMail[]): void {
+    if (!deps.on() || !mails.length) return;
+    const own = deps.mayFollow(botId, threadId);
+    unsaved.push(...mails.map((mail) => ({ id: randomUUID(), botId, threadId, at: now(), own, mail: { ...mail, subject: clip(mail.subject, WORDS_MAX) } })));
+    takeSent();
   }
 
   const forgets = (forget: () => boolean) => {
@@ -314,15 +340,11 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       else ctx.change((data) => ({ ...data, lost: [...new Set([...data.lost, accountId])] }));
     },
 
-    sent(botId, threadId, mails) {
-      if (!deps.on() || !mails.length) return;
-      const own = deps.mayFollow(botId, threadId);
-      unsaved.push(...mails.map((mail) => ({ id: randomUUID(), botId, threadId, at: now(), own, mail: { ...mail, subject: clip(mail.subject, WORDS_MAX) } })));
-      takeSent();
-    },
+    sent,
+    stopFollowing, serverPress: presses.serverPress, pressRecords: presses.pressRecords,
     accountsKnown() { if (deps.on()) takeSent(); },
     watches: (app, accountId) => deps.on() && ctx.live().watches.some((one) => one.state === "on" && one.app === app && one.accountId === accountId),
-    working: () => deps.on() && (running !== undefined || lanes.size > 0 || unsaved.some((one) => now() - one.at < UNSAVED_AWAKE_MS) || groups().size > 0),
+    working: () => presses.working() || deps.on() && (running !== undefined || lanes.size > 0 || unsaved.some((one) => now() - one.at < UNSAVED_AWAKE_MS) || groups().size > 0),
     nextWakeAt() {
       if (!deps.on()) return null;
       const live = ctx.live();

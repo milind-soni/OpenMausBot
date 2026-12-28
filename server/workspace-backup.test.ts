@@ -44,7 +44,7 @@ const FOLLOW_ROW = { ...WATCH_ROW, id: "follow", subjectId: "t1", to: ["dana@x.c
 const APP_WATCH: WatchData = {
   version: 1, watches: [{ ...WATCH_ROW, id: "on", state: "on", rules: [] }, { ...WATCH_ROW, id: "offered", state: "offered", rules: [] }], followed: [FOLLOW_ROW],
   items: [{ happening: { eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t1", from: "Dana", title: "Re: Offer", preview: "Yes", at: 6_000 }, stage: "waiting", since: 6_000 }],
-  checks: [], sending: { id: "s1", botId: "bot", threadId: "thread", title: "Dana answered", urgent: true, items: ["m1"], answered: ["follow"], offered: [] },
+  checks: [], cards: [], sending: { id: "s1", botId: "bot", threadId: "thread", title: "Dana answered", urgent: true, items: ["m1"], answered: ["follow"], offered: [] },
   sent: [{ id: "p1", botId: "bot", threadId: "thread", at: 5_000, own: true, mail: { app: "gmail", to: ["eli@x.com"], subject: "Lunch" } }],
   botSent: [{ key: "k0", at: 5_000 }], lost: ["ca_1"], seen: ["m1"], counts: {},
 };

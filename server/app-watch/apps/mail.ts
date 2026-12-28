@@ -1,10 +1,10 @@
 import { GMAIL_APP, GMAIL_NEW_MESSAGE } from "../../../shared/app-triggers.ts";
-import { addressIn, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL, type EmailHeader, type ThreadMail } from "../../connected-reads.ts";
+import { addressEntries, addressIn, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL, type EmailHeader, type ReplyHeaders, type ThreadMail } from "../../connected-reads.ts";
 import { bodyText } from "../../email-code.ts";
 import { automatedSender } from "../../host/check-plan.ts";
 import { clip } from "../../host/text-clip.ts";
 import { mailIds } from "../sent-mail.ts";
-import type { AppReads, Happening, Round, WatchedApp } from "../types.ts";
+import type { AppReads, Happening, People, Round, Sender, WatchedApp } from "../types.ts";
 
 /** The subject Exchange and Outlook put on an automatic answer: English, German, French, Spanish, Portuguese and Italian
  *  only. Read only without headers, and kept narrow: a person's mail must never be taken for one. */
@@ -31,6 +31,44 @@ export function mailFacts(headers: readonly unknown[]): { bulk: boolean; automat
     automatic: has("auto-submitted", (text) => text.startsWith("auto-replied")) || has("x-autoreply", (text) => text !== "no"),
   };
 }
+
+/** More people, or longer lines, than a card shows whole. */
+const PEOPLE_MAX = 50;
+const PEOPLE_CHARS = 1_900;
+
+/** Without a tag ("me+offers@"), and at Gmail without dots: the same mailbox. */
+function mailbox(address: string): string {
+  const [name, host] = address.split("@") as [string, string], plain = name.split("+")[0]!;
+  return `${/^(?:gmail|googlemail)\.com$/.test(host) ? plain.replaceAll(".", "") : plain}@${host}`;
+}
+
+/** Security invariant: who an answer goes to comes from these headers alone, without the person's `own` addresses. Null
+ *  when an address in them cannot be read, since the answer would silently miss somebody, or when nobody is left. */
+export function replyRecipients({ from, replyTo, to, cc }: ReplyHeaders, own: readonly string[]): People | null {
+  const mine = own.map((one) => mailbox(one.toLowerCase()));
+  // The last one in angle brackets: a name before it may be made to look like an address.
+  const read = (entries: readonly string[]) => entries.filter((one) => one.includes("@")).map((one) => addressIn(/<([^<>]*)>\s*$/.exec(one)?.[1] ?? one));
+  const asked = read(addressEntries(replyTo ?? "")), sender = read([from]), others = read(to), copies = read(cc);
+  if (!sender.length || [asked, sender, others, copies].flat().includes("")) return null;
+  const theirs = (list: readonly string[], but: readonly string[] = []) => [...new Set(list)].filter((one) => !mine.includes(mailbox(one)) && !but.includes(one));
+  const people = theirs([...(asked.length ? asked : sender), ...others]), copied = theirs(copies, people);
+  if (!people.length || people.length + copied.length > PEOPLE_MAX || [people, copied].some((list) => list.join(", ").length > PEOPLE_CHARS)) return null;
+  return { to: people, cc: copied, ...(asked.length && asked.join() !== sender.join() ? { replyTo: asked.join(", ") } : {}) };
+}
+
+const gmailSender: Sender = {
+  tool: "GMAIL_REPLY_TO_THREAD",
+  async people(reads, itemId, own) {
+    const headers = await reads.replyHeaders(itemId);
+    return headers && replyRecipients(headers, own);
+  },
+  args: ({ subjectId, to: [first, ...rest], cc, text }) => ({ user_id: "me", thread_id: subjectId, recipient_email: first, extra_recipients: rest, cc, message_body: text, is_html: false }),
+  sent({ accountId, subjectId, to, cc, title }, answer) {
+    const { conversationId = subjectId, messageId } = mailIds(answer);
+    return { app: "gmail", account: accountId, to: [...to, ...cc], subject: title, conversationId, ...(messageId ? { messageId } : {}) };
+  },
+  unknown: "watch.card.emailUnknown",
+};
 
 const listed = (email: EmailHeader, app: string, accountId: string): Happening => ({
   eventId: `check:${email.id}`, app, accountId, itemId: email.id, subjectId: email.threadId, from: email.from, title: email.subject, preview: email.preview, at: email.at,
@@ -104,6 +142,9 @@ export const mail: WatchedApp = {
   line: (answered, titled) => (answered
     ? titled ? "watch.card.emailAnsweredTitled" : "watch.card.emailAnswered"
     : titled ? "watch.card.emailNewTitled" : "watch.card.emailNew"),
+  // Outlook's reply tool takes no list of people, so what a card shows could differ from who gets it.
+  sender: (app) => (app === GMAIL_APP ? gmailSender : null),
+  redraft: (app) => (app === GMAIL_APP ? "a Gmail draft in the same thread, to the same people, so the person gets a card to send it from" : "text in this chat"),
   // Outlook's own address is not read: its sent folder tells what the person wrote.
   own: async (reads, app) => (app === GMAIL_APP ? [await reads.address()] : []),
   async read(reads, { app, itemId }) {
