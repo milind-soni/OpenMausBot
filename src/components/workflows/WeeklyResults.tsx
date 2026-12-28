@@ -25,12 +25,17 @@ export function WeeklyResults(props:Props){
 function Panel({departments,ids,close}:Props & {close:()=>void}){
   const [view,set]=useState<WeeklyView>();
   const [pause,ask]=useState<string>();
-  const [paused,remember]=useState<Record<string,number>>({});
   const [preview,show]=useState<MergePreview>();
   const [busy,lock]=useState(false);
   const [notice,say]=useState("");
   const seq=useRef(0);
-  const jobs=view?.jobs.filter(j=>!ids||ids.includes(j.id))??[];
+  const visible=view?.jobs.filter(j=>!ids||ids.includes(j.id))??[];
+  const jobs=visible.map(job=>{
+    const peers=visible.filter(other=>other.name===job.name && other.id!==job.id);
+    if(!peers.length)return job;
+    const suffix=job.id.slice(-8);
+    return {...job,name:job.name+" · "+(peers.some(other=>other.id.slice(-8)===suffix)?job.id:suffix)};
+  });
   const sections=new Map(jobs.filter(job=>job.department).map(job=>[job.departmentKey??job.department,job.department]));
   const byId=new Map(jobs.map(job=>[job.id,job]));
   const date=(value:number)=>new Date(value).toLocaleDateString(intlLocale(),{month:"short",day:"numeric"});
@@ -61,7 +66,6 @@ function Panel({departments,ids,close}:Props & {close:()=>void}){
           method:"PATCH",body:JSON.stringify({enabled,expectedRevision:revision}),
         });
         if(routine.id!==id||routine.enabled!==enabled)throw Error();
-        if(token===seq.current)remember(old=>({...old,[id]:enabled?-1:routine.updatedAt}));
       }
       if(action.kind==="merge"){
         const {keepId,pauseId,fingerprint}=action.preview;
@@ -100,7 +104,7 @@ function Panel({departments,ids,close}:Props & {close:()=>void}){
           <button type="button" className={button} onClick={()=>ask(undefined)}>{t("common.cancel")}</button></div>:<div>
           <button type="button" className={button} onClick={()=>void send({kind:"keep",job})}>{t("weekly.keep")}</button>
           <button type="button" className={button} onClick={()=>{show(undefined);ask(job.id)}}>{t("weekly.pause")}</button></div>)}
-        {!job.enabled && job.canEdit && paused[job.id]===job.revision && <button type="button" className={button} onClick={()=>void send({kind:"resume",job})}>{t("weekly.resume")}</button>}
+        {!job.enabled && job.canEdit && job.resumeRevision===job.revision && <button type="button" className={button} onClick={()=>void send({kind:"resume",job})}>{t("weekly.resume")}</button>}
       </div>)}
       {view.pairs.map(({keepId,pauseId,reason})=>{
         const a=byId.get(keepId),b=byId.get(pauseId);

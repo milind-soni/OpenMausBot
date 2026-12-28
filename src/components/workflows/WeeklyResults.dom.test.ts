@@ -33,7 +33,7 @@ it("requires a second tap and uses the returned revision for undo",async()=>{
   await mount();await click("Pause automation");
   expect(api).toHaveBeenCalledTimes(1);
   api.mockResolvedValueOnce({routine:{id:"a",enabled:false,updatedAt:9}})
-    .mockResolvedValueOnce({...base,jobs:[{...job,enabled:false,revision:9}],pairs:[]});
+    .mockResolvedValueOnce({...base,jobs:[{...job,enabled:false,revision:9,resumeRevision:9}],pairs:[]});
   await click("Confirm pause");
   expect(JSON.parse(api.mock.calls[1]![1].body)).toEqual({enabled:false,expectedRevision:7});
   api.mockRejectedValueOnce({status:409});
@@ -55,4 +55,9 @@ it("previews both schedules before any merge, then restores from the receipt",as
   api.mockResolvedValueOnce({...receipt,undone:true}).mockResolvedValueOnce(base);
   await click("Undo consolidation");
   expect(JSON.parse(api.mock.calls[4]![1].body)).toMatchObject({undoId:"op"});
+});
+it("distinguishes identically named candidates and recovers only a current undo after reopening",async()=>{
+  await mount({...base,jobs:[job,{...job,id:"b"},{...job,id:"c",name:"C",enabled:false,resumeRevision:7},{...job,id:"d",name:"D",enabled:false,resumeRevision:6}]});
+  expect(node.textContent).toContain("Keep Alpha · b and preview");
+  expect([...node.querySelectorAll("button")].filter(b=>b.textContent==="Undo pause")).toHaveLength(1);
 });
