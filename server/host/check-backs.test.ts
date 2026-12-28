@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHECK_BACK_LIMITS, type CheckBackLine } from "../../shared/check-back.ts";
 import { BUSY_RETRY_MS, CHECK_BACK_FILE, START_RETRY_MS, START_TRIES, checkBackPrompt, createCheckBacks, type CheckBackDeps, type NewCheckBack } from "./check-backs.ts";
@@ -232,6 +232,111 @@ describe("check-backs", () => {
     h.clock += BUSY_RETRY_MS;
     await manager.tick();
     expect(h.started).toHaveLength(1);
+  });
+
+  it("starts as soon as its conversation is free, after the messages that wait there", async () => {
+    const waiting = new Set<string>();
+    const { h, manager } = harness({ messagesWait: (botId, threadId) => waiting.has(`${botId}:${threadId}`) });
+    manager.create(asked());
+    h.busy.add("scout:t1");
+    h.clock += 5 * MIN;
+    const look = async () => { manager.botChanged(); await new Promise((done) => setTimeout(done, 5)); };
+    manager.start();
+    try {
+      await look();
+      expect(h.started).toEqual([]);
+      waiting.add("scout:t1");
+      h.busy.clear();
+      await look();
+      expect(h.started).toEqual([]);
+      waiting.clear();
+      manager.botChanged();
+      await vi.waitFor(() => expect(h.started).toHaveLength(1));
+    } finally {
+      manager.stop();
+    }
+  });
+
+  it("runs nothing when it is cancelled as its conversation gets free", async () => {
+    const { h, manager } = harness();
+    const made = manager.create(asked());
+    h.busy.add("scout:t1");
+    h.clock += 5 * MIN;
+    manager.start();
+    try {
+      h.busy.clear();
+      manager.botChanged();
+      if (made.ok) manager.cancel(made.record.id);
+      await new Promise((done) => setTimeout(done, 20));
+      expect(h.started).toEqual([]);
+      expect([...h.lines.values()]).toMatchObject([{ status: "cancelled" }]);
+    } finally {
+      manager.stop();
+    }
+  });
+
+  it("starts one of two that wait in the same conversation, and the other after that one's turn", async () => {
+    const { h, manager } = harness({ start: async (record, prompt) => {
+      h.started.push({ id: record.id, threadId: record.threadId, prompt, origin: record.origin });
+      h.busy.add("scout:t1");
+    } });
+    manager.create(asked());
+    manager.create(asked({ note: "see if the client replied" }));
+    h.busy.add("scout:t1");
+    h.clock += 5 * MIN;
+    manager.start();
+    try {
+      for (const started of [1, 2]) {
+        h.busy.clear();
+        manager.botChanged();
+        await vi.waitFor(() => expect(h.started).toHaveLength(started));
+        manager.botChanged();
+        await new Promise((done) => setTimeout(done, 20));
+        expect(h.started).toHaveLength(started);
+      }
+      expect(new Set(h.started.map((one) => one.id)).size).toBe(2);
+    } finally {
+      manager.stop();
+    }
+  });
+
+  it("keeps one that waits behind a turn through a restart", async () => {
+    const first = harness();
+    first.manager.create(asked());
+    first.h.busy.add("scout:t1");
+    first.h.clock += 5 * MIN;
+    first.manager.start();
+    first.h.busy.clear();
+    first.manager.botChanged();
+    first.manager.stop();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(first.h.started).toEqual([]);
+    const again = harness({}, first.h.dir);
+    again.h.clock = first.h.clock;
+    again.manager.start();
+    try {
+      await vi.waitFor(() => expect(again.h.started).toHaveLength(1));
+    } finally {
+      again.manager.stop();
+    }
+  });
+
+  it("does not try a refused start sooner because a bot changed", async () => {
+    const { h, manager } = harness();
+    manager.create(asked());
+    h.refuseStart = "This bot is paused.";
+    h.clock += 5 * MIN;
+    manager.start();
+    try {
+      await vi.waitFor(() => expect(manager.nextDueAt()).toBe(h.clock + START_RETRY_MS));
+      h.refuseStart = null;
+      manager.botChanged();
+      await new Promise((done) => setTimeout(done, 20));
+      expect(h.started).toEqual([]);
+      expect(manager.nextDueAt()).toBe(h.clock + START_RETRY_MS);
+    } finally {
+      manager.stop();
+    }
   });
 
   it("tries a refused start again, and gives up with a line after many", async () => {

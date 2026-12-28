@@ -19,7 +19,7 @@ import { wallClockLabel } from "./check-back-time.ts";
 export const CHECK_BACK_FILE = "check-backs.json";
 export const NOTE_MAX = 1_000;
 export const CONDITION_MAX = 500;
-/** How long a check-back whose bot or chat is busy waits before it looks again. */
+/** A check-back whose chat is busy starts once the chat is free, and looks again this often in any case. */
 export const BUSY_RETRY_MS = 15_000;
 /** A start the server refused (a paused bot, maintenance, a move) is tried again this often, this many times. */
 export const START_RETRY_MS = 60_000;
@@ -57,6 +57,8 @@ export interface CheckBackDeps {
   /** False once the bot or the conversation is gone, or the person a private chat is of left or may no longer use the bot. */
   alive(botId: string, threadId: string): boolean;
   busy(botId: string, threadId: string): boolean;
+  /** Messages wait in the conversation: when it gets free, they go before a check-back that waited for the same turn. */
+  messagesWait?(botId: string, threadId: string): boolean;
   /** Writes or rewrites the record's line; returns the line's message id. */
   line(record: CheckBackRecord, line: CheckBackLine, messageId: string | undefined): string | undefined;
   /** Asks for the turn; rejects when the server refused to start it. */
@@ -87,6 +89,8 @@ export function createCheckBacks(deps: CheckBackDeps) {
   const log = deps.log ?? ((text: string) => console.error(text));
   let records: CheckBackRecord[] = load();
   const waitUntil = new Map<string, number>();
+  const behindChat = new Set<string>();
+  let chatLook: ReturnType<typeof setTimeout> | null = null;
   let timer: DueTimer | null = null;
   let running = false;
   let recovered = false;
@@ -132,6 +136,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
   function close(record: CheckBackRecord, line: CheckBackLine): void {
     commit(() => { records = records.filter((other) => other.id !== record.id); });
     waitUntil.delete(record.id);
+    behindChat.delete(record.id);
     drawLine(record, line);
   }
 
@@ -180,6 +185,15 @@ export function createCheckBacks(deps: CheckBackDeps) {
     close(record, lineOf(record, "started", { startedAt: at }));
   }
 
+  function startFreed(): void {
+    const freed = records.filter((record) => behindChat.has(record.id) && !deps.busy(record.botId, record.threadId) && !deps.messagesWait?.(record.botId, record.threadId));
+    for (const record of freed) {
+      behindChat.delete(record.id);
+      waitUntil.delete(record.id);
+    }
+    if (freed.length) timer?.poke();
+  }
+
   async function tick(): Promise<void> {
     if (running) return;
     running = true;
@@ -188,7 +202,8 @@ export function createCheckBacks(deps: CheckBackDeps) {
       const at = now();
       for (const record of records.slice()) {
         if (record.startingAt !== undefined || at < record.dueAt || at < (waitUntil.get(record.id) ?? 0)) continue;
-        if (deps.busy(record.botId, record.threadId)) { waitUntil.set(record.id, at + BUSY_RETRY_MS); continue; }
+        if (deps.busy(record.botId, record.threadId)) { waitUntil.set(record.id, at + BUSY_RETRY_MS); behindChat.add(record.id); continue; }
+        behindChat.delete(record.id);
         await startOne(record, at);
       }
     } finally {
@@ -258,7 +273,15 @@ export function createCheckBacks(deps: CheckBackDeps) {
         onError: (error) => log(`check-back tick failed: ${String(error)}`),
       });
     },
+    /** Call when a bot changed or a turn let go of its conversation. Changes made together get one look, once they have settled. */
+    botChanged(): void {
+      if (chatLook || behindChat.size === 0) return;
+      chatLook = setTimeout(() => { chatLook = null; startFreed(); }, 0);
+      chatLook.unref?.();
+    },
     stop(): void {
+      if (chatLook) clearTimeout(chatLook);
+      chatLook = null;
       timer?.stop();
       timer = null;
     },
