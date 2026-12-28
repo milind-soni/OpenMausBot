@@ -122,3 +122,36 @@ export interface SetupMutation {
   deliveryAt?:number;
 }
 export type SetupAction="draft-setup"|"try-setup"|"activate";
+
+export type SampleRole="researcher"|"qualifier"|"writer"|"reviewer";
+export type SampleRule="direct"|"keyword"|"baseline";
+export const sampleRoles:readonly SampleRole[]=["researcher","qualifier","writer","reviewer"];
+export interface SampleCase {
+  id:string;input:string;expected:CaseLabel;before:CaseLabel;after:CaseLabel;
+  status:"checked"|"changed";reason:"agency"|"ambiguous"|"direct"|"excluded"|"matched";
+}
+export type ExampleTeam={groupId:string;reviewerId:string;assignments:Record<SampleRole,string>};
+export type ExampleInstall={slug:"lead-shortlist";version:1;rule:SampleRule;fingerprint:string}
+  & ({botId:string;timeZone:string}|ExampleTeam);
+export interface ExampleReceipt extends Partial<ExampleTeam> {
+  id:string;paused:true;routineId?:string;
+}
+export interface SampleView {
+  slug:"lead-shortlist";version:1;rule:SampleRule;cases:SampleCase[];team:boolean;canInstall:boolean;
+  bots:{id:string;name:string}[];
+  groups:{id:string;name:string;botIds:string[];reviewers:{id:string;name:string}[]}[];
+  roles:SampleRole[];missingConnections:string[];footprint:"paused-routine"|"draft-kit";fingerprint:string;
+  installed?:ExampleReceipt;
+}
+
+/** No model calls, timestamps, user inputs or storage. Exclusions take precedence over every rule. */
+export function leadSample(rule:SampleRule):SampleCase[]{
+  return workflowReviewCases.map(({id,input,expected})=>{
+    const before:CaseLabel=id==="excluded"?"exclude":id==="ambiguous"?"ask":"keep";
+    const keyword=rule==="keyword" && /recruit/i.test(input);
+    const agency=rule==="direct" && /for its clients/i.test(input);
+    const after=before==="keep" && (agency || keyword)?"downrank":before;
+    return {id,input,expected:expected??"ask",before,after,status:before===after?"checked":"changed",
+      reason:after==="exclude"?"excluded":after==="ask"?"ambiguous":agency?"agency":keyword || id==="agency"?"matched":"direct"};
+  });
+}
