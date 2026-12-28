@@ -18,6 +18,7 @@ export interface WorkflowSummary {
 export interface WorkflowResults {results:WorkflowResult[];summary:WorkflowSummary;total:number}
 export interface WorkflowView extends WorkflowResults {
   lessons?: LessonView[];
+  rule?: RuleVersion;
   teaching?: "edit" | "suggest" | "history";
   id:string; revision:number; canEdit:boolean; origin:WorkflowOrigin;
 }
@@ -47,3 +48,20 @@ export interface LessonView {
   warnings: string[];
   destination?: string;
 }
+
+export type CaseLabel = "keep" | "downrank" | "ask" | "exclude";
+export interface ReviewCase { id:string; input:string; expected?:CaseLabel }
+export interface Comparison {
+  id:string;
+  lessonId:string;
+  revision:number;
+  model:string;
+  costUsd:number|null;
+  canApply:boolean;
+  complete:boolean;
+  results:{
+    id:string; before:CaseLabel|null; after:CaseLabel|null;
+    status:"fixed"|"regressed"|"unchanged"|"changed"|"unclear";
+  }[];
+}
+export interface RuleVersion { revision:number; activeLessonId:string|null }
