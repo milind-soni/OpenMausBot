@@ -202,3 +202,15 @@ export interface FindingPreview {
 export interface FindingDelivery {
   destinationId:string; threadId?:string; kind:"bot"|"room"; draftable?:boolean; status:"created"|"blocked"|"existing";
 }
+
+export const copyPurposes=["shortlist","summary","review"] as const;
+export const copyParts=["schedule","examples","criteria","sources"] as const;
+export type CopyPurpose=typeof copyPurposes[number];
+export type CopyPart=typeof copyParts[number];
+export type PrepareCopyInput={routineId:string;purpose:CopyPurpose;selected:CopyPart[]}|{packet:string};
+export interface PortableDraft{
+  version:1;packet:string;digest:string;purpose:CopyPurpose;instructions:string;
+  examples:string[];criteria:string[];schedule?:string;omitted:string[];
+  groups:SampleView["groups"];bots:SampleView["bots"];canInstall:boolean;installed?:ExampleReceipt;
+}
+export type ImportCopyInput={packet:string;digest:string}&ExampleTeam;
