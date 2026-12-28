@@ -86,6 +86,7 @@ describe("the window frame's top bar", () => {
 
   it("spans the window, so the place it names sits in the window's middle with equal sides", async () => {
     await mount(createElement(WindowFrameBar));
+    expect(bar()!.className).toContain("ml-[calc(-1*var(--rail-beside,0px))]");
     const classes = bar()!.className.split(" ");
     expect(classes, "three columns: the two sides share what is left equally and never shrink below their buttons; the middle gives way first")
       .toContain("grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]");
@@ -161,7 +162,7 @@ describe("the window frame's top bar", () => {
   it("leaves the caption buttons the right end on Windows, and draws nothing where the window has its own title bar", async () => {
     fixture.windowChrome = "win-caption";
     await mount(createElement(WindowFrameBar));
-    expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-2");
+    expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-[calc(var(--rail-beside,0px)+8px)]");
     expect(host.querySelector("[data-frame-bar-end]")!.className).toContain("pr-[140px]");
     await act(async () => root!.unmount());
     fixture.windowChrome = "native";

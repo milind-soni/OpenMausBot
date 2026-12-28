@@ -465,7 +465,7 @@ function WorkspaceTabs({ strip }: { strip: TabsRoom }) {
   const addPlace = () => { track("rail_add", { step: "opened" }); setAdding(true); };
   return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-rail-tabs data-look="rail" style={{ ...drag, height: strip.height, width: strip.width }}
     className="fixed top-0 flex items-center [--rail-surface:var(--color-frame)]">
-    {opening && <div aria-hidden="true" className="pointer-events-none fixed left-0 right-0 top-0 -z-10 bg-frame" style={{ height: strip.height }} />}
+    {opening && <div aria-hidden="true" className="pointer-events-none fixed left-[var(--rail-beside,0px)] right-0 top-0 -z-10 bg-frame" style={{ height: strip.height }} />}
     {places.length > 1 && <PlaceTabs places={shown} pending={openingId} label={t("rail.label")} width={strip.width} style={noDrag}
       acts={(place) => placeActs(place, canPair)} divides={(at) => startsGroup(shown, at)} tabLabel={tileLabel} tabTitle={placeLabel}
       onOpen={open} onMenu={(place) => menuOpener(place, openMenu)}
