@@ -173,3 +173,33 @@ export function markVisibleGroupThreadsRead(state: AppState, group: Partial<Grou
   if (group.tasks) group.unread = group.tasks.some((task) => task.unread);
   else if (shown && !restoredUnread.has(shown)) group.unread = false;
 }
+
+/** Resumes read tracking for an uncovered side-panel thread when the window regains focus or an overlay closes,
+ * preserving existing restored, server-held, and manual-unread holds. */
+export function markVisibleForkPanelRead(state: AppState, focused: boolean, post: SendRead = sendRead): void {
+  const panel = state.forkPanel;
+  if (!focused || state.skillsFinder || useSplitScreenStore.getState().isActive() || !panel) return;
+  const threadId = panel.threadId;
+  if (restoredUnread.has(threadId)) return;
+  if (panel.kind === "bot") {
+    const bot = state.bots.find((candidate) => candidate.id === panel.ownerId);
+    const task = bot?.tasks?.find((candidate) => candidate.threadId === threadId);
+    if (!bot || !task) return;
+    if (task.heldUnread === undefined) reopened.delete(threadId);
+    if (!task.unread || serverHolds(task)) return;
+    if (markedUnread.has(threadId)) {
+      const newest = task.updatedAt ?? 0, marked = markedUnread.get(threadId) ?? newest;
+      if (newest <= marked) {
+        markedUnread.set(threadId, marked);
+        return;
+      }
+      markedUnread.delete(threadId);
+    }
+    post(`/api/bots/${bot.id}/read`, threadId, task.updatedAt ?? 0, task.heldUnread !== undefined ? "open" : "seen");
+    return;
+  }
+  const group = state.groups.find((candidate) => candidate.id === panel.ownerId);
+  const task = group?.tasks?.find((candidate) => candidate.threadId === threadId);
+  if (!group || !task || task.manualUnread || !task.unread) return;
+  post(`/api/groups/${group.id}/read`, threadId, task.updatedAt ?? 0, "seen");
+}

@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreProvider, useStore, type Action, type AppState, type Bot, type Group, type Message } from "./store";
 import { newChatThreadId } from "./new-chat";
+import { useSplitScreenStore } from "@/lib/split-screen-store";
 
 class FixtureEventSource {
   static current: FixtureEventSource;
@@ -97,6 +98,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   flushSync(() => root.unmount());
+  useSplitScreenStore.getState().clear();
   container.remove();
   vi.unstubAllGlobals();
 });
@@ -120,6 +122,23 @@ describe("navigation while a reconnect snapshot is in flight", () => {
     expect(current().threadId).toBe(owner === "bot" ? "c" : "room-c");
     expect(current().messages[0]?.id).toBe("created");
     expect(current().tasks?.map(task => task.threadId)).toEqual(owner === "bot" ? ["a", "c"] : ["room-a", "room-c"]);
+  });
+
+  it("keeps a room thread created during reconnect in split screen while dropping omitted ones", async () => {
+    await resync();
+    newTaskResponse = deferred();
+    flushSync(() => dispatch({ type: "newGroupTask", groupId: "room" }));
+    const createdRoom = room("c", "created");
+    createdRoom.tasks = [...createdRoom.tasks!, { threadId: "room-c", title: "Created", createdAt: 2 }];
+    newTaskResponse.resolve(json({ group: createdRoom }));
+    await vi.waitFor(() => expect(state.groups[0]!.messages[0]?.id).toBe("created"));
+
+    useSplitScreenStore.getState().setLeft({ botId: "room", threadId: "room-c" });
+    useSplitScreenStore.getState().setRight({ botId: "room", threadId: "room-b" });
+    await applySnapshot("a", ["a"]);
+
+    expect(useSplitScreenStore.getState().left).toEqual({ botId: "room", threadId: "room-c" });
+    expect(useSplitScreenStore.getState().right).toBeNull();
   });
 
   it.each(["b", "a"])("keeps the newer %s transcript and sends to that thread", async target => {

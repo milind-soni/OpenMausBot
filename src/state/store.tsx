@@ -1,5 +1,5 @@
 import { sendEdit } from "./send-edit";
-import { useSplitScreenStore } from "@/lib/split-screen-store";
+import { emitSplitScreenActive, emitSplitScreenMessage, useSplitScreenStore } from "@/lib/split-screen-store";
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
 import { api, saveSettings, ApiError, retryRequest, snapshotArrays } from "./api"; import { serverFetch } from "@/lib/relay-server";
 import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; import { claudeSignInWay, type ClaudeSignInWay } from "@/lib/claude-sign-in";
@@ -2898,18 +2898,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const chat = () =>
         readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ cursor: asOf, home, bots, groups, sections, departmentMeta, computerControl, botQueuedMessages }) => {
           if (!alive) return;
-          const liveOwners = new Set([
-            ...bots.map((b) => b.id),
-            ...(groups ?? []).map((g) => g.id),
-            ...stateRef.current.bots.filter((b) => isPlaceId(b.id)).map((b) => b.id),
-          ]);
-          useSplitScreenStore.getState().reconcileOwners(liveOwners);
-          for (const group of groups ?? []) {
-            if (!Array.isArray(group.tasks)) continue;
-            const liveIds = group.tasks.map((task) => task.threadId);
-            if (group.threadId) liveIds.push(group.threadId);
-            useSplitScreenStore.getState().retainThreads(group.id, liveIds);
-          }
           rawDispatch({
             type: "hydrate", asOf, bots,
             groups: groups ?? [],
@@ -2920,7 +2908,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             navigationSince,
             taskIdsAtStart,
             resumeId: readLastConversation() ?? undefined, home,
-          }); recheckRuns(bots);
+          });
+          const hydratedState = store.getState();
+          const liveOwners = new Set([
+            ...hydratedState.bots.map((b) => b.id),
+            ...hydratedState.groups.map((g) => g.id),
+          ]);
+          useSplitScreenStore.getState().reconcileOwners(liveOwners);
+          for (const group of hydratedState.groups) {
+            if (!Array.isArray(group.tasks)) continue;
+            const liveIds = group.tasks.map((task) => task.threadId);
+            if (group.threadId) liveIds.push(group.threadId);
+            useSplitScreenStore.getState().retainThreads(group.id, liveIds);
+          }
+          recheckRuns(bots);
         });
       const peripherals = peripheralParts.map((part) => ({
         key: part.key,
@@ -2976,6 +2977,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "message": {
           rawDispatch({ type: "messageAdded", threadId: frame.threadId, message: frame.message as Message });
           rawDispatch({ type: "forkPanelMessage", threadId: frame.threadId, message: frame.message as Message });
+          emitSplitScreenMessage(frame.threadId, frame.message as Message);
           if (frame.message?.role === "user" && typeof frame.message.queueId === "string") {
             rawDispatch({
               type: "consumePendingQueued",
@@ -2992,10 +2994,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "message.patch":
           rawDispatch({ type: "messagePatched", threadId: frame.threadId, message: frame.message as Message });
           rawDispatch({ type: "forkPanelMessage", threadId: frame.threadId, message: frame.message as Message, patch: true });
+          emitSplitScreenMessage(frame.threadId, frame.message as Message, true);
           noteAppPagePatch(frame.threadId, frame.message as Message);
           break;
         case "thread":
           rawDispatch({ type: "threadActive", threadId: frame.threadId, activeLeafId: frame.activeLeafId });
+          emitSplitScreenActive(frame.threadId, frame.activeLeafId);
           rawDispatch({ type: "forkPanelActive", threadId: frame.threadId, activeLeafId: frame.activeLeafId });
           break;
         case "bot": {

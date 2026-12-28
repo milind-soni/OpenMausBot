@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { Message } from "@/state/store";
 
 export interface SplitScreenThread {
   botId: string;
@@ -22,7 +23,11 @@ interface SplitScreenStoreApi extends SplitScreenSnapshot {
   isActive: () => boolean;
 }
 
+type MessageEvent = { kind: "message"; threadId: string; message: Message; patch: boolean } | { kind: "active"; threadId: string; activeLeafId: string };
+type MessageListener = (event: MessageEvent) => void;
+
 const listeners = new Set<() => void>();
+const messageListeners = new Map<string, Set<MessageListener>>();
 let current: SplitScreenSnapshot = { left: null, right: null };
 let returnFocusEl: HTMLElement | null = null;
 
@@ -104,6 +109,31 @@ const actions = {
 
 function getState(): SplitScreenStoreApi {
   return { ...current, ...actions };
+}
+
+export function subscribeSplitScreenThread(threadId: string, listener: MessageListener): () => void {
+  let set = messageListeners.get(threadId);
+  if (!set) {
+    set = new Set();
+    messageListeners.set(threadId, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+    if (set && set.size === 0) messageListeners.delete(threadId);
+  };
+}
+
+export function emitSplitScreenMessage(threadId: string, message: Message, patch = false): void {
+  const set = messageListeners.get(threadId);
+  if (!set) return;
+  for (const listener of set) listener({ kind: "message", threadId, message, patch });
+}
+
+export function emitSplitScreenActive(threadId: string, activeLeafId: string): void {
+  const set = messageListeners.get(threadId);
+  if (!set) return;
+  for (const listener of set) listener({ kind: "active", threadId, activeLeafId });
 }
 
 export function useSplitScreenStore(): SplitScreenStoreApi {

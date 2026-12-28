@@ -7,6 +7,7 @@ import type { Action, AppState, Bot } from "./store";
 import { openOwnTeamChat, teamChats } from "./team-chats";
 import { teamThreadToOpen } from "./team-side";
 import { openFeedThread, roomFeedShows, type FeedRoom } from "@/lib/room-feed";
+import { useSplitScreenStore } from "@/lib/split-screen-store";
 
 interface NotificationThreadOwner extends Partial<FeedRoom> {
   id: string;
@@ -26,7 +27,7 @@ export function visibleNotificationThread(
   state: NotificationRoutingState & Pick<AppState, "activeView" | "selectedId" | "forkPanel"> & Partial<Pick<AppState, "config" | "skillsFinder">>,
   threadId?: string,
 ): string | null {
-  if (state.skillsFinder) return null;
+  if (state.skillsFinder || useSplitScreenStore.getState().isActive()) return null;
   if (threadId && state.forkPanel?.threadId === threadId) return threadId;
   if (state.activeView !== "chat") return null;
   const room = state.groups.find((candidate) => candidate.id === state.selectedId);

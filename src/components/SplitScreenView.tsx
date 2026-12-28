@@ -1,12 +1,20 @@
-import { useId, useRef } from "react";
-import { Layout, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Layout, Maximize2, X } from "lucide-react";
+import { ChatView } from "@/components/ChatView";
+import { GroupView } from "@/components/GroupView";
+import { QuickActionsInMenuContext } from "@/components/message-menu";
+import { RoomAudienceMark, sharedDepartmentName, TeamOwnHelperHeader, TeamPrivateHeader, TeamSharedHeader } from "@/components/TeamPrivateChatsLine";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
+import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
+import { subscribeSplitScreenThread, useSplitScreenStore, type SplitScreenThread } from "@/lib/split-screen-store";
 import { TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
-import { RoomAudienceMark } from "@/components/TeamPrivateChatsLine";
-import { useSplitScreenStore, type SplitScreenThread } from "@/lib/split-screen-store";
+import { threadPagesNewestFirst } from "@/state/message-history";
+import { isNewChatThread } from "@/state/new-chat";
+import { currentTaskBot, type Bot, type Group, type Message } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
+import { ownChatStarted } from "@/state/team-chats";
 
 interface SplitScreenViewProps {
   left: SplitScreenThread | null;
@@ -17,22 +25,105 @@ interface SplitScreenViewProps {
   onOpenThread: (thread: SplitScreenThread) => void;
 }
 
-function resolveThreadLabels(
-  state: {
-    bots: Array<{ id: string; name: string; threadId: string; title?: string; tasks?: Array<{ threadId: string; title: string }> }>;
-    groups: Array<{ id: string; name: string; threadId: string; tasks?: Array<{ threadId: string; title: string }> }>;
-  },
+interface PaneState {
+  threadId: string;
+  messages: Message[];
+  activeLeafId: string | null;
+  loading: boolean;
+  loadFailed: boolean;
+}
+
+function resolveThreadOwner(
+  bots: readonly Bot[],
+  groups: readonly Group[],
   thread: SplitScreenThread,
-): { ownerName: string; threadTitle: string; isRoom: boolean } {
-  const group = state.groups.find((g) => g.id === thread.botId || g.threadId === thread.threadId || (g.tasks ?? []).some((task) => task.threadId === thread.threadId));
-  const bot = group ? undefined : state.bots.find((b) => b.id === thread.botId || b.threadId === thread.threadId || (b.tasks ?? []).some((task) => task.threadId === thread.threadId));
+): { bot: Bot | undefined; group: Group | undefined; ownerName: string; threadTitle: string } {
+  const group = groups.find((g) => g.id === thread.botId || g.threadId === thread.threadId || (g.tasks ?? []).some((task) => task.threadId === thread.threadId));
+  const bot = group ? undefined : bots.find((b) => b.id === thread.botId || b.threadId === thread.threadId || (b.tasks ?? []).some((task) => task.threadId === thread.threadId));
   const owner = group ?? bot;
   const taskTitle = owner?.tasks?.find((task) => task.threadId === thread.threadId)?.title;
+  const groupFallback = group && group.threadId === thread.threadId ? groupDisplayName(group) : undefined;
   return {
-    ownerName: owner?.name ?? thread.botId,
-    threadTitle: taskTitle ?? thread.threadId,
-    isRoom: Boolean(group),
+    bot,
+    group,
+    ownerName: group ? groupDisplayName(group) : bot?.name ?? thread.botId,
+    threadTitle: taskTitle ?? groupFallback ?? thread.threadId,
   };
+}
+
+function usePaneMessages(threadId: string, retryKey: number): PaneState {
+  const [state, setState] = useState<PaneState>({
+    threadId,
+    messages: [],
+    activeLeafId: null,
+    loading: true,
+    loadFailed: false,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    let hadPage = false;
+    setState({ threadId, messages: [], activeLeafId: null, loading: true, loadFailed: false });
+
+    const unsubscribe = subscribeSplitScreenThread(threadId, (event) => {
+      if (cancelled) return;
+      if (event.kind === "active") {
+        setState((prev) => prev.threadId === threadId ? { ...prev, activeLeafId: event.activeLeafId } : prev);
+        return;
+      }
+      setState((prev) => {
+        if (prev.threadId !== threadId) return prev;
+        const exists = prev.messages.some((m) => m.id === event.message.id);
+        if (event.patch && !exists) return prev;
+        const messages = exists
+          ? prev.messages.map((m) => m.id === event.message.id ? event.message : m)
+          : [...prev.messages, event.message];
+        const activeLeafId = !event.patch && !prev.loading && !exists && (event.message.parentId ?? null) === prev.activeLeafId
+          ? event.message.id
+          : prev.activeLeafId;
+        return { ...prev, messages, activeLeafId };
+      });
+    });
+
+    void (async () => {
+      try {
+        for await (const loaded of threadPagesNewestFirst(threadId)) {
+          if (cancelled) return;
+          hadPage = true;
+          setState((prev) => {
+            if (prev.threadId !== threadId) return prev;
+            const live = new Map(prev.messages.map((m) => [m.id, m]));
+            const seen = new Set(loaded.messages.map((m) => m.id));
+            const messages = [
+              ...loaded.messages.map((m) => live.get(m.id) ?? m),
+              ...prev.messages.filter((m) => !seen.has(m.id)),
+            ];
+            return {
+              threadId,
+              messages,
+              activeLeafId: prev.activeLeafId ?? loaded.activeLeafId,
+              loading: false,
+              loadFailed: false,
+            };
+          });
+        }
+        if (!cancelled && !hadPage) {
+          setState((prev) => prev.threadId === threadId ? { ...prev, loading: false, loadFailed: false } : prev);
+        }
+      } catch {
+        if (!cancelled && !hadPage) {
+          setState((prev) => prev.threadId === threadId ? { ...prev, loading: false, loadFailed: true } : prev);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [threadId, retryKey]);
+
+  return state;
 }
 
 function SplitScreenPane({
@@ -46,39 +137,109 @@ function SplitScreenPane({
   className?: string;
   onOpenThread: (thread: SplitScreenThread) => void;
 }) {
-  const { ownerName, threadTitle, isRoom } = useStoreSelector((s) => resolveThreadLabels(s, thread), sameFields);
+  const { bot, group, ownerName, threadTitle, team } = useStoreSelector(
+    (s) => ({ ...resolveThreadOwner(s.bots, s.groups, thread), team: s.config?.team }),
+    sameFields,
+  );
+  const [retryKey, setRetryKey] = useState(0);
+  const pane = usePaneMessages(thread.threadId, retryKey);
+
+  const botTask = bot?.tasks?.find((task) => task.threadId === thread.threadId);
+  const groupTask = group?.tasks?.find((task) => task.threadId === thread.threadId);
+  const privateChat = Boolean(team && bot) && (botTask?.private === true || isNewChatThread(thread.threadId) || (ownChatStarted(thread.threadId) && !botTask?.shared));
+  const ownHelper = Boolean(team && bot) && !privateChat && Boolean(bot?.defaultBot?.person);
+  const sharedChat = Boolean(team && bot) && !privateChat && !ownHelper;
+
+  const openedBot: Bot | null = bot
+    ? {
+        ...(botTask ? currentTaskBot(bot, thread.threadId) : { ...bot, threadId: thread.threadId }),
+        messages: pane.messages,
+        activeLeafId: pane.activeLeafId,
+        hasMore: false,
+      }
+    : null;
+  const openedGroup: Group | null = group
+    ? {
+        ...group,
+        threadId: thread.threadId,
+        messages: pane.messages,
+        hasMore: false,
+        working: groupTask?.working ?? false,
+        busyBotId: groupTask?.busyBotId ?? null,
+        pinnedCwd: groupTask?.pinnedCwd,
+        pinnedMessageId: groupTask?.pinnedMessageId,
+      }
+    : null;
 
   return (
-    <button
-      type="button"
-      data-split-screen-pane
-      onClick={() => onOpenThread(thread)}
-      className={cn(
-        "flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden text-left hover:bg-raised/30 focus-visible:outline-2 focus-visible:outline-offset-[-2px] transition-colors motion-reduce:transition-none",
-        className,
-      )}
+    <section
+      aria-label={`${sideLabel}: ${threadTitle}`}
+      className={cn("flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-app", className)}
     >
-      <div className="w-full px-3 py-2 text-[12px] font-medium text-ink-secondary border-b border-hairline">
-        {sideLabel}
-      </div>
-      <div className="w-full flex-1 overflow-auto p-4">
-        <div className="text-center pt-10">
-          <span className="block mb-2 text-[11px] font-medium text-ink-secondary">{t("splitScreen.threadLabel")}</span>
-          <span className="block text-sm font-medium text-ink truncate max-w-[240px] mx-auto">{threadTitle}</span>
-          <span className="block mt-3 text-[11px] font-medium text-ink-secondary">{t("splitScreen.botLabel")}</span>
-          <span className="inline-flex max-w-[240px] items-center justify-center gap-1.5 text-sm font-medium text-ink">
-            <span className="truncate">{ownerName}</span>
-            {isRoom && <RoomAudienceMark />}
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline bg-control">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 font-medium">{sideLabel}</span>
+          <span className="truncate font-medium text-ink" dir="auto">{threadTitle}</span>
+          <span className="inline-flex min-w-0 items-center gap-1 text-ink-tertiary">
+            <span className="truncate" dir="auto">{ownerName}</span>
+            {group && <RoomAudienceMark />}
           </span>
+          {privateChat && <TeamPrivateHeader />}
+          {ownHelper && <TeamOwnHelperHeader />}
+          {sharedChat && team && bot && (
+            <TeamSharedHeader
+              team={team}
+              onlyPeopleAdded={bot.onlyPeopleAdded}
+              department={sharedDepartmentName(bot)}
+              plusPeople={bot.departmentPlusPeople}
+              sharedWith={botTask?.sharedWith?.name}
+            />
+          )}
         </div>
+        <button
+          type="button"
+          data-split-screen-pane
+          onClick={() => onOpenThread(thread)}
+          aria-label={t("home.view")}
+          title={t("home.view")}
+          className="flex size-6 shrink-0 items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] transition-colors motion-reduce:transition-none"
+        >
+          <Maximize2 size={13} aria-hidden="true" />
+        </button>
       </div>
-    </button>
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {pane.loading ? (
+          <p className="p-4 text-sm text-ink-secondary">{t("chat.loadingFork")}</p>
+        ) : pane.loadFailed ? (
+          <div className="flex items-center gap-3 p-4 text-sm text-ink-secondary">
+            <span>{t("chat.forkUnavailable")}</span>
+            <button
+              type="button"
+              className="rounded px-2 py-1 text-ink hover:bg-raised"
+              onClick={() => setRetryKey((k) => k + 1)}
+            >
+              {t("chat.retry")}
+            </button>
+          </div>
+        ) : (
+          <QuickActionsInMenuContext value={true}>
+            {openedBot ? (
+              <ChatView key={thread.threadId} bot={openedBot} inForkPanel />
+            ) : openedGroup ? (
+              <GroupView key={thread.threadId} group={openedGroup} inForkPanel />
+            ) : (
+              <p className="p-4 text-sm text-ink-secondary">{t("chat.forkUnavailable")}</p>
+            )}
+          </QuickActionsInMenuContext>
+        )}
+      </div>
+    </section>
   );
 }
 
 /**
- * SplitScreenView renders two threads side by side so a person can jump between
- * two conversations at once.
+ * SplitScreenView renders two conversations side by side (or stacked on narrow
+ * windows) inside an accessible modal overlay.
  */
 export function SplitScreenView({ left, right, onClose, onSwap, onOpenThread }: SplitScreenViewProps) {
   const horizontal = useMediaQuery(TWO_SIDE_PANELS_FIT);
