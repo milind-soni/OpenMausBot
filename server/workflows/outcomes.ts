@@ -6,9 +6,10 @@ import type {
 } from "../../shared/workflows.ts";
 import type { RoutineRun } from "../routines.ts";
 import { usageRowKey, type UsageRow } from "../usage-ledger.ts";
+import { reviewRecorder, noteReview } from "./review-policy.ts";
 import { REVIEW_RETENTION_MS as retention, WorkflowError, type WorkflowBinding, type WorkflowScope, type WorkflowStore } from "./store.ts";
 
-type Attempt = Pick<RoutineRun, "id" | "routineId" | "status" | "createdAt" | "finishedAt" | "botId" | "report">;
+type Attempt = Pick<RoutineRun, "id" | "routineId" | "status" | "createdAt" | "finishedAt" | "botId" | "report" | "threadId" | "output" | "attention" | "asked" | "denials" | "error" | "partial" | "checkKey">;
 export type OutcomeSource =
   | { kind: "routine"; runs: readonly Attempt[]; partial?: boolean }
   | { kind: "work"; item: BoardItem }
@@ -17,7 +18,7 @@ export type OutcomeSource =
       replies?: readonly { requestMessageId: string; messageId: string; at: number; turnId?: string }[] };
 
 type Delivery = {
-  attempt?: string; sourceKey: string; status: "failed" | "completed"; version: number; at: number;
+  run?: Attempt; attempt?: string; sourceKey: string; status: "failed" | "completed"; version: number; at: number;
   botId?: string; threadId?: string; messageId?: string; turnId?: string; runId?: string;
   deliveryAt?: number; verdict?: Verdict; reversed?: boolean; reviewedAt?: number;
 };
@@ -39,7 +40,7 @@ function deliveries({ origin }: WorkflowBinding, source: OutcomeSource): Deliver
       if (run.status !== "completed" && run.status !== "failed") continue;
       const report = run.report?.state === "posted" ? run.report : undefined;
       attempts.push({
-        sourceKey: JSON.stringify([origin.routineId, run.id]), runId: run.id, attempt: run.id,
+        run, sourceKey: JSON.stringify([origin.routineId, run.id]), runId: run.id, attempt: run.id,
         at: run.finishedAt ?? run.createdAt, version: 1, status: run.status, botId: run.botId,
         threadId: report?.threadId, messageId: report?.messageId,
       });
@@ -86,6 +87,7 @@ function saveDeliveries(sql: DatabaseSync, binding: WorkflowBinding, source: Out
       LEFT JOIN workflow_results r ON r.id=u.resultId AND r.workflowId=u.workflowId WHERE u.workflowId=?`)
     .all(binding.id).map(row => [String(row.attempt), row]));
   const attach = sql.prepare("UPDATE workflow_uses SET resultId=? WHERE workflowId=? AND attempt=? AND resultId IS NULL");
+  const capture = source.kind==="routine" ? reviewRecorder(sql,binding.id) : undefined;
   const retained = new Set<string>();
   let previous: string | null = null;
   let gap = false;
@@ -102,6 +104,7 @@ function saveDeliveries(sql: DatabaseSync, binding: WorkflowBinding, source: Out
       row.botId ?? null, previous, row.status, row.at)!;
     const id: string = String(result.id);
     if (use && row.attempt && use.resultId == null) attach.run(id, binding.id, row.attempt);
+    if (row.run) capture?.(id,row.run);
     retained.add(id);
     if (row.deliveryAt != null) previous = id;
     if (row.verdict) review.run(id, "work:review", row.verdict, row.reviewedAt ?? row.at);
@@ -124,6 +127,7 @@ function saveDeliveries(sql: DatabaseSync, binding: WorkflowBinding, source: Out
 export function reconcile(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding, source: OutcomeSource) {
   return store.transaction((sql, time) => {
     const current = store.requireBinding(scope, binding.id);
+    sql.prepare("DELETE FROM workflow_review_runs WHERE workflowId=? AND createdAt<?").run(current.id, time - retention);
     sql.prepare("DELETE FROM workflow_uses WHERE workflowId=? AND createdAt<?").run(current.id, time - retention);
     const visible = saveDeliveries(sql, current, source, time - retention);
     if (source.kind === "work") {
@@ -278,7 +282,7 @@ function checkResult(sql: DatabaseSync, workflowId: string, resultId: string, ti
 }
 
 export function recordOutcome(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding,
-  mutation: WorkflowMutation<OutcomeInput>, usage: readonly UsageRow[] = []) {
+  mutation: WorkflowMutation<OutcomeInput>, usage: readonly UsageRow[] = [], human = false) {
   const { resultId, version, verdict, reasonCode, activeMs } = mutation.input;
   store.command(scope, binding.id, "outcomes", mutation, (sql, time, current) => {
     if (current.origin.kind === "work") throw new WorkflowError(403, "Review this delivery in Work");
@@ -290,8 +294,9 @@ export function recordOutcome(store: WorkflowStore, scope: WorkflowScope, bindin
     const reviewed = prior !== undefined && prior.verdict !== "reversed";
     if (verdict === "reversed" ? !reviewed : reviewed) stale();
     const measured = activeMs == null ? null : Math.max(0, Math.min(activeMs, time - Number(result.at)));
-    sql.prepare(`INSERT INTO workflow_outcomes(resultId,sourceEvent,actor,verdict,reasonCode,activeMs,at)
+    const saved = sql.prepare(`INSERT INTO workflow_outcomes(resultId,sourceEvent,actor,verdict,reasonCode,activeMs,at)
       VALUES(?,?,?,?,?,?,?)`).run(resultId, `review:${version}:${verdict}`, scope.actor, verdict, reasonCode ?? null, measured, time);
+    noteReview(sql,current.id,mutation.input,saved.lastInsertRowid,human);
     return resultId;
   });
   return readOutcomes(store, scope, binding, usage);

@@ -262,3 +262,15 @@ export async function setupCommand(store: WorkflowStore, id: string, resolve: ()
   });
   return read();
 }
+
+export function reviewStep(routine: Routine) {
+  if (routine.target !== "bot" || routine.access !== "read-and-draft" || routine.runOn !== "maus" ||
+      routine.botIds || routine.groupId || routine.script || routine.checks || routine.deliver || routine.computer ||
+      routine.useLentComputer || routine.attachments?.length || routine.continuity || routine.sameConversation ||
+      !["interval","cron"].includes(routine.schedule.type)) return;
+  const purpose = routine.prompt.split("\n\nBoundaries:")[0].trim();
+  if (/\b(?:send|publish|pay|buy|purchase|grant|post|schedule|approve|invite|delete|transfer)\b/i.test(purpose)) return;
+  if (/^classify\b/i.test(purpose)) return "classification";
+  if (/^summari[sz]e\b/i.test(purpose)) return "summary";
+  if (/^draft\b/i.test(purpose)) return "draft";
+}

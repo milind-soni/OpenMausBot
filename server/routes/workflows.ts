@@ -15,6 +15,7 @@ import { prepareFinding, shareFinding, type FindingAccess } from "../workflows/f
 import { explainResult } from "../workflows/evidence.ts";
 import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
 import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
+import { attachReview, changeReview, reviewFor, type ReviewSource } from "../workflows/review-policy.ts";
 import { setupCommand, type SetupTarget } from "../workflows/setup.ts";
 import { WorkflowError, type WorkflowStore, type WorkflowBinding, type WorkflowScope } from "../workflows/store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -44,6 +45,10 @@ const install = mutation(z.union([
 const packet = z.string().min(1).max(32768);
 const previewCopy = z.union([copyChoices.extend({routineId:key}), z.strictObject({packet})]);
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
+const reviewFields = {stepId:key,fingerprint,resultId:key.optional()};
+const setReview = mutation(z.strictObject({...reviewFields,auditRate:z.union([z.literal(0.2),z.literal(0.5)]).optional()}));
+const revokeReview = mutation(z.strictObject(reviewFields));
+const flagReview = mutation(z.strictObject({...reviewFields,resultId:key}));
 const saveCopy = mutation(teamTarget.extend({packet,digest:fingerprint,audience:fingerprint}));
 const checkCopy = z.strictObject({packet,id:key});
 const findingInput = z.strictObject({
@@ -94,7 +99,7 @@ const setup = mutation(z.strictObject({
     weekdays:z.array(z.number().int().min(0).max(6)).max(7),
   }).optional(),
 }));
-type Resolved = WorkflowAccess & {copySchedule?:()=>RoutineSchedule["type"];memory?:MemoryAccess;setup?:SetupTarget;source:OutcomeSource; evidenceAllowed?:boolean; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
+type Resolved = WorkflowAccess & {review?:(binding:WorkflowBinding)=>ReviewSource;copySchedule?:()=>RoutineSchedule["type"];memory?:MemoryAccess;setup?:SetupTarget;source:OutcomeSource; evidenceAllowed?:boolean; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
@@ -111,7 +116,7 @@ function missing():never { throw new WorkflowError(404, "Workflow unavailable");
 
 export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
   return async ({req,res,path,url,method,auth,readBody,json}) => {
-    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(prepare-finding|share-finding|context|change-memory|resolve-source|clear-source|results|outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|draft-setup|try-setup|activate))?)?$/.exec(path);
+    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(review-policy|set-review|revoke-review|flag-review|prepare-finding|share-finding|context|change-memory|resolve-source|clear-source|results|outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|draft-setup|try-setup|activate))?)?$/.exec(path);
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
@@ -124,7 +129,9 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const settingUp = action === "draft-setup" || action === "try-setup" || action === "activate";
     const finding = action === "prepare-finding" || action === "share-finding";
     const choosing = action === "resolve-source" || action === "clear-source";
-    if (post ? (id && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "results" && action !== "context")) return PASS;
+    const reviewAction = action==="set-review" || action==="revoke-review" || action==="flag-review";
+    const reviewing = reviewAction || action==="review-policy";
+    if (post ? (id && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
       if (decision) {
@@ -221,7 +228,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       const source = request?.origin ?? deps.store().lookupOrigin(deps.tenant,id!) ?? missing();
       const runId = request?.origin.kind === "routine" ? request.origin.runId :
         action === "results" ? key.optional().parse(url.searchParams.get("runId") ?? undefined) : undefined;
-      const resultId = action === "results" ? key.optional().parse(url.searchParams.get("resultId") ?? undefined) : undefined;
+      const resultId = action === "results" || action === "review-policy" ? key.optional().parse(url.searchParams.get("resultId") ?? undefined) : undefined;
       if (action === "context" || action === "change-memory" || choosing) {
         const store = deps.store();
         const resolve = () => {
@@ -258,7 +265,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       }
       if (!deps.resolve(auth,source)) missing();
       const spend = auth.scopes.includes("admin") && !(auth.kind === "loopback" && auth.companionDevice);
-      const rows = !teaching && spend && source.kind !== "work" ? await deps.usage() : [];
+      const rows = !reviewing && !teaching && spend && source.kind !== "work" ? await deps.usage() : [];
       // Membership and source visibility can change while the ledger is being read.
       const access = deps.resolve(auth,source) ?? missing();
       const {scope,canEdit} = access;
@@ -286,13 +293,21 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
         return json(res,200,result);
       }
       const visible = reconcile(store,scope,binding,access.source);
+      const policy = () => ({scope,canEdit,store,binding,visible,source:access.review?.(binding) ?? missing()});
+      if (reviewing) {
+        if ([...url.searchParams.keys()].some(name=>post || name!=="resultId") || url.searchParams.getAll("resultId").length>1)
+          throw new WorkflowError(422,"Invalid review filter");
+        if (!reviewAction) return json(res,200,reviewFor(policy(),resultId));
+        const schema = action==="set-review" ? setReview : action==="flag-review" ? flagReview : revokeReview;
+        return json(res,200,changeReview(policy(),action,schema.parse(raw)));
+      }
       deps.recover?.(auth,scope,binding);
       const usage = access.seesUsage ? rows.filter(access.seesUsage) : [];
       if (action === "outcomes") {
         if (!canEdit || source.kind === "work") throw new WorkflowError(403,"Review this result in Work");
         const review = outcome.parse(raw);
         if (!visible.has(review.input.resultId)) missing();
-        recordOutcome(store,scope,binding,review);
+        recordOutcome(store,scope,binding,review,[],!!access.review);
       }
       const view:WorkflowView = {id:binding.id,origin:binding.origin,revision:binding.revision,canEdit,
         ...(access.setup && !action && {canRepeat:true}),
@@ -302,6 +317,8 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
           ...(canEdit && { rule: ruleVersion(store,teacher,binding.id) }),
         }),
         ...readOutcomes(store,scope,binding,usage,offset,limit,{messageId:message,runId,resultId},visible)};
+      if (source.kind==="routine" && access.review && store.db.prepare("SELECT 1 FROM workflow_review_policy WHERE workflowId=?").get(binding.id))
+        attachReview(policy(),view.results);
       if (access.evidenceAllowed !== false) for (const result of view.results) {
         const evidence = explainResult(store, access, binding.id, result.id, teacher?.teaching.botId,
           origin => origin.kind !== "work" || (access.source.kind === "work" &&

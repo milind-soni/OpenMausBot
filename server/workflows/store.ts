@@ -174,6 +174,23 @@ const findingSchema = `
   PRAGMA user_version = 11;
 `;
 
+const reviewSchema = `
+  CREATE TABLE workflow_review_policy (
+    workflowId TEXT PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
+    stepId TEXT NOT NULL, material TEXT NOT NULL, cohort TEXT NOT NULL, version INTEGER NOT NULL,
+    auditRate REAL, reason TEXT
+  );
+  CREATE TABLE workflow_review_runs (
+    workflowId TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    runId TEXT NOT NULL, cohort TEXT NOT NULL, version INTEGER NOT NULL, createdAt INTEGER NOT NULL,
+    threadId TEXT NOT NULL, resultId TEXT UNIQUE REFERENCES workflow_results(id) ON DELETE CASCADE,
+    outputDigest TEXT, category TEXT, sampled INTEGER, humanReview INTEGER REFERENCES workflow_outcomes(seq) ON DELETE SET NULL,
+    PRIMARY KEY(workflowId, runId)
+  );
+  CREATE INDEX review_runs_expiry ON workflow_review_runs(createdAt);
+  PRAGMA user_version = 13;
+`;
+
 export const SETUP_RETENTION_MS = 7 * 86_400_000;
 
 function atomic<T>(db: DatabaseSync, action: () => T): T {
@@ -239,11 +256,14 @@ function open(path: string, now: number) {
           CREATE UNIQUE INDEX workflow_copies_by_destination ON workflow_examples(
             tenant, json_extract(selection,'$.copyDigest'), json_extract(selection,'$.groupId'));
           PRAGMA user_version = 12`);
-      } else if (version !== 12) throw new WorkflowError(503, "Unsupported workflow schema");
+      }
+      if (typeof version === "number" && version >= 0 && version < 13) db.exec(reviewSchema);
+      else if (version !== 13) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;
       db.prepare("DELETE FROM workflow_snoozes WHERE until<?").run(cutoff);
+      db.prepare("DELETE FROM workflow_review_runs WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_source_uses WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_uses WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_comparisons WHERE createdAt<?").run(cutoff);
@@ -468,6 +488,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
         if (bot) sql.prepare("DELETE FROM workflow_lessons WHERE botId=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
           .run(id, tenant);
         if (bot) sql.prepare("UPDATE workflow_authorities SET actor=NULL WHERE tenant=? AND botId=?").run(tenant,id);
+        if (!bot) sql.prepare(`DELETE FROM workflow_review_runs WHERE threadId=?
+          AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(id, tenant);
         sql.prepare(`DELETE FROM workflow_source_uses WHERE ${bot ? "botId" : "threadId"}=?
           AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(id, tenant);
         sql.prepare(`DELETE FROM workflow_uses WHERE ${bot ? "botId" : "threadId"}=?

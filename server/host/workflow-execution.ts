@@ -20,6 +20,8 @@ export interface Turn {
   botId: string;
   threadId: string;
   runId?: string;
+  model?: string;
+  instanceId?: string;
   groupId?: string;
   requestMessageId?: string;
   person?: string | null;

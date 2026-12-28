@@ -27,10 +27,10 @@ it("opens an empty schema twice without binding legacy jobs, and refuses a futur
   expect(statSync(path).mode & 0o777).toBe(0o600);
   store.close();
   store = createWorkflowStore(path);
-  expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+  expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
   store.close();
   const future = new DatabaseSync(path);
-  future.exec("PRAGMA user_version = 13");
+  future.exec("PRAGMA user_version = 14");
   future.close();
   expect(() => createWorkflowStore(path).bind(scope, routine, options)).toThrow(/schema/i);
 });
@@ -111,7 +111,7 @@ it("restores a closed backup and never fabricates a binding when storage is miss
 
 it("upgrades an existing outcomes database without disturbing workflow references", () => {
   const binding = store.bind(scope, routine, options);
-  store.db.exec("DROP TABLE workflow_finding_key; DROP TABLE workflow_findings; DROP TABLE workflow_snoozes; DROP TABLE workflow_reminders; DROP TABLE workflow_source_uses; DROP TABLE workflow_authorities; DROP TABLE workflow_example_requests; DROP TABLE workflow_examples; DROP TABLE workflow_setups; DROP INDEX workflows_by_thread; DROP TABLE workflow_uses; DROP TABLE workflow_comparisons; DROP TABLE workflow_rules; DROP TABLE workflow_lessons; PRAGMA user_version = 1");
+  store.db.exec("DROP TABLE workflow_review_runs; DROP TABLE workflow_review_policy; DROP TABLE workflow_finding_key; DROP TABLE workflow_findings; DROP TABLE workflow_snoozes; DROP TABLE workflow_reminders; DROP TABLE workflow_source_uses; DROP TABLE workflow_authorities; DROP TABLE workflow_example_requests; DROP TABLE workflow_examples; DROP TABLE workflow_setups; DROP INDEX workflows_by_thread; DROP TABLE workflow_uses; DROP TABLE workflow_comparisons; DROP TABLE workflow_rules; DROP TABLE workflow_lessons; PRAGMA user_version = 1");
   store.close();
   expect(store.requireBinding(scope, binding.id)).toEqual(binding);
   expect(store.db.prepare("SELECT count(*) n FROM workflow_lessons").get()).toEqual({ n: 0 });
