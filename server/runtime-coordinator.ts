@@ -324,7 +324,7 @@ export class RuntimeCoordinator implements Coordinator {
     const existing = siblings.findLast(c => c.assignee.botId === target.botId && c.assignee.destination.groupId === target.groupId && c.brief === brief && c.mode === mode
       && (!own || c.assignee.destination.threadId === target.threadId));
     if (existing && !(rework && isTerminal(existing))) return { node: view(existing, parent), duplicate: true };
-    const limited = this.handoffLimit?.refusal(target.botId, () => this.live().filter(a => a.parentId !== undefined).length, parent.origin.kind === "person" ? "user" : "outside");
+    const limited = this.handoffLimit?.refusal(target.botId, () => this.live().filter(a => a.parentId !== undefined).length, parent.origin.kind === "person" ? "user" : "outside", source.threadId);
     if (limited) throw new Error(limited);
     if (mode === "work" && !rework && !own && siblings.some(c => c.mode === "work" && kindOf(c.assignee.destination.groupId, parent) === kind &&
       c.assignee.destination.groupId === target.groupId && c.assignee.botId === target.botId && c.status === "completed")) throw new Error(ALREADY_COMPLETED);
@@ -374,7 +374,12 @@ export class RuntimeCoordinator implements Coordinator {
       const subtree = start.parentId ? this.subtree(start) : this.store.all({ rootId: start.id });
       for (const a of subtree) rows.set(a.id, a);
     }
-    return { scopes, rows: [...rows.values()].sort((a, b) => a.createdAt - b.createdAt) };
+    const found = [...rows.values()].sort((a, b) => a.createdAt - b.createdAt);
+    if (!found.some(a => a.rework)) return { scopes, rows: found };
+    // Only a rework depends on which request was made first, and the clock can step back between the two. The events are
+    // read for that alone, as an open panel reads the job on every change.
+    const made = new Map(found.map(a => [a.id, this.store.events(a.id)[0]?.id ?? 0]));
+    return { scopes, rows: found.sort((a, b) => made.get(a.id)! - made.get(b.id)!) };
   }
 
   requestedFrom(threadId: string, since: number): Assignment[] {
@@ -767,7 +772,7 @@ export class RuntimeCoordinator implements Coordinator {
     const limits = limited.length === 0 ? [] : await Promise.all(limited.map(async ({ child, limit }) => ({
       who: this.host.names(view(child, a), node).assignee,
       ...(limit.resetsAt ? { resetsAt: resetClock(limit.resetsAt) } : {}),
-      ...(await this.host.usageLimited?.(node, view(child, a), limit) ? { wakes: true } : {}),
+      wakes: await this.host.usageLimited?.(node, view(child, a), limit),
     })));
     const body = resumed
       ? composeResume(a, this.host.names(node, parent && this.project(parent)),

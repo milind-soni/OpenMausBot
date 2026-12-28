@@ -14,6 +14,7 @@ import { installPlaceMove } from "../electron/place-move-main.mjs";
 import { pairFile } from "../electron/place-move.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import type { OwnServer } from "../scripts/testing/own-home-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 type Side = CloudSendFixture["local"];
@@ -42,6 +43,7 @@ async function turn(side: Side, bot: Bot, text: string) {
   const before = (await rows(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, bot.threadId)).slice(before))).toEqual([]);
 }
 const routinesOf = async (side: Side, botId: string) => ((await side("GET", "/api/routines")).body.routines as Array<{ id: string; botId: string; enabled: boolean }>).filter((entry) => entry.botId === botId);
 const hooksOf = async (side: Side, botId: string) => ((await side("GET", "/api/webhooks")).body.webhooks as Array<{ id: string; botId: string; enabled: boolean }>).filter((entry) => entry.botId === botId);
@@ -108,6 +110,8 @@ function wire(): Main {
     localRequest, fetch: windowFetch, ownPlaces: () => own, installation: async () => installationOf(laptopEnv),
     cloud: () => ({ origin: fx.cloudBase, open: () => session.open(), done: () => { void session.end(); } }),
     journal: file("relay-moves.json"), sendState: (name: string) => file(name), log: (line: string) => { logs += `[main] ${line}\n`; }, lookMs: 50, now: () => Date.now() + skew,
+    // A place out of reach is looked for again after a quarter of a second, not of a minute.
+    timers: { set: (work: () => void, ms: number) => setTimeout(work, Math.min(ms, 250)), clear: clearTimeout },
   } as never);
   return {
     moves, own,

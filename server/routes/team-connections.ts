@@ -12,6 +12,7 @@ import { userError } from "../user-errors.ts";
 //   DELETE /api/team/my-connections/mcp/:name
 // The Admin's Cloud page calls these with a session it opened for the person asking (a User's is a client session).
 // Every one acts on the session's own person only, and none answers with a key, a token or a path of an address.
+import { createHmac, randomBytes } from "node:crypto";
 import type { AdminActionRow } from "../admin-activity.ts";
 import { canonicalToolkitSlug } from "../composio-project.ts";
 import type { AppConfig } from "../config.ts";
@@ -30,6 +31,7 @@ export const MY_CONNECTIONS_PATH = "/api/team/my-connections";
 
 export interface TeamConnectionRouteDeps {
   host: TeamConnectionsHost;
+  sessionLive?(id: string): boolean;
   cfg: () => AppConfig;
   composio: Pick<typeof Composio, "configured" | "connectedServices" | "authorizeService" | "removeService" | "listToolkits">;
   /** This server's own https address, where a member's MCP sign-in comes back. */
@@ -74,6 +76,10 @@ export async function connectOwnApp(deps: OwnAppDeps, who: { person: string; ema
 
 export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): RouteHandler {
   const team = deps.host.team;
+  // Bind a mobile key submission to the endpoint the member saw without disclosing its private URL path.
+  const revisionKey = randomBytes(32);
+  const keyTarget = (person: string, name: string, url: string) =>
+    createHmac("sha256", revisionKey).update(JSON.stringify([person, name, url])).digest("base64url");
   const server = (name: string) => {
     const raw = deps.cfg().mcpServers?.[name];
     const parsed = raw === undefined ? null : parseStoredMcpServer(name, raw);
@@ -150,6 +156,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
           const signedIn = state === "signed-in";
           const key = deps.host.people.key(person, name, stored.url) !== null;
           return [{ name, host: host(stored.url), connected: signedIn || key, how: signedIn ? "sign-in" : key ? "key" : null,
+            ...(!stored.oauth && Object.keys(stored.headers).length && new URL(stored.url).protocol === "https:" ? { keyTarget: keyTarget(person, name, stored.url) } : {}),
             offers: stored.oauth || !Object.keys(stored.headers).length ? "sign-in" : "key",
             ...(oauth.waiting(name, auth.session.id) ? { signingIn: true as const } : {}),
             ...(state === "needs-sign-in" && !key && oauth.signInRecord(name, stored.url)?.issuer ? { reconnect: true as const } : {}) }];
@@ -180,14 +187,15 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
       return json(res, 405, { error: "method not allowed" });
     }
 
-    const mcp = /^\/api\/team\/my-connections\/mcp\/([a-z][a-z0-9_-]{0,31})(\/sign-in|\/key)?$/.exec(path);
+    const mcp = /^\/api\/team\/my-connections\/mcp\/([a-z][a-z0-9_-]{0,31})(\/sign-in|\/key|\/bound-key)?$/.exec(path);
     if (mcp) {
       const name = mcp[1]!, stored = server(name);
       if (!stored || !deps.host.personMcp().includes(name) || !isRemoteMcpServer(stored)) {
         return json(res, 409, { error: `${name} is ${team.name}'s, connected once for everyone by an admin.` });
       }
       deps.host.people.remember(person, email);
-      if ((mcp[2] === "/sign-in" || mcp[2] === "/key") && method !== "DELETE") {
+      const bound = mcp[2] === "/bound-key";
+      if (mcp[2] && method !== "DELETE") {
         const refused = deps.policy?.mcpRefusal(name, stored.url);
         if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
       }
@@ -203,13 +211,19 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
           return json(res, 502, { error: error instanceof Error ? error.message : "Sign-in could not start." });
         }
       }
-      if (mcp[2] === "/key" && method === "PUT") {
+      if ((bound || mcp[2] === "/key") && method === "PUT") {
         const body = await readBody(req, 4096);
         const value = typeof body?.value === "string" ? body.value.trim() : "";
         if (value.length < 8 || value.length > 512 || !/^[\x21-\x7e]+(?: [\x21-\x7e]+)?$/.test(value)) return json(res, 400, { error: "Paste the key alone." });
         if (body?.url !== undefined && (typeof body.url !== "string" || !body.url)) return json(res, 400, { ...userError("serverError.mcp.addressAsText") });
         const current = server(name);
-        if (!current || !isRemoteMcpServer(current) || (body?.url !== undefined && current.url !== body.url)) return json(res, 409, { ...userError("serverError.mcp.addressChanged") });
+        if (!current || !isRemoteMcpServer(current) || !deps.host.personMcp().includes(name)
+          || ((bound || body?.keyTarget !== undefined) && (current.oauth || !Object.keys(current.headers).length
+            || new URL(current.url).protocol !== "https:" || body?.keyTarget !== keyTarget(person, name, current.url)))
+          || (body?.url !== undefined && current.url !== body.url)) return json(res, 409, { ...userError("serverError.mcp.addressChanged") });
+        if (!deps.host.memberActive(person) || deps.sessionLive?.(auth.session.id) === false) return json(res, 403, { error: "Team membership required" });
+        const refused = deps.policy?.mcpRefusal(name, current.url);
+        if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
         const headerKeys = Object.keys(current.headers);
         deps.host.people.putKey(person, email, name, { url: current.url, ...personKeyHeader(headerKeys, value) });
         return json(res, 200, { ok: true });

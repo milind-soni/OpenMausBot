@@ -147,9 +147,9 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   /** Select the model through a session config option instead of argv (opencode's ACP subcommand
    *  takes no -m). The agent must confirm it before the prompt. */
   selectModel?: AcpModelSelection;
-  /** With `selectModel`: the model a turn runs when it asked for none or for one this session does
-   * not offer; null keeps the strict behaviour. */
-  fallbackModel?(sessionConfig: unknown, catalogDefault: string): string | null;
+  /** With `selectModel`: the model a turn runs when it asked for none or for one (`wanted`) this session
+   * does not offer; null keeps the strict behaviour. */
+  fallbackModel?(sessionConfig: unknown, catalogDefault: string, wanted?: string): string | null;
   /** Env var the runtime reads its new-session default model from, set at spawn so session/new runs
    * it. The runtime takes any id unchecked, so it is set only for a model this account offered. Not
    * part of the spawn contract. */
@@ -210,7 +210,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   /** Made once per process: rewrites a session/update before the turn reads it, or drops it by returning null; `calls` is this session's tool-call record, shared with permissionRequest. */
   updateFilter?(calls: Map<string, Record<string, any>>): (update: Record<string, any>, sessionId?: string) => Record<string, any> | null; trackFilteredTools?: boolean; /** Rewrites a session/request_permission's params (its options and tool call) before the card is built, with the tool calls this session's filter recorded. */ permissionRequest?(params: Record<string, any>, calls: ReadonlyMap<string, Record<string, any>>): Record<string, any>;
   /** OpenMausBot's own MCP servers as this server's endpoints, no process each: always, or in each session whose agent's `initialize` says it reaches MCP servers by URL. */
-  ownMcpOverHttp?: boolean | "advertised"; /** Under `ownMcpOverHttp: "advertised"`, whether an agent whose `initialize` advertises no MCP transport reaches MCP servers by URL anyway. */ takesUnadvertisedHttpMcp?(init: unknown): boolean; /** The agent's budget in bytes for all of a session's MCP tool definitions, by its `initialize` answer: OpenMausBot's own servers share it out. */ sessionToolBudget?(init: unknown): number | undefined;
+  ownMcpOverHttp?: boolean | "advertised"; /** Under `ownMcpOverHttp: "advertised"`, whether an agent whose `initialize` advertises no MCP transport reaches MCP servers by URL anyway. */ takesUnadvertisedHttpMcp?(init: unknown): boolean; /** The agent's budget in bytes for all of a session's MCP tool definitions, by its `initialize` answer: OpenMausBot's own servers share it out. */ sessionToolBudget?(init: unknown): number | undefined; /** Which of those servers it lazy-loads, so their definitions stay out of that budget. */ lazyMcpServers?(init: unknown): ((server: string) => boolean) | undefined;
   /** How many tools the agent lists of its own beside the MCP servers', counted against a provider's tool limit. */
   engineTools?: number;
   /** The agent's own debug log, read while a prompt is quiet: a new line proves it alive and `parse`
@@ -677,8 +677,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
         const filterUpdate = support.updateFilter?.(toolCalls);
         const handleNotification = (msg: any) => {
-          // Vendor side-channels (grok's `_x.ai/*`) are only teed to the native log.
-          if (msg.method !== "session/update") return;
+          // Vendor side-channels (grok's `_x.ai/*`) are only teed to the native log, beside a driver's lines for the chat.
+          if (msg.method !== "session/update") { const message = session.current && support.chatNotice?.(msg); if (message) emit({ ...base(threadId, session.current!.turnId), type: "runtime.notice", message }); return; }
           const p = msg.params ?? {};
           if (p._meta?.isReplay === true) return;
           session.commands = advertisedCommands(p.update) ?? session.commands;
@@ -918,13 +918,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const launchEnv = support.sessionModelEnv && launchModel
           ? { ...spawnEnv, [support.sessionModelEnv]: launchModel }
           : spawnEnv;
-        let launchedThisTurn = false;
+        let launchedThisTurn = false, ownProcess = false; // ownProcess: this turn started the process, not only a session in one that already ran
         // The folder and the tool selection ride session/new, so threads differing only there can share a process (in the bot box, only one bot's); never two audiences of a Team Cloud, whose engine homes differ.
         const hostKey = support.shareProcess && inheritedScopeFingerprint === null ? JSON.stringify([...processContract, launchModel ?? null, engineHomes.scope(), sharedBoxScope(cwd)]) : null;
         const launchSession = (extra: string[] = []) => {
           const opened = openSession(threadId, launch, [...(launch.args ?? []), ...extra, ...spawnArgs], launchEnv, cwd, contractKey, hostKey);
           opened.launchModel = launchModel; opened.effort = cliTurn.effort;
-          launchedThisTurn = true; if (opened.host.opened === 1) clock.spawned(Date.now());
+          launchedThisTurn = true; ownProcess = opened.host.opened === 1; if (ownProcess) clock.spawned(Date.now());
           return opened;
         };
         const sessionKey = JSON.stringify([mcpServers, turn.toolScope ?? null, inheritedScopeFingerprint]);
@@ -1120,7 +1120,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               }
               const selectionParams = narrowsNativeTools(turn.toolScope)
                 ? support.toolScopeSessionParams!(turn, init, mcpServers.length > 0, { config: turnConfig, env, cwd }) : {};
-              const sessionMcp = support.mcpServersFromLaunch ? [] : acpSessionMcpServers(mcpServers, ownMcp, init, support.takesUnadvertisedHttpMcp, support.sessionToolBudget, { botId: turn.botId, selection: JSON.stringify(turn.toolScope) });
+              const sessionMcp = support.mcpServersFromLaunch ? [] : acpSessionMcpServers(mcpServers, ownMcp, init, support.takesUnadvertisedHttpMcp, support.sessionToolBudget, { botId: turn.botId, selection: JSON.stringify(turn.toolScope), lazy: support.lazyMcpServers?.(init) });
               let loaded = false;
               if (cursor && !brokenSessions.has(cursor) && !staleBearer && (!support.closeBeforeLiveLoad || liveSessionId !== cursor || await request("session/close", { sessionId: cursor }, 30_000).then(() => { session.sessionId = session.sessionKey = null; return true; }, () => false))) {
                 try {
@@ -1200,7 +1200,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 // Committed before the setter runs: a failed switch still reports the session and respawns a stale process.
                 const pick = pickSessionModel(support, {
                   configId: support.selectModel.configId, session, requested: turn, turn: cliTurn, variant, reportedModel,
-                  catalog: catalog.models, launchedThisTurn,
+                  catalog: catalog.models, ownProcess,
                 });
                 if (pick.accountModels) catalog.accountModels = pick.accountModels;
                 staleProcess = pick.staleProcess; modelsMissing = !offeredModels(session.sessionConfigResult, support.selectModel.configId).length;
@@ -1329,8 +1329,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               let loopStop = toolCallLoopStopped(e);
               if (loopStop && !state.stopped && session.sessionId && session.child.exitCode === null && !session.closing) { const steerFailure = await toolCallLoopSteerFailure(current.steering, () => asks.size > 0); if (state.settled || session.current !== current) return; if (steerFailure !== undefined && !state.stopped) { e = steerFailure; loopStop = toolCallLoopStopped(e); } else if (!state.stopped && !toolCallLoopContinued(turn) && !asks.size) { flushAssistantText(); return void retryTurn(toolCallLoopFollowUp(turn, session.sessionId)); } }
               const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
-              if (untouched && (standIn || modelsMissing) && !state.promptSent && modelRefused(e)) { // a stale saved list: read it, then once more; a cold process that listed no models: respawn once
-                return void retryTurn({ ...turn, startupRecovery: undefined }, standIn ? startup.done() : undefined, standIn ? "stale-models" : "models-missing");
+              if (untouched && (standIn || modelsMissing || staleProcess) && !state.promptSent && modelRefused(e)) { // a stale saved list: read it, then once more; a process older than the list, or a cold one that listed no models: respawn once
+                return void retryTurn({ ...turn, startupRecovery: undefined }, standIn ? startup.done() : undefined, modelsMissing && !standIn ? "models-missing" : "stale-models");
               }
               if (untouched && retryUnderToolLimit(e, { key: toolLimitKey, model: resolvedModel, engine: DRIVER_KIND,
                 retry: () => retryTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: session.sessionId ?? turn.resumeCursor }),

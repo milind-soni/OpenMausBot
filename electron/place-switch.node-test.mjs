@@ -110,6 +110,7 @@ test("a click ends what the last one had under way in the window: a Cloud being 
   wake.open();
   await opening;
   assert.deepEqual(w.went, [], "the Cloud it asked for never opens");
+  assert.deepEqual(w.fetched, [], "a late wake does not start another session request");
 });
 
 test("going back to the place on screen before the other one opened: it stops there, and that place is still the one shown", async () => {
@@ -130,4 +131,50 @@ test("clicking this computer switches while a remote place is on screen", () => 
   assert.equal(samePlaceAlreadyShown({ sameId: true, asking: false, local: false, onThisComputer: false }), true);
   assert.equal(samePlaceAlreadyShown({ sameId: true, asking: true, local: false, onThisComputer: false }), false);
   assert.equal(samePlaceAlreadyShown({ sameId: false, asking: false, local: true, onThisComputer: true }), false);
+});
+
+for (const waitFor of ["/api/health", "/api/auth/session"]) {
+  test(`switching back during a team's ${waitFor} stops its probe without pairing or overwriting the Cloud`, async () => {
+    const started = Promise.withResolvers();
+    const w = world({ state: { ...connected(), teams: [ACME] }, team: { signedIn: false,
+      probe(path, signal) {
+        if (path !== waitFor) return;
+        started.resolve(signal);
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      } } });
+    const team = w.home.show({ place: { team: ACME.id } });
+    const signal = await started.promise;
+    w.home.stopOpening();
+    assert.equal(signal.aborted, true);
+    await Promise.all([team, w.home.show({ place: "cloud" })]);
+    assert.deepEqual(w.teamPairs, []);
+    assert.deepEqual(w.went, [[CLOUD, CLOUD]]);
+    assert.equal(w.fetched.filter(([path]) => path.startsWith("team:")).length, waitFor === "/api/health" ? 1 : 2);
+    w.home.close();
+  });
+}
+
+test("a recent team's session starts alongside health, and a failed look still prevents pairing", async () => {
+  const health = gate(), session = gate();
+  const w = world({ state: { ...connected(), teams: [ACME] }, deps: { recent: () => true },
+    team: { signedIn: false, health: 503, probe: path => path === "/api/health" ? health.shut : session.shut } });
+  const opening = w.home.show({ place: { team: ACME.id } });
+  await tick();
+  assert.deepEqual(w.fetched.map(([path]) => path), ["team:/api/health", "team:/api/auth/session"]);
+  session.open();
+  await tick();
+  assert.deepEqual(w.went, []);
+  health.open();
+  await opening;
+  assert.deepEqual(w.teamPairs, []);
+  assert.equal(w.home.view().screen, "offline");
+  w.home.close();
+});
+
+test("a warm snapshot never starts a background session against sleeping My Cloud", async () => {
+  const w = world({ state: connected(), power: { state: "asleep", since: 1, sleeps: true }, deps: { recent: () => true } });
+  await w.home.show({ background: true });
+  assert.deepEqual(w.fetched, []);
+  assert.equal(w.wakes, 0);
+  w.home.close();
 });

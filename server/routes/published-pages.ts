@@ -14,7 +14,8 @@ import type { PageBundle } from "../pages/bundle.ts";
 import type { OwnerPageViewer } from "../pages/owner-links.ts";
 import type { PagePublisher } from "../pages/publisher.ts";
 import type { PublishedPageRecord } from "../pages/store.ts";
-import { ownerOrAdmin } from "../request-auth.ts";
+import { fromPairedDevice, ownerOrAdmin } from "../request-auth.ts";
+import { companionDeviceId } from "../request-credentials.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -101,6 +102,8 @@ export interface OwnerPages {
   ownerOnly(pageId: string): boolean;
   /** True while the session that opened the page is still signed in; absent trusts the token's own lifetime. */
   sessionLive?(sessionId: string): boolean;
+  /** False once the paired phone with this id has been removed. */
+  phonePaired(deviceId: string): boolean;
 }
 
 /** GET /api/published-pages/<pageId>/: an owner-only page's stable link, for a viewer the owner's own sign-in vouches for
@@ -119,9 +122,13 @@ export function createPublishedPageRoutes(publisher: PagePublisher, apps?: AppPa
     if (ownerPages && page && (open || method === "GET" || method === "HEAD") && ownerPages.ownerOnly(page[1]!)) {
       // Security: a member, a guest and a service-trust bot shell read this as a page that does not exist.
       if (!ownerOrAdmin(auth)) return void json(res, 404, { error: "Not found." });
-      // A grant lasts only while the session that asked for it is signed in; this computer's own app has none to end.
-      const viewer: OwnerPageViewer = { key: auth.kind === "session" ? `session:${auth.session.id}` : auth.kind,
-        allowed: () => auth.kind !== "session" || (ownerPages.sessionLive?.(auth.session.id) ?? true) };
+      const phone = fromPairedDevice(req, auth) ? companionDeviceId(req.headers) ?? null : undefined;
+      if (phone === null) return void json(res, 404, { error: "Not found." });
+      // A grant lasts only while the session that asked for it is signed in, or the phone is paired; this computer's own
+      // app has neither to end.
+      const viewer: OwnerPageViewer = phone !== undefined ? { key: `companion:${phone}`, allowed: () => ownerPages.phonePaired(phone) }
+        : { key: auth.kind === "session" ? `session:${auth.session.id}` : auth.kind,
+          allowed: () => auth.kind !== "session" || (ownerPages.sessionLive?.(auth.session.id) ?? true) };
       if (open) return void json(res, 200, { url: ownerPages.openUrl(page[1]!, viewer) });
       return ownerPages.servePage(req, res, method, page[1]!, page[2], url.search, viewer);
     }

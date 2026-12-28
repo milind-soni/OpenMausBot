@@ -10,6 +10,7 @@ import { itemKey } from "../electron/cloud-send-parts.mjs";
 import type { CloudSendOutcome } from "../electron/cloud-send.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const TOKEN = `ops_fake-kinds-${randomBytes(8).toString("hex")}`;
@@ -46,6 +47,7 @@ async function turn(side: Side, bot: { id: string }, threadId: string, text: str
   const before = (await rows(side, threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, threadId)).slice(before))).toEqual([]);
 }
 const botOn = async (side: Side, id: string) => ((await side("GET", "/api/bots")).body.bots as Array<Record<string, any>>).find((bot) => bot.id === id)!;
 const memoryText = async (side: Side, botId: string, path: string) => (await side("GET", `/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`)).body.text as string;

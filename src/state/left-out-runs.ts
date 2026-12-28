@@ -6,7 +6,6 @@
 // Only a server that left something out says so (`threadCounts` on the bot). An older one ignores the question and
 // sends every conversation, and then nothing here does anything.
 import { api, ApiError } from "./api";
-import { MESSAGE_PAGE_SIZE } from "./first-snapshot";
 import { everyRunHeld, leavesRunsOut, listArrived } from "./held-runs";
 import type { Action, AppState, Bot, BotAnnouncement, Task } from "./store";
 
@@ -154,17 +153,12 @@ async function recheck(dispatch: Dispatch, state: () => AppState, botId: string,
     noteDeleted(botId, [threadId]);
     dispatch({ type: "threadsDeleted", botId, threadIds: [threadId] });
     if (known()?.threadId !== threadId) return;
-    await api<{ bot: BotAnnouncement }>(`${path}?messages=0`).then(async ({ bot }) => {
+    await api<{ bot: BotAnnouncement }>(`${path}?messages=0`).then(({ bot }) => {
       const now = known();
       if (now?.threadId !== threadId) return;
       const opened = (bot.tasks ?? []).filter((task) => task.threadId === bot.threadId && !now.tasks?.some((held) => held.threadId === task.threadId));
-      dispatch({ type: "botPatched", bot: { ...now, messages: undefined, threadId: bot.threadId, tasks: [...(now.tasks ?? []), ...opened] } as BotAnnouncement });
-      // The chat it moved to waits for its messages, which nothing else asks for here.
-      const waits = () => { const shown = known(); return shown?.threadId === bot.threadId && shown.awaitingThreadSnapshot ? shown : undefined; };
-      if (!waits()) return;
-      const page = await api<Pick<Bot, "messages" | "hasMore" | "activeLeafId">>(`/api/threads/${encodeURIComponent(bot.threadId)}/messages?limit=${MESSAGE_PAGE_SIZE}`);
-      const shown = waits();
-      if (shown) dispatch({ type: "botPatched", bot: { ...shown, ...page, pinnedMessageId: bot.pinnedMessageId } });
+      // Its messages are read once it is on screen (awaited-chat.ts).
+      dispatch({ type: "botPatched", bot: { ...now, messages: undefined, threadId: bot.threadId, pinnedMessageId: bot.pinnedMessageId, tasks: [...(now.tasks ?? []), ...opened] } as BotAnnouncement });
     }).catch(() => {});
   } finally {
     rechecks.delete(key);

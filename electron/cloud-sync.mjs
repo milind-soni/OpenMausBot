@@ -10,7 +10,7 @@ import { SyncAuthError, createSyncClient } from "./cloud-sync-client.mjs";
 import { CloudAsleepError, createCloudPowerGate } from "./cloud-power.mjs";
 import { fetchOutputs, newReport, passStopper, shareFolder } from "./cloud-sync-engine.mjs";
 import { openSyncState } from "./cloud-sync-state.mjs";
-import { watchFolder } from "./cloud-sync-scan.mjs";
+import { watchSettledFolder } from "./cloud-sync-scan.mjs";
 import { RECHECK_MS, copiedLent, folderKey as pathKey, lentReport, planLentCopies, reconcileLent, sameFolderOn } from "./lent-folders.mjs";
 import { applyStaged } from "./lent-staged.mjs";
 import { lentGit } from "./lent-git.mjs";
@@ -62,8 +62,8 @@ const sleep = (ms, signal) => new Promise((resolve) => {
 export function createCloudFilesService({
   settingsFile, stateFile, documentsDir, localDataDir, homeDir = os.homedir(), platform = process.platform, hostname = os.hostname(),
   cloudOrigin, fetch: fetchImpl, trashItem, markDownloaded, openDashboard = async () => {},
-  t, createClient = createSyncClient, watch = watchFolder, freeBytes, now = Date.now, onChange = () => {}, power = createCloudPowerGate(),
-  lending = null, planDisk = () => null,
+  t, createClient = createSyncClient, watch = watchSettledFolder, freeBytes, now = Date.now, onChange = () => {}, power = createCloudPowerGate(),
+  lending = null, planDisk = () => null, step = () => () => {},
 }) {
   let settings = readSettings(settingsFile);
   const state = openSyncState(stateFile);
@@ -180,7 +180,8 @@ export function createCloudFilesService({
     const entry = { only, promise: null };
     entry.promise = chain.then(() => {
       if (pending === entry) pending = null;
-      return runPass(entry.only);
+      const over = step("files-pass");
+      return runPass(entry.only).finally(over);
     });
     pending = entry;
     chain = entry.promise.catch(() => {});

@@ -43,6 +43,7 @@ Neither the keys nor the session token reach the browser. A MausBot server takes
 | The page is reloaded while the bot answers | Shows the conversation and keeps waiting |
 | The connection drops while sending | **Try again** sends the same request id, so the question cannot run twice |
 | The bot has no free place | Shows the question as being worked on for as long as the server lets it wait. After that, or when too many wait already, says the bot is busy: **Try again** sends it once more, under a new request id if the first one is used up. Server 0.1.217 does not let it wait, and the question fails |
+| The customer has [used up the limit you set for it](../../docs/platform-admin.md#limit-what-a-customer-uses) | Says so. **Try again** goes on in the same conversation once you raise the limit, or the day or month is over |
 | The bot fails | Tells the user it could not answer, and prints the cause in this server's output |
 | The next question after a failure | Starts a new conversation, and says so, because a failed one cannot be continued |
 

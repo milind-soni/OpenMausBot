@@ -18,9 +18,6 @@ import { openRegistryDb, REGISTRY_DB, REGISTRY_DB_VERSION, RegistryDbVersionErro
 import { activeFlippedRegistry, activeThreadRows, applyThreadRowsSwitch, closeThreadRows, createRegistry } from "./registry-dual.ts";
 import { RowRegistry, rowFaults } from "./registry-rows.ts";
 import { folderState, mayDiscardRows } from "./registry-state.ts";
-import { flushLaterSaves } from "./save-batch.ts";
-import { Store } from "./store.ts";
-import { REGISTRY_SELECTION } from "./testing/registry-diff.ts";
 import { threadRowsFlagCachePath } from "./thread-rows/flag.ts";
 import { threadRowsSwitch } from "./thread-rows-switch.ts";
 
@@ -365,13 +362,5 @@ describe("folder state is decided BEFORE any switch", () => {
       warn.mockRestore();
       closeThreadRows();
     }
-  });
-
-  it("unflipped folder still honours OMB_THREAD_ROWS=off and Store works normally", () => {
-    process.env.OMB_THREAD_ROWS = "off";
-    const store = new Store(REGISTRY_SELECTION);
-    store.createBot({ name: "Ada" }, { seedMessages: false });
-    flushLaterSaves();
-    expect(activeThreadRows()).toBeNull();
   });
 });

@@ -56,6 +56,8 @@ const names = () => all("[data-said-name]").map((one) => one.textContent);
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // Tests run at a loopback address, where a page needs no network.
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://team.example/");
   work = [];
   vi.stubGlobal("fetch", (input: RequestInfo | URL) => String(input).includes("/api/board") ? Promise.resolve(new Response(JSON.stringify({ items: work, you: "p_ada" }), { headers: { "content-type": "application/json" } })) : String(input).includes("/threads/summary")
     ? Promise.resolve(new Response(JSON.stringify(summaries ? { threads: summaries } : { error: "no" }), { status: summaries ? 200 : 500, headers: { "content-type": "application/json" } }))

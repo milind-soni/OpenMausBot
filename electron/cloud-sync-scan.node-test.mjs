@@ -3,7 +3,7 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { caseInsensitive, scanPc, sha256File, watchFolder } from "./cloud-sync-scan.mjs";
+import { caseInsensitive, changeInSkippedFolder, watchSettledFolder, scanPc, sha256File, watchFolder } from "./cloud-sync-scan.mjs";
 import { QUIET_MS } from "./cloud-sync-rules.mjs";
 
 const LATER = () => Date.now() + 60_000;
@@ -195,4 +195,89 @@ test("a folder it cannot read stops the scan instead of reading as empty", { ski
   writeFileSync(join(dir, "sub", "a.txt"), "one");
   chmodSync(join(dir, "sub"), 0o000);
   try { await assert.rejects(scanPc(dir, new Map(), { now: LATER }), /EACCES|EPERM/); } finally { chmodSync(join(dir, "sub"), 0o700); }
+});
+
+function settledWatch(t, root, onChange) {
+  let clock = 1_000_000, changed;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const setExactly = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (run, ms) => setExactly(run, Math.max(1, ms - 1)));
+  const close = watchSettledFolder(root, onChange, { now: () => clock, watchImpl: (_root, _options, listener) => { changed = listener; return { close() {}, on() {} }; } });
+  t.after(close);
+  return { now: () => clock, changed: (name) => changed("change", name), pass(ms) { for (let i = 0; i < ms; i++) { clock += 1; t.mock.timers.tick(1); } } };
+}
+
+test("each save is reported once, when a scan takes the file, also on a drive whose clock is a little ahead", async (t) => {
+  const dir = folder(t), file = join(dir, "a.txt");
+  const scans = [];
+  const w = settledWatch(t, dir, () => scans.push(scanPc(dir, new Map(), { now: w.now })));
+  for (const text of ["one", "two"]) {
+    writeFileSync(file, text);
+    utimesSync(file, new Date(w.now() + 50), new Date(w.now() + 50));
+    w.changed("a.txt");
+    w.pass(5);
+    w.changed("a.txt");
+    w.pass(60_000);
+    assert.equal(scans.length, 1);
+    assert.equal((await scans.pop()).entries.get("a.txt").unsettled, undefined);
+  }
+});
+
+test("changes that go on do not hold back the ones before them, and the last one is reported too", (t) => {
+  const reports = [], changes = [];
+  const w = settledWatch(t, "/x", () => reports.push(w.now()));
+  for (let i = 0; i < 10; i++) { changes.push(w.now()); w.changed("dev.log"); w.pass(1_050); }
+  const during = reports.length;
+  w.pass(60_000);
+  assert.deepEqual([during, reports.length], [4, 5]);
+  for (const at of changes) assert.ok(reports.some((report) => report - at >= 2_000 && report - at <= 4_500), String(at));
+});
+
+test("a change under a folder Files never carries is left out; the branch and the remote of its own .git are not", () => {
+  for (const platform of ["linux", "darwin", "win32"]) {
+    for (const name of ["node_modules", "node_modules/x/a.js", "pkg/node_modules/y", "pkg\\node_modules\\y", ".git/index", ".git/objects/ab/cd", ".git\\refs\\heads\\main", "pkg/.git/HEAD"]) assert.equal(changeInSkippedFolder(name, platform), true, `${platform}: ${name}`);
+    for (const name of ["src", "src/a.ts", "node_modules.txt", "~$Report.docx", ".git/HEAD", ".git\\HEAD", ".git/config"]) assert.equal(changeInSkippedFolder(name, platform), false, `${platform}: ${name}`);
+    assert.equal(changeInSkippedFolder(".git", platform), platform !== "linux", `${platform}: .git`);
+  }
+});
+
+test("the watch leaves out what Files never carries, and a change without a name still counts", async () => {
+  let given, fire, calls = 0;
+  const close = watchSettledFolder("/x", () => { calls += 1; }, { debounceMs: 1, quietMs: 1, watchImpl: (_root, options, listener) => { given = options; fire = listener; return { close() {}, on() {} }; } });
+  assert.equal(given.recursive, true);
+  assert.equal(given.ignore("node_modules"), true);
+  assert.equal(given.ignore("src"), false);
+  for (const [name, expected] of [["node_modules/x/a.js", 0], [".git/index", 0], [".git/HEAD", 1], ["src/a.ts", 1], [null, 1], [undefined, 1]]) {
+    calls = 0;
+    fire("change", name);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(calls, expected, String(name));
+  }
+  close();
+});
+
+test("a settled shared folder watches Git metadata without delaying a pending save", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let fire, ignore, moved = false, passes = 0;
+  const close = watchSettledFolder("/x", () => passes++, {
+    now: Date.now, gitMoved: () => moved,
+    watchImpl: (_root, options, listener) => { ignore = options.ignore; fire = listener; return { close() {} }; },
+  });
+  t.after(close);
+  for (const name of [".git", ".git/config", ".git/HEAD", ".git/refs", ".git/refs/heads", ".git/refs/heads/topic/main", ".git/packed-refs"]) {
+    assert.equal(ignore(name), false, name);
+  }
+  assert.equal(ignore(".git/objects/a/b"), true);
+  fire("change", "a.txt");
+  t.mock.timers.tick(1_000);
+  fire("change", ".git/index");
+  t.mock.timers.tick(1_100);
+  assert.equal(passes, 1);
+  fire("change", ".git/config");
+  t.mock.timers.tick(1_000);
+  assert.equal(passes, 1);
+  moved = true;
+  fire("rename", ".git/packed-refs");
+  t.mock.timers.tick(1_000);
+  assert.equal(passes, 2);
 });

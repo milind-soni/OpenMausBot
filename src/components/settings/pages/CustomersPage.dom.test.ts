@@ -237,6 +237,14 @@ describe("a browser that may only look", () => {
       await settle();
     }
   });
+
+  it("in the desktop app's window, names the place there that takes the link", async () => {
+    vi.stubGlobal("ogb", { remoteClient: { active: true }, workspaces: { add: vi.fn() } });
+    await open(shown({ locked: "confirm_on_server", command: "openmausbot pair" }));
+    expect($("[data-customers-locked]")!.textContent).toContain("run this on the server and paste its link under ＋ → Connect to another computer:");
+    expect(text()).not.toContain("in this browser");
+    expect($("[data-customers-locked] code")!.textContent).toBe("openmausbot pair");
+  });
 });
 
 describe("a list that stays true while the page is open", () => {

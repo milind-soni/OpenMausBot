@@ -71,6 +71,32 @@ export function BuiltInBrowserRow() {
   );
 }
 
+/** Which installed browser bots use; shown only where there is a choice. */
+export function BotBrowserRow() {
+  const state = useStoreSelector((s) => ({ config: s.config }), sameFields);
+  const { saving, error, save } = useConfigSave();
+  const brave = state.config?.browserEngine?.brave;
+  if (!brave || !builtInBrowserEnabled(state.config)) return null;
+
+  return (
+    <SettingRow
+      title={t("settings.browser.app")}
+      subtitle={brave.installed ? t("settings.browser.appHint") : t("settings.browser.braveMissing")}
+      message={error ? <p role="alert" className="text-danger">{error}</p> : null}
+    >
+      <Select
+        aria-label={t("settings.browser.app")}
+        value={brave.chosen ? "brave" : "auto"}
+        disabled={saving}
+        onChange={(event) => void save({ browserEngine: { browser: event.target.value } })}
+      >
+        <option value="auto">{t("settings.browser.appAuto")}</option>
+        <option value="brave">Brave</option>
+      </Select>
+    </SettingRow>
+  );
+}
+
 const IDLE_TIMEOUT_PRESETS = [3, 5, 10, 15, 30, 60] as const;
 
 export function BrowserIdleTimeoutRow() {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { paidPlanMessage, PlanVerdicts } from "./plan.ts";
+import { PlanVerdicts } from "./plan.ts";
 
 const answer = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
 
@@ -38,10 +38,5 @@ describe("a Grok Build account's plan", () => {
     plans.forget("one");
     expect((await plans.check("one", "key")).verdict).toBe("paid");
     expect(fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it("words the refusal for a sign-in and for a key set on the server", () => {
-    expect(paidPlanMessage("login")).toBe("Grok Build needs a paid plan. Upgrade this account or sign in with a different one.");
-    expect(paidPlanMessage("api-key")).toContain("CURSOR_API_KEY");
   });
 });

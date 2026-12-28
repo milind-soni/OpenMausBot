@@ -474,7 +474,8 @@ export function sharedConnectedInventory(cfg: AppConfig, options: { fresh?: bool
   return sharedInventory(connectorToolsIdentity(cfg), () => connectedServicesInventory(cfg), options.fresh);
 }
 
-function connectionsChanged(cfg: AppConfig, as?: BrokerAccess): void {
+/** A connection changed here, or another key or user brought its own: every reader reads the connected apps again. */
+export function connectionsChanged(cfg: AppConfig, as?: BrokerAccess): void {
   const identity = connectorToolsIdentity(cfg, as);
   forgetInventory(identity);
   if (connectorServiceSlugsCache?.identity === identity) connectorServiceSlugsCache = { ...connectorServiceSlugsCache, at: -Infinity };

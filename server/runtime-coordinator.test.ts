@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { BeginTurnRequest, ComposedTurn, CoordinatorHost, HandoffLimit, HandoffOpener, HandoffOptions, HandoffView, HostTurnResult } from "./coordinator.ts";
 import type { RoomAddress } from "./coordinator.ts";
+import { jobView } from "./job-view.ts";
 import { needsInputQuestion, RuntimeCoordinator, view } from "./runtime-coordinator.ts";
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/types.ts";
@@ -288,13 +289,14 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
   });
 
   it("refuses a hand-off a plan's limit refuses, counting the hand-offs still open, and hands out nothing", () => {
-    const counted: number[] = [];
-    const w = world(hold, {}, ":memory:", { refusal: (botId, open) => { counted.push(open()); return botId === "tester" || open() >= 2 ? `no room for ${botId}` : null; } });
+    const counted: number[] = [], from = new Set<string | undefined>();
+    const w = world(hold, {}, ":memory:", { refusal: (botId, open, _origin, thread) => { counted.push(open()); from.add(thread); return botId === "tester" || open() >= 2 ? `no room for ${botId}` : null; } });
     send(w, chief, "gen-1", undefined, builder, "Build it");
     expect(() => send(w, chief, "gen-1", undefined, tester, "Test it")).toThrow("no room for tester");
     send(w, chief, "gen-1", undefined, inRoom("helper", "g1", "helper-work"), "Help");
     expect(() => send(w, chief, "gen-1", undefined, { botId: "writer", threadId: "writer-work" }, "Write it")).toThrow("no room for writer");
     expect(counted.slice(-1)).toEqual([2]);
+    expect([...from], "the conversation the work is handed from").toEqual(["chief-chat"]);
     expect(w.coordinator.active().filter(n => n.parentId).map(n => n.botId)).toEqual(["builder", "helper"]);
   });
 
@@ -1490,6 +1492,25 @@ describe("RuntimeCoordinator: read models", () => {
     expect(coordinator.job("builder-work", 0).scopes).toEqual([]);
     expect(coordinator.job("nobody-chat", 0)).toEqual({ scopes: [], rows: [] });
     await host.release(b.id, { ok: true, text: "built" });
+  });
+
+  it("job keeps rows in the order they were made, so a rework after the clock stepped back still replaces the failure", async () => {
+    let now = 2_000;
+    let ok = false;
+    const host = fakeHost(node => node.botId === "builder" ? { ok, text: ok ? "built" : "no" } : undefined);
+    const coordinator = new RuntimeCoordinator({ dataDir: ":memory:", host, now: () => now });
+    const w: World = { host, coordinator, logs: [] };
+    const { node: first } = send(w, chief, "gen-1", undefined, builder, "Build it");
+    coordinator.tick(); await flush();
+    expect(coordinator.node(first.id)?.status).toBe("failed");
+    now = 1_000; ok = true;
+    const { node: again } = send(w, chief, "gen-1", undefined, builder, "Build it", { rework: true });
+    coordinator.tick(); await flush();
+    const { scopes, rows } = coordinator.job("chief-chat", 0);
+    expect(rows.map((row) => row.id)).toEqual(["gen-1", first.id, again.id]);
+    expect(jobView({ threadId: "chief-chat", scope: "job", since: 0, now, scopes, rows, conversation: { kind: "bot", busy: false, queued: 0 },
+      activityOf: () => undefined, nameOf: () => undefined, titleOf: () => undefined, visible: () => true,
+    }).delegatedWork).toEqual({ outcome: "satisfied", failed: [] });
   });
 
   it("job in a room: a member's hand-off in the room's own thread belongs to the room's job, never a job of its own", () => {

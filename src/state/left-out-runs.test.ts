@@ -194,8 +194,8 @@ describe("a run the list left out, asked for by id", () => {
 
 describe("the open run, once a list has left it out", () => {
   const cut = (extra: Partial<BotAnnouncement> = {}) => sent([task("main")], { threadCounts: COUNTS, ...extra });
-  const setup = (id: string) => {
-    let state = app([task("main"), run(id, { approvalMode: "ask" })], { threadId: id, threadCounts: COUNTS });
+  const setup = (id: string, extra: Partial<Bot> = {}) => {
+    let state = app([task("main"), run(id, { approvalMode: "ask" })], { threadId: id, threadCounts: COUNTS, ...extra });
     const dispatch = (action: Action) => { state = reducer(state, action); };
     const arrives = (bot: BotAnnouncement, tasksPartial = false) => {
       dispatch({ type: "botPatched", bot, ...(tasksPartial ? { tasksPartial: true as const } : {}) });
@@ -205,7 +205,6 @@ describe("the open run, once a list has left it out", () => {
   };
   const paths = () => server.api.mock.calls.map(([path]) => path);
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const page = { messages: [{ id: "m", at: 1, role: "bot" as const, kind: "text" as const, text: "Hi", parentId: null }], hasMore: true, activeLeafId: "m" };
 
   it("is asked for again and takes the model and approval level the whole bot was given", async () => {
     const id = fresh(), { arrives, state } = setup(id), changed = { approvalMode: "full" as const, modelSelection: { instanceId: "other", model: "new" } };
@@ -227,44 +226,26 @@ describe("the open run, once a list has left it out", () => {
     expect(state.bots[0]!.awaitingThreadSnapshot).toBe(true);
   });
 
-  it("goes when the server no longer has it or no longer shows it, and the chat moves to the one the server has open", async () => {
-    const id = fresh(), { arrives, state } = setup(id);
+  it.each(["m", undefined])("goes when the server no longer has it or no longer shows it, and the chat moves to the one the server has open, with its pin: %s", async (pinnedMessageId) => {
+    const id = fresh(), { arrives, state } = setup(id, { pinnedMessageId: "old" });
     server.api.mockImplementation(async (path: string) => {
-      if (path.startsWith("/api/threads/")) return page;
       if (path.includes("/threads/")) throw new ApiError("no such thread", 404);
-      return { bot: sent([task("main")], { pinnedMessageId: "m" }) };
+      return { bot: sent([task("main")], pinnedMessageId ? { pinnedMessageId } : {}) };
     });
     arrives(cut());
-    await vi.waitFor(() => expect(state().bots[0]!.messages).toHaveLength(1));
+    await vi.waitFor(() => expect(state().bots[0]!.threadId).toBe("main"));
     expect(ids(state())).toEqual(["main"]);
-    expect(state().bots[0]).toMatchObject({ ...page, threadId: "main", pinnedMessageId: "m", awaitingThreadSnapshot: false, threadCounts: COUNTS });
-    expect(paths()).toEqual([`/api/bots/bot/threads/${id}`, "/api/bots/bot?messages=0", "/api/threads/main/messages?limit=200"]);
-  });
-
-  it("shows what arrived in the chat it moves to while its messages were read, and moves nobody who left it", async () => {
-    for (const left of [false, true]) {
-      const { arrives, dispatch, state } = setup(fresh());
-      let answer!: (value: unknown) => void;
-      server.api.mockReset();
-      server.api.mockImplementation((path: string) => path.startsWith("/api/threads/") ? new Promise((resolve) => { answer = resolve; })
-        : path.includes("/threads/") ? Promise.reject(new ApiError("no such thread", 404)) : Promise.resolve({ bot: sent([task("main")]) }));
-      arrives(cut());
-      await vi.waitFor(() => expect(server.api).toHaveBeenCalledTimes(3));
-      dispatch({ type: "messageAdded", threadId: "main", message: { id: "new", parentId: "m", at: 2, role: "bot", kind: "text", text: "Done" } });
-      if (left) dispatch({ type: "taskSwitched", bot: { ...state().bots[0]!, threadId: "made", pinnedMessageId: "kept", tasks: [task("main"), task("made")], messages: [] } });
-      answer(page);
-      await settled();
-      expect(state().bots[0]).toMatchObject(left ? { threadId: "made", pinnedMessageId: "kept" } : { threadId: "main" });
-      expect(state().bots[0]!.messages.map((message) => message.id)).toEqual(left ? [] : ["m", "new"]);
-    }
+    expect(state().bots[0]).toMatchObject({ messages: [], awaitingThreadSnapshot: true, threadCounts: COUNTS });
+    expect(state().bots[0]!.pinnedMessageId).toBe(pinnedMessageId);
+    await settled();
+    expect(paths(), "awaited-chat.ts reads its messages").toEqual([`/api/bots/bot/threads/${id}`, "/api/bots/bot?messages=0"]);
   });
 
   /** The open run is gone, and the bot read to learn which chat is open instead has not answered yet. */
   const goneAndSlow = async (id: string, tasks = [task("main")]) => {
     let answer!: (value: unknown) => void;
     const chat = setup(id);
-    server.api.mockImplementation((path: string) => path.startsWith("/api/threads/") ? Promise.resolve(page)
-      : path.includes("/threads/") ? Promise.reject(new ApiError("no such thread", 404)) : new Promise((resolve) => { answer = resolve; }));
+    server.api.mockImplementation((path: string) => path.includes("/threads/") ? Promise.reject(new ApiError("no such thread", 404)) : new Promise((resolve) => { answer = resolve; }));
     chat.arrives(cut());
     await vi.waitFor(() => expect(server.api).toHaveBeenCalledTimes(2));
     return { ...chat, answers: async () => { answer({ bot: { ...sent(tasks), messages: [] } }); await settled(); } };
@@ -279,7 +260,7 @@ describe("the open run, once a list has left it out", () => {
       expect(open).toMatchObject({ session: 7, botId: "bot" });
       await answers();
       expect(state().newChat).toEqual(open);
-      expect(state().bots[0], "the chat behind it").toMatchObject({ threadId: "main", messages: page.messages, awaitingThreadSnapshot: false });
+      expect(state().bots[0], "the chat behind it").toMatchObject({ threadId: "main", messages: [], awaitingThreadSnapshot: true });
       server.api.mockReset();
     }
   });

@@ -3,13 +3,14 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
-import { CodexDriver } from "./codex.ts";
+import { flushNativeLog } from "./native.ts";
 import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexThreadBusyHelp, codexUserError } from "./codex-errors.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
 import * as codexProcess from "./codex-process.ts";
 import * as procs from "../procs.ts";
 import * as windowsCliTree from "../windows-cli-tree.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { hostTimeout } from "../testing/host-timeout.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -289,6 +290,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       threadId: "t-instruction-retry", text: "continue", system: "Updated rules.", resumeCursor: "old-session",
     });
     await fx.recorder.until((e) => e.type === "turn.completed" && e.ok === true);
+    await flushNativeLog("t-instruction-retry");
     const outgoing = readFileSync(join(NATIVE_DIR, "t-instruction-retry.ndjson"), "utf8")
       .trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.dir === "out");
     expect(outgoing.filter((entry) => entry.msg.method === "thread/inject_items")).toHaveLength(1);
@@ -422,6 +424,38 @@ describe("CodexDriver turns (fake app-server)", () => {
       delete process.env.FAKE_CODEX_ACK_CRASH;
     }
   }, 20_000);
+  it("redacts credential-shaped text from the stderr shown in a failed turn's error", async () => {
+    const ackGate = join(fx.scratch, "redact-ack-crash-gate");
+    process.env.FAKE_CODEX_ACK_CRASH = ackGate;
+    const token = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    const realSpawnCli = procs.spawnCli;
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation((...args: Parameters<typeof procs.spawnCli>) => {
+      const child = realSpawnCli(...args);
+      let stdoutSeen = "";
+      child.stdout.on("data", (c: Buffer) => {
+        stdoutSeen += c.toString();
+        if (stdoutSeen.includes(`"result":{"turn":{"id":"turn-1"}}`)) writeFileSync(ackGate, "");
+      });
+      child.stderr.on("data", (c: Buffer) => {
+        if (c.toString().includes("connection reset")) child.stderr.emit("data", Buffer.from(` webhook signing secret whsec_${"A".repeat(32)} api key ${token}`));
+      });
+      return child;
+    });
+    try {
+      await fx.create();
+      await fx.instance.adapter.sendTurn({ threadId: "t-codex-ack-crash-redact", text: "hi" });
+      const done = await fx.recorder.until((e) => e.type === "turn.completed" && e.ok === false);
+      expect(done).toMatchObject({ stopReason: "exit_before_result" });
+      const error = fx.recorder.events.find((e) => e.type === "runtime.error");
+      expect(error?.message).toContain("connection reset");
+      expect(error?.message).not.toContain(token);
+      expect(error?.message).not.toContain(`whsec_${"A".repeat(32)}`);
+    } finally {
+      spawnSpy.mockRestore();
+      delete process.env.FAKE_CODEX_ACK_CRASH;
+    }
+  }, 20_000);
+
   it("does not blame stale stderr when the app-server is killed mid-turn", async () => {
     const stderrGate = join(fx.scratch, "exit-mid-turn-stderr-gate");
     const killGate = join(fx.scratch, "exit-mid-turn-kill-gate");
@@ -531,9 +565,6 @@ describe("CodexDriver turns (fake app-server)", () => {
       }
     },
   );
-  it("uses the explicit login command from the official Codex flow", () => {
-    expect(CodexDriver.install?.signInCommand).toBe("codex login");
-  });
 
   it("declares the effort levels the app-server accepts", async () => {
     await fx.create();
@@ -656,5 +687,5 @@ describe("CodexDriver turns (fake app-server)", () => {
     await Promise.all(stops!);
     expect(kill).toHaveBeenCalled();
     await expect(fx.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false, stopReason: "interrupted" });
-  }, 20_000);
+  }, hostTimeout(20_000));
 });

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import type { ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -81,6 +82,7 @@ describe("PiDriver kept processes (fake CLI)", () => {
     expect(rows().filter((row) => row.rpc)).toEqual([{ rpc: "launch-session", sessionPath: first.cursor }]);
     // The first process ended before the second opened the session.
     expect(() => process.kill(launches()[0]!.pid!, 0)).toThrow();
+    await flushNativeLog(threadId);
     const log = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8");
     expect(log).toContain('"close":"launch contract changed","contractChanged":[');
   });

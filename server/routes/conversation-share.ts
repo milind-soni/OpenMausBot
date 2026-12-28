@@ -55,7 +55,7 @@ export interface ConversationShareDeps {
   /** The conversation now runs in another audience: its next turn opens a new engine session with the whole history. */
   audienceChanged(botId: string, threadId: string): void;
   /** Each person's copy of the bot goes out again. */
-  changed(botId: string): void;
+  changed(botId: string, threadId: string): void;
   inbox(): Pick<PersonInbox, "keepOne">;
   /** Whether this person has the conversation open in a window now (host/team-presence-host.ts). */
   looking(email: string, threadId: string): boolean;
@@ -128,7 +128,7 @@ export function createConversationSharing(deps: ConversationShareDeps): { routes
       const to = recipient ? personKey({ id: "", email: recipient.email }) : "team";
       const saved = deps.shares.share(threadId, me.person, to);
       deps.audienceChanged(bot.id, threadId);
-      deps.changed(bot.id);
+      deps.changed(bot.id, threadId);
       if (recipient) tell(to, bot, threadId, "server.share.withYouTitle", "server.share.withYou", { name: deps.nameOf(me.email), title: task.title || bot.name, bot: bot.name }, { name: deps.nameOf(me.email), email: me.email }, "shared");
       return json(res, 200, { shared: sharedAs(saved) });
     }
@@ -159,10 +159,13 @@ export function createConversationSharing(deps: ConversationShareDeps): { routes
   };
 
   /** Someone left the team: a conversation shared between them and one other person becomes the other's own, and the
-   * lines they saved to team memory stay without them. */
+   * lines they saved to team memory stay without them. Security invariant: a share ends only once its conversation is
+   * saved as the other person's. Without a share, one still under the person who left is deleted as their private chat. */
   function personLeft(person: string): void {
-    for (const { threadId, to } of deps.shares.personLeft(person)) {
-      deps.handTo(threadId, to);
+    const ending = deps.shares.endingWith(person);
+    for (const { threadId, to } of ending) deps.handTo(threadId, to);
+    deps.shares.forget(ending.map(({ threadId }) => threadId));
+    for (const { threadId } of ending) {
       const botId = deps.botOf(threadId);
       if (botId) deps.audienceChanged(botId, threadId);
     }

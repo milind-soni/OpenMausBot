@@ -55,13 +55,14 @@ const itemSchema = z.object({
   text: z.string().max(400),
   at: z.number(),
   answered: z.boolean().optional(),
-  seen: z.boolean().optional(),
+  seen: z.boolean().optional(), unreadRevision: z.string().optional(),
   /** The person marked it done: news they need nothing more from. */
   done: z.boolean().optional(),
 });
 const fileSchema = z.object({ version: z.literal(1), homes: z.record(person, z.object({ botId: id, threadId: id })), items: z.array(itemSchema).max(MAX_ITEMS) });
 
 export type Item = z.infer<typeof itemSchema>;
+const archiveKey = (item: Item) => JSON.stringify([item.id, item.unreadRevision]);
 type Origin = NonNullable<Item["origin"]>;
 type Teammate = { key: string; email: string; name: string };
 export type Passed = { status: number; text: string };
@@ -150,10 +151,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`person inbox: ${file} is unreadable; starting fresh`);
     }
   }
+  const write = (next: Item[]) => { writeFileAtomic(file, `${JSON.stringify({ version: 1, homes, items: next })}\n`, { mode: 0o600 }); };
   const save = () => {
     items = items.filter((item) => now() - item.at < KEEP_MS).slice(-MAX_ITEMS);
     try {
-      writeFileAtomic(file, `${JSON.stringify({ version: 1, homes, items })}\n`, { mode: 0o600 });
+      write(items);
     } catch (error) {
       console.warn(`person inbox: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -503,6 +505,8 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     }
   }) : () => {};
 
+  const archiveMatch = (item: Item, person: string, threadId: string) => item.person === person && !item.seen
+    && item.kind !== "ask" && !item.requestId && (item.threadId === threadId || item.origin?.threadId === threadId);
   return {
     home,
     personOf,
@@ -522,7 +526,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
         return item ? { item, created: true } : null;
       }
       store.patchMessage(open.threadId, open.id, { text: delivery.text, ...(posted.inbox ? { inbox: reasoned({ ...posted.inbox, from: delivery.from, ...(posted.inbox.origin ? { origin: { ...posted.inbox.origin, ...delivery.origin } } : {}) }, delivery.reason) } : {}) });
-      Object.assign(open, { text: oneLine(delivery.text, 400), from: delivery.from.name.slice(0, 200), origin: delivery.origin, at: now(), seen: false });
+      Object.assign(open, { text: oneLine(delivery.text, 400), from: delivery.from.name.slice(0, 200), origin: delivery.origin, at: now(), seen: false, unreadRevision: crypto.randomUUID() });
       if (delivery.from.email) open.fromEmail = delivery.from.email; else delete open.fromEmail;
       save();
       touch(open.threadId);
@@ -596,7 +600,12 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     markRead(person: string, id: string, read = true): boolean {
       const item = items.find((one) => one.person === person && one.id === id);
       if (!item) return false;
-      if (Boolean(item.seen) !== read) { item.seen = read; save(); touch(item.threadId); }
+      if (Boolean(item.seen) !== read) {
+        item.seen = read;
+        if (!read) item.unreadRevision = crypto.randomUUID();
+        save();
+        touch(item.threadId);
+      }
       return true;
     },
     /** The person read every line of their inbox that still waits on them; an ask stays open, only unmarked as new. */
@@ -618,6 +627,22 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     unseen(person: string): Item[] {
       dropUnshared(person);
       return items.filter((item) => item.person === person && !item.seen && !settled(item)).sort((a, b) => b.at - a.at);
+    },
+    archiveItems(person: string, threadId: string): string[] {
+      return items.filter((item) => archiveMatch(item, person, threadId)).map(archiveKey);
+    },
+    archiveSeen(person: string, threadId: string, ids: readonly string[]): void {
+      const selected = new Set(ids);
+      const matched: Item[] = [];
+      const next = items.map((item) => {
+        if (!selected.has(archiveKey(item)) || !archiveMatch(item, person, threadId)) return item;
+        matched.push(item);
+        return { ...item, seen: true };
+      });
+      if (!matched.length) return;
+      write(next);
+      for (const item of matched) item.seen = true;
+      for (const id of new Set(matched.map(item => item.threadId))) touch(id);
     },
     /** The person opened or wrote in this conversation: what waited there for them is seen. */
     seen(person: string, threadId: string): void {

@@ -83,7 +83,7 @@ function parseDuration(text: string): number | null {
 function parseClock(text: string): [number, number] | null {
   const named = NAMED_TIMES[text];
   if (named) return named;
-  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/.exec(text);
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*([ap]m|[ap]\.m\.?)?$/.exec(text);
   if (!match) return null;
   let hour = Number(match[1]);
   const minute = match[2] ? Number(match[2]) : 0;

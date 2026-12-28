@@ -399,7 +399,7 @@ changes select broader tests and smokes.
 
 - **preflight** — the static job always runs the checks above, in under a minute, before the dependent jobs.
 - **typecheck + build** — when selected, typecheck, Electron syntax checks and a production UI build, beside the shards.
-- **vitest (os, part)** — full platform suites use eight Linux or Windows shards and four macOS shards; subset jobs have their own file lists and shard counts. Windows jobs run on PRs whose changes can affect Windows or carry the `windows` label. macOS Vitest shards run in the nightly/manual full lane. Files run serially within each shard, balanced by recorded platform time. Use the [reproduction steps](docs/ci.md#vitest-shards) for the failing job.
+- **vitest (os, part)** — full platform suites use eight Linux, four Windows or five macOS shards; subset jobs have their own file lists and shard counts. Windows jobs run on PRs whose changes can affect Windows or carry the `windows` label. macOS Vitest shards run in the nightly/manual full lane. A Linux or Windows shard runs four files at once, a macOS shard one, balanced by recorded platform time. Use the [reproduction steps](docs/ci.md#vitest-shards) for the failing job.
 - **packaged server smoke (os)** — when selected, the server bundle is copied out of the repo and started with no `node_modules` in reach.
 - **Windows CUA host smoke**, **macOS smokes (packaged server + Electron)** — when selected, real Electron utility processes run against disposable homes; never the live app.
 - **CI** — the required aggregate gate checks that selected jobs passed and unselected jobs were skipped. Its log names any failing dependency.
@@ -423,6 +423,21 @@ Provider fakes under `server/testing/fake-*.ts` must stay dependency-free: they 
 - [ ] No `dist-server/` churn, no lockfile churn beyond your actual dependency change
 - [ ] macOS-only code is platform-gated; nothing breaks the packaged app
 - [ ] UI changes follow [`DESIGN.md`](DESIGN.md) and include before/after screenshots
+- [ ] The **Phones** section says whether the phone app needs a half (below)
+
+### Phones
+
+The iPhone and Android apps live in [SupaMaus/mausbot-mobile](https://github.com/SupaMaus/mausbot-mobile) and reach this
+server through the companion's allowlist, which refuses any route it does not list. Two checks keep a desktop change from
+leaving phones behind by accident:
+
+- A PR that changes `src/`, `server/routes/`, `companion/` or `packages/phone-protocol/` fills in the PR template's
+  Phones section with one line: `Phone PR: <link>`, `Follow-up: <what and where>`, or `Not needed: <why>`. The Phones
+  workflow fails while it is empty, and re-runs when you edit the description. It never waits on the phone work itself.
+- Every server `/api` route is either allowed in `companion/src/routes.ts` or listed in `companion/desktop-only-routes.ts`
+  with a one-line reason. `scripts/testing/phone-route-coverage.test.ts` fails on a new route that is in neither and
+  prints what to add; `"/api/your-route": NOT_YET,` is a fine answer. `node scripts/server-api-routes.mjs` lists the
+  routes it reads.
 
 By contributing you agree your contributions are licensed under the
 [Apache License, Version 2.0](LICENSE).

@@ -22,11 +22,11 @@ const sales = createPlatformClient({
 })
 ```
 
-Use the server's HTTPS origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server. `install`, `provision`, `rotate`, `recover` and `disable` work only on the server's own machine or on the origin named by `OMB_PLATFORM_ADMIN_ORIGIN` ([below](#on-the-server-itself)); the other calls answer wherever the main server is reachable, guarded only by the admin token ([details](platform.md#onboard-a-tenant)). From SDK 0.2.0-rc.4, a refusal elsewhere throws an `AdminError` whose `code` is `admin_origin_required`, and an `AdminError` carries the server's reason in `code` when it sent one.
+Use the server's HTTPS origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server. `install`, `provision`, `rotate`, `recover` and `disable` work only on the server's own machine or on the origin named by `OMB_PLATFORM_ADMIN_ORIGIN` ([below](#on-the-server-itself)); the other calls answer wherever the main server is reachable, guarded only by the admin token ([details](platform.md#onboard-a-tenant)). From SDK 0.2.0-rc.5, a refusal elsewhere throws an `AdminError` whose `code` is `admin_origin_required`, and an `AdminError` carries the server's reason in `code` when it sent one.
 
 Provisioning creates an admin-visible bot with computers and connectors off, enables confined Bot API access and binds a tenant. Save `bot.id`, `installation.id` and the endpoint in your directory. Store the one-time backend, worker and monitor keys separately. Send only the display fields to the UI. Issue a [short record session](platform.md#add-chat-to-a-record) when a user opens the bot.
 
-Creation and installation are separate writes. From SDK 0.2.0-rc.4, when the server refuses the installation, `provision` switches the new bot's Bot API off and removes the bot, and `install` switches off only a Bot API it switched on, so the same call can be made again. A bot that could not be taken back is named in the error's `leftBehind`; it is never deleted while its Bot API is on. If interrupted, reconcile the stable ID using `admin.bots.list()` and private Bot API settings. Call `install(id, tenant)` only for a verified unbound bot. Rotate lost credentials explicitly. `update(id, patch)` edits the profile. `disable` deletes platform history and `remove` deletes a bot after API access is off. Removing the teammate who provisioned an installation does not delete it: it is put on hold until `recover`.
+Creation and installation are separate writes. From SDK 0.2.0-rc.5, when the server refuses the installation, `provision` switches the new bot's Bot API off and removes the bot, and `install` switches off only a Bot API it switched on, so the same call can be made again. A bot that could not be taken back is named in the error's `leftBehind`; it is never deleted while its Bot API is on. If interrupted, reconcile the stable ID using `admin.bots.list()` and private Bot API settings. Call `install(id, tenant)` only for a verified unbound bot. Rotate lost credentials explicitly. `update(id, patch)` edits the profile. `disable` deletes platform history and `remove` deletes a bot after API access is off. Removing the teammate who provisioned an installation does not delete it: it is put on hold until `recover`.
 
 ## On the server itself
 
@@ -38,7 +38,7 @@ sudo /opt/openmausbot/openmausbot platform provision north-sales --tenant north 
 
 `--out` is required and names a new file on the server that only root can read. It holds the `endpoint`, `tenant`, `key`, `workerKey` and `monitorKey` for your secret manager. Through this command the keys never go to standard output, so a forgotten `--out` is refused before anything changes, and they never reach a terminal or a job's log. `platform install`, `rotate`, `recover` and `disable` take a bot ID and `--tenant` the same way (`sudo /opt/openmausbot/openmausbot help platform provision`). On a server started with `openmausbot serve`, run `openmausbot platform …` as the user that runs it; on the Podman service, `(umask 077; podman exec -i openmausbot openmausbot platform … --out - > north-sales.json)`. Both listen on the machine's own loopback, so there the SDK can also use `http://127.0.0.1:8799` with an admin token, from the machine itself or through an SSH tunnel. A server started with `OMB_LOOPBACK_TRUST=service` does not trust commands on its own machine: give the command an admin token with `--url http://127.0.0.1:8799 --token-file FILE`.
 
-The bot's AI must take platform calls: Claude, Codex or an API-key AI. A server made by the installer starts with none set up. Give it a key with `sudo /opt/openmausbot/openmausbot engine set openai --key-file /dev/stdin < key.txt` (or another kind from `help engine set`), or install and sign in the Claude or Codex engine from the app. A bot on another kind of engine is refused, and `provision` removes it again: pass `--model` with one of these. Claude, Codex or an API-key AI that is not installed, or has no key or sign-in yet, does not stop the installation: the bot is installed with a warning from this command (the SDK gives none), and its calls fail until the engine is ready. Such a run says why in `failure`, sent by servers from 0.1.217 and typed from the SDK after 0.2.0-rc.3, to the backend key only: `engine_missing`, `engine_auth` or another of the [codes](../packages/mausbot-sdk/README.md#delivery-and-limits). Check `openmausbot engine list` first; it shows a missing engine, but in 0.1.217 an engine whose key the provider refuses still says available. One tenant is free; more need a licence key that allows more ([details](platform-operations.md#tenants-and-the-licence)).
+The bot's AI must take platform calls: Claude, Codex or an API-key AI. A server made by the installer starts with none set up. Give it a key with `sudo /opt/openmausbot/openmausbot engine set openai --key-file /dev/stdin < key.txt` (or another kind from `help engine set`), or install and sign in the Claude or Codex engine from the app. A bot on another kind of engine is refused, and `provision` removes it again: pass `--model` with one of these. Claude, Codex or an API-key AI that is not installed, or has no key or sign-in yet, does not stop the installation: the bot is installed with a warning from this command (the SDK gives none), and its calls fail until the engine is ready. Such a run says why in `failure`, sent by servers from 0.1.217 and typed from SDK 0.2.0-rc.5, to the backend key only: `engine_missing`, `engine_auth` or another of the [codes](../packages/mausbot-sdk/README.md#delivery-and-limits). Check `openmausbot engine list` first; it shows a missing engine, but in 0.1.217 an engine whose key the provider refuses still says available. One tenant is free; more need a licence key that allows more ([details](platform-operations.md#tenants-and-the-licence)).
 
 To make these calls from your provisioning service with the SDK instead, add `OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798` to `/opt/openmausbot/.env` and run the installer again. The server then answers that origin on port 8798 of the server's loopback only, never on its public address. Use `http://127.0.0.1:8798` as the admin client's `endpoint` on the server, or from another machine through an SSH tunnel (`ssh -N -L 8798:127.0.0.1:8798 you@server`), with an admin token. The setting is kept across `update.sh` and later installer runs. To turn it off, delete the line and run the installer again. An installer-made server serves only this `http://127.0.0.1:PORT` form; another value in `.env` is left unused, with a note.
 
@@ -135,7 +135,7 @@ try { await runTeam(browser) } finally { await browser.close() }
 
 ## Read what each customer used
 
-From server version 0.1.218 and SDK 0.2.0-rc.4, one call returns every tenant's use between two UTC days, both included and at most a year apart. It needs an admin token. A tenant's own keys and sessions are refused.
+From server version 0.1.218 and SDK 0.2.0-rc.5, one call returns every tenant's use between two UTC days, both included and at most a year apart. It needs an admin token. A tenant's own keys and sessions are refused.
 
 ```ts
 const { tenants } = await admin.usage.tenants({ from: "2027-01-01", to: "2027-01-31" })
@@ -156,6 +156,31 @@ for (const { tenant, turns, costUsd, unpricedTurns } of tenants) {
 | `billable`, `unbillableTurns` | The same work at the server's sell prices, in the report's `currency`, and the turns it leaves out: no price fits the model, or the AI didn't say how much the turn used. `billable` and `currency` are `null` without sell prices. |
 
 A tenant with no turn in the period is left out. One you removed is still listed for the days it was used. [What each customer costs you](platform-admin.md#what-each-customer-costs-you) says what the figures include. An older server refuses the call with status 400.
+
+## Limit what a tenant uses
+
+From server version 0.1.220 and SDK 0.2.0-rc.5, you can give a tenant limits for all its bots together. It needs an admin token, and at least one bot installed for the tenant.
+
+```ts
+await admin.usage.setLimits("north", { dailyTokens: 500_000, monthlyUsd: 50 })
+
+for (const { tenant, limits, used, reached, resetsAt } of await admin.usage.limits()) {
+  console.log(tenant, "used", used.monthlyUsd.toFixed(2), "of", limits.monthlyUsd ?? "unlimited", "USD this month")
+  if (reached && resetsAt) console.warn(tenant, "gets no answers until", new Date(resetsAt).toISOString())
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `dailyUsd`, `monthlyUsd` | What the tenant's AI use may cost in a UTC day and month, in US dollars by the server's own figures. |
+| `dailyTokens`, `monthlyTokens` | The tokens it may use, new input plus output. |
+| `used` | The same four, as they stand now. |
+| `reached`, `resetsAt` | Whether its bots have stopped, and when they answer again: the start of the next UTC day or month, in milliseconds since 1970. |
+
+- `setLimits` replaces all limits of the tenant and answers with what they are now. Each is above 0; leave out what you don't limit. `null` in place of the limits removes them.
+- Once one is reached, every new or waiting run of the tenant's bots ends at once as `failed` with `usage_limit`, and a session may read that too. Trying again helps only after `resetsAt`, or once you raise the limit.
+- [What counts and what goes on](platform-admin.md#limit-what-a-customer-uses).
+- A tenant without a bot on this server gets 404 `unknown_tenant`, and limits that are missing, 0 or not a number get 400 `invalid_limits`. An older server answers both calls with a 404 that has no code.
 
 ## Manage a fleet
 

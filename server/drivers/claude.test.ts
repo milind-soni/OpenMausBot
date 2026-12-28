@@ -28,10 +28,6 @@ describe("ClaudeDriver.decodeConfig", () => {
     expect(settings.PostToolUseFailure[0]!.hooks).toEqual([{ type: "command", command: process.execPath, args: [helper], timeout: 5 }]);
   });
 
-  it("hooks failed tool calls too, so a timed-out command can be given a hint", () => {
-    expect(Object.keys(claudeHookSettings("/tmp/helper.ts"))).toContain("PostToolUseFailure");
-  });
-
   it("starts a hook process that holds the engine only where the harness replies: a failed shell call and a compaction", () => {
     type Entry = { matcher: string; hooks: Array<{ async?: boolean; timeout: number }> };
     const settings = claudeHookSettings("/tmp/helper.ts", "linux") as Record<string, Entry[]>;

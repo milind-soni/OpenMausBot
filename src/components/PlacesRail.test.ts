@@ -34,6 +34,10 @@ const cloudAdd = { state: vi.fn(async () => ({ signedIn: true, hasCloud: true, s
   start: vi.fn(), reopen: vi.fn(), copyLink: vi.fn(), open: vi.fn(), interest: vi.fn(async () => {}), sheet: vi.fn(async () => {}),
   organization: vi.fn(async (): Promise<{ outcome: "added" | "taken" | "unsupported" | "failed" } | { outcome: "blocked"; blocked: "no_team_plan" | "limit" | "rate" | "off" }> => ({ outcome: "added" })) };
 async function mount(element: ReturnType<typeof createElement>) {
+  Object.assign(window.ogb!, { rail: { ...window.ogb?.rail, onTabs: (tell: (room: unknown) => void) => {
+    tell({ x: 80, width: 850, height: 40 });
+    return () => {};
+  } } });
   root = createRoot(host);
   await act(async () => { await refreshPlaces(); root!.render(element); });
   await act(async () => { await Promise.resolve(); });
@@ -51,61 +55,47 @@ afterEach(async () => { await act(async () => root?.unmount()); root = null; hos
 
 it("a circle per place, with its initials on its colour; the place on screen is marked, one that needs the person has a dot, one being set up a ring", async () => {
   await mount(createElement(PlacesRail));
-  const circles = [...host.querySelectorAll("[data-rail-place]")];
-  expect(circles.map((circle) => circle.textContent)).toEqual(["MC", "CA", "A", "CB", "CC", "O"]);
-  expect(host.querySelector('[data-rail-place="home"]')?.getAttribute("aria-current")).toBe("page");
-  expect(host.querySelector('[data-rail-place="home"] span[style]')?.getAttribute("style")).toContain("var(--identity-purple)");
-  expect(host.querySelector('[data-rail-place="acme"] [data-rail-dot]')).toBeTruthy();
-  expect(host.querySelector('[data-rail-place="pending:c-b"] [data-rail-ring]')?.getAttribute("data-rail-ring")).toBe("waiting");
-  expect(host.querySelector('[data-rail-place="c"] [data-rail-ring]')?.getAttribute("data-rail-ring")).toBe("40");
-  expect(host.querySelector('[data-rail-place="c"]')?.getAttribute("aria-label")).toBe("Client C: setting up, Cloud");
-  expect(host.querySelector('[data-rail-place="pending:c-b"]')?.getAttribute("aria-label")).toBe("Client B: waiting for payment, Cloud");
+  const circles = [...host.querySelectorAll("[data-place-tab]")];
+  expect(circles.map((circle) => circle.querySelector("span[style]")?.textContent)).toEqual(["MC", "CA", "A", "CB", "CC", "O"]);
+  expect(host.querySelector('[data-place-tab="home"]')?.getAttribute("aria-current")).toBe("page");
+  expect(host.querySelector('[data-place-tab="home"] span[style]')?.getAttribute("style")).toContain("var(--identity-purple)");
+  expect(host.querySelector('[data-place-tab="acme"] [data-place-tab-dot]')).toBeTruthy();
+  expect(host.querySelector('[data-place-tab="pending:c-b"] [data-place-tab-busy]')).toBeTruthy();
+  expect(host.querySelector('[data-place-tab="c"] [data-place-tab-busy]')).toBeTruthy();
+  expect(host.querySelector('[data-place-tab="c"]')?.getAttribute("aria-label")).toBe("Client C: setting up, Cloud");
+  expect(host.querySelector('[data-place-tab="pending:c-b"]')?.getAttribute("aria-label")).toBe("Client B: waiting for payment, Cloud");
   expect(host.querySelector("[data-rail-more-button]")).toBeNull();
   expect(host.querySelector("[data-rail-add]")?.getAttribute("aria-label")).toBe("Add a Cloud or your own server");
 });
 
-it("marks the place on screen with a pill on the rail's edge, a short one on hover for a place that opens, and no ring round a tile", async () => {
-  await mount(createElement(PlacesRail, { chrome: true }));
-  const pill = (id: string) => host.querySelector(`[data-rail-place="${id}"] [data-rail-pill]`);
-  expect(pill("home")?.getAttribute("data-rail-pill")).toBe("page");
-  expect(pill("home")?.getAttribute("class")).toEqual(expect.stringContaining("h-4"));
-  expect(pill("home")?.getAttribute("class"), "on the rail's left edge, outside the tile").toEqual(expect.stringContaining("-left-1.5"));
-  expect(pill("a")?.getAttribute("data-rail-pill")).toBe("hover");
-  expect(pill("a")?.getAttribute("class")).toEqual(expect.stringContaining("group-hover/tile:opacity-100"));
-  expect(pill("pending:c-b"), "nothing to open yet: no pill").toBeNull();
-  for (const tile of host.querySelectorAll("[data-rail-place]")) expect(tile.className, tile.getAttribute("data-rail-place")!).not.toMatch(/\bring-/);
-  expect(host.querySelector('[data-rail-place="c"] [data-rail-ring] path')?.getAttribute("stroke-width"), "a whole-pixel line").toBe("2");
-  expect(host.querySelector("[data-places-rail] ul")?.className, "as wide as the rail, so a list that scrolls cuts nothing off round a tile").toEqual(expect.stringContaining("w-full"));
-});
-
 it("a click opens the place through main by its id; the one on screen and one not ready yet open nothing", async () => {
   await mount(createElement(PlacesRail));
-  await click(host.querySelector('[data-rail-place="home"]'));
-  await click(host.querySelector('[data-rail-place="a"]'));
-  await click(host.querySelector('[data-rail-place="pending:c-b"]'));
+  await click(host.querySelector('[data-place-tab="home"]'));
+  await click(host.querySelector('[data-place-tab="a"]'));
+  await click(host.querySelector('[data-place-tab="pending:c-b"]'));
   expect(workspaces.open.mock.calls).toEqual([["a"]]);
 });
 
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done; }); return { promise, resolve }; }
-const tile = (id: string) => host.querySelector(`[data-rail-place="${id}"]`);
-const pending = () => [...host.querySelectorAll("[data-rail-pending]")].map((element) => element.getAttribute("data-rail-place"));
+const tile = (id: string) => host.querySelector(`[data-place-tab="${id}"]`);
+const pending = () => [...host.querySelectorAll("[data-place-tab][aria-current][aria-busy]")].map((element) => element.getAttribute("data-place-tab"));
 const openWaits = () => { const answer = deferred<undefined>(); workspaces.open.mockImplementationOnce(() => answer.promise); return answer; };
 
 it("the place clicked shows as the one on screen from the click itself, before main has answered, with a pending ring, and the old one stops looking chosen", async () => {
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const main = openWaits();
   await click(tile("a"));
   expect(workspaces.open.mock.calls).toEqual([["a"]]);
   expect(pending()).toEqual(["a"]);
-  expect(tile("a")?.querySelector("[data-rail-ring]")?.getAttribute("data-rail-ring")).toBe("waiting");
-  expect(tile("a")?.querySelector("[data-rail-pill]")?.getAttribute("data-rail-pill")).toBe("page");
-  expect(tile("home")?.querySelector("[data-rail-pill]")?.getAttribute("data-rail-pill")).toBe("hover");
+  expect(tile("a")?.querySelector("[data-place-tab-busy]")).toBeTruthy();
+  expect(tile("a")?.getAttribute("aria-current")).toBe("page");
+  expect(tile("home")?.getAttribute("aria-current")).toBeNull();
   await act(async () => { main.resolve(undefined); await main.promise; });
   expect(pending()).toEqual([]);
 });
 
 it("a click during a switch replaces it at once, and is not lost: the last click is the one left pending", async () => {
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const first = openWaits(), second = openWaits(), third = openWaits();
   await click(tile("a"));
   await click(tile("vps"));
@@ -121,7 +111,7 @@ it("a click during a switch replaces it at once, and is not lost: the last click
 });
 
 it("the same place clicked twice while it is pending is one click; the place on screen clicked meanwhile is the last click, and it is not lost", async () => {
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const first = openWaits(), back = openWaits();
   await click(tile("a"));
   await click(tile("a"));
@@ -129,7 +119,7 @@ it("the same place clicked twice while it is pending is one click; the place on 
   await click(tile("home"));
   expect(workspaces.open.mock.calls, "main hears the person's change of mind").toEqual([["a"], ["home"]]);
   expect(pending(), "nothing is going anywhere: the place on screen is simply marked again").toEqual([]);
-  expect(tile("home")?.querySelector("[data-rail-pill]")?.getAttribute("data-rail-pill")).toBe("page");
+  expect(tile("home")?.getAttribute("aria-current")).toBe("page");
   await act(async () => { back.resolve(undefined); await back.promise; });
   await act(async () => { first.resolve(undefined); await first.promise; });
 });
@@ -138,7 +128,7 @@ it("a second click on a workspace waiting for a bot asks main to open it immedia
   const computer = place("local", "This computer", { kind: "computer" });
   const work = place("profile:work", "Work", { kind: "computer", profile: "work", active: true });
   rail = { ...rail, places: [computer, work] };
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const first = openWaits(), second = openWaits();
   await click(tile("local"));
   await act(async () => { rail = { ...rail, places: [{ ...computer, settling: "Coder" }, work] }; await refreshPlaces(); });
@@ -153,7 +143,7 @@ it("a second click on a workspace waiting for a bot asks main to open it immedia
 });
 
 it("on the window's own rail the new place's shell covers the page at once and says waking when main does; a place waiting on a bot keeps its ring only", async () => {
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   Object.assign(window, { ogb: { workspaces, cloudAdd, rail: { expand: vi.fn(async () => {}) } } });
   const main = openWaits();
   await click(tile("a"));
@@ -169,7 +159,7 @@ it("on the window's own rail the new place's shell covers the page at once and s
 });
 
 it("a place whose server installs a restored backup says so on its shell, its tile and its label; a second click waits for the same start", async () => {
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   Object.assign(window, { ogb: { workspaces, cloudAdd, rail: { expand: vi.fn(async () => {}) } } });
   const main = openWaits();
   await click(tile("a"));
@@ -182,15 +172,6 @@ it("a place whose server installs a restored backup says so on its shell, its ti
   expect(placeLabel(place("local", "This computer", { kind: "computer", restoring: true }))).toBe("Restoring your backup…");
 });
 
-it("a rail drawn on a page draws no shell of its own: its page is the one going away", async () => {
-  await mount(createElement(PlacesRail));
-  const main = openWaits();
-  await click(tile("a"));
-  expect(pending()).toEqual(["a"]);
-  expect(host.querySelector("[data-rail-veil]")).toBeNull();
-  await act(async () => { main.resolve(undefined); await main.promise; });
-});
-
 it("one place or none, an older app, or a browser: no rail, and the switcher stays", async () => {
   rail = { places: [], add: { cloud: true, link: true, address: true } };
   await mount(createElement("div", null, createElement(PlacesRail), createElement(DesktopWorkspaceSwitcher, { inline: true })));
@@ -199,11 +180,20 @@ it("one place or none, an older app, or a browser: no rail, and the switcher sta
   expect(host.querySelector('[data-workspace-switcher="inline"]')).toBeTruthy();
 });
 
-it("beside the rail, the switcher at the top of the sidebar steps aside on a wide window", async () => {
-  await mount(createElement("div", null, createElement(PlacesRail), createElement(DesktopWorkspaceSwitcher, { inline: true })));
-  expect(host.querySelector("[data-places-rail]")?.className).toContain("md:flex");
-  expect(host.querySelector("[data-switcher-beside-rail]")?.className).toContain("md:hidden");
+it("keeps the menu when a page has a list but no native tabs", async () => {
+  await mount(createElement(DesktopWorkspaceSwitcher, { inline: true }));
+  expect(host.querySelector("[data-switcher-beside-rail]")).toBeNull();
+  expect(host.querySelector('[data-workspace-switcher="inline"]')).toBeTruthy();
 });
+
+async function compose(input: HTMLInputElement, key: string) {
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    await act(async () => { input.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    expect(input.isConnected).toBe(true);
+  }
+}
 
 it("past eight places, ⋯ opens every place, searchable; the place on screen stays among the circles", async () => {
   const many = Array.from({ length: 11 }, (_, n) => place(`p${n}`, `Client ${String.fromCharCode(65 + n)}`, n === 9 ? { active: true } : {}));
@@ -211,7 +201,7 @@ it("past eight places, ⋯ opens every place, searchable; the place on screen st
   expect(shownPlaces(many).map((entry) => entry.id)).toEqual(["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p9"]);
   expect(shownPlaces(PLACES)).toEqual(PLACES);
   await mount(createElement(PlacesRail));
-  expect(host.querySelectorAll("[data-rail-place]")).toHaveLength(8);
+  expect(host.querySelectorAll("[data-place-tab]")).toHaveLength(8);
   await click(host.querySelector("[data-rail-more-button]"));
   const list = host.querySelector("[data-rail-more]")!;
   expect(list.querySelectorAll("li")).toHaveLength(11);
@@ -222,6 +212,9 @@ it("past eight places, ⋯ opens every place, searchable; the place on screen st
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect([...list.querySelectorAll("li")].map((row) => row.textContent)).toEqual(["CKClient K"]);
+  await compose(input, "Escape");
+  await compose(input, "Enter");
+  expect(workspaces.open).not.toHaveBeenCalled();
   await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
   expect(workspaces.open.mock.calls).toEqual([["p10"]]);
   expect(matchingPlaces(many, "zzz")).toEqual([]);
@@ -480,18 +473,16 @@ it("a server of the person's own that signed in: a small server mark, the offlin
     .toBe("Mac mini, your own server · on 0.1.118, 0.1.130 is out");
   rail = { places: servers, add: { cloud: true, link: true, address: false } };
   await mount(createElement(PlacesRail));
-  expect(host.querySelector('[data-rail-place="vps"] [data-rail-server]')).toBeTruthy();
-  expect(host.querySelector("[data-rail-update]"), "no reminder without a newer release").toBeNull();
-  expect(host.querySelector('[data-rail-place="home"] [data-rail-server]')).toBeNull();
-  const mini = host.querySelector('[data-rail-place="signed-in:s-mini"]')!;
+  expect(host.querySelector("[data-place-tab-dot]"), "no reminder without a newer release").toBeNull();
+  const mini = host.querySelector('[data-place-tab="signed-in:s-mini"]')!;
   expect(mini.querySelector("[data-rail-offline]")?.className).toContain("grayscale");
   expect(mini.getAttribute("aria-disabled")).toBe("true");
   expect(mini.getAttribute("title")).toContain("Only reachable on its own network");
   await click(mini);
   expect(document.querySelector("[data-place-add-sheet]")).toBeNull();
-  await click(host.querySelector('[data-rail-place="vps"]'));
+  await click(host.querySelector('[data-place-tab="vps"]'));
   expect(workspaces.open.mock.calls, "one saved by hand opens as it always did").toEqual([["vps"]]);
-  await click(host.querySelector('[data-rail-place="signed-in:s-render"]'));
+  await click(host.querySelector('[data-place-tab="signed-in:s-render"]'));
   expect(workspaces.open.mock.calls).toHaveLength(1);
   const connect = document.querySelector('[data-place-add="connect-server"]')!;
   expect(connect.textContent).toContain("Connect Render VPS");
@@ -505,7 +496,7 @@ it("where no pairing link can be pasted here, a signed-in server not connected y
   rail = { places: [place("home", "My Cloud", { active: true }), place("signed-in:s-render", "Render VPS", { kind: "server", opens: false, pairs: true, server: true })],
     add: { cloud: true, link: false, address: false } };
   await mount(createElement(PlacesRail));
-  const render = host.querySelector('[data-rail-place="signed-in:s-render"]')!;
+  const render = host.querySelector('[data-place-tab="signed-in:s-render"]')!;
   expect(render.getAttribute("aria-disabled")).toBe("true");
   await click(render);
   expect(document.querySelector("[data-place-add-sheet]")).toBeNull();
@@ -516,25 +507,22 @@ it("a server of the person's own on an older release than the newest has a quiet
     place("s-mini", "Mac mini", { kind: "server", server: true, update: { version: "0.1.118", latest: "0.1.130" } }),
     place("s-old", "Old box", { kind: "server", server: true, attention: true, update: { version: "0.1.100", latest: "0.1.130" } })], add: { cloud: true, link: true, address: false } };
   await mount(createElement(PlacesRail));
-  expect(host.querySelector('[data-rail-place="s-mini"] [data-rail-update]')).toBeTruthy();
-  expect(host.querySelector('[data-rail-place="s-mini"]')?.getAttribute("title")).toContain("on 0.1.118, 0.1.130 is out");
-  expect(host.querySelector('[data-rail-place="s-old"] [data-rail-update]')).toBeNull();
-  expect(host.querySelector('[data-rail-place="s-old"] [data-rail-dot]')).toBeTruthy();
+  expect(host.querySelector('[data-place-tab="s-mini"] [data-place-tab-dot]')).toBeTruthy();
+  expect(host.querySelector('[data-place-tab="s-mini"]')?.getAttribute("title")).toContain("on 0.1.118, 0.1.130 is out");
+  expect(host.querySelector('[data-place-tab="s-old"] [data-place-tab-dot]')?.className).toContain("bg-danger");
+  expect(host.querySelector('[data-place-tab="s-mini"] [data-place-tab-dot]')?.className).toContain("bg-accent");
 });
 
-it("the window's own rail: drawn at every width, 36px wide with small rounded tiles named on hover, and its sheets cover the window while open", async () => {
+it("keeps the tabs horizontal and returns to the strip once the add sheet closes", async () => {
   const expand = vi.fn(async () => {});
   Object.assign(window, { ogb: { workspaces, cloudAdd, rail: { expand, onSkin: () => () => {} } } });
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const nav = host.querySelector("[data-places-rail]")!;
-  expect(nav.className).toContain("flex h-full");
-  expect(nav.className.split(" "), "as thin as its tiles allow")
-    .toEqual(expect.arrayContaining(["w-9", "shrink-0", "flex-col", "items-center"]));
+  expect(nav.hasAttribute("data-rail-tabs")).toBe(true);
+  expect(nav.className).not.toContain("flex-col");
+  expect((nav as HTMLElement).style.height).toBe("40px");
   expect(nav.className, "never hidden on a narrow window").not.toContain("hidden");
-  expect(nav.textContent, "no name under the place on screen: its tile's ring marks it").toBe("MCCAACBCCO");
-  expect(host.querySelector('[data-rail-place="home"]')?.getAttribute("title")).toBe("My Cloud");
-  expect(host.querySelector('[data-rail-place="home"] span[style]')?.getAttribute("style")).toContain("width: 24px; height: 24px; border-radius: 7px");
-  expect(host.querySelector("[data-rail-add]")?.className).toContain("size-6 place-items-center rounded-[8px]");
+  expect(host.querySelector('[data-place-tab="home"]')?.getAttribute("title")).toBe("My Cloud");
   expect(expand.mock.calls.at(-1)).toEqual([false]);
   await click(host.querySelector("[data-rail-add]"));
   expect(expand.mock.calls.at(-1), "＋'s sheet covers the window").toEqual([true]);
@@ -563,13 +551,13 @@ it("a right-click on a circle opens its place's menu: its colour, saved by main 
     place("acme", "Acme", { kind: "team", color: "purple", paint: { swatch: "violet", locked: "member" } }),
   ], add: { cloud: false, link: true, address: false } };
   Object.assign(window, { ogb: { workspaces: { ...workspaces, recolor }, cloudAdd, rail: { expand, onSkin: () => () => {} } } });
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
   const menuOf = async (id: string) => {
-    await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await act(async () => { host.querySelector(`[data-place-tab="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     return host.querySelector(`[data-rail-menu="${id}"]`);
   };
-  expect(host.querySelector('[data-rail-place="local"] span[style]')?.getAttribute("style"), "This computer's circle wears its colour").toContain("var(--identity-teal)");
+  expect(host.querySelector('[data-place-tab="local"] span[style]')?.getAttribute("style"), "This computer's circle wears its colour").toContain("var(--identity-teal)");
   const own = await menuOf("local");
   expect([own?.getAttribute("aria-label"), own?.querySelector("[aria-checked='true']")?.getAttribute("data-swatch")]).toEqual(["This computer", "green"]);
   expect(own!.querySelector("[data-swatch='slate']")?.getAttribute("aria-label"), "the plain swatch says what it does").toBe("None");
@@ -601,14 +589,14 @@ it("a Cloud of the person's own that ended says so on its circle, and its menu o
     place("a", "Client A", { paint: { swatch: "green" } }),
   ], add: { cloud: false, link: false, address: false } };
   Object.assign(window, { ogb: { workspaces: { ...workspaces, remove }, cloudAdd, rail: { expand: vi.fn(async () => {}), onSkin: () => () => {} } } });
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
   const menuOf = async (id: string) => {
-    await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await act(async () => { host.querySelector(`[data-place-tab="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     return host.querySelector(`[data-rail-menu="${id}"]`);
   };
-  expect(host.querySelector('[data-rail-place="old"]')?.getAttribute("aria-label")).toBe("Old Cloud: ended, Cloud");
-  expect(host.querySelector('[data-rail-place="old"] [data-rail-ended]'), "dimmed, as a Cloud that isn't running").toBeTruthy();
+  expect(host.querySelector('[data-place-tab="old"]')?.getAttribute("aria-label")).toBe("Old Cloud: ended, Cloud");
+  expect(host.querySelector('[data-place-tab="old"] [data-rail-ended]'), "dimmed, as a Cloud that isn't running").toBeTruthy();
   expect((await menuOf("a"))?.querySelector("[data-rail-remove]"), "a running Cloud: no such choice").toBeNull();
   await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   const menu = await menuOf("old");
@@ -635,10 +623,10 @@ it("a server of the person's own that main offers as home: its menu asks first, 
     place("office", "Office", { kind: "server", paint: { swatch: null } }),
   ], add: { cloud: false, link: true, address: false } };
   Object.assign(window, { ogb: { workspaces: { ...workspaces, makeHome }, cloudAdd, rail: { expand: vi.fn(async () => {}), onSkin: () => () => {} } } });
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
   const menuOf = async (id: string) => {
-    await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await act(async () => { host.querySelector(`[data-place-tab="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     return host.querySelector(`[data-rail-menu="${id}"]`);
   };
   expect((await menuOf("office"))?.querySelector("[data-rail-make-home]"), "not offered: no such choice").toBeNull();
@@ -690,12 +678,12 @@ it("several accounts: a thin divider between groups, This computer first, and ea
   rail = { places: TWO_ACCOUNTS, add: { cloud: true, link: true, address: false } };
   await mount(createElement(PlacesRail));
   expect(host.querySelectorAll("[data-rail-divider]").length).toBe(4);
-  const items = [...host.querySelectorAll("nav li")].map((row) => [row.querySelector("[data-rail-divider]") !== null, row.querySelector("[data-rail-place]")?.getAttribute("data-rail-place")]);
+  const items = [...host.querySelectorAll("[data-place-tab]")].map(tab => [tab.previousElementSibling?.hasAttribute("data-rail-divider") ?? false, tab.getAttribute("data-place-tab")]);
   expect(items).toEqual([[false, "local"], [true, "a1"], [false, "a2"], [true, "b1"], [true, "account:c"], [true, "vps"]]);
-  expect(host.querySelector('[data-rail-place="a1"]')?.getAttribute("title")).toBe(`My Cloud · ${ALICE}`);
-  expect(host.querySelector('[data-rail-place="b1"]')?.getAttribute("title")).toBe(`My Cloud · ${BOB}`);
-  expect(host.querySelector('[data-rail-place="vps"]')?.getAttribute("title")).toBe("Office");
-  expect(host.querySelector('[data-rail-place="account:c"]')?.getAttribute("title")).toBe("carol@example.test");
+  expect(host.querySelector('[data-place-tab="a1"]')?.getAttribute("title")).toBe(`My Cloud · ${ALICE}`);
+  expect(host.querySelector('[data-place-tab="b1"]')?.getAttribute("title")).toBe(`My Cloud · ${BOB}`);
+  expect(host.querySelector('[data-place-tab="vps"]')?.getAttribute("title")).toBe("Office");
+  expect(host.querySelector('[data-place-tab="account:c"]')?.getAttribute("title")).toBe("carol@example.test");
 });
 
 it("a click on another account's place asks main by its id; a refusal shows the plain line, and nothing else moves", async () => {
@@ -703,7 +691,7 @@ it("a click on another account's place asks main by its id; a refusal shows the 
   Object.assign(window, { ogb: { workspaces, cloudAdd, accounts } });
   workspaces.open.mockResolvedValueOnce({ outcome: "moving" } as never);
   await mount(createElement(PlacesRail));
-  await click(host.querySelector('[data-rail-place="b1"]'));
+  await click(host.querySelector('[data-place-tab="b1"]'));
   await act(async () => { await Promise.resolve(); });
   expect(workspaces.open.mock.calls).toEqual([["b1"]]);
   expect(document.querySelector("[data-accounts-note]")?.textContent).toContain("moving to the Cloud");
@@ -716,8 +704,8 @@ it("a saved account whose sign-in ended: its tile says so, and a click opens the
   Object.assign(window, { ogb: { workspaces, cloudAdd, accounts } });
   workspaces.open.mockResolvedValueOnce({ outcome: "sign-in", email: BOB } as never);
   await mount(createElement(PlacesRail));
-  expect(host.querySelector('[data-rail-place="b1"]')?.getAttribute("title")).toBe(`My Cloud · ${BOB} · Sign in again`);
-  await click(host.querySelector('[data-rail-place="b1"]'));
+  expect(host.querySelector('[data-place-tab="b1"]')?.getAttribute("title")).toBe(`My Cloud · ${BOB} · Sign in again`);
+  await click(host.querySelector('[data-place-tab="b1"]'));
   await act(async () => { await Promise.resolve(); });
   expect((document.querySelector("#cloud-add-email") as HTMLInputElement | null)?.value).toBe(BOB);
 });
@@ -748,7 +736,7 @@ it("past eight, ⋯ keeps the groups, each under its address, and search finds a
 it("colours stay per Cloud, whichever account it belongs to", async () => {
   rail = { places: TWO_ACCOUNTS, add: { cloud: false, link: false, address: false } };
   await mount(createElement(PlacesRail));
-  const fill = (id: string) => (host.querySelector(`[data-rail-place="${id}"] [aria-hidden="true"][style]`) as HTMLElement | null)?.getAttribute("style");
+  const fill = (id: string) => (host.querySelector(`[data-place-tab="${id}"] [aria-hidden="true"][style]`) as HTMLElement | null)?.getAttribute("style");
   expect(fill("a1")).not.toEqual(fill("b1"));
 });
 
@@ -766,9 +754,8 @@ it("once My Cloud is home, This computer is a laptop circle that says what it is
   rail = { places: [mac, ...PLACES], add: { cloud: true, link: true, address: false } };
   Object.assign(window, { ogb: { workspaces, cloudAdd, platform: "darwin" } });
   await mount(createElement(PlacesRail));
-  const tile = host.querySelector('[data-rail-place="profile:default"]');
+  const tile = host.querySelector('[data-place-tab="profile:default"]');
   expect(tile?.getAttribute("aria-label")).toBe("This computer: a separate place on this computer, with its own bots. The bots on My Cloud stay there.");
-  expect(tile?.getAttribute("data-rail-kind")).toBe("computer");
   await click(tile);
   expect(workspaces.open.mock.calls).toEqual([["profile:default"]]);
   Object.assign(window, { ogb: { workspaces, cloudAdd, platform: "win32" } });
@@ -777,36 +764,29 @@ it("once My Cloud is home, This computer is a laptop circle that says what it is
   expect(placeLabel(place("local", "This computer", { kind: "computer" })), "before the move it is This computer, as ever").toBe("This computer");
 });
 
-it("a small cloud sits at the corner of every Cloud's tile, its own, a team's and another account's, and a screen reader hears Cloud; never on this computer, a workspace or a server", async () => {
+it("labels personal, team and other account cloud tabs for screen readers", async () => {
   const mac = place("profile:default", "This computer", { kind: "computer", profile: "default", paint: { swatch: null } });
   const work = place("profile:work", "Work", { kind: "computer", profile: "work", named: true, color: "teal", paint: { swatch: "green" } });
   rail = { places: [mac, work, PLACES[0]!, PLACES[2]!, PLACES[3]!, place("vps2", "Mini", { kind: "cloud", server: true }), place("acct:b", "b@example.test", { kind: "account" }),
     place("other", "Their Cloud", { group: "b", email: "b@example.test" })], add: { cloud: true, link: true, address: false } };
   Object.assign(window, { ogb: { workspaces, cloudAdd, platform: "darwin" } });
   await mount(createElement(PlacesRail));
-  const badged = [...host.querySelectorAll("[data-rail-place]")].filter((tile) => tile.querySelector("[data-rail-cloud]")).map((tile) => tile.getAttribute("data-rail-place"));
+  const badged = [...host.querySelectorAll("[data-place-tab]")].filter(tab => tab.getAttribute("aria-label")?.endsWith(", Cloud")).map(tab => tab.getAttribute("data-place-tab"));
   expect(badged.sort()).toEqual(["acme", "home", "other", "pending:c-b"].sort());
-  expect(host.querySelector('[data-rail-place="home"]')?.getAttribute("aria-label")).toBe("My Cloud, Cloud");
-  expect(host.querySelector('[data-rail-place="other"]')?.getAttribute("aria-label")).toBe("Their Cloud · b@example.test, Cloud");
-  expect(host.querySelector('[data-rail-place="home"]')?.getAttribute("title"), "the tooltip stays the place's own words").toBe("My Cloud");
-  expect(host.querySelector('[data-rail-place="profile:default"]')?.getAttribute("aria-label")).not.toContain("Cloud,");
-  expect(host.querySelector('[data-rail-place="profile:work"] [data-rail-local]'), "a named workspace: a laptop at its corner").toBeTruthy();
-  expect(host.querySelector('[data-rail-place="profile:work"]')?.textContent, "its initials, as a place with a name").toBe("W");
-  expect(host.querySelector('[data-rail-place="profile:work"]')?.getAttribute("aria-label")).toBe("Work: a separate place on this computer, with its own bots");
-  expect(host.querySelector('[data-rail-place="profile:default"] [data-rail-local]'), "This computer is the laptop itself").toBeNull();
-  expect(host.querySelector('[data-rail-place="vps2"] [data-rail-server]'), "a server of the person's own keeps its server mark").toBeTruthy();
-  const badge = host.querySelector('[data-rail-place="home"] [data-rail-cloud]')!;
-  expect(badge.getAttribute("class")).toContain("border-(--rail-surface)");
-  expect(badge.getAttribute("aria-hidden")).toBe("true");
+  expect(host.querySelector('[data-place-tab="home"]')?.getAttribute("aria-label")).toBe("My Cloud, Cloud");
+  expect(host.querySelector('[data-place-tab="other"]')?.getAttribute("aria-label")).toBe("Their Cloud · b@example.test, Cloud");
+  expect(host.querySelector('[data-place-tab="home"]')?.getAttribute("title"), "the tooltip stays the place's own words").toBe("My Cloud");
+  expect(host.querySelector('[data-place-tab="profile:default"]')?.getAttribute("aria-label")).not.toContain("Cloud,");
+  expect(host.querySelector('[data-place-tab="profile:work"]')?.getAttribute("aria-label")).toBe("Work: a separate place on this computer, with its own bots");
 });
 
 it("a workspace that opens once a bot in the one running finishes: a waiting ring, and its tooltip says so", async () => {
   rail = { places: [place("local", "This computer", { kind: "computer", settling: "" }), place("profile:work", "Work", { kind: "computer", profile: "work", named: true, active: true, settling: "Scout" })],
     add: { cloud: false, link: false, address: false, local: true } };
   await mount(createElement(PlacesRail));
-  expect(host.querySelector('[data-rail-place="profile:work"]')?.getAttribute("aria-label")).toBe("Work opens once Scout finishes");
-  expect(host.querySelector('[data-rail-place="profile:work"] [data-rail-ring]')?.getAttribute("data-rail-ring")).toBe("waiting");
-  expect(host.querySelector('[data-rail-place="local"]')?.getAttribute("aria-label")).toBe("This computer opens once the work there finishes");
+  expect(host.querySelector('[data-place-tab="profile:work"]')?.getAttribute("aria-label")).toBe("Work opens once Scout finishes");
+  expect(host.querySelector('[data-place-tab="profile:work"] [data-place-tab-busy]')).toBeTruthy();
+  expect(host.querySelector('[data-place-tab="local"]')?.getAttribute("aria-label")).toBe("This computer opens once the work there finishes");
 });
 
 it("＋ offers a new workspace on this computer first, to Cloud owners too: a name (Work, then Personal, then Workspace 2) and a colour no place has, then main makes and opens it", async () => {
@@ -873,10 +853,10 @@ it("a workspace's menu: Rename (Enter saves, Escape leaves it), its colour, and 
   rail = { places: [place("profile:default", "This computer", { kind: "computer", profile: "default", paint: { swatch: null } }),
     place("profile:work", "Work", { kind: "computer", profile: "work", named: true, active: true, paint: { swatch: "green" } }), ...PLACES], add: { cloud: true, link: true, address: false, local: true } };
   Object.assign(window, { ogb: { workspaces: { ...workspaces, local: { create: vi.fn(), edit, remove } }, cloudAdd, platform: "darwin", rail: { expand: vi.fn(async () => {}), onSkin: () => () => {} } } });
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
   const menuOf = async (id: string) => {
-    await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await act(async () => { host.querySelector(`[data-place-tab="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     return host.querySelector(`[data-rail-menu="${id}"]`)!;
   };
   let menu = await menuOf("profile:work");
@@ -886,6 +866,8 @@ it("a workspace's menu: Rename (Enter saves, Escape leaves it), its colour, and 
   const field = menu.querySelector<HTMLInputElement>("[data-rail-rename-form] input")!;
   expect(field.value).toBe("Work");
   await type(field, "Office");
+  await compose(field, "Escape");
+  expect(field.value).toBe("Office");
   await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(menu.querySelector("[data-rail-rename-form]"), "Escape leaves the name as it was").toBeNull();
   expect(host.querySelector("[data-rail-menu]"), "and the menu stays").toBeTruthy();
@@ -934,10 +916,10 @@ it("two quick clicks: the place still marked can be clicked to stay, so the last
   rail = { places: [place("profile:default", "This computer", { kind: "computer", profile: "default" }), place("profile:work", "Work", { kind: "computer", profile: "work", named: true, active: true }), ...PLACES.slice(1)],
     add: { cloud: false, link: false, address: false } };
   await mount(createElement(PlacesRail));
-  await click(host.querySelector('[data-rail-place="profile:work"]'));
+  await click(host.querySelector('[data-place-tab="profile:work"]'));
   expect(workspaces.open, "the place on screen: nothing to open").not.toHaveBeenCalled();
-  await click(host.querySelector('[data-rail-place="profile:default"]'));
-  await click(host.querySelector('[data-rail-place="profile:work"]'));
+  await click(host.querySelector('[data-place-tab="profile:default"]'));
+  await click(host.querySelector('[data-place-tab="profile:work"]'));
   expect(workspaces.open.mock.calls).toEqual([["profile:default"], ["profile:work"]]);
 });
 
@@ -948,10 +930,10 @@ it("a server saved by hand: its menu offers Rename, saved by main on this comput
     place("vps", "ubuntu-lan", { kind: "server", renames: true, removable: true, forget: true, paint: { swatch: null } }),
   ], add: { cloud: false, link: true, address: false } };
   Object.assign(window, { ogb: { workspaces: { ...workspaces, rename }, cloudAdd, rail: { expand: vi.fn(async () => {}), onSkin: () => () => {} } } });
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
   const menuOf = async (id: string) => {
-    await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await act(async () => { host.querySelector(`[data-place-tab="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     return host.querySelector(`[data-rail-menu="${id}"]`)!;
   };
   expect((await menuOf("home")).querySelector("[data-rail-rename]"), "a Cloud keeps the name its Admin gives it").toBeNull();
@@ -983,9 +965,9 @@ it("Show bots together: one checkable row in the menu of This computer, the work
     place("acme", "Acme", { kind: "team", paint: { swatch: null } }),
   ], add: { cloud: false, link: true, address: false } };
   Object.assign(window, { ogb: { workspaces: { ...workspaces, together }, cloudAdd, rail: { expand, onSkin: () => () => {} } } });
-  await mount(createElement(PlacesRail, { chrome: true }));
+  await mount(createElement(PlacesRail));
   const menuOf = async (id: string) => {
-    await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await act(async () => { host.querySelector(`[data-place-tab="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     return host.querySelector(`[data-rail-menu="${id}"]`);
   };
   const mine = await menuOf("local");

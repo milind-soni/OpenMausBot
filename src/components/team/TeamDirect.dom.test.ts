@@ -16,15 +16,15 @@ vi.mock("../DesktopCapabilities", async (original) => ({
   useDesktopCapabilities: () => ({ capabilities: { host: { packaged: true, platform: "other" } }, ready: true }),
 }));
 
-const server = vi.hoisted(() => ({ messages: [] as Array<{ id: number; mine: boolean; text: string; at: number }>, sends: 200, reads: 200, posts: [] as unknown[] }));
+const server = vi.hoisted(() => ({ messages: [] as import("../../../shared/direct-messages").DirectMessage[], sends: 200, reads: 200, posts: [] as unknown[] }));
 const bob = { email: "bob@acme.test", name: "Bob Chen", role: "member" };
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 await TeamDirect.preload();
 let root: Root, host: HTMLDivElement;
 const dispatch = vi.fn();
-const draw = async (teamLayout = true, directPeer: string | undefined = bob.email) => {
-  const state = { ...initialState, connected: true, activeView: "direct", directPeer, config: { team: { id: "acme", name: "Acme" }, features: { teamLayout } } } as unknown as AppState;
+const draw = async (teamLayout = true, directPeer: string | undefined = bob.email, extra: Partial<AppState> = {}) => {
+  const state = { ...initialState, connected: true, activeView: "direct", directPeer, config: { team: { id: "acme", name: "Acme" }, features: { teamLayout } }, ...extra } as unknown as AppState;
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => { root.render(createElement(BotEditorStore, { value, children: [createElement(DirectMessages, { key: "d", teamId: "acme", active: true }), createElement(Dot, { key: "dot" })] })); });
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
@@ -45,6 +45,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (!url.includes("/api/team/direct")) return answer(404, {});
+    if (url.includes("&file=")) return answer(404, {});
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as { text?: string };
       server.posts.push(body);
@@ -75,6 +76,13 @@ describe("a conversation with a teammate", () => {
     expect(q("[data-direct-empty]")).toBeNull();
     expect(q("[data-direct-peer]")).toBeNull();
   });
+  it("offers private files on demand and shows a retry if access has ended", async () => {
+    server.messages = [{ id: 2, mine: false, text: "📎 plan.pdf", at: 1000, attachment: { name: "plan.pdf", bytes: 3 } }];
+    await draw();
+    expect(q("[data-direct-file]")?.textContent).toBe("plan.pdf");
+    await press("[data-direct-file]");
+    expect(q("[data-direct-file]")?.textContent).toBe("plan.pdf · Try again");
+  });
   it("opens the first time with one sentence", async () => {
     await draw();
     expect(q("[data-direct-empty]")!.textContent).toBe("Say hello to Bob Chen. Only you two can see this in the app.");
@@ -83,6 +91,14 @@ describe("a conversation with a teammate", () => {
     setDirectChats([{ email: bob.email, at: 1, unread: true, preview: "hi" } as never]);
     await draw();
     expect(q("[data-dot]")!.dataset.dot).toBe("false");
+  });
+  it.each([true, false])("behind the Skills window it is read only once the window is closed (team layout: %s)", async (teamLayout) => {
+    server.messages = [{ id: 7, mine: false, text: "Can you send the deck?", at: 1_000 }];
+    await draw(teamLayout, bob.email, { skillsFinder: {} });
+    expect(host.textContent).toContain("Can you send the deck?");
+    expect(server.posts).toEqual([]);
+    await draw(teamLayout);
+    expect(server.posts).toEqual([{ peer: bob.email, through: 7 }]);
   });
   it("sends what was written, and offers no Send before that", async () => {
     await draw();

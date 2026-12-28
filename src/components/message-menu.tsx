@@ -1,11 +1,13 @@
 import { inboxIsChat, openInboxWork } from "@/state/inbox";
 import { useStoreSelector } from "@/state/store-select";
-import { Share, BookmarkPlus, CircleCheck, Code, Copy, Download, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
+import { Bell, Share, BookmarkPlus, CircleCheck, Code, Copy, Download, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
+import { ChangeAlertContext } from "./routines/ChangeAlerts";
+import { changeSources } from "@/lib/change-alert";
 import { copyText } from "@/lib/copy-text";
 import { downloadMarkdownTranscript, formatReplyMarkdown, replyFilename } from "@/lib/export-transcript";
 import { t } from "@/lib/i18n";
 import { isLiveReply } from "@/state/live-reply";
-import { useContext } from "react";
+import { createContext, useContext } from "react";
 import type { ConfigStatus, Group, Message, useStore } from "@/state/store";
 import { ACTION_ICON, type MessageMenuItem } from "@/components/MessageActions";
 import { useSpeakAction } from "@/components/SpeakButton";
@@ -23,6 +25,8 @@ export function shareWorkItems(team: boolean, text: string, groupId?: string): M
   return team && text.trim() ? [{ key: "team-work", icon: <Icon {...ACTION_ICON} />, label: t(assigns ? "home.assign" : "home.share"),
     onSelect: () => openInboxWork({ text, groupId }) }] : [];
 }
+
+export const QuickActionsInMenuContext = createContext(false);
 
 export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem[] {
   return [
@@ -74,6 +78,7 @@ export function useBotMessageMenu({
   tts,
   localVoice,
   canSpeak,
+  canWatch,
   viewRaw,
   onToggleRaw,
   onRegenerate,
@@ -90,6 +95,7 @@ export function useBotMessageMenu({
   tts: ConfigStatus["tts"];
   localVoice: boolean;
   canSpeak: boolean;
+  canWatch?: boolean;
   viewRaw: boolean;
   onToggleRaw: () => void;
   onRegenerate?: () => void;
@@ -97,6 +103,7 @@ export function useBotMessageMenu({
   reply?: { author: string; at: number };
 }): MessageMenuItem[] {
   const speak = useSpeakAction({ text, botId, messageId, voiceId, playbackRate, tts, localVoice });
+  const watch = useContext(ChangeAlertContext);
   const teamMemory = useTeamMemoryItem(text, messageId, botId, threadId);
   const items: MessageMenuItem[] = [];
   // Once a voice is set up, Read this aloud is its own button in the hover bar; the menu keeps only the setup hint.
@@ -120,7 +127,16 @@ export function useBotMessageMenu({
     });
   }
   if (reply && text.trim() && !isLiveReply({ id: messageId })) {
+    if (watch && botId && threadId && canWatch && !messageId.startsWith("optimistic-")) {
+      const sources = changeSources(text);
+      if (sources.length) items.push({ key: "watch", icon: <Bell {...ACTION_ICON} />, label: t("changeAlert.menu"), onSelect: () => watch(sources) });
+    }
     items.push({
+      key: "share-result",
+      icon: <Share {...ACTION_ICON} />,
+      label: t("result.share"),
+      onSelect: () => openConversationDialog({ kind: "result", messageId, text }),
+    }, {
       key: "download",
       icon: <Download {...ACTION_ICON} />,
       label: t("chat.export.download"),

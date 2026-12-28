@@ -4,10 +4,12 @@ import { dirname, join } from "node:path";
 import { CLAUDE_IMAGE_LIMIT, FOLD_BACKUP_SUFFIX, transcriptPath } from "./claude-transcript-images.ts";
 import { describe, expect, it, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { recordEvents } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS } from "./claude-background.ts";
 import { ClaudeDriver } from "./claude.ts";
 import * as localInject from "./local-inject.ts";
+import * as procs from "../procs.ts";
 import { askAnswers, fakeAsks, useClaudeTurns } from "../testing/claude-driver-turns.ts";
 describe("ClaudeDriver turns (fake CLI)", () => {
   const fx = useClaudeTurns();
@@ -83,8 +85,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
         ...(images ? { images: Array.from({ length: images }, () => ({ path: imagePath, mime: "image/png", bytes: 4 })) } : {}) });
       await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === sent.turnId);
     };
-    const closes = () => readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").split("\n").filter(Boolean)
-      .map((line) => { try { return JSON.parse(line).msg?.close; } catch { return undefined; } }).filter(Boolean);
+    const closes = async () => {
+      await flushNativeLog(threadId);
+      return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").split("\n").filter(Boolean)
+        .map((line) => { try { return JSON.parse(line).msg?.close; } catch { return undefined; } }).filter(Boolean);
+    };
     return { file, write, turn, closes };
   };
 
@@ -93,12 +98,12 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     t.write(19);
     // 19 held + none new: still the warm process
     await t.turn("two");
-    expect(t.closes()).toEqual([]);
+    expect(await t.closes()).toEqual([]);
     // 16 held + 5 new: over, so a fresh process resumes a transcript that leaves room for this turn's own
     t.write(16);
     const before = readFileSync(t.file, "utf8");
     await t.turn("three", 5);
-    expect(t.closes()).toEqual(["images over the request limit"]);
+    expect(await t.closes()).toEqual(["images over the request limit"]);
     const kept = readFileSync(t.file, "utf8");
     expect(kept.split('"type":"image"').length - 1).toBe(CLAUDE_IMAGE_LIMIT - 5);
     // the transcript as it was stays beside it
@@ -110,7 +115,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     t.write(25);
     const before = readFileSync(t.file);
     await t.turn("two", 5);
-    expect(t.closes()).toEqual([]);
+    expect(await t.closes()).toEqual([]);
     expect(readFileSync(t.file).equals(before)).toBe(true);
     expect(existsSync(`${t.file}${FOLD_BACKUP_SUFFIX}`)).toBe(false);
   }, 20_000);
@@ -230,6 +235,30 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(done).toMatchObject({ ok: false, stopReason: "exit_before_result" });
     const error = fx.recorder.events.find((e) => e.type === "runtime.error")!;
     expect(error.message).toContain("simulated crash");
+  });
+
+  it("redacts credential-shaped text from the stderr shown when the CLI exits before result", async () => {
+    const token = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    const realSpawnCli = procs.spawnCli;
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation((...args: Parameters<typeof procs.spawnCli>) => {
+      const child = realSpawnCli(...args);
+      child.stderr.on("data", (c: Buffer) => {
+        if (c.toString().includes("simulated crash")) child.stderr.emit("data", Buffer.from(` webhook signing secret whsec_${"A".repeat(32)} api key ${token}`));
+      });
+      return child;
+    });
+    try {
+      await fx.create("exit-early");
+      await fx.instance.adapter.sendTurn({ threadId: "t-crash-redact", text: "go" });
+      const done = await fx.recorder.until((e) => e.type === "turn.completed");
+      expect(done).toMatchObject({ ok: false, stopReason: "exit_before_result" });
+      const error = fx.recorder.events.find((e) => e.type === "runtime.error")!;
+      expect(error.message).toContain("simulated crash");
+      expect(error.message).not.toContain(token);
+      expect(error.message).not.toContain(`whsec_${"A".repeat(32)}`);
+    } finally {
+      spawnSpy.mockRestore();
+    }
   });
 
   it.skipIf(process.platform === "win32")("reports a CLI signal after streaming without resending the turn", async () => {

@@ -24,6 +24,27 @@ it("refuses in-flight requests and turns, gates new work, and unlocks on failure
   expect(resumes).toBe(1);
 });
 
+it("runs while a request only waits, and refuses it afterwards like a new one when a restore began meanwhile", async () => {
+  const gate = new WorkspaceBackupMaintenance(), release = gate.request();
+  const hooks = { idle: () => true, pause: () => {}, resume: () => {}, flush: async () => {} };
+  let over = () => {};
+  const wait = () => gate.aside(() => new Promise<void>((resolve) => { over = resolve; }));
+  const first = wait();
+  await expect(gate.run(async () => "copied", hooks)).resolves.toBe("copied");
+  over();
+  await first;
+  await expect(gate.run(async () => "copied", hooks), "it is being answered now").rejects.toMatchObject({ status: 409 });
+  await expect(gate.aside(async () => { throw new Error("unreadable"); })).rejects.toThrow("unreadable");
+  await expect(gate.run(async () => "copied", hooks), "nor after a wait that failed").rejects.toMatchObject({ status: 409 });
+
+  const second = wait();
+  await gate.run(async () => {}, hooks, true);
+  over();
+  await expect(second).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/restart/) });
+  release();
+  expect((gate as unknown as { requests: number }).requests).toBe(0);
+});
+
 it("tells a refusal's reasons with a code, beside the English older clients show", async () => {
   const gate = new WorkspaceBackupMaintenance();
   const noop = { pause: () => {}, resume: () => {}, flush: async () => {} };

@@ -112,6 +112,11 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
   const stats = { tokens: 0, forwarded: 0, refused: 0 };
   const sockets = new Set<Socket>();
   const sseEndpoints = new WeakMap<BrokerGrant, Map<string, URL>>();
+  const endpointsOf = (grant: BrokerGrant): Map<string, URL> => {
+    const held = sseEndpoints.get(grant) ?? new Map<string, URL>();
+    sseEndpoints.set(grant, held);
+    return held;
+  };
   const sweep = () => {
     const at = now();
     for (const [key, stored] of tokens) if (stored.expiresAt <= at) tokens.delete(key);
@@ -153,7 +158,7 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
       return verdict.grant.serve({ req, res, path, query, prefix, ...(requestFn ? { request: requestFn } : {}) });
     }
     serveBrokerGrant({
-      req, res, grant: verdict.grant, grantName: grant, path, query, prefix, sseEndpoints,
+      req, res, grant: verdict.grant, grantName: grant, path, query, prefix, sseEndpoints: endpointsOf(verdict.grant),
       ...(requestFn ? { request: requestFn } : {}),
       onForwarded: () => { stats.forwarded += 1; },
       onRefused: () => { stats.refused += 1; },

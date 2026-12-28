@@ -1,4 +1,6 @@
 {
+  "server.routines.personalReset": "Team Cloud erkennt nicht, wann dein persönliches Claude-Limit zurückgesetzt wird. Wähle eine Uhrzeit.",
+  "settings.remoteShortcut.unavailable": "Bei dieser Verbindung kannst du das Tastenkürzel auf diesem Mac nicht ändern.",
   "native.update.restartDeferred": "Neustart pausiert. Warte, bis die Chats fertig sind, bevor du die App für einen neuen Versuch neu startest.",
   "serverError.secret.conversationOwnerOnly": "Dieses Konto darf dieses Geheimnis nicht eingeben. Melde dich mit dem Konto an, an das die Anfrage gerichtet ist. Füge niemals Geheimnisse in den Chat ein.",
   "native.voice.missing": "Diktat gestoppt. Aktiviere in den Einstellungen den erweiterten Modus. Wähle dann in den Spracheinstellungen eine andere Erkennung.",
@@ -756,6 +758,7 @@
   "customers.backup": "Letztes Backup ihres Verlaufs: {when}.",
   "customers.noBackup": "Von ihrem Verlauf gibt es noch kein Backup.",
   "customers.locked.run": "Du kannst alles ansehen, aber nichts ändern. Um Kunden zu ändern, führe das auf dem Server aus und öffne den Link in diesem Browser:",
+  "customers.locked.runApp": "Du kannst alles ansehen, aber nichts ändern. Um Kunden zu ändern, führe das auf dem Server aus und füge den Link unter ＋ → „{action}“ ein:",
   "customers.locked.copy": "Befehl kopieren",
   "customers.locked.origin": "Du kannst alles ansehen, aber nichts ändern. Ändern kannst du es unter",
   "customers.locked.originRun": "Um dich dort anzumelden, führe das auf dem Server aus und öffne den Link mit der Aufschrift „SDK customers“:",
@@ -5423,7 +5426,7 @@
   "githubSignIn.source.token": "Nutzt ein eingefügtes Token",
   "githubSignIn.orgs": "Organisationen: {orgs}",
   "githubSignIn.manage": "Auf GitHub verwalten",
-  "githubSignIn.cliReason": "Das ist die Anmeldung deines eigenen GitHub CLI. Melde dich im Terminal mit gh auth logout davon ab.",
+  "githubSignIn.cliReason": "Das ist die Anmeldung deines eigenen GitHub CLI. Melde dich im Terminal mit gh auth logout davon ab. Ein Bot, der gh ausführt, muss sich möglicherweise separat anmelden.",
   "githubSignIn.invalid": "Die GitHub-Anmeldung funktioniert nicht mehr. Bots können erst wieder pushen, wenn du neu verbindest.",
   "githubSignIn.refused": "Hier kann keine neue GitHub-Anmeldung starten.",
   "githubSignIn.pasteInstead": "Stattdessen ein Token einfügen",
