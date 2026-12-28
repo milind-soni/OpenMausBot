@@ -393,7 +393,7 @@ const Bubble = memo(function Bubble({
               {!tabled && gallery}
             </MessageBoundary>
           )}
-          {teaching==="why" && canReact && <ResultEvidence key={message.id} threadId={threadId} messageId={message.id} onClose={()=>setTeaching(undefined)}/>}{teaching==="teach" && canReact && <TeachResult key={message.id} origin={{kind:"message",botId,threadId,messageId:message.id}} answer={text} onClose={()=>setTeaching(undefined)} />}
+          {teaching==="why" && canReact && <ResultEvidence key={message.id} {...(message.automation ? {routineId:message.automation.routineId,runId:message.automation.runId} : {threadId,messageId:message.id})} onClose={()=>setTeaching(undefined)}/>}{teaching==="teach" && canReact && <TeachResult key={message.id} origin={{kind:"message",botId,threadId,messageId:message.id}} answer={text} onClose={()=>setTeaching(undefined)} />}
         </div>
         {!tabled && botActions}
         {!timeBelow && (user || shell) && <span data-message-time-side

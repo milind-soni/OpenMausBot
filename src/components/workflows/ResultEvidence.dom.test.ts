@@ -27,3 +27,14 @@ it("suppresses details after access loss",async()=>{
   await show();
   expect(node.textContent).not.toContain("private");
 });
+
+it("opens the exact version behind a report copy",async()=>{
+  api.mockResolvedValue({id:"job",results:[{runId:"old",evidence:{revision:2,status:"available",rule:{doThis:"old rule"}}},{runId:"new",evidence:{revision:3,status:"available",rule:{doThis:"wrong rule"}}}]});
+  root=createRoot(node);
+  await act(async()=>root.render(createElement(ResultEvidence,{routineId:"daily",runId:"old"})));
+  await act(async()=>node.querySelector("button")!.click());
+  const version=[...node.querySelectorAll("button")].find(button=>button.textContent==="Version 2");
+  await act(async()=>version!.click());
+  expect(node.textContent).toContain("old rule");
+  expect(node.textContent).not.toContain("wrong rule");
+});
