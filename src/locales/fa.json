@@ -2717,7 +2717,7 @@
   "githubSignIn.source.token": "با توکنی که چسباندید",
   "githubSignIn.orgs": "سازمان‌ها: {orgs}",
   "githubSignIn.manage": "مدیریت در GitHub",
-  "githubSignIn.cliReason": "این ورود GitHub CLI خود شماست. رباتی که gh را اجرا می‌کند ممکن است به ورود جداگانه نیاز داشته باشد. برای خروج از آن، در ترمینال gh auth logout را اجرا کنید.",
+  "githubSignIn.cliReason": "این ورود GitHub CLI خود شماست. برای خروج از آن، در ترمینال gh auth logout را اجرا کنید. رباتی که gh را اجرا می‌کند ممکن است به ورود جداگانه نیاز داشته باشد.",
   "githubSignIn.invalid": "ورود به GitHub دیگر کار نمی‌کند. تا دوباره متصل نشوید، ربات‌ها نمی‌توانند push کنند.",
   "githubSignIn.refused": "ورود جدید به GitHub اینجا نمی‌تواند شروع شود.",
   "githubSignIn.pasteInstead": "به‌جای آن یک توکن بچسبانید",

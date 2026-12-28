@@ -13214,7 +13214,7 @@
   "githubSignIn.source.token": "ใช้ token ที่คุณวาง",
   "githubSignIn.orgs": "องค์กร: {orgs}",
   "githubSignIn.manage": "จัดการบน GitHub",
-  "githubSignIn.cliReason": "นี่คือการลงชื่อเข้าใช้ GitHub CLI ของคุณเอง บอตที่เรียกใช้ gh อาจต้องลงชื่อเข้าใช้แยกต่างหาก ออกจากระบบในเทอร์มินัลด้วย gh auth logout",
+  "githubSignIn.cliReason": "นี่คือการลงชื่อเข้าใช้ GitHub CLI ของคุณเอง ออกจากระบบในเทอร์มินัลด้วย gh auth logout บอทที่เรียกใช้ gh อาจต้องลงชื่อเข้าใช้แยกต่างหาก",
   "githubSignIn.invalid": "การลงชื่อเข้าใช้ GitHub ใช้ไม่ได้แล้ว บอทจะ push ไม่ได้จนกว่าคุณจะเชื่อมต่ออีกครั้ง",
   "githubSignIn.refused": "เริ่มการลงชื่อเข้าใช้ GitHub ใหม่ที่นี่ไม่ได้",
   "githubSignIn.pasteInstead": "วาง token แทน",

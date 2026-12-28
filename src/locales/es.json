@@ -7704,7 +7704,7 @@
   "githubSignIn.source.token": "Usa un token que pegaste",
   "githubSignIn.orgs": "Organizaciones: {orgs}",
   "githubSignIn.manage": "Gestionar en GitHub",
-  "githubSignIn.cliReason": "Es la sesión de tu propio GitHub CLI. Un bot que ejecute gh podría necesitar iniciar sesión por separado. Ciérrala en tu terminal con gh auth logout.",
+  "githubSignIn.cliReason": "Es la sesión de tu propio GitHub CLI. Ciérrala en tu terminal con gh auth logout. Un bot que ejecute gh podría necesitar iniciar sesión por separado.",
   "githubSignIn.invalid": "El inicio de sesión en GitHub dejó de funcionar. Los bots no pueden subir cambios hasta que vuelvas a conectar.",
   "githubSignIn.refused": "Aquí no se puede iniciar una nueva sesión de GitHub.",
   "githubSignIn.pasteInstead": "Pegar un token",

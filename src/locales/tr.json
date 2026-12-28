@@ -12965,7 +12965,7 @@
   "githubSignIn.source.token": "Yapıştırdığınız token kullanılıyor",
   "githubSignIn.orgs": "Kuruluşlar: {orgs}",
   "githubSignIn.manage": "GitHub'da yönet",
-  "githubSignIn.cliReason": "Bu, kendi GitHub CLI oturumunuz. gh çalıştıran bir botun ayrıca oturum açması gerekebilir. Terminalinizde gh auth logout ile oturumu kapatın.",
+  "githubSignIn.cliReason": "Bu, kendi GitHub CLI oturumunuz. Terminalinizde gh auth logout ile oturumu kapatın. gh çalıştıran bir botun ayrıca oturum açması gerekebilir.",
   "githubSignIn.invalid": "GitHub oturumu artık çalışmıyor. Yeniden bağlanana kadar botlar gönderim yapamaz.",
   "githubSignIn.refused": "Burada yeni bir GitHub oturumu başlatılamıyor.",
   "githubSignIn.pasteInstead": "Bunun yerine token yapıştır",

@@ -13536,7 +13536,7 @@
   "githubSignIn.source.token": "貼り付けたトークンを使用",
   "githubSignIn.orgs": "組織: {orgs}",
   "githubSignIn.manage": "GitHub で管理",
-  "githubSignIn.cliReason": "これはあなた自身の GitHub CLI のサインインです。gh を実行するボットには別途サインインが必要な場合があります。ターミナルで gh auth logout を実行してサインアウトしてください。",
+  "githubSignIn.cliReason": "これはあなた自身の GitHub CLI のサインインです。ターミナルで gh auth logout を実行してサインアウトしてください。gh を実行するボットには別途サインインが必要な場合があります。",
   "githubSignIn.invalid": "GitHub のサインインが無効になりました。もう一度接続するまで、ボットはプッシュできません。",
   "githubSignIn.refused": "ここでは新しい GitHub サインインを開始できません。",
   "githubSignIn.pasteInstead": "代わりにトークンを貼り付ける",

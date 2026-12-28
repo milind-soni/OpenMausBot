@@ -5425,7 +5425,7 @@
   "githubSignIn.source.token": "Nutzt ein eingefügtes Token",
   "githubSignIn.orgs": "Organisationen: {orgs}",
   "githubSignIn.manage": "Auf GitHub verwalten",
-  "githubSignIn.cliReason": "Das ist die Anmeldung deines eigenen GitHub CLI. Ein Bot, der gh ausführt, muss sich möglicherweise separat anmelden. Melde dich im Terminal mit gh auth logout davon ab.",
+  "githubSignIn.cliReason": "Das ist die Anmeldung deines eigenen GitHub CLI. Melde dich im Terminal mit gh auth logout davon ab. Ein Bot, der gh ausführt, muss sich möglicherweise separat anmelden.",
   "githubSignIn.invalid": "Die GitHub-Anmeldung funktioniert nicht mehr. Bots können erst wieder pushen, wenn du neu verbindest.",
   "githubSignIn.refused": "Hier kann keine neue GitHub-Anmeldung starten.",
   "githubSignIn.pasteInstead": "Stattdessen ein Token einfügen",

@@ -11034,7 +11034,7 @@
   "githubSignIn.source.token": "使用你貼上的權杖",
   "githubSignIn.orgs": "組織：{orgs}",
   "githubSignIn.manage": "在 GitHub 上管理",
-  "githubSignIn.cliReason": "這是你自己的 GitHub CLI 登入。執行 gh 的機器人可能需要另外登入。請在終端機執行 gh auth logout 登出。",
+  "githubSignIn.cliReason": "這是你自己的 GitHub CLI 登入。請在終端機執行 gh auth logout 登出。執行 gh 的機器人可能需要另外登入。",
   "githubSignIn.invalid": "GitHub 登入已失效。重新連線之前，機器人無法推送。",
   "githubSignIn.refused": "無法在此處開始新的 GitHub 登入。",
   "githubSignIn.pasteInstead": "改為貼上權杖",
