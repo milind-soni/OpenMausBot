@@ -2,7 +2,6 @@
 // calendars there), reads the events in a time range, and adds or changes an event. The Apple ID and app-specific password go only to https
 // addresses on icloud.com; every request reaches public addresses only (publicFetch).
 import { randomUUID } from "node:crypto";
-import { ProxyAgent, request as proxyRequest } from "undici";
 import { publicFetch } from "../host/routine-script-fetch.ts";
 import { editEvent, type ICalChanges, type ICalEvent, type ICalNewEvent, parseEvents, utcStamp, writeEvent } from "./ical.ts";
 import { childNamed, childrenNamed, encodeXml, parseXml, type XmlNode } from "./xml.ts";
@@ -63,6 +62,7 @@ const proxyHeaders = (headers: Record<string, string>, names: readonly string[])
 /** Sends only this connector's request through an explicit proxy. `publicFetch` deliberately remains unchanged for
  * routine scripts: the proxy is an iCloud-specific escape hatch, not a way to bypass their address policy. */
 async function throughProxy(input: CalDavRequest, proxyUrl: string, redirects: { redirectRefusal(next: URL): string | null }): Promise<{ status: number; body: string }> {
+  const { ProxyAgent, request: proxyRequest } = await import("undici");
   const dispatcher = new ProxyAgent(proxyUrl);
   let url = new URL(input.url);
   let method = input.method;
