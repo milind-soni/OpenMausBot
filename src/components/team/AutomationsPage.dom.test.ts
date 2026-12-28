@@ -125,9 +125,9 @@ describe("the list", () => {
     expect(row("mine").textContent).toContain("You can't run this now.");
     expect(row("other").textContent).not.toContain("You can't");
   });
-  it("offers the offline example and keeps a single new automation action when empty", async () => {
+  it("offers a sample, team import and a single new automation action when empty", async () => {
     await draw([]);
-    expect([...host.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Try Lead shortlist", "New automation"]);
+    expect([...host.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Try Lead shortlist", "Import a team draft", "New automation"]);
     expect(host.querySelector("[data-list-empty] p")).not.toBeNull();
   });
   it("waits for the schedules before it shows anything, and says when they didn't load", async () => {
