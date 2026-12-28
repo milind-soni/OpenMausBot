@@ -19,7 +19,7 @@
   "quality.refresh": "Reload review settings",
   "quality.apply": "Apply to future results",
   "quality.always": "Always check",
-  "quality.pilot": "Eligibility requires 30 independent reviews, at least 95% accepted on the first pass, and no serious errors.",
+  "quality.pilot": "The pilot covers private, read-only classification steps with 30 independent reviews, at least 95% accepted on the first pass, and no serious errors.",
   "portable.testSaved": "Test saved draft",
   "portable.pass": "Sample checks passed",
   "portable.checkFailed": "Review the draft before continuing",

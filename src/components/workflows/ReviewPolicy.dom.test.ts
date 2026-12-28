@@ -15,7 +15,7 @@ async function click(label:string){
   await act(async()=>button!.click());
 }
 afterEach(async()=>{await act(async()=>root?.unmount());api.mockReset()});
-const plan={mode:"full",stepId:"summary",revision:2,required:true,checks:["Uncertain results"],reason:"Eligible",firstPass:29,reviewed:30,
+const plan={mode:"full",stepId:"classification",revision:2,required:true,checks:["Uncertain results"],reason:"Eligible",firstPass:29,reviewed:30,
   fingerprint:"version",resultId:"result",canEdit:true,eligible:true,canFlag:true,auditRate:1};
 async function mount(overrides={}){
   api.mockResolvedValueOnce({...plan,...overrides});
@@ -32,7 +32,7 @@ it("keeps measurement until qualified and confirms opt-in, then restores full ch
   api.mockResolvedValueOnce({...plan,mode:"sampled",auditRate:0.2});
   await click("Apply to future results");
   expect(api.mock.calls[1]?.[0]).toBe("/api/workflows/job/set-review");
-  expect(JSON.parse(api.mock.calls[1]![1].body)).toMatchObject({expectedRevision:2,input:{stepId:"summary",fingerprint:"version",auditRate:0.2}});
+  expect(JSON.parse(api.mock.calls[1]![1].body)).toMatchObject({expectedRevision:2,input:{stepId:"classification",fingerprint:"version",auditRate:0.2}});
   api.mockResolvedValueOnce(plan);
   await click("Review every result");
   expect(api.mock.calls[2]?.[0]).toBe("/api/workflows/job/revoke-review");
