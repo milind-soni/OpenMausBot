@@ -3,10 +3,9 @@ import { Layout, X } from "lucide-react";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import type { SplitScreenThread } from "@/lib/split-screen-store";
 import { TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { RoomAudienceMark } from "@/components/TeamPrivateChatsLine";
-import { useSplitScreenStore } from "@/lib/split-screen-store";
+import { useSplitScreenStore, type SplitScreenThread } from "@/lib/split-screen-store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 
 interface SplitScreenViewProps {
