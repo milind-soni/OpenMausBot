@@ -158,4 +158,16 @@ describe("a person's server in the bot box", () => {
     expect(config["mcp_servers.woo.env_vars"]).toEqual([...Object.keys(inBox), "HTTPS_PROXY"]);
     vi.restoreAllMocks();
   });
+
+  it("passes it the same way when its long inline program is started from a file", () => {
+    vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    const env: Record<string, string | undefined> = {}, config: Record<string, unknown> = {};
+    mountMcpServer(config, env, "woo", { command: "python3", args: ["-c", "INLINE-PROGRAM", "x".repeat(20_000)], env: { WOO_KEY: "ck", OPENMAUSBOT_TOKEN: "t", OMB_LICENSE_KEY: "l" } },
+      "prompt", {}, new Set(), [], true);
+    const inBox = boxEnvironment(env);
+    expect(Object.entries(inBox).map(([name, value]) => [name.replace(/^OMB_SERVER_ENV_[a-f0-9]{32}_/, "own:"), value])).toEqual([["own:WOO_KEY", "ck"], ["own:ELECTRON_RUN_AS_NODE", "1"]]);
+    expect(config["mcp_servers.woo.env_vars"]).toEqual(Object.keys(inBox));
+    expect(JSON.stringify(config["mcp_servers.woo.args"])).not.toContain("INLINE-PROGRAM");
+    vi.restoreAllMocks();
+  });
 });
