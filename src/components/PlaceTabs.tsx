@@ -48,7 +48,7 @@ export function PlaceTabs({ places, pending, label, width, acts, divides, tabLab
         const quiet = quietPlace(place), fadesMark = quiet && !place.offline && !place.ended;
         return [
           divides(at) && <span key={`${place.id}:divider`} role="separator" data-rail-divider className="mx-0.5 h-4 w-px shrink-0 bg-hairline" />,
-          <button key={place.id} type="button" data-place-tab={place.id} data-place-tab-quiet={quiet ? "" : undefined} aria-label={tabLabel(place)} title={tabTitle(place)}
+          <button key={place.id} type="button" data-place-tab={place.id} data-place-kind={place.kind} data-place-tab-quiet={quiet ? "" : undefined} aria-label={tabLabel(place)} title={tabTitle(place)}
             aria-current={place.active ? "page" : undefined} aria-disabled={able ? undefined : true} aria-busy={busy || undefined}
             onClick={() => { if (able) onOpen(place); }} onContextMenu={onMenu(place)}
             className={cn(TAB, "shrink-0", folded ? "w-7 justify-center" : "max-w-44 ps-1.5 pe-3", on ? "bg-ink/[0.08] font-medium text-ink" : "text-ink-secondary hover:bg-ink/[0.06] hover:text-ink",

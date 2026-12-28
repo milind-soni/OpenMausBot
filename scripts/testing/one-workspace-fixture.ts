@@ -219,6 +219,7 @@ function preloadStandIn(ipcBase: string, localOrigin: string, tab = "window"): s
   (function (require, process) {
 ${PRELOAD}
   })(() => electron, process);
+  if (${JSON.stringify(tab)} === "rail") for (const tell of listeners.get("rail:tabs") ?? []) tell({}, { x: 80, width: 520, height: 40 });
 })();`;
 }
 
@@ -436,14 +437,12 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
       ...(clean?.profile() && new URL(event.senderFrame.url).origin === localOrigin ? { profile: clean.profile(), ...(localProfiles?.name(clean.profile()!) ? { profileName: localProfiles.name(clean.profile()!) } : {}) } : {}) }),
     "workspaces:menu": () => null,
     "workspaces:line": (event) => (clean?.active() && new URL(event.senderFrame.url).origin === localOrigin ? (clean.profile() ? { kind: "profile", ...(localProfiles?.name(clean.profile()!) ? { name: localProfiles.name(clean.profile()!) } : {}) } : { kind: "clean" }) : homePlaces.line()),
-    "rail:offer": () => ({ available: true, hidden: false }),
     // chrome-rail.mjs: while a sheet of the rail's is open, its view covers the window, see-through but for the sheet.
     "rail:expand": async (_event, covering) => {
       railCovers = covering === true;
-      if (railRef) await cdp.request("Emulation.setDeviceMetricsOverride", { width: railCovers ? size.width : 36, height: size.height, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
+      if (railRef) await cdp.request("Emulation.setDeviceMetricsOverride", { width: railCovers ? size.width : 520, height: railCovers ? size.height : 40, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
     },
     "rail:draws-frame": () => null,
-    // This harness keeps the rail at the window's edge (36px above): it lays no tabs in the page's top bar.
     "rail:tabs": () => null,
     "desktop-notices:state": () => ({ seen: [...NOTICES], cloud: false }),
     "desktop-notices:seen": () => null,
@@ -652,10 +651,10 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   let lending: ReturnType<typeof createComputerSharing> | null = null;
   if (profiles) {
     railRef = await TabWindow.open(cdp, preloadStandIn(ipcBase, localOrigin, "rail"));
-    await cdp.request("Emulation.setDeviceMetricsOverride", { width: 36, height: 800, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
+    await cdp.request("Emulation.setDeviceMetricsOverride", { width: 520, height: 40, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
     await cdp.request("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } }, railRef.sessionId);
     railHandlers = installCloudRail({
-      ipcMain, guard: (handler: any) => handler, trusted: () => true, lists: (event: any) => event.sender === railRef!.webContents, beside: () => true,
+      ipcMain, guard: (handler: any) => handler, trusted: () => true, lists: (event: any) => event.sender === railRef!.webContents, beside: () => true, tabs: () => true,
       places: railList, account: () => null, clipboard: { writeText: () => {} }, openCloud: async () => {},
       add: { choices: () => ({ cloud: false, link: true, address: false }), run: () => {} },
       targets: () => [win.webContents, railRef!.webContents],
@@ -699,7 +698,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
     async setSize(width: number, height: number) {
       Object.assign(size, { width, height });
       await cdp.request("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false }, win.sessionId);
-      if (railRef) await cdp.request("Emulation.setDeviceMetricsOverride", { width: railCovers ? width : 36, height, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
+      if (railRef) await cdp.request("Emulation.setDeviceMetricsOverride", { width: railCovers ? width : 520, height: railCovers ? height : 40, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
     },
     async theme(dark: boolean) {
       for (const tab of [win, railRef].filter(Boolean) as TabWindow[]) {
