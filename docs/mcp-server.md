@@ -150,6 +150,57 @@ cancellation is honored while a tool is waiting.
 return the stored message's `messageId` and `at`, or `queued: true` when the message waits behind the turn
 running there.
 
+## Route an external chat to a bot task
+
+Suppose two rooms are both named "Support". Give each room its own task so a change to the bot's
+selected task cannot redirect a message. Check the sender's permissions on every event. Key the
+binding by provider, account, conversation kind, stable conversation ID and bot ID. Separate tasks
+organize history. Use separate bots and permissions where rooms must not share access.
+
+For a new binding, persist a unique creation ID, then call `create_task` with these arguments.
+
+```json
+{
+  "target_type": "bot",
+  "target_id": "bot-1",
+  "title": "Support A",
+  "send_id": "bridge-create-0001"
+}
+```
+
+Creating a task also selects it. Save the returned `task.taskId` (here `task-23`) with the binding.
+If the server returns `retryWarning`, reconcile the task before trying to create it again.
+If a saved task is missing, stop and repair the binding. Falling back to the selected task could
+route the message to the other room.
+
+For each incoming event, save a distinct `send_id` with the event before calling `send_bot_message`.
+Use the same ID and arguments if that event is redelivered or the request loses its response.
+
+```json
+{
+  "bot_id": "bot-1",
+  "task_id": "task-23",
+  "text": "Which items are still open?",
+  "send_id": "bridge-event-0042"
+}
+```
+
+Keep the receipt with the event. A queued message may still be waiting behind another turn.
+Call `wait_for_conversation` on the saved task, even if the operator has selected another one.
+
+```json
+{
+  "target_type": "bot",
+  "target_id": "bot-1",
+  "task_id": "task-23"
+}
+```
+
+After a timeout, continue waiting with the previous job's `since` and `version` as `since_ms` and
+`after_version`. Check `state` and match the reply to the original request before forwarding it.
+If the match is uncertain, hold the reply. Keep a separate receipt for delivery to the room so a
+bridge restart cannot turn a repeated MCP result into a second chat message.
+
 ## Safety and data scope
 
 Transcript reads are paged and capped at 200 messages. Search is capped at 100 hits. Screenshot pixels and
