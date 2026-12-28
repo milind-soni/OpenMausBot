@@ -6,6 +6,7 @@ export type WorkflowMutation<T> = {expectedRevision:number;requestId:string;inpu
 export type Verdict = "accepted" | "changes" | "rejected" | "reversed";
 export interface OutcomeInput {resultId:string;version:number;verdict:Verdict;reasonCode?:string;activeMs?:number}
 export interface WorkflowResult {
+  evidence?:EvidenceView;
   id:string; version:number; status:string; at:number; verdict?:Verdict;
   activeMs?:number; costUsd:number|null; runId?:string; deliveryAt?:number; reasonCode?:string;
   downstream?:string; revision?:number; previousResultId?:string;
@@ -73,3 +74,13 @@ export const workflowReviewCases: readonly ReviewCase[] = [
   {id:"ambiguous",input:"A consultancy lists several jobs but does not say who will employ the hires."},
   {id:"excluded",input:"Excluded account: a company with a direct hiring need on the exclusion list.",expected:"exclude"},
 ];
+
+export interface EvidenceView {
+  revision:number;
+  status:"available"|"checked"|"changed";
+  rule?:RuleDraft;
+  lessonId?:string;
+  check?:"passed"|"failed";
+  source?:WorkflowOrigin;
+  canUndo:boolean;
+}
