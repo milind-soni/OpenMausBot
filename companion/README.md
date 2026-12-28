@@ -55,8 +55,9 @@ direct route is safe depends on how the phone reaches the computer:
 
 The phone never submits credential envelopes over LAN or Bonjour HTTP. That
 operation requires hosted HTTPS or Tailscale so its reusable device token is
-protected as well as the HPKE-encrypted value. Ordinary local chat and approval
-traffic keep the documented trusted-network behavior above.
+protected as well as the HPKE-encrypted value. Ordinary local chat, approvals and
+the settings a phone may change, never a key, keep the documented
+trusted-network behavior above.
 
 Turning on TLS is not a drop-in improvement. A certificate for a LAN address
 is one nothing can validate, so it would have to be pinned at pairing and

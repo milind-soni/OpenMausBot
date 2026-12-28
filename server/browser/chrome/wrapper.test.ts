@@ -47,7 +47,7 @@ describe("the launcher agent-browser runs instead of Chrome", () => {
     expect(argv).toEqual([...ENGINE_ARGS, ...launcherFlags(settings, "darwin"), HEADLESS_DISABLED_FEATURES]);
     expect(argv).toContain(`--user-agent=${UA}`);
     // Chrome keeps the last --disable-features, so the engine's own Translate stays off.
-    expect(argv.filter((arg) => arg.startsWith("--disable-features=")).at(-1)).toBe("--disable-features=Translate,WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton");
+    expect(argv.filter((arg) => arg.startsWith("--disable-features=")).at(-1)).toBe("--disable-features=Translate,WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton,OmniboxEverywhere");
     expect(readFileSync(`${out}.tz`, "utf8")).toBe("America/New_York");
     expect(readFileSync(`${out}.home`, "utf8")).toBe("/Users/ada");
     // A browser with a window keeps Chrome's own features: its omnibox and reload button are seen.

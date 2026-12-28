@@ -120,7 +120,7 @@ it("the Chief hears its teammate stopped on the usage limit, and with Continue b
 
 it("with Continue by itself off, the Chief still hears it was the usage limit, and nothing is set up for the reset", async () => {
   await withLimitedHandoff({ continueAfterLimit: false, chief: [
-    { expectContextIncludes: [LIMIT_LINE, "@Limit specialist (resets", "otherwise tell"], reply: "Chief heard about the limit" },
+    { expectContextIncludes: [LIMIT_LINE, "@Limit specialist (resets", "No automatic pickup was scheduled for this work", "choose a time to continue"], reply: "Chief heard about the limit" },
   ] }, async ({ api, control, dataDir, chief, specialist, limit, turns }) => {
     limit();
     await control("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Ask Engineering to check the fixture report.");

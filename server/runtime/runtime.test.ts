@@ -494,6 +494,7 @@ describe("Runtime: one tree, one lane", () => {
     const rerun = second.runner.runs.find(r => r.a.id === solo.id)!;
     expect(rerun.input.resumed).toBe(true);
     expect(rerun.input.restartNote).toMatch(/restarted while your previous turn/);
+    expect(rerun.input.restartNote).toMatch(/A restart alone is not a blocker\. If a command of that turn may itself have caused the restart, .*don't run it the same way again\.\n$/);
     await flush();
     expect(store.get(solo.id)?.status).toBe("completed");
     expect(store.get(solo.id)?.restart).toBeUndefined();
@@ -502,6 +503,7 @@ describe("Runtime: one tree, one lane", () => {
     second.runtime.tick();
     const leadResume = second.runner.runs.find(r => r.a.id === lead.id)!;
     expect(leadResume.input.restartNote).toMatch(/restarted before your previous turn here finished/);
+    expect(leadResume.input.restartNote).toContain("If a command of that turn may itself have caused the restart");
     expect(leadResume.input.settled?.map(s => s.id)).toEqual([helper.id]);
     await flush();
     second.runtime.answer(asker.id, "eu");
@@ -2009,5 +2011,25 @@ describe("Runtime: a settlement the store refused is retried, not lost", () => {
     expect(w.store.events(root.id).some(e => e.kind === "stalled")).toBe(true);
     expect(w.store.get(child.id)?.status).not.toBe("running");
     expect(w.store.get(child.id)?.result).not.toBe("all done");
+  });
+});
+
+describe("Runtime: the queue window", () => {
+  it("expires a queue entry that never started after two hours", () => {
+    const w = world();
+    w.runner.canStartAnswer = false;
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+
+    w.clock.advance(2 * 60 * 60_000 - 1);
+    w.runtime.tick();
+    expect(w.store.get(child.id)).toMatchObject({ status: "queued" });
+
+    w.clock.advance(2);
+    w.runtime.tick();
+    expect(w.store.get(child.id)).toMatchObject({ status: "failed", outcome: "expired", outcomeDetail: "never started" });
+    expect(w.store.get(child.id)?.executions).toBe(0);
+    invariants(w);
   });
 });

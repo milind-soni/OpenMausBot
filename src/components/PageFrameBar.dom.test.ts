@@ -90,6 +90,20 @@ it("Windows: no room is kept for the traffic lights", async () => {
   expect(drawsFrame).toHaveBeenCalledWith(true, 40);
 });
 
+it("Windows: the page has the window's own buttons, and only there", async () => {
+  const windowControls = { state: vi.fn(async () => ({ maximized: false })), onMaximizedChanged: vi.fn(() => () => {}), minimize: vi.fn(async () => {}), toggleMaximize: vi.fn(async () => {}), close: vi.fn(async () => {}) };
+  Object.assign(window, { ogb: { rail: { drawsFrame, tabs }, workspaces, windowControls } });
+  await mount();
+  expect(host.querySelector('[aria-label="Close"]'), "macOS has its traffic lights").toBeNull();
+  await act(async () => root?.unmount());
+  fixture.windowChrome = "win-caption";
+  await mount();
+  for (const [label, control] of [["Minimize", "minimize"], ["Maximize", "toggleMaximize"], ["Close", "close"]] as const) {
+    await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+    expect(windowControls[control], label).toHaveBeenCalledOnce();
+  }
+});
+
 it("with the frame turned off there is no bar, and main hears the page draws none", async () => {
   fixture.windowFrame = false;
   await mount();

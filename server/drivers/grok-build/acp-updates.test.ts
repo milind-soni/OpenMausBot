@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolCall } from "@cursor/sdk";
 import { interactionUpdates, promptUsage, streamMessageUpdates } from "./acp-updates.ts";
-import { catalogFromModels, readGrokBuildModels, refusesPlan } from "./account.ts";
+import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
 import { promptMessage, sdkMcpServers } from "./agent-host.ts";
 
 const call = (value: unknown) => value as ToolCall;
@@ -96,6 +96,19 @@ describe("Grok Build account", () => {
   it("says a refused key is a sign-out", async () => {
     const fetch = vi.fn(async () => ({ ok: false, status: 401, text: async () => "{}" }));
     await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ signedOut: true });
+  });
+
+  it("stops reading an account answer past the byte limit instead of buffering it whole", async () => {
+    let pulled = 0, cancelled = false;
+    const chunk = new Uint8Array(1024 * 1024);
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; if (pulled > 100) { controller.close(); return; } controller.enqueue(chunk); },
+      cancel() { cancelled = true; },
+    });
+    const fetch = vi.fn(async () => ({ ok: true, status: 200, body, text: async () => { throw new Error("the whole body must not be read"); } }));
+    await expect(readGrokBuildModels("key_x", fetch as never)).rejects.toBeInstanceOf(GrokBuildAccountError);
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(30);
   });
 });
 
