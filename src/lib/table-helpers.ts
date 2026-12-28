@@ -46,11 +46,14 @@ function compareTableNumbers(left: string, right: string): number {
 export function tableRowOrder(rows: readonly (readonly string[])[], query: string, sort: TableSort): number[] {
   const needle = query.trim().toLocaleLowerCase();
   const order = rows.flatMap((row, index) => !needle || row.some((cell) => cell.toLocaleLowerCase().includes(needle)) ? [index] : []);
+  // Prices and grouped numbers do not sort as text does, so in a column that has them every amount comes before any text.
+  const amountsFirst = sort !== null && rows.some((row) => { const cell = row[sort.column] ?? ""; return isTableAmount(cell) && !isTableNumber(cell); });
   if (sort) order.sort((a, b) => {
     const left = rows[a]![sort.column] ?? "", right = rows[b]![sort.column] ?? "";
     if (!left.trim() || !right.trim()) return Number(!left.trim()) - Number(!right.trim()) || a - b;
     const leftNumber = amountNumber(left), rightNumber = amountNumber(right);
-    const difference = leftNumber !== null && rightNumber !== null ? compareTableNumbers(leftNumber, rightNumber) : collator.compare(left, right);
+    const difference = leftNumber !== null && rightNumber !== null ? compareTableNumbers(leftNumber, rightNumber)
+      : (amountsFirst ? Number(leftNumber === null) - Number(rightNumber === null) : 0) || collator.compare(left, right);
     return difference * (sort.descending ? -1 : 1) || a - b;
   });
   return order;

@@ -32,6 +32,14 @@ describe("table data", () => {
     expect(sorted(["3%", "-5%", "-10%", "0.5%"])).toEqual(["-10%", "-5%", "0.5%", "3%"]);
     expect(sorted(["Item 10", "Item 2"])).toEqual(["Item 2", "Item 10"]);
   });
+  it("orders a column of prices and text the same way whatever order its rows came in", () => {
+    const rows = [["$900"], ["$1,200"], ["$10 each"], ["N/A"]];
+    const sorted = (cells: string[][]) => tableRowOrder(cells, "", { column: 0, descending: false }).map((index) => cells[index]![0]);
+    for (const [a, b, c, d] of [[0, 1, 2, 3], [2, 1, 0, 3], [1, 2, 3, 0], [3, 0, 2, 1]]) {
+      expect(sorted([rows[a!]!, rows[b!]!, rows[c!]!, rows[d!]!])).toEqual(["$900", "$1,200", "$10 each", "N/A"]);
+    }
+    expect(sorted([["10"], ["2b"], ["3"], ["2"]])).toEqual(["2", "2b", "3", "10"]);
+  });
   it("exports all results with quoting and spreadsheet formula escaping", () => {
     const rows = Array.from({ length: 2000 }, (_, i) => [String(i), i === 1999 ? '=HYPERLINK("bad")' : "A,B"]);
     const exported = parseTableFile(tableCsv(["ID", "Value"], rows), ",");
