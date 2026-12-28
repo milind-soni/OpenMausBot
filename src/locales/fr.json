@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Vous voulez que cette tâche continue quand votre ordinateur est éteint ? Vous pouvez déplacer ce bot et ses routines vers le Cloud.",
+  "cloudSuggestion.phone": "Votre téléphone se connecte à cet ordinateur. Avec le Cloud, vous pouvez utiliser vos bots même quand il est éteint.",
   "server.routines.personalReset": "Team Cloud ne peut pas détecter la réinitialisation de votre limite Claude personnelle. Choisissez une heure.",
   "settings.remoteShortcut.unavailable": "Ce Mac ne peut pas modifier ce raccourci avec la connexion actuelle.",
   "native.update.restartDeferred": "Redémarrage en pause. Attendez la fin des discussions avant de redémarrer l’application pour réessayer.",
@@ -5819,6 +5821,8 @@
   "places.health.offlineSeen": "Hors ligne · vu pour la dernière fois {when}",
   "places.health.signedOut": "Déconnecté. Ouvrez {name} pour vous reconnecter.",
   "places.health.outdated": "Une mise à jour est nécessaire pour afficher ses bots ici. Ouvrez Appareils pour mettre à jour {name}.",
+  "native.menu.chatBubble": "Bulle de discussion",
+  "native.bubble.hide": "Masquer la bulle",
   "browser.extensions.pin": "Épingler {name} à la barre d'outils",
   "browser.extensions.unpin": "Retirer {name} de la barre d'outils",
   "browser.extensions.pinned": "Extensions épinglées",

@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "क्या कंप्यूटर बंद होने पर भी यह काम चलना चाहिए? आप इस बॉट और इसके रूटीन को Cloud पर ले जा सकते हैं।",
+  "cloudSuggestion.phone": "आपका फ़ोन इस कंप्यूटर से जुड़ता है। Cloud से आप कंप्यूटर बंद होने पर भी अपने बॉट इस्तेमाल कर सकते हैं।",
   "server.routines.personalReset": "Team Cloud पता नहीं लगा सकता कि आपकी निजी Claude सीमा कब रीसेट होगी। कोई समय चुनें।",
   "settings.remoteShortcut.unavailable": "मौजूदा कनेक्शन पर यह Mac इस शॉर्टकट को बदल नहीं सकता।",
   "native.update.restartDeferred": "रीस्टार्ट रोक दिया गया है। दोबारा कोशिश करने के लिए ऐप रीस्टार्ट करने से पहले चैट पूरी होने दें।",
@@ -5679,6 +5681,8 @@
   "places.health.offlineSeen": "ऑफ़लाइन · आख़िरी बार {when} देखा गया",
   "places.health.signedOut": "साइन आउट हो गया है। फिर से साइन इन करने के लिए {name} खोलें।",
   "places.health.outdated": "इसके बॉट यहाँ दिखाने के लिए अपडेट ज़रूरी है। {name} को अपडेट करने के लिए डिवाइस खोलें।",
+  "native.menu.chatBubble": "चैट बबल",
+  "native.bubble.hide": "बबल छिपाएँ",
   "browser.extensions.pin": "{name} को टूलबार पर पिन करें",
   "browser.extensions.unpin": "{name} को टूलबार से अनपिन करें",
   "browser.extensions.pinned": "पिन किए गए एक्सटेंशन",

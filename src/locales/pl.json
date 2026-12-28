@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Chcesz uruchamiać to zadanie przy wyłączonym komputerze? Możesz przenieść tego bota i jego procedury do Cloud.",
+  "cloudSuggestion.phone": "Telefon łączy się z tym komputerem. Dzięki Cloud możesz korzystać z botów nawet wtedy, gdy komputer jest wyłączony.",
   "server.routines.personalReset": "Team Cloud nie wykrywa momentu odnowienia Twojego osobistego limitu Claude. Wybierz godzinę.",
   "settings.remoteShortcut.unavailable": "Na tym Macu nie można zmienić tego skrótu przy obecnym połączeniu.",
   "native.update.restartDeferred": "Wstrzymano ponowne uruchomienie. Poczekaj na zakończenie czatów, a potem uruchom aplikację ponownie i spróbuj jeszcze raz.",
@@ -8939,6 +8941,8 @@
   "media.moreAria": "Więcej dla {name}",
   "media.zoomReset": "Powiększenie {zoom}%: wróć do dopasowania",
   "media.loadFailed": "Przeglądarka się nie wczytała. Zamknij ją i spróbuj ponownie.",
+  "native.menu.chatBubble": "Dymek czatu",
+  "native.bubble.hide": "Ukryj dymek",
   "edgePull.keepOpen.left": "Zostaw pasek boczny otwarty",
   "browser.extensions.pin": "Przypnij {name} do paska narzędzi",
   "browser.extensions.unpin": "Odepnij {name} od paska narzędzi",

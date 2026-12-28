@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Ingin tugas ini tetap berjalan saat komputer mati? Kamu bisa memindahkan bot ini dan rutinitasnya ke Cloud.",
+  "cloudSuggestion.phone": "Ponselmu terhubung ke komputer ini. Dengan Cloud, kamu bisa menggunakan bot meski komputer ini mati.",
   "server.routines.personalReset": "Team Cloud tidak dapat mendeteksi kapan batas Claude pribadi Anda direset. Pilih waktu.",
   "settings.remoteShortcut.unavailable": "Mac ini tidak bisa mengubah pintasan ini melalui koneksi saat ini.",
   "native.update.restartDeferred": "Mulai ulang dijeda. Tunggu hingga obrolan selesai sebelum memulai ulang aplikasi untuk mencoba lagi.",
@@ -11884,6 +11886,8 @@
   "brief.card.ideas": "Ide",
   "routines.server.part.failed": "sebuah kegagalan",
   "native.menu.openAtLogin": "Buka saat Masuk",
+  "native.menu.chatBubble": "Gelembung Obrolan",
+  "native.bubble.hide": "Sembunyikan gelembung",
   "serverError.setup.noTools": "AI bot ini tidak dapat mengatur dirinya sendiri. Sebagai gantinya, beri tahu bot apa yang ingin Anda minta darinya.",
   "serverError.setup.missingConversation": "Percakapan tersebut tidak ada.",
   "serverError.setup.stopOwner": "Hanya orang yang menekan Atur saya, atau pemilik atau admin, yang dapat menghentikannya.",

@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Запускать задачу, даже когда компьютер выключен? Можно перенести этого бота и его расписания в Cloud.",
+  "cloudSuggestion.phone": "Телефон подключается к этому компьютеру. С Cloud вы сможете пользоваться ботами, даже когда компьютер выключен.",
   "server.routines.personalReset": "Team Cloud не может определить время сброса вашего личного лимита Claude. Выберите время.",
   "settings.remoteShortcut.unavailable": "На этом Mac нельзя изменить сочетание клавиш при текущем подключении.",
   "native.update.restartDeferred": "Перезапуск отложен. Дождитесь окончания чатов, затем перезапустите приложение и попробуйте снова.",
@@ -8989,6 +8991,8 @@
   "media.moreAria": "Ещё для {name}",
   "media.zoomReset": "Масштаб {zoom}%: вернуть по размеру",
   "media.loadFailed": "Просмотрщик не загрузился. Закройте его и попробуйте снова.",
+  "native.menu.chatBubble": "Пузырь чата",
+  "native.bubble.hide": "Скрыть пузырь",
   "edgePull.keepOpen.left": "Не скрывать боковую панель",
   "browser.extensions.pin": "Закрепить {name} на панели инструментов",
   "browser.extensions.unpin": "Открепить {name} от панели инструментов",

@@ -4,7 +4,7 @@ import { codexActionFailure } from "./codex-action-notice.ts";
 import { codexContextReading } from "./codex-usage.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
-import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
+import { TEAM_TOOLS_FAILED, customAmong, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
 import { boxProxyEnvNames, codexInSeccompBox, type McpApprovalMode, type McpConfigTarget, mountedAsGiven, type MountedCommand, mountMcpServer } from "./codex-mcp-mount.ts"; import { withSkillBox } from "./skill-reads.ts";
 import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-unsupported-calls.ts";
@@ -13,7 +13,7 @@ import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-u
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path"; import { homedir } from "node:os";
-import { codexConfigMcp, codexConfigRunsServer, codexMcpDisableArgs, mountedMcpServerName } from "./codex-mcp-names.ts";
+import { codexConfigMcp, codexConfigRunsServer, codexMcpDisableArgs, namedMcpMounts } from "./codex-mcp-names.ts";
 
 import { stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
 import { laterStartup, openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
@@ -68,7 +68,7 @@ export { codexUpdateCommand };
 import { customApprovalParams, namedApprovalParams, permissionProfileUnsupported, withResolvedSandbox, type CodexApprovalParams } from "./codex-approval-config.ts"; import { CodexConnection, codexConfigDigest, codexContractDiff, codexIdentityInputs, codexOwnLoginNow, codexSpawnContract, codexWarmSessions, type CodexIdentityInputs } from "./codex-warm.ts"; import { codexCompactSession } from "./codex-compact.ts"; import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts"; import { COMPUTER_PROXY_TIMEOUT_MS } from "../harness-budget.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
-import { appMountFor, gateServer, mcpStdioServer } from "../mcp-gate-config.ts"; import { withoutStartProgram } from "../mcp-inline-start.ts"; import { SERVER_ENV_PREFIX } from "../mcp-server-env.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
+import { appMountFor, connectsItself, gateServer, mcpStdioServer } from "../mcp-gate-config.ts"; import { withoutStartProgram } from "../mcp-inline-start.ts"; import { SERVER_ENV_PREFIX } from "../mcp-server-env.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, directoryCallTarget } from "../mcp-directory.ts"; import { codexToolSearch } from "./codex-tool-search.ts"; import { noteToolUse } from "../tool-usage.ts"; import { codexCommandOutput, codexPatchProgress } from "./tool-progress.ts";
 
 export { decodeCodexSelection, readCodexModelCatalog } from "./codex-catalog.ts";
@@ -468,12 +468,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           mountSelected("browser", "browser", turn.integrations.browser);
         }
         for (const name of ["data", "email", "device", "icloudcalendar"] as const) if (turn.integrations?.[name]) mountSelected(name, name, turn.integrations[name]);
-        // A `-c` override merges with a same-named server in config.toml, and stdio over url is
-        // "invalid configuration" that kills the turn, so such a server mounts under its own name.
-        const takenMcpNames = new Set([...declaredInCodexConfig, ...selectedMcp.keys(), ...(turn.integrations?.phone ? ["openmausbot_phone"] : [])]);
-        for (const [name, server] of Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => turn.toolScope !== undefined || !codexConfigRunsServer(codexConfig, name, server))) {
-          const mountName = mountedMcpServerName(name, takenMcpNames);
-          takenMcpNames.add(mountName);
+        // A `-c` override merges with a same-named server in config.toml, so such a server mounts under its own name.
+        const customMounts = namedMcpMounts(Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => turn.toolScope !== undefined || !codexConfigRunsServer(codexConfig, name, server)),
+          [...declaredInCodexConfig, ...selectedMcp.keys(), ...(turn.integrations?.phone ? ["openmausbot_phone"] : [])]);
+        for (const { name, mountName, server } of customMounts) {
           if (mountName !== name) noteRenamedMcpServer(name, mountName);
           mountSelected(name, mountName, server, "prompt", turn.toolScope === undefined && !("url" in server) ? boxProxyEnvNames() : [], turn.toolScope === undefined ? customMcpConfig : appServerArgs);
         }
@@ -639,7 +637,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const complete = () => {
           if (active.get(threadId)?.stop !== stop) return;
           active.delete(threadId);
-          emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}), ...(!ok && state.invalidatedSessionId ? { invalidatedSessionId: state.invalidatedSessionId } : {}) });
+          emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}), ...customAmong(customMounts.filter(({ mountName }) => mcpStartup?.failed().includes(mountName)).map(({ name }) => name), turn.integrations?.custom), ...(!ok && state.invalidatedSessionId ? { invalidatedSessionId: state.invalidatedSessionId } : {}) });
         };
         if (ok && contract && keepable && codexThreadId && !stopRequested && !abandoned && !disposed && !mcpFailed
           && warm.keep(threadId, { connection, contract, nativeThreadId: codexThreadId, ...keepable })) return complete();
@@ -1498,6 +1496,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         effortLevels: ["low", "medium", "high", "xhigh", "max"],
         strictResume: true, nativeCompaction: true,
       },
+      // Codex may run a server of that name from config.toml itself, through a proxy only it knows (CODEX_HOME/.env).
+      connectsUrlMcp: (name, server) => { const env = childEnv(); return connectsItself(server.url, env) && !codexConfigMcp(env).names.has(name); },
       sendTurn,
       compactSession: codexCompactSession({ instanceId, warm, active, turnId: newId, providerOf: (model) => codexThreadSelection({ routedProvider: routed ? routedProvider : undefined, plan }, model).modelProvider,
         refusal: () => disposed ? "this provider was removed" : planSigningOut ? "this account is being disconnected" : null }),

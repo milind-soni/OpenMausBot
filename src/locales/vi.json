@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Bạn muốn tác vụ này chạy ngay cả khi máy tính tắt? Bạn có thể chuyển bot này và các tác vụ định kỳ sang Cloud.",
+  "cloudSuggestion.phone": "Điện thoại kết nối với máy tính này. Với Cloud, bạn có thể dùng bot ngay cả khi máy tính tắt.",
   "server.routines.personalReset": "Team Cloud không thể xác định khi nào hạn mức Claude cá nhân của bạn được đặt lại. Hãy chọn giờ.",
   "settings.remoteShortcut.unavailable": "Máy Mac này không thể thay đổi phím tắt này qua kết nối hiện tại.",
   "native.update.restartDeferred": "Đã hoãn khởi động lại. Hãy đợi các cuộc trò chuyện kết thúc rồi khởi động lại ứng dụng để thử lại.",
@@ -7964,6 +7966,8 @@
   "media.moreAria": "Thêm cho {name}",
   "media.zoomReset": "Thu phóng {zoom}%: về vừa khung",
   "media.loadFailed": "Trình xem không tải được. Hãy đóng lại và thử lần nữa.",
+  "native.menu.chatBubble": "Bong bóng trò chuyện",
+  "native.bubble.hide": "Ẩn bong bóng",
   "edgePull.keepOpen.left": "Giữ thanh bên luôn mở",
   "browser.extensions.pin": "Ghim {name} vào thanh công cụ",
   "browser.extensions.unpin": "Bỏ ghim {name} khỏi thanh công cụ",

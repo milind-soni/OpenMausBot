@@ -8,7 +8,7 @@ import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
 import { ChatToolSessionError, FIRST_TURN_START_GRACE_MS, UnlistedToolError, chatToolNotices, joinLateChatTools, mountChatTools, refitChatTools, toolLimitNotices, withHostFileTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
-import { noteToolBudget } from "../tool-budgets.ts";
+import { noteToolBudget } from "../tool-budgets.ts"; import { customAmong } from "./team-tools.ts"; import { connectsItself } from "../mcp-gate-config.ts";
 import { chatToolLimitFor, chatToolLimitKey } from "../tool-count-limit.ts";
 import { conversationServerRank } from "../tool-usage.ts";
 import { modelContextWindow } from "../model-context-window.ts";
@@ -912,7 +912,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         active.delete(turn.threadId);
         emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
           ...(hasUsage && (options.includeUsageInCompleted || seenCalls.size) ? { usage } : {}),
-          ...(denials.length ? { denials } : {}),
+          ...(denials.length ? { denials } : {}), ...customAmong(tools?.failedToStart ?? [], turn.integrations?.custom),
         });
         resolveDone();
       }
@@ -947,7 +947,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         queueing: true,
         ...(options.tools !== false ? { askTool: { kind: "native" as const, name: ASK_USER_TOOL } } : {}),
         guestTurns: "confined" },
-      sendTurn,
+      ...(options.tools !== false ? { connectsUrlMcp: (_name: string, server: { url: string }) => connectsItself(server.url) } : {}), sendTurn,
       interruptTurn: async (threadId, turnId) => {
         const turn = active.get(threadId);
         if (!turn || (turnId && turn.turnId !== turnId)) return;

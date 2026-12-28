@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "想在电脑关机后也能运行吗？你可以将这个机器人和它的定时任务移到云端。",
+  "cloudSuggestion.phone": "手机连接的是这台电脑。使用云端后，即使电脑关机，你也能使用机器人。",
   "server.routines.personalReset": "Team Cloud 无法检测个人 Claude 用量上限何时重置。请选择具体时间。",
   "settings.remoteShortcut.unavailable": "在当前连接下，这台 Mac 无法更改此快捷键。",
   "native.update.restartDeferred": "已暂缓重启。请等聊天结束后再重启应用并重试。",
@@ -10866,6 +10868,8 @@
   "brief.card.ideas": "想法",
   "routines.server.part.failed": "失败",
   "native.menu.openAtLogin": "登录时打开",
+  "native.menu.chatBubble": "聊天气泡",
+  "native.bubble.hide": "隐藏气泡",
   "serverError.setup.noTools": "这个机器人的 AI 无法自行完成设置。请直接告诉机器人你想让它做什么。",
   "serverError.setup.missingConversation": "没有这个对话。",
   "serverError.setup.stopOwner": "只有按下“帮我设置”的人，或所有者、管理员，才能停止它。",

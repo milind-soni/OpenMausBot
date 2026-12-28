@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "ต้องการให้ทำงานตอนปิดคอมพิวเตอร์ด้วยไหม คุณย้ายบอตนี้และงานประจำไปยัง Cloud ได้",
+  "cloudSuggestion.phone": "โทรศัพท์เชื่อมต่อกับคอมพิวเตอร์เครื่องนี้ เมื่อใช้ Cloud คุณจะใช้บอตได้แม้คอมพิวเตอร์ปิดอยู่",
   "server.routines.personalReset": "Team Cloud ตรวจไม่ได้ว่าขีดจำกัด Claude ส่วนตัวของคุณจะรีเซ็ตเมื่อใด โปรดเลือกเวลา",
   "settings.remoteShortcut.unavailable": "Mac เครื่องนี้ไม่สามารถเปลี่ยนปุ่มลัดนี้ผ่านการเชื่อมต่อปัจจุบันได้",
   "native.update.restartDeferred": "พักการเริ่มใหม่ไว้ รอให้แชตเสร็จก่อนเริ่มแอปใหม่เพื่อลองอีกครั้ง",
@@ -10969,6 +10971,8 @@
   "brief.card.ideas": "ไอเดีย",
   "routines.server.part.failed": "เกิดข้อผิดพลาด",
   "native.menu.openAtLogin": "เปิดเมื่อเข้าสู่ระบบ",
+  "native.menu.chatBubble": "บับเบิลแชท",
+  "native.bubble.hide": "ซ่อนบับเบิล",
   "serverError.setup.noTools": "AI ของบอทนี้ตั้งค่าตัวเองไม่ได้ บอกบอทว่าต้องการให้ทำอะไรแทน",
   "serverError.setup.missingConversation": "ไม่พบบทสนทนานี้",
   "serverError.setup.stopOwner": "หยุดการตั้งค่าได้เฉพาะคนที่กดตั้งค่าให้ฉัน เจ้าของ หรือผู้ดูแลระบบ",

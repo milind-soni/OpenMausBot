@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Bilgisayarın kapalıyken de çalışsın mı? Bu botu ve rutinlerini Cloud’a taşıyabilirsin.",
+  "cloudSuggestion.phone": "Telefonun bu bilgisayara bağlanıyor. Cloud ile bilgisayarın kapalıyken de botlarını kullanabilirsin.",
   "server.routines.personalReset": "Team Cloud kişisel Claude limitinizin ne zaman sıfırlandığını algılayamaz. Bir saat seçin.",
   "settings.remoteShortcut.unavailable": "Bu Mac geçerli bağlantı üzerinden bu kestirmeyi değiştiremiyor.",
   "native.update.restartDeferred": "Yeniden başlatma ertelendi. Tekrar denemek için uygulamayı yeniden başlatmadan önce sohbetlerin bitmesini bekleyin.",
@@ -14364,6 +14366,8 @@
   "media.moreAria": "{name} için diğer",
   "media.zoomReset": "Yakınlaştırma %{zoom}: sığdırmaya dön",
   "media.loadFailed": "Görüntüleyici yüklenmedi. Kapatıp yeniden deneyin.",
+  "native.menu.chatBubble": "Sohbet Balonu",
+  "native.bubble.hide": "Balonu gizle",
   "edgePull.keepOpen.left": "Kenar çubuğunu açık tut",
   "browser.extensions.pin": "{name} uzantısını araç çubuğuna sabitle",
   "browser.extensions.unpin": "{name} uzantısını araç çubuğundan kaldır",
