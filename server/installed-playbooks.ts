@@ -1,14 +1,28 @@
+import { UNSPACED } from "../shared/unspaced-script.ts";
 import type { InstalledPlaybook } from "./store.ts";
 
 const MAX_SELECTED = 3;
 const MAX_RENDERED_CHARS = 24_000;
 
-const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// Korean joins particles to the noun; Unicode files ー under no single script.
+const UNSPACED_LETTER = new RegExp(`(?:${UNSPACED.source}|[\\p{Script=Hangul}ー])\\p{M}*`, "gu");
+const BEYOND_ASCII = /(?![a-z0-9])[\p{L}\p{N}]/u;
+
+const fold = (value: string) => value.toLowerCase().normalize("NFC");
+const asciiWords = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const allWords = (value: string) =>
+  (fold(value).replace(UNSPACED_LETTER, " $& ").match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? []).join(" ");
 
 export function selectInstalledPlaybooks(text: string, playbooks: InstalledPlaybook[] = []): InstalledPlaybook[] {
-  const job = ` ${normalize(text)} `;
+  const asciiJob = ` ${asciiWords(text)} `;
+  const job = ` ${allWords(text)} `;
+  const asksFor = (trigger: string) => {
+    if (BEYOND_ASCII.test(fold(trigger))) return job.includes(` ${allWords(trigger)} `);
+    const words = asciiWords(trigger);
+    return words !== "" && asciiJob.includes(` ${words} `);
+  };
   return playbooks
-    .filter((playbook) => playbook.triggers.some((trigger) => job.includes(` ${normalize(trigger)} `)))
+    .filter((playbook) => playbook.triggers.some(asksFor))
     .slice(0, MAX_SELECTED);
 }
 
