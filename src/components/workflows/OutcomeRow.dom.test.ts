@@ -45,6 +45,18 @@ it("rates only the selected completed run and can undo acceptance",async()=>{
   await click("Undo");
   expect(JSON.parse(api.mock.calls[2][1].body).input.verdict).toBe("reversed");
 });
+it("requests an older run again when it falls outside the review response page",async()=>{
+  const selected={...view,total:55};
+  const newer=Array.from({length:50},(_,i)=>({...result,id:"result-"+i,runId:"run-"+i}));
+  api.mockResolvedValueOnce(selected).mockResolvedValueOnce({...selected,results:newer})
+    .mockResolvedValueOnce({...selected,results:[{...result,verdict:"accepted"}]});
+  await mount({origin,runId:result.runId});
+  await click("Review result");
+  await click("Useful");
+  expect(node.textContent).toContain("Undo");
+  const reads=api.mock.calls.filter(([path])=>path==="/api/workflows");
+  expect(reads.map(([,request])=>JSON.parse(request.body))).toEqual(Array(2).fill({origin:{...origin,runId:result.runId}}));
+});
 it("uses the board decision without a second prompt",async()=>{
   api.mockResolvedValue({...view,canEdit:false,results:[{...result,verdict:"accepted"}]});
   await mount({origin:{kind:"work",threadId:"t",groupId:"g"}});

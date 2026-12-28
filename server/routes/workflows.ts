@@ -385,6 +385,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
           ...(canEdit && { rule: ruleVersion(store,teacher,binding.id) }),
         }),
         ...readOutcomes(store,scope,binding,usage,offset,limit,{messageId:message,runId,resultId},visible)};
+      if (request?.origin.kind==="routine" && runId) view.total=visible.size;
       if (source.kind==="routine" && access.review && store.db.prepare("SELECT 1 FROM workflow_review_policy WHERE workflowId=?").get(binding.id))
         attachReview(policy(),view.results);
       if (access.evidenceAllowed !== false) for (const result of view.results) {

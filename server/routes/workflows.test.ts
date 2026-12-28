@@ -67,10 +67,10 @@ it("looks up an authorized historical run or result before slicing the first pag
     const bound = await callRoute(handler, { method: "POST", path: "/api/workflows", auth,
       body: { origin: { ...origin, runId: "run-0" } } });
     const view = bound.body as unknown as WorkflowView;
-    expect(view).toMatchObject({ total: 1, results: [{ runId: "run-0" }], summary: { unreviewed: 55 } });
+    expect(view).toMatchObject({ total: 55, results: [{ runId: "run-0" }], summary: { unreviewed: 55 } });
     const get = async (query: string) => (await callRoute(handler, { method: "GET",
       path: "/api/workflows/" + view.id + "/results" + query, auth })).body;
-    expect((await get("?runId=run-0&limit=1")).results).toEqual(view.results);
+    expect(await get("?runId=run-0&limit=1")).toMatchObject({ total: 1, results: view.results });
     expect((await get("?resultId=" + view.results[0].id)).results).toEqual(view.results);
     expect((await get("?resultId=unknown")).results).toEqual([]);
     expect((await get("")).results).toHaveLength(50);

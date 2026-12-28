@@ -46,9 +46,11 @@ function Review({origin,runId}:Props) {
     setBusy(true);
     setError("");
     try {
-      const next=await (verdict && result && view ? reviewWorkflow(view,{
+      const target=origin.kind==="routine" && runId ? {...origin,runId} : origin;
+      const updated=verdict && result && view ? await reviewWorkflow(view,{
         resultId:result.id,version:result.version,verdict,activeMs:clock.current.elapsed(Date.now()),
-      }):openWorkflow(origin));
+      }) : undefined;
+      const next=updated && (!runId || updated.results.some(row=>row.runId===runId)) ? updated : await openWorkflow(target);
       if (request!==serial.current) return;
       setView(next);
       clock.current=reviewClock(Date.now());
