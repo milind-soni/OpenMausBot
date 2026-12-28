@@ -30,7 +30,7 @@ function script(data: string, ...parts: string[]): string {
   return path;
 }
 
-function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: string; name: string; mcpServers?: string[]; toolScope?: unknown }>; urls?: Record<string, UrlAnswer>; policy?: <T extends object>(servers: Record<string, T>) => Record<string, T>; botsPath?: () => BrokerPath | null; down?: Set<string>; personal?: string[]; connectsUrlMcp?: (bot: { id: string }) => boolean } = {}) {
+function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: string; name: string; mcpServers?: string[]; toolScope?: unknown }>; urls?: Record<string, UrlAnswer>; policy?: <T extends object>(servers: Record<string, T>) => Record<string, T>; botsPath?: () => BrokerPath | null; down?: Set<string>; personal?: string[]; connectsUrlMcp?: (bot: { id: string }) => boolean; startsServers?: (bot: { id: string; modelSelection?: { instanceId: string } }) => boolean } = {}) {
   const data = options.data ?? mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
   if (!options.data) dirs.push(data);
   const cfg: AppConfig = {
@@ -51,7 +51,7 @@ function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: str
     cfg: () => cfg,
     persist: (next) => { cfg.mcpServers = next; },
     bots: () => options.bots ?? [IRIS, PAUL, ROSA, NOTES_ONLY, NO_SERVERS],
-    startsServers: (botId) => botId !== NO_SERVERS.id,
+    startsServers: (bot) => options.startsServers?.(bot) ?? bot.id !== NO_SERVERS.id,
     boxed: () => options.boxed ?? true,
     policy: options.policy ?? ((servers) => servers),
     ...(options.botsPath ? { botsPath: options.botsPath } : {}),
@@ -300,6 +300,21 @@ it("keeps an unreachable server for a bot whose AI connects by itself, and leave
   expect([IRIS, PAUL].map((bot) => host.off(bot).map(({ name }) => name))).toEqual([[], ["wiki"]]);
   expect(host.listing({ name: "wiki" })).toEqual({ name: "wiki", offFor: [PAUL.id], unreachable: true });
   expect(told.map(({ about }) => about)).toEqual([PAUL.id]);
+});
+
+it("goes by the AI a turn runs on, not the one saved for the bot", async () => {
+  const url = "https://wiki.example.test/mcp", onCodex = { ...PAUL, modelSelection: { instanceId: "codex" } };
+  const { cfg, host, tried } = setup({ boxed: false, bots: [PAUL], down: new Set([url]), startsServers: (bot) => bot.modelSelection?.instanceId === "codex" });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  host.turnEnded(PAUL, true);
+  await host.health.settled();
+  expect(tried, "the saved AI starts no servers").toEqual([]);
+  host.turnEnded(onCodex, true);
+  await host.health.settled();
+  await host.prepare(onCodex);
+  expect(tried.length).toBeGreaterThan(1);
+  expect(host.off(onCodex).map(({ name }) => name)).toEqual(["wiki"]);
+  expect(host.off(PAUL)).toEqual([]);
 });
 
 it("where turns are boxed, checks a URL server through the credential broker as turns reach it, with no headers of its own", async () => {

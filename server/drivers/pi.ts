@@ -697,7 +697,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           effortLevels: PI_EFFORT_LEVELS,
           queueing: true, askTool: { kind: "native", name: "ask_user" },
         },
-        connectsUrlMcp: (_name, server) => { const env = { ...process.env, ...input.environment }; return connectsItself(server.url, env) && !piHttpProxy(env); },
+        connectsUrlMcp: (_name, server) => { const env = { ...process.env, ...input.environment }; return connectsItself(server.url) && connectsItself(server.url, env) && !piHttpProxy(env); },
         sendTurn,
         interruptTurn: async (threadId) => { await active.get(threadId)?.stop(); },
         respondToRequest: async (threadId, requestId, decision) => {

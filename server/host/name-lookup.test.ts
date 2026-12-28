@@ -2,10 +2,12 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 class Helper extends EventEmitter {
-  asked: string[] = [];
+  asked: Array<{ id: number; host: string }> = [];
   killed = false;
   unref = () => {};
-  send = (host: string) => { this.asked.push(host); };
+  send = (question: { id: number; host: string }) => { this.asked.push(question); };
+  /** Answers the latest question about `host`, or `question`. */
+  reply(host: string, answer: object, question = this.asked.findLast((each) => each.host === host)!) { this.emit("message", { ...question, ...answer }); }
   kill = () => { this.killed = true; this.emit("exit"); };
 }
 const helpers = vi.hoisted(() => ({ started: [] as unknown[], real: false, broken: undefined as "spawn throws" | "no channel" | undefined }));
@@ -37,15 +39,15 @@ it("asks one helper for every name, each once however many wait, and stops it wh
   const wiki = [lookUpName("wiki.example.test"), lookUpName("wiki.example.test")], notes = lookUpName("notes.example.test");
   expect(started()).toHaveLength(1);
   const [helper] = started();
-  expect(helper!.asked).toEqual(["wiki.example.test", "notes.example.test"]);
-  helper!.emit("message", { host: "notes.example.test", addresses: HOME });
+  expect(helper!.asked.map(({ host }) => host)).toEqual(["wiki.example.test", "notes.example.test"]);
+  helper!.reply("notes.example.test", { addresses: HOME });
   expect(await notes, "not held up by the name before it").toEqual(HOME);
-  helper!.emit("message", { host: "wiki.example.test", code: "ENOTFOUND" });
+  helper!.reply("wiki.example.test", { code: "ENOTFOUND" });
   for (const each of await Promise.allSettled(wiki)) expect(each).toMatchObject({ status: "rejected" });
   await vi.advanceTimersByTimeAsync(1_000);
   void lookUpName("wiki.example.test").catch(() => {});
   expect(started(), "still there for the next try").toHaveLength(1);
-  helper!.emit("message", { host: "wiki.example.test", addresses: HOME });
+  helper!.reply("wiki.example.test", { addresses: HOME });
   await vi.runAllTimersAsync();
   expect(helper!.killed).toBe(true);
 });
@@ -57,13 +59,25 @@ it("gives up on a name nobody answers, and stops the helper that still waits for
   expect(started()[0]!.killed).toBe(true);
 });
 
+it("takes no late answer to a question it gave up on for the answer to a new one about the same name", async () => {
+  const first = expect(lookUpName("notes.example.test")).rejects.toThrow("No answer");
+  const [helper] = started(), late = helper!.asked[0]!;
+  await vi.advanceTimersByTimeAsync(4_000);
+  await first;
+  const again = lookUpName("notes.example.test");
+  helper!.reply("notes.example.test", { code: "EAI_AGAIN" }, late);
+  helper!.reply("notes.example.test", { addresses: HOME });
+  expect(await again).toEqual(HOME);
+  expect(started()).toHaveLength(1);
+});
+
 it("says so when the helper can't run, and starts another for the next name", async () => {
   const lost = expect(lookUpName("wiki.example.test")).rejects.toBeInstanceOf(NameLookupUnavailable);
   started()[0]!.emit("error", new Error("spawn EAGAIN"));
   await lost;
   const next = lookUpName("wiki.example.test");
   expect(started()).toHaveLength(2);
-  started()[1]!.emit("message", { host: "wiki.example.test", addresses: HOME });
+  started()[1]!.reply("wiki.example.test", { addresses: HOME });
   expect(await next).toEqual(HOME);
 });
 
@@ -75,7 +89,7 @@ it.each(["spawn throws", "no channel"] as const)("says so at once when the helpe
   helpers.started.length = 0;
   const next = lookUpName("wiki.example.test");
   expect(started()).toHaveLength(1);
-  started()[0]!.emit("message", { host: "wiki.example.test", addresses: HOME });
+  started()[0]!.reply("wiki.example.test", { addresses: HOME });
   expect(await next).toEqual(HOME);
 });
 

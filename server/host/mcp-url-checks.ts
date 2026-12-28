@@ -173,8 +173,10 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     const work = deps.probe(name, server).catch((): UrlAnswer => ({ ok: false })).then((answer) => {
       const current = serverOf(name);
       if (!current || urlKey(current) !== key) return;
+      const wasOff = Boolean(offNow(name));
       if (answer.ok) {
         off.delete(name);
+        if (wasOff) deps.reachChanged?.();
         return;
       }
       if (answer.status === undefined || !NOT_MCP_STATUSES.has(answer.status)) {
@@ -185,6 +187,7 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
         return;
       }
       off.set(name, { key, at: now(), error: notMcpError(answer.status) });
+      if (!wasOff) deps.reachChanged?.();
       if (told.has(id)) return;
       told.add(id);
       saveTold();

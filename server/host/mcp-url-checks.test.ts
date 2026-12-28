@@ -213,6 +213,27 @@ it("tells the lists that show it once when a server goes away and once when it i
   expect(reach).toEqual([["paul"], []]);
 });
 
+it("tells them too when an address that is back turns out to be no MCP endpoint, and when it has become one", async () => {
+  const answer: UrlAnswer = { ok: false, status: 405 };
+  const { checks, down, message, reach, tick } = addressesOf({ answer });
+  down.add(HOST);
+  checks.checkAll();
+  await checks.settled();
+  down.clear();
+  await message();
+  await checks.settled();
+  expect(reach).toEqual([["paul"], [], ["paul"]]);
+  tick(RECHECK_NOT_MCP_MS);
+  await message();
+  await checks.settled();
+  expect(reach, "nothing new").toHaveLength(3);
+  Object.assign(answer, { ok: true });
+  tick(RECHECK_NOT_MCP_MS);
+  await message();
+  await checks.settled();
+  expect(reach.slice(3)).toEqual([[]]);
+});
+
 it("takes no name for a URL server that isn't one, not even one every object has", async () => {
   const { checks, tries, told } = addressesOf();
   expect(checks.offFor("constructor")).toEqual([]);
@@ -281,6 +302,7 @@ it("a check that began before the server came back does not leave it out again",
   expect(await message()).toEqual(["wiki"]);
   finish();
   await checks.settled();
+  expect(Object.keys(checks.usable(PAUL, { ...WIKI })), "the older check changes nothing").toEqual(["wiki"]);
   expect(await message()).toEqual(["wiki"]);
 });
 
@@ -296,6 +318,7 @@ it("nor when the server came back in the same millisecond", async () => {
   expect(await message()).toEqual(["wiki"]);
   finish();
   await checks.settled();
+  expect(Object.keys(checks.usable(PAUL, { ...WIKI })), "the older check changes nothing").toEqual(["wiki"]);
   expect(await message()).toEqual(["wiki"]);
 });
 

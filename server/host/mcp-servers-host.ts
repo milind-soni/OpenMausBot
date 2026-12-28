@@ -31,12 +31,12 @@ export interface McpServersHostDeps {
   bots(): readonly Bot[];
   /** The organisation's MCP policy over a bot's servers. */
   policy<T extends object>(servers: Record<string, T>): Record<string, T>;
-  /** A URL server became unreachable or came back: lists that show it are out of date. */
+  /** A URL server was left out or came back: lists that show it are out of date. */
   reachChanged?(): void;
   /** One plain line for the person about `bot`. */
   tell(text: string, bot: { id: string; name: string }): void;
   /** Whether this bot's AI starts config.json servers at all. */
-  startsServers(botId: string): boolean;
+  startsServers(bot: Bot): boolean;
   /** Whether this bot's AI reaches this URL server by a plain connection of OpenMausBot's own (ProviderAdapter.connectsUrlMcp). */
   connectsUrlMcp?(bot: Bot, name: string, server: RemoteMcpSpec): boolean;
   /** Whether bots' turns run boxed here, each seeing only its own folders. */
@@ -120,7 +120,7 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     return { servers, off };
   };
   /** None on an AI that starts no servers, and only those its tool selection reaches. */
-  const started = (bot: Bot): string[] => (deps.startsServers(bot.id) ? Object.keys(configured(bot)).filter((name) => canUseMcpServer(bot.toolScope, name)) : []);
+  const started = (bot: Bot): string[] => (deps.startsServers(bot) ? Object.keys(configured(bot)).filter((name) => canUseMcpServer(bot.toolScope, name)) : []);
   /** `started` without the servers whose Vault key is off, which are off for that reason alone. */
   const keyReady = (bot: Bot): string[] => {
     const { servers } = keyed(bot);

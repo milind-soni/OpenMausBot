@@ -12,8 +12,9 @@ const IDLE_MS = 2_000;
 /** The helper could not run, which says nothing about the name. */
 export class NameLookupUnavailable extends Error {}
 
-interface Asked { addresses: Promise<LookupAddress[]>; answer(addresses: LookupAddress[]): void; fail(error: Error): void; timer: NodeJS.Timeout }
+interface Asked { id: number; addresses: Promise<LookupAddress[]>; answer(addresses: LookupAddress[]): void; fail(error: Error): void; timer: NodeJS.Timeout }
 const asked = new Map<string, Asked>();
+let lastId = 0;
 let helper: ChildProcess | undefined;
 let idle: NodeJS.Timeout | undefined;
 
@@ -45,8 +46,8 @@ function start(): ChildProcess {
   });
   child.unref();
   child.channel?.unref();
-  child.on("message", (reply: { host: string; code?: string; addresses?: LookupAddress[] }) => {
-    if (child === helper) settle(reply.host, reply.addresses ?? new Error(`No address for this name (${reply.code}).`));
+  child.on("message", (reply: { id: number; host: string; code?: string; addresses?: LookupAddress[] }) => {
+    if (child === helper && asked.get(reply.host)?.id === reply.id) settle(reply.host, reply.addresses ?? new Error(`No address for this name (${reply.code}).`));
   });
   child.on("error", () => lost(child));
   child.on("exit", () => lost(child));
@@ -61,11 +62,12 @@ export function lookUpName(host: string): Promise<LookupAddress[]> {
   const timer = setTimeout(() => settle(host, new Error("No answer for this name.")), ANSWER_MS);
   let answer!: Asked["answer"], fail!: Asked["fail"];
   const addresses = new Promise<LookupAddress[]>((resolve, reject) => { answer = resolve; fail = reject; });
-  asked.set(host, { addresses, answer, fail, timer });
+  const id = ++lastId;
+  asked.set(host, { id, addresses, answer, fail, timer });
   try {
     helper ??= start();
     const used = helper;
-    used.send(host, (error) => { if (error) lost(used); });
+    used.send({ id, host }, (error) => { if (error) lost(used); });
   } catch {
     // Without a free file descriptor spawn throws, or returns a child that has no channel to send on.
     lost(helper);

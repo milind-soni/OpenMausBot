@@ -53,6 +53,7 @@ it("is not so through a proxy the app or that AI is given", async () => {
   expect(await connectsOf(PiDriver, { HTTPS_PROXY: PROXY })).toBe(false);
   vi.stubEnv("HTTPS_PROXY", PROXY);
   for (const driver of [CodexDriver, PiDriver, OpenAICompatDriver]) expect(await connectsOf(driver), driver.driverKind).toBe(false);
+  expect(await connectsOf(PiDriver, { HTTPS_PROXY: "" }), "its mounts still get the app's proxy").toBe(false);
 });
 
 it("is not so with a proxy in Pi's settings, nor for a server Codex's own config.toml names", async () => {
