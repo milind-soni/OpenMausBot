@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PendingProviderChanges, createFailoverRestoreScheduler, failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
+import { recoveryPolicy, PendingProviderChanges, createFailoverRestoreScheduler, failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
 
 const claude = { instanceId: "claude", driverKind: "claudeAgent" };
 const NOW = Date.parse("2026-10-19T10:00:00Z");
@@ -18,6 +18,18 @@ it("rechecks restoration once per released provider, even with other updates pen
   expect(wakes).toBe(1);
   changes.delete("b");
   expect(wakes).toBe(2);
+});
+
+it("keeps earlier subscription exclusions after a different backup refuses sign-in", () => {
+  const first = recoveryPolicy(undefined, claude, "engine", {});
+  const codex = { instanceId: "other", driverKind: "codex" };
+  expect(first.allows(codex)).toBe(true);
+  const retry = recoveryPolicy(first.limits, codex, "signed-out", {});
+  expect(retry.allows({ ...claude, instanceId: "work" })).toBe(false);
+  expect(retry.allows(codex)).toBe(false);
+  expect(retry.allows(claude)).toBe(false);
+  expect(retry.allows({ ...codex, instanceId: "third" })).toBe(true);
+  expect(recoveryPolicy(undefined, claude, "model", {}).allows(claude)).toBe(true);
 });
 
 describe("limitBackupAllowed", () => {
@@ -81,6 +93,17 @@ describe("LimitFailovers", () => {
     const failovers = new LimitFailovers(deps);
     return { failovers, deps, notes, switched, state, at: (next: number) => { now = next; } };
   }
+
+  it("restores the original engine after a generic startup retry and restart", () => {
+    const f = fixture();
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
+    const next = { instanceId: "third", model: "other" };
+    f.state.current = next;
+    f.failovers.retarget("scout", "t", to, next);
+    f.at(NOW + HOUR + 1);
+    expect(new LimitFailovers(f.deps).restore("scout", "t")).toBe(true);
+    expect(f.switched).toEqual([expect.objectContaining({ from, to: next })]);
+  });
 
   it("goes back to the original engine at the first turn after its reset, noting it once", () => {
     const f = fixture();

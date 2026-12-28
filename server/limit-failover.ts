@@ -27,6 +27,19 @@ export function limitBackupAllowed(from: Engine, to: Engine, toConfig?: Pick<Ins
   return !ACCOUNT_ONLY_DRIVERS.has(to.driverKind) && (billsEachUse(toConfig) || billsEachUse(fromConfig));
 }
 
+export type RecoveryLimit = Engine & { engineWide: boolean };
+
+export function recoveryPolicy(previous: RecoveryLimit[] = [], failed: Engine, scope: "engine" | "model" | "credits" | "signed-out" | undefined,
+  configs: Record<string, InstanceConfig | undefined>) {
+  const limits = !scope || scope === "signed-out" ? previous
+    : [...previous, { instanceId: failed.instanceId, driverKind: failed.driverKind, engineWide: scope === "engine" }];
+  const allows = (target: Engine | undefined) => Boolean(target && !(scope === "signed-out" && target.instanceId === failed.instanceId)
+    && limits.every(source => source.instanceId === target.instanceId
+      ? !source.engineWide
+      : limitBackupAllowed(source, target, configs[target.instanceId], configs[source.instanceId])));
+  return { limits, allows };
+}
+
 /** An engine instance that bills each use (a pay-per-use key, as its access or in its environment) instead of drawing on
  * a plan's limit. */
 export function billsEachUse(config?: Pick<InstanceConfig, "environment" | "access">): boolean {
@@ -140,6 +153,13 @@ export class LimitFailovers {
     const kept = chained
       ? { why: earlier.why, meter: earlier.meter, at: earlier.at, held: earlier.held } : {};
     this.rows = [...this.rows.filter((row) => row.threadId !== failover.threadId), { ...failover, from, resetsAt, ...kept }].slice(-500);
+    this.save();
+  }
+
+  retarget(botId: string, threadId: string, current: ModelSelection, next: ModelSelection): void {
+    const row = this.rows.find(entry => entry.botId === botId && entry.threadId === threadId);
+    if (!row || !sameModelSelection(row.to, current)) return;
+    row.to = next;
     this.save();
   }
 
