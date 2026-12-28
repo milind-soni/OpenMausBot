@@ -4,7 +4,10 @@ import { contextShare } from "./usage";
 export const CONTEXT_WARNING_PERCENT = 80;
 
 export function canCompactConversation(bot: Pick<Bot, "busy" | "switchingTo">, messages: readonly Message[]): boolean {
-  return !bot.busy && !bot.switchingTo && messages.length > 0 && !messages.at(-1)?.compaction?.fresh && !compactedSinceReading(messages);
+  if (bot.busy || bot.switchingTo || !messages.length || messages.at(-1)?.compaction?.fresh) return false;
+  const compaction = messages.findLastIndex((message) => message.kind === "compaction");
+  const reply = messages.findLastIndex((message) => message.role === "bot" && message.kind === "text");
+  return compaction <= reply;
 }
 
 type ContextMessage = Pick<Message, "role" | "kind" | "turnId" | "turnTerminal">;
