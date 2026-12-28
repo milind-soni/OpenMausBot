@@ -55,12 +55,17 @@ function initial({ purpose, example }: SetupTarget): SetupInput {
     timeZone: "", example: rejectCredentials(example).trim().slice(0, 2000), boundaries: "" };
 }
 
+// Exclude only an explicit prohibition immediately before this mention. Other mentions still require access.
+const prohibitedApp = /\b(?:no|without|avoid|(?:never|do not|don['’]t) (?:use|access|read|check|open|connect|post|send|share|publish|write)(?: (?:messages?|reports?|results?|updates?))?(?: (?:to|on|in|via|from|through))?) $/i;
+
 function requiredApps({purpose,boundaries}: SetupInput) {
   const named = new Set<string>();
   const instructions = purpose + "\n" + boundaries;
   for (const word of instructions.matchAll(/\b(?:Google\s+(?:Calendar|Drive|Docs|Sheets|Slides)|Microsoft\s+Teams|[a-z]+)\b/gi)) {
     const slug = word[0].toLowerCase().replace(/\s+/g, "");
-    if (appMeta(slug).domain) named.add(slug);
+    if (!appMeta(slug).domain) continue;
+    const prefix = instructions.slice(0, word.index).replace(/[ \t]+/g," ");
+    if (!prohibitedApp.test(prefix)) named.add(slug);
   }
   return [...named];
 }

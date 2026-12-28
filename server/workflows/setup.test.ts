@@ -241,3 +241,21 @@ it("blocks older read-and-draft room jobs before handing off to the unfenced gro
   expect(f.startGoal).not.toHaveBeenCalled();
   expect(f.manager.runById(run.id)?.status).toBe("failed");
 });
+
+it("requires affirmative sources even when the same boundary prohibits other apps",async()=>{
+  const f=await fixture();
+  const {version,input:draft,sources,missing}=await f.preview("Summarize leads","Never post to Slack. Use only Gmail. Don’t send via Outlook.");
+  expect(sources).toBe("Gmail");
+  expect(missing).toEqual([]);
+  expect((await f.call("activate",{version,draft})).body.missing).toEqual(["connection"]);
+  f.setupApps.mockResolvedValue(["gmail"]);
+  expect((await f.call("activate",{version,draft})).body.status).toBe("active");
+  expect(f.manager.listRoutines()).toMatchObject([{access:"read-and-draft",prompt:expect.stringContaining("Never post to Slack")}]);
+});
+
+it("keeps affirmative uses of a prohibited destination in the source check",async()=>{
+  const f=await fixture();
+  const result=await f.preview("Read Slack and summarize leads","Do not post to Slack. Use only Gmail.");
+  expect(result.sources).toBe("Slack, Gmail");
+  expect(result.missing).toContain("connection");
+});
