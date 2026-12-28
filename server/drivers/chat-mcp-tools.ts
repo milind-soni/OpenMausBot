@@ -596,8 +596,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   for (const group of firstOf.values()) if (group.same.length) merged.push(group);
   if (servers.length - builtIns > MAX_MCP_SERVERS_TOTAL) throw new Error(`MCP server count exceeds the ${MAX_MCP_SERVERS_TOTAL}-server limit`);
   const clients: ChatMcpTransport[] = [];
-  const skipped: SkippedChatMcpServer[] = [];
-  const failedToStart: string[] = [];
+  const skipped: SkippedChatMcpServer[] = [], failedToStart: string[] = [];
   const trimmed: TrimmedChatMcpServer[] = [];
   const started = new Map<string, ChatMcpTransport>();
   // By mount index too: a configured server may share a built-in's name, and a failed mount closes only its own client.
@@ -830,10 +829,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       if (mounts[index] === undefined && (index < builtIns || waitAll || waited(index)) === first) mounts[index] = index < builtIns ? start(index) : slot(() => start(index));
     }
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },
-      (reason: unknown) => {
-        outcomes[index] = { status: "rejected", reason };
-        if (index >= builtIns && !closed && !signal.aborted) failedToStart.push(servers[index]![0]);
-      }).then(() => options.onSettled?.(servers[index]![0])));
+      (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; if (index >= builtIns && !closed && !signal.aborted) failedToStart.push(servers[index]![0]); }).then(() => options.onSettled?.(servers[index]![0])));
     await Promise.all(settled.filter((_, index) => waitAll || waited(index)));
     const rest = settled.filter((_, index) => !(waitAll || waited(index)));
     if (rest.length && options.graceMs) await settledWithin(Promise.all(rest), options.graceMs, signal);
