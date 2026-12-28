@@ -289,7 +289,9 @@ Menu names marked *(unverified)* are not quoted in those pages.
 
    Then open the run under Actions, wait for "publish to npm" to ask for the
    `npm-sdk` deployment, and approve it. Do this first publish within the 2 days
-   of step 6. Later ones can wait up to 30 days for your approval.
+   of step 6. Later ones can wait up to four weeks for your approval: the built
+   package is kept for 30 days. Reject a run that still waits once a newer
+   version is tagged, because approving it would move `next` back.
 8. **Verify.** Run `npm dist-tag ls @mausbot/sdk`: `next` should be on
    0.2.0-rc.5. Run `npm view @mausbot/sdk@0.2.0-rc.5 dist.attestations`: it
    should print a provenance attestation, and the package page shows its
