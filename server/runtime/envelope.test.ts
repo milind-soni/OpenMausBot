@@ -579,6 +579,16 @@ describe("composeResume", () => {
     expect(woken).toContain("otherwise this conversation picks it up again by itself once that limit resets, so tell Milind plainly that it waits until then.");
   });
 
+  it("keeps a refused pickup separate from another teammate’s scheduled wake", () => {
+    const refused = { who: "Writer", resetsAt: "3 PM", wakes: false };
+    for (const others of [[], [{ who: "Builder", wakes: true }]]) {
+      const body = composeResume(base, names, reports, [], [], [refused, ...others]);
+      expect(body).toContain("@Writer (resets 3 PM). No automatic pickup was scheduled");
+      expect(body).toContain("choose a time");
+      expect(body.includes("picks it up again by itself")).toBe(others.length > 0);
+    }
+  });
+
   it("keeps the usage-limit line when another teammate stopped on a question", () => {
     const asked = composeResume(base, names, reports, ["[a question]"], [], [{ who: "Builder", resetsAt: "2:30 PM" }]).split("\n")[0]!;
     expect(asked.startsWith("A teammate you are waiting on stopped on a question")).toBe(true);

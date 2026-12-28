@@ -51,7 +51,6 @@
   "server/host/meetings-host.ts",
   "server/host/member-own-bot.ts",
   "server/host/phone-integration.ts",
-  "server/host/quota-switch.ts",
   "server/host/relayed-turn.ts",
   "server/host/room-routing-input.ts",
   "server/host/routine-resolution.ts",

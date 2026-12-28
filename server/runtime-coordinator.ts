@@ -767,7 +767,7 @@ export class RuntimeCoordinator implements Coordinator {
     const limits = limited.length === 0 ? [] : await Promise.all(limited.map(async ({ child, limit }) => ({
       who: this.host.names(view(child, a), node).assignee,
       ...(limit.resetsAt ? { resetsAt: resetClock(limit.resetsAt) } : {}),
-      ...(await this.host.usageLimited?.(node, view(child, a), limit) ? { wakes: true } : {}),
+      wakes: await this.host.usageLimited?.(node, view(child, a), limit),
     })));
     const body = resumed
       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
