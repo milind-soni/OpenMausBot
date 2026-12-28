@@ -179,15 +179,54 @@ describe("a conversation that is not quiet", () => {
     expect([w.count("quiet"), w.engine.nextWakeAt()]).toEqual([0, null]);
   });
 
-  it("one whose mailbox is too full to tell is not offered yet", async () => {
+  it("in a mailbox too full to tell it is not offered yet, and looked at once a day", async () => {
     w.bot("post");
-    await w.send("post", "post-main", "c1", { app: "outlook", accountId: "ca_9" });
+    for (const id of ["c1", "c2", "c3"]) await w.send("post", "post-main", id, { app: "outlook", accountId: "ca_9", subject: `Offer ${id}` });
     w.crowded = true;
-    await passTo("2026-12-30T09:05");
+    await passTo("2026-12-30T08:59");
+    w.reads.length = 0;
+    await w.until("2026-12-30T17:00");
     expect(w.cards("post-main")).toEqual([]);
+    // One look, of five pages, for all three.
+    expect(w.reads.filter((name) => name === "ca_9 sentitems")).toHaveLength(5);
     w.crowded = false;
-    await w.until("2026-12-30T10:00");
+    await passTo("2026-12-31T09:01");
     expect(w.cards("post-main")).toHaveLength(1);
+  });
+
+  it("the folders are read once for all of a follow-up's conversations, and once more before it is posted", async () => {
+    w.bot("post");
+    for (const id of ["c1", "c2", "c3"]) {
+      await w.send("post", "post-main", id, { app: "outlook", accountId: "ca_9", subject: `Offer ${id}` });
+      await w.seconds(60);
+    }
+    await passTo("2026-12-30T08:59");
+    w.reads.length = 0;
+    await w.until("2026-12-30T09:00");
+    expect(w.said("post-main").at(-1)).toContain("Any news on Offer c3?");
+    expect(w.reads.filter((name) => name === "ca_9 sentitems")).toHaveLength(2);
+  });
+
+  it("an answer the person deleted before it was told is one all the same", async () => {
+    await w.send("scout", "offer", "t1");
+    w.time("2026-12-28T10:00");
+    w.delete(w.arrive("Re: Offer", { threadId: "t1" }));
+    await w.seconds(10);
+    await passTo("2026-12-30T10:00");
+    expect(w.cards("offer")).toEqual([]);
+  });
+
+  it.each(["2026-12-28T10:02", "2026-12-28T10:00"])("an answer that waited when the setting was switched off is not asked for again (on at %s)", async (on) => {
+    await w.send("scout", "offer", "t1");
+    w.time("2026-12-28T10:00");
+    w.arrive("Re: Offer", { threadId: "t1" });
+    w.on = false;
+    await w.until("2026-12-28T10:01");
+    w.time(on);
+    w.on = true;
+    await passTo("2026-12-31T10:00");
+    expect([w.cards("offer"), w.saved().items]).toEqual([[], []]);
+    expect(w.saved().followed[0]).toHaveProperty("answeredAt");
   });
 
   it("the person's automatic answer in it does not start the days again", async () => {

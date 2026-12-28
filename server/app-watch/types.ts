@@ -1,4 +1,4 @@
-import type { MailWatchSession } from "../connected-reads.ts";
+import type { EmailHeader, MailWatchSession } from "../connected-reads.ts";
 import type { ServerLineKey } from "../server-lines.ts";
 
 export type MailApp = "gmail" | "outlook";
@@ -41,6 +41,9 @@ export type AppReads = MailWatchSession;
 /** `mine`: written by the person, or by a bot for them. */
 export interface Said { happening: Happening; mine: boolean }
 
+/** What the reads of several conversations of one account share: one list since `since`, the earliest any of them needs. */
+export interface Round { since: number; lists: Map<string, Promise<{ emails: EmailHeader[]; more: boolean }>> }
+
 /** All the base knows about one app. */
 export interface WatchedApp {
   apps: readonly string[];
@@ -67,7 +70,7 @@ export interface WatchedApp {
   read(reads: AppReads, happening: Happening): Promise<{ body: string; bulk?: boolean; automatic?: boolean } | null>;
   /** What was written in a conversation since `since`, and perhaps before, without drafts and the person's own automatic
    *  answers. `whole`: nothing since then is missing. */
-  conversation(reads: AppReads, about: Pick<Happening, "app" | "accountId" | "subjectId">, since: number, own: readonly string[]): Promise<{ said: Said[]; whole: boolean }>;
+  conversation(reads: AppReads, about: Pick<Happening, "app" | "accountId" | "subjectId">, since: number, own: readonly string[], round?: Round): Promise<{ said: Said[]; whole: boolean }>;
   /** What happened between two times, the newest `limit`; `more` when there was more. */
   since(reads: AppReads, app: string, accountId: string, since: number, limit: number, until?: number): Promise<{ happenings: Happening[]; more: boolean }>;
 }

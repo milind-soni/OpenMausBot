@@ -15,7 +15,7 @@ import type { WatchChatLine } from "./prompts.ts";
 import { nowText } from "./hours.ts";
 import { listenerFor } from "./sift.ts";
 import { createWatchState, errorName, seenKey, type WatchData } from "./state.ts";
-import { FOLLOW_MS, type AppReads, type Followed, type Happening, type Item, type Listener, type Settles, type Watch, type WatchedApp } from "./types.ts";
+import { FOLLOW_MS, type AppReads, type Followed, type Happening, type Item, type Listener, type Round, type Sending, type Settles, type Watch, type WatchedApp } from "./types.ts";
 
 const LIMITS = { decide: 40, write: 15 };
 const LINE_CHARS = 120;
@@ -87,16 +87,22 @@ export function createContext(deps: AppWatchDeps) {
     ownOf.set(key, found);
     return found;
   }
-  const conversation = async (row: Row, subjectId: string, since: number) =>
-    appOf(row).conversation(readsOf(row), { app: row.app, accountId: row.accountId, subjectId }, since, await own(row));
+  const conversation = async (row: Row, subjectId: string, since: number, round?: Round) =>
+    appOf(row).conversation(readsOf(row), { app: row.app, accountId: row.accountId, subjectId }, since, await own(row), round);
 
-  function settle({ items, answered = [], offered = [] }: Pick<Settles, "items"> & Partial<Settles>): void {
-    change(({ sending: _sending, ...data }) => ({
+  /** `id`: the message that settles this. Another bot's unfinished one stays for `recover`. */
+  function settle({ items, answered = [], offered = [], id }: Pick<Settles, "items"> & Partial<Sending>): void {
+    change(({ sending, ...data }) => ({
       ...data,
+      ...(sending && sending.id !== id ? { sending } : {}),
       items: data.items.filter((item) => !items.includes(keyOf(item))),
       followed: data.followed.map((one) => ({ ...one, ...(answered.includes(one.id) ? { answeredAt: now() } : {}), ...(offered.includes(one.id) ? { followUpAt: now() } : {}) })),
     }));
   }
+
+  /** The follows a message in this conversation answers. */
+  const answeredBy = (happening: Happening, followed?: Followed): string[] => state.get().followed
+    .filter((one) => sameAccount(one, happening) && one.startedAt <= happening.at && (one.subjectId === happening.subjectId || one.id === followed?.id)).map((one) => one.id);
 
   /** Ends a message a stop, or a failed write, left half done. */
   function recover(): void {
@@ -106,6 +112,15 @@ export function createContext(deps: AppWatchDeps) {
     else change(({ sending: _sending, ...data }) => data);
   }
 
+  /** Settles news nobody will be told of. Somebody did answer, so no follow-up may say otherwise. */
+  function drop(items: readonly Item[]): void {
+    const rows = live();
+    settle({ items: items.map(keyOf), answered: items.flatMap(({ happening }) => {
+      const listener = listenerFor(rows, happening);
+      return answeredBy(happening, listener && "followed" in listener ? listener.followed : undefined);
+    }) });
+  }
+
   function tellPerson(bot: BotRecord, threadId: string, title: string, urgent: boolean): void {
     store.patchTask(bot.id, threadId, { unread: true });
     deps.wrote(bot, threadId);
@@ -113,7 +128,7 @@ export function createContext(deps: AppWatchDeps) {
   }
 
   return {
-    deps, state, now, zone, today, botOf, accountOf, change, there, able, live, open, settle, recover, tellPerson, own, conversation,
+    deps, state, now, zone, today, botOf, accountOf, change, there, able, live, open, settle, drop, recover, answeredBy, tellPerson, own, conversation,
     reads: readsOf,
     nowText: () => nowText(now(), zone()),
     language(): string {
@@ -125,10 +140,6 @@ export function createContext(deps: AppWatchDeps) {
       const keys = items.map(keyOf);
       if (keys.length) change((data) => ({ ...data, items: data.items.map((item) => (keys.includes(keyOf(item)) ? { ...item, ...more } : item)) }));
     },
-    /** The follows a message in this conversation answers. */
-    answeredBy: (happening: Happening, followed?: Followed): string[] => state.get().followed
-      .filter((one) => sameAccount(one, happening) && one.startedAt <= happening.at && (one.subjectId === happening.subjectId || one.id === followed?.id)).map((one) => one.id),
-
     knownOwn: (account: Account) => ownOf.get(JSON.stringify([account.app, account.accountId])) ?? [],
     /** Whether the person wrote in the conversation after this happened. */
     async answered(row: Row, { subjectId, at }: Happening): Promise<boolean> {
@@ -173,7 +184,9 @@ export function createContext(deps: AppWatchDeps) {
 
     /** Saved as going out, then the message, then what it settles, then its alert: a stop in between can lose the alert, never repeat the message. */
     post({ botId, threadId }: Chat, { card, summary }: BuiltCard, urgent: boolean, settles: Settles): void {
+      // One is kept at a time. While an unfinished one cannot be settled this throws, and the new one waits.
       recover();
+      if (!settles.items.every((key) => state.get().items.some((item) => keyOf(item) === key))) return;
       const bot = botOf(botId)!, sending = { id: randomUUID(), threadId, ...settles };
       change((data) => ({ ...data, sending }));
       const posted = createAgentCard({ store, bot, threadId, input: { tool: "show_widget", widget: card }, serverCard: true, watchCard: sending.id });

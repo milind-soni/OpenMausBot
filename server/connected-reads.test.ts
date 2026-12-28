@@ -334,19 +334,19 @@ describe("a check's reads", () => {
     expect(frames.at(-1)!.args).not.toHaveProperty("received_date_time_le");
   });
 
-  it("says which messages of a thread are drafts or sent, with their headers, and reads one too long to come back whole from both folders", async () => {
+  it("says which messages of a thread are drafts or sent, with their headers, and looks for one too long to come back whole in the whole mailbox", async () => {
     let long = false;
     const headers = [{ name: "Auto-Submitted", value: "auto-replied" }];
     const { deps, frames } = relay({
       GMAIL_FETCH_MESSAGE_BY_THREAD_ID: () => (long ? { successful: true, data_preview: {} }
         : { successful: true, data: { messages: [{ messageId: "a", labelIds: ["SENT"], sender: "me@x.test", payload: { headers } }, { messageId: "b", labelIds: ["DRAFT"], sender: "me@x.test" }] } }),
-      GMAIL_FETCH_EMAILS: ({ query }: Record<string, unknown>) => ({ successful: true, data: { messages: [{ messageId: String(query).startsWith("in:sent") ? "s1" : "i1", threadId: "t1" }, { messageId: "s2", threadId: "t2" }] } }),
+      GMAIL_FETCH_EMAILS: ({ query }: Record<string, unknown>) => ({ successful: true, data: { messages: [...(String(query).startsWith("in:sent") ? [] : [{ messageId: "archived", threadId: "t1" }]), { messageId: "s1", threadId: "t1" }, { messageId: "s2", threadId: "t2" }] } }),
     });
     const session = createConnectedReads(deps).session();
     const facts = async () => { const { messages, whole } = await session.gmailThread("t1", 9_000); return [messages.map(({ id, sent, draft, headers: found }) => [id, sent, draft, found]), whole]; };
     expect(await facts()).toEqual([[["a", true, undefined, headers], ["b", undefined, true, undefined]], true]);
     long = true;
-    expect(await facts()).toEqual([[["i1", undefined, undefined, undefined], ["s1", true, undefined, undefined]], true]);
-    expect(frames.slice(-2).map((frame) => frame.args!.query).sort()).toEqual(["in:inbox after:9 -category:promotions -category:social", "in:sent after:9"]);
+    expect(await facts()).toEqual([[["archived", undefined, undefined, undefined], ["s1", true, undefined, undefined]], true]);
+    expect(frames.slice(-2).map((frame) => frame.args!.query).sort()).toEqual(["-in:drafts after:9", "in:sent after:9"]);
   });
 });

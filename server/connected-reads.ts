@@ -622,10 +622,10 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       throw new SourceError("googlecalendar", `${slug}: too many pages to read completely`);
     }
 
-    async function gmailSearch(folder: "inbox" | "sent", sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }> {
+    async function gmailSearch(folder: "in:inbox" | "in:sent" | "-in:drafts", sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }> {
       requireFinite("gmail", sinceMs, untilMs ?? 0);
       // Gmail leaves out the second `before:` names.
-      const query = `in:${folder} after:${seconds(sinceMs)}${untilMs === undefined ? "" : ` before:${seconds(untilMs) + 1}`}${folder === "inbox" ? " -category:promotions -category:social" : ""}`;
+      const query = `${folder} after:${seconds(sinceMs)}${untilMs === undefined ? "" : ` before:${seconds(untilMs) + 1}`}${folder === "in:inbox" ? " -category:promotions -category:social" : ""}`;
       const found: EmailHeader[] = [];
       let page: string | undefined;
       let size = GMAIL_PAGE;
@@ -689,7 +689,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
         });
         return perCalendar.flat();
       },
-      emails: (sinceMs, limit, untilMs) => gmailSearch("inbox", sinceMs, limit, untilMs),
+      emails: (sinceMs, limit, untilMs) => gmailSearch("in:inbox", sinceMs, limit, untilMs),
       async message(id) {
         const data = await call(GMAIL_MESSAGE_TOOL, { user_id: "me", message_id: id, format: "metadata" }, { gone: messageGone });
         return data === GONE ? null : parsed("gmail", () => messageFromData(data));
@@ -705,9 +705,9 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       async gmailThread(threadId, sinceMs) {
         const data = await call(GMAIL_THREAD_TOOL, { user_id: "me", thread_id: threadId }, { shortened: true });
         if (data !== SHORTENED) return { messages: parsed("gmail", () => threadMailFromData(data)), whole: true };
-        const [inbox, sent] = await Promise.all((["inbox", "sent"] as const).map((folder) => gmailSearch(folder, sinceMs, GMAIL_PAGE * GMAIL_PAGES)));
-        const messages = [...inbox!.emails, ...sent!.emails.map((email): ThreadMail => ({ ...email, sent: true }))];
-        return { messages: messages.filter((email) => email.threadId === threadId), whole: !inbox!.more && !sent!.more };
+        const [all, sent] = await Promise.all((["-in:drafts", "in:sent"] as const).map((folder) => gmailSearch(folder, sinceMs, GMAIL_PAGE * GMAIL_PAGES)));
+        const found = new Map<string, ThreadMail>([...all!.emails, ...sent!.emails.map((email): ThreadMail => ({ ...email, sent: true }))].map((email) => [email.id, email]));
+        return { messages: [...found.values()].filter((email) => email.threadId === threadId), whole: !all!.more && !sent!.more };
       },
       async thread(threadId) {
         const data = await call(GMAIL_THREAD_TOOL, { user_id: "me", thread_id: threadId });

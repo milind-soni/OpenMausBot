@@ -32,6 +32,17 @@ describe("an email a bot sent", () => {
     expect(w.saved().followed).toEqual([{ id: first!.id, botId: "scout", threadId: "scout-main", app: "gmail", accountId: "ca_1", subjectId: "t1", to: ["dana@x.com"], title: "Re: Offer", startedAt: at("11:00") }]);
   });
 
+  it("that had to wait to be saved does not undo a later one", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    w.accounts.set("work", null);
+    await w.send("scout", "offer", "t1", { account: "work" });
+    w.time("10:30");
+    await w.send("scout", "offer", "t1", { subject: "Later" });
+    w.accounts.set("work", "ca_1");
+    await w.until("10:32");
+    expect(w.saved().followed).toMatchObject([{ title: "Later", startedAt: at("10:30") }]);
+  });
+
   it("to the person's own address alone is not followed", async () => {
     await w.send("scout", "offer", "t1", { to: [ME] });
     await w.send("scout", "offer", "t2", { to: [ME] });
@@ -59,6 +70,18 @@ describe("an email a bot sent", () => {
     expect(w.said("offer")).toEqual([LINE]);
     expect(w.saved().followed).toMatchObject([{ subjectId: "t1", startedAt: at("10:00") }]);
   });
+});
+
+it("one email whose account cannot be looked up holds up neither the others nor the news", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  w.watcher("mailer");
+  w.accounts.set("work", null);
+  w.engine.sent("scout", "offer", [{ app: "gmail", account: "work", to: ["dana@x.com"], subject: "Lost", conversationId: "t0" }]);
+  await w.send("scout", "offer", "t1");
+  w.arrive("Van price");
+  await w.seconds(10);
+  expect(w.saved().followed).toMatchObject([{ subjectId: "t1" }]);
+  expect(w.said("mailer-main")).toHaveLength(1);
 });
 
 describe("what the service is asked to watch", () => {

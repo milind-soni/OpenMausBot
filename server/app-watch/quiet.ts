@@ -6,7 +6,7 @@ import { rowOf, sameAccount, type Context } from "./context.ts";
 import { awake, nextMorning, quietAt } from "./hours.ts";
 import { quietPrompt } from "./prompts.ts";
 import { listenerFor } from "./sift.ts";
-import type { Followed, Happening } from "./types.ts";
+import type { Followed, Happening, Round } from "./types.ts";
 
 const AT_ONCE = 5;
 const TRY_AGAIN_MS = 30 * 60_000;
@@ -42,24 +42,31 @@ type Take = (found: readonly Happening[]) => void;
 /** Offers a bot's follow-ups when they are due, and is null when none are. */
 export function createFollowUps(ctx: Context, take: Take): (botId: string) => Promise<void> | null {
   const triedAt = new Map<string, number>();
+  /** Conversations whose mailbox was too full to tell, and the day that was found out: they are looked at again the next. */
+  const unknown = new Map<string, string>();
   return (botId) => {
     const now = ctx.now();
     if (!awake(now, ctx.zone()) || Math.abs(now - (triedAt.get(botId) ?? -Infinity)) < TRY_AGAIN_MS || offeredToday(ctx, botId)) return null;
-    const ready = waiting(ctx).filter(({ one, at }) => one.botId === botId && at <= now).map(({ one }) => one);
+    const ready = waiting(ctx).filter(({ one, at }) => one.botId === botId && at <= now && unknown.get(one.id) !== ctx.today()).map(({ one }) => one);
     if (!ready.length) return null;
     triedAt.set(botId, now);
-    return offer(ctx, take, botId, ready);
+    return offer(ctx, botId, ready, async (one, round) => {
+      const outcome = await stillQuiet(ctx, take, one, round);
+      if (outcome === "unknown") unknown.set(one.id, ctx.today());
+      return outcome === "unknown" ? null : outcome;
+    });
   };
 }
 
-async function offer(ctx: Context, take: Take, botId: string, ready: readonly Followed[]): Promise<void> {
+async function offer(ctx: Context, botId: string, ready: readonly Followed[], look: (one: Followed, round: Round) => Promise<Followed | null>): Promise<void> {
   const quiet: Followed[] = [], account = ctx.accountOf(botId);
   // The message goes to the chat that waited longest. On another AI account it is a plain one about that chat alone.
   let prepared = true;
+  const first: Round = { since: ready[0]!.startedAt, lists: new Map() }, lookedAt = ctx.now();
   for (const one of ready) {
     if (quiet.length === AT_ONCE) break;
     if (quiet.length && (prepared ? !ctx.ownAi(one) : one.threadId !== quiet[0]!.threadId)) continue;
-    const now = await stillQuiet(ctx, take, one).catch(() => null);
+    const now = await look(one, first).catch(() => null);
     if (!now) continue;
     if (!quiet.length) prepared = ctx.ownAi(now);
     quiet.push(now);
@@ -74,7 +81,8 @@ async function offer(ctx: Context, take: Take, botId: string, ready: readonly Fo
   }), () => holds(quiet));
   if (!holds(quiet)) return;
   const texts = answer ? readQuiet(answer, quiet.length) : [];
-  const after = await Promise.all(quiet.map((one) => stillQuiet(ctx, take, one).catch(() => one)));
+  const last: Round = { since: lookedAt - CLOCKS_MS, lists: new Map() };
+  const after = await Promise.all(quiet.map((one) => look(one, last).catch(() => one)));
   const rows = quiet.map((one, i) => ({ one, text: texts[i] })).filter((_, i) => after[i]);
   if (!rows.length || !holds(rows.map(({ one }) => one))) return;
   ctx.post(rows[0]!.one, quietCard({ rows: rows.map(({ one, text }) => ({ ...named(ctx, one), ...(text ? { text } : {}) })), language: ctx.deps.language() }), false, { items: [], answered: [], offered: rows.map(({ one }) => one.id) });
@@ -84,8 +92,8 @@ async function offer(ctx: Context, take: Take, botId: string, ready: readonly Fo
 const named = (ctx: Context, one: Followed) =>
   ctx.safe({ eventId: "", itemId: "", subjectId: "", preview: "", at: one.startedAt, app: one.app, accountId: one.accountId, from: one.to[0] ?? "", title: one.title }, "", "");
 
-/** The conversation as it is now, or null when somebody wrote in it, that is not known, or it is none. */
-async function stillQuiet(ctx: Context, take: Take, one: Followed): Promise<Followed | null> {
+/** The conversation as it is now, or null when somebody wrote in it or it is none. */
+async function stillQuiet(ctx: Context, take: Take, one: Followed, round: Round): Promise<Followed | "unknown" | null> {
   const update = (more: Partial<Followed>) => ctx.change((data) => ({ ...data, followed: data.followed.map((other) => (other.id === one.id ? { ...other, ...more } : other)) }));
   const own = await ctx.own(one);
   if (one.to.length && one.to.every((address) => own.includes(address))) {
@@ -96,11 +104,12 @@ async function stillQuiet(ctx: Context, take: Take, one: Followed): Promise<Foll
     const check = ctx.state.get().checks.find((other) => sameAccount(other, one));
     return check && !check.page && ctx.now() - check.good <= CHECKED_MS ? one : null;
   }
-  const { said, whole } = await ctx.conversation(one, one.subjectId, one.startedAt);
+  const { said, whole } = await ctx.conversation(one, one.subjectId, one.startedAt, round);
   const mine = Math.max(...said.filter((each) => each.mine).map((each) => each.happening.at));
   const startedAt = mine > one.startedAt + CLOCKS_MS ? mine : one.startedAt;
   if (startedAt !== one.startedAt) update({ startedAt });
   // An answer that neither an event nor the hourly check brought. An automatic one is only marked as seen.
   take(said.filter((each) => !each.mine && each.happening.at > startedAt).map((each) => each.happening));
-  return whole && quietAt(startedAt, ctx.zone()) <= ctx.now() && waiting(ctx).some((other) => other.one.id === one.id) ? { ...one, startedAt } : null;
+  if (quietAt(startedAt, ctx.zone()) > ctx.now() || !waiting(ctx).some((other) => other.one.id === one.id)) return null;
+  return whole ? { ...one, startedAt } : "unknown";
 }

@@ -597,3 +597,58 @@ describe("what waits for a bot that may not work", () => {
     expect(w.saved().items).toEqual([]);
   });
 });
+
+it("a save that fails after one bot's message is not forgotten by another bot's decision", async () => {
+  quietLog();
+  w.watcher("ann");
+  w.watcher("ben", "ca_2");
+  let release = () => {};
+  w.onCall = (kind, botId) => (botId === "ben" && kind === "decide" ? new Promise<void>((done) => { release = done; }) : undefined);
+  w.verdict = (title) => (title === "For ben" ? "nothing" : "now");
+  w.arrive("For ann");
+  w.arrive("For ben", {}, "ca_2");
+  const { appendMessage } = w.store;
+  w.store.appendMessage = (threadId, message) => { const row = appendMessage(threadId, message); w.unwritable(); return row; };
+  await w.seconds(10);
+  w.store.appendMessage = appendMessage;
+  w.writable();
+  release();
+  await w.settle();
+  await w.until("10:05");
+  expect([titles("ann-main"), w.alerts.length, w.saved().items]).toEqual([["About For ann"], 1, []]);
+  expect(w.count("write", "ann")).toBe(1);
+});
+
+it("another account's list that hangs does not hold up a bot's news", async () => {
+  w.watcher("mailer");
+  w.watcher("second", "ca_2");
+  w.onRead = (name) => (name.startsWith("list") ? new Promise<void>(() => {}) : undefined);
+  await w.until("11:01");
+  w.arrive("Urgent");
+  await w.seconds(10);
+  expect(titles("mailer-main")).toEqual(["About Urgent"]);
+  w.arrive("Next");
+  await w.seconds(10);
+  expect(titles("mailer-main")).toEqual(["About Urgent", "About Next"]);
+});
+
+it("a mail whose message could not be settled is not told again by the bot that writes in its conversation next", async () => {
+  quietLog();
+  w.watcher("ann");
+  w.watcher("ben", "ca_2");
+  let release = () => {};
+  w.onCall = (kind, botId) => (botId === "ben" && kind === "decide" ? new Promise<void>((done) => { release = done; }) : undefined);
+  w.verdict = (title) => (title === "For ben" ? "nothing" : "now");
+  w.arrive("For ann", { threadId: "t5" });
+  w.arrive("For ben", {}, "ca_2");
+  const { appendMessage } = w.store;
+  w.store.appendMessage = (threadId, message) => { const row = appendMessage(threadId, message); w.unwritable(); return row; };
+  await w.seconds(10);
+  w.store.appendMessage = appendMessage;
+  w.writable();
+  await w.send("ben", "ben-main", "t5");
+  release();
+  await w.settle();
+  await w.until("10:05");
+  expect([w.cards("ann-main").length, w.cards("ben-main").length]).toEqual([1, 0]);
+});

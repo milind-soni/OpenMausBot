@@ -60,7 +60,7 @@ async function load(ctx: Context, heard: Heard): Promise<Loaded | undefined> {
   try {
     const [whole, addresses] = await Promise.all([app.read(ctx.reads(row), item.happening), ctx.own(row)]);
     if (!whole) {
-      ctx.settle({ items: [keyOf(item)] });
+      ctx.drop([item]);
       return undefined;
     }
     own = addresses;

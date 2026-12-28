@@ -47,6 +47,8 @@ export function world(options: { start?: string; zone?: string } = {}) {
   const w = {
     dir, bots, zone: options.zone ?? "Europe/Berlin", on: true,
     paused: new Set<string>(), forbidden: new Set<string>(), noAccess: new Set<string>(), mute: new Set<string>(),
+    /** The account behind a name a bot used; null: that cannot be looked up now. */
+    accounts: new Map<string, string | null>(),
     /** Reads that fail now, by name. */
     down: new Set<string>(),
     reads: [] as string[],
@@ -138,7 +140,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
         if (!next) break;
         timers = timers.filter((one) => one !== next);
         if (next.due > Date.now()) vi.setSystemTime(next.due);
-        await next.run();
+        void next.run();
         await w.settle();
       }
       vi.setSystemTime(Math.max(end, Date.now()));
@@ -149,7 +151,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
       const end = at(local);
       while (Date.now() < end) {
         await w.pass(Math.min(MINUTE, end - Date.now()));
-        await w.engine.tick();
+        void w.engine.tick();
         await w.settle();
       }
     },
@@ -229,7 +231,11 @@ export function world(options: { start?: string; zone?: string } = {}) {
     paused: (botId) => w.paused.has(botId),
     mayFollow: (_botId, threadId) => !w.forbidden.has(threadId),
     mayUse: (botId) => !w.noAccess.has(botId),
-    accountId: (_botId, _app, named) => named ?? null,
+    accountId: (_botId, _app, named) => {
+      const id = named && w.accounts.get(named);
+      if (id === null) throw new Error("cannot be looked up now");
+      return id ?? named ?? null;
+    },
     reads: (_botId, _app, accountId) => readsOf(accountId),
     writer: (botId) => (w.mute.has(botId) ? null : { via: "engine", generateText: async (prompt: string, given: SideJobTextOptions = {}) => {
       given.started?.();

@@ -4,7 +4,7 @@ import { bodyText } from "../../email-code.ts";
 import { automatedSender } from "../../host/check-plan.ts";
 import { clip } from "../../host/text-clip.ts";
 import { mailIds } from "../sent-mail.ts";
-import type { AppReads, Happening, WatchedApp } from "../types.ts";
+import type { AppReads, Happening, Round, WatchedApp } from "../types.ts";
 
 /** The subject Exchange and Outlook put on an automatic answer: English, German, French, Spanish, Portuguese and Italian
  *  only. Read only without headers, and kept narrow: a person's mail must never be taken for one. */
@@ -38,7 +38,14 @@ const listed = (email: EmailHeader, app: string, accountId: string): Happening =
 
 const answersItself = ({ automatic, title }: Happening) => automatic ?? AUTO_SUBJECT.test(title);
 
-async function outlookSince(reads: AppReads, folder: "inbox" | "sentitems", since: number): Promise<{ emails: EmailHeader[]; more: boolean }> {
+function outlookSince(reads: AppReads, folder: "inbox" | "sentitems", accountId: string, { since, lists }: Round): Promise<{ emails: EmailHeader[]; more: boolean }> {
+  const key = JSON.stringify([accountId, folder]);
+  const list = lists.get(key) ?? outlookPages(reads, folder, since);
+  lists.set(key, list);
+  return list;
+}
+
+async function outlookPages(reads: AppReads, folder: "inbox" | "sentitems", since: number): Promise<{ emails: EmailHeader[]; more: boolean }> {
   const found = new Map<string, EmailHeader>();
   let more = true;
   for (let page = 0, until: number | undefined; more && page < FOLDER_PAGES; page += 1) {
@@ -102,12 +109,13 @@ export const mail: WatchedApp = {
     const whole = await (app === GMAIL_APP ? reads.gmailMail(itemId) : reads.outlookMail(itemId));
     return whole && { body: bodyText(whole.body), ...(whole.headers.length ? mailFacts(whole.headers) : {}) };
   },
-  async conversation(reads, { app, accountId, subjectId }, since, own) {
+  async conversation(reads, { app, accountId, subjectId }, since, own, round = { since, lists: new Map() }) {
     const said = (email: EmailHeader, mine: boolean, headers: readonly unknown[] = []) => ({ happening: { ...listed(email, app, accountId), subjectId, ...(headers.length ? mailFacts(headers) : {}) }, mine });
     if (app !== GMAIL_APP) {
-      const [inbox, sent] = await Promise.all([outlookSince(reads, "inbox", since), outlookSince(reads, "sentitems", since)]);
+      const [inbox, sent] = await Promise.all([outlookSince(reads, "inbox", accountId, round), outlookSince(reads, "sentitems", accountId, round)]);
+      const missing = ({ emails, more }: typeof inbox) => more && !emails.some((email) => email.at < since);
       const here = (emails: EmailHeader[], mine: boolean) => emails.filter((email) => email.threadId === subjectId).map((email) => said(email, mine)).filter((one) => !(mine && answersItself(one.happening)));
-      return { said: [...here(inbox.emails, false), ...here(sent.emails, true)], whole: !inbox.more && !sent.more };
+      return { said: [...here(inbox.emails, false), ...here(sent.emails, true)], whole: !missing(inbox) && !missing(sent) };
     }
     const { messages, whole } = await reads.gmailThread(subjectId, since);
     const isMine = (message: ThreadMail) => message.sent === true || own.includes(addressIn(message.from));
