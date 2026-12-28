@@ -6,7 +6,7 @@ export type WorkflowMutation<T> = {expectedRevision:number;requestId:string;inpu
 export type Verdict = "accepted" | "changes" | "rejected" | "reversed";
 export interface OutcomeInput {resultId:string;version:number;verdict:Verdict;reasonCode?:string;activeMs?:number}
 export interface WorkflowResult {
-  evidence?:EvidenceView;
+  evidence?:EvidenceView; messageId?:string;
   id:string; version:number; status:string; at:number; verdict?:Verdict;
   activeMs?:number; costUsd:number|null; runId?:string; deliveryAt?:number; reasonCode?:string;
   downstream?:string; revision?:number; previousResultId?:string;
