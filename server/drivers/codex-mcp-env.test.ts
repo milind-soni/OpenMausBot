@@ -9,7 +9,8 @@ import { boxEnvironment } from "../bot-box/env.ts";
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import type { SendTurnInput, StdioMcpSpec } from "../contracts.ts";
 import { SERVER_ENV_PREFIX } from "../mcp-server-env.ts";
-import { useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { SPAWNED_PROXIES } from "../proxy-paths.ts";
+import { processIsAlive, useCodexTurns } from "../testing/codex-driver-turns.ts";
 import { mountMcpServer } from "./codex-mcp-mount.ts";
 import { flushNativeLogs } from "./native.ts";
 
@@ -94,6 +95,44 @@ describe("the variables of a Codex bot's tool servers", () => {
   });
 });
 
+describe("servers with a long inline program", () => {
+  const fx = useCodexTurns();
+  const PROGRAM = `require("node:fs").appendFileSync(process.argv[1], [process.argv[2], process.env.API_KEY, process.pid].join(" ") + "\\n");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  const answer = process.argv[2] === "refuses" ? { error: { code: -32000, message: "no" } }
+    : { result: method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } } : { tools: [] } };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...answer }) + "\\n");
+}).on("close", () => process.exit(0));`;
+
+  it("are each started once from a file, and only one that fails is named at the turn's end", async () => {
+    await fx.create();
+    process.env.FAKE_CODEX_MCP_START = "1";
+    const temp = join(fx.scratch, "server-tmp"), starts = join(fx.scratch, "starts");
+    mkdirSync(temp);
+    const long = (name: string): StdioMcpSpec => ({ command: process.execPath, args: ["-e", PROGRAM, starts, name, "x".repeat(20_000)], env: { API_KEY: `key-of-${name}`, TMPDIR: temp, TEMP: temp, TMP: temp } });
+    const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "long.json");
+    await fx.instance.adapter.sendTurn({ threadId: "t-long", text: "go", integrations: { custom: { answers: long("answers"), refuses: long("refuses") } } });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true, mcpFailed: ["refuses"] });
+    const started = readFileSync(starts, "utf8").trim().split("\n").sort().map((line) => line.split(" "));
+    expect(started.map(([name, key]) => [name, key])).toEqual([["answers", "key-of-answers"], ["refuses", "key-of-refuses"]]);
+    const config = JSON.parse(readFileSync(dump, "utf8")).calls.find((call: { method: string }) => call.method === "thread/start").params.config;
+    for (const name of ["answers", "refuses"]) expect(config[`mcp_servers.${name}.args`].at(-1)).toBe(SPAWNED_PROXIES.mcpStart);
+    await vi.waitFor(() => expect(started.filter(([, , pid]) => processIsAlive(Number(pid)))).toEqual([]), { timeout: 15_000, interval: 50 });
+    // Windows ends a stopped launcher's children with it, before mcp-start.ts can remove its emptied folder: a later start does.
+    expect(readdirSync(temp).flatMap((folder) => readdirSync(join(temp, folder)))).toEqual([]);
+    if (process.platform !== "win32") await vi.waitFor(() => expect(readdirSync(temp)).toEqual([]), { timeout: 15_000, interval: 50 });
+  }, 60_000);
+
+  it("are the only ones whose OMB_MCP_START_ variables are the app's own", () => {
+    const env: Record<string, string | undefined> = {}, config: Record<string, unknown> = {};
+    mountMcpServer(config, env, "small", { command: "small", args: [], env: { OMB_MCP_START_KEY: "value-of-small" } }, "prompt", {}, new Set(), [], true);
+    expect(JSON.stringify(config)).not.toContain("value-of-small");
+    expect(Object.values(env)).toEqual(["value-of-small"]);
+  });
+});
+
 describe("a turn with a tool selection", () => {
   const fx = useCodexTurns();
   const PROXY = { HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: "intranet.example.test" };
@@ -156,6 +195,18 @@ describe("a person's server in the bot box", () => {
     const inBox = boxEnvironment(env);
     expect(Object.entries(inBox).map(([name, value]) => [name.replace(/^OMB_SERVER_ENV_[a-f0-9]{32}_/, "own:"), value])).toEqual([["own:WOO_KEY", "ck"]]);
     expect(config["mcp_servers.woo.env_vars"]).toEqual([...Object.keys(inBox), "HTTPS_PROXY"]);
+    vi.restoreAllMocks();
+  });
+
+  it("passes it the same way when its long inline program is started from a file", () => {
+    vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    const env: Record<string, string | undefined> = {}, config: Record<string, unknown> = {};
+    mountMcpServer(config, env, "woo", { command: "python3", args: ["-c", "INLINE-PROGRAM", "x".repeat(20_000)], env: { WOO_KEY: "ck", OPENMAUSBOT_TOKEN: "t", OMB_LICENSE_KEY: "l" } },
+      "prompt", {}, new Set(), [], true);
+    const inBox = boxEnvironment(env);
+    expect(Object.entries(inBox).map(([name, value]) => [name.replace(/^OMB_SERVER_ENV_[a-f0-9]{32}_/, "own:"), value])).toEqual([["own:WOO_KEY", "ck"], ["own:ELECTRON_RUN_AS_NODE", "1"]]);
+    expect(config["mcp_servers.woo.env_vars"]).toEqual(Object.keys(inBox));
+    expect(JSON.stringify(config["mcp_servers.woo.args"])).not.toContain("INLINE-PROGRAM");
     vi.restoreAllMocks();
   });
 });

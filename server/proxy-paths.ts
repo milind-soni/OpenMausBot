@@ -21,6 +21,7 @@ export const SPAWNED_PROXIES = {
   mcpGate: resolveProxy("mcp-gate"),
   mcpEnv: resolveProxy("mcp-env-launcher"),
   mcpRemote: resolveProxy("mcp-remote-proxy"),
+  mcpStart: resolveProxy("mcp-start"),
   phone: resolveProxy("drivers/phone-proxy"),
   chatgptPlanToken: resolveProxy("drivers/chatgpt-plan-token-command"),
   hook: resolveProxy("hooks/omb-hook"),

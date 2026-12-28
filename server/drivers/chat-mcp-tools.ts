@@ -21,6 +21,7 @@ import { chatImage, type ChatImagePart } from "./chat-images.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarget, isDirectoryTool, type CatalogTool, type DirectoryResult } from "../mcp-directory.ts";
 import { AppObserver, modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { appMountFor, mcpStdioServer } from "../mcp-gate-config.ts";
+import { directStart } from "../mcp-inline-start.ts";
 import { REMOTE_MCP_STARTUP_MS, remoteMcpSpec, sameRemoteServerKey } from "../mcp-http.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
 import { startSlots } from "../start-slots.ts";
@@ -219,9 +220,10 @@ export class ChatMcpClient {
     this.configured = Object.values(server.env).filter((value) => value.length >= 6);
     try {
       // The desktop shell inherits Finder's bare PATH, where `npx`-style servers cannot find `node`.
-      this.child = spawnCli(server.command, server.args, {
-        stdio: ["pipe", "pipe", "pipe"], env: chatMcpEnvironment(server.env),
-        ...(configured ? { box: { allowEnv: Object.keys(server.env), configured: true } } : {}),
+      const start = configured ? directStart(server) : server;
+      this.child = spawnCli(start.command, start.args, {
+        stdio: ["pipe", "pipe", "pipe"], env: chatMcpEnvironment(start.env),
+        ...(configured ? { box: { allowEnv: Object.keys(server.env), configured: true, ...(start === server ? {} : { configuredArgs: server.args }) } } : {}),
       }, "bot");
     } catch { throw new Error("MCP server could not start; check its command and installation"); }
     this.child.stdout.setEncoding("utf8");
