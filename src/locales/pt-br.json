@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "O Team Cloud não detecta quando seu limite pessoal do Claude é redefinido. Escolha um horário.",
   "settings.remoteShortcut.unavailable": "Este Mac não pode alterar este atalho com a conexão atual.",
   "native.update.restartDeferred": "Reinício em pausa. Aguarde o fim das conversas antes de reiniciar o aplicativo para tentar de novo.",
   "native.voice.missing": "Ditado interrompido. Ative o modo avançado nas configurações. Depois abra Voz para escolher outro mecanismo de reconhecimento.",
@@ -14046,7 +14047,7 @@
   "githubSignIn.source.token": "Usando um token que você colou",
   "githubSignIn.orgs": "Organizações: {orgs}",
   "githubSignIn.manage": "Gerenciar no GitHub",
-  "githubSignIn.cliReason": "Este é o login do seu próprio GitHub CLI. Para sair dele, rode gh auth logout no seu terminal.",
+  "githubSignIn.cliReason": "Este é o login do seu próprio GitHub CLI. Para sair dele, rode gh auth logout no seu terminal. Um bot que executa gh pode precisar fazer login separadamente.",
   "githubSignIn.invalid": "O login no GitHub parou de funcionar. Os bots não podem enviar alterações até você conectar novamente.",
   "githubSignIn.refused": "Não é possível iniciar um novo login no GitHub aqui.",
   "githubSignIn.pasteInstead": "Colar um token",

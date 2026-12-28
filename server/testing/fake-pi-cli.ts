@@ -82,6 +82,7 @@ if (argv[0] === "update" && argv.includes("--models")) {
 }
 
 if (mode === "exit-early") {
+  if (process.env.FAKE_PI_EXIT_STDERR) process.stderr.write(process.env.FAKE_PI_EXIT_STDERR);
   process.exit(1);
 }
 if (launchModel && process.env.FAKE_PI_MODEL_MISSING) {

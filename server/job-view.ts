@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { ownThread } from "./runtime/tree.ts";
 import type { Assignment } from "./runtime/types.ts";
 
 export type JobScope = "job" | "turn";
@@ -52,6 +53,9 @@ export interface JobView {
   hidden: number;
   counts: Record<"queued" | "running" | "waiting" | "needsInput" | "completed" | "failed" | "cancelled", number>;
   needsInput: Array<{ id: string; botId: string; botName: string; threadId: string; question: string }>;
+  /** Whether the work required of teammates arrived, apart from how the lead's own turn ended; absent when none was.
+   * `failed` lists the rows that did not, of those the reader may see. */
+  delegatedWork?: { outcome: "satisfied" | "failed" | "pending"; failed: string[] };
 }
 
 export interface JobInput {
@@ -71,13 +75,30 @@ export interface JobInput {
 
 const RESULT_CLIP = 280;
 const NODES_SHOWN = 500;
-const ended = (a: Assignment) => a.status === "completed" || a.status === "failed" || a.status === "cancelled";
+const didNotComplete = (a: Assignment) => a.status === "failed" || a.status === "cancelled";
+const ended = (a: Assignment) => a.status === "completed" || didNotComplete(a);
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const names = (rows: readonly Assignment[], label: (row: Assignment) => string) => {
   const unique = [...new Set(rows.map(label))];
   return unique.length > 3 ? `${unique.slice(0, 3).join(", ")} and ${unique.length - 3} more` : unique.join(", ");
 };
+
+function replacedByRework(rows: readonly Assignment[], byId: ReadonlyMap<string, Assignment>): Set<string> {
+  const latest = new Map<string, string>();
+  const replaced = new Set<string>();
+  if (!rows.some((row) => row.rework)) return replaced;
+  for (const row of rows) {
+    const { botId, destination } = row.assignee;
+    const parent = row.parentId ? byId.get(row.parentId) : undefined;
+    const ownThreadId = parent && ownThread([parent], row.assignee, true) ? destination.threadId : undefined;
+    const request = JSON.stringify([row.parentId, botId, destination.groupId, ownThreadId, row.mode, row.brief]);
+    const earlier = latest.get(request);
+    if (row.rework && earlier) replaced.add(earlier);
+    latest.set(request, row.id);
+  }
+  return replaced;
+}
 
 export function jobView(input: JobInput): JobView {
   const nameOf = (botId: string) => input.nameOf(botId) ?? botId;
@@ -96,6 +117,18 @@ export function jobView(input: JobInput): JobView {
     awaited.set(row.id, result);
     return result;
   };
+  const replaced = replacedByRework(input.rows, byId);
+  const stands = (row: Assignment): boolean => {
+    const parent = row.parentId ? byId.get(row.parentId) : undefined;
+    return !replaced.has(row.id) && (parent === undefined || stands(parent));
+  };
+  const required = (row: Assignment): boolean => {
+    if (starts.has(row.id)) return true;
+    const parent = row.parentId ? byId.get(row.parentId) : undefined;
+    return row.mode === "work" && row.reply !== "none" && parent !== undefined && required(parent);
+  };
+  const delegated = input.rows.filter((row) => !starts.has(row.id) && required(row) && stands(row));
+  const undelivered = delegated.filter(didNotComplete);
   const scoped = input.rows.filter((row) => starts.has(row.id));
   const live = input.scope === "turn"
     ? scoped.filter((row) => !ended(row) && row.status !== "waiting")
@@ -132,7 +165,7 @@ export function jobView(input: JobInput): JobView {
     reason = "Nothing is running in this conversation";
   } else if (lead.status === "completed" || lead.status === "waiting") {
     state = "completed";
-    const failed = input.rows.filter((row) => row.id !== lead.id && (row.status === "failed" || row.status === "cancelled"));
+    const failed = input.rows.filter((row) => row.id !== lead.id && didNotComplete(row) && stands(row));
     reason = `${leadName} finished${failed.length ? `; ${plural(failed.length, "teammate task", "teammate tasks")} did not complete (${names(failed, label)})` : ""}`;
   } else {
     state = lead.outcome === "stalled" ? "stalled" : "failed";
@@ -175,5 +208,9 @@ export function jobView(input: JobInput): JobView {
       id: row.id, botId: row.assignee.botId, botName: nameOf(row.assignee.botId), threadId: row.assignee.destination.threadId,
       question: row.question ?? "An approval is waiting in its conversation",
     })),
+    ...(delegated.length ? { delegatedWork: {
+      outcome: undelivered.length ? "failed" : delegated.every(ended) ? "satisfied" : "pending",
+      failed: undelivered.filter(shows).map((row) => row.id),
+    } } : {}),
   };
 }

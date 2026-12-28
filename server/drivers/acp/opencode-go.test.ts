@@ -968,6 +968,21 @@ describe("OpenCode catalog discovery from the ACP session", () => {
     }
   });
 
+  it.each([false, true])("uses only ACP for confirmed OpenCode 2 discovery (refresh=%s)", async (refresh) => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-v2-only-"));
+    try {
+      const launches = join(scratch, "launches");
+      const found = await discoverOpenCodeModels({
+        ...process.env, HOME: scratch, FAKE_ACP_MODELS_LIST: "v2", FAKE_ACP_VERSION: "opencode v2.6.7",
+        FAKE_ACP_MODELS: "opencode/big-pickle", FAKE_ACP_LAUNCH_COUNT_FILE: launches,
+      }, FAKE_CLI, { refresh, settleMs: 1 });
+      expect(found.options.map((option) => option.id)).toEqual(["opencode/big-pickle"]);
+      expect(readFileSync(launches, "utf8").trim()).toBe("1");
+    } finally {
+      await removeTempDir(scratch);
+    }
+  });
+
   it("still lists every model on OpenCode 2, where models --verbose fails", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-discover-v2-"));
     try {

@@ -14,7 +14,7 @@ const MAX_COLUMNS = 200;
 const MAX_CELLS = 500_000;
 
 /** Strings stay strings: leading zeroes and long IDs must never be coerced. */
-export function parseTableFile(text: string, delimiter: "," | "\t"): TextTable {
+function readTable(text: string, delimiter: "," | ";" | "\t"): TextTable {
   if (text.includes("\0")) throw new Error("format");
   const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ""), {
     delimiter, skipEmptyLines: true, preview: MAX_ROWS + 2,
@@ -30,4 +30,24 @@ export function parseTableFile(text: string, delimiter: "," | "\t"): TextTable {
     if (row.length !== headers.length) throw new Error("columns");
   }
   return { headers, rows };
+}
+
+/** Excel separates a .csv with semicolons where the comma is the decimal mark. */
+function readSemicolonTable(text: string): TextTable | null {
+  try {
+    const table = readTable(text, ";");
+    return table.headers.length > 1 ? table : null;
+  } catch { return null; }
+}
+
+export function parseTableFile(text: string, delimiter: "," | "\t"): TextTable {
+  if (delimiter === "\t") return readTable(text, delimiter);
+  try {
+    const table = readTable(text, delimiter);
+    return table.headers.length > 1 ? table : readSemicolonTable(text) ?? table;
+  } catch (error) {
+    const table = readSemicolonTable(text);
+    if (!table) throw error;
+    return table;
+  }
 }
