@@ -870,7 +870,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         contextWindow,
         base: env.ANTHROPIC_BASE_URL ?? null,
         configDir: env.CLAUDE_CONFIG_DIR ?? null,
-        hooks: Boolean(hooks), box: boxAudienceKey(cwd),
+        hooks: Boolean(hooks), box: boxAudienceKey(cwd), skillReadRoots: turn.skillReadRoots ?? null,
         toolSearch, mcpOutputTokens: env.MAX_MCP_OUTPUT_TOKENS ?? null,
         questions: allowsQuestions(turn.toolScope),
         botSettings: createHash("sha256").update(JSON.stringify(botSettings)).digest("hex"),
@@ -1010,7 +1010,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         pathToClaudeCodeExecutable: executable,
         spawnClaudeCodeProcess: claudeSpawner({
           cli: cliToLaunch(config.cli, launchCli), executable,
-          options: { box: { engine: DRIVER_KIND, ...(hookTokenPath ? { ro: [dirname(hookTokenPath)] } : {}) } },
+          options: { box: { engine: DRIVER_KIND, ...((hookTokenPath || turn.skillReadRoots?.length) ? { ro: [...(hookTokenPath ? [dirname(hookTokenPath)] : []), ...(turn.skillReadRoots ?? [])] } : {}) } },
           owner: "bot",
           onSpawn: (spawned) => { child = spawned; spawnedAt = Date.now(); },
         }),
