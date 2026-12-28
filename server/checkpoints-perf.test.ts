@@ -777,7 +777,7 @@ describe("a read ahead that does not end", () => {
     const stopped = new AbortController(), never = new Promise<void>(() => {});
     hooks.inject = args => {
       if (args[0] !== "add") return undefined;
-      written(mine, Date.now() + 1_000);
+      written(mine, Date.now() - 60_000);
       return how === "stopped" ? { until: never } : { error: timeoutError("add") };
     };
     writeFileSync(join(cwd, "a.txt"), "two");

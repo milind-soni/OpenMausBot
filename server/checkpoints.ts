@@ -19,7 +19,7 @@ import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMes
 import { convertedLines, hasCurrentRule, storesExactBytes, writeAttributes } from "./checkpoints-attributes.ts";
 import { DATA_DIR } from "./config.ts";
 import type { DigestFiles } from "../shared/digest.ts";
-import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropPackTempsSince, dropYielded, forgetLeftCollection, isQuiescing, leaveCollection, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
+import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropNewPackTemps, dropYielded, forgetLeftCollection, isQuiescing, leaveCollection, packTemps, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 export { STALE_PACK_TEMP_MS, serializeWorktree } from "./checkpoints-worktree.ts";
 import { execFileInGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
@@ -883,14 +883,14 @@ export async function prime(botId: string, cwd: string, signal?: AbortSignal): P
   const { worktree, shadow } = folder;
   const env = gitEnv(shadow, worktree);
   return serialize(shadow, async () => {
-    const began = Date.now();
+    const before = packTemps(shadow);
     try {
       await stageWorkTree(worktree, env, await prepare(worktree, env, shadow, signal), signal);
       await runGit(["write-tree"], worktree, env, signal);
       return true;
     } catch (e) {
       dropIndexLock(env);
-      dropPackTempsSince(shadow, began);
+      dropNewPackTemps(shadow, before);
       // Too big to read in the time a turn would give it: the turn must not wait that long again.
       if (e instanceof GitTimeoutError && !signal?.aborted) disableFolder(shadow, botId, worktree, e.message);
       return false;

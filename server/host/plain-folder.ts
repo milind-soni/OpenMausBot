@@ -4,9 +4,10 @@
 import { execFile } from "node:child_process";
 import { lstat as systemLstat, opendir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
+import { under } from "../bot-box/plan.ts";
 import { MAX_UNTRACKED_FILE_BYTES } from "../checkpoints-excludes.ts";
 
 export const PLAIN_FOLDER_MAX_BYTES = 2 * 1024 ** 3;
@@ -33,12 +34,6 @@ async function hasDataless(folder: string, signal: AbortSignal): Promise<boolean
   return stdout !== "";
 }
 
-/** Strictly inside. */
-function under(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-}
-
 /** The home folder's parts that sync apps and the system keep their files in. */
 function offLimits(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
   if (platform === "darwin") return [join(home, "Library")];
@@ -50,10 +45,10 @@ export async function mayReadPlainFolderAhead(folder: string, signal: AbortSigna
   const platform = host.platform ?? process.platform, lstat = host.lstat ?? systemLstat;
   try {
     const root = await realpath(folder), home = await realpath(host.home ?? homedir());
-    if (!under(home, root)) return false;
+    if (root === home || !under(root, home)) return false;
     for (const path of offLimits(home, platform, host.env ?? process.env)) {
       const real = await realpath(path).catch(() => path);
-      if (root === real || under(real, root)) return false;
+      if (under(root, real) || under(real, root)) return false;
     }
     const disk = (await lstat(home)).dev;
     if ((await lstat(root)).dev !== disk) return false;

@@ -23,16 +23,16 @@ const caughtUp = () => new Promise<void>((done) => { setImmediate(done); });
 
 type Read = { botId: string; cwd: string; signal: AbortSignal; end: () => void };
 
-function setup(options: { bots?: SeedBot[]; chatOnly?: string[]; ownRoots?: string[]; notReady?: string[]; mayReadPlain?: (cwd: string, signal: AbortSignal) => Promise<boolean> } = {}) {
+function setup(options: { bots?: SeedBot[]; chatOnly?: string[]; ownRoots?: string[]; notReady?: string[]; ownAi?: string[]; mayReadPlain?: (cwd: string, signal: AbortSignal) => Promise<boolean> } = {}) {
   const bots = new Map((options.bots ?? []).map((bot) => [bot.id, bot]));
-  const reads: Read[] = [];
+  const reads: Read[] = [], ownAi = new Set(options.ownAi);
   const clock = 1_000_000_000_000;
   let listener: (change: SeedChange) => void = () => {};
   let startUp: (() => void) | null = null;
   const seeds = createCheckpointSeeds({
     bots: () => [...bots.values()],
     bot: (id) => bots.get(id),
-    worksInFolders: (bot) => !(options.chatOnly ?? []).includes(bot.id),
+    worksInFolders: (bot, task) => !(options.chatOnly ?? []).includes(task && ownAi.has(task.threadId) ? task.threadId : bot.id),
     refusal: refusalReason,
     ready: (cwd) => !(options.notReady ?? []).includes(cwd),
     mayReadPlain: options.mayReadPlain ?? (async () => true),
@@ -101,7 +101,8 @@ describe("checkpoint seeds", () => {
   it("never reads a refused folder, one of the app's own, or for a bot whose engine has no folder", async () => {
     const plain = folder("plain");
     const project = folder("project");
-    const own = folder("project");
+    const own = folder("project"), dotted = join(own, "..project");
+    mkdirSync(join(dotted, ".git"), { recursive: true });
     const host = setup({ chatOnly: ["chatty"], ownRoots: [own] });
     host.set({ id: "home", cwd: homedir() });
     host.set({ id: "docs", cwd: join(homedir(), "Documents") });
@@ -110,6 +111,7 @@ describe("checkpoint seeds", () => {
     host.set({ id: "chatty", cwd: project });
     host.set({ id: "private", cwd: own });
     host.set({ id: "nested", cwd: join(own, ".git") });
+    host.set({ id: "dotted", cwd: dotted });
     host.set({ id: "none" });
     await host.seeds.settled();
     expect(host.reads).toEqual([]);
@@ -141,6 +143,45 @@ describe("checkpoint seeds", () => {
     chatOnly.push("bob");
     host.set({ id: "bob", cwd: project });
     expect(host.reads[0]!.signal.aborted).toBe(true);
+  });
+
+  it("goes by a conversation's own engine for its folder, and by the bot's for the bot's", async () => {
+    const mine = folder("project"), chats = folder("project"), works = folder("project");
+    const host = setup({ chatOnly: ["chatty", "chats"], ownAi: ["chats", "works"] });
+    host.set({ id: "bob", cwd: mine, tasks: [{ threadId: "chats", cwd: chats }] }, "chats");
+    host.set({ id: "chatty", cwd: mine, tasks: [{ threadId: "works", cwd: works }] }, "works");
+    host.reads[0]!.end();
+    await caughtUp();
+    host.reads[1]!.end();
+    await host.seeds.settled();
+    expect(read(host.reads)).toEqual([`bob:${mine}`, `chatty:${works}`]);
+  });
+
+  it("stops reading a conversation's folder when its engine no longer works in one, unless its bot works there too", () => {
+    const project = folder("project");
+    for (const cwd of [undefined, project]) {
+      const chatOnly: string[] = [], host = setup({ chatOnly, ownAi: ["thread-1"] });
+      const bob: SeedBot = { id: "bob", cwd, tasks: [{ threadId: "thread-1", cwd: project }] };
+      host.set(bob, "thread-1");
+      chatOnly.push("thread-1");
+      host.set(bob, "thread-1");
+      expect(host.reads.map((one) => one.signal.aborted)).toEqual([cwd === undefined]);
+    }
+  });
+
+  it("goes by a conversation's own engine at start-up, also in its bot's folder", async () => {
+    const project = folder("project"), other = folder("project");
+    const host = setup({ chatOnly: ["chatty", "chats"], ownAi: ["chats", "works"] });
+    const at = host.now(), chatty: SeedBot = { id: "chatty", cwd: project, tasks: [{ threadId: "chats", cwd: other, updatedAt: at }, { threadId: "works", updatedAt: at }] };
+    host.bots.set("chatty", chatty);
+    host.seeds.start();
+    host.runStartUp();
+    host.set(chatty, "works");
+    expect(read(host.reads)).toEqual([`chatty:${project}`]);
+    expect(host.reads[0]!.signal.aborted).toBe(false);
+    host.reads[0]!.end();
+    await host.seeds.settled();
+    expect(host.reads).toHaveLength(1);
   });
 
   it("reads nothing because something else about a bot changed: not for bots already on their folders at start-up, not for a conversation pinned to its bot's folder", async () => {

@@ -31,8 +31,9 @@ function setup() {
 
 describe("whether a chosen folder without a repository is read ahead", () => {
   it("is, for an ordinary folder in the home folder", async () => {
-    const { check, clients } = setup();
+    const { check, clients, folder } = setup();
     expect(await check(clients)).toBe(true);
+    expect(await check(folder("..notes")), "a name that begins like the way out").toBe(true);
   });
 
   it("is not, for the home folder, what holds it, a folder outside it, or a link that leads out", async () => {
@@ -47,6 +48,7 @@ describe("whether a chosen folder without a repository is read ahead", () => {
     expect(await check(folder("AppData", "Roaming"), { platform: "win32" })).toBe(false);
     const work = folder("OneDrive - Work", "Clients");
     expect(await check(work, { env: { OneDriveCommercial: join(work, "..") }, platform: "win32" })).toBe(false);
+    expect(await check(clients, { env: { OneDriveCommercial: folder("Clients", "OneDrive") }, platform: "win32" }), "a folder that holds one").toBe(false);
     expect(await check(clients, { platform: "darwin", hasDataless: async () => false })).toBe(true);
   });
 
