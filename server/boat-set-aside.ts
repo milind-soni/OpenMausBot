@@ -28,14 +28,16 @@ export async function setAsideBoatName(owner: string, at: number, options: { tim
 }
 
 /** `set-aside`: the old computer is stopped and renamed, and the bot has `newBoxId`; `relay`: what the relay said to setting
- * it aside there. `stop-refused`: nothing was changed.
+ * it aside there. `stop-refused`: nothing was changed. `still-running`: the provider took the stop, but the computer ran on, so
+ * nothing else was done with it; it is still the bot's.
  * `rename-failed`: the old computer was stopped but keeps its name, so it is still the bot's and wakes on its next use.
  * `no-room`: the plan has no room for a new computer; `create-failed`: the new one could not be made. In both, the old one
- * got its name back (`restored`), or, when even that failed, it is still set aside and the bot has no computer. */
+ * got its name back (`restored`), or, when even that failed, it is still set aside and the bot has no computer. `relayBack`: the
+ * relay did not confirm that the one with its name back is no longer set aside there. */
 export type SetAsideOutcome =
   | { kind: "set-aside"; newBoxId: string; name: string; relay: RelayAside }
-  | { kind: "stop-refused" | "rename-failed" }
-  | { kind: "no-room" | "create-failed"; restored: boolean; reason: string };
+  | { kind: "stop-refused" | "still-running" | "rename-failed" }
+  | { kind: "no-room" | "create-failed"; restored: boolean; reason: string; relayBack?: true };
 
 export interface SetAsideDeps {
   log(line: string): void;
@@ -43,6 +45,8 @@ export interface SetAsideDeps {
   provision?(cfg: AppConfig, owner: string): Promise<{ boxId: string }>;
   /** Tells the Cloud's relay the computer is set aside (`true`) or taken back (takeBackBoat); relayAside unless a test plays it. */
   aside?(cfg: AppConfig, boxId: string, on: boolean): Promise<RelayAside>;
+  /** How long a stop is waited for before the rename (STOP_WAIT_MS). */
+  stopWaitMs?: number;
 }
 
 /** `done`; `unsupported`: a relay from before the route, which counts the computer as before; `refused` (the computer is not
@@ -89,23 +93,27 @@ const rename = async (cfg: AppConfig, boxId: string, name: string): Promise<bool
   return false;
 };
 
-/** Stops the computer and waits, up to STOP_WAIT_MS, until the provider no longer reports it `archiving`; false when the stop
- * was refused. */
-async function stopAndWait(cfg: AppConfig, boxId: string): Promise<boolean> {
+/** Stops the computer and waits, up to `waitMs`, until the provider reports it stopped, broken or gone. One still
+ * `archiving` then, or that could not be read, counts as stopped: the provider decides at the rename. */
+async function stopAndWait(cfg: AppConfig, boxId: string, waitMs = STOP_WAIT_MS): Promise<"stopped" | "refused" | "running"> {
   try {
     const stopped = await boat.boatFetch(cfg, `/sandboxes/${boxId}/stop`, { method: "POST", signal: AbortSignal.timeout(30_000) });
     await stopped.body?.cancel().catch(() => undefined);
     // 409: already stopping or stopped.
-    if (!stopped.ok && stopped.status !== 409) return false;
+    if (!stopped.ok && stopped.status !== 409) return "refused";
   } catch {
-    return false;
+    return "refused";
   }
-  for (const deadline = Date.now() + STOP_WAIT_MS; Date.now() < deadline;) {
+  let running = false;
+  for (const deadline = Date.now() + waitMs; Date.now() < deadline;) {
     const seen = await boat.inspectBoatIdentity(cfg, boxId);
-    if (seen.available && seen.identity?.state !== "archiving") break;
+    if (seen.available) {
+      if (!seen.identity || seen.identity.state === "archived" || seen.identity.state === "error") return "stopped";
+      running = !boat.SLEEPING_BOAT_STATES.has(seen.identity.state);
+    }
     await pause(POLL_MS);
   }
-  return true;
+  return running ? "running" : "stopped";
 }
 
 /** A rename tried a few times: one that is not done leaves a computer without the name it should have. */
@@ -121,7 +129,8 @@ async function renameRetried(cfg: AppConfig, boxId: string, name: string): Promi
 export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxId: string; name: string }, setAsideName: string, deps: SetAsideDeps): Promise<SetAsideOutcome> {
   const provision = deps.provision ?? (async (config: AppConfig, bot: string) => ({ boxId: String((await boat.provisionBoat(config, bot, "")).boxId) }));
   const aside = deps.aside ?? ((config: AppConfig, boxId: string, on: boolean) => relayAside(config, boxId, on, deps.log));
-  if (!(await stopAndWait(cfg, target.boxId))) return { kind: "stop-refused" };
+  const stop = await stopAndWait(cfg, target.boxId, deps.stopWaitMs);
+  if (stop !== "stopped") return { kind: stop === "refused" ? "stop-refused" : "still-running" };
   // The create receipt goes first: were it kept, the next create would find this computer again and name it back. A
   // computer that keeps its name needs no receipt to be found.
   forgetSetAsideBoatCreate(target.boxId);
@@ -137,9 +146,9 @@ export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxI
     // Tried a few times: a set-aside computer whose name cannot be given back leaves the bot with none.
     const restored = await renameRetried(cfg, target.boxId, target.name);
     // A refusal may have been a lost answer: taken back there too.
-    if (restored && (relay === "done" || relay === "refused")) await aside(cfg, target.boxId, false);
+    const relayBack = restored && (relay === "done" || relay === "refused") && await aside(cfg, target.boxId, false) === "refused";
     if (!restored) deps.log(`cloud computer ${owner}: ${target.boxId} was set aside as ${setAsideName}, but no new computer could be made and its name could not be given back: ${reason}`);
-    return { kind: cloudFailureOf(error).limit?.reason === "at_once" ? "no-room" : "create-failed", restored, reason };
+    return { kind: cloudFailureOf(error).limit?.reason === "at_once" ? "no-room" : "create-failed", restored, reason, ...(relayBack ? { relayBack: true as const } : {}) };
   }
 }
 

@@ -1,6 +1,7 @@
 import { ownerEmail } from "../../shared/bot-owner.ts";
 import * as boat from "../boat.ts";
 import type { BoatRecovery } from "../boat-recovery.ts";
+import { wakeMissOf } from "../boat-wake.ts";
 import type { AppConfig } from "../config.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { RemoteComputerProvider } from "./config.ts";
@@ -10,7 +11,7 @@ export interface CloudComputerAsideRouteDeps {
   store: Pick<Store, "bot">;
   cfg: AppConfig;
   managedBoatOwners(): boat.ManagedBoatOwner[];
-  boatRecovery: Pick<BoatRecovery, "takeBack" | "opened">;
+  boatRecovery: Pick<BoatRecovery, "takeBack" | "opened" | "openedAwake">;
   computerProviderConfigTransitions: Pick<Set<RemoteComputerProvider>, "has">;
   providerTransitionMessage(provider: RemoteComputerProvider): string;
   botHasActiveTurn(botId: string): boolean;
@@ -56,7 +57,7 @@ export function createCloudComputerAsideRoutes(deps: CloudComputerAsideRouteDeps
       // A deletion of it that was tried and not confirmed: neither opened nor made the bot's (its existing 409).
       boat.assertBoatNotDeleting(boxId);
       if (action === "open") {
-        const releaseBox = deps.claimManagedBoatMutation(instance);
+        const releaseBox = deps.claimManagedBoatMutation(instance), asked = Date.now();
         try {
           // Recorded before the wake: kept at least seven days from now, never deleted within a day (the sweep never races the
           // wake), and put back to sleep in an hour, also when the wake outlasts this request.
@@ -70,6 +71,8 @@ export function createCloudComputerAsideRoutes(deps: CloudComputerAsideRouteDeps
           if (typeof refused.boatStatus !== "number") throw error;
           return json(res, refused.boatStatus >= 400 && refused.boatStatus < 600 ? refused.boatStatus : 502, { error: refused.message, ...(refused.boatCode ? { code: refused.boatCode } : {}) });
         } finally {
+          const missed = wakeMissOf(boxId, asked);
+          if (!missed || missed.accepted) deps.boatRecovery.openedAwake(boxId);
           releaseBox();
         }
       }

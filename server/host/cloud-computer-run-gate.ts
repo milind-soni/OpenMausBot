@@ -31,9 +31,9 @@ export interface RunComputerGateDeps<R extends RunLike = RunLike> {
   find(owner: string): Promise<Machine | null>;
   /** Wakes the owner's sleeping computer, never creates one, or says why it did not wake (cloud-computer-lifecycle.ts). */
   wake(owner: string, machine: Machine, budgetMs: number, signal?: AbortSignal): Promise<WakeResult>;
-  /** Replaces a computer that keeps not waking, within every guard (boat-wake-heal.ts); `next`: look the owner's computer
-   * up again. Absent, none is replaced. */
-  replaceIfStuck?(owner: string, boxId: string): Promise<{ next: boolean; why: string }>;
+  /** Replaces a computer that keeps not waking, within every guard (boat-wake-heal.ts), unless `signal` aborted before it
+   * began; `next`: look the owner's computer up again. Absent, none is replaced. */
+  replaceIfStuck?(owner: string, boxId: string, signal?: AbortSignal): Promise<{ next: boolean; why: string }>;
   awaitAnswer(boxId: string, opts: { woke: boolean; deadline: number; signal?: AbortSignal }): Promise<BoatAnswer>;
   /** Why the recovery left the owner's silent computer as it is, when it decided that at or after `since`. */
   verdict(owner: string, since: number): RecoveryVerdict | null;
@@ -108,18 +108,20 @@ export function createRunComputerGate<R extends RunLike = RunLike>(deps: RunComp
     };
     if (SLEEPING.has(machine.state)) {
       // One that already keeps not waking is replaced before it is woken again.
-      const before = await deps.replaceIfStuck?.(owner, machine.id).catch((error: unknown) => ({ next: false, why: String(error) }));
+      const before = await deps.replaceIfStuck?.(owner, machine.id, signal).catch((error: unknown) => ({ next: false, why: String(error) }));
       if (before?.next) {
         const current = await lookAgain(before.why);
         if (!current || signal?.aborted) return null;
+        woke = current.id !== machine.id;
         machine = current;
       }
     }
     if (SLEEPING.has(machine.state)) {
       const woken = await deps.wake(owner, machine, WAKE_BUDGET_MS, signal);
+      if (signal?.aborted) return null;
       if (!woken.ok) {
         // The wait just recorded may be the one that meets the rule.
-        const after = woken.verdict.reason === "gone" ? null : await deps.replaceIfStuck?.(owner, machine.id).catch((error: unknown) => ({ next: false, why: String(error) }));
+        const after = woken.verdict.reason === "gone" ? null : await deps.replaceIfStuck?.(owner, machine.id, signal).catch((error: unknown) => ({ next: false, why: String(error) }));
         if (!after?.next) {
           const said = wakeLine(woken);
           return said === null ? null : { line: said, detail: after ? `${woken.detail}; ${after.why}` : woken.detail };
