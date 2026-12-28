@@ -8,6 +8,8 @@ export interface InsightTokens {
 
 /** One period's figures. `cost` is null when no turn in it had a price. */
 export interface InsightTotals extends InsightTokens {
+  /** Portion of input from ledger rows that omit cachedInput. An explicit zero is a reported count. */
+  inputWithoutCacheCount?: number;
   turns: number;
   costUsd: number | null;
   /** Billed dollars only (excludes subscription-covered and local turns); null when no turn had a price. */
