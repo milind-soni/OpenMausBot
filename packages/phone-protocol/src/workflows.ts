@@ -194,11 +194,11 @@ export interface FindingInput {
   excerpt:string; destinations:string[]; reason?:string; fingerprint?:string;
 }
 export interface FindingDestination {
-  id:string; title:string; audience:string; kind:"bot"|"room"; allowed:boolean;
+  id:string; title:string; audience:string; kind:"bot"|"room"; allowed:boolean; assignee?:string;
 }
 export interface FindingPreview {
   destinations:FindingDestination[]; fingerprint:string; canShare:boolean; reasons?:string[]; deliveries?:FindingDelivery[];
 }
 export interface FindingDelivery {
-  destinationId:string; threadId?:string; kind:"bot"|"room"; status:"created"|"blocked"|"existing";
+  destinationId:string; threadId?:string; kind:"bot"|"room"; draftable?:boolean; status:"created"|"blocked"|"existing";
 }
