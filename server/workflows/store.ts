@@ -176,7 +176,17 @@ function open(path: string, now: number) {
       if (typeof version === "number" && version >= 0 && version < 6) db.exec(exampleSchema);
       if (typeof version === "number" && version >= 0 && version < 7) {
         db.exec("ALTER TABLE workflow_examples ADD COLUMN job TEXT; PRAGMA user_version = 7");
-      } else if (version !== 7) throw new WorkflowError(503, "Unsupported workflow schema");
+      }
+      if (typeof version === "number" && version >= 0 && version < 8) {
+        // Suggestions were matched by the editor, not by their author. Never infer an editor's match from a suggestion.
+        db.exec(`ALTER TABLE workflow_rules ADD COLUMN skillName TEXT;
+          ALTER TABLE workflow_rules ADD COLUMN skillDigest TEXT;
+          UPDATE workflow_rules AS r SET (skillName,skillDigest) = (
+            SELECT destination,baseDigest FROM workflow_lessons l
+            WHERE l.workflowId=r.workflowId AND l.id=r.lessonId AND l.status='saved'
+          );
+          PRAGMA user_version = 8`);
+      } else if (version !== 8) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;
@@ -263,13 +273,14 @@ export function createWorkflowStore(path: string, now = Date.now) {
   function rule(scope: WorkflowScope, id: string, revision?: number) {
     const current = requireBinding(scope, id);
     const row = db().prepare(`SELECT v.revision, v.ruleFingerprint, v.modelFingerprint, r.draft,
-      r.botId, r.lessonId, r.previousRevision FROM workflow_revisions v
+      r.botId, r.lessonId, r.previousRevision, r.skillName, r.skillDigest FROM workflow_revisions v
       LEFT JOIN workflow_rules r USING(workflowId,revision) WHERE v.workflowId=? AND v.revision=?`)
       .get(id, revision ?? current.revision);
     if (!row || (row.ruleFingerprint && !row.draft)) throw new WorkflowError(409, "Rule unavailable");
     return {
       revision: Number(row.revision), activeLessonId: row.lessonId as string | null,
       draft: row.draft ? JSON.parse(String(row.draft)) as RuleDraft : null, botId: row.botId as string | null,
+      skillName: row.skillName as string | null, skillDigest: row.skillDigest as string | null,
       previousRevision: row.previousRevision as number | null, ruleFingerprint: row.ruleFingerprint as string | null,
       modelFingerprint: row.modelFingerprint as string | null,
     };

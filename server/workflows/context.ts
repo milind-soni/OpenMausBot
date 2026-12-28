@@ -58,7 +58,8 @@ export function buildContext(store: WorkflowStore, {access,binding}: Resolution,
   if (rule.draft && rule.botId === memory.botId && rule.activeLessonId) {
     const revision = String(rule.revision);
     const locked = {revision,canCorrect:false,canForget:false};
-    for (const [i,entry] of requiredRules(store,id,rule,memory.skills).entries()) {
+    const constraints = canEdit && memory.skills ? requiredRules(rule,memory.skills) : [];
+    for (const [i,entry] of constraints.entries()) {
       view.always.push({...locked,kind:"constraint",id:"constraint-"+i,text:entry.rule});
     }
     const text = [rule.draft.when,rule.draft.doThis,rule.draft.except,rule.draft.reason].filter(Boolean).join("\n");

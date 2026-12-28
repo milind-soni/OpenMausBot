@@ -139,7 +139,8 @@ export function workflowState(dataDir:string, team:boolean) {
         return {
           title:title?.trim() || bot.name,botId,section:sectionContextKey(bot.section),team,
           enabled:memory.enabled(bot,threadId),admin:auth.scopes.includes("admin") && !visible.member,
-          teamMemory:memory.teamMemory,saves:memory.saves,skills:()=>deps.lessonSkills(botId),
+          teamMemory:memory.teamMemory,saves:memory.saves,
+          mayEditRoomNotes:visible.level(botId) === "edit",
           guard(write) {
             if (deps.routineRoutes.moveFrozen()) throw new WorkflowError(409,"Memory unavailable while moving");
             if (team) return write();
@@ -164,6 +165,7 @@ export function workflowState(dataDir:string, team:boolean) {
         const shared = room && !room.dm && visible.group(room.id) && room.memberIds.includes(routine.botId) &&
           ![routine.resultsThreadId,routine.sourceThreadId].some(id=>id && (deps.privateTo(id) || deps.confined(id)));
         const memory = evidenceAllowed || shared ? job(routine.botId,routine.name,routine.resultsThreadId) : undefined;
+        if (memory && teaching) memory.skills = teaching.skills;
         return {...access,memory,botId:routine.botId,teaching,evidenceAllowed,seesUsage,source:{kind:"routine",runs}};
       }
       if (!visible.thread(origin.threadId)) return;
@@ -196,6 +198,7 @@ export function workflowState(dataDir:string, team:boolean) {
             reviewer:item.createdBy.kind==="person" && item.createdBy.id!==actor ? item.createdBy.name : "you"}) : undefined;
         const memory = human && botId && room.memberIds.includes(botId) && !deps.privateTo(origin.threadId)
           ? job(botId,item.title,origin.threadId) : undefined;
+        if (memory && editable && teaching) memory.skills = teaching.skills;
         if (access) return {...access,memory,setup,teaching,evidenceAllowed:human,seesUsage,source:{kind:"work",item}};
         return;
       }
@@ -230,8 +233,10 @@ export function workflowState(dataDir:string, team:boolean) {
         replies.some(r=>r.messageId===line.id)
         ? setupTarget(deps,auth,visible,{scope:access.scope,botId:origin.botId,threadId:origin.threadId,
           purpose:asked.text ?? "",example:line.text ?? "",reviewer:"you"}) : undefined;
-      const memory = evidenceAllowed && deps.jobMemory
-        ? job(origin.botId,deps.store.taskByThread(origin.botId,origin.threadId)?.title,origin.threadId) : undefined;
+      const task = evidenceAllowed && deps.jobMemory ? deps.store.taskByThread(origin.botId,origin.threadId) : undefined;
+      const memory = evidenceAllowed ? job(origin.botId,task?.title,origin.threadId) : undefined;
+      if (memory && task) memory.conversation = origin.threadId;
+      if (memory && teaching) memory.skills = teaching.skills;
       if (access) return {...access,memory,setup,teaching,evidenceAllowed,seesUsage,botId:origin.botId,
         source:{kind:"message",at:line.at,turnId:line.turnId,replies,messageExists}};
     };

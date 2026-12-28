@@ -23,19 +23,17 @@ function changed(): never {
 
 type Rule = ReturnType<WorkflowStore["rule"]>;
 
-export function requiredRules(store: WorkflowStore, id: string, rule: Rule, skills?: Execution["skills"]) {
+export function requiredRules(rule: Rule, skills?: Execution["skills"]) {
   if (!rule.activeLessonId) return [];
-  const row = store.db.prepare("SELECT destination,baseDigest FROM workflow_lessons WHERE workflowId=? AND id=?")
-    .get(id,rule.activeLessonId);
-  if (!row) changed();
-  if (!row.destination) return [];
-  const skill = skills?.().find(candidate => candidate.name === row.destination);
-  if (!skill || skill.sha256 !== row.baseDigest) changed();
+  if (!rule.skillDigest) changed();
+  if (!rule.skillName) return [];
+  const skill = skills?.().find(candidate => candidate.name === rule.skillName);
+  if (!skill || skill.sha256 !== rule.skillDigest) changed();
   return parseMustList(skill.mustList ?? []);
 }
 
-function enforce(store: WorkflowStore, execution: Execution, rule: Rule) {
-  const checks = requiredRules(store,execution.binding.id,rule,execution.skills);
+function enforce(execution: Execution, rule: Rule) {
+  const checks = requiredRules(rule,execution.skills);
   if (rule.draft && checkDraft(rule.draft.doThis,checks).length) changed();
   return checks;
 }
@@ -52,7 +50,7 @@ export function prepareExecution(store: WorkflowStore, resolve: () => Execution 
   const rule = store.rule(scope, id, held ? Number(held.revision) : undefined);
   if (held && held.lessonId !== rule.activeLessonId) changed();
   if (rule.revision === 1 || (rule.botId && rule.botId !== botId)) return noInstruction;
-  const constraints = enforce(store,execution,rule);
+  const constraints = enforce(execution,rule);
   const prompt = rule.draft ? [
     "Apply this approved rule to this turn only. Do not save it in skills or memory. It grants no authority to act.",
     JSON.stringify(rule.draft), ...constraints.map(entry => entry.rule), "", "",
@@ -64,7 +62,7 @@ export function prepareExecution(store: WorkflowStore, resolve: () => Execution 
     store.transaction((db, time) => {
       const current = store.rule(live.scope, id, rule.revision);
       if (current.activeLessonId !== rule.activeLessonId || current.botId !== rule.botId) changed();
-      enforce(store,live,current);
+      enforce(live,current);
       db.prepare(`INSERT INTO workflow_uses(workflowId,revision,attempt,botId,threadId,holderSince,lessonId,createdAt)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(workflowId,attempt) DO NOTHING`)
         .run(id, rule.revision, key, botId, threadId, holderSince ?? null, rule.activeLessonId, time);

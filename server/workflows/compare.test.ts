@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { workflowReviewCases, type WorkflowOrigin, type ReviewCase } from "../../shared/workflows.ts";
 import { callRoute } from "../routes/call-route.ts";
 import { createWorkflowRoutes } from "../routes/workflows.ts";
+import { prepareExecution } from "./evidence.ts";
 import { createWorkflowStore, REVIEW_RETENTION_MS, type WorkflowScope } from "./store.ts";
 
 const draft = { when: "agency recruiting", doThis: "downrank for client jobs", reason: "target direct buyers" };
@@ -259,4 +260,14 @@ it("matches reviewer suggestions under editor authority and pins the full skill 
   expect((await f.apply(allowed.body.id)).status).toBe(409);
   f.skill.name = "agency-leads";
   expect((await f.apply(allowed.body.id)).status).toBe(200);
+  f.store.close();
+  const binding = f.store.requireBinding(f.scope, f.id);
+  const prepare = (skills: typeof f.skill[]) => prepareExecution(f.store, () => ({
+    binding, scope:f.scope, threadId:"task", botId:"b", key:"attempt", skills:()=>skills,
+  }));
+  expect(() => prepare([]).dispatch()).toThrow();
+  const ready = prepare([f.skill]);
+  f.skill.mustList = ["never use downrank"];
+  expect(() => ready.dispatch()).toThrow();
+  expect(f.store.db.prepare("SELECT * FROM workflow_uses").all()).toHaveLength(0);
 });

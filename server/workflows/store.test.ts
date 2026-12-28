@@ -27,10 +27,10 @@ it("opens an empty schema twice without binding legacy jobs, and refuses a futur
   expect(statSync(path).mode & 0o777).toBe(0o600);
   store.close();
   store = createWorkflowStore(path);
-  expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+  expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
   store.close();
   const future = new DatabaseSync(path);
-  future.exec("PRAGMA user_version = 8");
+  future.exec("PRAGMA user_version = 9");
   future.close();
   expect(() => createWorkflowStore(path).bind(scope, routine, options)).toThrow(/schema/i);
 });

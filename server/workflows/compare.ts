@@ -52,7 +52,8 @@ function candidate(ctx: Context, lessonId: string, access: Access) {
   const must = skill?.mustList ?? [];
   const snapshot = hashText(JSON.stringify([id, current.revision, current.ruleFingerprint, botId, lessonId, draft,
     skill?.name, skill?.sha256 ?? row.baseDigest, must, returned, model.fingerprint]));
-  return { current, draft, botId, model, snapshot, must };
+  return { current, draft, botId, model, snapshot, must,
+    skillName: skill?.name ?? null, skillDigest: skill?.sha256 ?? String(row.baseDigest) };
 }
 
 function validateCases(access: Access, cases: ReviewCase[]) {
@@ -167,8 +168,8 @@ function append(db: DatabaseSync, time: number, id: string, revision: number, ne
   db.prepare(`INSERT INTO workflow_revisions(workflowId,revision,createdAt,ruleFingerprint,modelFingerprint)
     VALUES(?,?,?,?,?)`).run(id, revision + 1, time, next.ruleFingerprint, next.modelFingerprint);
   if (next.activeLessonId) {
-    db.prepare(`INSERT INTO workflow_rules(workflowId,revision,lessonId,draft,botId,previousRevision)
-      VALUES(?,?,?,?,?,?)`).run(id, revision + 1, next.activeLessonId, JSON.stringify(next.draft), next.botId, next.previousRevision);
+    db.prepare(`INSERT INTO workflow_rules(workflowId,revision,lessonId,draft,botId,previousRevision,skillName,skillDigest)
+      VALUES(?,?,?,?,?,?,?,?)`).run(id, revision + 1, next.activeLessonId, JSON.stringify(next.draft), next.botId, next.previousRevision, next.skillName, next.skillDigest);
   }
   return String(revision + 1);
 }
@@ -188,6 +189,7 @@ export function applyLesson(ctx: Context, mutation: Apply): RuleVersion {
     if (!evidence.result.complete || !evidence.result.canApply || evidence.snapshot !== base.snapshot) stale();
     return append(db, time, id, binding.revision, {
       draft: base.draft, activeLessonId: lessonId, botId, previousRevision: binding.revision,
+      skillName: base.skillName, skillDigest: base.skillDigest,
       ruleFingerprint: hashText(JSON.stringify(base.draft)), modelFingerprint: base.model.fingerprint,
     });
   });

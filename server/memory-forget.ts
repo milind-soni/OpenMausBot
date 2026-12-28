@@ -5,7 +5,7 @@ import type { AboutMe } from "./about-me.ts";
 import { parseMemoryEntries, passageMatcher } from "./memory-entries.ts";
 import { clearForgotten, rememberForgotten } from "./profile-learned.ts";
 import { journalMemoryWrite } from "./memory-journal.ts";
-import type { MemoryDoc } from "./memory-store.ts";
+import { parseMemoryPath, writeMemoryDoc, type MemoryDoc } from "./memory-store.ts";
 import { invalidateArchive } from "./recall-notes.ts";
 import { indexWrittenMemoryFile, isMemorySeed, listMemoryTopics, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic, type MemoryUpdate, type MemoryUpdateResult } from "./workspace.ts";
 
@@ -139,6 +139,10 @@ export function botMemoryUpdate(
 export function replaceManagedNote(layer: string, doc: MemoryDoc, start: number, end: number, line?: string) {
   const lines = doc.text.split("\n");
   lines.splice(start, end - start, ...(line === undefined ? [] : [line]));
+  if (parseMemoryPath(doc.path).kind === "thread") {
+    writeMemoryDoc(layer,doc.path,lines.join("\n"),{expectedHash:doc.hash});
+    return;
+  }
   journalMemoryWrite(layer, doc.path, lines.join("\n"), {actor:"person",via:"ui",expectedHash:doc.hash});
   indexWrittenMemoryFile(layer, doc.path);
   invalidateArchive(layer);

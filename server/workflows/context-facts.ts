@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import type { JobFact } from "../../shared/workflows.ts";
-import { layerId, memberAudience } from "../audience.ts";
+import { layerId, memberAudience, roomAudience } from "../audience.ts";
 import type { TeamMemorySaves } from "../host/team-memory-saves.ts";
 import { alwaysCore, isExpired, isRetired, lastChanged, parseMemoryEntries } from "../memory-entries.ts";
 import { replaceManagedNote } from "../memory-forget.ts";
-import { MEMORY_INDEX, memoryOverview, readMemoryDoc } from "../memory-store.ts";
+import { MEMORY_INDEX, memoryOverview, readMemoryDoc, threadNotesPath } from "../memory-store.ts";
 import { sectionMemoryKey } from "../section-context.ts";
 import { TEAM_MEMORY_DETAIL_MAX, type TeamMemory } from "../team-memory.ts";
 import { isMemorySeed, memoryDate } from "../workspace.ts";
@@ -15,6 +15,8 @@ export interface MemoryAccess {
   title: string;
   botId: string;
   section: string;
+  conversation?: string;
+  mayEditRoomNotes?: boolean;
   team: boolean;
   admin: boolean;
   enabled: boolean;
@@ -36,9 +38,9 @@ export function stale(): never {
   throw new WorkflowError(409, "Memory changed. Refresh and try again.");
 }
 
-function* notes(layer: string, editable: boolean): Generator<Fact> {
+function* notes(layer: string, editable: boolean, conversation?: string): Generator<Fact> {
   const today = memoryDate();
-  const files = [MEMORY_INDEX, ...memoryOverview(layer).topics.map(file => file.path)];
+  const files = conversation ? [threadNotesPath(conversation)] : [MEMORY_INDEX, ...memoryOverview(layer).topics.map(file => file.path)];
   for (const document of files) {
     const doc = readMemoryDoc(layer, document);
     if (!doc.text || (document === MEMORY_INDEX && isMemorySeed(doc.text))) continue;
@@ -62,8 +64,8 @@ function* notes(layer: string, editable: boolean): Generator<Fact> {
       const at = entry ? Date.parse(lastChanged(entry)) : undefined;
       const id = "note-" + digest(layer, document, start);
       const canCorrect = editable && end === start+1;
-      yield { always: document === MEMORY_INDEX || alwaysCore(text),
-        fact: { id, kind:"note", document, revision:doc.hash, text, canCorrect, canForget:editable,
+      yield { always: !!conversation || document === MEMORY_INDEX || alwaysCore(text),
+        fact: { id, kind:"note", ...(!conversation && {document}), revision:doc.hash, text, canCorrect, canForget:editable,
           ...(at !== undefined && Number.isFinite(at) && {at}) },
         change(replacement) {
           const suffix = entry?.until ? " · until " + entry.until : "";
@@ -78,7 +80,10 @@ export function* optionalFacts(memory: MemoryAccess, scope: WorkflowScope, edita
   if (!memory.enabled) return;
   const { team, botId, admin, saves, teamMemory, section } = memory;
   if (scope.audience.kind === "private" && scope.audience.personKey === scope.actor && (team || admin)) {
+    if (admin && memory.conversation) yield* notes(botId,editable,memory.conversation);
     yield* notes(team ? layerId(botId, memberAudience(scope.actor)) : botId, editable);
+  } else if (team && scope.audience.kind === "room") {
+    yield* notes(layerId(botId,roomAudience(scope.audience.groupId)),editable && memory.mayEditRoomNotes === true);
   }
   if (team) {
     const viewer = { person:scope.actor, admin };
