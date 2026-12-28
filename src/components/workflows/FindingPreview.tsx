@@ -1,3 +1,4 @@
+import {WorkRoomSelect} from "../team/WorkRoomSelect";
 import {useEffect,useRef,useState} from "react";
 import type {FindingDelivery,FindingInput,FindingPreview as Preview,WorkflowOrigin,WorkflowView} from "../../../shared/workflows";
 import {t} from "@/lib/i18n";
@@ -22,6 +23,8 @@ function Editor({origin,onClose}:Props){
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState(false);
   const [initial]=useState(!!onClose);
+  const [update,refresh]=useState(0);
+  const seen=useRef(0);
   const seq=useRef(0);
   const request=useRef("");
   const input:FindingInput={excerpt:text.trim(),destinations:selected,...(reason?{reason}:{})};
@@ -40,9 +43,26 @@ function Editor({origin,onClose}:Props){
     if(!opened)return;
     const clear=()=>{reset();fail(true)};
     return listenLiveFrames({onMissedFrames:clear,onFrame:event=>{
-      if(["team.people","group","group.deleted","bot.deleted","thread.deleted"].includes(event.kind))clear();
+      if(event.kind==="group" && origin.kind==="work"){refresh(value=>value+1);return}
+      if(["team.people","hello","group.deleted","bot.deleted","thread.deleted"].includes(event.kind))clear();
     }});
-  },[opened]);
+  },[opened,origin.kind]);
+  // A new Work thread also emits a room update. Verify the audience after the write settles.
+  useEffect(()=>{
+    if(!view || !job || busy || seen.current===update)return;
+    seen.current=update;
+    const token=seq.current;
+    const clear=()=>{if(token===seq.current){reset();fail(true)}};
+    void workflowPost<Preview>("/"+encodeURIComponent(job.id)+"/prepare-finding",{
+      expectedRevision:job.revision,requestId:crypto.randomUUID(),input:ready?input:{destinations:[],excerpt:""},
+    }).then(next=>{
+      if(token!==seq.current || seen.current!==update)return;
+      if((ready && next.fingerprint!==view.fingerprint) ||
+          receipts?.some(row=>row.threadId && !next.deliveries?.some(d=>d.threadId===row.threadId)) ||
+          selected.some(id=>!next.destinations.some(d=>d.id===id && d.allowed)))clear();
+      else setView(next);
+    }).catch(clear);
+  },[busy,job,update,view]);
   async function send(action:"load"|"review"|"share"){
     if(busy)return;
     const token=++seq.current;
@@ -92,10 +112,13 @@ function Editor({origin,onClose}:Props){
       {view && <fieldset className="min-w-0" disabled={busy}>
         <legend>{t("finding.destination")}</legend>
         {!view.destinations.length && <p>{t("finding.none")}</p>}
-        {view.destinations.filter(d=>!ready || selected.includes(d.id)).map(d=><label className="flex min-h-10 items-center gap-2" key={d.id}>
+        {!ready && origin.kind==="work" && !!view.destinations.length && <WorkRoomSelect value="" className="w-full"
+          disabled={busy || selected.length>=10} choices={view.destinations.filter(d=>!selected.includes(d.id))}
+          onPick={id=>pick([...selected,id])}/>}
+        {view.destinations.filter(d=>selected.includes(d.id) || (!ready && origin.kind!=="work")).map(d=><label className="flex min-h-10 items-center gap-2" key={d.id}>
           {!ready && <input type="checkbox" checked={selected.includes(d.id)} disabled={!d.allowed || (selected.length>=10 && !selected.includes(d.id))}
             onChange={e=>pick(e.target.checked?[...selected,d.id]:selected.filter(id=>id!==d.id))}/>}
-          <span><strong>{d.title}</strong> · {d.audience}</span>
+          <span><strong>{d.title}</strong> · {d.audience}{d.assignee && <><br/>{t("inbox.work.who")} {d.assignee}</>}</span>
         </label>)}
       </fieldset>}
       {ready?<div className="flex flex-wrap gap-2">

@@ -4,7 +4,10 @@ import {createRoot} from "react-dom/client";
 import {afterAll,afterEach,expect,it,vi} from "vitest";
 import {FindingPreview} from "./FindingPreview";
 const api=vi.hoisted(()=>vi.fn());
+const events=vi.hoisted(()=>({frame:(_event:unknown)=>{}}));
+vi.mock("@/lib/live-events",()=>({listenLiveFrames:({onFrame}:{onFrame:typeof events.frame})=>{events.frame=onFrame;return ()=>{}}}));
 vi.mock("@/state/api",()=>({api}));
+vi.mock("../team/WorkRoomSelect",()=>({WorkRoomSelect:({onPick}:{onPick:(id:string)=>void})=>createElement("button",{onClick:()=>onPick("product")},"Pick product")}));
 vi.mock("./FindingReceipt",()=>({FindingReceipt:()=>null,seedFollowUp:()=>{}}));
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
 afterAll(()=>vi.unstubAllGlobals());
@@ -30,7 +33,7 @@ async function edit(){
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(box,"Explain pricing before checkout");
     box.dispatchEvent(new Event("input",{bubbles:true}));
   });
-  await act(async()=>node.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+  await click("Pick product");
   api.mockResolvedValueOnce({...preview,canShare:true,fingerprint:"approved"});
   await click("Review follow-up");
 }
@@ -51,5 +54,18 @@ it("editing invalidates approval and a refusal leaves only the human draft",asyn
   api.mockRejectedValueOnce({status:403});
   await click("Review follow-up");
   expect(node.querySelector("textarea")?.value).toBe("Explain pricing before checkout");
+  expect(node.textContent).not.toContain(room.audience);
+});
+it("keeps a valid receipt across the group frame caused by creating Work",async()=>{
+  await mount();await edit();
+  const rows=[{destinationId:"product",status:"created",kind:"room",threadId:"new"}];
+  api.mockImplementationOnce(async()=>{events.frame({kind:"group",group:{id:"product"}});return {deliveries:rows}})
+     .mockResolvedValueOnce({...preview,deliveries:rows});
+  await click("Create follow-up");
+  expect(node.textContent).toContain("Done");
+  expect(node.querySelector("[role=alert]")).toBeNull();
+  api.mockRejectedValueOnce(new Error("gone"));
+  await act(async()=>events.frame({kind:"group",group:{id:"product"}}));
+  expect(node.textContent).not.toContain("Done");
   expect(node.textContent).not.toContain(room.audience);
 });
