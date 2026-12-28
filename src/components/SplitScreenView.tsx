@@ -1,6 +1,9 @@
 import { useMemo } from "react";
 import { Layout, Maximize, Minimize, X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { t } from "@/lib/i18n";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { TWO_SIDE_PANELS_FIT } from "@/lib/use-media-query";
 
 export interface SplitScreenThread {
   botId: string;
@@ -16,14 +19,10 @@ interface SplitScreenViewProps {
 
 /**
  * SplitScreenView renders two threads side by side so a person can work on
- * two conversations at once. Each side shows a bot+thread reference; clicking
- * a side opens that thread in the main chat.
+ * two conversations at once.
  */
 export function SplitScreenView({ left, right, onClose, onSwap }: SplitScreenViewProps) {
-  const horizontal = useMemo(() => {
-    const w = typeof window !== "undefined" ? window.innerWidth : 0;
-    return w >= 1200;
-  }, []);
+  const horizontal = useMediaQuery(TWO_SIDE_PANELS_FIT);
 
   return (
     <div
@@ -31,16 +30,17 @@ export function SplitScreenView({ left, right, onClose, onSwap }: SplitScreenVie
         "fixed inset-0 z-50 flex flex-col bg-panel",
         horizontal ? "flex-row" : "flex-col"
       )}
+      data-split-screen-overlay
     >
       {/* Header bar */}
       <div className="flex items-center justify-between px-4 py-2 bg-control border-b border-hairline">
-        <span className="text-[13px] font-medium text-ink-secondary">Split screen</span>
+        <span className="text-[13px] font-medium text-ink-secondary">{t("splitScreen.title")}</span>
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={onSwap}
             className="flex size-6 shrink-0 items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink"
-            aria-label="Swap sides"
+            aria-label={t("splitScreen.swap")}
           >
             <Layout size={14} />
           </button>
@@ -48,7 +48,7 @@ export function SplitScreenView({ left, right, onClose, onSwap }: SplitScreenVie
             type="button"
             onClick={onClose}
             className="flex size-6 shrink-0 items-center justify-center rounded text-ink-secondary hover:bg-danger/[0.06] hover:text-danger"
-            aria-label="Close split screen"
+            aria-label={t("splitScreen.close")}
           >
             <X size={14} />
           </button>
@@ -65,12 +65,13 @@ export function SplitScreenView({ left, right, onClose, onSwap }: SplitScreenVie
             )}
           >
             <div className="px-3 py-2 text-[12px] font-medium text-ink-secondary border-b border-hairline">
-              Left
+              {t("splitScreen.left")}
             </div>
             <div className="flex-1 overflow-auto p-4 text-ink-tertiary text-center">
-              Thread: {left.threadId}
-              <br />
-              Bot: {left.botId}
+              <span className="block mb-1">{t("splitScreen.threadLabel")}</span>
+              <span className="block text-sm font-medium">{left.threadId}</span>
+              <span className="block mt-1">{t("splitScreen.botLabel")}</span>
+              <span className="block text-sm font-medium">{left.botId}</span>
             </div>
           </div>
         )}
@@ -82,12 +83,13 @@ export function SplitScreenView({ left, right, onClose, onSwap }: SplitScreenVie
             )}
           >
             <div className="px-3 py-2 text-[12px] font-medium text-ink-secondary border-b border-hairline">
-              Right
+              {t("splitScreen.right")}
             </div>
             <div className="flex-1 overflow-auto p-4 text-ink-tertiary text-center">
-              Thread: {right.threadId}
-              <br />
-              Bot: {right.botId}
+              <span className="block mb-1">{t("splitScreen.threadLabel")}</span>
+              <span className="block text-sm font-medium">{right.threadId}</span>
+              <span className="block mt-1">{t("splitScreen.botLabel")}</span>
+              <span className="block text-sm font-medium">{right.botId}</span>
             </div>
           </div>
         )}
