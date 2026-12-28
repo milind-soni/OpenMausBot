@@ -80,7 +80,11 @@ function probe(options: ProbeOptions): void {
   };
   (window as unknown as { __bench: typeof bench }).__bench = bench;
   for (const [key, value] of Object.entries(options.storage)) { try { localStorage.setItem(key, value); } catch { /* storage is optional */ } }
-  if (options.railBridge) (window as unknown as { ogb: unknown }).ogb = { rail: { expand() {}, onSkin() { return () => {}; } } };
+  if (options.railBridge) (window as unknown as { ogb: unknown }).ogb = { rail: { expand() {}, onTabs(tell: (room: unknown) => void) { tell({ x: 80, width: 520, height: 40 }); return () => {}; } },
+    workspaces: { places: async () => ({ places: [
+      { id: "local", kind: "computer", name: "This computer", opens: true, active: true },
+      { id: "cloud", kind: "cloud", name: "My Cloud", opens: true },
+    ], add: { cloud: true } }) } };
   try {
     new PerformanceObserver((list) => { for (const entry of list.getEntries()) bench.longTasks.push([Math.round(entry.startTime), Math.round(entry.duration)]); })
       .observe({ type: "longtask", buffered: true });

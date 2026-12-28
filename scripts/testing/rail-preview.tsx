@@ -13,25 +13,6 @@ import { markSimpleModePromptSeen } from "../../src/lib/simple-mode-prompt";
 import { applySkin, type SkinId } from "../../src/lib/skins";
 import "../../src/styles.css";
 
-// Served only by scripts/verify-cloud-rail.ts: the real app, as a Cloud's page in the desktop window sees it, with the
-// desktop bridge a hosted Cloud's page gets (its rail and add-a-Cloud sheet answered here). ?skin= picks the skin,
-// ?mode=simple Simple mode, ?sheet=add|server|cloud|name|connect opens ＋'s sheet there (?adding=setting_up: a Cloud
-// being bought; connect: a signed-in server's), ?places=many the list past eight (?more opens it), ?places=servers the
-// person's own servers that signed in. ?look=<colour>|none is the place's colour (its tint), ?member a team's Cloud
-// its member is on, ?settings=look Settings → Appearance at the place's colour, ?menu=<id> that circle's own menu (a
-// right-click: its colour). ?place=computer is this computer's own page instead, on a desktop with no Cloud: no rail,
-// or with ?rail one beside it (this computer and a server connected by hand). ?density=icons collapses the sidebar to
-// avatars; ?settings=general opens Settings at its first page, ?settings=strip at the switch for the window's rail.
-// ?hidden starts with the rail hidden (the sidebar's button shows it again). The rail is drawn on the page itself, as an
-// older app's page draws it; ?chrome draws the window's own rail instead, as the desktop window does: this page again
-// in a frame of the rail's width at the left (?railpage, the rail's own page with the list main gives it alone), and
-// the room the app's preload leaves for it. ?platform=win32 is a Windows window, its caption buttons drawn by the app;
-// ?update=downloading|downloaded an update on its way; ?team a team's Cloud its admin is on, ?teamname= the team's name.
-// ?framecolor=today|app paints the frame in another colour to compare: the grey it had, or the app's own. ?frame=off is
-// the window with its frame turned off (macOS's traffic lights back in the sidebar's corner; Windows' own title bar, as
-// after the app started again), and ?framepending a Windows window whose frame was just turned off, until the app
-// starts again. ?settings=frame opens Settings at the window frame's switch, ?settings=themes at the theme picker, open. Each page starts with the sidebar at its
-// own width.
 const params = new URLSearchParams(location.search);
 setAnalyticsEnabled(false);
 setEmailGateDone("skipped");
@@ -105,11 +86,7 @@ const adding = params.get("adding") === "setting_up"
 const addView: AddCloudView = { signedIn: true, hasCloud: true, supported: true, canAdd: true, offer, count: 3, home: { name: "My Cloud", color: "blue" }, ...adding };
 const ok = async () => {};
 const windows = params.get("platform") === "win32";
-const chrome = params.has("chrome");
-const RAIL_WIDTH = 36;
-let hidden = params.has("hidden");
-const placesHeard = new Set<() => void>(), stripHeard = new Set<(state: { available: boolean; hidden: boolean }) => void>();
-const strip = () => ({ available: listed.length > 1, hidden });
+const placesHeard = new Set<() => void>();
 let frameOn = !frameOff && !framePending;
 const capabilitiesHeard = new Set<(next: object) => void>();
 const capabilities = async () => ({
@@ -131,22 +108,31 @@ if (params.has("railpage")) {
   Object.assign(window, { ogb: {
     platform: windows ? "win32" : "darwin", getCapabilities: capabilities, onCapabilitiesChanged: () => () => {}, applySkin: ok,
     workspaces: { places: async () => rail, open: ok, add: ok, recolor, onChanged: () => () => {} },
-    cloudAdd, rail: { expand: ok, onSkin: () => () => {} },
+    cloudAdd, rail: {
+      onTabs: (tell: (room: unknown) => void) => {
+        const frame = window.frameElement as HTMLIFrameElement;
+        const measure = () => tell(JSON.parse(frame.dataset.room ?? "null"));
+        const watch = new MutationObserver(measure);
+        watch.observe(frame, { attributes: true, attributeFilter: ["data-room"] });
+        measure();
+        return () => watch.disconnect();
+      },
+      expand: async (on: boolean) => window.frameElement?.toggleAttribute("data-expanded", on),
+    },
   } });
   createRoot(document.getElementById("root")!).render(<ChromeRail />);
 } else {
-  const room = document.createElement("style");
-  room.textContent = `html { box-sizing: border-box !important; padding-left: ${RAIL_WIDTH}px !important; --rail-beside: ${RAIL_WIDTH}px; }`;
   const railPage = document.createElement("iframe");
   railPage.setAttribute("data-rail-page", "");
   railPage.title = "The window's rail";
   railPage.src = `${location.pathname}?${new URLSearchParams([...params, ["railpage", "1"]])}`;
-  const titleBar = windows && frameOff ? 31 : 0;
-  railPage.style.cssText = `position:fixed;left:0;top:${titleBar}px;width:${RAIL_WIDTH}px;height:calc(100vh - ${titleBar}px);border:0;z-index:90;background:transparent;color-scheme:normal`;
-  const besidePage = () => {
-    if (chrome && !hidden) { document.head.append(room); document.body.append(railPage); } else { room.remove(); railPage.remove(); }
+  const layout = () => {
+    const room = JSON.parse(railPage.dataset.room ?? "null");
+    if (!room) return;
+    const expanded = railPage.hasAttribute("data-expanded");
+    railPage.style.cssText = `position:fixed;left:${expanded ? 0 : room.x}px;top:0;width:${expanded ? "100vw" : room.width + "px"};height:${expanded ? "100vh" : room.height + "px"};border:0;z-index:90;background:transparent;color-scheme:normal`;
   };
-  besidePage();
+  new MutationObserver(layout).observe(railPage, { attributes: true, attributeFilter: ["data-expanded"] });
   const update = params.get("update");
   Object.assign(window, { ogb: {
     platform: windows ? "win32" : "darwin",
@@ -160,7 +146,7 @@ if (params.has("railpage")) {
         : onTeam ? { local: false, name: teamName, origin: "https://acme.example", color: "purple", role: "Admin" }
           : { local: false, name: "My Cloud", origin: "https://omb-u-1.fly.dev", color: "blue" }),
       menu: ok, line: async () => null, open: ok, add: ok,
-      places: async () => (hidden ? { ...rail, places: [] } : chrome ? { ...rail, places: [], beside: true as const } : rail),
+      places: async () => ({ ...rail, places: [], beside: railPage.isConnected, tabs: railPage.isConnected }),
       onChanged: (heard: () => void) => { placesHeard.add(heard); return () => { placesHeard.delete(heard); }; },
       look: async () => look,
       recolor,
@@ -173,15 +159,15 @@ if (params.has("railpage")) {
     },
     ...(framePending ? { relaunch: async () => true } : {}),
     rail: {
-      state: async () => strip(),
-      setHidden: async (next: boolean) => {
-        hidden = next;
-        besidePage();
-        for (const heard of placesHeard) heard();
-        for (const heard of stripHeard) heard(strip());
-        return strip();
+      tabs: async (room: unknown) => {
+        const was = railPage.isConnected;
+        if (room && listed.length > 1) {
+          railPage.dataset.room = JSON.stringify(room);
+          layout();
+          if (!was) document.body.append(railPage);
+        } else railPage.remove();
+        if (was !== railPage.isConnected) for (const heard of placesHeard) heard();
       },
-      onState: (heard: (state: { available: boolean; hidden: boolean }) => void) => { stripHeard.add(heard); return () => { stripHeard.delete(heard); }; },
     },
     ...(windows && !frameOff ? { windowControls: { minimize: async () => true, toggleMaximize: async () => true, close: async () => true, state: async () => ({ maximized: false }), onMaximizedChanged: () => () => {} } } : {}),
     ...(update ? { updater: { check: ok, install: ok, onState: (heard: (state: object) => void) => {
@@ -235,17 +221,16 @@ if (params.has("railpage")) {
   }
 
   const click = (selector: string) => new Promise<void>((resolve) => {
-    const tick = () => { const target = document.querySelector<HTMLElement>(selector); if (target) { target.click(); resolve(); } else setTimeout(tick, 100); };
+    const tick = () => { const target = (railPage.contentDocument?.querySelector<HTMLElement>(selector) ?? document.querySelector<HTMLElement>(selector)); if (target) { target.click(); resolve(); } else setTimeout(tick, 100); };
     tick();
   });
   const sheet = params.get("sheet");
-  if (sheet === "connect") void click('[data-rail-place="signed-in:s-render"]');
+  if (sheet === "connect") void click('[data-place-tab="signed-in:s-render"]');
   else if (sheet) void click("[data-rail-add]").then(() => (sheet === "server" ? click('[data-place-add-choice="server"]') : sheet === "add" ? undefined : click('[data-place-add-choice="cloud"]')))
     .then(() => (sheet === "name" ? click("[data-plan-buy='pro']") : undefined));
   const openedSettings = () => new Promise<void>((resolve) => { const tick = () => { if (openSettings) { openSettings(); resolve(); } else setTimeout(tick, 100); }; tick(); });
   const settings = params.get("settings");
   if (settings) {
-    // Simple mode's General page has the sidebar's rows and the rail's switch; Advanced keeps them in Appearance.
     void openedSettings().then(() => (params.get("mode") === "simple" || settings === "general" ? undefined : click('[data-settings-section="appearance"]')))
       .then(() => new Promise<void>((resolve) => setTimeout(resolve, 300)))
       .then(() => {
@@ -253,8 +238,6 @@ if (params.has("railpage")) {
         if (settings === "frame") return document.querySelector("[data-window-frame-switch]")?.scrollIntoView({ block: "center" });
         // Settings → Appearance with the theme picker open, its tiles in view.
         if (settings === "themes") return click("[data-settings-themes]").then(() => setTimeout(() => document.querySelector("[data-settings-block='themes']")?.scrollIntoView({ block: "center" }), 300));
-        // The rail's switch closes the picture, with the sidebar's own rows above it.
-        if (settings === "strip") return document.querySelector("[data-rail-switch]")?.scrollIntoView({ block: "end" });
         const shown = document.querySelector("[data-place-look], [data-place-picture]");
         (shown?.closest("[data-sidebar-look]") ?? shown)?.scrollIntoView({ block: "center" });
       });
@@ -262,7 +245,7 @@ if (params.has("railpage")) {
   if (params.has("more")) void click("[data-rail-more-button]");
   const menu = params.get("menu");
   if (menu) {
-    const opened = () => { const circle = document.querySelector(`[data-rail-place="${menu}"]`); if (circle) circle.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); else setTimeout(opened, 100); };
+    const opened = () => { const circle = railPage.contentDocument?.querySelector(`[data-place-tab="${menu}"]`); if (circle) circle.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); else setTimeout(opened, 100); };
     opened();
   }
 }

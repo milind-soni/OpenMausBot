@@ -53,19 +53,33 @@ export function initialDesktopCapabilities(): DesktopCapabilities {
   };
 }
 
+function completeCapabilities(value: DesktopCapabilities | undefined): DesktopCapabilities {
+  if (value?.host && value.windowChrome && value.screenPreview && value.dictation && value.localComputer) return value;
+  const { host, windowChrome, screenPreview, dictation, localComputer } = value ?? {};
+  const initial = initialDesktopCapabilities();
+  return {
+    ...value,
+    host: host ?? initial.host,
+    windowChrome: windowChrome ?? initial.windowChrome,
+    screenPreview: screenPreview ?? browserCapabilities.screenPreview,
+    dictation: dictation ?? browserCapabilities.dictation,
+    localComputer: localComputer ?? browserCapabilities.localComputer,
+  };
+}
+
 export async function loadDesktopCapabilities(): Promise<DesktopCapabilities> {
   if (cached) return cached;
   if (!window.ogb?.getCapabilities) return browserCapabilities;
   const revisionAtStart = cacheRevision;
-  let loaded: DesktopCapabilities;
+  let loaded: DesktopCapabilities | undefined;
   try {
     loaded = await window.ogb.getCapabilities();
   } catch {
-    loaded = browserCapabilities;
+    loaded = undefined;
   }
   // An IPC push may have delivered newer readiness meanwhile; never let this older response replace it.
   if (cacheRevision !== revisionAtStart && cached) return cached;
-  cached = loaded;
+  cached = completeCapabilities(loaded);
   return cached;
 }
 
@@ -75,8 +89,8 @@ export function desktopCapabilitiesNow(): DesktopCapabilities {
 
 export function cacheDesktopCapabilities(capabilities: DesktopCapabilities): DesktopCapabilities {
   cacheRevision += 1;
-  cached = capabilities;
-  return capabilities;
+  cached = completeCapabilities(capabilities);
+  return cached;
 }
 
 /** The desktop bridge that saves a switch with its approval reset to Ask. A paired desktop has none: its own app runs no
