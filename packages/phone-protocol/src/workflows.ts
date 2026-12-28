@@ -189,3 +189,16 @@ export interface DecisionRow {
   groupId?:string; routineId?:string; workflowId?:string;
 }
 export interface SnoozeDecision {id:string; version:string; until:number}
+
+export interface FindingInput {
+  excerpt:string; destinations:string[]; reason?:string; fingerprint?:string;
+}
+export interface FindingDestination {
+  id:string; title:string; audience:string; kind:"bot"|"room"; allowed:boolean;
+}
+export interface FindingPreview {
+  destinations:FindingDestination[]; fingerprint:string; canShare:boolean; reasons?:string[];
+}
+export interface FindingDelivery {
+  destinationId:string; threadId?:string; kind:"bot"|"room"; status:"created"|"blocked"|"existing";
+}
