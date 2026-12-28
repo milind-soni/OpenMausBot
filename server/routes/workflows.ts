@@ -7,6 +7,7 @@ import { applyLesson, compareRules, ruleVersion, undoLesson, type ComparisonMode
 import { explainResult } from "../workflows/evidence.ts";
 import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
 import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
+import { setupCommand, type SetupTarget } from "../workflows/setup.ts";
 import { WorkflowError, type WorkflowStore, type WorkflowBinding, type WorkflowScope } from "../workflows/store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -37,7 +38,16 @@ const compare = mutation(z.strictObject({
   })).min(1).max(20),
 }));
 const apply = mutation(z.strictObject({ lessonId: key, comparisonId: key }));
-type Resolved = WorkflowAccess & {source:OutcomeSource; evidenceAllowed?:boolean; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
+const setupText = z.string().trim().max(2000);
+const setup = mutation(z.strictObject({
+  version:z.number().int().positive().optional(),deliveryAt:z.number().int().positive().optional(),
+  draft:z.strictObject({
+    purpose:setupText, example:setupText, boundaries:setupText, reuseRoutineId:key.optional(),
+    time:z.string().trim().max(5), timeZone:z.string().trim().max(128),
+    weekdays:z.array(z.number().int().min(0).max(6)).max(7),
+  }).optional(),
+}));
+type Resolved = WorkflowAccess & {setup?:SetupTarget;source:OutcomeSource; evidenceAllowed?:boolean; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
@@ -50,13 +60,14 @@ function missing():never { throw new WorkflowError(404, "Workflow unavailable");
 
 export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
   return async ({req,res,path,url,method,auth,readBody,json}) => {
-    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(results|outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson))?)?$/.exec(path);
+    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(results|outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|draft-setup|try-setup|activate))?)?$/.exec(path);
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
     const teaching = action === "lessons" || action === "discard-lesson" ||
       action === "compare" || action === "apply-lesson" || action === "undo-lesson";
-    if (post ? (id && action !== "outcomes" && !teaching) : method !== "GET" || (action && action !== "results")) return PASS;
+    const settingUp = action === "draft-setup" || action === "try-setup" || action === "activate";
+    if (post ? (id && action !== "outcomes" && !teaching && !settingUp) : method !== "GET" || (action && action !== "results")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
       const request = !id && post ? bind.parse(raw) : undefined;
@@ -95,6 +106,14 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       const runId = request?.origin.kind === "routine" ? request.origin.runId :
         action === "results" ? key.optional().parse(url.searchParams.get("runId") ?? undefined) : undefined;
       const resultId = action === "results" ? key.optional().parse(url.searchParams.get("resultId") ?? undefined) : undefined;
+      if (settingUp) {
+        const resolve = () => {
+          const access = deps.resolve(auth,source) ?? missing();
+          if (!access.canEdit || !access.setup) throw new WorkflowError(403,"Setup unavailable");
+          return access.setup;
+        };
+        return json(res,200,await setupCommand(deps.store(),id!,resolve,action,setup.parse(raw)));
+      }
       if (!deps.resolve(auth,source)) missing();
       const spend = auth.scopes.includes("admin") && !(auth.kind === "loopback" && auth.companionDevice);
       const rows = !teaching && spend && source.kind !== "work" ? await deps.usage() : [];
@@ -134,6 +153,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
         recordOutcome(store,scope,binding,review);
       }
       const view:WorkflowView = {id:binding.id,origin:binding.origin,revision:binding.revision,canEdit,
+        ...(access.setup && !action && {canRepeat:true}),
         ...(teacher && !action && {
           teaching: source.kind === "work" && !teacher.teaching.returned ? "history" : canEdit ? "edit" : "suggest",
           lessons: listLessons(store,teacher,binding.id),

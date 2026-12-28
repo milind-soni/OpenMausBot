@@ -500,7 +500,7 @@ export class RoutineManager {
     return cloneRun(run);
   }
 
-  create(input: RoutineInput, request?: RoutineRequestCommitFor<"create">): Routine {
+  create(input: RoutineInput, request?: RoutineRequestCommitFor<"create">, reservedId?: string): Routine {
     this.assertWritable();
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -511,6 +511,7 @@ export class RoutineManager {
       }
     }
     const at = this.now();
+    if (reservedId && this.routineHeld(reservedId)) throw new Error("Routine already exists");
     const clean = sanitizeInput(input, at, undefined, true);
     clean.schedule = this.timedSchedule(clean.schedule);
     if (routineBots(clean).some((botId) => this.targetMissing({ ...clean, botId }))) throw new Error(this.missingTargetMessage(clean.target)); for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
@@ -519,8 +520,7 @@ export class RoutineManager {
       throw new Error("This interval has no future runs. Choose a later end date or turn it off.");
     }
     const routine: Routine = {
-      id: randomUUID(),
-      ...clean,
+      id: reservedId ?? randomUUID(), ...clean,
       ...(request ? { useLentComputer: undefined } : {}),
       // Only a confirmed chat card supplies `request`: the calendar API cannot pick an arbitrary transcript.
       sourceThreadId: request?.threadId,

@@ -9,6 +9,7 @@ import type { Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { noInstruction, prepareExecution } from "../workflows/evidence.ts";
 import { executionFor, privateRoutine, privateThread, type ExecutionHost, type Turn } from "./workflow-execution.ts";
+import { setupTarget, type SetupHost } from "./workflow-setup.ts";
 import { workflowAccess } from "../workflows/access.ts";
 import type { LessonSkill } from "../workflows/lessons.ts";
 import { reconcile, recordDownstream } from "../workflows/outcomes.ts";
@@ -95,7 +96,7 @@ export function workflowState(dataDir:string, team:boolean) {
     if (!current || (!turn.runId && !turn.requestMessageId && !turn.groupId) || !existsSync(file)) return noInstruction;
     return prepareExecution(store, () => executionFor(current, store, team, turn));
   }
-  function routes(deps:{
+  function routes(deps:Pick<SetupHost,"routineRoutes"|"setupApps"> & {
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
     visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
     privateTo(threadId:string):string|null;
@@ -157,7 +158,11 @@ export function workflowState(dataDir:string, team:boolean) {
         const teaching = human && (editable || (reviewer && writable)) ? {
           botId, returned, skills: () => editable && botId ? deps.lessonSkills(botId) : [],
         } : undefined;
-        if (access) return {...access,teaching,evidenceAllowed:human,seesUsage,source:{kind:"work",item}};
+        const setup = access && editable && botId && item.state === "done" && last && !last.feedback
+          ? setupTarget(deps,auth,visible,{scope:access.scope,botId,threadId:origin.threadId,deliveryAt:last.at,
+            purpose:item.title,example:last.text,audienceMembers:room.memberIds,
+            reviewer:item.createdBy.kind==="person" && item.createdBy.id!==actor ? item.createdBy.name : "you"}) : undefined;
+        if (access) return {...access,setup,teaching,evidenceAllowed:human,seesUsage,source:{kind:"work",item}};
         return;
       }
       if (!visible.bot(origin.botId) || deps.store.botByThread(origin.threadId)?.id!==origin.botId) return;
@@ -185,7 +190,13 @@ export function workflowState(dataDir:string, team:boolean) {
         existing ??= new Set(deps.store.messagesFor(origin.threadId).map(message => message.id));
         return existing.has(id);
       };
-      if (access) return {...access,teaching,evidenceAllowed,seesUsage,botId:origin.botId,
+      const asked = line.requestMessageId && lines.find(row=>row.id===line.requestMessageId);
+      const setup = access?.canEdit && evidenceAllowed && asked && asked.kind==="text" && !asked.automated &&
+        !asked.relayed && !asked.peerAsk && !asked.from && !asked.aside && !asked.threadPost && asked.via!=="api" &&
+        replies.some(r=>r.messageId===line.id)
+        ? setupTarget(deps,auth,visible,{scope:access.scope,botId:origin.botId,threadId:origin.threadId,
+          purpose:asked.text ?? "",example:line.text ?? "",reviewer:"you"}) : undefined;
+      if (access) return {...access,setup,teaching,evidenceAllowed,seesUsage,botId:origin.botId,
         source:{kind:"message",at:line.at,turnId:line.turnId,replies,messageExists}};
     };
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
