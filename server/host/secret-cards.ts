@@ -58,7 +58,8 @@ export interface SecretCardsDeps {
   vaultReader(threadId: string): VaultReader;
   phoneSecrets: Pick<PhoneSecretBridge, "provide" | "open">;
   phoneSecretSubmissions: PhoneSecretSubmissionRegistry;
-  cardInUse(threadId: string, messageId: string): boolean;
+  /** Runs `retire` on a card the Vault answered, unless a turn still needs the card's own answer. */
+  retireCard(threadId: string, messageId: string, retire: () => void): void;
   connectorThread(botId: string, threadId: string): { bot: BotRecord; group: GroupRecord | undefined } | null;
   answerCardNode(threadId: string, messageId: string, text: string): boolean;
   /** A newer card replaced `from`: a turn parked on it waits on `to`. */
@@ -632,8 +633,8 @@ export function createSecretCards(deps: SecretCardsDeps) {
       const card = prior.secret;
       if (!prior.acceptsSavedSecret || !card || card.stopped || card.phoneOperationId) continue;
       if (card.delivery !== delivery || card.vm !== vm || !isPendingCustomSecretRequest(prior, label, botId, room)) continue;
-      if (phoneSecretSubmissions.has(phoneSecretSubmissionKey(threadId, prior.id, card.requestKey)) || deps.cardInUse(threadId, prior.id)) continue;
-      store.patchMessage(threadId, prior.id, { secret: { ...card, superseded: true } });
+      if (phoneSecretSubmissions.has(phoneSecretSubmissionKey(threadId, prior.id, card.requestKey))) continue;
+      deps.retireCard(threadId, prior.id, () => store.patchMessage(threadId, prior.id, { secret: { ...card, superseded: true } }));
     }
   }
 
