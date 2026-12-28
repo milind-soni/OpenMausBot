@@ -312,6 +312,11 @@ describe("suggestions on a real server", () => {
       return sent.body.message.id as string;
     };
     const captured = (words: string) => asked(CAPTURE).filter((prompt) => prompt.includes(words)).length;
+    /** Background calls are given up on the server's clock, so no more time passes until memory has the line. */
+    const noted = async (words: string) => {
+      await server.pass(3 * MINUTE);
+      await expect.poll(() => captured(words), WAIT).toBe(1);
+    };
     await say(bot, theirs, guest);
     await server.pass(QUIET);
     // As before: the guest's own turn is noted as the guest's.
@@ -320,20 +325,24 @@ describe("suggestions on a real server", () => {
     const again = await resend((await lineOf(theirs)).id, theirs);
     await resend(again, theirs);
     const line = "The garden needs a new fence before the winter storms.";
-    await suggestionFrom(bot, line, { offer: "The fence is still open. Here is a list.", prepared: "Posts, boards, screws.", summary: "List for the garden fence" });
-    await expect.poll(() => captured(line), WAIT).toBeGreaterThan(0);
+    await say(bot, line);
+    answerWith(JSON.stringify({ find: { kind: "next-step", reason: "List for the garden fence", quotes: [{ chat: 0, text: line }] }, dated: [] }),
+      { offer: "The fence is still open. Here is a list.", prepared: "Posts, boards, screws.", summary: "List for the garden fence" });
+    // The last look was a day ago, so this one does not wait for the quiet.
+    await noted(line);
+    await expect.poll(hasCard(bot), WAIT).toBe(true);
     expect(captured("damson")).toBe(1);
     expect(asked(LOOK).some((prompt) => prompt.includes(line))).toBe(true);
     for (const prompt of [...asked(LOOK), ...asked(WRITING)]) expect(prompt).not.toContain("damson");
 
     const edited = "The quince tree needs a stake before the winter storms.";
     await resend((await lineOf(theirs)).id, edited);
+    await noted(edited);
     await nextDay();
-    await server.pass(QUIET);
-    await expect.poll(() => captured(edited), WAIT).toBe(1);
     await expect.poll(async () => {
+      if (asked(LOOK).some((prompt) => prompt.includes(edited))) return true;
       await server.pass(MINUTE);
-      return asked(LOOK).some((prompt) => prompt.includes(edited));
+      return false;
     }, { ...WAIT, interval: 2_000 }).toBe(true);
   }, 180_000);
 
