@@ -456,10 +456,10 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     if (!strip || !navRef.current) return;
     const nav = navRef.current;
     const align = () => { nav.style.left = viewPoints() > strip.height + 1 ? `${strip.x}px` : "0px"; };
-    nav.style.left = covering ? `${strip.x}px` : "0px";
+    align();
     window.addEventListener("resize", align);
     return () => window.removeEventListener("resize", align);
-  }, [covering, strip, state.places.length]);
+  }, [strip, state.places.length]);
   useLayoutEffect(() => {
     if (!chrome) return;
     void window.ogb?.rail?.expand?.(covering)?.catch(() => {});
@@ -520,7 +520,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     {accounts && <AccountsSheet adding={accounts.adding} note={accounts.note} onClose={() => setAccounts(null)} />}
     {connecting !== null && <PlaceAddSheet choices={state.add} connect={{ name: connecting }} onClose={() => setConnecting(null)} />}
   </>;
-  const opening = veil && <PlaceOpening key={veil.id} place={veil} top={strip?.height} style={drag} open={open}
+  const opening = veil && <PlaceOpening key={veil.id} place={veil} top={strip?.height} style={noDrag} open={open}
     waking={state.switching?.id === veil.id && state.switching.waking === true}
     back={state.places.find(place => place.id === clicked?.from && place.opens && place.kind !== "account")} />;
   const moreLabel = t("rail.more", { count: state.places.length });
