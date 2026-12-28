@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { json, readBody } from "../harness/http.ts";
@@ -88,6 +89,12 @@ it("restores a deleted file only from a folder the session may see", async () =>
   expect(await call("POST", "/api/sync/trash/restore", { entryId: entry.id })).toEqual({ status: 404, body: { error: "no such deleted file" }, headers: expect.anything() });
   routes.showFolders(() => () => true);
   expect((await call("GET", "/api/sync/trash")).body.entries.map((one: { id: string }) => one.id)).toEqual([entry.id]);
+  // The list shows the newest 200. An older one still comes back by its id.
+  const db = new DatabaseSync(join(home, ".openmausbot", "sync", "index.db"));
+  const add = db.prepare("INSERT INTO trash (id, folder, path, size, deleted_at) VALUES (?, ?, ?, 1, ?)");
+  for (let n = 0; n < 200; n += 1) add.run(`newer-${n}`, id, `newer-${n}.txt`, entry.deletedAt + 1 + n);
+  db.close();
+  expect((await call("GET", "/api/sync/trash")).body.entries.map((one: { id: string }) => one.id)).not.toContain(entry.id);
   expect((await call("POST", "/api/sync/trash/restore", { entryId: entry.id })).body).toEqual({ folderId: id, path: "a.txt" });
 });
 
