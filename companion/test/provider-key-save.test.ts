@@ -177,6 +177,7 @@ describe("a Vault secret, password or connection's secret on the plain LAN liste
     ["PUT", "/api/mcp/google"],
     ["POST", "/api/mcp/servers"],
     ["PUT", "/api/mcp/servers/warehouse"],
+    ["POST", "/api/bots/bot_123/secret-cards/msg_2/save"],
   ];
 
   it("is refused outside an encrypted session and never reaches the harness", async () => {
