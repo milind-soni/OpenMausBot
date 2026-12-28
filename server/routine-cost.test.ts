@@ -18,7 +18,7 @@ const row = (extra: Partial<UsageRow> = {}): UsageRow => ({
   trigger: { kind: "routine", routineId: "brief", label: "Morning brief", runId: "run-1" }, ...extra,
 });
 
-type Projected = Pick<Routine, "id" | "botId" | "botIds" | "enabled" | "schedule" | "checks" | "script">;
+type Projected = Pick<Routine, "id" | "botId" | "botIds" | "enabled" | "schedule" | "checks" | "script"> & Partial<Pick<Routine, "target">>;
 const routine = (extra: Partial<Projected> = {}): Projected => ({ id: "brief", botId: "scout", enabled: true, schedule: weekdays9am, ...extra });
 
 it("includes a completed run whose ledger write is still pending", async () => {
@@ -40,8 +40,8 @@ describe("runUsage", () => {
       row({ input: 500, cachedInput: 0, output: 100, costUsd: 0.05 }),
       row({ trigger: { kind: "routine", routineId: "brief", runId: "run-2" }, costUsd: null }),
     ]);
-    expect(runs.get("run-1")).toEqual({ routineId: "brief", botId: "scout", tokens: 800 + 600, costUsd: expect.closeTo(0.15, 10) });
-    expect(runs.get("run-2")).toEqual({ routineId: "brief", botId: "scout", tokens: 800, costUsd: null });
+    expect(runs.get("run-1")).toEqual({ routineId: "brief", botId: "scout", tokens: 800 + 600, costUsd: expect.closeTo(0.15, 10), costByBot: new Map([["scout", expect.closeTo(0.15, 10)]]) });
+    expect(runs.get("run-2")).toEqual({ routineId: "brief", botId: "scout", tokens: 800, costUsd: null, costByBot: new Map() });
   });
 
   it("leaves out turns that are not a routine run's", () => {
@@ -111,6 +111,7 @@ describe("runsPerMonth", () => {
     expect(runsPerMonth(routine({ enabled: false }), NOW)).toBeNull();
     expect(runsPerMonth(routine({ schedule: { type: "once", at: NOW + HOUR } }), NOW)).toBeNull();
     expect(runsPerMonth(routine({ schedule: { type: "limit_reset", engine: "claude", repeat: "once", at: null } as never }), NOW)).toBeNull();
+    expect(routineCostSummary(routine({ schedule: { type: "event" }, script: {} as never }), [{ tokens: 1, costUsd: 0.5 }], NOW, { saved: { server: { monthlyUsd: 0.01 } }, env: {} })).toEqual({ runs: 1, perRunUsd: 0.5 });
     expect(runsPerMonth(routine({ checks: [{} as never] }), NOW)).toBeNull();
     expect(runsPerMonth(routine({ script: {} as never }), NOW)).toBeNull();
   });
@@ -191,6 +192,29 @@ describe("routineCosts", () => {
     } finally {
       await removeTempDir(dir);
     }
+  });
+
+  it("gives a kept run older than a year its usage", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "routine-cost-"));
+    try {
+      const scheduledFor = NOW - 500 * 24 * HOUR;
+      await appendUsage(dir, row({ at: new Date(scheduledFor + HOUR).toISOString(), trigger: { kind: "routine", routineId: "brief", runId: "yearly" }, costUsd: 2 }));
+      const kept = [{ id: "yearly", scheduledFor }];
+      expect(routineCosts(await readRoutineUsage(dir, NOW, kept), [routine()], kept, NOW)).toEqual({ runs: { yearly: { tokens: 800, costUsd: 2 } }, routines: {} });
+    } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it("weighs each speaker of a room's run against its own cap", () => {
+    const room = routine({ target: "room-goal", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" } });
+    const rows = [row({ costUsd: 0.1 }), row({ botId: "writer", costUsd: 0.9 })];
+    const costs = (bots: Record<string, { monthlyUsd: number }>) => routineCosts(rows, [room], [], NOW, { saved: { bots }, env: {} });
+    const within = costs({ scout: { monthlyUsd: 20 }, writer: { monthlyUsd: 28 } });
+    expect(within.runs["run-1"]).toEqual({ tokens: 1_600, costUsd: expect.closeTo(1, 10) });
+    expect(within.routines.brief).toEqual({ runs: 1, perRunUsd: expect.closeTo(1, 10), monthlyUsd: expect.closeTo(30, 10) });
+    expect(costs({ scout: { monthlyUsd: 2 } }).routines.brief?.overCap).toBe(true);
+    expect(costs({ writer: { monthlyUsd: 26 } }).routines.brief?.overCap).toBe(true);
   });
 
   it("gives a listed run its usage after its routine is deleted", () => {

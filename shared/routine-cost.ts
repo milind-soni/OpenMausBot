@@ -17,8 +17,8 @@ export interface RoutineCostSummary {
   overCap?: true;
 }
 
-/** `GET /api/routine-costs`, admins only like the Usage page. `runs` reaches back to the oldest run still kept, up to a
- * year; `routines` averages the last 30 days. A run with no usage, and a routine with no priced run, is left out. */
+/** `GET /api/routine-costs`, admins only like the Usage page. `runs` reaches back to the oldest run still kept;
+ * `routines` averages the last 30 days. A run with no usage, and a routine with no priced run, is left out. */
 export interface RoutineCosts {
   runs: Record<string, RoutineRunUsage>;
   routines: Record<string, RoutineCostSummary>;

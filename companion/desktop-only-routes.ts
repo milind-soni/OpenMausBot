@@ -27,6 +27,7 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/customers": "Self-hosted SDK customer administration",
   "/api/customers/test/:": "Self-hosted SDK customer diagnostics",
   "/api/usage/caps/customers": "Self-hosted SDK customer budget administration",
+  "/api/routine-costs": "Admins only, as Usage is, and shown only on the desktop's routines in Advanced mode; phones show no routine costs",
   "/api/sidebar-sections/empty": "Empty section creation is currently desktop-only",
   // Not on the phone yet
   "/api/groups/:/meetings/:/blockers": NOT_YET,

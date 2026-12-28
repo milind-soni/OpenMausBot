@@ -11,8 +11,6 @@ const DAY_MS = 24 * 60 * 60_000;
 const WINDOW_MS = COST_WINDOW_DAYS * DAY_MS;
 /** A cron with more runs than this in 30 days is counted by its days instead of run by run, which takes seconds. */
 const CRON_BATCH = 200;
-/** How far back a run still on a card may have booked its usage, as far as the Usage page reads. */
-const RUN_USAGE_DAYS = 366;
 /** A run whose turns began up to this long before the window still counts its whole cost toward an average. */
 const RUN_SPAN_MS = DAY_MS;
 /** How far from a local noon its day can start or end, with a clock change that day. */
@@ -31,18 +29,22 @@ export function runUsage(rows: readonly UsageRow[]): Map<string, LedgerRun> {
     if (trigger.kind !== "routine" || !trigger.runId || !trigger.routineId) continue;
     let run = runs.get(trigger.runId);
     if (!run) {
-      run = { routineId: trigger.routineId, botId: row.botId, tokens: 0, costUsd: null };
+      run = { routineId: trigger.routineId, botId: row.botId, tokens: 0, costUsd: null, costByBot: new Map() };
       runs.set(trigger.runId, run);
     }
     run.tokens += capTokens(row);
     const cost = price(row.costUsd);
-    if (cost !== null) run.costUsd = (run.costUsd ?? 0) + cost;
+    if (cost === null) continue;
+    run.costUsd = (run.costUsd ?? 0) + cost;
+    run.costByBot.set(row.botId, (run.costByBot.get(row.botId) ?? 0) + cost);
   }
   return runs;
 }
 
-type LedgerRun = RoutineRunUsage & { routineId: string; botId?: string };
+/** `botId` booked the run's first turn; a room's run has a cost for each bot that spoke. */
+type LedgerRun = RoutineRunUsage & { routineId: string; botId: string; costByBot: Map<string, number> };
 type Scheduled = Pick<Routine, "enabled" | "schedule" | "checks" | "script" | "botIds">;
+type Projected = Scheduled & Pick<Routine, "botId"> & Partial<Pick<Routine, "target">>;
 
 /** How many runs the schedule starts in the 30 days after `now`; null when it has no steady cadence to project. */
 export function runsPerMonth(routine: Scheduled, now: number): number | null {
@@ -130,21 +132,32 @@ function overCap(monthlyUsd: number, byBot: ReadonlyMap<string, number>, caps: U
   return passes(monthlyUsd, effective.server.monthlyUsd) || [...byBot].some(([botId, projected]) => passes(projected, effective.bots[botId]?.monthlyUsd));
 }
 
-/** A run's bot is the one that booked it; a bot with no priced runs yet is projected at the routine's average. */
+/** What each speaker of a room routine would cost over `count` runs, from its own turns in `runs`. */
+function speakerCosts(runs: readonly Pick<LedgerRun, "costByBot">[], count: number): Map<string, number> {
+  const byBot = new Map<string, number>();
+  for (const { costByBot } of runs) {
+    for (const [botId, cost] of costByBot) byBot.set(botId, (byBot.get(botId) ?? 0) + (cost / runs.length) * count);
+  }
+  return byBot;
+}
+
+/** A bot routine's run belongs to the bot that booked it, and a bot with no priced runs yet is projected at the
+ * routine's average. A room routine's run is shared by its speakers, each projected from its own turns. */
 export function routineCostSummary(
-  routine: Scheduled & Pick<Routine, "botId">,
-  runs: readonly (RoutineRunUsage & { botId?: string })[],
+  routine: Projected,
+  runs: readonly (RoutineRunUsage & Partial<Pick<LedgerRun, "botId" | "costByBot">>)[],
   now: number,
   caps?: { saved: UsageCapsConfig | undefined; env?: NodeJS.ProcessEnv },
 ): RoutineCostSummary | null {
-  const priced = runs.flatMap((run) => run.costUsd === null ? [] : [{ botId: run.botId, costUsd: run.costUsd }]);
+  const priced = runs.flatMap((run) => run.costUsd === null ? [] : [{ botId: run.botId, costUsd: run.costUsd, costByBot: run.costByBot ?? new Map<string, number>() }]);
   if (!priced.length) return null;
   const average = (of: readonly { costUsd: number }[]) => of.reduce((sum, run) => sum + run.costUsd, 0) / of.length;
   const perRunUsd = average(priced);
   const summary: RoutineCostSummary = { runs: priced.length, perRunUsd };
   const count = scheduledRuns(routine, now);
   if (count === null) return summary;
-  const byBot = new Map((routine.botIds?.length ? routine.botIds : [routine.botId]).map((botId) => {
+  const inRoom = routine.target !== undefined && routine.target !== "bot";
+  const byBot = inRoom ? speakerCosts(priced, count) : new Map((routine.botIds?.length ? routine.botIds : [routine.botId]).map((botId) => {
     const own = priced.filter((run) => run.botId === botId);
     return [botId, (own.length ? average(own) : perRunUsd) * count] as const;
   }));
@@ -157,14 +170,14 @@ export function routineCostSummary(
 export async function readRoutineUsage(dataDir: string, now: number, runs: readonly Pick<RoutineRun, "scheduledFor">[]): Promise<UsageRow[]> {
   await flushUsageLedger(dataDir);
   const oldest = runs.reduce((from, run) => Math.min(from, run.scheduledFor), now - WINDOW_MS - RUN_SPAN_MS);
-  return readUsage(dataDir, { from: new Date(Math.max(oldest, now - RUN_USAGE_DAYS * DAY_MS)), to: new Date(now) });
+  return readUsage(dataDir, { from: new Date(oldest), to: new Date(now) });
 }
 
 /** `GET /api/routine-costs` for these routines and runs. Each run of a listed routine, and each listed run of a deleted
  * one, gets its usage; a run's whole cost counts toward an average when it booked a turn in the last 30 days. */
 export function routineCosts(
   rows: readonly UsageRow[],
-  routines: readonly (Scheduled & Pick<Routine, "id" | "botId">)[],
+  routines: readonly (Projected & Pick<Routine, "id">)[],
   runs: readonly Pick<RoutineRun, "id">[],
   now: number,
   caps?: { saved: UsageCapsConfig | undefined; env?: NodeJS.ProcessEnv },
