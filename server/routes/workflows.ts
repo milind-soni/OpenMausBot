@@ -10,7 +10,7 @@ import { buildContext, changeMemory, choice } from "../workflows/context.ts";
 import type { MemoryAccess } from "../workflows/context-facts.ts";
 import { applyLesson, compareRules, ruleVersion, undoLesson, type ComparisonModel } from "../workflows/compare.ts";
 import { previewExample, installExample, type ExampleAccess } from "../workflows/examples.ts";
-import { copyChoices, importCopy, prepareCopy } from "../workflows/transfer.ts";
+import { copyChoices, importCopy, prepareCopy, testCopy } from "../workflows/transfer.ts";
 import { prepareFinding, shareFinding, type FindingAccess } from "../workflows/findings.ts";
 import { explainResult } from "../workflows/evidence.ts";
 import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
@@ -43,7 +43,9 @@ const install = mutation(z.union([
 ]));
 const packet = z.string().min(1).max(32768);
 const previewCopy = z.union([copyChoices.extend({routineId:key}), z.strictObject({packet})]);
-const saveCopy = mutation(teamTarget.extend({packet,digest:z.string().regex(/^[a-f0-9]{64}$/)}));
+const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
+const saveCopy = mutation(teamTarget.extend({packet,digest:fingerprint,audience:fingerprint}));
+const checkCopy = z.strictObject({packet,id:key});
 const findingInput = z.strictObject({
   excerpt:z.string().trim().max(1000),
   destinations:z.array(key).max(10).refine(ids=>new Set(ids).size===ids.length),
@@ -115,7 +117,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const post = method === "POST";
     const decision=!action && (id==="decisions" || id==="snooze-decision");
     if (decision && (id==="decisions" ? method!=="GET" : !post)) return PASS;
-    const copying = !action && (id === "prepare-copy" || id === "import-copy");
+    const copying = !action && (id === "prepare-copy" || id === "import-copy" || id === "test-copy");
     const sample = !action && (id === "try-example" || id === "install-example");
     const teaching = action === "lessons" || action === "discard-lesson" ||
       action === "compare" || action === "apply-lesson" || action === "undo-lesson";
@@ -138,6 +140,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       if (copying) {
         if (auth.kind === "session" && (auth.session.installation || auth.installation)) missing();
         const access = deps.examples?.(auth) ?? missing();
+        if (id === "test-copy") return json(res,200,testCopy(deps.existing?.(),access,checkCopy.parse(raw)));
         if (id === "import-copy") return json(res,200,importCopy(deps.store(),access,saveCopy.parse(raw)));
         const input = previewCopy.parse(raw);
         let scheduleType: RoutineSchedule["type"] | undefined;

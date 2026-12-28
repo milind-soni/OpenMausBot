@@ -234,7 +234,12 @@ function open(path: string, now: number) {
       if (typeof version === "number" && version >= 0 && version < 9) db.exec(authoritySchema);
       if (typeof version === "number" && version >= 0 && version < 10) db.exec(decisionSchema);
       if (typeof version === "number" && version >= 0 && version < 11) db.exec(findingSchema);
-      else if (version !== 11) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (typeof version === "number" && version >= 0 && version < 12) {
+        db.exec(`ALTER TABLE workflow_example_requests ADD COLUMN digest TEXT;
+          CREATE UNIQUE INDEX workflow_copies_by_destination ON workflow_examples(
+            tenant, json_extract(selection,'$.copyDigest'), json_extract(selection,'$.groupId'));
+          PRAGMA user_version = 12`);
+      } else if (version !== 12) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;

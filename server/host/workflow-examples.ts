@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { routineVisible, type VisibleSet } from "../bot-visibility.ts";
 import { isReadAndDraftEngine } from "../read-and-draft.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -21,18 +22,24 @@ export function exampleAccess(host: SetupHost & ExampleHost, auth: RequestAuth, 
     (team || isReadAndDraftEngine(host.setupDriver(bot.id)))).map(({id, name}) => ({id, name})) : [];
   const choices = new Set(bots.map(bot => bot.id));
   const people = team && editable ? host.reviewers?.() ?? [] : [];
+  const audiences: Record<string, string> = Object.create(null);
+  const readers: Record<string, string[]> = Object.create(null);
   const groups = team && people.some(person => person.id === actor) ? host.store.groups.flatMap(group => {
     const {id, name, memberIds} = group;
     if (group.dm || !visible.group(id) || !memberIds.length || !memberIds.every(bot => choices.has(bot)) ||
         !host.managesGroup?.(auth, group)) return [];
-    const reviewers = people.filter(person => person.visible.group(id) &&
-      memberIds.every(bot => ["edit","chat"].includes(person.visible.level(bot))))
+    const humans = people.filter(person => person.visible.group(id));
+    const reviewers = humans.filter(person => memberIds.every(bot => ["edit","chat"].includes(person.visible.level(bot))))
       .map(({id, name}) => ({id, name}));
-    return reviewers.length ? [{id, name, botIds: memberIds, reviewers}] : [];
+    if (!reviewers.length) return [];
+    const members = [id, [...memberIds].sort(), humans.map(person => person.id).sort()];
+    audiences[id] = createHash("sha256").update(JSON.stringify(members)).digest("hex");
+    readers[id] = [...bots.filter(bot => memberIds.includes(bot.id)), ...humans].map(member => member.name);
+    return [{id, name, botIds: memberIds, reviewers}];
   }) : [];
   const members = new Set(groups.flatMap(group => group.botIds));
   return {
-    actor, tenant, team, groups, bots: team ? bots.filter(bot => members.has(bot.id)) : bots,
+    actor, tenant, team, groups, audiences, readers, bots: team ? bots.filter(bot => members.has(bot.id)) : bots,
     prepare(body) {
       if (team || !choices.has(body.botId)) throw new WorkflowError(403, "Schedule unavailable");
       const manager = routes.routines();

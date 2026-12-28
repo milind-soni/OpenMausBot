@@ -3,7 +3,7 @@ import { z } from "zod";
 import { PACKAGE_FORMAT, PACKAGE_V2_VERSION, type PackageDocument } from "../../shared/package-format.ts";
 import { readShareFolder, writeShareFolder } from "../../shared/share-folder.ts";
 import {
-  copyParts, copyPurposes, leadSample, sampleRoles, type CopyPurpose, type ExampleReceipt, type ExampleTeam,
+  copyParts, copyPurposes, leadSample, sampleRoles, type CopyCheck, type CopyPurpose, type ExampleReceipt, type ExampleTeam,
   type ImportCopyInput, type PortableDraft, type PrepareCopyInput, type WorkflowMutation,
 } from "../../shared/workflows.ts";
 import type { RoutineSchedule } from "../routines.ts";
@@ -120,8 +120,10 @@ export function prepareCopy(access: ExampleAccess, input: PrepareCopyInput, exis
     cadence: input.selected.includes("schedule") ? when : undefined,
   });
   const groups = access.team ? access.groups : [];
+  const installs: ExampleReceipt[] = [];
   const result: PortableDraft = {
     ...view, groups, bots: groups.length ? access.bots : [], canInstall: !!groups.length,
+    audiences: access.audiences, readers: access.readers, installs,
     omitted: ["original automation", "chats", "memory", "customer names", "paths and files", "credentials",
       "authors", "webhooks", "sessions", "account access", "spending rules", "usage", "trust history"],
   };
@@ -132,8 +134,9 @@ export function prepareCopy(access: ExampleAccess, input: PrepareCopyInput, exis
     for (const row of rows) {
       const target: ExampleTeam = JSON.parse(String(row.selection));
       if (eligible(access, target) && row.job === job(target)) {
-        result.installed = receipt(String(row.id), target);
-        break;
+        const saved = receipt(String(row.id), target);
+        result.installed ??= saved;
+        installs.push(saved);
       }
     }
   }
@@ -146,7 +149,30 @@ export function importCopy(store: WorkflowStore, access: ExampleAccess,
   const {view, job} = verify(access, packet);
   if (view.digest !== digest || expectedRevision !== view.version) throw new WorkflowError(409, "Refresh this team draft");
   if (!eligible(access, input)) throw new WorkflowError(404, "Destination unavailable");
+  if (input.audience !== access.audiences[groupId]) throw new WorkflowError(409, "Review the new audience");
   const target = {copyDigest: digest, groupId, reviewerId, assignments};
-  const {id} = reserveDraft(store, access, requestId, target, job(target));
+  const {id} = reserveDraft(store, access, requestId, {input: target, render: job});
   return receipt(id, input);
+}
+
+function evaluate(purpose: CopyPurpose, input: string): string {
+  if (purpose === "shortlist") return leadSample("direct").find(item => item.input === input)?.after ?? "ask";
+  if (purpose === "review") return input.includes("report attached") ? "Requirement met." : "Request the missing test report.";
+  return input + " Next decision unknown.";
+}
+
+export function testCopy(store: WorkflowStore | undefined, access: ExampleAccess,
+  {packet, id}: {packet: string; id: string}): CopyCheck {
+  const {view, job} = verify(access, packet);
+  const row = store?.db.prepare(`SELECT selection,job FROM workflow_examples WHERE tenant=? AND id=?
+    AND status='paused' AND json_extract(selection,'$.copyDigest')=?`).get(access.tenant, id, view.digest);
+  if (!row) throw new WorkflowError(404, "Draft unavailable");
+  const target: ExampleTeam = JSON.parse(String(row.selection));
+  if (!eligible(access, target)) throw new WorkflowError(404, "Draft unavailable");
+  if (row.job !== job(target)) throw new WorkflowError(409, "Draft changed");
+  const saved: {examples: string[]; steps: unknown[]; missing: string[]} = JSON.parse(row.job);
+  const cases = saved.examples.map(line => line.split(" → "));
+  const outputs = cases.map(([input]) => evaluate(view.purpose, input));
+  const passed = cases.length > 0 && cases.every(([, expected], index) => expected === outputs[index]);
+  return {passed, cases: cases.length, steps: saved.steps.length, missing: saved.missing, outputs};
 }

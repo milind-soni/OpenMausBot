@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { normalizeCronSchedule } from "../../shared/routine-schedule.ts";
 import {
   sampleRoles, type ExampleInstall, type ExampleReceipt, type ExampleTeam,
@@ -11,6 +11,8 @@ import { WorkflowError, type WorkflowStore } from "./store.ts";
 export interface ExampleAccess extends Pick<SampleView, "team" | "bots" | "groups"> {
   actor: string;
   tenant: string;
+  audiences: Record<string, string>;
+  readers: Record<string, string[]>;
   prepare(body: RoutineInput): (id: string, pending: boolean) => Routine;
 }
 
@@ -54,28 +56,44 @@ export function previewExample(access: ExampleAccess, slug: string, version: num
   return view;
 }
 
-export function reserveDraft(store: WorkflowStore, {tenant, actor, team}: ExampleAccess,
-  requestId: string, input: ExampleInstall | (ExampleTeam & {copyDigest: string}), job: string | null) {
-  const selection = JSON.stringify(input);
+type Reservation = {input: ExampleInstall; job: string | null} |
+  {input: ExampleTeam & {copyDigest: string}; render(target: ExampleTeam): string};
+
+export function reserveDraft(store: WorkflowStore, access: ExampleAccess,
+  requestId: string, draft: Reservation) {
+  const {tenant, actor, team} = access;
+  const selection = JSON.stringify(draft.input);
+  const job = "render" in draft ? draft.render(draft.input) : draft.job;
+  const digest = "render" in draft ? createHash("sha256")
+    .update(JSON.stringify([selection, access.audiences[draft.input.groupId]])).digest("hex") : null;
   return store.transaction((sql, now) => {
     const key = [tenant, actor, requestId] as const;
     if (sql.prepare("SELECT 1 FROM workflow_snoozes WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
     if (sql.prepare("SELECT 1 FROM workflow_commands WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
-    if ("copyDigest" in input && sql.prepare(`SELECT 1 FROM workflow_examples WHERE tenant=? AND
-      json_extract(selection,'$.copyDigest')=? AND json_extract(selection,'$.groupId')=? AND selection<>?`)
-      .get(tenant, input.copyDigest, input.groupId, selection)) stale();
-    const prior = sql.prepare("SELECT exampleId FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?")
+    const prior = sql.prepare("SELECT exampleId,digest FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?")
       .get(...key);
-    const found = sql.prepare("SELECT id,status,job FROM workflow_examples WHERE tenant=? AND selection=?").get(tenant, selection);
-    if (prior && prior.exampleId !== found?.id) stale();
+    const found = "render" in draft
+      ? sql.prepare(`SELECT id,status,job,selection FROM workflow_examples WHERE tenant=? AND
+          json_extract(selection,'$.copyDigest')=? AND json_extract(selection,'$.groupId')=?`)
+        .get(tenant, draft.input.copyDigest, draft.input.groupId)
+      : sql.prepare("SELECT id,status,job,selection FROM workflow_examples WHERE tenant=? AND selection=?").get(tenant, selection);
+    if (prior && (prior.exampleId !== found?.id || prior.digest !== digest || found?.selection !== selection)) stale();
     const id = found ? String(found.id) : randomUUID();
     if (!found) sql.prepare("INSERT INTO workflow_examples(id,tenant,actor,selection,status,createdAt,job) VALUES(?,?,?,?,?,?,?)")
       .run(id, tenant, actor, selection, team ? "paused" : "pending", now, job);
-    else if (found.job === null && job && !("copyDigest" in input)) sql.prepare("UPDATE workflow_examples SET job=? WHERE tenant=? AND id=?")
+    else if ("render" in draft) {
+      const previous: ExampleTeam = JSON.parse(String(found.selection));
+      if (found.status !== "paused" || found.job !== draft.render(previous)) stale();
+      if (found.selection !== selection) {
+        if (eligible(access, previous) || !eligible(access, draft.input)) stale();
+        sql.prepare("UPDATE workflow_examples SET selection=?,job=? WHERE tenant=? AND id=?")
+          .run(selection, job, tenant, id);
+      }
+    } else if (found.job === null && job) sql.prepare("UPDATE workflow_examples SET job=? WHERE tenant=? AND id=?")
       .run(job, tenant, id);
     else if (found.job !== job) stale();
-    if (!prior) sql.prepare("INSERT INTO workflow_example_requests(tenant,actor,requestId,exampleId) VALUES(?,?,?,?)")
-      .run(...key, id);
+    if (!prior) sql.prepare("INSERT INTO workflow_example_requests(tenant,actor,requestId,exampleId,digest) VALUES(?,?,?,?,?)")
+      .run(...key, id, digest);
     return {id, pending: found?.status !== "paused"};
   });
 }
@@ -98,7 +116,7 @@ export function installExample(store: WorkflowStore, access: ExampleAccess,
   const stage = body && access.prepare(body);
   // Reserve the schedule ID before the JSON write. A retry may only recover this same paused draft.
   const job = "groupId" in input ? JSON.stringify(template.job(input)) : null;
-  const {id, pending} = reserveDraft(store, access, requestId, input, job);
+  const {id, pending} = reserveDraft(store, access, requestId, {input, job});
   if (body && stage) {
     const saved = stage(id, pending);
     if (saved.id !== id || saved.enabled || saved.target !== "bot" || saved.botId !== body.botId ||

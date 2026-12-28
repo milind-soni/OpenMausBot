@@ -51,12 +51,16 @@ function fixture(cloud: boolean) {
     expect(result).toMatchObject({status: 200});
     return result.body as unknown as PortableDraft;
   };
-  const install = ({packet, digest}: PortableDraft, edits: object = {}, requestId = "save", expectedRevision = 1) =>
-    post("import-copy", {requestId, expectedRevision, input: {packet, digest, ...team, ...edits}});
+  const install = ({packet, digest, audiences}: PortableDraft, edits: object = {}, requestId = "save", expectedRevision = 1) => {
+    const target = {...team, ...edits};
+    return post("import-copy", {requestId, expectedRevision,
+      input: {packet, digest, audience: audiences?.[target.groupId] ?? "0".repeat(64), ...target}});
+  };
+  const check = (packet: string, id: unknown) => post("test-copy", {packet, id});
   const store = createWorkflowStore(join(dir, "workflows.sqlite"));
   const drafts = () => store.db.prepare("SELECT id, actor, selection, status, job FROM workflow_examples").all();
   cleanups.push(() => { store.close(); host.close(); rmSync(dir, {recursive: true, force: true}); });
-  return {prep, preview, install, state, routine, visible, reviewers, groups, host, drafts, update, create};
+  return {prep, preview, install, check, post, store, state, routine, visible, reviewers, groups, host, drafts, update, create};
 }
 
 it.each([false, true])("rebuilds a safe folder without serializing the original automation (team %s)", async cloud => {
@@ -108,6 +112,11 @@ it("checks the shared routine, related threads and every destination on each req
   const second = await f.install(view, {groupId: "other"}, "another");
   expect(second.status).toBe(200);
   expect(second.body.id).not.toBe(first.body.id);
+  expect(await f.preview({packet: view.packet})).toMatchObject({
+    installed: second.body, installs: [second.body, first.body],
+  });
+  f.groups.pop();
+  expect((await f.preview({packet: view.packet})).installs).toEqual([first.body]);
   f.reviewers.length = 0;
   expect((await f.install(view)).status).toBe(403);
   f.state.frozen = true;
@@ -120,11 +129,12 @@ it("checks the shared routine, related threads and every destination on each req
 it.each(["shortlist", "summary", "review"])("saves one paused %s draft across teams and retries without inherited access", async purpose => {
   const personal = fixture(false), dest = fixture(true);
   const original = structuredClone(personal.routine);
-  const view = await personal.preview({...source, purpose});
-  const {packet} = view;
+  const originalView = await personal.preview({...source, purpose});
+  const {packet} = originalView;
   expect((await personal.prep({packet})).status).toBe(403);
-  expect((await personal.install(view)).status).toBe(403);
-  expect(await dest.preview({packet})).toMatchObject({canInstall: true, purpose, packet, examples: view.examples});
+  expect((await personal.install(originalView)).status).toBe(403);
+  const view = await dest.preview({packet});
+  expect(view).toMatchObject({canInstall: true, purpose, packet, examples: originalView.examples});
   const result = await dest.install(view);
   expect(result).toMatchObject({status: 200, body: {paused: true, ...team}});
   expect(result.body.id).not.toBe(source.routineId);
@@ -141,10 +151,16 @@ it.each(["shortlist", "summary", "review"])("saves one paused %s draft across te
   expect(JSON.parse(String(rows[0].job))).toMatchObject({enabled: false, outreach: false, groupId: "room",
     reviewerId: "riley", missing: [expect.any(String)], instructions: view.instructions, criteria: view.criteria,
     steps: [{role: "researcher"}, {role: "qualifier"}, {role: "writer", botId: "writer"}, {role: "reviewer"}]});
+  expect(await dest.check(packet, result.body.id)).toEqual({status: 200, body: {
+    passed: true, cases: view.examples.length, steps: 4, missing: [expect.any(String)],
+    outputs: view.examples.map(line => line.split(" → ")[1]),
+  }});
+  expect(dest.drafts()).toEqual(rows);
   expect(dest.update).not.toHaveBeenCalled();
   expect(dest.create).not.toHaveBeenCalled();
   expect(personal.routine).toEqual(original);
   dest.state.manages = false;
+  expect((await dest.check(packet, result.body.id)).status).toBe(403);
   expect((await dest.prep({packet})).status).toBe(403);
   expect((await dest.install(view)).status).toBe(403);
 });
@@ -169,4 +185,71 @@ it("rejects extra files, unsupported versions, changed instructions and stale re
   expect((await f.install(await f.preview({...source, purpose: "summary"}))).status).toBe(409);
   expect((await f.install(view, {reviewerId: "alex"}, "different")).status).toBe(409);
   expect(f.drafts()).toHaveLength(1);
+});
+
+it("binds the preview to every room reader including people who cannot review", async () => {
+  const f = fixture(true);
+  const view = await f.preview();
+  const readOnly = new VisibleSet([], [], {kind: "all"});
+  vi.spyOn(readOnly, "level").mockReturnValue("view");
+  f.reviewers.push({id: "view-only", name: "Viewer", visible: readOnly});
+  expect((await f.install(view)).status).toBe(409);
+  expect(f.drafts()).toEqual([]);
+  const next = await f.preview();
+  expect(next.readers.room.sort()).toEqual(["Reader", "Viewer", "Writer", "alex", "riley"]);
+  expect(next.groups[0].reviewers.map(r => r.id)).not.toContain("view-only");
+  expect(next.audiences.room).not.toEqual(view.audiences.room);
+  f.reviewers.reverse();
+  expect((await f.preview()).audiences).toEqual(next.audiences);
+  expect((await f.install(next)).status).toBe(200);
+});
+
+it.each(["bot", "reviewer", "permission"])("repairs an ineligible %s mapping in the same paused job without reusing old requests", async kind => {
+  const f = fixture(true);
+  const view = await f.preview();
+  const installed = await f.install(view);
+  const edits = kind === "bot" ? {assignments: {...team.assignments, writer: "reader"}} : {reviewerId: "alex"};
+  expect((await f.install(view, edits, "active")).status).toBe(409);
+  if (kind === "bot") f.groups[0].memberIds.pop();
+  else if (kind === "reviewer") f.reviewers.pop();
+  else {
+    const reader = new VisibleSet([], [], {kind: "all"});
+    vi.spyOn(reader, "level").mockReturnValue("view");
+    f.reviewers[1].visible = reader;
+  }
+  expect((await f.check(view.packet, installed.body.id)).status).toBe(404);
+  const changed = await f.preview({packet: view.packet});
+  expect(changed.installed).toBeUndefined();
+  if (kind !== "permission") expect((await f.install(view, edits, "stale")).status).toBe(409);
+  else expect(changed.audiences.room).toBe(view.audiences.room);
+  f.state.manages = false;
+  expect((await f.install(changed, edits, "denied")).status).toBe(403);
+  f.state.manages = true;
+  expect((await f.install(changed, edits)).status).toBe(409);
+  const repaired = await f.install(changed, edits, "repair");
+  expect(repaired).toEqual({status: 200, body: {...installed.body, ...edits}});
+  expect(await f.install(changed, edits, "repair")).toEqual(repaired);
+  expect((await f.install(changed, edits)).status).toBe(409);
+  expect(f.drafts()).toHaveLength(1);
+  expect((await f.preview()).installs).toEqual([repaired.body]);
+  expect((await f.check(view.packet, installed.body.id)).body.passed).toBe(true);
+});
+
+it("checks only matching paused drafts, blocks tampered jobs and never fabricates a sample", async () => {
+  const f = fixture(true);
+  const view = await f.preview();
+  expect((await f.check(view.packet, "absent")).status).toBe(404);
+  const blank = await f.preview({...source, selected: []});
+  const empty = await f.install(blank);
+  expect(await f.check(blank.packet, empty.body.id)).toMatchObject({status: 200, body: {passed: false, cases: 0, outputs: []}});
+  expect((await f.check(view.packet, empty.body.id)).status).toBe(404);
+  const saved = await f.install(view, {}, "complete");
+  const id = saved.body.id;
+  expect((await f.post("test-copy", {packet: view.packet, id, input: "private"})).status).toBe(422);
+  f.store.db.prepare("UPDATE workflow_examples SET job=json_set(job,'$.examples[0]','private-case') WHERE id=?").run(String(id));
+  const denied = await f.check(view.packet, id);
+  expect(denied.status).toBe(409);
+  expect(JSON.stringify(denied)).not.toContain("private-case");
+  f.store.db.prepare("UPDATE workflow_examples SET status='pending' WHERE id=?").run(String(empty.body.id));
+  expect((await f.check(blank.packet, empty.body.id)).status).toBe(404);
 });
