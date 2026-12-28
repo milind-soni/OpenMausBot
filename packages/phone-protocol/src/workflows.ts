@@ -236,9 +236,9 @@ export interface WeeklyView{
   start:number;end:number;jobs:WeeklyJob[];pairs:{keepId:string;pauseId:string;reason:string}[];undos:MergeReceipt[];
 }
 
-export interface ModelChoice {instanceId:string;model:string;provider:string}
+export interface ModelChoice {effort?:import("./wire.ts").EffortLevel;instanceId:string;model:string;provider:string}
 export interface ModelScore {
-  choice:ModelChoice;accepted:number;total:number;retries:number;failures:number;tokens:number|null;
+  actualModel?:string;choice:ModelChoice;accepted:number;total:number;retries:number;failures:number;tokens:number|null;
   costUsd:number|null;perAcceptedUsd:number|null;medianMs:number;p90Ms:number;
   cases:{id:string;expected:string;actual:string;passed:boolean}[];
 }
