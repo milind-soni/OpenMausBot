@@ -7,7 +7,7 @@ import { brokerClient, type AppTriggerBroker } from "./app-trigger-broker.ts";
 import { AppTriggerManager } from "./app-triggers.ts";
 
 const MINUTE = 60_000;
-type Poll = "refused link" | "timeout" | { status: number } | { reply: "sent" | "lost" };
+type Poll = "refused link" | "no connection" | "cut answer" | "timeout" | { status: number } | { reply: "sent" | "lost" };
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => { for (const clean of cleanups.splice(0).toReversed()) await clean(); vi.restoreAllMocks(); });
 
@@ -26,6 +26,8 @@ async function setup(poll: (sinceStart: number, polls: number) => Poll | "stop")
     if (now === "stop") { stopped(); return never(init.signal); }
     polledAt.push(clock - start);
     if (now === "refused link") throw new TypeError("fetch failed");
+    if (now === "no connection") throw new TypeError("fetch failed", { cause: Object.assign(new Error("Connect Timeout Error"), { name: "ConnectTimeoutError", code: "UND_ERR_CONNECT_TIMEOUT" }) });
+    if (now === "cut answer") return new Response(new ReadableStream({ pull: (stream) => stream.error(new TypeError("terminated")) }));
     if (now === "timeout") throw new DOMException("too slow", "TimeoutError");
     if ("status" in now) return new Response("{}", { status: now.status });
     const events = after < 1 ? [{ seq: 1, id: "event-1", kind: "message", triggerId: "remote-trigger", receivedAt: clock, event: { data: { text: "hi" } } }] : [];
@@ -68,6 +70,18 @@ describe("app events after the link to their service drops", () => {
     expect(Math.max(...h.waits.slice(0, fresh.length - 1))).toBe(5_000);
     expect(new Set(h.waits.slice(fresh.length + 1))).toEqual(new Set([MINUTE]));
     expect(h.polledAt.length, "polls in half an hour offline").toBeLessThanOrEqual(45);
+  });
+
+  it.each(["no connection" as const, "cut answer" as const])("looks again as soon after: %s", async (fault) => {
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    const h = await setup((_at, polls) => polls < 5 ? fault : "stop");
+    expect(h.waits).toEqual([2_000, 4_000, 5_000, 5_000, 5_000]);
+  });
+
+  it("looks again within 5 seconds when the link drops after the service had failed for minutes", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    const h = await setup((_at, polls) => polls < 8 ? { status: 503 } : polls < 11 ? "refused link" : "stop");
+    expect(h.waits.slice(7)).toEqual([MINUTE, 5_000, 5_000, 5_000]);
   });
 
   it("does not bring every install back in the same moment", async () => {

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createTeamSlackHost, type TeamSlackHostDeps } from "./host/team-slack-host.ts";
 import { createTeamSlackMessages, createTeamSlackReporter } from "./team-slack.ts";
 
-type Answer = "ok" | "refused link" | "lost reply" | "timeout" | { status: number; retryAfter?: number };
+type Answer = "ok" | "refused link" | "lost reply" | "cut reply" | "timeout" | { status: number; retryAfter?: number };
 const SECOND = 1_000, MINUTE = 60_000, HOUR = 60 * MINUTE;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -37,6 +37,7 @@ async function setup(answer: (id: string, sinceStart: number) => Answer) {
     const again = posted.some((one) => one.id === id);
     if (!again) posted.push({ id, at: clock - start });
     if (now === "lost reply") throw new TypeError("terminated");
+    if (now === "cut reply") return new Response(new ReadableStream({ pull: (stream) => stream.error(new TypeError("terminated")) }));
     return Response.json({ ok: true, ...(again ? { done: true } : {}) });
   }) as typeof fetch });
   const messages = createTeamSlackMessages({ dataDir, now: () => clock });
@@ -65,7 +66,7 @@ async function setup(answer: (id: string, sinceStart: number) => Answer) {
   await until(5 * SECOND);
   start = clock;
   return {
-    asked, posted, until, most: () => most,
+    asked, posted, messages, until, most: () => most,
     async answers(count: number, from = 0) {
       for (let n = from; n < from + count; n += 1) messages.put({ id: runId(n), person: "p_0123456789abcdefghijkl", botId: "b", botName: "Q", threadId: runId(n), audience: "team", at: clock, state: "running", told: "running" });
       for (let n = from; n < from + count; n += 1) changed({ type: "message", threadId: runId(n) });
@@ -82,8 +83,8 @@ describe("a Slack answer whose way to the Admin breaks", () => {
     expect(h.posted).toHaveLength(1);
   });
 
-  it("goes out once when the link drops after the Admin took it and before its reply", async () => {
-    const h = await setup((_id, at) => at < 5 * SECOND ? "lost reply" : "ok");
+  it.each(["lost reply" as const, "cut reply" as const])("goes out once when the link drops after the Admin took it: %s", async (fault) => {
+    const h = await setup((_id, at) => at < 5 * SECOND ? fault : "ok");
     await h.answers(3);
     await h.until(HOUR);
     expect(h.posted.map((one) => one.id)).toEqual([runId(0), runId(1), runId(2)]);
@@ -107,6 +108,14 @@ describe("a Slack answer whose way to the Admin breaks", () => {
     expect(back.most(), "requests under way together").toBe(1);
   });
 
+  it("asks with one report at a time through the ten-minute look too", async () => {
+    const h = await setup((_id, at) => at < 25 * MINUTE ? "refused link" : "ok");
+    for (let n = 0; n < 5; n += 1) await h.answers(1, n);
+    await h.until(HOUR);
+    expect(h.posted).toHaveLength(5);
+    expect(h.most(), "requests under way together").toBe(1);
+  });
+
   it("keeps backing off on a link that carries some answers and loses others", async () => {
     const h = await setup((id) => id === runId(0) ? "refused link" : "ok");
     await h.answers(1);
@@ -124,6 +133,19 @@ describe("a Slack answer whose way to the Admin breaks", () => {
     expect(h.asked).toHaveLength(1);
     await h.until(2 * MINUTE);
     expect(h.posted).toHaveLength(6);
+  });
+
+  it("waits as long as Retry-After asks when the run's state changed under the request", async () => {
+    const h = await setup((id, at) => {
+      if (at >= 90 * SECOND) return "ok";
+      h.messages.patch(id, { state: "stopped" });
+      return { status: 429, retryAfter: 90 };
+    });
+    await h.answers(1);
+    await h.until(90 * SECOND - 1);
+    expect(h.asked).toHaveLength(1);
+    await h.until(2 * MINUTE);
+    expect(h.posted).toHaveLength(1);
   });
 
   it.each([["timeout" as const], [{ status: 503 }], [{ status: 429 }]])("keeps the long steps after %j", async (fault) => {

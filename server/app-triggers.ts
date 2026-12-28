@@ -213,9 +213,10 @@ function publicTrigger(stored: StoredTrigger): AppTrigger {
   return structuredClone(trigger);
 }
 
-function retryDelay(error: unknown, failures: number, failingFor: number): number {
+/** `droppedFor`: how long the link has been failing; null when the service itself failed or was too slow. */
+function retryDelay(failures: number, droppedFor: number | null): number {
   const growing = 1_000 * 2 ** Math.min(failures, 6);
-  if (!(error instanceof BrokerError && error.linkFailed && failingFor < FRESH_DROP_MS)) return Math.min(LONGEST_RETRY_MS, growing);
+  if (droppedFor === null || droppedFor >= FRESH_DROP_MS) return Math.min(LONGEST_RETRY_MS, growing);
   // Every install loses the service at the same moment when the service restarts, so they come back spread out.
   return Math.min(FRESH_DROP_RETRY_MS, growing) * (0.75 + Math.random() / 4);
 }
@@ -638,7 +639,7 @@ export class AppTriggerManager {
   }
 
   private async run(version: number): Promise<void> {
-    let failures = 0, failingSince = 0;
+    let failures = 0, droppedSince: number | null = null;
     while (!this.stopped && version === this.runVersion) {
       const signal = this.abort.signal;
       try {
@@ -656,13 +657,14 @@ export class AppTriggerManager {
         }
         await this.pollOnce(signal);
         failures = 0;
+        droppedSince = null;
       } catch (error) {
         if (this.stopped || version !== this.runVersion) break;
         if (signal.aborted) continue;
-        if (failures === 0) failingSince = this.now();
+        droppedSince = error instanceof BrokerError && error.linkFailed ? droppedSince ?? this.now() : null;
         failures += 1;
         const retry = error instanceof BrokerError && (error.status === 409 || error.transient) && error.retryAfterS ? error.retryAfterS * 1000 : 0;
-        await this.sleep(retry || retryDelay(error, failures, this.now() - failingSince), this.abort.signal);
+        await this.sleep(retry || retryDelay(failures, droppedSince === null ? null : this.now() - droppedSince), this.abort.signal);
       }
     }
   }

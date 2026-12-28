@@ -177,7 +177,7 @@ export function createTeamSlackReporter(options: { machineId: string; adminOrigi
       log(`the Admin can't be reached for a Slack report (${error instanceof Error ? error.name : "error"})`);
       return linkFailed(error) ? "unreached" : "later";
     }
-    const text = await response.text().catch(() => "");
+    const text = await response.text().catch((error: unknown) => linkFailed(error) ? null : "");
     // Security: the answer's `stop` is never read. Only a member's own session stops a run (the Stop route).
     if (response.status === 404) return "over";
     if (response.status === 429 || response.status >= 500) {
@@ -188,6 +188,7 @@ export function createTeamSlackReporter(options: { machineId: string; adminOrigi
       log(`the Admin refused a Slack report (HTTP ${response.status})`);
       return "refused";
     }
+    if (text === null) return "unreached";
     let answer: z.ZodSafeParseResult<z.infer<typeof answerSchema>>;
     try { answer = text.length > ANSWER_MAX_BYTES ? answerSchema.safeParse(null) : answerSchema.safeParse(JSON.parse(text)); } catch { answer = answerSchema.safeParse(null); }
     if (!answer.success) return "later";

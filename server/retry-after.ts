@@ -6,7 +6,8 @@ export function retryAfterSeconds(headers: Headers): number | undefined {
   return Number.isFinite(wait) && wait > 0 ? wait : undefined;
 }
 
-/** True when a request ended with no answer and before its time limit: the link refused or dropped it. */
+/** True when the link refused or dropped a request, or no connection could be made. False when the request ran into its
+ * own time limit: the other side may only be slow. */
 export function linkFailed(error: unknown): boolean {
   return !(error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
 }

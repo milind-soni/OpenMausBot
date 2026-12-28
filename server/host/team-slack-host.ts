@@ -195,13 +195,13 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
 
   async function flush(id: string): Promise<void> {
     if (sending.has(id)) return;
-    if (now() < quietUntil) { hold(id); return; }
     sending.add(id);
     held.delete(id);
     try {
       for (;;) {
         const record = messages.get(id);
         if (!record || teamSlackOver(record) || record.told === teamSlackKey(record)) return;
+        if (now() < quietUntil) { hold(id); return; }
         const key = teamSlackKey(record), final = TEAM_SLACK_FINAL.has(record.state);
         const phase = record.state === "completed" && !replies.has(id) ? phaseOf(record) : null;
         const text = replies.get(id) ?? (phase && phase !== "unsettled" ? phase.text : undefined);
@@ -212,6 +212,7 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
           ...(record.state === "completed" && text ? { text: text.slice(0, TEAM_SLACK_ANSWER_MAX) } : {}),
         };
         const outcome = await report(body);
+        if (typeof outcome === "object") quietUntil = Math.max(quietUntil, now() + outcome.retryAfterMs);
         const current = messages.get(id);
         if (!current) return;
         if (outcome === "over") { replies.delete(id); messages.patch(id, { closed: true }); return; }
@@ -222,7 +223,6 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
         const tried = retries.get(id) ?? { tries: 0, since: now() };
         if (now() - tried.since > RETRY_FOR_MS) { retries.delete(id); replies.delete(id); messages.patch(id, { closed: true }); return; }
         retries.set(id, tried);
-        if (typeof outcome === "object") quietUntil = Math.max(quietUntil, now() + outcome.retryAfterMs);
         if (outcome === "later") later(() => void flush(id), RETRY_MS[Math.min(tried.tries++, RETRY_MS.length - 1)]!);
         else hold(id);
         return;
@@ -266,7 +266,7 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
   const beat = () => {
     for (const record of open()) {
       if (record.state === "running" && record.told === "running") messages.patch(record.id, { told: undefined });
-      void flush(record.id);
+      if (!held.has(record.id)) void flush(record.id);
     }
     later(beat, TEAM_SLACK_RUNNING_EVERY_MS);
   };

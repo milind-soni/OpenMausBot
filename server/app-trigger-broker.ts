@@ -154,7 +154,11 @@ export function brokerClient(access: () => BrokerAccess | null, fetchImpl: typeo
     async poll({ after, waitS, poller, signal }) {
       const query = new URLSearchParams({ after: String(after), wait: String(waitS), limit: "50" });
       const response = await call(`/v1/events?${query}`, { headers: { "x-omb-poller": poller }, signal, timeoutMs: (waitS + 15) * 1000 });
-      const body = pollSchema.parse(await json(response));
+      const answer = await json(response).catch((error: unknown) => {
+        if (error instanceof SyntaxError) throw error;
+        throw new BrokerError(error instanceof Error ? error.message : String(error), 0, undefined, linkFailed(error));
+      });
+      const body = pollSchema.parse(answer);
       // One malformed row must not stall the queue: it is skipped, and the cursor still moves past it.
       const events = body.events.flatMap((event) => {
         const parsed = brokerEventSchema.safeParse(event);
