@@ -232,7 +232,7 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
         if (!upSince.has(address)) upSince.set(address, now());
         opened.set(address, (opened.get(address) ?? 0) + 1);
         if (!back()) return;
-        for (const [name, other] of Object.entries(deps.servers())) if (addressOf(other) === address) void check(name, false);
+        for (const [name, other] of Object.entries(deps.servers())) if (addressOf(other) === address && deps.users(name).length) void check(name, false);
         return;
       }
       if (open === undefined) { back(); return; }
@@ -298,7 +298,12 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
         const still = serverOf(name);
         if (still && addressOf(still) === address && away.has(address)) void tryAddress(name, still, "patient", about);
       }));
-      const news = used.filter(({ name, address }) => awayFor(about, name) && !offNow(name) && !toldAway.has(address));
+      const news = used.flatMap(({ name }) => {
+        const server = serverOf(name);
+        if (!server || offNow(name) || !awayFor(about, name)) return [];
+        const address = addressOf(server);
+        return toldAway.has(address) ? [] : [{ name, address }];
+      });
       if (!news.length) return;
       for (const { address } of news) toldAway.add(address);
       saveTold();

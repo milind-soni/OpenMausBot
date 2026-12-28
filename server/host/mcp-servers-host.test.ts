@@ -475,6 +475,22 @@ it("ties a saved grant to the server as config.json holds it: a restart or a new
   expect(key(IRIS), "and a changed variable").not.toBe(first);
 });
 
+it("moves the saved grants of the turn's own bot when the turn runs on another AI than the bot's", async () => {
+  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
+  dirs.push(data);
+  const cfg = { mcpServers: { plain: { command: "npx", args: ["plain-mcp"], env: {}, enabled: true } } } as unknown as AppConfig;
+  const movedFor: unknown[] = [];
+  const host = createMcpServersHost({
+    dataDir: data, cfg: () => cfg, persist: () => {}, bots: () => [IRIS], startsServers: (bot) => bot.modelSelection?.instanceId === "claude", boxed: () => false, policy: (servers) => servers, tell: () => {},
+    start: async () => ({ ok: true }), moveGrants: (bot) => { movedFor.push(bot); },
+  });
+  const turn = { ...IRIS, modelSelection: { instanceId: "codex" }, alwaysAllow: [] };
+  await host.prepare(turn, { instanceId: "claude" });
+  expect(movedFor).toHaveLength(1);
+  expect(movedFor[0], "a copy would leave the running turn with the grants in their old form").toBe(turn);
+  expect(turn.modelSelection).toEqual({ instanceId: "codex" });
+});
+
 it("keeps a turn starting when its bot's grants cannot be saved in their new form", async () => {
   const cfg = { mcpServers: { plain: { command: "npx", args: ["plain-mcp"], env: {}, enabled: true } } } as unknown as AppConfig;
   const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));

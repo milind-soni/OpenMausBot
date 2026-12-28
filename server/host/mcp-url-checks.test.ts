@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
 import type { RemoteMcpSpec } from "../contracts.ts";
-import { createMcpUrlChecks, initializeAnswer, RECHECK_AFTER_ENGINE_MS, RECHECK_NOT_MCP_MS, RETRY_LISTED_MS, SAME_OUTAGE_MS, UNREACHABLE, type UrlAnswer } from "./mcp-url-checks.ts";
+import { createMcpUrlChecks, initializeAnswer, RECHECK_AFTER_ENGINE_MS, RECHECK_NOT_MCP_MS, RETRY_LISTED_MS, SAME_OUTAGE_MS, UNREACHABLE, unreachableNotice, type UrlAnswer } from "./mcp-url-checks.ts";
 
 const servers: Server[] = [];
 const dirs: string[] = [];
@@ -23,7 +23,7 @@ async function serve(handler: RequestListener): Promise<string> {
 }
 
 const WIKI = { wiki: { type: "http" as const, url: "https://wiki.example.test/", headers: {} } };
-const PAUL = { id: "paul", name: "Paul" };
+const PAUL = { id: "paul", name: "Paul" }, IRIS = { id: "iris", name: "Iris" };
 
 /** Checks over WIKI whose probe answers `answer()`, with a settable clock; `probes` counts the probes. */
 function checksOf(answer: () => UrlAnswer | Promise<UrlAnswer>, options: { file?: string; servers?: () => Record<string, { url: string }> } = {}) {
@@ -154,13 +154,13 @@ it("never follows a redirect, so a server's keys never reach another address", a
 });
 
 /** Checks over servers whose addresses take a connection unless their host is in `down`; `tries` lists each try made. */
-function addressesOf(options: { file?: string; servers?: Record<string, RemoteMcpSpec>; answer?: UrlAnswer; users?: typeof PAUL[]; judged?: (botId: string, name: string) => boolean } = {}) {
-  const { users = [PAUL], judged = () => true } = options;
+function addressesOf(options: { file?: string; servers?: Record<string, RemoteMcpSpec>; answer?: UrlAnswer; users?: typeof PAUL[]; judged?: (botId: string, name: string) => boolean; startedBy?: (name: string) => boolean } = {}) {
+  const { users = [PAUL], judged = () => true, startedBy = () => true } = options;
   const all: Record<string, RemoteMcpSpec> = options.servers ?? { ...WIKI };
   const down = new Set<string>(), tries: string[] = [], told: string[] = [], probed: string[] = [], reach: string[][] = [];
   let clock = 1_000, held: Promise<void> | undefined, onTry = (_patient: boolean) => {};
   const checks = createMcpUrlChecks({
-    servers: () => all, users: () => users, tell: (text) => told.push(text), now: () => clock, ...(options.file ? { file: options.file } : {}),
+    servers: () => all, users: (name) => (startedBy(name) ? users : []), tell: (text) => told.push(text), now: () => clock, ...(options.file ? { file: options.file } : {}),
     reachChanged: () => { reach.push(checks.offFor("wiki")); },
     probe: async (name) => { probed.push(name); return options.answer ?? { ok: true }; },
     addresses: {
@@ -246,6 +246,28 @@ it("contacts no address again whose server was removed, blocked or moved during 
     expect(tries).toEqual([`patient ${HOST}`, `brief ${HOST}`]);
     expect(told).toEqual([]);
   }
+});
+
+it("tells once about a server that moved from one unreachable address to another during the brief try", async () => {
+  const { all, checks, down, told, message, beforeTry } = addressesOf({ servers: { ...WIKI, other: at("https://moved.example.test/mcp") }, users: [PAUL, IRIS], judged: (botId, name) => name === "wiki" || botId === IRIS.id });
+  down.add(HOST).add("moved.example.test");
+  checks.checkAll();
+  await checks.settled();
+  beforeTry((patient) => { if (!patient) all.wiki = at("https://moved.example.test/wiki"); });
+  for (let sent = 0; sent < 2; sent += 1) { expect(await message()).toEqual(["other"]); await checks.settled(); }
+  expect(told).toEqual([unreachableNotice(["wiki"])]);
+});
+
+it("sends nothing to a server no bot starts when its address is back", async () => {
+  const servers = { ...WIKI, unused: at(`https://${HOST}/unused`) };
+  const { checks, down, message, probed } = addressesOf({ servers, startedBy: (name) => name === "wiki" });
+  down.add(HOST);
+  checks.checkAll();
+  await checks.settled();
+  down.clear();
+  await message();
+  await checks.settled();
+  expect(probed).toEqual(["wiki"]);
 });
 
 it("takes no name for a URL server that isn't one, not even one every object has", async () => {
@@ -455,7 +477,6 @@ it("brings a server back when a try can't be made at all", async () => {
 });
 
 it("leaves it out only for the bots it can be judged for, and says so only to them", async () => {
-  const IRIS = { id: "iris", name: "Iris" };
   const { checks, down, told, tries, message } = addressesOf({ users: [IRIS, PAUL], judged: (botId) => botId === PAUL.id, answer: { ok: false } });
   down.add(HOST);
   checks.engineFailed(["wiki"], IRIS);

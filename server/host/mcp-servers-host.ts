@@ -195,9 +195,9 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
    * a bot's servers as they are, so a turn whose servers have not changed since does none of this. A failed save changes
    * nothing: the next turn tries again, and until then those tools ask as they did. */
   const movedFor = new Map<string, string>();
-  const moveGrants = (bot: Bot): void => {
+  const moveGrants = (bot: Bot, onEngine: Bot): void => {
     if (!deps.moveGrants) return;
-    const started = mounted(bot), names = grantSpecs(started);
+    const started = mounted(onEngine), names = grantSpecs(started);
     const servers: Record<string, GrantServer> = Object.fromEntries(Object.keys(started).map((name) => [name, { names: names[name]!, started: started[name]! }]));
     const mark = grantServersMark(servers);
     if (movedFor.get(bot.id) === mark) return;
@@ -227,16 +227,18 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     /** The servers set for this bot, started or not: who a change to one reaches. */
     given: (bot: Bot): string[] => Object.keys(configured(bot)),
     /** Before a turn: any Vault key its servers read from a linked password manager, the first start checks,
-     * and a brief try of each address that could not be reached. */
-    prepare: async (bot: Bot): Promise<void> => {
+     * and a brief try of each address that could not be reached. `bot` is the turn's own record, which gets its moved grants;
+     * `modelSelection` is the AI the turn runs on, when not the bot's own. */
+    prepare: async (bot: Bot, modelSelection = bot.modelSelection): Promise<void> => {
+      const onEngine: Bot = { ...bot, modelSelection };
       if (deps.keys) {
         for (const [name, raw] of Object.entries(deps.cfg().mcpServers ?? {})) {
           const parsed = bot.mcpServers && !bot.mcpServers.includes(name) ? null : parseStoredMcpServer(name, raw);
           if (parsed?.ok && parsed.server.enabled) await deps.keys.warm(name, parsed.server);
         }
       }
-      await Promise.all([health.prepare(bot.id, started(bot)), urls.prepare(keyReady(bot), bot)]);
-      moveGrants(bot);
+      await Promise.all([health.prepare(bot.id, started(onEngine)), urls.prepare(keyReady(onEngine), onEngine)]);
+      moveGrants(bot, onEngine);
     },
     /** A turn of the bot's ended: the URL servers its AI could not start, or all of them when the person stopped it, which
      * may be because nothing came, have their addresses tried. */
