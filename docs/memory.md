@@ -124,7 +124,10 @@ nothing is followed, read or asked of a model.
 - **What it reads.** Through the bot's own connection, one account at a time, and only while the bot's Access and the
   owner's Rules allow every read. An email whose account cannot be told is not followed.
 - **What it keeps.** `app-watch.json` in the data directory. Deleting the bot, the conversation or the connected account
-  removes what belongs to it.
+  removes what belongs to it. An email whose account is not known yet waits there for up to a day.
+- **A move or a restored backup.** In a restored copy, and on a computer that goes on after its bots moved away,
+  following ends as other automations do and what waited to be told is dropped, so two computers never follow the same
+  email. It does not go on by itself in the new home.
 
 ## What loads, and the budget
 

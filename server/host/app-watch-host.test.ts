@@ -1,10 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectorCall } from "../../shared/outbound.ts";
 import { OwnedFile } from "../atomic.ts";
+import { DATA_DIR } from "../config.ts";
 import { writeMemoryDoc } from "../memory-store.ts";
 import type { SideJobText } from "../side-jobs.ts";
 import { Store, type BotRecord, type Message } from "../store.ts";
@@ -46,9 +47,9 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
     timers: [] as (() => void)[],
     host: undefined as unknown as ReturnType<typeof createAppWatchHost>,
     saved: () => JSON.parse(readFileSync(join(dir, "app-watch.json"), "utf8")),
-    async relayed(args: Record<string, unknown> = {}, call: Partial<ConnectorCall> = {}, threadId = thread, answer: unknown = { successful: true, data: { id: "m1", threadId: "t1" } }) {
+    async relayed(args: Record<string, unknown> = {}, call: Partial<ConnectorCall> = {}, threadId = thread, answer: unknown = { successful: true, data: { id: "m1", threadId: "t1" } }, botId = scout.id) {
       const calls: ConnectorCall[] = [{ slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "dana@x.com", subject: "Offer", ...args }, ...call }];
-      w.host.relayed(scout.id, threadId, calls, new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 7, result: { content: [{ type: "text", text: JSON.stringify(answer) }] } })), 7);
+      w.host.relayed(botId, threadId, calls, new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 7, result: { content: [{ type: "text", text: JSON.stringify(answer) }] } })), 7);
       await settle();
     },
     follows: () => (existsSync(join(dir, "app-watch.json")) ? w.saved().followed : []) as { accountId: string; threadId: string; startedAt: number }[],
@@ -102,7 +103,25 @@ describe("an email a bot sent through its connected app", () => {
     expect([w.follows(), w.looks]).toEqual([[], 3]);
   });
 
-  it.each(["fails", "partly"] as const)("waits while the look at the accounts %s, and counts from when it was sent", async (look) => {
+  it("is followed at once in the app's only known account, also when the list of accounts is not whole", async () => {
+    const w = setup();
+    w.look = "partly";
+    await w.relayed();
+    expect([w.follows().map((one) => one.accountId), w.host.working()]).toEqual([["ca_1"], false]);
+    for (let i = 0; i < 5; i += 1) await w.host.tick();
+    expect(w.looks).toBe(1);
+  });
+
+  it("is not followed, and not waited for, when that list knows several", async () => {
+    const w = setup();
+    w.look = "partly";
+    w.accounts.gmail!.push({ id: "ca_2", status: "ACTIVE" });
+    await w.relayed();
+    await w.host.tick();
+    expect([w.follows(), w.saved().sent, w.looks]).toEqual([[], [], 1]);
+  });
+
+  it.each(["fails", "partly"] as const)("waits while the look at the accounts %s and finds none, keeps nothing awake, and counts from when it was sent", async (look) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const w = setup(), sentAt = Date.now();
     w.look = look;
@@ -110,12 +129,37 @@ describe("an email a bot sent through its connected app", () => {
     await w.relayed();
     vi.setSystemTime(sentAt + 60_000);
     await w.host.tick();
-    expect([w.follows(), w.host.working()]).toEqual([[], true]);
+    expect([w.follows(), w.host.working()]).toEqual([[], false]);
     Object.assign(w, { look: "whole", accounts: { gmail: [{ id: "ca_1", status: "ACTIVE" }] } });
     vi.setSystemTime(sentAt + 120_000);
     await w.host.tick();
     await settle();
     expect(w.follows()).toMatchObject([{ accountId: "ca_1", startedAt: sentAt }]);
+  });
+
+  it("asks for the accounts less and less often while they stay unknown", async () => {
+    const w = setup(), sentAt = Date.now();
+    w.look = "partly";
+    w.accounts = {};
+    await w.relayed();
+    for (let minute = 1; minute < 24 * 60; minute += 1) {
+      vi.setSystemTime(sentAt + minute * 60_000);
+      await w.host.tick();
+    }
+    expect(w.looks).toBeGreaterThan(20);
+    expect(w.looks).toBeLessThan(40);
+  });
+
+  it("is on disk before the accounts were looked up, and followed after a stop at that moment", async () => {
+    const hang = setup({ connected: () => new Promise(() => {}) });
+    await hang.relayed({}, { account: "Work" });
+    expect(hang.host.working()).toBe(true);
+    expect(hang.saved().sent).toMatchObject([{ botId: scout.id, threadId: thread, mail: { app: "gmail", account: "Work", conversationId: "t1", to: ["dana@x.com"] } }]);
+    const w = setup();
+    await w.host.tick();
+    await w.host.tick();
+    await settle();
+    expect(w.follows()).toMatchObject([{ accountId: "ca_1", startedAt: Date.now() }]);
   });
 
   it("was refused, failed or was none: nobody looks at anything", async () => {
@@ -171,6 +215,28 @@ describe("the chats whose emails are followed", () => {
     expect(w.follows()).toEqual([]);
     await w.relayed();
     expect(w.follows()).toHaveLength(1);
+  });
+});
+
+describe("an email a bot sent in a job another bot handed on to it", () => {
+  const sent = { successful: true, data: { id: "m1", threadId: "t1" } };
+  function handedOn() {
+    const helper = store.createBot({ name: "Helper" });
+    return { helper, job: store.createTask(helper.id, "Send Dana the offer")!.threadId };
+  }
+
+  it("is followed by the bot that sent it, in the chat where it did", async () => {
+    const { helper, job } = handedOn(), w = setup();
+    await w.relayed({}, {}, job, sent, helper.id);
+    expect(w.follows()).toMatchObject([{ botId: helper.id, threadId: job, accountId: "ca_1", subjectId: "t1" }]);
+    expect([job, thread].map((id) => store.messagesFor(id).filter((message) => message.appFollow).length)).toEqual([1, 0]);
+  });
+
+  it("is not followed by anyone when that job is not the owner's own", async () => {
+    const { helper, job } = handedOn(), w = setup({ confinedWork: (threadId) => threadId === job });
+    await w.relayed({}, {}, job, sent, helper.id);
+    await w.host.tick();
+    expect([w.follows(), w.saved().sent, w.host.wanted(), store.messagesFor(job).filter((message) => message.appFollow)]).toEqual([[], [], [], []]);
   });
 });
 
@@ -236,6 +302,21 @@ it("asks nothing more once the Access is gone in the middle of a read", async ()
   } });
   await w.relayed();
   expect(methods).toEqual(["initialize"]);
+});
+
+it("keeps everything as it is while the bots cannot be read", async () => {
+  await setup().relayed();
+  const before = readFileSync(join(dir, "app-watch.json"), "utf8");
+  const file = join(DATA_DIR, "bots.json"), bots = readFileSync(file, "utf8");
+  writeFileSync(file, "{broken");
+  try { store = new Store(() => ({ instanceId: "claude", model: "m" })); } finally { writeFileSync(file, bots); }
+  expect(store.botsUnreadable).toBe(true);
+  const w = setup();
+  await w.host.tick();
+  vi.setSystemTime(Date.now() + HOUR);
+  await w.host.tick();
+  await settle();
+  expect([w.host.known(), w.looks, w.calls, readFileSync(join(dir, "app-watch.json"), "utf8")]).toEqual([false, 0, [], before]);
 });
 
 describe("a bot that may not work now", () => {

@@ -515,6 +515,19 @@ describe("a restart", () => {
     }
   });
 
+  it.each(["patchTask", "wrote"] as const)("is one message and one alert, also when %s fails after it is settled", async (fails) => {
+    quietLog();
+    w.watcher();
+    const broken = () => { throw new Error("disk full"); };
+    if (fails === "wrote") w.wrote = broken;
+    else w.store.patchTask = broken;
+    w.arrive("Van price");
+    await w.until("10:03");
+    w.restart();
+    await w.until("10:05");
+    expect([titles("mailer-main"), w.alerts, w.saved().items]).toEqual([["About Van price"], [{ bot: "mailer", threadId: "mailer-main", title: "About Van price", urgent: true }], []]);
+  });
+
   it("between saving that a message goes out and the message sends it", async () => {
     quietLog();
     w.watcher();
@@ -527,6 +540,72 @@ describe("a restart", () => {
     w.restart();
     await w.until("10:02");
     expect([titles("mailer-main"), w.alerts.length]).toEqual([["About Van price"], 1]);
+  });
+});
+
+describe("switched off, as when another computer is home now", () => {
+  const off = (ids = w.engine.switches().map(({ id }) => id)) => { for (const id of ids) w.engine.switchOff(id); };
+
+  it("a watch is stopped, a follow closed, and nothing that waited or was under way is told later", async () => {
+    quietLog();
+    await mailerAndScout();
+    w.verdict = () => "roundup";
+    w.arrive("For the roundup");
+    await w.seconds(10);
+    w.verdict = () => "now";
+    w.accounts.set("work", null);
+    await w.send("scout", "offer", "t2", { account: "work" });
+    w.arrive("Van price");
+    w.arrive("Re: Offer", { threadId: "t1" });
+    // Stopped between a message and what it settles.
+    const { appendMessage } = w.store;
+    w.store.appendMessage = (threadId, message) => { const row = appendMessage(threadId, message); w.unwritable(); return row; };
+    await w.seconds(10);
+    w.store.appendMessage = appendMessage;
+    w.writable();
+    w.restart();
+    expect(w.saved()).toMatchObject({ items: [{ stage: "roundup" }, {}, {}], sent: [{}], sending: {} });
+    const { alerts, changes } = w, said = w.allSaid(), told = alerts.length;
+    expect(w.engine.switches().map(({ kind }) => kind)).toEqual(["app-watch", "app-follow", "app-follow"]);
+    off();
+    expect(w.saved()).toMatchObject({ watches: [{ state: "stopped" }], followed: [{ closed: true }], items: [], sent: [] });
+    expect(w.saved()).not.toHaveProperty("sending");
+    expect([w.engine.switches(), w.engine.wanted(), w.changes > changes]).toEqual([[], [], true]);
+    w.accounts.set("work", "ca_1");
+    w.arrive("Later");
+    await w.until("2026-12-30T12:00");
+    expect([w.allSaid(), w.alerts.length]).toEqual([said, told]);
+  });
+
+  it("only what is named: the other keeps what it waits for", async () => {
+    await mailerAndScout();
+    w.arrive("Van price");
+    w.arrive("Re: Offer", { threadId: "t1" });
+    off([w.saved().followed[0]!.id]);
+    expect(w.saved()).toMatchObject({ watches: [{ state: "on" }], followed: [{ closed: true }], items: [{ happening: { title: "Van price" } }] });
+    await w.seconds(10);
+    expect([titles("mailer-main"), w.said("offer").length]).toEqual([["About Van price"], 1]);
+  });
+
+  it("an email that could not be saved is dropped too, and so is an account found lost at night", async () => {
+    quietLog();
+    w.watcher();
+    w.bot("scout", "claude", "offer");
+    w.time("23:30");
+    w.engine.lost("ca_1");
+    w.unwritable();
+    await w.send("scout", "offer", "t1");
+    w.writable();
+    off();
+    await w.until("2026-12-29T09:00");
+    expect([w.allSaid(), w.saved().lost, w.saved().followed]).toEqual([[], [], []]);
+  });
+
+  it("does so with the setting off as well", () => {
+    w.watcher();
+    w.on = false;
+    off();
+    expect(w.saved().watches).toMatchObject([{ state: "stopped" }]);
   });
 });
 

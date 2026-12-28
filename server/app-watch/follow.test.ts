@@ -32,8 +32,7 @@ describe("an email a bot sent", () => {
     expect(w.saved().followed).toEqual([{ id: first!.id, botId: "scout", threadId: "scout-main", app: "gmail", accountId: "ca_1", subjectId: "t1", to: ["dana@x.com"], title: "Re: Offer", startedAt: at("11:00") }]);
   });
 
-  it("that had to wait to be saved does not undo a later one", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("that had to wait for its account does not undo a later one", async () => {
     w.accounts.set("work", null);
     await w.send("scout", "offer", "t1", { account: "work" });
     w.time("10:30");
@@ -64,23 +63,56 @@ describe("an email a bot sent", () => {
     expect([w.said("offer"), w.saved().followed, w.engine.wanted(), w.saved().botSent.length]).toEqual([[], [], [], 1]);
   });
 
-  it("counts from when it was sent, when its account took a while to look up", async () => {
-    w.engine.sent("scout", "offer", [{ app: "gmail", account: "ca_1", to: ["dana@x.com"], subject: "Offer", conversationId: "t1" }], at("09:58"));
-    await w.settle();
-    expect(w.saved().followed).toMatchObject([{ startedAt: at("09:58") }]);
-  });
-
-  it("keeps a Cloud awake for ten minutes while its account cannot be looked up, and is given up after a day", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("waits on disk for its account, keeps no Cloud awake meanwhile, and is given up after a day", async () => {
     w.accounts.set("work", null);
     await w.send("scout", "offer", "t1", { account: "work" });
+    expect([w.engine.working(), w.saved().sent.length, w.saved().followed]).toEqual([false, 1, []]);
+    await w.until("2026-12-29T10:01");
+    expect(w.saved().sent).toEqual([]);
+    w.accounts.set("work", "ca_1");
+    await w.until("2026-12-29T10:03");
+    expect(w.saved().followed).toEqual([]);
+  });
+
+  it("just before a stop is followed after it, from when it was sent, and said once", async () => {
+    w.accounts.set("work", null);
+    await w.send("scout", "offer", "t1", { account: "work" });
+    w.restart();
+    w.accounts.set("work", "ca_1");
+    await w.until("10:02");
+    w.restart();
+    await w.until("10:04");
+    expect(w.saved()).toMatchObject({ sent: [], followed: [{ subjectId: "t1", accountId: "ca_1", to: ["dana@x.com"], title: "Offer", startedAt: at("10:00") }], botSent: [{ at: at("10:00") }] });
+    expect(w.said("offer")).toEqual([LINE]);
+  });
+
+  it("from a chat that was not the owner's own when it was sent is not followed later either", async () => {
+    w.accounts.set("work", null);
+    w.forbidden.add("offer");
+    await w.send("scout", "offer", "t1", { account: "work" });
+    w.forbidden.clear();
+    w.accounts.set("work", "ca_1");
+    await w.until("10:02");
+    expect([w.saved().sent, w.saved().followed, w.saved().botSent.length, w.said("offer")]).toEqual([[], [], 1, []]);
+  });
+
+  it("that waits is forgotten with its chat, its bot, its app, or once the setting is off", async () => {
+    w.accounts.set("work", null);
+    for (const forget of [() => { w.engine.forgetThread("offer"); }, () => { w.engine.forgetBot("scout"); }, () => { w.engine.forgetAccount("gmail"); }, () => { w.on = false; void w.engine.tick(); }]) {
+      await w.send("scout", "offer", "t1", { account: "work" });
+      expect(w.saved().sent).toHaveLength(1);
+      forget();
+      expect(w.saved().sent).toEqual([]);
+    }
+  });
+
+  it("that cannot be saved keeps a Cloud awake for ten minutes", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    w.unwritable();
+    await w.send("scout", "offer", "t1");
     expect(w.engine.working()).toBe(true);
     await w.until("10:11");
     expect(w.engine.working()).toBe(false);
-    await w.until("2026-12-29T10:01");
-    w.accounts.set("work", "ca_1");
-    await w.until("2026-12-29T10:03");
-    expect(w.engine.state.get().followed).toEqual([]);
   });
 
   it("is saved once, also when the service cannot be told of it", async () => {
@@ -108,7 +140,6 @@ describe("an email a bot sent", () => {
 });
 
 it("one email whose account cannot be looked up holds up neither the others nor the news", async () => {
-  vi.spyOn(console, "warn").mockImplementation(() => {});
   w.watcher("mailer");
   w.accounts.set("work", null);
   w.engine.sent("scout", "offer", [{ app: "gmail", account: "work", to: ["dana@x.com"], subject: "Lost", conversationId: "t0" }]);

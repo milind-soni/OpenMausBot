@@ -637,6 +637,14 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
     if (!record(value)) throw new Error("Invalid app automations in workspace backup.");
     if (Array.isArray(value.triggers)) for (const trigger of value.triggers) if (record(trigger)) trigger.enabled = false;
   });
+  changeJson("app-watch.json", (value) => {
+    if (!record(value)) throw new Error("Invalid app watches in workspace backup.");
+    if (Array.isArray(value.watches)) for (const watch of value.watches) if (record(watch) && watch.state === "on") watch.state = "stopped";
+    if (Array.isArray(value.followed)) for (const followed of value.followed) if (record(followed)) followed.closed = true;
+    // News that waited, or was on its way to a chat, is not told again from here.
+    Object.assign(value, { items: [], sent: [], lost: [] });
+    delete value.sending;
+  });
   if (existsSync(join(prepared, "delegations.json"))) writeJson(join(prepared, "delegations.json"), {});
   if (existsSync(join(prepared, "browser-cleanups.json"))) writeJson(join(prepared, "browser-cleanups.json"), []);
   for (const path of legacyMessageFiles) {

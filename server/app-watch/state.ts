@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { OwnedFile } from "../atomic.ts";
 import { keepNewest } from "../host/check-plan.ts";
-import { FOLLOW_MS, MAX_BOT_SENT, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Check, type Followed, type Happening, type Item, type Sending, type Watch } from "./types.ts";
+import { FOLLOW_MS, MAX_BOT_SENT, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Check, type Followed, type Happening, type Item, type Pending, type Sending, type Watch } from "./types.ts";
 
 export interface WatchData {
   version: 1;
@@ -13,6 +13,8 @@ export interface WatchData {
   items: Item[];
   checks: Check[];
   sending?: Sending;
+  /** Emails bots sent, until it is known from which account. */
+  sent: Pending[];
   /** `seenKey`s of the emails bots sent, oldest first: from the person's address, but not written by them. */
   botSent: { key: string; at: number }[];
   /** Accounts found disconnected at night, to be said in the morning. */
@@ -60,6 +62,10 @@ const stateSchema: z.ZodType<WatchData> = z.object({
   })),
   checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), page: z.object({ until: z.number(), startedAt: z.number() }).optional() })),
   sending: z.object({ id: z.string(), botId: z.string(), threadId: z.string(), title: z.string(), urgent: z.boolean(), items: keys, answered: keys, offered: keys }).optional(),
+  sent: z.array(z.object({
+    id: z.string(), botId: z.string(), threadId: z.string(), at: z.number(), own: z.boolean(),
+    mail: z.object({ app: z.enum(["gmail", "outlook"]), account: z.string().optional(), conversationId: z.string().optional(), messageId: z.string().optional(), to: z.array(z.string()), subject: z.string() }),
+  })),
   botSent: z.array(z.object({ key: z.string(), at: z.number() })),
   lost: keys,
   seen: keys,
@@ -102,7 +108,7 @@ function heldBy(current: WatchData, next: WatchData): string | undefined {
 }
 
 export function createWatchState(file: string, now: () => number = Date.now): WatchState {
-  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], botSent: [], lost: [], seen: [], counts: {} };
+  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], sent: [], botSent: [], lost: [], seen: [], counts: {} };
   let disk: OwnedFile | undefined = new OwnedFile(file, { mode: 0o600 });
   try {
     state = stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -123,15 +129,16 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
   }
 
   function save(next: WatchData): void {
-    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), botSent: next.botSent.filter((one) => now() - one.at <= FOLLOW_MS).slice(-MAX_BOT_SENT), seen: keepNewest(next.seen, MAX_SEEN) });
+    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), sent: next.sent.slice(-MAX_BOT_SENT), botSent: next.botSent.filter((one) => now() - one.at <= FOLLOW_MS).slice(-MAX_BOT_SENT), seen: keepNewest(next.seen, MAX_SEEN) });
     if (!disk) throw new Error(`app watch: ${file} could not be read, so nothing is saved over it`);
     disk.write(textOf(saved));
     state = saved;
   }
 
-  function forget(gone: (row: Watch | Followed) => boolean, counts = state.counts): boolean {
+  function forget(gone: (row: { botId: string; threadId: string; app: string; accountId?: string }) => boolean, counts = state.counts): boolean {
     const found = state.watches.some(gone) || state.followed.some(gone);
-    if (found || counts !== state.counts) save({ ...state, watches: state.watches.filter((one) => !gone(one)), followed: state.followed.filter((one) => !gone(one)), counts });
+    const sent = state.sent.filter(({ botId, threadId, mail }) => !gone({ botId, threadId, app: mail.app, accountId: mail.account }));
+    if (found || sent.length !== state.sent.length || counts !== state.counts) save({ ...state, watches: state.watches.filter((one) => !gone(one)), followed: state.followed.filter((one) => !gone(one)), sent, counts });
     return found;
   }
 

@@ -20,6 +20,8 @@ import type { BotRecord, Store } from "../store.ts";
 import { loadMemory } from "../workspace.ts";
 import { ownerJudge, ownersOwnChat, type SuggestionsHostDeps } from "./suggestions-host.ts";
 
+const MINUTE = 60_000;
+
 type Connected = { services: Record<string, { accounts?: readonly { id: string; alias?: string; status: string }[] }>; complete: boolean };
 
 export interface AppWatchHostDeps extends SuggestionsHostDeps {
@@ -54,8 +56,13 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   /** An email's account could not be told from `connected`. */
   let unknown = false;
   let looking = 0;
+  /** While accounts stay unknown they are asked for again ever later. */
+  let lookedAt = 0, pause = 0;
   /** What the service was last told to listen to. */
   let told = "[]";
+
+  /** With the bots unreadable, every watch and follow would look like one of a bot that is gone. */
+  const stopped = () => place.stopped() || store.botsUnreadable;
 
   /** Its bot lives in another place now, or is on its way there. */
   const moved = (botId: string) => Boolean((store.bot(botId) as { movedTo?: unknown } | null)?.movedTo);
@@ -76,21 +83,25 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
       console.warn(`app watch: the connected accounts could not be read: ${errorName(error)}`);
     } finally {
       looking -= 1;
+      lookedAt = Date.now();
     }
   }
 
   const engine = createAppWatch({
     store, dataDir: place.dataDir, on, timeZone: place.timeZone, language: place.language, mayUse,
-    paused: (botId) => place.stopped() || moved(botId) || !deps.workingBots().some((bot) => bot.id === botId),
+    paused: (botId) => stopped() || moved(botId) || !deps.workingBots().some((bot) => bot.id === botId),
     mayFollow: (botId, threadId) => !place.confines(threadId) && ownChat(botId, threadId),
     accountId(_botId, app, named) {
+      // The answer is on its way, and the one before it may be out of date.
+      if (looking) return undefined;
       const accounts = connected.services[app]?.accounts ?? [], name = named?.trim().toLowerCase();
       // Composio refuses a call that names no account when the app has several, so one that ran used the only one.
       const active = accounts.filter((one) => /^active$/i.test(one.status));
-      const found = name ? accounts.find((one) => one.id.toLowerCase() === name) ?? accounts.find((one) => one.alias?.trim().toLowerCase() === name) : active.length === 1 ? active[0] : undefined;
-      if (connected.complete || (name && found)) return found?.id ?? null;
+      if (!name && active.length > 1) return null;
+      const found = name ? accounts.find((one) => one.id.toLowerCase() === name) ?? accounts.find((one) => one.alias?.trim().toLowerCase() === name) : active[0];
+      if (found || connected.complete) return found?.id ?? null;
       unknown = true;
-      throw new Error("the connected accounts are not known now");
+      return undefined;
     },
     reads: (botId, app, account) => createConnectedReads({
       relay: async (payload, session, signal) => {
@@ -103,14 +114,16 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
     memory: (botId) => (deps.memoryBots().some((bot) => bot.id === botId) ? loadMemory(botId)?.text ?? "" : ""),
     notify: (bot, threadId, title, urgent) => deps.notify(buildNotification("watch", bot, threadId, title, { urgent, avatarUrl: bot.avatarUrl })),
     wrote: deps.wrote, watchesChanged: deps.watchesChanged,
-    schedule: place.schedule ?? ((ms, run) => { setTimeout(() => { if (!place.stopped()) void run(); }, ms).unref(); }),
+    schedule: place.schedule ?? ((ms, run) => { setTimeout(() => { if (!stopped()) void run(); }, ms).unref(); }),
   });
 
   /** Follows these emails once it is known which accounts they went out from. */
   function sent(botId: string, threadId: string, mails: SentMail[]): void {
     if (!mails.length) return;
-    const at = Date.now();
-    void lookUp().then(() => { engine.sent(botId, threadId, mails, at); });
+    const looked = lookUp();
+    pause = 0;
+    engine.sent(botId, threadId, mails);
+    void looked.then(() => { engine.accountsKnown(); });
   }
 
   const quietly = (work: () => void) => {
@@ -121,20 +134,25 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   const host = {
     ...engine,
     wanted: () => engine.wanted().filter(({ botId, app, accountId }) => !moved(botId) && mayUse(botId, app, accountId)),
+    known: () => !store.botsUnreadable,
     /** A bot's call to a connected app that ran, and its answer. Never throws. */
     relayed: (botId: string, threadId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown) =>
       quietly(() => sent(botId, threadId, sentMailFrom(calls, bytes, id, (draftId) => draftShown(store, threadId, draftId, botId)))),
     /** The person pressed Send on a draft card, and Gmail sent it. Never throws. */
     draftSent: (botId: string, threadId: string, card: EmailDraftCardData, data: unknown) => quietly(() => sent(botId, threadId, [sentDraft(card, data)])),
     async tick(): Promise<void> {
-      if (place.stopped()) return;
+      if (stopped()) return;
       // Whatever changed it: the setting, a bot's Access, a move, or time.
       const now = JSON.stringify(host.wanted());
       if (now !== told) deps.watchesChanged();
       told = now;
-      if (unknown) await lookUp();
-      unknown = false;
+      const looks = unknown && Math.abs(Date.now() - lookedAt) >= pause;
+      if (looks) {
+        await lookUp();
+        unknown = false;
+      }
       await engine.tick();
+      if (looks) pause = unknown ? Math.min(Math.max(pause * 2, MINUTE), 60 * MINUTE) : 0;
     },
     working: () => on() && (looking > 0 || engine.working()),
   };

@@ -24,7 +24,7 @@ import type { ConnectorCardData } from "./connector-card.ts"; import type { McpC
 import type { SkillRequestCardData } from "./skill-request.ts"; import type { OutsideWriteCardField } from "./outside-write.ts";
 import type { QuestionRequestCardData } from "./ask-question.ts";
 import type { AutomationLine, RoutineRunCardData } from "./routine-run.ts";
-import type { WidgetPayload } from "./widget.ts"; import type { HomeWidget } from "./home-widget.ts";
+import type { WidgetPayload } from "./widget.ts"; import type { ServerCardFields } from "./server-card.ts"; import type { HomeWidget } from "./home-widget.ts";
 import type { AppFromRef, AppPayload, AppPointedRef } from "./app.ts";
 import type { GroupGoalRunCardData } from "./group-goal-run.ts"; import type { BurstCardData } from "./burst.ts"; import type { RuntimeEvent, SubagentRecord } from "./runtime-events.ts";
 import type { NotificationLogEntry } from "./notification.ts";
@@ -450,7 +450,7 @@ export const EXCERPT_SUMMARY_HEADER = "Historical excerpts in chronological orde
 export type MessageOrigin = "client" | "bot" | "routine" | "integration" | "api" | "unknown";
 
 /** One transcript line, serialized as stored. */
-export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, HandoffStatusField, BugReportField, EmailDraftField, DraftBlockField, MeetingBlockersField {
+export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, HandoffStatusField, BugReportField, EmailDraftField, DraftBlockField, MeetingBlockersField, ServerCardFields {
   roomRequest?: { id: string; phase: "request" | "result" };
   id: string;
   role: "bot" | "user";
@@ -476,14 +476,6 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** widget rows (kind "widget"): a bot-authored UI tree. `text` is its
    * readable fallback for clients that do not know the kind. */
   widget?: WidgetPayload;
-  /** widget rows the server built from records (mail, calendar, other bots' work) rather than the bot: replayed to
-   * the bot only as labelled data, never as its own words, and never edited by a bot. */
-  serverCard?: true;
-  botSuggestion?: true; // with `serverCard`: the bot's own suggestion, replayed to it whole and as its own
-  /** With `serverCard`: the bot's own message about an app it watches, replayed the same way; the server's id for it. */
-  watchCard?: string;
-  /** The quiet line of a chat whose bot follows something it sent; `id` is what it follows. `tool.name` is the line. */
-  appFollow?: { id: string };
   /** A setup suggestion the device renders in its own words (server/host/helper-suggestion.ts); `text` is the English. */
   setupSuggestion?: { kind: "helperKey"; answer?: "notNow" };
   /** A setting's own control, drawn in chat by a device that has it (app_settings show_card); `text` is the English for

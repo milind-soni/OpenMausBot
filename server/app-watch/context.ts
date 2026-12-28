@@ -30,8 +30,8 @@ export interface AppWatchDeps {
   mayFollow(botId: string, threadId: string): boolean;
   /** Whether the bot may use this connected account. */
   mayUse(botId: string, app: string, accountId: string): boolean;
-  /** The account a call used: the one it named, or the bot's own for this app. */
-  accountId(botId: string, app: string, named: string | undefined): string | null;
+  /** The account a call used: the one it named, or the bot's own for this app. Null when there is no telling, undefined while that is not known yet. */
+  accountId(botId: string, app: string, named: string | undefined): string | null | undefined;
   reads(botId: string, app: string, accountId: string): AppReads;
   /** Calls with no tools on the bot's own AI account, or null when there can be none. */
   writer(botId: string): SideJobText | null;
@@ -128,8 +128,10 @@ export function createContext(deps: AppWatchDeps) {
   }
 
   function tellPerson(bot: BotRecord, threadId: string, title: string, urgent: boolean): void {
-    store.patchTask(bot.id, threadId, { unread: true });
-    deps.wrote(bot, threadId);
+    // The message is settled, so this is the alert's only chance: nothing before it may stop it.
+    for (const mark of [() => store.patchTask(bot.id, threadId, { unread: true }), () => deps.wrote(bot, threadId)]) {
+      try { mark(); } catch (error) { console.warn(`app watch: a chat was not marked: ${errorName(error)}`); }
+    }
     deps.notify(bot, threadId, title, urgent);
   }
 

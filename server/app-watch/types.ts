@@ -12,6 +12,9 @@ export interface SentMail {
   subject: string;
 }
 
+/** An email a bot sent whose account is not known yet. `own`: it went out from the owner's own chat. */
+export interface Pending { id: string; botId: string; threadId: string; at: number; own: boolean; mail: SentMail }
+
 export const FOLLOW_MS = 30 * 24 * 60 * 60_000;
 export const MAX_FOLLOWED_PER_ACCOUNT = 200;
 export const MAX_SEEN = 2000;

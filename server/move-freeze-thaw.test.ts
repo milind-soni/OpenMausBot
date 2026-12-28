@@ -34,13 +34,14 @@ function frozenCopy({ exportOnly = false } = {}) {
   const call = calls.create({ name: "Sync", botIds: ["b1"], schedule: { type: "once", at: clock + 30 * 60_000 }, durationMinutes: 120 });
   const webhook = webhooks.create({ name: "Orders", prompt: "File it.", botId: "b1" }).webhook;
   const appEvents = { switched: [] as Array<[string, unknown]>, list: () => [{ id: "e1", enabled: true }], update: async (id: string, patch: unknown) => { appEvents.switched.push([id, patch]); return null; } };
+  const appWatch = { switched: [] as string[], switches: () => [{ kind: "app-watch", id: "w1" }, { kind: "app-follow", id: "f1" }], switchOff: (id: string) => { appWatch.switched.push(id); } };
   const freeze = createMoveFreeze({ dataDir: dir, exportOnly });
   freeze.freeze("https://omb-t-1.fly.dev");
   freeze.hold(() => routines.start(), () => routines.stop());
   freeze.hold(() => calls.start(), () => calls.stop());
   // Frozen past both times: the morning routine and the call are due the moment the schedulers start.
   clock += 75 * 60_000;
-  const automations = { routines: () => routines, calls: () => calls, webhooks: () => webhooks, appEvents: () => appEvents, waits: () => null } as unknown as MoveAutomations;
+  const automations = { routines: () => routines, calls: () => calls, webhooks: () => webhooks, appEvents: () => appEvents, appWatch: () => appWatch, waits: () => null } as unknown as MoveAutomations;
   const route = createMoveFreezeRoutes({ freeze, busy: () => null, restart() {}, automationsOff: () => switchAutomationsOff(automations) });
   const lift = async (body: unknown) => {
     let answered: { status: number; body: any } | undefined;
@@ -51,7 +52,7 @@ function frozenCopy({ exportOnly = false } = {}) {
   /** Whatever the schedulers would start now has started. */
   const settle = async () => { for (let pass = 0; pass < 3; pass++) { await routines.tick(); await calls.tick(); await new Promise((resolve) => setTimeout(resolve, 20)); } };
   const close = () => { routines.close(); calls.stop(); };
-  return { freeze, routines, calls, webhooks, appEvents, turns, kickoffs, lift, settle, close, ids: { startup: startup.id, morning: morning.id, paused: paused.id, call: call.id, webhook: webhook.id } };
+  return { freeze, automations, routines, calls, webhooks, appEvents, appWatch, turns, kickoffs, lift, settle, close, ids: { startup: startup.id, morning: morning.id, paused: paused.id, call: call.id, webhook: webhook.id } };
 }
 
 it("lifted while another computer is home now, every automation is switched off first, so none of them runs; lifted as it was, what is due runs at once", async () => {
@@ -61,7 +62,7 @@ it("lifted while another computer is home now, every automation is switched off 
     await asItWas.settle();
     expect(asItWas.turns.map((prompt) => prompt.split("\n").at(-1)).sort(), "the scheduler spies see the runs a thaw starts").toEqual(["Report.", "Say hello."]);
     expect(asItWas.kickoffs).toEqual(["Sync"]);
-    expect(asItWas.appEvents.switched).toEqual([]);
+    expect([asItWas.appEvents.switched, asItWas.appWatch.switched]).toEqual([[], []]);
   } finally { asItWas.close(); }
   const copy = frozenCopy();
   try {
@@ -75,9 +76,18 @@ it("lifted while another computer is home now, every automation is switched off 
     expect(copy.calls.list().map((call) => call.nextRunAt)).toEqual([null]);
     expect(copy.webhooks.list().map((webhook) => webhook.enabled)).toEqual([false]);
     expect(copy.appEvents.switched).toEqual([["e1", { enabled: false }]]);
+    expect(copy.appWatch.switched, "no bot listens or follows up here any more").toEqual(["w1", "f1"]);
     // Each stays where the person can switch it on by hand.
     expect(copy.routines.update(copy.ids.morning, { enabled: true })?.enabled).toBe(true);
     expect(copy.calls.update(copy.ids.call, {}).nextRunAt).not.toBeNull();
+  } finally { copy.close(); }
+});
+
+it("switches off only the watches and follows that are named", async () => {
+  const copy = frozenCopy();
+  try {
+    expect(await switchAutomationsOff(copy.automations, new Set(["app-follow:f1", "app-watch:other"]))).toEqual(["app-follow:f1"]);
+    expect([copy.appWatch.switched, copy.appEvents.switched]).toEqual([["f1"], []]);
   } finally { copy.close(); }
 });
 

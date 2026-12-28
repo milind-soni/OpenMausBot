@@ -12,22 +12,22 @@ import { tellRoundups } from "./roundup.ts";
 import { listenerFor } from "./sift.ts";
 import { errorName, seenKey, type WatchData, type WatchState } from "./state.ts";
 import { goesOut, tellBatch, type Heard } from "./tell.ts";
-import { FOLLOW_MS, type Check, type Followed, type Happening, type Item, type SentMail } from "./types.ts";
+import { FOLLOW_MS, type Check, type Followed, type Happening, type Item, type Pending, type SentMail } from "./types.ts";
 
 export type { AppWatchDeps } from "./context.ts";
 
 const GATHER_MS = 10_000;
 const BATCH = 10;
 const WORDS_MAX = 300;
-/** How long an email that cannot be saved is tried again, and how long that keeps a Cloud awake. */
-const UNSAVED_MS = 24 * 60 * 60_000;
+/** How long an email waits to be saved, or for its account, and how long the former keeps a Cloud awake. */
+const PENDING_MS = 24 * 60 * 60_000;
 const UNSAVED_AWAKE_MS = 10 * 60_000;
-
-interface Unsaved { botId: string; threadId: string; mails: SentMail[]; at: number }
 
 export interface AppWatchEngine extends AppEventWatches {
   readonly state: WatchState;
-  sent(botId: string, threadId: string, mails: SentMail[], at?: number): void;
+  /** Saved at once, and followed as soon as `accountId` knows the account. */
+  sent(botId: string, threadId: string, mails: SentMail[]): void;
+  accountsKnown(): void;
   /** Once a minute. */
   tick(): Promise<void>;
   /** Whether a bot watches this whole account. */
@@ -36,6 +36,10 @@ export interface AppWatchEngine extends AppEventWatches {
   working(): boolean;
   /** When a sleeping Cloud is needed again. */
   nextWakeAt(): number | null;
+  /** What is on here: the watches, the follows, and the emails that wait to be followed. */
+  switches(): { kind: "app-watch" | "app-follow"; id: string }[];
+  /** Another computer does this now: it stops here, and what waited for it is never told. */
+  switchOff(id: string): void;
   forgetBot(botId: string): void;
   forgetThread(threadId: string): void;
   /** One account of an app, or all of them. */
@@ -50,7 +54,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   /** The bots at work now. */
   const lanes = new Set<string>();
   /** Emails that could not be saved yet. */
-  const unsaved: Unsaved[] = [];
+  const unsaved: Pending[] = [];
   let running: Promise<void> | undefined;
   let timerAt: number | undefined;
 
@@ -137,7 +141,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     unsaved.length = 0;
     recover();
     if (state.get().items.length) ctx.drop(state.get().items);
-    if (state.get().lost.length) ctx.change((data) => ({ ...data, lost: [] }));
+    if (state.get().lost.length || state.get().sent.length) ctx.change((data) => ({ ...data, lost: [], sent: [] }));
     pauseChecks(ctx);
   }
 
@@ -180,7 +184,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   /** What needs no waiting: it also runs while a pass still reads, so a slow read holds up nobody's news. */
   function begin(): void {
     if (!deps.on()) return rest();
-    saveSent();
+    takeSent();
     recover();
     sweep();
     startLanes();
@@ -205,25 +209,27 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   function saveSent(): void {
     const left = unsaved.splice(0).filter((one) => {
       try {
-        saveOne(one);
+        ctx.change((data) => ({ ...data, sent: [...data.sent, one] }));
         return false;
       } catch (error) {
         warn("a sent email is not saved yet", error);
-        return now() - one.at < UNSAVED_MS;
+        return now() - one.at < PENDING_MS;
       }
     });
     unsaved.push(...left);
   }
 
-  /** Which of these emails are a bot's, and the conversations to follow. */
-  function saveOne(one: Unsaved): void {
-    const { botId, threadId, mails, at } = one, follows = ctx.there(one) && deps.mayFollow(botId, threadId), ids: string[] = [];
+  /** Which of the saved emails are a bot's, and the conversations to follow, as far as their accounts are known. */
+  function followSent(): void {
+    const ids: string[] = [];
     let data = state.get();
-    for (const mail of mails) {
-      const accountId = deps.accountId(botId, mail.app, mail.account);
-      if (accountId === null) continue;
+    for (const one of data.sent) {
+      const { botId, threadId, at, mail } = one, accountId = deps.accountId(botId, mail.app, mail.account);
+      if (accountId === undefined && now() - at < PENDING_MS) continue;
+      data = { ...data, sent: data.sent.filter((other) => other !== one) };
+      if (!accountId) continue;
       if (mail.messageId) data = { ...data, botSent: [...data.botSent, { key: seenKey({ app: mail.app, accountId, itemId: mail.messageId }), at }] };
-      if (!follows || !deps.mayUse(botId, mail.app, accountId) || onlyMine(mail.to, ctx.knownOwn({ app: mail.app, accountId }))) continue;
+      if (!one.own || !ctx.there(one) || !deps.mayFollow(botId, threadId) || !deps.mayUse(botId, mail.app, accountId) || onlyMine(mail.to, ctx.knownOwn({ app: mail.app, accountId }))) continue;
       const next = followOf(data, { botId, threadId, accountId, at }, mail);
       data = { ...data, followed: [...data.followed.filter((other) => other.id !== next.id), next] };
       ids.push(next.id);
@@ -234,12 +240,16 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     void (async () => { for (const id of new Set(ids)) await greet(id); })().catch((error: unknown) => warn("the line about an email was not shown", error));
   }
 
+  function takeSent(): void {
+    saveSent();
+    try { followSent(); } catch (error) { warn("sent emails are not followed yet", error); }
+  }
+
   /** The follow of this email: a new one, or the renewed one of its conversation. */
-  function followOf(data: WatchData, { botId, threadId, accountId, at }: { botId: string; threadId: string; accountId: string; at: number }, { app, to, subject, conversationId: subjectId }: SentMail): Followed {
-    const title = clip(subject, WORDS_MAX);
+  function followOf(data: WatchData, { botId, threadId, accountId, at }: { botId: string; threadId: string; accountId: string; at: number }, { app, to, subject: title, conversationId: subjectId }: SentMail): Followed {
     const known = data.followed.find((one) => one.botId === botId && one.app === app && one.accountId === accountId && one.subjectId === subjectId
       && (subjectId !== undefined || (one.title === title && one.to.join() === to.join())));
-    // One that had to wait to be saved does not undo a later one's.
+    // One that had to wait does not undo a later one's.
     if (known && known.startedAt > at) return known;
     return {
       id: known?.id ?? randomUUID(), botId, threadId, app, accountId, ...(subjectId ? { subjectId } : {}), to: to.length ? to : known?.to ?? [], title: title || (known?.title ?? ""), startedAt: at,
@@ -304,11 +314,13 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       else ctx.change((data) => ({ ...data, lost: [...new Set([...data.lost, accountId])] }));
     },
 
-    sent(botId, threadId, mails, at = now()) {
+    sent(botId, threadId, mails) {
       if (!deps.on() || !mails.length) return;
-      unsaved.push({ botId, threadId, mails, at });
-      saveSent();
+      const own = deps.mayFollow(botId, threadId);
+      unsaved.push(...mails.map((mail) => ({ id: randomUUID(), botId, threadId, at: now(), own, mail: { ...mail, subject: clip(mail.subject, WORDS_MAX) } })));
+      takeSent();
     },
+    accountsKnown() { if (deps.on()) takeSent(); },
     watches: (app, accountId) => deps.on() && ctx.live().watches.some((one) => one.state === "on" && one.app === app && one.accountId === accountId),
     working: () => deps.on() && (running !== undefined || lanes.size > 0 || unsaved.some((one) => now() - one.at < UNSAVED_AWAKE_MS) || groups().size > 0),
     nextWakeAt() {
@@ -320,6 +332,30 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       });
       const times = [waits || state.get().lost.length ? nextMorning(now(), ctx.zone()) : null, nextFollowUp(ctx)].filter((time) => time !== null);
       return times.length ? Math.min(...times) : null;
+    },
+    switches() {
+      const { watches, followed, sent } = state.get();
+      return [
+        ...watches.filter((one) => one.state === "on").map(({ id }) => ({ kind: "app-watch" as const, id })),
+        ...[...followed.filter((one) => !one.closed), ...sent, ...unsaved].map(({ id }) => ({ kind: "app-follow" as const, id })),
+      ];
+    },
+    switchOff(id) {
+      const waits = unsaved.findIndex((one) => one.id === id);
+      if (waits >= 0) unsaved.splice(waits, 1);
+      ctx.change((data) => {
+        const items = data.items.filter((item) => {
+          const listener = listenerFor(data, item.happening);
+          return listener !== null && rowOf(listener).id !== id;
+        });
+        const watches = data.watches.map((one) => (one.id === id ? { ...one, state: "stopped" as const } : one));
+        const followed = data.followed.map((one) => (one.id === id ? { ...one, closed: true as const } : one));
+        const on = [...watches.filter((one) => one.state === "on"), ...followed.filter((one) => !one.closed)];
+        const { sending, ...rest } = data;
+        const goesOn = sending && (items.some((item) => sending.items.includes(keyOf(item))) || on.some((one) => sending.offered.includes(one.id)));
+        return { ...rest, ...(goesOn ? { sending } : {}), watches, followed, items, sent: data.sent.filter((one) => one.id !== id), lost: data.lost.filter((accountId) => on.some((one) => one.accountId === accountId)) };
+      });
+      changed();
     },
     forgetBot: (botId) => forgets(() => state.forgetBot(botId)),
     forgetThread: (threadId) => forgets(() => state.forgetThread(threadId)),

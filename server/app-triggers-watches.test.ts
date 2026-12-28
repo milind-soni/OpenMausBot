@@ -517,6 +517,24 @@ it("the host hands its watches to the manager", async () => {
   }
 });
 
+it("lets nothing go at the service while it cannot be told what is wanted, as when the bots cannot be read", async () => {
+  await manager(watching(watch(["t1"])).watches).reconcile();
+  const made = instances().map(({ id, disabled_at }) => ({ id, disabled_at }));
+  expect(made).toMatchObject([{ disabled_at: null }]);
+  let known = false;
+  const bots = watching(), calls = vi.fn();
+  // The bots are missing here, so none of their watches is wanted.
+  const triggers = manager({ ...bots.watches, known: () => known }, { botState: () => "missing", broker: { ...client, remove: async (id) => { calls(id); await client.remove(id); } } });
+  await triggers.reconcile();
+  await triggers.reconcile();
+  expect(instances()).toMatchObject(made);
+  expect([calls.mock.calls, JSON.parse(readFileSync(join(dir, "app-triggers.json"), "utf8")).watched]).toEqual([[], { triggers: expect.objectContaining({}), lost: [] }]);
+  expect(Object.values(JSON.parse(readFileSync(join(dir, "app-triggers.json"), "utf8")).watched.triggers)).toEqual([made[0]!.id]);
+  known = true;
+  await triggers.reconcile();
+  expect(instances()).toEqual([]);
+});
+
 it("makes a trigger the service lost again", async () => {
   const bots = watching(watch(["t1"]));
   const triggers = manager(bots.watches);

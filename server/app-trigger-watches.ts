@@ -16,6 +16,8 @@ export interface AppEventWatch {
 
 export interface AppEventWatches {
   wanted(): AppEventWatch[];
+  /** False while `wanted` cannot be told, as when the bots cannot be read: then nothing is let go at the service. */
+  known?(): boolean;
   /** Told on every comparison with the service. `null`: the service cannot do this now, so only the hourly check
    *  covers it. */
   bound(watch: AppEventWatch, triggerId: string | null): void;
@@ -100,6 +102,7 @@ export class WatchTriggers {
   }
 
   triggerIds(): Set<string> {
+    if (!this.known()) return new Set(this.ids.values());
     return new Set(this.live().flatMap((watch) => this.ids.get(sourceKey(watch)) ?? []));
   }
 
@@ -143,6 +146,7 @@ export class WatchTriggers {
   /** Makes the triggers the watches need and matches what each one passes on. `accountActive` is null when the
    *  accounts, read at `readAt`, do not list it. */
   async reconcile(bindings: Map<string, BrokerInventory["triggers"][number]>, readAt: number, accountActive: (app: string, accountId: string) => boolean | null): Promise<void> {
+    if (!this.known()) return;
     const live = this.live();
     for (const accountId of this.lostAccounts) if (!live.some((watch) => watch.accountId === accountId)) this.lostAccounts.delete(accountId);
     const working: AppEventWatch[] = [];
@@ -196,6 +200,10 @@ export class WatchTriggers {
       }
     }
     if (failures.length) throw failures[0];
+  }
+
+  private known(): boolean {
+    return this.options.watches.known?.() ?? true;
   }
 
   private live(): AppEventWatch[] {

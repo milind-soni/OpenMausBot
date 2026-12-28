@@ -65,6 +65,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     /** How often the service was told that what is watched changed. */
     changes: 0,
     changed: (): void => {},
+    wrote: (): void => {},
     loseTimers: false,
     /** Every page of a list says that there is more. */
     crowded: false,
@@ -242,8 +243,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     mayUse: (botId) => !w.noAccess.has(botId),
     accountId: (_botId, _app, named) => {
       const id = named && w.accounts.get(named);
-      if (id === null) throw new Error("cannot be looked up now");
-      return id ?? named ?? null;
+      return id === null ? undefined : id || (named ?? null);
     },
     reads: (_botId, _app, accountId) => readsOf(accountId),
     writer: (botId) => (w.mute.has(botId) ? null : { via: "engine", generateText: async (prompt: string, given: SideJobTextOptions = {}) => {
@@ -259,7 +259,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     chat: (_botId, threadId) => path(threadId).filter((message) => message.kind === "text").map((message) => ({ who: message.role === "user" ? "person" as const : "bot" as const, text: message.text! })),
     memory: (botId) => `Memory of ${botId}`,
     notify: (bot, threadId, title, urgent) => { w.order.push(`alert after ${w.engine.state.get().items.length} left`); w.alerts.push({ bot: bot.id, threadId, title, urgent }); },
-    wrote: () => {},
+    wrote: () => { w.wrote(); },
     watchesChanged: () => { w.changes += 1; w.changed(); },
     timeZone: () => w.zone,
     language: () => undefined,

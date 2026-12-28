@@ -264,6 +264,41 @@ describe("with a service that tells of new email", () => {
     expect(await lines(chat)).toHaveLength(1);
     expect(written() - before).toBe(1);
   }, 60_000);
+
+  it("follows an email of a job one bot handed to another as that other bot's, in the chat where it sent it", async () => {
+    const asking = await newBot("Asking"), helper = await newBot("Helper");
+    const text = "Have Helper write to Ivy", job = "Send Ivy the plan now";
+    writeFileSync(toolCalls, JSON.stringify({
+      // First, as the helper's prompt quotes the first request too.
+      [job]: [{ name: "COMPOSIO_MULTI_EXECUTE_TOOL", server: "composio", input: { tools: [{ tool_slug: SEND, arguments: { recipient_email: "ivy@acme.test", subject: "The plan", body: "Here it is." } }] } }],
+      [text]: [{ name: "coordinate_bots", server: "agents", input: { bot_ids: [helper.id], message: job, reply: "none" } }],
+    }));
+    await api("POST", `/api/bots/${asking.id}/messages`, { threadId: asking.threadId, text });
+    await expect.poll(() => state().followed.filter((one) => one.title === "The plan").map((one) => one.botId), WAIT).toEqual([helper.id]);
+    await idle();
+    const { threadId } = state().followed.find((one) => one.title === "The plan")!;
+    const { bots } = await api("GET", "/api/bots");
+    expect(bots.find((bot: any) => bot.id === helper.id).tasks.map((task: any) => task.threadId)).toContain(threadId);
+    await expect.poll(async () => (await lines({ id: helper.id, threadId })).length, WAIT).toBe(1);
+    expect(await lines(asking)).toEqual([]);
+  }, 60_000);
+
+  it("stops for good once another computer is home and this one goes on without its automations", async () => {
+    const chat = await newBot("Left behind");
+    await sends(chat, { to: "jan@acme.test", subject: "The deal" });
+    await expect.poll(async () => (await lines(chat)).length, WAIT).toBe(1);
+    await listens();
+    const mail = reply("The deal", "Jan <jan@acme.test>", "Agreed.");
+    await deliver(mail);
+    await heard();
+    await api("POST", "/api/move/freeze", { cloud: "https://omb-t-1.fly.dev" });
+    await api("DELETE", "/api/move/freeze", { automations: "off" });
+    expect(state()).toMatchObject({ items: [], sent: [] });
+    expect(state().followed.filter((one) => !one.closed)).toEqual([]);
+    await expect.poll(() => gmailTriggers().length, WAIT).toBe(0);
+    for (let hour = 0; hour < 2; hour += 1) await pass(HOUR + MINUTE);
+    expect(await cards(chat)).toEqual([]);
+  }, 60_000);
 });
 
 describe("with a Composio key of the person's own", () => {
