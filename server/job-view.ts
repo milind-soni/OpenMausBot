@@ -87,6 +87,7 @@ const names = (rows: readonly Assignment[], label: (row: Assignment) => string) 
 function replacedByRework(rows: readonly Assignment[], byId: ReadonlyMap<string, Assignment>): Set<string> {
   const latest = new Map<string, string>();
   const replaced = new Set<string>();
+  if (!rows.some((row) => row.rework)) return replaced;
   for (const row of rows) {
     const { botId, destination } = row.assignee;
     const parent = row.parentId ? byId.get(row.parentId) : undefined;

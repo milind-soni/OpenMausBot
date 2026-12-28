@@ -374,8 +374,12 @@ export class RuntimeCoordinator implements Coordinator {
       const subtree = start.parentId ? this.subtree(start) : this.store.all({ rootId: start.id });
       for (const a of subtree) rows.set(a.id, a);
     }
-    const made = new Map([...rows.keys()].map(id => [id, this.store.events(id)[0]?.id ?? 0]));
-    return { scopes, rows: [...rows.values()].sort((a, b) => made.get(a.id)! - made.get(b.id)!) };
+    const found = [...rows.values()].sort((a, b) => a.createdAt - b.createdAt);
+    if (!found.some(a => a.rework)) return { scopes, rows: found };
+    // Only a rework depends on which request was made first, and the clock can step back between the two. The events are
+    // read for that alone, as an open panel reads the job on every change.
+    const made = new Map(found.map(a => [a.id, this.store.events(a.id)[0]?.id ?? 0]));
+    return { scopes, rows: found.sort((a, b) => made.get(a.id)! - made.get(b.id)!) };
   }
 
   requestedFrom(threadId: string, since: number): Assignment[] {
