@@ -15,6 +15,8 @@ interface SplitScreenViewProps {
   right: SplitScreenThread | null;
   onClose: () => void;
   onSwap: () => void;
+  /** Opens the selected thread in the main chat instead of staying in split screen. */
+  onOpenThread: (thread: SplitScreenThread) => void;
 }
 
 /**
@@ -59,37 +61,49 @@ export function SplitScreenView({ left, right, onClose, onSwap }: SplitScreenVie
       <div className="flex-1 flex overflow-hidden">
         {left && (
           <div
+            onClick={() => onOpenThread(left)}
+            onKeyDown={(e) => { if (e.key === "Enter") onOpenThread(left); }}
+            role="button"
+            tabIndex={0}
             className={cn(
-              "flex-1 min-w-0 border-r border-hairline overflow-hidden flex flex-col",
+              "flex-1 min-w-0 border-r border-hairline overflow-hidden flex flex-col hover:bg-raised/30 transition-colors",
               horizontal ? "h-full" : "w-full"
             )}
           >
             <div className="px-3 py-2 text-[12px] font-medium text-ink-secondary border-b border-hairline">
               {t("splitScreen.left")}
             </div>
-            <div className="flex-1 overflow-auto p-4 text-ink-tertiary text-center">
-              <span className="block mb-1">{t("splitScreen.threadLabel")}</span>
-              <span className="block text-sm font-medium">{left.threadId}</span>
-              <span className="block mt-1">{t("splitScreen.botLabel")}</span>
-              <span className="block text-sm font-medium">{left.botId}</span>
+            <div className="flex-1 overflow-auto p-4">
+              <div className="text-center pt-10">
+                <span className="block mb-2 text-[11px] font-medium text-ink-secondary">{t("splitScreen.threadLabel")}</span>
+                <span className="block text-sm font-medium text-ink truncate max-w-[200px] mx-auto">{left.threadId}</span>
+                <span className="block mt-3 text-[11px] font-medium text-ink-secondary">{t("splitScreen.botLabel")}</span>
+                <span className="block text-sm font-medium text-ink truncate max-w-[200px] mx-auto">{left.botId}</span>
+              </div>
             </div>
           </div>
         )}
         {right && (
           <div
+            onClick={() => onOpenThread(right)}
+            onKeyDown={(e) => { if (e.key === "Enter") onOpenThread(right); }}
+            role="button"
+            tabIndex={0}
             className={cn(
-              "flex-1 min-w-0 overflow-hidden flex flex-col",
+              "flex-1 min-w-0 overflow-hidden flex flex-col hover:bg-raised/30 transition-colors",
               horizontal ? "h-full" : "w-full"
             )}
           >
             <div className="px-3 py-2 text-[12px] font-medium text-ink-secondary border-b border-hairline">
               {t("splitScreen.right")}
             </div>
-            <div className="flex-1 overflow-auto p-4 text-ink-tertiary text-center">
-              <span className="block mb-1">{t("splitScreen.threadLabel")}</span>
-              <span className="block text-sm font-medium">{right.threadId}</span>
-              <span className="block mt-1">{t("splitScreen.botLabel")}</span>
-              <span className="block text-sm font-medium">{right.botId}</span>
+            <div className="flex-1 overflow-auto p-4">
+              <div className="text-center pt-10">
+                <span className="block mb-2 text-[11px] font-medium text-ink-secondary">{t("splitScreen.threadLabel")}</span>
+                <span className="block text-sm font-medium text-ink truncate max-w-[200px] mx-auto">{right.threadId}</span>
+                <span className="block mt-3 text-[11px] font-medium text-ink-secondary">{t("splitScreen.botLabel")}</span>
+                <span className="block text-sm font-medium text-ink truncate max-w-[200px] mx-auto">{right.botId}</span>
+              </div>
             </div>
           </div>
         )}
