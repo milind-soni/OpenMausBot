@@ -199,7 +199,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     expect(world.registry!.list().map((entry) => entry.id), "nothing made").toEqual(["default"]);
   }, hostTimeout(120_000));
 
-  it("＋ → New workspace → Work, in a colour: it opens fresh, This Mac keeps its data, and the window and the line call it Work", async () => {
+  it("＋ → New workspace → Work, in a colour: it opens fresh, This Mac keeps its data, and the tab and the line call it Work", async () => {
     await click("[data-rail-add]");
     await until(() => rail("Boolean(document.querySelector('[data-place-add-choice=\"local\"]'))"), Boolean, 15_000, "＋'s choices");
     await click('[data-place-add-choice="local"]');
@@ -218,11 +218,11 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     await until(async () => !world.railCovers(), Boolean, 15_000, "the sheet closing once made");
     await shown(`profile:${workId()}`);
     await until(lineOf, (text) => text === "Work starts fresh: a separate place on this computer, with its own bots, chats and files.", 30_000, "Work's line");
-    await until(() => page<string | null>("document.querySelector('[data-window-place]')?.textContent ?? null"), (name) => name === "Work", 15_000, "the top bar naming Work");
+    await until(() => page<boolean>("Boolean(document.querySelector('[data-window-frame-bar]')) && !document.querySelector('[data-window-place]')"), Boolean, 15_000, "the top bar leaving the name to the tab");
     expect(world.running()).toBe(profileDir(fx.desktopDataDir, workId()));
     expect(await bots(), "fresh: no Scout").not.toContain("Scout");
     const work = (await tiles()).find((tile) => tile.id === `profile:${workId()}`)!;
-    expect([work.local, work.cloud, work.label]).toEqual([true, false, "Work: a separate place on this computer, with its own bots"]);
+    expect([work.current, work.local, work.cloud, work.label]).toEqual([true, true, false, "Work: a separate place on this computer, with its own bots"]);
     expect(world.registry!.get(workId())?.color).toBe("rose");
     await picture("05-work-fresh");
   }, hostTimeout(180_000));
@@ -385,7 +385,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     expect((await tiles()).some((tile) => tile.id === `profile:${music}`), "the place on screen is always among the tiles").toBe(true);
   }, hostTimeout(240_000));
 
-  it("removing the last workspace of this computer's own lands on My Cloud, whose ＋ still offers a new one", async () => {
+  it("removing the last workspace of this computer's own lands on My Cloud, and with one place left the tabs go", async () => {
     for (const entry of world.registry!.list()) {
       const on = await current();
       if (on === `profile:${entry.id}`) {
@@ -395,15 +395,10 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
         await onCloud();
       } else expect(await world.profiles!.remove(entry.id)).toEqual({ outcome: "removed" });
     }
-    await until(() => tiles(), (seen) => seen.length === 1 && seen[0]!.id === cloudEntry, 30_000, "My Cloud alone on the rail");
+    await until(() => tiles(), (seen) => seen.length === 0, 30_000, "one place left: no tabs");
+    expect(world.railList().map((place) => place.id)).toEqual([cloudEntry]);
     expect(world.running()).toBe(fx.desktopDataDir);
     expect(readdirSync(profilesDir(fx.desktopDataDir)).filter((name) => !name.startsWith(".") && name !== "profiles.json")).toEqual([]);
-    await click("[data-rail-add]");
-    await until(() => rail("Boolean(document.querySelector('[data-place-add-choice=\"local\"]'))"), Boolean, 15_000, "＋'s choices");
-    await click('[data-place-add-choice="local"]');
-    await until(() => rail("Boolean(document.querySelector('[data-local-name]'))"), Boolean, 15_000, "＋ still offering a new workspace");
-    expect(await rail<string>("document.querySelector('[data-local-name]').value"), "This Mac's name is free again").toBe("Work");
-    await key("rail", "Escape");
     await picture("12-last-removed");
     watching = false; await watcher;
     expect(linkSeen.length).toBeGreaterThan(100);
