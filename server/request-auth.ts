@@ -502,7 +502,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/tts\/speak$/ },
   { methods: ["GET", "POST"], path: /^\/api\/automation-folders$/ },
   { methods: ["GET"], path: /^\/api\/workflows(?:\/decisions|\/[\w-]+(?:\/(?:results|context))?)?$/ },
-  { methods: ["POST"], path: /^\/api\/workflows(?:\/(?:try-example|install-example|prepare-copy|import-copy|snooze-decision)|\/[\w-]+\/(?:outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|change-memory|resolve-source|clear-source|prepare-finding|share-finding|draft-setup|try-setup|activate))?$/ },
+  { methods: ["POST"], path: /^\/api\/workflows(?:\/(?:try-example|install-example|prepare-copy|import-copy|test-copy|snooze-decision)|\/[\w-]+\/(?:outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|change-memory|resolve-source|clear-source|prepare-finding|share-finding|draft-setup|try-setup|activate))?$/ },
   // routines: the input carries no cwd or permission field
   { methods: ["GET", "POST"], path: /^\/api\/routines$/ },
   { methods: ["PATCH", "DELETE"], path: /^\/api\/routines\/[\w-]+$/ },

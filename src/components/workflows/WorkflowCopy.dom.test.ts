@@ -5,6 +5,7 @@ import {afterAll,afterEach,expect,it,vi} from "vitest";
 import {WorkflowCopy} from "./WorkflowCopy";
 const api=vi.hoisted(()=>vi.fn());
 vi.mock("@/state/api",()=>({api}));
+vi.mock("@/state/store-select",()=>({useStoreDispatch:()=>vi.fn()}));
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
 afterAll(()=>vi.unstubAllGlobals());
 const node=document.createElement("div");
@@ -42,7 +43,7 @@ it("requires role mapping and keeps the destination paused",async()=>{
     box.dispatchEvent(new Event("input",{bubbles:true}));
   });
   const bot={id:"bot",name:"Sam"};
-  api.mockResolvedValueOnce({...preview,canInstall:true,groups:[{id:"room",name:"Product",botIds:["bot"],reviewers:[{id:"person",name:"Reviewer"}]}],bots:[bot]});
+  api.mockResolvedValueOnce({...preview,canInstall:true,audiences:{room:"authorized"},readers:{room:["Jo"]},groups:[{id:"room",name:"Product",botIds:["bot"],reviewers:[{id:"person",name:"Reviewer"}]}],bots:[bot]});
   await click("Preview team draft");
   const save=()=>[...node.querySelectorAll("button")].find(button=>button.textContent==="Save paused team draft")!;
   expect(save().disabled).toBe(true);
@@ -55,6 +56,26 @@ it("requires role mapping and keeps the destination paused",async()=>{
   expect(save().disabled).toBe(false);
   api.mockResolvedValueOnce({paused:true,id:"copy",groupId:"room",reviewerId:"person"});
   await click("Save paused team draft");
-  expect(JSON.parse(api.mock.calls[1]![1].body).input).toMatchObject({packet,digest,groupId:"room",reviewerId:"person"});
+  expect(JSON.parse(api.mock.calls[1]![1].body).input).toMatchObject({packet,digest,audience:"authorized",groupId:"room",reviewerId:"person"});
   expect(node.textContent).toContain("saved and paused");
+  api.mockResolvedValueOnce({passed:true,cases:1,steps:4,missing:["Report"],outputs:["Reviewed"]});
+  await click("Test saved draft");
+  expect(api.mock.calls[2]?.[0]).toBe("/api/workflows/test-copy");
+  expect(node.textContent).toContain("Sample checks passed");
+  expect(node.textContent).toContain("Reviewed");
+});
+
+it("selects an existing receipt by room without blocking another team",async()=>{
+  await mount("job");
+  const groups=["red","blue"].map(id=>({id,name:id,reviewers:[{id:"reviewer",name:"Sam"}],botIds:[]}));
+  const installed={id:"receipt",groupId:"red",reviewerId:"reviewer",paused:true};
+  api.mockResolvedValueOnce({...preview,canInstall:true,groups,installed,installs:[installed],audiences:{red:"one",blue:"two"},readers:{red:["Alice"],blue:["Bob"]}});
+  await click("Preview team draft");
+  const room=node.querySelectorAll("select")[1]!;
+  await act(async()=>{room.value="red";room.dispatchEvent(new Event("change",{bubbles:true}))});
+  expect(node.textContent).toContain("Test saved draft");
+  await act(async()=>{room.value="blue";room.dispatchEvent(new Event("change",{bubbles:true}))});
+  expect(node.textContent).toContain("Save paused team draft");
+  expect(node.textContent).not.toContain("Test saved draft");
+  expect(node.textContent).toContain("Bob");
 });

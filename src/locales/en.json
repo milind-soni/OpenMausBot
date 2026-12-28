@@ -1,4 +1,12 @@
 {
+  "portable.testSaved": "Test saved draft",
+  "portable.pass": "Sample checks passed",
+  "portable.checkFailed": "Review the draft before continuing",
+  "portable.checkSummary": "{steps} steps checked on {count} sample cases",
+  "portable.accounts": "Review team connections",
+  "portable.data": "Set up source data",
+  "portable.changeRoom": "Choose another room",
+  "portable.readers": "People and bots in this room",
   "portable.open": "Copy as team draft",
   "portable.import": "Import a team draft",
   "portable.help": "Choose a starting point and what to include. MausBot uses sample instructions. Your original automation, messages, files and accounts stay here.",

@@ -1,5 +1,6 @@
+import {useStoreDispatch} from "@/state/store-select";
 import {useEffect,useRef,useState} from "react";
-import {copyPurposes,copyParts,sampleRoles,type CopyPart,type CopyPurpose,type ExampleTeam,type PortableDraft} from "../../../shared/workflows";
+import {copyPurposes,copyParts,sampleRoles,type CopyCheck,type CopyPart,type CopyPurpose,type ExampleTeam,type PortableDraft} from "../../../shared/workflows";
 import {copyText} from "@/lib/copy-text";
 import {t} from "@/lib/i18n";
 import {listenLiveFrames} from "@/lib/live-events";
@@ -28,6 +29,7 @@ function Panel({routineId,routines}:Props){
   const [packet,paste]=useState("");
   const [view,show]=useState<PortableDraft>();
   const [checked,check]=useState(false);
+  const [tested,record]=useState<CopyCheck>();
   const [room,setRoom]=useState(""),[person,setPerson]=useState("");
   const [assignments,assign]=useState(empty);
   const [notice,say]=useState("");
@@ -35,13 +37,13 @@ function Panel({routineId,routines}:Props){
   const seq=useRef(0);
   const group=view?.groups.find(g=>g.id===room);
   const bots=view?.bots.filter(b=>group?.botIds.includes(b.id))??[];
-  const ready=group?.reviewers.some(r=>r.id===person) && sampleRoles.every(role=>bots.some(b=>b.id===assignments[role]));
-  function clearMapping(id=""){setRoom(id);setPerson("");assign(empty)}
+  const ready=view?.audiences?.[room] && group?.reviewers.some(r=>r.id===person) && sampleRoles.every(role=>bots.some(b=>b.id===assignments[role]));
+  function clearMapping(id=""){record(undefined);setRoom(id);setPerson("");assign(empty)}
   function clear(){
     seq.current++;setBusy(false);check(false);show(undefined);say("");clearMapping();
   }
   useEffect(()=>{
-    const stop=listenLiveFrames({onMissedFrames:clear,onFrame:e=>{if(["team.people","group.deleted","bot.deleted","hello"].includes(e.kind))clear()}});
+    const stop=listenLiveFrames({onMissedFrames:clear,onFrame:e=>{if(["team.people","group","group.deleted","bot.deleted","hello"].includes(e.kind))clear()}});
     return ()=>{seq.current++;stop()};
   },[]);
   async function send(save=false){
@@ -51,9 +53,9 @@ function Panel({routineId,routines}:Props){
     try{
       if(save && view){
         const target:ExampleTeam={groupId:room,reviewerId:person,assignments};
-        const receipt=await workflowPost<PortableDraft["installed"]>("/import-copy",{expectedRevision:1,requestId:crypto.randomUUID(),input:{...target,packet:view.packet,digest:view.digest}});
+        const receipt=await workflowPost<PortableDraft["installed"]>("/import-copy",{expectedRevision:1,requestId:crypto.randomUUID(),input:{...target,audience:view.audiences[room],packet:view.packet,digest:view.digest}});
         if(!receipt?.paused || receipt.groupId!==room)throw Error();
-        if(token===seq.current)show({...view,installed:receipt});
+        if(token===seq.current)show({...view,installs:[...(view.installs??[]),receipt]});
       }else{
         const next=await workflowPost<PortableDraft>("/prepare-copy",source?{routineId:job,purpose,selected}:{packet:packet.trim()});
         if(token!==seq.current)return;
@@ -63,7 +65,17 @@ function Panel({routineId,routines}:Props){
     }catch{if(token===seq.current){clear();say(t("portable.failed"))}}
     finally{if(token===seq.current)setBusy(false)}
   }
-  const receipt=view?.installed;
+  const receipt=view?.installs?.find(item=>item.groupId===room);
+  async function test(){
+    if(!view || !receipt || busy)return;
+    const token=++seq.current;
+    setBusy(true);say("");
+    try{
+      const answer=await workflowPost<CopyCheck>("/test-copy",{packet:view.packet,id:receipt.id});
+      if(token===seq.current)record(answer);
+    }catch{if(token===seq.current){clear();say(t("portable.failed"))}}
+    finally{if(token===seq.current)setBusy(false)}
+  }
   const audience=view?.groups.find(g=>g.id===(receipt?.groupId??room));
   return <>
     <fieldset className="grid min-w-0 gap-2" disabled={busy}>
@@ -84,16 +96,32 @@ function Panel({routineId,routines}:Props){
         {view.examples.map(line=><p key={line}>{checked?line:line.split(" → ")[0]}</p>)}</>}
       <p>{t("portable.omitted")} · {view.omitted.join(", ")}</p>
       {source && <><p>{t("portable.transfer")}</p><button type="button" className={button} onClick={async()=>say(t(await copyText(view.packet)==="copied"?"lesson.copied":"lesson.failed"))}>{t("portable.copy")}</button></>}
+      {view.canInstall && <fieldset disabled={busy} className="grid min-w-0 gap-2">
+        <Pick label={t("sample.room")} value={room} options={view.groups} choose={clearMapping}/>
+        {group && <p>{t("portable.readers")} · {view.readers[room]?.join(", ")}</p>}
+      </fieldset>}
       {receipt?<div role="status"><strong>{t("portable.saved")}</strong><p>{audience?.name} · {audience?.reviewers.find(r=>r.id===receipt.reviewerId)?.name}</p>
-        {sampleRoles.map(role=><p key={role}>{t(roleKeys[role])} · {view.bots.find(b=>b.id===receipt.assignments?.[role])?.name}</p>)}</div>:
+        {sampleRoles.map(role=><p key={role}>{t(roleKeys[role])} · {view.bots.find(b=>b.id===receipt.assignments?.[role])?.name}</p>)}
+        {view.examples.length?<button type="button" className={button} disabled={busy} onClick={()=>void test()}>{t("portable.testSaved")}</button>:<p>{t("portable.testNeeded")}</p>}
+        {tested && <><p>{t(tested.passed?"portable.pass":"portable.checkFailed")}</p>
+          <p>{t("portable.checkSummary",{steps:tested.steps,count:tested.cases})}</p>
+          {tested.outputs.map((line,i)=><p key={view.examples[i]??line}>{view.examples[i]?.split(" → ")[0]} → {line}</p>)}
+          <p>{tested.missing.join(", ")}</p></>}
+        <Connections/>
+      </div>:
         view.canInstall?<fieldset className="grid min-w-0 gap-2" disabled={busy}>
-          <Pick label={t("sample.room")} value={room} options={view.groups} choose={clearMapping}/>
+
           {group && <><Pick label={t("sample.person")} value={person} options={group.reviewers} choose={setPerson}/>
             {sampleRoles.map(role=><Pick key={role} label={t(roleKeys[role])} value={assignments[role]} options={bots} choose={id=>assign({...assignments,[role]:id})}/>)}
-            <p>{group.name} · {bots.map(b=>b.name).join(", ")}</p></>}
+</>}
           <button type="button" className={button+" bg-raised"} disabled={!ready} onClick={()=>void send(true)}>{t("portable.save")}</button>
         </fieldset>:!source && <p>{t("portable.missing")}</p>}
     </>}
     {notice && <p role="status">{notice}</p>}
   </>;
+}
+
+function Connections(){
+  const dispatch=useStoreDispatch();
+  return <button type="button" className={button} onClick={()=>dispatch({type:"toggleAppSettings",open:true,section:"connections"})}>{t("portable.accounts")}</button>;
 }
