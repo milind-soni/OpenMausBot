@@ -53,6 +53,15 @@ describe("running a Skill Burger", () => {
     expect(h.calls).toMatchObject([{ kind: "file", input: { path: "selected report.txt" } }]);
   });
 
+  it("rejects an oversized repeated file input before executing or saving a run", async () => {
+    const h = harness();
+    const workflow = wf([{ id: "s1", kind: "file", label: "Write", path: "xx", content: "report" }], { file: { default: "x" } });
+    const result = await startRun({ name: "large", botId: "bot-1", threadId: "t1", sha256: "saved", workflow, fileTargets: { s1: [{ $arg: "file" }, { $arg: "file" }] }, args: { file: "x".repeat(501) } }, h.deps);
+    expect(result.error?.type).toBe("step_failed");
+    expect(h.calls).toHaveLength(0);
+    expect(h.saved).toHaveLength(0);
+  });
+
   it.each(["skip", "write"])("checks a selected target only when its conditional step executes (%s)", async (choice) => {
     const h = harness();
     const workflow = wf([
@@ -63,6 +72,8 @@ describe("running a Skill Burger", () => {
     expect(await startRun({ name: "conditional", botId: "bot-1", threadId: "t1", sha256: "saved", workflow, fileTargets: { s2: [{ $arg: "file" }] }, args: { file: "" } }, h.deps)).toMatchObject({ ok: true, status: "needs_input" });
     const result = await resumeRun(h.saved[0]!, choice, h.deps);
     expect(result).toMatchObject(choice === "skip" ? { ok: true, status: "ok" } : { ok: false, error: { type: "step_failed", step: "s2", message: expect.stringContaining("between 1 and 1000") } });
+    expect(result.error?.resumeToken).toBeUndefined();
+    expect(h.saved).toHaveLength(1);
     expect(h.calls.map((call) => call.kind)).toEqual(choice === "skip" ? ["shell"] : []);
   });
 
