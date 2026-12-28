@@ -1,0 +1,250 @@
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, openSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import type { WorkflowAudience, WorkflowMutation, WorkflowOrigin } from "../../shared/workflows.ts";
+
+export type WorkflowScope = { tenant: string; actor: string; audience: WorkflowAudience };
+export type WorkflowBinding = { id: string; revision: number; origin: WorkflowOrigin; owner: string | null; botId?: string };
+export type WorkflowStore = ReturnType<typeof createWorkflowStore>;
+type Source = { personKey: string } | { botId: string } | { routineId: string } | { threadId: string } | { groupId: string };
+type Intent = [scope: WorkflowScope, id: string, operation: string, mutation: WorkflowMutation<unknown>];
+type Receipt = { status: "new" | "pending" } | { status: "complete"; resultRef: string };
+type Write = (db: DatabaseSync, now: number, binding: WorkflowBinding) => string;
+
+export class WorkflowError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const schema = `
+  CREATE TABLE workflows (
+    id TEXT PRIMARY KEY, tenant TEXT NOT NULL, audience TEXT NOT NULL, owner TEXT,
+    origin TEXT NOT NULL, botId TEXT, revision INTEGER NOT NULL, objective TEXT, skillId TEXT,
+    createdAt INTEGER NOT NULL, hasGaps INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(tenant, audience, origin)
+  );
+  CREATE INDEX workflows_by_bot ON workflows(tenant, botId);
+  CREATE TABLE workflow_revisions (
+    workflowId TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL, createdAt INTEGER NOT NULL, ruleFingerprint TEXT, modelFingerprint TEXT,
+    PRIMARY KEY(workflowId, revision)
+  );
+  CREATE TABLE workflow_commands (
+    tenant TEXT NOT NULL, actor TEXT NOT NULL, audience TEXT NOT NULL,
+    workflowId TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    requestId TEXT NOT NULL, operation TEXT NOT NULL, digest TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','complete')), resultRef TEXT, createdAt INTEGER NOT NULL,
+    PRIMARY KEY(tenant, actor, requestId)
+  );
+  CREATE INDEX workflow_commands_by_id ON workflow_commands(workflowId);
+  CREATE TABLE workflow_results (
+    id TEXT PRIMARY KEY, workflowId TEXT NOT NULL, revision INTEGER NOT NULL,
+    runId TEXT, deliveryAt INTEGER, version INTEGER NOT NULL, sourceKey TEXT NOT NULL,
+    threadId TEXT, messageId TEXT, turnId TEXT, botId TEXT, previousResultId TEXT,
+    status TEXT NOT NULL, at INTEGER NOT NULL,
+    UNIQUE(workflowId, sourceKey),
+    FOREIGN KEY(workflowId, revision) REFERENCES workflow_revisions(workflowId, revision) ON DELETE CASCADE
+  );
+  CREATE INDEX workflow_results_history ON workflow_results(workflowId, at DESC);
+  CREATE INDEX workflow_results_message ON workflow_results(threadId, messageId);
+  CREATE TABLE workflow_outcomes (
+    seq INTEGER PRIMARY KEY, resultId TEXT NOT NULL REFERENCES workflow_results(id) ON DELETE CASCADE,
+    sourceEvent TEXT NOT NULL, actor TEXT, verdict TEXT, reasonCode TEXT, activeMs INTEGER,
+    downstream TEXT, at INTEGER NOT NULL, UNIQUE(resultId, sourceEvent)
+  );
+  PRAGMA user_version = 1;
+`;
+
+function atomic<T>(db: DatabaseSync, action: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const value = action();
+    db.exec("COMMIT");
+    return value;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function open(path: string) {
+  closeSync(openSync(path, "a", 0o600));
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 3000");
+    atomic(db, () => {
+      const version = db.prepare("PRAGMA user_version").get()!.user_version;
+      if (version === 0) db.exec(schema);
+      else if (version !== 1) throw new WorkflowError(503, "Unsupported workflow schema");
+    });
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+function canonical(value: unknown) {
+  return JSON.stringify(value, (_, obj) =>
+    obj && typeof obj === "object" && !Array.isArray(obj)
+      ? Object.fromEntries(Object.keys(obj).sort().map(key => [key, obj[key]]))
+      : obj);
+}
+
+function originKey(origin: WorkflowOrigin) {
+  if (origin.kind === "routine") return canonical({ kind: origin.kind, routineId: origin.routineId });
+  if (origin.kind === "work") return canonical({ kind: origin.kind, groupId: origin.groupId, threadId: origin.threadId });
+  return canonical({ kind: origin.kind, botId: origin.botId, threadId: origin.threadId, messageId: origin.messageId });
+}
+
+function inScope({ actor, tenant, audience }: WorkflowScope) {
+  return actor && tenant && (audience.kind !== "private" || audience.personKey === actor);
+}
+
+function conflict(): never {
+  throw new WorkflowError(409, "Workflow changed or request already used. Refresh and try again.");
+}
+
+export function createWorkflowStore(path: string, now = Date.now) {
+  let connection: DatabaseSync | undefined;
+  const db = () => connection ??= open(path);
+
+  function transaction<T>(action: (sql: DatabaseSync, time: number) => T) {
+    return atomic(db(), () => action(db(), now()));
+  }
+
+  function lookupOrigin(tenant: string, id: string): WorkflowOrigin | undefined {
+    // This reference is for resolving current source authority only. It cannot authorize a read.
+    const row = db().prepare("SELECT origin FROM workflows WHERE tenant=? AND id=?").get(tenant, id);
+    return row && JSON.parse(String(row.origin));
+  }
+
+  function get(scope: WorkflowScope, id: string): WorkflowBinding | undefined {
+    if (!inScope(scope)) return;
+    const row = db().prepare("SELECT origin, owner, botId, revision FROM workflows WHERE tenant=? AND audience=? AND id=?")
+      .get(scope.tenant, canonical(scope.audience), id);
+    if (!row) return;
+    return {
+      id, origin: JSON.parse(String(row.origin)), revision: Number(row.revision), owner: row.owner as string | null,
+      ...(row.botId ? { botId: String(row.botId) } : {}),
+    };
+  }
+
+  function find(scope: WorkflowScope, origin: WorkflowOrigin) {
+    if (!inScope(scope)) return;
+    const row = db().prepare("SELECT id FROM workflows WHERE tenant=? AND audience=? AND origin=?")
+      .get(scope.tenant, canonical(scope.audience), originKey(origin));
+    return row && get(scope, String(row.id));
+  }
+
+  function requireBinding(scope: WorkflowScope, id: string) {
+    const binding = get(scope, id);
+    if (!binding) throw new WorkflowError(404, "Unknown workflow");
+    return binding;
+  }
+
+  function intent(time: number, create: boolean, [scope, id, operation, mutation]: Intent): Receipt {
+    const binding = requireBinding(scope, id);
+    const { tenant, actor } = scope;
+    const audience = canonical(scope.audience);
+    const { requestId, expectedRevision, input } = mutation;
+    const digest = createHash("sha256").update(canonical({ expectedRevision, input })).digest("hex");
+    const prior = db().prepare("SELECT * FROM workflow_commands WHERE tenant=? AND actor=? AND requestId=?")
+      .get(tenant, actor, requestId);
+    if (prior) {
+      if (prior.workflowId !== id || prior.audience !== audience || prior.operation !== operation || prior.digest !== digest) conflict();
+      return prior.status === "complete" ? { status: "complete", resultRef: String(prior.resultRef) } : { status: "pending" };
+    }
+    if (!create || binding.revision !== expectedRevision) conflict();
+    db().prepare(`INSERT INTO workflow_commands
+      (tenant,actor,audience,workflowId,requestId,operation,digest,status,createdAt) VALUES (?,?,?,?,?,?,?,'pending',?)`)
+      .run(tenant, actor, audience, id, requestId, operation, digest, time);
+    return { status: "new" };
+  }
+
+  function finish(scope: WorkflowScope, id: string, requestId: string, resultRef: string) {
+    const update = db().prepare(`UPDATE workflow_commands SET status='complete',resultRef=?
+      WHERE tenant=? AND actor=? AND audience=? AND workflowId=? AND requestId=? AND status='pending'`)
+      .run(resultRef, scope.tenant, scope.actor, canonical(scope.audience), id, requestId);
+    if (!update.changes) conflict();
+    return resultRef;
+  }
+
+  function beginEffect(...args: Intent) {
+    return transaction((_, time) => intent(time, true, args));
+  }
+
+  function completeEffect(...[scope, id, operation, mutation, ref]: [...Intent, string]) {
+    return transaction((_, time) => {
+      const prior = intent(time, false, [scope, id, operation, mutation]);
+      if (prior.status === "complete") return prior.resultRef === ref ? ref : conflict();
+      return finish(scope, id, mutation.requestId, ref);
+    });
+  }
+
+  function write(time: number, args: Intent, apply: Write) {
+    const [scope, id, , mutation] = args;
+    const prior = intent(time, true, args);
+    if (prior.status === "complete") return prior.resultRef;
+    if (prior.status === "pending") conflict();
+    return finish(scope, id, mutation.requestId, apply(db(), time, requireBinding(scope, id)));
+  }
+
+  function command(...[scope, id, operation, mutation, apply]: [...Intent, Write]) {
+    return transaction((_, time) => write(time, [scope, id, operation, mutation], apply));
+  }
+
+  function bind(scope: WorkflowScope, origin: WorkflowOrigin, options: { owner: string; botId?: string; requestId?: string }) {
+    if (!inScope(scope)) throw new WorkflowError(404, "Unknown workflow");
+    return transaction((sql, time) => {
+      let binding = find(scope, origin);
+      if (!binding) {
+        const id = randomUUID();
+        const bot = origin.kind === "message" ? origin.botId : options.botId ?? null;
+        sql.prepare("INSERT INTO workflows(id,tenant,audience,owner,origin,botId,revision,createdAt) VALUES(?,?,?,?,?,?,1,?)")
+          .run(id, scope.tenant, canonical(scope.audience), options.owner, originKey(origin), bot, time);
+        sql.prepare("INSERT INTO workflow_revisions(workflowId,revision,createdAt) VALUES (?,1,?)").run(id, time);
+        binding = requireBinding(scope, id);
+      }
+      if (options.requestId) {
+        const mutation = { requestId: options.requestId, expectedRevision: 1, input: origin };
+        write(time, [scope, binding.id, "bind", mutation], (_, __, current) => current.id);
+      }
+      return binding;
+    });
+  }
+
+  function forget(tenant: string, source: Source) {
+    transaction(sql => {
+      if ("personKey" in source) {
+        sql.prepare("DELETE FROM workflows WHERE tenant=? AND audience=?")
+          .run(tenant, canonical({ kind: "private", personKey: source.personKey }));
+        sql.prepare("UPDATE workflows SET owner=NULL WHERE tenant=? AND owner=?").run(tenant, source.personKey);
+        sql.prepare("DELETE FROM workflow_commands WHERE tenant=? AND actor=?").run(tenant, source.personKey);
+        sql.prepare(`UPDATE workflow_outcomes SET actor=NULL WHERE actor=? AND resultId IN
+          (SELECT r.id FROM workflow_results r JOIN workflows w ON w.id=r.workflowId WHERE w.tenant=?)`)
+          .run(source.personKey, tenant);
+      } else if ("groupId" in source) {
+        sql.prepare("DELETE FROM workflows WHERE tenant=? AND (audience=? OR json_extract(origin,'$.groupId')=?)")
+          .run(tenant, canonical({ kind: "room", groupId: source.groupId }), source.groupId);
+      } else if ("routineId" in source) {
+        sql.prepare("DELETE FROM workflows WHERE tenant=? AND json_extract(origin,'$.routineId')=?").run(tenant, source.routineId);
+      } else {
+        const bot = "botId" in source;
+        const id = bot ? source.botId : source.threadId;
+        sql.prepare(`DELETE FROM workflows WHERE tenant=? AND ${bot ? "botId" : "json_extract(origin,'$.threadId')"}=?`).run(tenant, id);
+        sql.prepare(`DELETE FROM workflow_results WHERE ${bot ? "botId" : "threadId"}=?
+          AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(id, tenant);
+      }
+    });
+  }
+
+  return {
+    get db() { return db(); },
+    lookupOrigin, get, requireBinding, find, bind, forget, transaction, command, beginEffect, completeEffect,
+    close() { connection?.close(); connection = undefined; },
+  };
+}
