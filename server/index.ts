@@ -4594,7 +4594,7 @@ const wants = (client: SseClient, kind: string) => (kind !== "screen" || client.
 const streamCursor = (raw: string | string[] | undefined) => parseStreamCursor(STREAM_ID, raw);
 
 /** `adminOnly` frames are withheld from client sessions, live and on replay; a `person`'s frames reach only their streams; `whole`: BotFramesDeps. */
-function broadcast(payload: Record<string, unknown>, options: { adminOnly?: boolean; person?: string; whole?: Record<string, unknown> | null; oneThread?: boolean } = {}) {
+function broadcast(payload: Record<string, unknown>, options: { directReply?: boolean; adminOnly?: boolean; person?: string; whole?: Record<string, unknown> | null; oneThread?: boolean } = {}) {
   // Close stale email streams before any further workspace data is delivered.
   sessions.recheckMembership();
   const seq = ++lastSeq, kind = String(payload.kind ?? ""), id = `${STREAM_ID}:${seq}`;
@@ -4605,7 +4605,7 @@ function broadcast(payload: Record<string, unknown>, options: { adminOnly?: bool
     return { json, clientJson: clientPayload === null ? null : clientPayload === payload ? json : numberedJson(clientPayload, seq), payload };
   };
   const event: ReplayFrame = { seq, kind, ...bodyOf(payload), person: options.person, ...(options.whole === undefined ? {} : { whole: options.whole && bodyOf(options.whole), oneThread: options.oneThread }) };
-  replayBuffer.push(event); if (kind === "notify") phonePush.offer({ notification: payload.notification, seq }, (key) => pushReaches(key, payload, options)); if (kind === "notify" || kind === "bot" || kind === "runtime") phoneActivity.offer(payload, (key) => pushReaches(key, payload, options));
+  replayBuffer.push(event); if (kind === "notify") phonePush.offer({ notification: payload.notification, seq, directReply: options.directReply }, (key) => pushReaches(key, payload, options)); if (kind === "notify" || kind === "bot" || kind === "runtime") phoneActivity.offer(payload, (key) => pushReaches(key, payload, options));
   const ownGroups: OwnGroupFrames | undefined = kind === "group" && sseClients.size > 1 ? new Map() : undefined;
   const projected = ownGroups && new Map<Record<string, unknown>, string>();
   for (const client of Array.from(sseClients)) {
@@ -4823,9 +4823,9 @@ const providerLabel = (provider: string): string => {
 const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId) || checkWork.holds(threadId), queuedFollowUp: hasQueuedPersonMessage }); const personWaits = createPersonWaits({ store, notify, cardsSince: cardRowsSince, waitingElsewhere: askCards.showWaitingOnCardChip, waitSettled: askCards.settleWaitingOnCardChip, waitResumed: askCards.reopenWaitingOnCardChip, heldElsewhere: (threadId) => signInResume.holds(threadId) });
 const botsBeingDeleted = new Set<string>(); const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "turn-failed", "incident"]); /** Show and tell's own conversation (POST /api/bots/:id/tasks `quiet`). */ const quietTask = (threadId: string): boolean => { const owner = store.botByThread(threadId); return Boolean(owner && store.taskByThread(owner.id, threadId)?.quiet); };
 
-function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean }) {
+function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean; directReply?: boolean }) {
   if (notification && QUIET_TURN_NEWS.has(notification.kind) && (botsBeingDeleted.has(notification.botId) || quietTurnThreads.has(notification.threadId) || quietTask(notification.threadId))) return;
-  const routed = notification && teamMessages.route(notification, how); if (routed) broadcast({ kind: "notify", notification: logNotification(routed) }); teamAway.notified(notification, routed, how);
+  const routed = notification && teamMessages.route(notification, how); if (routed) broadcast({ kind: "notify", notification: logNotification(routed) }, { directReply: how?.directReply && routed.threadId === notification?.threadId && routed.botId === notification.botId }); teamAway.notified(notification, routed, how);
 }
 
 const roomTurnLevels = createRoomTurnLevels();
@@ -6628,7 +6628,7 @@ bus.subscribe((event: RuntimeEvent) => {
         if (!routineReportThread && (!internal || reviewAnswer) && !checkWork.holds(event.threadId) && !settledTask?.quiet && (!routineRun || routineRunNeedsReview(routineRun, reply) || personWaits.open(event.threadId))) store.patchTask(bot.id, event.threadId, { unread: true }, { turnEnd: true });
         if (routineRun && routineReportThread !== event.threadId) automationReports.runSettled(routineRun, completedTurnId);
         else if ((!routineRun || routineRun.status === "completed") && (!internal || reviewAnswer) && !computerSelectionTurns.get(event.threadId)?.selected && doneNotice.atTurnEnd({ botId: bot.id, threadId: event.threadId, review: reviewAnswer, ok: event.ok, routine: Boolean(routineRun) }) === "notify" && !personWaits.atTurnEnd(event.threadId, reply) && !unaskedBotThread(settledTask, store.activePath(event.threadId))) {
-          notify(buildNotification("done", bot, event.threadId, routineRun ? reply || routineRun.output || routineRun.routineName : reply, { avatarUrl: bot.avatarUrl, routine: Boolean(routineRun && isScheduledRun(routineRun)), pushLine: routineRun && !routineRunNeedsReview(routineRun, reply) ? routineRunPushLine(routineRun) : undefined }), routineRun ? { routine: true } : reviewAnswer ? { summary: true } : undefined);
+          notify(buildNotification("done", bot, event.threadId, routineRun ? reply || routineRun.output || routineRun.routineName : reply, { avatarUrl: bot.avatarUrl, routine: Boolean(routineRun && isScheduledRun(routineRun)), pushLine: routineRun && !routineRunNeedsReview(routineRun, reply) ? routineRunPushLine(routineRun) : undefined }), routineRun ? { routine: true } : reviewAnswer ? { summary: true } : { directReply: event.ok && !replayed && !!completedTurnId && requestOwner?.turnId === completedTurnId && requestOwner.kind === "person" && requestOwner.personLine === true && ownRequest(requestOwner, completedTurnId, internal) && !store.groupByThread(event.threadId) });
         }
         if (screenPollers.has(event.threadId)) {
           // Keep the thread busy until the final END-state capture: an accepted follow-up must not take the desktop first.

@@ -160,6 +160,7 @@ interface Job {
   routine?: true;
   collapseId?: string;
   preview?: string;
+  directReplyMark?: symbol;
   queuedAt: number;
   notBefore: number;
   attempts: number;
@@ -227,6 +228,8 @@ export class PhonePush {
   private readonly sent = new Map<string, number[]>();
   private readonly lastBySlot = new Map<string, number>();
   private active?: Job;
+  /** One mark per pairing that a direct reply was queued for: a phone that paired again meanwhile is not sent as one. */
+  private readonly directReplyMarks = new WeakMap<StoredDevice, symbol>();
   private readonly outbox = new Map<string, Job>();
   private pausedUntil = 0;
   /** Phones the relay said were over a limit, until when. Other phones go on. */
@@ -424,6 +427,8 @@ export class PhonePush {
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
+    const mark = previous && this.directReplyMarks.get(previous);
+    if (mark && previous?.pairing === next.pairing) this.directReplyMarks.set(next, mark);
     const devices = [...others, next];
     // First here, then on disk: what the person just switched off stops now, even when the save fails.
     this.applyDevices(devices);
@@ -484,12 +489,13 @@ export class PhonePush {
    * throws, and does nothing at all while switched off or with no account to push as (the phone's registration is kept,
    * and a later send registers it with the relay first).
    */
-  offer(frame: { notification: unknown; seq: number }, reaches: (key: string) => boolean): void {
+  offer(frame: { notification: unknown; seq: number; directReply?: boolean }, reaches: (key: string) => boolean): void {
     try {
       if (!this.devices.length || this.status() !== "on") return;
       const notification = pushableOf(frame.notification);
       if (!notification || !isPushKind(notification.kind)) return;
-      const push = phonePushNotification(notification, this.options.room(notification));
+      const room = this.options.room(notification);
+      const push = phonePushNotification(notification, room);
       if (!push) return;
       const collapseId = phonePushCollapseId(push.threadId, frame.seq);
       // A sequence restarts with the process. A reply uses its unique notification log id
@@ -497,6 +503,7 @@ export class PhonePush {
       const id = (frame.notification as { id?: unknown }).id;
       const reply = push.kind === "done" && !notification.routine && !notification.pushLine
         && typeof id === "string" && z.uuidv4().safeParse(id).success ? id : undefined;
+      const directReply = !!reply && frame.directReply === true && !room && notification.groupId === undefined;
       const routine = push.kind === "done" && notification.routine ? { routine: true as const } : {};
       const now = this.now();
       for (const device of this.devices) {
@@ -504,7 +511,12 @@ export class PhonePush {
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
-        this.outbox.set(slot, { reaches, key: device.key, slot, push, preview: reply, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
+        let directReplyMark: symbol | undefined;
+        if (directReply && device.pairing) {
+          directReplyMark = this.directReplyMarks.get(device) ?? Symbol();
+          this.directReplyMarks.set(device, directReplyMark);
+        }
+        this.outbox.set(slot, { reaches, key: device.key, slot, push, preview: reply, directReplyMark, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
       }
       this.kick();
     } catch (error) {
@@ -577,7 +589,7 @@ export class PhonePush {
       notification: job.push,
     };
     const preview = device.platform === "apns" && device.pairing ? job.preview : undefined;
-    return this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview);
+    return this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview, !!job.directReplyMark && job.directReplyMark === this.directReplyMarks.get(device));
   }
 
   private async attempt(job: Job, now: number): Promise<PushOutcome> {
@@ -645,11 +657,11 @@ export class PhonePush {
   /** One POST to the relay; null when it could not be reached. The credential travels only in the Authorization header,
    * to the control plane's own origin, and is never logged. A Cloud home's goes to its Admin, signed with its bootstrap
    * secret, which never leaves this process: the same body, the same answers. */
-  private async relay(path: string, body: unknown, preview?: string): Promise<RelayAnswer | null> {
+  private async relay(path: string, body: unknown, preview?: string, directReply?: boolean): Promise<RelayAnswer | null> {
     const access = this.options.access();
     if (!access) return null;
     const request = "credential" in access
-      ? { url: `${access.controlPlane}${path}`, init: { method: "POST", headers: { authorization: `Bearer ${access.credential}`, "content-type": "application/json", ...(preview ? { "x-omb-reply-preview": preview } : {}) }, body: JSON.stringify(body) } }
+      ? { url: `${access.controlPlane}${path}`, init: { method: "POST", headers: { authorization: `Bearer ${access.credential}`, "content-type": "application/json", ...(preview ? { "x-omb-reply-preview": preview } : {}), ...(preview && directReply ? { "x-omb-direct-reply": "1" } : {}) }, body: JSON.stringify(body) } }
       : cloudHomePushRequest(access, path, body, this.now());
     if (!request) return null;
     try {
