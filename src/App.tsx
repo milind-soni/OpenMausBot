@@ -509,6 +509,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <ExtensionLoginCard />
   </>;
   if (!layoutKnown) return <div data-look="app" aria-busy="true" className="h-full bg-app" />;
+  const splitScreen = useSplitScreenStore();
   return (
     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
       {/* The team layout counts Skills Finder with the other open dialogs. */}
@@ -706,7 +707,6 @@ function Application() {
     initAnalytics();
   }, []);
   const viewer = useWelcomeViewer();
-  const splitScreen = useSplitScreenStore();
   return (
     <DesktopCapabilitiesProvider>
       <StoreProvider>
