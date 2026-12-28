@@ -1,3 +1,4 @@
+import {BatchProgress} from "@/components/workflows/BatchProgress";
 import {WeeklyResults} from "@/components/workflows/WeeklyResults";
 import { FileText, Laptop, Loader2, Repeat2 } from "lucide-react";
 import { showBotLimit } from "@/lib/bot-limit";
@@ -70,6 +71,7 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
           {t("routines.skippedRuns", { count: routine.skippedRuns })}
           {routine.lastSkippedAt != null && <> · {t("routines.lastSkipped", { date: routineDateTime(routine.lastSkippedAt) })}</>}
         </p>}
+        {routine.prompt?.startsWith("Use only the lead list supplied below.") && <BatchProgress origin={{kind:"routine",routineId:routine.id}}/>}
       </article>;
     })}
   </div>;
