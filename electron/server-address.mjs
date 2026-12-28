@@ -6,6 +6,8 @@ export { tailnetSuffix };
 
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const PAIRING_CODE_LENGTH = 12;
+/** A code on its own is three groups of four. `janes-mbp:8799` has twelve such characters too, but is an address. */
+const CODE_ALONE = /^\w{4}[\s\p{Pd}]*\w{4}[\s\p{Pd}]*\w{4}$/u;
 const PAIRING_CREDENTIAL = /^omb_pair_[A-Za-z0-9_-]{43}$/;
 /** The port `openmausbot serve` and the desktop app listen on. */
 export const DEFAULT_PORT = 8799;
@@ -165,7 +167,7 @@ export function parseServerInput(addressInput, codeInput = "") {
   let text = String(addressInput ?? "").trim();
   if (!text) return { ok: false, problem: "empty" };
   const asCode = readPairingCode(text);
-  if (asCode.kind === "code") return { ok: false, problem: "codeOnly", code: asCode.code };
+  if (asCode.kind === "code" && CODE_ALONE.test(text)) return { ok: false, problem: "codeOnly", code: asCode.code };
   if (asCode.kind === "wrong" && asCode.problem !== "notACode") return { ok: false, problem: asCode.problem };
   if (/[\s\\]/.test(text)) return { ok: false, problem: "notAnAddress" };
   let secret = null;

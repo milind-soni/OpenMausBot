@@ -625,7 +625,7 @@ async function main() {
       result.screens = { firstOpenMs: firstOpen, signInPage: signIn };
     }
     if (only.has("idle")) {
-      const rail = await chrome.newPage({ storage: STORAGE, railBridge: true }, 72, 900);
+      const rail = await chrome.newPage({ storage: STORAGE, railBridge: true }, 520, 40);
       await rail.send("Page.navigate", { url: `${fixture.url}/rail` });
       await sleep(5_000);
       const railMetrics = await rail.metrics();

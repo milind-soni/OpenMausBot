@@ -5,6 +5,8 @@ import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import { createContext, Script } from "node:vm";
 
+import type { ComputerFileTool } from "../packages/phone-protocol/src/computer-file-tools.ts";
+import { redactSecretsInText, redactSecretsKeepingLines } from "../shared/redact.ts";
 import type { ToolCall } from "./mcp-bridge.ts";
 
 /** Size caps only so one call cannot stall a turn. */
@@ -101,7 +103,7 @@ export const HOST_FILE_TOOLS = [
     description: "Make a folder, and any missing folders above it, on this computer.",
     inputSchema: { type: "object", properties: { path: { type: "string", description: "Full path of the folder." } }, required: ["path"], additionalProperties: false },
   },
-] as const;
+] as const satisfies ReadonlyArray<{ name: ComputerFileTool; description: string; inputSchema: object }>;
 
 export const HOST_FILE_TOOL_NAMES: ReadonlySet<string> = new Set(HOST_FILE_TOOLS.map((tool) => tool.name));
 
@@ -187,6 +189,12 @@ function lineRange(args: Record<string, unknown>): { from: number; to: number } 
   return { from, to };
 }
 
+/** Base64 would carry a credential in a text file past every masking of text, and a model can decode it. */
+function holdsCredentialAsText(data: Buffer): boolean {
+  const text = data.toString("utf8");
+  return Buffer.from(text, "utf8").equals(data) && redactSecretsInText(text) !== text;
+}
+
 async function readFile(home: string, args: Record<string, unknown>): Promise<Result> {
   const as = wanted(args.encoding);
   const range = lineRange(args);
@@ -201,13 +209,14 @@ async function readFile(home: string, args: Record<string, unknown>): Promise<Re
   if (!range) {
     const text = as === "base64" ? data.toString("base64") : data.toString("utf8");
     if (as === "utf8" && !Buffer.from(text, "utf8").equals(data)) return refused(`${target} is not plain text. Read it with encoding base64.`);
-    return said(`${target} (${sizeText(data.length)}):\n${text}`);
+    if (as === "base64" && holdsCredentialAsText(data)) return refused(`${target} holds a key or password. Read it with encoding utf8: those parts are hidden there.`);
+    return said(`${target} (${sizeText(data.length)}):\n${as === "utf8" ? redactSecretsKeepingLines(text) : text}`);
   }
   const decoded = data.toString("utf8");
   if (!Buffer.from(decoded, "utf8").equals(data)) return refused(`${target} is not plain text. Read it with encoding base64.`);
   // A leading UTF-8 BOM is a valid byte-order mark, not binary data; leave it out of the first displayed line.
   const text = decoded.startsWith("\uFEFF") ? decoded.slice(1) : decoded;
-  const lines = splitLines(text);
+  const lines = splitLines(redactSecretsKeepingLines(text));
   const total = lines.length;
   if (total === 0) return said(`${target} (lines 1-0 of 0):\n(empty file)`);
   if (range.from > total) return said(`${target} (lines ${total + 1}-${total} of ${total}):\n(end of file: the file has ${total} line${total === 1 ? "" : "s"})`);
@@ -684,6 +693,7 @@ export async function searchText(
   const stat = await fs.stat(target);
   const single = stat.isFile();
   if (!single && !stat.isDirectory()) return refused(`${target} is not an ordinary file or folder.`);
+  if (single && stat.size > HOST_FILE_SEARCH_FILE_LIMIT) return refused(`${target} is ${sizeText(stat.size)}; files up to 2 MB can be searched.`);
   const collected = single
     ? { files: [{ file: target, shown: path.basename(target) }], capped: null }
     : await collectSearchFiles(target, keep ?? (() => true), fileLimit, entryLimit);
@@ -719,6 +729,15 @@ export async function searchText(
       return globals.out;
     };
   }
+  const matching = (fileLines: string[], limit: number): Array<{ index: number; at: number }> => {
+    if (runRegex) return runRegex(fileLines, limit);
+    const found: Array<{ index: number; at: number }> = [];
+    for (let index = 0; index < fileLines.length && found.length < limit; index++) {
+      const at = caseSensitive ? fileLines[index]!.indexOf(pattern) : foldCase(fileLines[index]!).indexOf(needle);
+      if (at >= 0) found.push({ index, at });
+    }
+    return found;
+  };
   const rows: string[] = [];
   let chars = 0;
   let stop: "matches" | "output" | null = null;
@@ -744,18 +763,11 @@ export async function searchText(
     if (data.length > HOST_FILE_SEARCH_FILE_LIMIT || data.includes(0)) continue;
     let text = data.toString("utf8");
     if (text.startsWith("\uFEFF")) text = text.slice(1);
-    const lines = splitLines(text);
-    if (literal) {
-      for (let index = 0; index < lines.length; index++) {
-        const line = lines[index]!;
-        const at = caseSensitive ? line.indexOf(pattern) : foldCase(line).indexOf(needle);
-        if (at < 0) continue;
-        const full = addRow(shown, line, index + 1, at);
-        if (full) { stop = full; break scan; }
-      }
-      continue;
-    }
-    for (const match of runRegex!(lines, most - rows.length + 1)) {
+    // Masking costs far more than matching, so only a file with a match is masked. The masked text is then matched
+    // again: a match that shows only in the original would tell a bot what is in the part hidden from it.
+    if (!matching(splitLines(text), 1).length) continue;
+    const lines = splitLines(redactSecretsKeepingLines(text));
+    for (const match of matching(lines, most - rows.length + 1)) {
       const full = addRow(shown, lines[match.index]!, match.index + 1, match.at);
       if (full) { stop = full; break scan; }
     }
@@ -787,7 +799,7 @@ const RUN = {
   edit_file: editFile,
   search_text: searchText,
   make_folder: makeFolder,
-} as const;
+} as const satisfies Record<ComputerFileTool, (home: string, args: Record<string, unknown>) => Promise<Result>>;
 
 /** The bridge's relay for these tools: null for any other call. Failures come back as the OS worded them. */
 export function hostFileRelay(home: string): (call: ToolCall) => Promise<Result> | null {

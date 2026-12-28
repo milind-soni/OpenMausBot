@@ -102,9 +102,11 @@ export function createAppSettings(deps: AppSettingsDeps) {
   /** The owner's own details (name, email, About you, photo) are read only in the owner's own turn: on a server with
    * members or guests, someone else's bot must not learn them through a read. */
   const hidden = (entry: SettingEntry, turn: Turn) => entry.where === "about-you" && notOwners(turn) !== null;
+  const sharingHint = "Ask a workspace administrator whether computer sharing is available for your device.";
+  const sharedSetting = (entry: SettingEntry, turn: Turn) => entry.id === "computer.sharing" && deps.ownerRefusal?.(turn) === "shared";
   const describe = (entry: SettingEntry, turn: Turn) => ({ id: entry.id, label: entry.label, tier: entry.tier,
-    value: hidden(entry, turn) ? "hidden: only the owner's own conversation can read this" : text(entry.read()), where: placePath(entry.where),
-    ...(entry.tier !== "owner-only" && advancedOnlyPlace(entry.where) ? { inSimple: "set it as usual; never switch modes for it" } : {}) });
+    value: hidden(entry, turn) ? "hidden: only the owner's own conversation can read this" : text(entry.read()), where: sharedSetting(entry, turn) ? sharingHint : placePath(entry.where),
+    ...(!sharedSetting(entry, turn) && entry.tier !== "owner-only" && advancedOnlyPlace(entry.where) ? { inSimple: "set it as usual; never switch modes for it" } : {}) });
   /** Null when the turn is the owner's own; otherwise why not, so the refusal can say what the person can do instead. */
   const notOwners = (turn: Turn): NotOwners | null =>
     deps.guestDriven(turn.threadId) ? "guest" : deps.turnOwner(turn) !== null ? null : (deps.ownerRefusal?.(turn) ?? "unknown");
@@ -177,6 +179,9 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const returnedOwner = (notOwner === "someone-else" || notOwner === "service") && entry.tier === "safe" && entry.where !== "about-you" && entry.id !== "engines"
       && !deps.automated?.(turn) && !deps.connectorThread(bot.id, turn.threadId)?.group && deps.ownerAfterPeer?.(turn);
     if (notOwner && !returnedOwner) {
+      if (sharedSetting(entry, turn)) {
+        return refuse(403, `Bots can't change settings on this server. Nothing changed. ${sharingHint}`);
+      }
       const refused = notOwner === "shared" ? "Bots can't change settings on this server." : "Settings change only in the owner's own conversation.";
       return refuse(403, `${refused} Nothing changed; you may still read settings. ${whyNotOwners(notOwner, placePath(entry.where), entry.where === "bot-settings")}`);
     }
@@ -260,10 +265,15 @@ export function createAppSettings(deps: AppSettingsDeps) {
     return reply(200, { text: cardShownStatus(card, deps.cards.on(body.card)) });
   }
 
+  const sharingQuery = (query: string, turn: Turn) => {
+    const sharing = byId.get("computer.sharing");
+    return sharing && sharedSetting(sharing, turn) && /\b(?:computer[.\s]+sharing|share computer|shared computers)\b/i.test(query);
+  };
+
   /** What the app itself says about a topic: each matching setting's help and where it is, then matching places. */
-  const shippedFor = (query: string): string[] => [
-    ...findSettings(entries, query, ABOUT_SETTINGS).map((entry) => `${entry.label} (${placePath(entry.where)}): ${entry.help}`),
-    ...findPlaces(query, ABOUT_PLACES),
+  const shippedFor = (query: string, turn: Turn): string[] => [
+    ...findSettings(entries, query, ABOUT_SETTINGS).map((entry) => sharedSetting(entry, turn) ? `${entry.label}: ${sharingHint} ${entry.help}` : `${entry.label} (${placePath(entry.where)}): ${entry.help}`),
+    ...(sharingQuery(query, turn) ? [] : findPlaces(query, ABOUT_PLACES)),
   ];
 
   return {
@@ -277,6 +287,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
       }
       if (body.action === "places") {
         const query = typeof body.query === "string" ? body.query.trim() : "";
+        if (sharingQuery(query, turn)) return reply(200, { text: sharingHint });
         const places = query ? findPlaces(query) : [];
         return reply(200, { text: query ? (places.length ? places.join("\n") : `No place in the app matches ${JSON.stringify(query)}. Here is every place:\n${placesList()}`) : placesList() });
       }
@@ -284,7 +295,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
         const entry = typeof body.id === "string" ? byId.get(body.id) : undefined;
         if (!entry) return refuse(404, `No setting with id ${JSON.stringify(body.id ?? null)}. Use action find first.`);
         return reply(200, { text: JSON.stringify({ ...describe(entry, turn), help: entry.help, ...("allowed" in entry ? { allowed: entry.allowed } : {}),
-          change: entry.tier === "owner-only" ? `only the person, in ${placePath(entry.where)}` : entry.tier === "secret" ? "set with no value opens a secure card" : "set applies at once, with Undo on the card" }) });
+          change: sharedSetting(entry, turn) ? sharingHint : entry.tier === "owner-only" ? `only the person, in ${placePath(entry.where)}` : entry.tier === "secret" ? "set with no value opens a secure card" : "set applies at once, with Undo on the card" }) });
       }
       if (body.action === "set") return set(turn, body);
       if (body.action === "show_card") return showCard(turn, body);
@@ -292,7 +303,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
         if (!deps.selfHelp) return refuse(404, `${body.action} is not available on this server.`);
         if (body.action === "doctor") return reply(200, { text: await deps.selfHelp.doctor(turn) });
         const query = typeof body.query === "string" ? body.query : undefined;
-        return reply(200, { text: deps.selfHelp.about(query, query?.trim() ? shippedFor(query) : []) });
+        return reply(200, { text: deps.selfHelp.about(query, query?.trim() ? shippedFor(query, turn) : []) });
       }
       if (typeof body.action === "string" && THEME_ACTIONS.includes(body.action)) return theme(turn, body);
       return refuse(400, `action must be find, get, set, show_card, places, ${THEME_ACTIONS.join(", ")}.`);

@@ -23,7 +23,7 @@ import { decodePng, encodePng } from "./png.ts";
 const enabled = process.env.OMB_UI_E2E === "1" || Boolean(resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env }));
 if (!enabled) console.info("skipping the rail workspaces UI e2e: set OMB_UI_E2E=1 to install the pinned browser");
 
-const MAC = '[data-rail-place="profile:default"]';
+const MAC = '[data-place-tab="profile:default"]';
 const WIDTH = 1280, HEIGHT = 800;
 
 /** One world's helpers: waiting, both pages, the rail's tiles and the window's picture. */
@@ -43,22 +43,19 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
   const page = <T>(expression: string) => get().world.window.evaluate<T>(expression);
   const rail = <T>(expression: string) => get().world.rail!.evaluate<T>(expression);
   const tiles = () => rail<Array<{ id: string; label: string; current: boolean; cloud: boolean; local: boolean }>>(
-    "[...document.querySelectorAll('[data-rail-place]')].map((tile) => ({ id: tile.dataset.railPlace, label: tile.getAttribute('aria-label'), current: tile.getAttribute('aria-current') === 'page', cloud: Boolean(tile.querySelector('[data-rail-cloud]')), local: Boolean(tile.querySelector('[data-rail-local]')) }))");
+    "[...document.querySelectorAll('[data-place-tab]')].map((tile) => ({ id: tile.dataset.placeTab, label: tile.getAttribute('aria-label'), current: tile.getAttribute('aria-current') === 'page', cloud: tile.dataset.placeKind === 'cloud', local: tile.dataset.placeKind === 'computer' && tile.dataset.placeTab !== 'profile:default' }))");
   const onLocal = () => /^https?:/.test(get().world.window.url) && new URL(get().world.window.url).origin === get().world.localOrigin;
-  /** The window as the person sees it: the rail at its left edge beside the page, or, while a sheet of the rail's is open,
-   * the rail's see-through view over the whole window. */
   const picture = async (name: string) => {
     const { world, shots } = get();
     await new Promise((resolve) => setTimeout(resolve, 400));
     await world.rail!.screenshot(join(shots, `${name}-rail.png`));
     await world.window.screenshot(join(shots, `${name}-page.png`));
     const over = decodePng(readFileSync(join(shots, `${name}-rail.png`))), under = decodePng(readFileSync(join(shots, `${name}-page.png`)));
-    const covers = world.railCovers(), width = covers ? under.width : over.width + under.width, height = Math.max(over.height, under.height);
-    writeFileSync(join(shots, `${name}.png`), encodePng(width, height, (x, y) => {
-      const base = covers ? (y < under.height ? under.pixel(x, y) : [255, 255, 255] as [number, number, number])
-        : x < over.width ? [255, 255, 255] as [number, number, number] : y < under.height ? under.pixel(x - over.width, y) : [255, 255, 255] as [number, number, number];
-      if (x >= over.width || y >= over.height) return base;
-      const top = over.pixel(x, y), alpha = over.alpha(x, y) / 255;
+    const offset = world.railCovers() ? 0 : Math.round(80 * over.width / 520);
+    writeFileSync(join(shots, `${name}.png`), encodePng(under.width, under.height, (x, y) => {
+      const base = under.pixel(x, y), atX = x - offset;
+      if (atX < 0 || atX >= over.width || y >= over.height) return base;
+      const top = over.pixel(atX, y), alpha = over.alpha(atX, y) / 255;
       return [0, 1, 2].map((at) => Math.round(top[at]! * alpha + base[at]! * (1 - alpha))) as [number, number, number];
     }));
     for (const part of ["rail", "page"]) rmSync(join(shots, `${name}-${part}.png`), { force: true });
@@ -69,7 +66,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
   /** A right-click on a tile, then its menu as React drew it. */
   const menu = async (id: string) => {
     await until(() => rail<boolean>("!document.querySelector('[data-rail-menu]')"), Boolean, 10_000, "the previous menu to close");
-    await rail(`document.querySelector('[data-rail-place="${id}"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))`);
+    await rail(`document.querySelector('[data-place-tab="${id}"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))`);
     await until(() => rail<boolean>(`Boolean(document.querySelector('[data-rail-menu="${id}"]'))`), Boolean, 10_000, `${id}'s menu`);
   };
   /** Typing as a person does into a field of the rail's page (React's own value setter, then its input event). */
@@ -153,16 +150,14 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
       { id: "profile:default", label: "This computer: a separate place on this computer, with its own bots. The bots on My Cloud stay there.", current: false, cloud: false, local: false },
       { id: cloudEntry, label: expect.stringMatching(/, Cloud$/), current: true, cloud: true, local: false },
     ]);
-    const ring = await rail<{ badge: number; ring: string; tile: number }>(`(() => { const badge = document.querySelector('[data-rail-cloud]'); const tile = badge.parentElement;
-      return { badge: badge.getBoundingClientRect().width, ring: getComputedStyle(badge).borderTopColor, tile: tile.getBoundingClientRect().width }; })()`);
-    expect(ring.badge, "a small circle at the tile's corner").toBeGreaterThanOrEqual(13);
-    expect(ring.badge).toBeLessThan(ring.tile);
+    expect(await rail("document.querySelector('[data-rail-tabs]').getBoundingClientRect().height")).toBe(40);
+    expect(await rail("document.querySelector('[data-rail-place]') === null")).toBe(true);
     await world.theme(false);
     await onCloud();
-    const lightRing = await until(() => rail<string>("getComputedStyle(document.querySelector('[data-rail-cloud]')).borderTopColor"), Boolean, 15_000, "the badge in the light look");
+    const lightInk = await until(() => rail<string>("getComputedStyle(document.querySelector('[data-place-tab]')).color"), Boolean, 15_000, "the tab in the light look");
     await picture("01-rail-cloud-badge-light");
     await world.theme(true);
-    await until(() => rail<string>("getComputedStyle(document.querySelector('[data-rail-cloud]')).borderTopColor"), (color) => color !== lightRing, 15_000, "the badge's ring in the dark look");
+    await until(() => rail<string>("getComputedStyle(document.querySelector('[data-place-tab]')).color"), (color) => color !== lightInk, 15_000, "the tab in the dark look");
     await picture("01-rail-cloud-badge-dark");
     await world.theme(false);
   }, hostTimeout(180_000));
@@ -174,7 +169,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     expect((await bots()).filter((name) => ["Atlas", "Juno"].includes(name)), "none of the Cloud's bots, nor the frozen copy's").toEqual([]);
     expect(await page<string>("fetch('/api/bots', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Scout' }) }).then((response) => response.status)")).toBe(201);
     await picture("02-this-mac-fresh");
-    await click(`[data-rail-place="${cloudEntry}"]`);
+    await click(`[data-place-tab="${cloudEntry}"]`);
     await onCloud();
     expect(world.clean!.profile(), "This Mac's place still runs").toBe("default");
     await click(MAC);
@@ -237,7 +232,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     foldersSeen.clear();
     const steps: Array<[string, string]> = [["profile:default", "Scout"], [cloudEntry, "Atlas"], [work, ""], [cloudEntry, "Atlas"], ["profile:default", "Scout"], [work, ""], ["profile:default", "Scout"]];
     for (const [id, text] of steps) {
-      await click(`[data-rail-place="${id}"]`);
+      await click(`[data-place-tab="${id}"]`);
       await shown(id, text || undefined);
       if (id === work) expect(await bots()).not.toContain("Scout");
     }
@@ -248,7 +243,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
   }, hostTimeout(400_000));
 
   it("a switch while a turn runs: the circle says it opens once the bot finishes, the turn finishes there, and its reply is there on return", async () => {
-    await click(`[data-rail-place="profile:${workId()}"]`);
+    await click(`[data-place-tab="profile:${workId()}"]`);
     await shown(`profile:${workId()}`);
     if (!(await bots()).length) await page("fetch('/api/bots', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Chief', modelSelection: { instanceId: 'claude', model: 'claude-sonnet-5' } }) })");
     await world.window.loadURL(`${world.localOrigin}/`);
@@ -266,19 +261,19 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     await picture("06-switch-waits-for-turn");
     writeFileSync(gate, "");
     await shown("profile:default", "Scout");
-    await click(`[data-rail-place="profile:${workId()}"]`);
+    await click(`[data-place-tab="profile:${workId()}"]`);
     await shown(`profile:${workId()}`);
     await until(() => page<string>("document.body.innerText"), (text) => text.includes("reply to:") && text.includes("Sort the quarterly notes"), 30_000, "the reply, there on return");
     expect(await page<string>("document.body.innerText"), "it finished: never cut short").not.toContain("turn interrupted");
   }, hostTimeout(240_000));
 
   it("two quick clicks on two tiles: only the last opens, and the rail and the window agree", async () => {
-    await rail(`document.querySelector('${MAC}').click(); document.querySelector('[data-rail-place="${cloudEntry}"]').click(); document.querySelector('[data-rail-place="profile:${workId()}"]').click();`);
+    await rail(`document.querySelector('${MAC}').click(); document.querySelector('[data-place-tab="${cloudEntry}"]').click(); document.querySelector('[data-place-tab="profile:${workId()}"]').click();`);
     await shown(`profile:${workId()}`);
     await new Promise((resolve) => setTimeout(resolve, 3_000));
     expect(await current(), JSON.stringify({ list: world.railList(), profile: world.home.profile(), active: world.environments().activeId, url: world.window.url, running: world.running() })).toBe(`profile:${workId()}`);
     expect(world.running()).toBe(profileDir(fx.desktopDataDir, workId()));
-    await rail(`document.querySelector('[data-rail-place="profile:${workId()}"]').click(); document.querySelector('${MAC}').click();`);
+    await rail(`document.querySelector('[data-place-tab="profile:${workId()}"]').click(); document.querySelector('${MAC}').click();`);
     await shown("profile:default", "Scout");
     await new Promise((resolve) => setTimeout(resolve, 3_000));
     expect([await current(), world.running()]).toEqual(["profile:default", profileDir(fx.desktopDataDir, "default")]);
@@ -305,7 +300,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     await click("[data-rail-remove-cancel]");
     await key("rail", "Escape");
     expect(world.registry!.get(id), "Cancel: nothing removed").not.toBeNull();
-    await click(`[data-rail-place="${tile}"]`);
+    await click(`[data-place-tab="${tile}"]`);
     await shown(tile);
     await page("fetch('/api/bots', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Ledger' }) })");
     await menu(tile);
@@ -352,14 +347,14 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     await until(() => page<string>("document.body.innerText"), (text) => text.includes("Scout"), 60_000, "This Mac reloaded");
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     expect(await lineOf(), "closed for good").toBeNull();
-    await click(`[data-rail-place="profile:${work}"]`);
+    await click(`[data-place-tab="profile:${work}"]`);
     await until(lineOf, (text) => Boolean(text?.startsWith("Work starts fresh")), 60_000, "Work's own line, still there");
     await click(MAC);
     await shown("profile:default", "Scout");
     // A workspace removed while the app was closed: My Cloud opens instead, with no dialog, and the next launch doesn't try it again.
     expect(world.profiles!.create({ name: "Spare" }).outcome).toBe("made");
     const spare = world.registry!.list().find((entry) => entry.name === "Spare")!.id;
-    await click(`[data-rail-place="profile:${spare}"]`);
+    await click(`[data-place-tab="profile:${spare}"]`);
     await shown(`profile:${spare}`);
     await world.restartApp(() => { world.registry!.remove(spare); rmSync(profileDir(fx.desktopDataDir, spare), { recursive: true, force: true }); });
     await onCloud();
@@ -369,7 +364,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     expect((await until(() => tiles(), (seen) => seen.length === 3, 30_000, "the rail without Spare")).map((tile) => [tile.id, tile.current]))
       .toEqual([["profile:default", false], [`profile:${work}`, false], [cloudEntry, true]]);
     await picture("10-after-restart-removed");
-    await click(`[data-rail-place="profile:${work}"]`);
+    await click(`[data-place-tab="profile:${work}"]`);
     await shown(`profile:${work}`, "Diary");
   }, hostTimeout(360_000));
 
@@ -463,10 +458,10 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
   }, hostTimeout(240_000));
 
   it("This computer and Work both ways, each as it was; removing the open one goes back to This computer and the rail goes with it", async () => {
-    await click('[data-rail-place="local"]');
+    await click('[data-place-tab="local"]');
     await until(async () => (await bots()).includes("Atlas") && world.running() === fx.desktopDataDir, Boolean, 90_000, "This computer again");
     expect((await tiles()).find((tile) => tile.current)?.id).toBe("local");
-    await click('[data-rail-place="profile:work"]');
+    await click('[data-place-tab="profile:work"]');
     await until(async () => world.running() === profileDir(fx.desktopDataDir, "work") && !(await bots()).includes("Atlas"), Boolean, 90_000, "Work again");
     await menu("profile:work");
     await click("[data-rail-remove-ask]");

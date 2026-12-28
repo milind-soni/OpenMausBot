@@ -23,7 +23,7 @@ import { answeredFiles, savedExtension } from "./app-file-answer.ts";
 import { fetchStagedFile, type StagedFetchFailure, type StagedFetchOptions, type StagedFetchResult } from "./app-file-fetch.ts";
 import type { AppFileOrigins } from "./app-file-origins.ts";
 import { APP_FILES_PART, createAppFileSpace, type DiskReading, type SpaceRefusal } from "./app-file-space.ts";
-import { linksIn, replacedLinks, stagedFileUrl, withheldFileLinks } from "./connector-file-links.ts";
+import { FILE_LINK_WITHHELD, linksIn, replacedLinks, stagedFileUrl, withheldFileLinks } from "./connector-file-links.ts";
 import { INBOX_FOLDER, inboxSenderPart, placeInInbox } from "./host/handoff-inbox.ts";
 
 export interface AppFileLimits {
@@ -79,6 +79,8 @@ export interface AppFileSaveCall {
   app: string | null;
   /** The relay's caller went away. */
   signal?: AbortSignal;
+  /** Absolute proxy deadline for a speech-only batch. Older proxies have no deadline header. */
+  speechDeadline?: number;
   /** The address of the connected-apps service the call went through (loopbackOrigin). */
   service?: string;
   /** Read again when the answer is in: whether the server still saves files here; when not, links are withheld. */
@@ -142,7 +144,7 @@ export const savedNote = (path: string, bytes: number) =>
 
 type NotSaved = StagedFetchFailure | SpaceRefusal | "too-many" | "not-placed";
 
-function failedNote(why: NotSaved, limits: AppFileLimits, reserveBytes: number): string {
+function failedNote(call: AppFileSaveCall, why: NotSaved, limits: AppFileLimits, reserveBytes: number): string {
   const reason = {
     "not-allowed": "its link was not one OpenMausBot fetches",
     refused: "the app's storage refused the download",
@@ -158,19 +160,40 @@ function failedNote(why: NotSaved, limits: AppFileLimits, reserveBytes: number):
     "disk-low": `the disk is nearly full, and OpenMausBot keeps ${gigabytes(reserveBytes)} of it free`,
     "not-placed": "it could not be put in this conversation's folder",
   }[why];
-  return `OpenMausBot did not save this file: ${reason}. The link was not kept. Tell the person which file could not be fetched.`;
+  const note = `OpenMausBot did not save this file: ${reason}. The link was not kept. Tell the person which file could not be fetched.`;
+  return deliveryNote(call, note);
+}
+
+function deliveryNote(call: AppFileSaveCall, note: string): string {
+  return call.speechDeadline === undefined ? note
+    : `Fish Audio returned audio. ${note} Do not regenerate automatically. Another generation may incur a charge.`;
 }
 
 /** Files fetched at once across the server, so repeated calls cannot fill the disk or the network together. */
 function gate(size: number) {
   let running = 0;
-  const waiting: Array<() => void> = [];
-  return async <T>(work: () => Promise<T>): Promise<T> => {
-    if (running >= size) await new Promise<void>((resolve) => waiting.push(resolve));
-    running += 1;
+  const waiting = new Set<() => void>();
+  return async (signal: AbortSignal, work: () => Promise<string>): Promise<string | undefined> => {
+    if (signal.aborted) return;
+    if (running >= size) {
+      const admitted = await new Promise<boolean>((resolve) => {
+        const cancel = () => { waiting.delete(enter); resolve(false); };
+        const enter = () => { signal.removeEventListener("abort", cancel); resolve(true); };
+        waiting.add(enter);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+      if (!admitted) return;
+    } else {
+      running += 1;
+    }
     try { return await work(); } finally {
-      running -= 1;
-      waiting.shift()?.();
+      const next = waiting.values().next().value;
+      if (next) {
+        waiting.delete(next);
+        next();
+      } else {
+        running -= 1;
+      }
     }
   };
 }
@@ -193,51 +216,76 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
   }
 
   async function saveOne(url: URL, mimetype: string, call: AppFileSaveCall, folder: string, signal: AbortSignal, loopbackOrigin: string | null): Promise<string> {
-    return atOnce(async () => {
-      if (signal.aborted) return failedNote("aborted", limits, 0);
+    let placing = false;
+    const pending = atOnce(signal, async () => {
+      if (signal.aborted) return failedNote(call, "aborted", limits, 0);
       // A disk that cannot be read (statfs, a folder listing) is a file that could not be put in place, not a failed call.
       let room: { done(savedBytes: number): void } | undefined, partial: string;
       try {
         const claimed = space.claim(folder);
-        if (!claimed.ok) return failedNote(claimed.why, limits, space.reserveBytes(folder));
+        if (!claimed.ok) return failedNote(call, claimed.why, limits, space.reserveBytes(folder));
         room = claimed;
         partial = join(partialFolder(), `${randomBytes(12).toString("hex")}.part`);
       } catch {
         room?.done(0);
-        return failedNote("not-placed", limits, 0);
+        return failedNote(call, "not-placed", limits, 0);
       }
       let saved = 0;
       try {
         const fetched = await fetchFile(url, partial, { maxBytes: limits.fileBytes, timeoutMs: limits.fileMs, signal, loopbackOrigin });
-        if (!fetched.ok) return failedNote(fetched.why, limits, 0);
+        if (!fetched.ok) return failedNote(call, fetched.why, limits, 0);
+        if (call.speechDeadline !== undefined && signal.aborted) return failedNote(call, "aborted", limits, 0);
         const app = inboxSenderPart(call.app ?? "", "app");
         const name = `${app}-${randomBytes(4).toString("hex")}${savedExtension(url, mimetype, fetched.contentType)}`;
         let landed: string;
         try {
+          placing = true;
           landed = await placeInInbox({ root: folder, fromPart: APP_FILES_PART, assignmentPart: app }, partial, name);
         } catch {
-          return failedNote("not-placed", limits, 0);
+          return failedNote(call, "not-placed", limits, 0);
         }
         const shown = shownPath(landed, deps.platform);
         if (!shown) {
           rmSync(landed, { force: true });
-          return failedNote("not-placed", limits, 0);
+          return failedNote(call, "not-placed", limits, 0);
         }
         saved = fetched.bytes;
         deps.origins?.record(fetched.sha256);
         return savedNote(shown, fetched.bytes);
       } finally {
-        rmSync(partial, { force: true });
-        room?.done(saved);
+        try {
+          rmSync(partial, { force: true });
+        } catch {
+          // The next saver clears abandoned partials on first use.
+        } finally {
+          room.done(saved);
+        }
       }
     });
+    const stopped = () => placing
+      ? "Fish Audio returned audio. The local save is still finishing. Check the conversation inbox before retrying. Do not regenerate automatically. Another generation may incur a charge."
+      : failedNote(call, "aborted", limits, 0);
+    if (call.speechDeadline === undefined) return (await pending) ?? stopped();
+
+    // Only the response has a deadline. The gate owns the partial file and disk reservation until cleanup.
+    let abort!: () => void;
+    const cancelled = new Promise<string>(resolve => {
+      abort = () => resolve(stopped());
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
+    });
+    try {
+      return (await Promise.race([pending, cancelled])) ?? stopped();
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
   }
 
   return {
     /** The answer with each of the provider's file links replaced by the saved file's path, or by a reason it was not
      * saved; any other staged link withheld. */
     async save(bytes: Uint8Array, call: AppFileSaveCall): Promise<Uint8Array> {
-      if (call.still && !call.still()) return withheldFileLinks(bytes);
+      if (call.still && !call.still()) return withheldFileLinks(bytes, undefined, deliveryNote(call, FILE_LINK_WITHHELD));
       const text = new TextDecoder().decode(bytes);
       const loopbackOrigin = loopbackServiceOrigin(call.service);
       const pick = (link: string): URL | null => {
@@ -254,15 +302,18 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
       }
       if (!wanted.size) return withheldFileLinks(bytes);
       const folder = conversationFolder(deps.taskWorkspaces, call.botId, call.threadId);
-      const timedOut = AbortSignal.timeout(limits.callMs);
+      // Leave five seconds for link replacement and returning the batch to the proxy.
+      const remaining = Math.min(limits.callMs, (call.speechDeadline ?? Infinity) - Date.now() - 5_000);
+      const timedOut = remaining > 0 ? AbortSignal.timeout(remaining) : AbortSignal.abort();
       const signal = call.signal ? AbortSignal.any([call.signal, timedOut]) : timedOut;
       const byUrl = new Map<string, string>();
       let count = 0;
       for (const [href, { url, mimetype }] of wanted) {
         count += 1;
-        byUrl.set(href, !folder ? failedNote("not-placed", limits, 0)
-          : count > limits.perCall ? failedNote("too-many", limits, 0)
-          : await saveOne(url, mimetype, call, folder, signal, loopbackOrigin));
+        const note = !folder ? failedNote(call, "not-placed", limits, 0)
+          : count > limits.perCall ? failedNote(call, "too-many", limits, 0)
+          : await saveOne(url, mimetype, call, folder, signal, loopbackOrigin);
+        byUrl.set(href, note);
       }
       // Each place the answer writes one of those links, however it is escaped, gets its note.
       const notes = new Map<string, string>();
