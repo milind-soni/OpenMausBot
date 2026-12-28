@@ -45,3 +45,10 @@ it("binds one recurring job, limits history, rechecks authority after I/O and re
     expect((await call("?routineId=job")).body.workflows).toEqual([]);
   } finally { store.close();rmSync(dir,{recursive:true,force:true}); }
 });
+it("keeps the usage ledger off client-scoped sessions",async()=>{
+  let read=false;
+  const denied=createWorkflowRoutes({tenant:"local",resolve:()=>({scope:{actor:"a",tenant:"local",audience:{kind:"private",personKey:"a"}},canEdit:false,
+    source:{kind:"routine",runs:[]},seesUsage:()=>true}),store:()=>{throw Error("unavailable")}, usage:async()=>{read=true;return []}});
+  await callRoute(denied,{auth:{kind:"loopback",scopes:["client"],companionDevice:"phone"},method:"POST",path:"/api/workflows",body:{origin:{kind:"routine",routineId:"r"}}});
+  expect(read).toBe(false);
+});

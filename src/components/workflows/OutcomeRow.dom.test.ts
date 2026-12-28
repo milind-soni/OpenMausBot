@@ -11,10 +11,12 @@ it("only counts attended review time",()=>{
 
 import {act,createElement} from "react";
 import {createRoot} from "react-dom/client";
-import {afterEach,vi} from "vitest";
+import {afterEach,afterAll,vi} from "vitest";
 import {OutcomeRow} from "./OutcomeRow";
 const api = vi.hoisted(()=>vi.fn());
 vi.mock("@/state/api",()=>({api}));
+vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+afterAll(()=>vi.unstubAllGlobals());
 const origin={kind:"routine",routineId:"job"} as const;
 const result={id:"result",version:1,runId:"today",status:"completed"};
 const view={id:"wf",origin,revision:1,canEdit:true,total:2,results:[result],
@@ -36,6 +38,7 @@ it("rates only the selected completed run and can undo acceptance",async()=>{
   await mount({origin,runId:"today"});
   expect(api).not.toHaveBeenCalled();
   await click("Review result");
+  expect(node.textContent).toContain("Unreviewed");
   expect(node.textContent).not.toContain("$");
   await click("Useful");
   expect(JSON.parse(api.mock.calls[1][1].body)).toMatchObject({expectedRevision:1,input:{resultId:"result",version:1,verdict:"accepted"}});

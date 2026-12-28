@@ -64,11 +64,12 @@ function Review({origin,runId}:Props) {
     <button type="button" className={option} disabled={busy} aria-expanded={open}
       onClick={()=>open?setView(undefined):void send()}>{t(open?"workflow.close":work?"workflow.history":"workflow.review")}</button>
     <span role="status">{busy?t("workflow.saving"):error || (view && !result?t("workflow.expired"):"")}</span>
-    {verdict && <span>{t(verdict==="accepted"?(work?"workflow.approved":"workflow.useful"):verdict==="reversed"?"workflow.reversed":"workflow.changes")}</span>}
-    {view?.canEdit && !work && result?.status==="completed" && (!verdict ? <>
+    {result && (!verdict || (!work && verdict==="reversed")) && <span>{t("workflow.pending")}</span>}
+    {verdict && (work || verdict!=="reversed") && <span>{t(verdict==="accepted"?(work?"workflow.approved":"workflow.useful"):verdict==="reversed"?"workflow.reversed":"workflow.changes")}</span>}
+    {view?.canEdit && !work && result?.status==="completed" && (!verdict || verdict==="reversed" ? <>
       <button type="button" className={option} disabled={busy} onClick={()=>void send("accepted")}>{t("workflow.useful")}</button>
       <button type="button" className={option} disabled={busy} onClick={()=>void send("changes")}>{t("workflow.changes")}</button>
-    </> : verdict==="accepted" && <button type="button" className={option} disabled={busy} onClick={()=>void send("reversed")}>{t("workflow.undo")}</button>)}
+    </> : <button type="button" className={option} disabled={busy} onClick={()=>void send("reversed")}>{t("workflow.undo")}</button>)}
     {summary && view.total>1 && <p className="w-full px-2 pb-1 tabular-nums">{[
       summary.reviewed>0 && t("workflow.first",{count:summary.firstPass,total:summary.reviewed}),
       summary.unreviewed>0 && t("workflow.unreviewed",{count:summary.unreviewed}),

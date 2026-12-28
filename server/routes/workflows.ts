@@ -64,7 +64,8 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       }
       const source = request?.origin ?? deps.store().lookupOrigin(deps.tenant,id!) ?? missing();
       if (!deps.resolve(auth,source)) missing();
-      const rows = await deps.usage();
+      const spend = auth.scopes.includes("admin") && !(auth.kind === "loopback" && auth.companionDevice);
+      const rows = spend && source.kind !== "work" ? await deps.usage() : [];
       // Membership and source visibility can change while the ledger is being read.
       const access = deps.resolve(auth,source) ?? missing();
       const {scope,canEdit} = access;

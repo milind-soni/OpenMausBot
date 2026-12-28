@@ -5,10 +5,10 @@ import { hasHiddenRoutineBots, routineRunVisible, routineVisible, type VisibleSe
 import type { RequestAuth } from "../request-auth.ts";
 import { createWorkflowRoutes, type WorkflowDeps } from "../routes/workflows.ts";
 import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
-import type { Store } from "../store.ts";
+import type { Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { workflowAccess } from "../workflows/access.ts";
-import { reconcile } from "../workflows/outcomes.ts";
+import { reconcile, recordDownstream } from "../workflows/outcomes.ts";
 import { createWorkflowStore, type WorkflowScope } from "../workflows/store.ts";
 
 // A workspace owns a separate data directory. No external tenant selectors.
@@ -34,6 +34,21 @@ export function workflowState(dataDir:string, team:boolean) {
         const scope = {tenant,audience,actor:audience.kind==="private"?audience.personKey:"system"};
         const binding = store.get(scope,String(row.id));
         if (binding) reconcile(store,scope,binding,{kind:"routine",runs:[run],partial:true});
+      }
+    });
+  }
+  function reply(threadId:string, message:Message) {
+    if (!message.replyToId || message.role !== "user" || message.kind !== "text" ||
+        message.peerAsk || message.aside || message.from || message.threadPost) return;
+    project(()=>{
+      const rows=store.db.prepare(`SELECT r.id, w.id workflow, w.audience FROM workflow_results r
+        JOIN workflows w ON w.id=r.workflowId WHERE w.tenant=? AND r.threadId=? AND r.messageId=?
+        AND r.at<=? AND r.at>=?`).all(tenant,threadId,message.replyToId!,message.at,Date.now()-90*86400000);
+      for(const row of rows) {
+        const audience:WorkflowScope["audience"]=JSON.parse(String(row.audience));
+        const scope={tenant,actor:audience.kind==="private"?audience.personKey:"system",audience};
+        const binding=store.get(scope,String(row.workflow));
+        if(binding) recordDownstream(store,scope,binding,{resultId:String(row.id),eventId:message.id,state:"replied",at:message.at});
       }
     });
   }
@@ -88,5 +103,5 @@ export function workflowState(dataDir:string, team:boolean) {
       from:new Date(Date.now()-90*86400000),to:new Date(),
     }).catch(()=>[])});
   }
-  return {forget,emitted,routes};
+  return {forget,emitted,routes,reply,close:store.close};
 }

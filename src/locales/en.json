@@ -1,4 +1,5 @@
 {
+  "workflow.pending": "Unreviewed",
   "workflow.review": "Review result",
   "workflow.history": "Review history",
   "workflow.close": "Close review",

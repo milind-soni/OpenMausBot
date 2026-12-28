@@ -4437,7 +4437,7 @@ const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecrets
     case "sections":
       broadcast({ kind: "sections", sections: store.sections });
       break;
-    case "message":
+    case "message": workflows.reply(change.threadId, change.message);
       broadcast({ kind: "message", threadId: change.threadId, message: pageMessage(change.message) });
       break;
     case "message.patch":

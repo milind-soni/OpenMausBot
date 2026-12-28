@@ -98,6 +98,9 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect([...privacy.bots]).toEqual(["bobs-own"]);
     expect(omittedAsTeamPrivate("workspaces/bobs-own/MEMORY.md", privacy)).toBe(true);
     expect(omittedAsTeamPrivate("person-inbox.json", privacy)).toBe(true);
+    for (const name of ["workflows.sqlite", "workflows.sqlite-wal", "workflows.sqlite-shm", "workflows.sqlite-journal"]) {
+      expect(omittedAsTeamPrivate(name, privacy)).toBe(true);
+    }
     const attachments = teamPrivateAttachments(root, join(root, "messages.db"), privacy);
     expect([...attachments].sort()).toEqual(["bobs.png", "unsent.png"]);
     expect(omittedAsTeamPrivate("attachments/bobs.png", { ...privacy, attachments })).toBe(true);
