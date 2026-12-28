@@ -1,6 +1,6 @@
 // Starts an MCP server whose program is written out in its own start command (`python3 -c "<code>" …`, `node -e
 // "<code>" …`) with that text in a private file instead of on the command line.
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Script } from "node:vm";
@@ -25,11 +25,12 @@ interface InlineProgram {
 const PYTHON = /(?:^|[\\/])python(?:\d+(?:\.\d+)*)?(?:\.exe)?$/i;
 const PYTHON_FLAGS = /^-[bBdEIOPqRsSuv]+$/;
 const PYTHON_CODE = /^-[bBdEIOPqRsSuv]*c$/;
-/** Python 3.14 removes a common indent from `-c` code before running it, and older ones refuse such code. */
-const INDENTED = /^(?:[ \t\f]*\r?\n)*[ \t\f]+[^\s]/;
+/** Code whose treatment under `-c` depends on the version: 3.14 removes a common indent, and older ones refuse it; 3.9
+ * accepts a byte-order mark, and newer ones refuse it. */
+const VERSION_DEPENDENT = /^\ufeff|^(?:[ \t\f]*\r?\n)*[ \t\f]+[^\s]/;
 
 /** Runs under the interpreter's own `-c`, so sys.path, sys.flags, `__main__` and the missing `__file__` are already the
- * program's (3.13 and later also keep the code's lines, for its tracebacks). It imports nothing that a file in the working folder could shadow, and removes the file before the program
+ * program's. It imports nothing that a file in the working folder could shadow, and removes the file before the program
  * runs: a file that is still there means the program never started. */
 const PYTHON_LOADER = `def _omb_start(main):
     import sys
@@ -41,22 +42,7 @@ const PYTHON_LOADER = `def _omb_start(main):
     if hasattr(sys, "orig_argv"):
         sys.orig_argv[-2:] = [code, *args]
     del main["_omb_start"]
-    try:
-        program = compile(code, "<string>", "exec", 0, True)
-        try:
-            sys.modules["linecache"]._register_code(program, code, "<string>")
-        except Exception:
-            pass
-        exec(program, main)
-    except BaseException:
-        hook = sys.excepthook
-        def without_loader(kind, error, trace):
-            sys.excepthook = hook
-            trace = trace.tb_next.tb_next
-            error.__traceback__ = trace
-            hook(kind, error, trace)
-        sys.excepthook = without_loader
-        raise
+    exec(compile(code, "<string>", "exec", 0, True), main)
 _omb_start(globals())`;
 
 const NODE = /(?:^|[\\/])node(?:\.exe)?$/i;
@@ -82,7 +68,7 @@ function pythonProgram(args: readonly string[]): InlineProgram | null {
     const arg = args[i]!;
     if (PYTHON_CODE.test(arg)) {
       const code = args[i + 1];
-      return code === undefined || INDENTED.test(code) ? null : { options: args.slice(0, i + 1), code, args: args.slice(i + 2), loader: PYTHON_LOADER };
+      return code === undefined || VERSION_DEPENDENT.test(code) ? null : { options: args.slice(0, i + 1), code, args: args.slice(i + 2), loader: PYTHON_LOADER };
     }
     if (arg === "-W" || arg === "-X") i++;
     else if (!PYTHON_FLAGS.test(arg) && !/^-[WX]./.test(arg)) return null;
@@ -126,7 +112,11 @@ function removeLeftBehind(): void {
   for (const name of readdirSync(tmpdir())) {
     if (!name.startsWith(FOLDER)) continue;
     const folder = join(tmpdir(), name);
-    try { if (statSync(folder).mtimeMs < cutoff) rmSync(folder, { recursive: true, force: true }); } catch {}
+    try {
+      const found = lstatSync(folder);
+      const ours = found.isDirectory() && (!process.getuid || found.uid === process.getuid());
+      if (ours && found.mtimeMs < cutoff) rmSync(folder, { recursive: true, force: true });
+    } catch {}
   }
 }
 
@@ -155,8 +145,9 @@ export function fileStart({ command, args }: StartCommand): FileStart | null {
       command, args: [...options, loader, written], remove,
       waiting: () => { try { return statSync(written).isFile(); } catch { return false; } },
     };
-  } catch {
+  } catch (error) {
     remove();
+    process.stderr.write(`mcp: a server's program could not be written to a file (${(error as NodeJS.ErrnoException).code ?? "unknown"}), so it is started as configured\n`);
     return null;
   }
 }

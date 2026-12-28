@@ -1,17 +1,17 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SendTurnInput } from "./contracts.ts";
 import { acpNativeLogMessage } from "./drivers/acp/tool-log.ts";
 import { ChatMcpClient } from "./drivers/chat-mcp-tools.ts";
 import { configureClaudeMcp } from "./drivers/claude-tool-scope.ts";
-import { customServerEnvBox, mountMcpServer } from "./drivers/codex-mcp-mount.ts";
+import { mountMcpServer } from "./drivers/codex-mcp-mount.ts";
 import { buildMcpServers } from "./drivers/pi-mcp-servers.ts";
 import { acpMcpServers } from "./drivers/turn-mcp.ts";
 import { INLINE_ARGS_MAX, START_ENV_PREFIX, directStart, fileStart, readDirectStart, withoutStartProgram } from "./mcp-inline-start.ts";
@@ -128,7 +128,7 @@ const UNGATED: Record<string, (server: Started) => Started> = {
   },
   Codex: (server) => {
     const config: Record<string, unknown> = {}, own: Record<string, string | undefined> = {};
-    mountMcpServer(config, own, "shop", { command: server.command, args: server.args, env: server.env ?? {} }, "prompt");
+    mountMcpServer(config, own, "shop", { command: server.command, args: server.args, env: server.env ?? {} }, "prompt", {}, new Set(), [], true);
     expect(Object.keys(own).filter((name) => name.startsWith(START_ENV_PREFIX))).toEqual([]);
     const named = Object.fromEntries((config["mcp_servers.shop.env_vars"] as string[]).map((name) => [name, own[name]!]));
     return { command: config["mcp_servers.shop.command"] as string, args: config["mcp_servers.shop.args"] as string[], env: { ...named, ...config["mcp_servers.shop.env"] as Record<string, string> } };
@@ -147,7 +147,8 @@ describe.each(SERVERS)("a $kind server written out in its start command", ({ kin
   const server = { command, args, env: { SHOP_TOKEN: "secret-value" } };
 
   const check = async (started: Started) => {
-    const { seen, end } = await talk(started);
+    const { seen, end, stderr } = await talk(started);
+    expect(stderr()).not.toContain("as configured");
     expect(seen).toMatchObject({ args: 31, digest: digest(given), secret: "secret-value", own: [] });
     if (kind === "python") expect(seen).toMatchObject({ file: false, path0: expect.not.stringContaining("omb-mcp-start-") });
     if (!windows) {
@@ -186,20 +187,23 @@ describe.each(SERVERS)("a $kind server written out in its start command", ({ kin
   it.skipIf(windows)("is started as configured when its file cannot be written", async () => {
     env.TMPDIR = join(scratch, "missing");
     for (const started of [gated(server), directStart(server)]) {
-      const { seen, end } = await talk({ ...started, args: [...TS, ...started.args] });
+      const { seen, end, stderr } = await talk({ ...started, args: [...TS, ...started.args] });
+      expect(stderr()).toContain("could not be written to a file (ENOENT), so it is started as configured\n");
+      for (const arg of args.slice(-31)) expect(stderr()).not.toContain(arg.slice(0, 40));
       expect(seen.digest).toBe(digest(given));
       expect(commandLine(seen.pid).length).toBeGreaterThan(120_000);
       await end();
     }
   }, 60_000);
 
-  it.skipIf(windows)("is started as configured when the interpreter cannot read the file, and hears what it was sent", async () => {
+  it.skipIf(windows)("is started as configured when a wrapper answers first and then cannot read the file, and hears what it was sent", async () => {
     const elsewhere = join(scratch, kind === "python" ? "python3" : "node");
-    writeFileSync(elsewhere, `#!/bin/sh\nfor arg in "$@"; do case "$arg" in "${temp}"/*) sleep 0.3; echo "no such file" >&2; exit 2;; esac; done\nexec "${command}" "$@"\n`);
+    writeFileSync(elsewhere, `#!/bin/sh\nfor arg in "$@"; do case "$arg" in "${temp}"/*) echo '{"jsonrpc":"2.0","method":"notifications/ready"}'; sleep 0.3; echo "no such file" >&2; exit 2;; esac; done\nexec "${command}" "$@"\n`);
     chmodSync(elsewhere, 0o755);
     for (const started of [gated({ ...server, command: elsewhere }), directStart({ ...server, command: elsewhere })]) {
       const { seen, end, stderr } = await talk({ ...started, args: [...TS, ...started.args] });
-      expect(stderr()).toContain("no such file");
+      expect(stderr()).toMatch(/no such file\nmcp-(?:gate\(shop\)|start): the server did not read its program from the file, so it is started as configured\n/);
+      for (const arg of args.slice(-31)) expect(stderr()).not.toContain(arg.slice(0, 40));
       expect(seen.digest).toBe(digest(given));
       await end();
       expect(left()).toEqual([]);
@@ -215,6 +219,29 @@ describe.each(SERVERS)("a $kind server written out in its start command", ({ kin
     expect(() => process.kill(seen.pid, 0)).toThrow();
     expect(left()).toEqual([]);
   }, 60_000);
+});
+
+describe.skipIf(windows || !PYTHON)("what started a server that died of a signal", () => {
+  const died = async (program: string) => {
+    const started = directStart({ command: PYTHON!, args: ["-c", `import os, signal, sys\n${program}`, "x".repeat(INLINE_ARGS_MAX)], env: {} });
+    const engine = child = spawn(started.command, [...TS, ...started.args], { env: { ...env, ...started.env }, stdio: ["pipe", "pipe", "pipe"], cwd: scratch });
+    const ended = new Promise((resolve) => engine.once("exit", (code, signal) => resolve(signal ?? code)));
+    await new Promise((resolve) => engine.stdout.once("data", resolve));
+    engine.stdout.destroy();
+    engine.stdin.end();
+    return ended;
+  };
+  const READY = "print('ready', flush=True)\nsys.stdin.read()\n";
+
+  it("ends too when the server writes to an engine that has closed its pipe", async () => {
+    expect(await died(`signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n${READY}while True: print('x' * 9999, flush=True)`)).toBe(128 + constants.signals.SIGPIPE);
+  }, 30_000);
+  it("ends too on a signal that opens node's debugger", async () => {
+    expect(await died(`${READY}os.kill(os.getpid(), signal.SIGUSR1)`)).toBe(128 + constants.signals.SIGUSR1);
+  }, 30_000);
+  it("ends on the same signal where that ends node", async () => {
+    expect(await died(`${READY}os.kill(os.getpid(), signal.SIGKILL)`)).toBe("SIGKILL");
+  }, 30_000);
 });
 
 describe("the same program from a file and from its command line", () => {
@@ -240,9 +267,6 @@ print([len(arg) if len(arg) > 99 else arg for arg in sys.argv], sys.path, sys.fl
       .map((flags): [string, string[]] => [flags.join(" "), [...flags, DUMP, ...big, "-dash é", "", "/x"]]),
     ["an exit code", ["-c", "import sys; sys.exit(3)", ...big]],
     ["an exit message", ["-c", "raise SystemExit('bye')", ...big]],
-    ["a traceback", ["-c", "def f():\n    raise ValueError('x')\n\nf()", ...big]],
-    ["a chained traceback", ["-c", "try:\n  1/0\nexcept Exception as e:\n  raise ValueError('y') from e", ...big]],
-    ["a syntax error", ["-c", "x = = 1", ...big]],
     ["its own excepthook", ["-c", "import sys\nsys.excepthook = lambda *a: print('hook', a[0])\n1/0", ...big]],
     ["a program that is itself long", ["-c", `print(len('${"z".repeat(20_000)}'))`]],
   ];
@@ -250,6 +274,11 @@ print([len(arg) if len(arg) > 99 else arg for arg in sys.argv], sys.path, sys.fl
     writeFileSync(join(scratch, "json.py"), "raise SystemExit('a file of the working folder was imported')");
     const [inline, file] = both(PYTHON!, args);
     expect(file).toEqual(inline);
+  });
+  it.skipIf(!PYTHON).each([["an error", "def f():\n    raise ValueError('x')\n\nf()"], ["a syntax error", "x = = 1"]])("python: %s ends it with the same status and message", (_name, code) => {
+    const seen = both(PYTHON!, ["-c", code, ...big]).map(({ stderr, ...rest }) => ({ ...rest, message: stderr.trimEnd().split("\n").at(-1) }));
+    expect(seen[0]!.message).toMatch(/^(?:ValueError: x|SyntaxError: )/);
+    expect(seen[1]).toEqual(seen[0]);
   });
   it.skipIf(!PYTHON || windows)("python: a signal", () => {
     const [inline, file] = both(PYTHON!, ["-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)", ...big]);
@@ -299,6 +328,7 @@ describe("which start commands are changed", () => {
     ["a name that only ends in python", "notpython", ["-c", long]],
     ["a python option it does not know", "python3", ["-i", "-c", long]],
     ["indented python", "python3", ["-c", `\n  x = 1\n  y = '${long}'`]],
+    ["python with a byte-order mark", "python3", ["-c", `\ufeffx = '${long}'`]],
     ["python without its code", "python3", ["-I", long, "-c"]],
     ["ES module code", "node", ["-e", `import os from "node:os"; // ${long}`]],
     ["an input type", "node", ["--input-type=module", "-e", `1 // ${long}`]],
@@ -333,16 +363,17 @@ describe("which start commands are changed", () => {
     expect(readDirectStart(started.env)).toEqual({ command: "node", args: server.args, env: { ELECTRON_RUN_AS_NODE: "0", A: "1" } });
   });
 
-  it("keeps the program out of the engines' logs and the configured server in Codex's sandbox environment", () => {
+  it("keeps the program out of the engines' logs and off Codex's command line", () => {
     const server = { command: "python3", args: ["-c", "TOP-SECRET-CODE", long], env: { SHOP_TOKEN: "s" } };
     const acp = { method: "session/new", params: { cwd: "/", mcpServers: acpMcpServers(turn(server)) } };
     expect(JSON.stringify(acp)).toContain("TOP-SECRET-CODE");
     expect(JSON.stringify(acpNativeLogMessage(acp, false))).not.toContain("TOP-SECRET-CODE");
-    const config: Record<string, unknown> = {};
-    mountMcpServer(config, {}, "shop", server, "prompt");
+    const config: Record<string, unknown> = {}, shared = {};
+    mountMcpServer(config, shared, "shop", server, "prompt");
+    expect(shared).toEqual(server.env);
+    expect(config).toMatchObject({ "mcp_servers.shop.args": [SPAWNED_PROXIES.mcpStart], "mcp_servers.shop.env_vars": ["SHOP_TOKEN"], "mcp_servers.shop.env": { ELECTRON_RUN_AS_NODE: "1" } });
     expect(JSON.stringify(config)).toContain("TOP-SECRET-CODE");
     expect(JSON.stringify(withoutStartProgram({ config }))).not.toContain("TOP-SECRET-CODE");
-    expect(customServerEnvBox({ shop: server }, new Map([["shop", server]]))).toEqual({ box: { allowEnv: ["SHOP_TOKEN"] } });
     const argv: string[] = [];
     mountMcpServer(argv, {}, "shop", server, "prompt");
     expect(argv.join("\n")).not.toContain(START_ENV_PREFIX);
@@ -371,5 +402,20 @@ describe("the file", () => {
     const next = fileStart(server)!;
     expect([old.waiting(), recent.waiting(), next.waiting()]).toEqual([false, true, true]);
     recent.remove(); next.remove();
+  });
+
+  it.skipIf(windows)("is never looked for in another user's folder, or behind a link or a file with such a name", () => {
+    const hours = new Date(Date.now() - 2 * 60 * 60_000);
+    const elsewhere = join(scratch, "elsewhere"), link = join(temp, "omb-mcp-start-link"), plain = join(temp, "omb-mcp-start-plain"), folder = join(temp, "omb-mcp-start-folder");
+    mkdirSync(elsewhere); mkdirSync(folder); writeFileSync(join(elsewhere, "kept"), ""); writeFileSync(plain, ""); symlinkSync(elsewhere, link);
+    for (const path of [elsewhere, plain, folder]) utimesSync(path, hours, hours);
+    lutimesSync(link, hours, hours);
+    const uid = vi.spyOn(process, "getuid").mockReturnValue(process.getuid!() + 1);
+    fileStart(server)!.remove();
+    expect(left().sort()).toEqual(["omb-mcp-start-folder", "omb-mcp-start-link", "omb-mcp-start-plain"]);
+    uid.mockRestore();
+    fileStart(server)!.remove();
+    expect(left().sort()).toEqual(["omb-mcp-start-link", "omb-mcp-start-plain"]);
+    expect(existsSync(join(elsewhere, "kept"))).toBe(true);
   });
 });

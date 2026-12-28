@@ -280,10 +280,13 @@ async function createChildUpstream(
       options.onExit(1);
     });
     started.stderr.pipe(process.stderr);
-    readStdioLines(started.stdout, (line) => { unread = undefined; options.onLine(line); });
+    readStdioLines(started.stdout, (line) => {
+      if (unread && !start?.waiting()) unread = undefined;
+      options.onLine(line);
+    });
     return started;
   };
-  /** What a server started from its file was sent before its first answer, for the second start if it never ran. */
+  /** What a server started from its file was sent before it is known to run, for the second start if it never does. */
   let unread: string[] | undefined = start ? [] : undefined;
   let ended = false;
   let child = launch(start?.args ?? target.args ?? []);
@@ -319,6 +322,7 @@ async function createChildUpstream(
       const neverRan = start.waiting();
       start.remove();
       if (!neverRan || stopping) return exited(code, signal);
+      process.stderr.write(`mcp-gate(${options.name}): the server did not read its program from the file, so it is started as configured\n`);
       child = launch(target.args ?? []);
       child.on("exit", exited);
       for (const line of unread ?? []) child.stdin.write(`${line}\n`);
