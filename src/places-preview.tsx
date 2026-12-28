@@ -15,7 +15,6 @@ import type { RailPlace, RailState } from "@/lib/places";
 import type { SystemResources } from "@/lib/system-resources";
 import type { OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "@/lib/places-together";
 import { BotAvatar } from "@/components/Avatar";
-import { PlacesRail } from "@/components/PlacesRail";
 import { Sidebar } from "@/components/Sidebar";
 import { loadLocale } from "@/lib/i18n";
 import { setAdvancedMode } from "@/lib/interface-mode";
@@ -153,7 +152,6 @@ function Gallery() {
   return (
     <StoreContext.Provider value={value as never}>
       <div className="flex h-dvh w-full overflow-hidden bg-app text-ink" data-preview-covered={covered || undefined} style={width ? { width } : undefined}>
-        {!covered && <div className="relative flex w-[44px] shrink-0 flex-col items-center border-e border-hairline/60 bg-sidebar pt-3 max-sm:hidden"><PlacesRail chrome /></div>}
         <div className={icons ? "flex h-full shrink-0" : "flex h-full w-[280px] shrink-0 max-sm:w-full"}><Sidebar open onClose={() => {}} collapseToIcons={icons} /></div>
         <main className="relative flex min-w-0 flex-1 flex-col bg-canvas max-sm:hidden">
           {selected && <div className="flex h-[50px] shrink-0 items-center gap-2 px-4"><BotAvatar bot={selected} size={24} /><span className="truncate text-[14px] font-medium text-ink">{selected.name}</span></div>}

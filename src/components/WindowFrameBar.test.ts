@@ -22,7 +22,7 @@ const fixture = vi.hoisted(() => ({
   tabs: false,
   tabsRoom: vi.fn(),
 }));
-vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => fixture.rail, setChromeRailHidden: () => {}, sayFrameDrawn: fixture.frameDrawn,
+vi.mock("@/lib/chrome-rail", () => ({ sayFrameDrawn: fixture.frameDrawn,
   railTabsSupported: () => fixture.tabs, useTabsRoom: (on: boolean) => { fixture.tabsRoom(on); return { current: null }; } }));
 vi.mock("@/lib/updater", () => ({ useUpdaterState: () => fixture.update }));
 vi.mock("@/lib/place-look", () => ({ usePlaceLook: () => fixture.look }));
@@ -51,7 +51,6 @@ beforeEach(() => {
   document.body.append(host);
   fixture.windowChrome = "mac-inset";
   fixture.windowFrame = undefined;
-  fixture.rail = { available: true, hidden: false };
   fixture.update = null;
   fixture.config = {};
   fixture.look = null;
@@ -82,20 +81,13 @@ describe("the window frame's top bar", () => {
     expect(bar()!.hasAttribute("data-window-drag"), "the drag region every header marks (window-drag-regions.test.ts)").toBe(true);
     expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-20");
     const buttons = [...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
-    expect(buttons, "the rail's button, then Back and Forward and the app's settings; no update while there is none").toEqual(["Hide your computers", "Back", "Forward", "Settings"]);
-    expect(bar()!.querySelector("[data-rail-toggle]")!.className).toContain("size-[22px]");
-  });
-
-  it("leaves the rail's button to Simple's sidebar while its corner is on screen", async () => {
-    await mount(createElement(WindowFrameBar, { railInSidebar: true }));
+    expect(buttons, "Back and Forward and the app's settings; no update while there is none").toEqual(["Back", "Forward", "Settings"]);
     expect(bar()!.querySelector("[data-rail-toggle]")).toBeNull();
-    expect([...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")), "Back and Forward stay: the sidebar shows its own only when there is no frame bar").toEqual(["Back", "Forward", "Settings"]);
   });
 
-  it("spans the window under its rail, so the place it names sits in the window's middle with equal sides", async () => {
+  it("spans the window, so the place it names sits in the window's middle with equal sides", async () => {
     await mount(createElement(WindowFrameBar));
     const classes = bar()!.className.split(" ");
-    expect(classes, "out under the rail, as far as the page moved").toContain("ml-[calc(-1*var(--rail-beside,0px))]");
     expect(classes, "three columns: the two sides share what is left equally and never shrink below their buttons; the middle gives way first")
       .toContain("grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]");
     expect([...bar()!.children].map((child) => child.getAttribute("data-frame-bar-start") !== null ? "start" : child.hasAttribute("data-window-place") ? "place" : "end"))
@@ -170,7 +162,7 @@ describe("the window frame's top bar", () => {
   it("leaves the caption buttons the right end on Windows, and draws nothing where the window has its own title bar", async () => {
     fixture.windowChrome = "win-caption";
     await mount(createElement(WindowFrameBar));
-    expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-[calc(var(--rail-beside,0px)+8px)]");
+    expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-2");
     expect(host.querySelector("[data-frame-bar-end]")!.className).toContain("pr-[140px]");
     await act(async () => root!.unmount());
     fixture.windowChrome = "native";
@@ -214,7 +206,7 @@ describe("the window frame's top bar", () => {
     expect(bell().className.split(" ")).toEqual(expect.arrayContaining(["size-[22px]", "relative"]));
     expect(bell().getAttribute("aria-pressed")).toBe("false");
     const order = [...bar()!.querySelectorAll("button")].map((button) => button.hasAttribute("data-notification-bell") ? "bell" : button.getAttribute("aria-label"));
-    expect(order, "right before Settings, at the right end").toEqual(["Hide your computers", "Back", "Forward", "bell", "Settings"]);
+    expect(order, "right before Settings, at the right end").toEqual(["Back", "Forward", "bell", "Settings"]);
     await act(async () => bell().click());
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleNotifications" });
     fixture.notificationsOpen = true;
@@ -238,7 +230,7 @@ describe("the window frame's top bar", () => {
     expect(arrow().querySelector("svg")!.getAttribute("class"), "it pulses while it downloads").toContain("animate-pulse");
     expect(host.querySelector("aside")!.innerHTML, "one update button in a framed window").toBe("");
     const order = [...bar()!.querySelectorAll("button")].map((button) => button.hasAttribute("data-update-indicator") ? "update" : button.getAttribute("aria-label"));
-    expect(order, "before Settings, at the right end").toEqual(["Hide your computers", "Back", "Forward", "update", "Settings"]);
+    expect(order, "before Settings, at the right end").toEqual(["Back", "Forward", "update", "Settings"]);
     fixture.update = { status: "downloaded", version: "0.1.136" };
     await act(async () => root!.render(createElement(WindowFrameBar)));
     expect(arrow().getAttribute("aria-label")).toContain("0.1.136");

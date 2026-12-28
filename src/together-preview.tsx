@@ -14,7 +14,6 @@ import type { CloudAccountState } from "../electron/cloud-account.mjs";
 import type { CloudOffer } from "../electron/cloud-home.mjs";
 import type { RailState } from "../electron/cloud-rail.mjs";
 import type { BotHome, PlaceBotRow, PlacesTogetherState } from "../electron/places-together.mjs";
-import { PlacesRail } from "@/components/PlacesRail";
 import { Sidebar } from "@/components/Sidebar";
 import { TogetherNotice } from "@/components/TogetherNotice";
 import { WhatsNewPopup } from "@/components/whats-new/WhatsNewPopup";
@@ -134,7 +133,6 @@ function Gallery() {
   return (
     <StoreContext.Provider value={value}>
       <div className="flex h-dvh w-full overflow-hidden bg-app text-ink" data-preview={view}>
-        <div className="relative flex w-[44px] shrink-0 flex-col items-center border-e border-hairline/60 bg-sidebar pt-3 max-sm:hidden"><PlacesRail chrome /></div>
         <div className="flex h-full w-[280px] shrink-0 max-sm:w-full"><Sidebar open onClose={() => {}} /></div>
         <div className="min-w-0 flex-1 bg-canvas max-sm:hidden" />
         {view.startsWith("notice") && <TogetherNotice onClose={() => {}} />}
