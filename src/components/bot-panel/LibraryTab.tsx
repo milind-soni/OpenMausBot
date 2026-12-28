@@ -10,6 +10,7 @@ import { AttachedFileChip } from "../AttachmentPreview";
 import { Card, CardLabel, NavRow, panelTabStackCls } from "./rows";
 import { useStoreDispatch } from "@/state/store-select";
 import { LibraryThumbnail } from "./LibraryThumbnail";
+import { askForPage } from "@/lib/open-page";
 import { allLibraryItems, libraryItems, threadLabel } from "./library-items";
 import { useBotLibrary } from "./use-bot-library";
 import { useLeftOutOf } from "@/state/use-left-out-threads";
@@ -82,7 +83,7 @@ export function LibraryTab({ bot, onOpened }: { bot: Bot; onOpened?: () => void 
             {shown("apps", apps).map((app) => {
               const label = threadLabel(bot, app.threadId, showThreads);
               return <NavRow key={`${app.threadId}:${app.messageId}`} data-panel-row="app" icon={AppWindow} title={<span className="block truncate">{app.title}</span>}
-                hint={label && <span className="block truncate">{label}</span>} onClick={() => showInChat(app.threadId, app.messageId)} />;
+                hint={label && <span className="block truncate">{label}</span>} onClick={() => { askForPage(app.threadId, app.messageId); showInChat(app.threadId, app.messageId); }} />;
             })}
           </Card>
           {more("apps", apps)}

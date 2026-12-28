@@ -2,6 +2,7 @@
 // (`<?xml …?>`, `<![CDATA[…]>`) and the app's own doctype are stripped first; the rest follows the meta,
 // which already sits in the head the parser opened for it.
 import type { AppCan, AppConnectorUse, AppDocument, AppToolDefinition, AppToolResult, AppUse } from "../app.ts";
+import { APP_CANVAS_SOURCE } from "./canvas.ts";
 import { BOT_HTML_CSP, BOT_HTML_NETWORK, folderPageCsp, folderPageNetwork, mcpAppCsp } from "./csp.ts";
 import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE, APP_THEME_STYLE, PUBLISHED_PAGE_NO_BOT } from "./helper.ts";
 import { jsxPageHtml } from "./jsx-page.ts";
@@ -34,7 +35,7 @@ export function stripDocumentPreamble(html: string): string {
 export function buildSrcdoc(input: { html: string; csp: string; botHelper?: boolean; room?: boolean; base?: string }): string {
   const head = `${CSP_META_PREFIX}${escapeAttribute(input.csp)}">`;
   const source = input.room ? APP_ROOM_HELPER_SOURCE : APP_HELPER_SOURCE;
-  const helper = input.botHelper ? `<style>${APP_THEME_STYLE}</style><script>${source}</script><script>${APP_POINT_SOURCE}</script>` : "";
+  const helper = input.botHelper ? `<style>${APP_THEME_STYLE}</style><script>${source}</script><script>${APP_POINT_SOURCE}</script><script>${APP_CANVAS_SOURCE}</script>` : "";
   const base = input.base ? `<base href="${escapeAttribute(input.base)}">` : "";
   return `${head}${base}${helper}${stripDocumentPreamble(input.html)}`;
 }

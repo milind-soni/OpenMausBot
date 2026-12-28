@@ -99,6 +99,15 @@ export interface AppDoneState {
   at: number;
 }
 
+/** What the person changed by hand in a bot's page, kept until their next message tells its bot. */
+export interface AppEditsState {
+  /** The version the edits made. */
+  rev: number;
+  at: number;
+  /** One line for each layer changed, in the page's own words. */
+  changes: string[];
+}
+
 export interface AppMcpRef {
   /** the mount name in config.json mcpServers */
   server: string;
@@ -153,6 +162,8 @@ export interface AppPayload {
   /** The latest ui/update-model-context, delivered with the person's next
    * message in this thread. */
   context?: AppContextState;
+  /** Bot HTML the person edited by hand since the bot last heard from them. */
+  edits?: AppEditsState;
   done?: AppDoneState;
   /** Why the document could not be stored or read when the row was written
    * (`too-large`, or an MCP server that was signed out or unreachable). The
@@ -260,6 +271,8 @@ export interface ShowHtmlInput {
 
 export interface UpdateHtmlInput {
   appId: string;
+  /** `html` holds only the designs (data-artboard) that are new or changed. */
+  add?: boolean;
   html?: string;
   jsx?: string;
   path?: string;
@@ -497,6 +510,11 @@ export function parseUpdateHtmlInput(input: unknown): AppInputResult<UpdateHtmlI
   const page = checkPage(input);
   if (!page.ok) return page;
   const out: UpdateHtmlInput = { appId: input.app_id.trim(), ...page.value };
+  if (input.add !== undefined && input.add !== null) {
+    if (typeof input.add !== "boolean") return { ok: false, error: "add: must be true or false." };
+    if (input.add && out.html === undefined) return { ok: false, error: "add: only works with html." };
+    if (input.add) out.add = true;
+  }
   const frameless = checkFrameless(input.frameless);
   if (!frameless.ok) return frameless;
   if (frameless.value !== undefined) out.frameless = frameless.value;

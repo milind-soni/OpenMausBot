@@ -57,10 +57,12 @@ export interface PointedElement extends PointedPart {
   rev: number;
   /** What the person wrote about this part; absent when they wrote nothing. */
   note?: string;
+  /** An artboard the person chose to have built: its HTML as they see it. */
+  design?: string;
 }
 
 export type PointSelectionState = "none" | "ready" | "too-long";
-export type PointEvent = { kind: "pointed"; part: PointedPart } | { kind: "ended" } | { kind: "selection"; state: PointSelectionState };
+export type PointEvent = { kind: "pointed"; part: PointedPart; at?: { x: number; y: number } } | { kind: "ended" } | { kind: "selection"; state: PointSelectionState };
 export type PointMark = string | { selector: string; range: PointRange };
 
 export function pointMessage(on: boolean): { jsonrpc: "2.0"; method: string; params: { on: boolean } } {
@@ -114,6 +116,14 @@ export function readPointEvent(event: { source: unknown; data: unknown }, frame:
     return { kind: "selection", state: params.state };
   }
   if (data.method !== POINTED_METHOD) return null;
+  const part = readPart(params);
+  const at = isRecord(params.at) && Number.isFinite(params.at.x) && Number.isFinite(params.at.y) ? { x: params.at.x as number, y: params.at.y as number } : null;
+  return part && { kind: "pointed", part, ...(at ? { at } : {}) };
+}
+
+/** One part as a page describes it, every field clipped; null when it is malformed. */
+export function readPart(params: unknown): PointedPart | null {
+  if (!isRecord(params)) return null;
   const tag = typeof params.tag === "string" && params.tag.length <= 41 ? params.tag.toLowerCase() : "";
   if (!TAG.test(tag)) return null;
   const role = typeof params.role === "string" && ROLE.test(params.role) ? params.role : "";
@@ -129,7 +139,7 @@ export function readPointEvent(event: { source: unknown; data: unknown }, frame:
   }
   const text = clipped(params.text, range ? POINT_LIMITS.selection : POINT_LIMITS.text);
   if (!selector || (range && !text)) return null;
-  return { kind: "pointed", part: { tag, role, text, selector, html: clipped(params.html, POINT_LIMITS.html), ...(range ? { range } : {}) } };
+  return { tag, role, text, selector, html: clipped(params.html, POINT_LIMITS.html), ...(range ? { range } : {}) };
 }
 
 /** The chip's words: the part's own text, quoted; null when it has none, so the caller says "a part of the page". */
@@ -356,9 +366,13 @@ export const APP_POINT_SOURCE = `(function () {
   };
   var redrawing = false;
   var redraw = function () {
-    if (!marks.length || redrawing) return;
+    if ((!marks.length && !current) || redrawing) return;
     redrawing = true;
-    requestAnimationFrame(function () { redrawing = false; drawMarks(); });
+    requestAnimationFrame(function () {
+      redrawing = false;
+      if (marks.length) drawMarks();
+      if (on && current && current.isConnected) place(current);
+    });
   };
   window.addEventListener("scroll", redraw, true);
   window.addEventListener("resize", redraw);
@@ -469,7 +483,9 @@ export const APP_POINT_SOURCE = `(function () {
     // A hovered part the page has since removed is not on screen any more, so it is not what the person picked.
     var element = pickable(event.target) || (current && current.isConnected ? current : null);
     if (!element) return;
-    post("${POINTED_METHOD}", describe(element));
+    var part = describe(element);
+    part.at = { x: event.clientX, y: event.clientY };
+    post("${POINTED_METHOD}", part);
   }, true);
   window.addEventListener("keydown", function (event) {
     if (!on) return;

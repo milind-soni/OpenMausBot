@@ -144,6 +144,10 @@ export class EventBus {
       this.steps.output(raw);
       return;
     }
+    if (raw.type === "page.draft") {
+      this.deliver(raw);
+      return;
+    }
     const event = this.steps.observe(raw, isTerminalEvent(raw));
     if (STATUS_LINE_EVENTS.has(event.type) || isTerminalEvent(event)) this.progress.supersede(event.threadId, isTerminalEvent(event));
     const pending = this.pendingText.get(event.threadId);

@@ -14,6 +14,7 @@ import type { ModelSelection } from "../contracts.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { Store } from "../store.ts";
+import { DESIGN_LIMITS } from "../../shared/app-frame/design.ts";
 import { createChatAppRoutes, type ChatAppRouteDeps, type McpRpcRequest } from "./chat-apps.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -133,6 +134,41 @@ describe("GET /api/threads/:threadId/messages/:messageId/app/download", () => {
     expect((await get(path(bot.threadId, mcpRow()))).status).toBe(409);
     expect((await get(path(other.threadId, id))).status).toBe(404);
     expect((await get(`${path(bot.threadId, id)}?rev=x`)).status).toBe(400);
+  });
+});
+
+describe("POST /api/threads/:threadId/messages/:messageId/app/edit", () => {
+  const edit = (base: string, threadId: string, id: string, body: unknown, session?: string) => fetch(`${base}/api/threads/${threadId}/messages/${id}/app/edit`, {
+    method: "POST", headers: { "content-type": "application/json", ...(session ? { "x-session": session } : {}) }, body: JSON.stringify(body),
+  }).then(async (response) => ({ status: response.status, body: await response.json() as Record<string, any> }));
+  const EDITED = { rev: 0, html: "<p>Hello there</p>", changes: ["<p>: text"] };
+
+  it("saves the person's edits as the page's next version", async () => {
+    const { bot, get, page, base } = await fixture();
+    const id = page();
+    expect(await edit(base, bot.threadId, id, EDITED)).toEqual({ status: 200, body: { ok: true, rev: 1 } });
+    const now = await get(`/api/threads/${bot.threadId}/messages/${id}/app`);
+    expect(now.body.rev).toBe(1);
+    expect(now.body.srcdoc).toContain("<p>Hello there</p>");
+    expect((await get(`/api/threads/${bot.threadId}/messages/${id}/app?rev=0`)).body.srcdoc).toContain("<p>Hello</p>");
+  });
+
+  it("refuses a room, an MCP app, a page too large, a malformed body and anyone who may not act for the bot", async () => {
+    const { bot, room, page, mcpRow, base } = await fixture({
+      threadVisible: (auth) => auth.kind !== "session" || auth.session.id !== "stranger",
+      threadRefusal: (auth) => (auth.kind === "session" && auth.session.id === "guest" ? "Not yours." : null),
+      connectors: { mayAct: (auth: { kind: string; session?: { id: string } }) => auth.session?.id !== "reader" } as never,
+    });
+    const id = page();
+    const status = async (...args: Parameters<typeof edit>) => (await edit(...args)).status;
+    expect(await status(base, room().threadId, id, EDITED)).toBe(409);
+    expect(await status(base, bot.threadId, mcpRow(), EDITED)).toBe(409);
+    expect(await status(base, bot.threadId, id, { ...EDITED, html: "x".repeat(DESIGN_LIMITS.pageBytes + 1) })).toBe(413);
+    for (const bad of [{}, { ...EDITED, rev: -1 }, { ...EDITED, changes: "a" }, { ...EDITED, title: "New" }]) expect(await status(base, bot.threadId, id, bad)).toBe(400);
+    expect(await status(base, bot.threadId, id, EDITED, "stranger")).toBe(404);
+    expect(await status(base, bot.threadId, id, EDITED, "guest")).toBe(403);
+    expect(await status(base, bot.threadId, id, EDITED, "reader")).toBe(403);
+    expect(await status(base, "nope", id, EDITED)).toBe(404);
   });
 });
 

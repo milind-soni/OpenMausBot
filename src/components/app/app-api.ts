@@ -119,6 +119,17 @@ export async function sendAppMessage(args: { botId: string; threadId: string; me
   }
 }
 
+/** The person's own edits of a page, as its next version; `amend` is the version the last save of this sitting made.
+ * Rejects with the server's sentence. */
+export async function savePageEdits(args: { threadId: string; messageId: string; rev: number; amend?: number; html: string; changes: string[] }): Promise<{ rev: number }> {
+  const { threadId, messageId, ...body } = args;
+  try {
+    return await api<{ rev: number }>(`${appDocumentPath(threadId, messageId)}/edit`, { method: "POST", body: JSON.stringify(body) });
+  } catch (error) {
+    throw new Error(error instanceof ApiError ? error.message : t("app.strip.offline"));
+  }
+}
+
 export type PagePublishOutcome = { ok: true; card: PublishedPageCard } | { ok: false; error: string; card?: PublishedPageCard };
 
 /** Publishes the version on screen to a public link, or one only the owner's signed-in devices can open, the same link

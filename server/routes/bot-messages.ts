@@ -65,7 +65,7 @@ type Behavior = "allow" | "deny" | "answer";
 
 export interface BotMessageRouteDeps extends RequestAnswers {
   ownsPointUpload?(auth: RequestAuth, name: string): boolean;
-  pointEnabled?(): boolean;
+  pointEnabled?(): boolean; pageContext?(threadId: string): ReturnType<typeof appContextBlock>;
   admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
   ownCloudSpeech?: import("../own-cloud-speech.ts").OwnCloudSpeech;
   speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
@@ -345,7 +345,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const slot = appSent ? appMessageRate.reserve(`${threadId}:${appSent.messageId}`, sendId) : null;
       if (appSent && !slot) return json(res, 429, { error: "This app has sent too many messages. Wait a while, or type your message." });
       // A relay is not the person at this screen: it never carries what their apps last showed.
-      const appContext = guarded || retried ? null : appContextBlock(store, threadId);
+      const appContext = guarded || retried ? null : (deps.pageContext ?? ((thread: string) => appContextBlock(store, thread)))(threadId);
       const context = `${appContext?.block ?? ""}${openPage ?? ""}${pointed?.block ?? ""}${browserPage?.block ?? ""}`;
       const app = context || appSent || pointed
         ? {

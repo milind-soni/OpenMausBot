@@ -126,7 +126,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hookMatches, type FakeHookEvent } from "./claude-hook-matcher.ts";
 import { afterReplayHistory, runRoomHandoffAgent } from "./room-handoff-agent.ts";
-import { playStreamScript, streamScript } from "./stream-script.ts";
+import { playStreamScript, streamChunks, streamScript } from "./stream-script.ts";
 
 const mode = process.env.FAKE_CLAUDE_MODE ?? "happy";
 const streamCadence = (() => {
@@ -199,7 +199,8 @@ const scriptedReplies = (() => {
   }
 })();
 type ScriptedHold = true | "busy" | "idle" | "network";
-type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold; release?: string };
+type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold; release?: string;
+  /** Send the input this many characters every `everyMs`, under the name the CLI gives an MCP tool. */ chars?: number; everyMs?: number };
 const HOLDS = new Set<unknown>([true, "busy", "idle", "network"]);
 const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
   if (raw === undefined) return null;
@@ -207,7 +208,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
     return parsed
-      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown; release?: unknown } => typeof call?.name === "string")
+      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown; release?: unknown; chars?: unknown; everyMs?: unknown } => typeof call?.name === "string")
       .map((call) => ({
         name: call.name,
         ...(typeof call.id === "string" ? { id: call.id } : {}),
@@ -215,6 +216,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
         ok: call.ok !== false,
         output: call.output,
         ...(typeof call.server === "string" ? { server: call.server } : {}),
+        ...(typeof call.chars === "number" && call.chars > 0 ? { chars: call.chars, everyMs: Number(call.everyMs) || 50 } : {}),
         ...(HOLDS.has(call.hold) ? { hold: call.hold as ScriptedHold, ...(typeof call.release === "string" ? { release: call.release } : {}) } : {}),
       }));
   } catch {
@@ -1029,35 +1031,44 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
     if (!call) return done();
     const id = call.id ?? `tu-${process.pid}-${++toolUseCount}`;
     event({ type: "message_start", message: { id: `msg-${id}`, usage } });
-    event({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name: call.name, input: {} } });
-    event({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(call.input) } });
-    event({ type: "content_block_stop", index: 0 });
-    out({ type: "assistant", message: { id: `msg-${id}`, content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
-    event({ type: "message_stop" });
+    const name = call.chars && call.server ? `mcp__${call.server}__${call.name}` : call.name;
+    event({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name, input: {} } });
+    const pieces = streamChunks(JSON.stringify(call.input), call.chars ?? Infinity);
+    const write = () => {
+      event({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: pieces.shift() ?? "" } });
+      if (pieces.length) return void setTimeout(write, call.everyMs);
+      event({ type: "content_block_stop", index: 0 });
+      out({ type: "assistant", message: { id: `msg-${id}`, content: [{ type: "tool_use", id, name, input: call.input }], usage } });
+      event({ type: "message_stop" });
+      run();
+    };
     const answer = () => {
       const reply = call.server ? mcpToolCall(call.server, call.name, call.input) : { ok: call.ok, content: call.output ?? "" };
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !reply.ok, content: reply.content }] } });
       // A model takes a moment to write its next call; back-to-back frames would only test the coalescing.
       setTimeout(() => next(index + 1), 600);
     };
-    if (!call.hold) return answer();
-    const standIn: ChildProcess | null = call.hold === true ? null : spawn(process.execPath, ["-e", STAND_INS[call.hold]], { stdio: "ignore" });
-    if (standIn) standIns.add(standIn);
-    const startedAt = Date.now();
-    let beats = 0;
-    const poll = setInterval(() => {
-      const elapsed = Date.now() - startedAt;
-      if (elapsed >= (beats + 1) * progressMs) {
-        out({ type: "tool_progress", tool_use_id: `${id}-heartbeat-${beats}`, tool_name: call.name, parent_tool_use_id: id,
-          elapsed_time_seconds: Math.round(elapsed / 1000), heartbeat: true });
-        beats += 1;
-      }
-      const release = call.release ?? process.env.FAKE_CLAUDE_RELEASE;
-      if (!release || !existsSync(release)) return;
-      clearInterval(poll);
-      standIn?.kill();
-      answer();
-    }, 100);
+    const run = () => {
+      if (!call.hold) return answer();
+      const standIn: ChildProcess | null = call.hold === true ? null : spawn(process.execPath, ["-e", STAND_INS[call.hold]], { stdio: "ignore" });
+      if (standIn) standIns.add(standIn);
+      const startedAt = Date.now();
+      let beats = 0;
+      const poll = setInterval(() => {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed >= (beats + 1) * progressMs) {
+          out({ type: "tool_progress", tool_use_id: `${id}-heartbeat-${beats}`, tool_name: call.name, parent_tool_use_id: id,
+            elapsed_time_seconds: Math.round(elapsed / 1000), heartbeat: true });
+          beats += 1;
+        }
+        const release = call.release ?? process.env.FAKE_CLAUDE_RELEASE;
+        if (!release || !existsSync(release)) return;
+        clearInterval(poll);
+        standIn?.kill();
+        answer();
+      }, 100);
+    };
+    write();
   };
   next(0);
 };
@@ -1537,7 +1548,7 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
     return;
   }
   const scriptedToolCalls = turnToolCalls(markerText(steeredText(prompt)));
-  if (scriptedToolCalls?.some((call) => call.hold)) {
+  if (scriptedToolCalls?.some((call) => call.hold || call.chars)) {
     playHeldCalls(scriptedToolCalls, usage, () => {
       for (const text of replyParts) out({ type: "assistant", message: { content: [{ type: "text", text }], usage } });
       finish();

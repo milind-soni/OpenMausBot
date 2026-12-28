@@ -5,7 +5,7 @@ import { expandTurnCommand, isTurnCommand } from "./turn-commands.ts";
 
 describe("commands that start a turn of their own", () => {
   it("knows the app's commands from ordinary words", () => {
-    for (const text of ["/swarm two parts", "/burst two parts", "/setup", " /setup my inbox", SAVE_RUN_AS_SKILL_LINE]) expect(isTurnCommand(text), text).toBe(true);
+    for (const text of ["/swarm two parts", "/burst two parts", "/setup", " /setup my inbox", "/design", "/design a login screen", SAVE_RUN_AS_SKILL_LINE]) expect(isTurnCommand(text), text).toBe(true);
     for (const text of ["swarm this", "please /swarm this", "/swarming", "/standup", "hello"]) expect(isTurnCommand(text), text).toBe(false);
   });
 
@@ -13,6 +13,9 @@ describe("commands that start a turn of their own", () => {
     expect(expandTurnCommand("/burst X", undefined, false)).toContain("The person used /swarm for this request: X");
     const quoted = expandTurnCommand("Quoted: /swarm X\nCurrent message:\n/swarm X", "/swarm X", false);
     expect(quoted).toMatch(/^Quoted: \/swarm X\nCurrent message:\nThe person used \/swarm for this request: X/);
+    expect(expandTurnCommand("[From Ada]\n/design a login screen", "/design a login screen", false)).toBe("[From Ada]\nDesign this on the design canvas: a login screen");
+    expect(expandTurnCommand("/design", "/design", false)).toContain("on the design canvas");
+    expect(expandTurnCommand("/designer notes", undefined, false)).toBe("/designer notes");
     expect(expandTurnCommand("[From Ada]\n/setup my inbox", "/setup my inbox", false)).toBe("[From Ada]\nSet yourself up for this job: my inbox");
   });
 

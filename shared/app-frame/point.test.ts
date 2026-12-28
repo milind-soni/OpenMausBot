@@ -104,10 +104,10 @@ describe("the page's point script", () => {
     expect(document.documentElement.style.cursor).toBe("crosshair");
     pro.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
     expect(document.querySelector("[data-mausbot-point]")).not.toBeNull();
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 12, clientY: 34 });
     pro.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
-    expect(posted).toEqual([pick({ tag: "button", role: "button", text: "Choose Starter", selector: "#plans > div:nth-of-type(1) > button", html: "<button>Choose Starter</button>" })]);
+    expect(posted).toEqual([pick({ tag: "button", role: "button", text: "Choose Starter", selector: "#plans > div:nth-of-type(1) > button", html: "<button>Choose Starter</button>", at: { x: 12, y: 34 } })]);
     expect(document.documentElement.style.cursor).toBe("crosshair");
     click(document.querySelector("a")!);
     expect(posted).toHaveLength(2);

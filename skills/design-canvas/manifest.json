@@ -1,0 +1,30 @@
+{
+  "id": "design-canvas",
+  "name": "Design Canvas",
+  "version": "1.1.0",
+  "description": "Draw screens, layouts and brand pieces as designs the person can edit by hand, side by side in the chat.",
+  "defaultEnabled": true,
+  "triggerTerms": [
+    "design canvas",
+    "artboard",
+    "design a ",
+    "design an ",
+    "design me ",
+    "design the ",
+    "design this",
+    "design some ",
+    "designs for",
+    "redesign",
+    "layout options",
+    "layout ideas",
+    "design options",
+    "wireframe",
+    "mock-up",
+    "mockup",
+    "prototype",
+    "brand kit",
+    "design system",
+    "chosen to be built"
+  ],
+  "requiredCapabilities": []
+}

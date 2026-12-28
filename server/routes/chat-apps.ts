@@ -1,4 +1,7 @@
-import { APP_LIMITS, ROOM_VIEW_ONLY, type AppPayload } from "../../shared/app.ts";
+import { z } from "zod";
+
+import { APP_LIMITS, ROOM_VIEW_ONLY, utf8Bytes, type AppPayload } from "../../shared/app.ts";
+import { DESIGN_LIMITS } from "../../shared/app-frame/design.ts";
 import { APP_RPC_METHODS, PAGE_RPC_METHODS, pageMethodUse, pageUseRefusal, RPC_HOST_REFUSED, type AppRpcMethod, type PageRpcMethod } from "../../shared/app-frame/bridge.ts";
 import { webOrigin } from "../../shared/app-frame/csp.ts";
 import { appRow, createChatApps, rowRate, type ChatApps } from "../chat-apps.ts";
@@ -59,7 +62,15 @@ export interface ChatAppRouteDeps {
 }
 
 const DOCUMENT = /^\/api\/threads\/([\w-]+)\/messages\/([\w-]+)\/app(\/download)?$/;
+const EDIT = /^\/api\/threads\/([\w-]+)\/messages\/([\w-]+)\/app\/edit$/;
 const APP_ACTION = /^\/api\/bots\/([\w-]+)\/apps\/([\w-]+)\/(rpc|context)$/;
+
+const editBody = z.object({
+  rev: z.number().int().min(0).max(1_000_000),
+  amend: z.number().int().min(0).max(1_000_000).optional(),
+  html: z.string().min(1),
+  changes: z.array(z.string().max(DESIGN_LIMITS.change)).max(DESIGN_LIMITS.changes),
+}).strict();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -68,6 +79,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function createChatAppRoutes(deps: ChatAppRouteDeps): RouteHandler {
   const { store, apps } = deps;
   const contextRate = rowRate(120, 60_000);
+  const editRate = rowRate(60, 60_000);
   const pageRate = rowRate(APP_LIMITS.rpcPerMinute, 60_000);
 
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
@@ -106,6 +118,24 @@ export function createChatAppRoutes(deps: ChatAppRouteDeps): RouteHandler {
       // `can` and `blocked` change with sign-in and settings: never cached.
       res.setHeader("cache-control", "private, no-store");
       return json(res, 200, doc);
+    }
+
+    m = EDIT.exec(path);
+    if (m && method === "POST") {
+      const [, threadId, messageId] = m as unknown as [string, string, string];
+      if (store.groupByThread(threadId)) return json(res, 409, { error: ROOM_VIEW_ONLY });
+      const bot = store.botByThread(threadId);
+      if (!bot || (deps.threadVisible && !deps.threadVisible(auth, threadId))) return json(res, 404, { error: "no such conversation" });
+      if (deps.connectors && !deps.connectors.mayAct(auth, bot.id)) return json(res, 403, { error: `Only someone who can chat with ${bot.name} can edit its pages.` });
+      const refused = deps.threadRefusal?.(auth, threadId);
+      if (refused) return json(res, 403, { error: refused });
+      const body = editBody.safeParse(await readBody(req, DESIGN_LIMITS.pageBytes * 2));
+      if (!body.success) return json(res, 400, { error: "edit takes { rev, amend?, html, changes }." });
+      if (utf8Bytes(body.data.html) > DESIGN_LIMITS.pageBytes) return json(res, 413, userError("serverError.page.editsTooLarge"));
+      if (!editRate.take(`${threadId}:${messageId}`)) return json(res, 429, { error: "Too many saves of this page. Wait a moment." });
+      if (apps.paused()) return json(res, 503, { error: "A backup is running. Try again in a moment." });
+      const saved = apps.savePageEdits({ threadId, messageId, ...body.data });
+      return saved.ok ? json(res, 200, { ok: true, rev: saved.rev }) : json(res, saved.status, refusalBody(saved));
     }
 
     m = APP_ACTION.exec(path);
