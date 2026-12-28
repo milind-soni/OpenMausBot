@@ -1,8 +1,7 @@
 import { createServer } from "node:net";
 
-import { DESKTOP_PORTS } from "../electron/desktop-ports.mjs";
 import { api } from "./cli-local-server.ts";
-import { readListenUrl } from "./listen-url.ts";
+import { DISCOVERY_PORTS, readListenUrl } from "./listen-url.ts";
 
 interface PortOptions {
   port: number;
@@ -29,7 +28,7 @@ function isFree(port: number): Promise<boolean> {
  * is never passed over: a proxy, a service or another workspace counts on it. */
 export async function onFreePort<T extends PortOptions>(
   options: T,
-  { atTerminal = process.stdout.isTTY === true, ports = DESKTOP_PORTS, answers = serverUp as (port: number) => Promise<boolean>, log = (line: string) => console.log(line) } = {},
+  { atTerminal = process.stdout.isTTY === true, ports = DISCOVERY_PORTS, answers = serverUp as (port: number) => Promise<boolean>, log = (line: string) => console.log(line) } = {},
 ): Promise<T> {
   if (options.portChosen || !atTerminal || await isFree(options.port) || await answers(options.port)) return options;
   for (const port of ports) {

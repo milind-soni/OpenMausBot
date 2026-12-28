@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DESKTOP_PORTS } from "../electron/desktop-ports.mjs";
 import { atRunningServer, onFreePort } from "./cli-ports.ts";
 import { parseArgs } from "./cli.ts";
-import { listenUrlPath } from "./listen-url.ts";
+import { DISCOVERY_PORTS, listenUrlPath } from "./listen-url.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const nobody = async () => false;
@@ -65,6 +66,10 @@ describe("the port a start from a terminal uses", () => {
 });
 
 describe("the port the other commands talk to", () => {
+  it("is looked for on the desktop app's ports", () => {
+    expect(DISCOVERY_PORTS).toEqual(DESKTOP_PORTS);
+  });
+
   it("is the one this folder's server answers on", async () => {
     const answers = vi.fn(async (port: number) => port === 18_799);
     const options = { port: 8799, dataDir: folderServedAt(18_799) };
