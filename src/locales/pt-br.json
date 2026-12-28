@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Quer executar esta tarefa com o computador desligado? Você pode mover este bot e suas rotinas para a Cloud.",
+  "cloudSuggestion.phone": "Seu celular se conecta a este computador. Com a Cloud, você pode usar seus bots mesmo com o computador desligado.",
   "server.routines.personalReset": "O Team Cloud não detecta quando seu limite pessoal do Claude é redefinido. Escolha um horário.",
   "settings.remoteShortcut.unavailable": "Este Mac não pode alterar este atalho com a conexão atual.",
   "native.update.restartDeferred": "Reinício em pausa. Aguarde o fim das conversas antes de reiniciar o aplicativo para tentar de novo.",

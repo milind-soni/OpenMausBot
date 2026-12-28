@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Vuoi che funzioni anche a computer spento? Puoi spostare questo bot e le sue routine su Cloud.",
+  "cloudSuggestion.phone": "Il telefono si collega a questo computer. Con Cloud puoi usare i bot anche quando il computer è spento.",
   "server.routines.personalReset": "Team Cloud non può rilevare quando si azzera il tuo limite personale di Claude. Scegli un orario.",
   "settings.remoteShortcut.unavailable": "Questo Mac non può modificare questa scorciatoia con la connessione attuale.",
   "native.update.restartDeferred": "Riavvio in pausa. Attendi che le chat finiscano prima di riavviare l’app per riprovare.",

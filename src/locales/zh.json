@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "想在电脑关机后也能运行吗？你可以将这个机器人和它的定时任务移到云端。",
+  "cloudSuggestion.phone": "手机连接的是这台电脑。使用云端后，即使电脑关机，你也能使用机器人。",
   "server.routines.personalReset": "Team Cloud 无法检测个人 Claude 用量上限何时重置。请选择具体时间。",
   "settings.remoteShortcut.unavailable": "在当前连接下，这台 Mac 无法更改此快捷键。",
   "native.update.restartDeferred": "已暂缓重启。请等聊天结束后再重启应用并重试。",

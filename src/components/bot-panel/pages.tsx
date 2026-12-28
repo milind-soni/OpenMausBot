@@ -4,7 +4,7 @@ import { FolderOpen, Plus, Server, Users } from "lucide-react";
 import { appSwitchPatch } from "@/lib/bot-app-access";
 import { useFeature } from "@/lib/use-feature";
 import { t } from "@/lib/i18n";
-import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
+import { mcpServersForBot, mcpServersOfBot, mcpSwitch, offForKey, useMcpServers } from "@/lib/mcp-servers";
 import { fetchMemoryOverview, markMemoryReviewed, MEMORY_INDEX, saveMemoryDoc, saveThreadNotes, type LendingReview } from "@/lib/memory";
 import { shortPath } from "@/lib/short-path";
 import { isPlaceId } from "@/lib/place-chat";
@@ -99,7 +99,7 @@ export function AppsPage({ bot, derived }: PageContext) {
               <RowIcon icon={Server} />
               <RowText
                 title={<span className="block truncate">{server.name}</span>}
-                hint={!server.enabled ? t("botAccess.mcpDisabled") : server.offFor?.includes(bot.id) ? t("mcp.offFor", { bots: bot.name }) : undefined}
+                hint={!server.enabled ? t("botAccess.mcpDisabled") : server.offFor?.includes(bot.id) ? t(offForKey(server), { bots: bot.name }) : undefined}
               />
               <BotSwitch
                 color={bot.color}
