@@ -188,7 +188,7 @@ const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
  * patterns above see nothing and the opening would stand on its own. */
 const JWT_TAIL = /\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){0,2}$/;
 /** Eight or more, the same floor `KEY_VALUE` uses: a cut mid-password is a secret, while `host:3000` is a port. */
-const URL_USERINFO_TAIL = /([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]{8,})$/;
+const URL_USERINFO_TAIL = /(:\/\/(?<=[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/:@'"]+:)([^\s/@'"«»]{8,})$/;
 /** A quoted value whose closing quote is past the cut. `KEY_VALUE`, `KEY_SUFFIX_ASSIGNMENT` and `SECRET_FLAG` all
  * need that quote, so each has an open-ended form here: `api_key="…`, `SERVICE_KEY="…`, `--token "…`. */
 const QUOTED_VALUE = /(["'])([A-Za-z0-9._~+/=-]{8,})$/;
@@ -223,9 +223,10 @@ const KEY_SUFFIX_ASSIGNMENT = /(?<=[A-Za-z0-9_-])([_-]key)s?(=)(["']?)([A-Za-z0-
 /** `--token abc`, `--password=abc`: the flag names a secret; the value is
  * whatever single token follows, never another flag. */
 const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(["']?)(?!-)([A-Za-z0-9._~+/=-]+)\2/gi;
-/** `scheme://user:secret@host` — the password in a URL's userinfo. At most the scheme's last 32 characters are matched
- * (a longer one keeps the rest as it was), with no word boundary before it, for the reason KEY_VALUE's name is not. */
-const URL_USERINFO = /([a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]+)(@)/gi;
+/** `scheme://user:secret@host` — the password in a URL's userinfo. The pattern starts at `://` and looks back for a
+ * scheme letter within 32 characters: V8 (Node 26) skips straight to a literal, while a pattern that starts at the
+ * scheme tries up to 32 characters from every letter of the text. */
+const URL_USERINFO = /(:\/\/(?<=[a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/:@'"]+:)([^\s/@'"«»]+)(@)/gi;
 
 // A saved website password has no shape: it is known by value. The server
 // registers a scrubber for the values it holds, and every redaction below
