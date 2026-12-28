@@ -185,13 +185,12 @@ export function createCheckBacks(deps: CheckBackDeps) {
     close(record, lineOf(record, "started", { startedAt: at }));
   }
 
-  function startFreed(): void {
-    const freed = records.filter((record) => behindChat.has(record.id) && !deps.busy(record.botId, record.threadId) && !deps.messagesWait?.(record.botId, record.threadId));
-    for (const record of freed) {
-      behindChat.delete(record.id);
-      waitUntil.delete(record.id);
-    }
-    if (freed.length) timer?.poke();
+  function chatFreed(record: CheckBackRecord): boolean {
+    return behindChat.has(record.id) && !deps.busy(record.botId, record.threadId) && !deps.messagesWait?.(record.botId, record.threadId);
+  }
+
+  function readyAt(record: CheckBackRecord): number {
+    return chatFreed(record) ? record.dueAt : Math.max(record.dueAt, waitUntil.get(record.id) ?? 0);
   }
 
   async function tick(): Promise<void> {
@@ -201,9 +200,10 @@ export function createCheckBacks(deps: CheckBackDeps) {
       live();
       const at = now();
       for (const record of records.slice()) {
-        if (!records.includes(record) || record.startingAt !== undefined || at < record.dueAt || at < (waitUntil.get(record.id) ?? 0)) continue;
+        if (!records.includes(record) || record.startingAt !== undefined || at < readyAt(record)) continue;
         if (deps.busy(record.botId, record.threadId)) { waitUntil.set(record.id, at + BUSY_RETRY_MS); behindChat.add(record.id); continue; }
         behindChat.delete(record.id);
+        waitUntil.delete(record.id);
         await startOne(record, at);
       }
     } finally {
@@ -255,7 +255,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
     /** When a sleeping Cloud should wake: the soonest check-back's time. */
     nextDueAt(): number | null {
       const pending = live().filter((record) => record.startingAt === undefined);
-      return pending.length ? Math.min(...pending.map((record) => Math.max(record.dueAt, waitUntil.get(record.id) ?? 0))) : null;
+      return pending.length ? Math.min(...pending.map(readyAt)) : null;
     },
     start(): void {
       if (!recovered) {
@@ -267,7 +267,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
       timer = startDueTimer({
         run: () => tick(),
         next: () => records.reduce<number | null>((soonest, record) => record.startingAt !== undefined ? soonest
-          : Math.min(soonest ?? Infinity, Math.max(record.dueAt, waitUntil.get(record.id) ?? 0)), null),
+          : Math.min(soonest ?? Infinity, readyAt(record)), null),
         now,
         retryMs: BUSY_RETRY_MS,
         onError: (error) => log(`check-back tick failed: ${String(error)}`),
@@ -276,7 +276,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
     /** Call when a bot changed or a turn let go of its conversation. Changes made together get one look, once they have settled. */
     botChanged(): void {
       if (chatLook || behindChat.size === 0) return;
-      chatLook = setTimeout(() => { chatLook = null; startFreed(); }, 0);
+      chatLook = setTimeout(() => { chatLook = null; if (records.some(chatFreed)) timer?.poke(); }, 0);
       chatLook.unref?.();
     },
     stop(): void {

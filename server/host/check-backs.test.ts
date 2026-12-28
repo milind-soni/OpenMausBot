@@ -219,8 +219,8 @@ describe("check-backs", () => {
     expect(manager.nextDueAt()).toBeNull();
   });
 
-  it("waits for a busy conversation, then starts", async () => {
-    const { h, manager } = harness();
+  it("waits for a busy conversation, and no longer than the retry for messages that never leave", async () => {
+    const { h, manager } = harness({ messagesWait: () => true });
     manager.create(asked());
     h.busy.add("scout:t1");
     h.clock += 5 * MIN;
@@ -252,6 +252,35 @@ describe("check-backs", () => {
       waiting.clear();
       manager.botChanged();
       await vi.waitFor(() => expect(h.started).toHaveLength(1));
+    } finally {
+      manager.stop();
+    }
+  });
+
+  it("lets messages go first that arrive while an earlier check-back is still starting", async () => {
+    const waiting = new Set<string>(), started: string[] = [];
+    let release = () => {};
+    const { h, manager } = harness({
+      messagesWait: (botId, threadId) => waiting.has(`${botId}:${threadId}`),
+      start: async (record) => { started.push(record.threadId); if (record.threadId === "t1") await new Promise<void>((done) => { release = done; }); },
+    });
+    manager.create(asked());
+    manager.create(asked({ threadId: "t2" }));
+    h.busy.add("scout:t1").add("scout:t2");
+    h.clock += 5 * MIN;
+    manager.start();
+    try {
+      await new Promise((done) => setTimeout(done, 5));
+      h.busy.clear();
+      manager.botChanged();
+      await vi.waitFor(() => expect(started).toEqual(["t1"]));
+      waiting.add("scout:t2");
+      release();
+      await vi.waitFor(() => expect(manager.isTicking).toBe(false));
+      expect(started).toEqual(["t1"]);
+      waiting.clear();
+      manager.botChanged();
+      await vi.waitFor(() => expect(started).toEqual(["t1", "t2"]));
     } finally {
       manager.stop();
     }
