@@ -1,6 +1,7 @@
 [
   "electron/boot.mjs",
   "electron/build-widgets.mjs",
+  "electron/chat-bubble-preload.cjs",
   "electron/companion-e2e-desktop.mjs",
   "electron/desktop-mutation-token.mjs",
   "electron/environments-file.mjs",
