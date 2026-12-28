@@ -74,6 +74,16 @@ function* jwtSpans(text: string): Generator<[number, number]> {
 // private key block) a prebuilt replacement that keeps the BEGIN and END lines.
 interface Edit { start: number; end: number; replacement?: string; }
 
+const LINE_BREAK = /\r\n|\n|\r/g;
+/** What a masked private key block becomes: its BEGIN line, the mask and its END line. */
+type KeyBlock = (begin: string, body: string, end: string) => string;
+const shortKeyBlock: KeyBlock = (begin, body, end) => `${begin}\n${mask(body.trim())}\n${end}`;
+/** The same with as many line breaks as the key had, so every later line keeps its number. */
+const sameLinesKeyBlock: KeyBlock = (begin, body, end) => {
+  const breaks = body.match(LINE_BREAK) ?? [];
+  return `${begin}${breaks[0] ?? ""}${mask(body.trim())}${breaks.slice(1).join("")}${end}`;
+};
+
 /** Value spans of `group` for every match of `re` against one snapshot of the
  * text. Collecting on a snapshot is what keeps overlapping credentials from
  * breaking each other: no pass mutates the text a later pattern reads, so a
@@ -99,7 +109,7 @@ function maskEdits(text: string, re: RegExp, group: number, keyEnds?: ReadonlySe
   return edits;
 }
 
-function pemEdits(text: string, openEnd: boolean): Edit[] {
+function pemEdits(text: string, openEnd: boolean, block: KeyBlock): Edit[] {
   const edits: Edit[] = [];
   for (PEM_BEGIN.lastIndex = 0; ;) {
     const begin = PEM_BEGIN.exec(text);
@@ -110,7 +120,7 @@ function pemEdits(text: string, openEnd: boolean): Edit[] {
       if (openEnd) edits.push({ start: begin.index, end: text.length, replacement: `${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex).trim())}` });
       break;
     }
-    edits.push({ start: begin.index, end: PEM_END.lastIndex, replacement: `${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex, end.index).trim())}\n${end[0]}` });
+    edits.push({ start: begin.index, end: PEM_END.lastIndex, replacement: block(begin[0], text.slice(PEM_BEGIN.lastIndex, end.index), end[0]) });
     PEM_BEGIN.lastIndex = PEM_END.lastIndex;
   }
   return edits;
@@ -165,8 +175,8 @@ function applyEdits(text: string, edits: Edit[]): string {
   return at === 0 ? text : out + text.slice(at);
 }
 
-function redact(text: string, openEnd: boolean): string {
-  const edits: Edit[] = pemEdits(text, openEnd);
+function redact(text: string, openEnd: boolean, block = shortKeyBlock): string {
+  const edits: Edit[] = pemEdits(text, openEnd, block);
   const keyEnds = new Set<number>();
   for (const re of KEY_PREFIXES) for (const e of maskEdits(text, re, 0)) { edits.push(e); keyEnds.add(e.end); }
   for (const [start, end] of jwtSpans(text)) { edits.push({ start, end }); keyEnds.add(end); }
@@ -324,11 +334,21 @@ function redactOpenEnds(text: string): string {
     .replace(JWT_TAIL, (m) => mask(m));
 }
 
-export function redactSecretsInText(text: string, botId?: string): string {
+function redactWhole(text: string, botId: string | undefined, block: KeyBlock): string {
   if (!text) return text;
   // Held credentials first: a short one-time code is still a secret. Words last, so one cannot split a token the patterns mask whole.
   const held = scrubHeldCredentials(text, botId);
-  return scrubHeldWords(held.length < 8 ? held : redact(held, false), botId);
+  return scrubHeldWords(held.length < 8 ? held : redact(held, false, block), botId);
+}
+
+export function redactSecretsInText(text: string, botId?: string): string {
+  return redactWhole(text, botId, shortKeyBlock);
+}
+
+/** `redactSecretsInText` for a caller that shows part of `text` by line number. Mask the whole text with this first and
+ * cut it afterwards: a part that starts or ends inside a private key has no BEGIN or END line to know it by. */
+export function redactSecretsKeepingLines(text: string, botId?: string): string {
+  return redactWhole(text, botId, sameLinesKeyBlock);
 }
 
 /** A held value has no shape to redact by, so a caller keeping a prefix of a longer text asks this for each value it
