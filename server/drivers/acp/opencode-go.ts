@@ -364,19 +364,19 @@ export async function discoverOpenCodeModels(
   const allowEnv = options.allowEnv ?? [];
   const { context, cache } = discoveryState(environment, cli, allowEnv);
   if (context.superseded || context.cache !== cache) return NO_MODELS;
-  const [refreshed, version] = await Promise.all([
-    options.refresh ? refreshOpenCodeModelCache(cli, environment, allowEnv) : Promise.resolve(false),
-    probeOpenCodeVersion(cli, environment, allowEnv),
-  ]);
+  const version = await probeOpenCodeVersion(cli, environment, allowEnv);
+  if (context.superseded || context.cache !== cache) return NO_MODELS;
+  const sessionOnly = isOpenCodeV2OrNewer(version);
+  const refreshed = options.refresh && !sessionOnly && await refreshOpenCodeModelCache(cli, environment, allowEnv);
   if (context.superseded || context.cache !== cache) return NO_MODELS;
   const settleMs = options.refresh && !refreshed
     ? options.settleMs ?? SELF_REFRESH_SETTLE_MS
     : 0;
   // A listing ends long before a catalog refetch would: it reads the cache, unless it waits for OpenCode 2's own refetch.
   const listing = settleMs ? { ...environment } : { ...environment, OPENCODE_DISABLE_MODELS_FETCH: "1" };
-  if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(listing);
+  if (sessionOnly) disableOpenCodeAutomations(listing);
   const probeSession = () => probeOpenCodeSession(cli, listing, DISCOVERY_TIMEOUT_MS, settleMs, allowEnv);
-  const readMetadata = () => runOpenCodeModelsVerbose(cli, listing, allowEnv).then(parseOpenCodeModels);
+  const readMetadata = () => sessionOnly ? Promise.resolve(null) : runOpenCodeModelsVerbose(cli, listing, allowEnv).then(parseOpenCodeModels);
   let [session, verbose] = await Promise.allSettled([probeSession(), readMetadata()]);
   // Two OpenCode processes starting together in a fresh home race to create its database and one fails
   // (1 in 8 fresh homes). A timed-out half is not retried.
