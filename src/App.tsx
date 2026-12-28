@@ -31,11 +31,13 @@ import { TeamSidebar } from "@/components/team/TeamSidebar";
 import { TeamBotDirectory } from "@/components/TeamBotDirectory";
 import { DirectMessages } from "@/components/DirectMessages";
 import { ChatView } from "@/components/ChatView";
+import { SplitScreenView } from "@/components/SplitScreenView";
 import { HandoffExchangeHost } from "@/components/HandoffExchange";
 import { useRoomFeed } from "@/components/room-feed/use-room-feed";
 import { useFeedThreadFull } from "@/components/room-feed/feed-fit";
 import { PHONE_LAYOUT, SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TOUCH_SCREEN, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { anySidePanel, panelsMovingSidebar, sidebarFoldsForPanel, sidePanelFloats, type OpenSidePanels } from "@/lib/sidebar-fold";
+import { useSplitScreenStore } from "@/lib/split-screen-store";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
   ActivityPanel, AnnouncementsPage, BotSettingsDialog, CloudAddDialog, ComputerPanel, FilesView, InboxPanel, InspectorPanel, KeyboardShortcutsModal, LocalVmWorkspace,
@@ -667,6 +669,17 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <WindowCaptionButtons
         visible={capabilities.windowChrome === "win-caption" && Boolean(window.ogb?.windowControls)}
       />
+      {splitScreen.isActive() && (
+        <SplitScreenView
+          left={splitScreen.left}
+          right={splitScreen.right}
+          onClose={() => splitScreen.clear()}
+          onSwap={() => {
+            const { left, right } = splitScreen;
+            splitScreen.setBoth(right, left);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -693,6 +706,7 @@ function Application() {
     initAnalytics();
   }, []);
   const viewer = useWelcomeViewer();
+  const splitScreen = useSplitScreenStore();
   return (
     <DesktopCapabilitiesProvider>
       <StoreProvider>
