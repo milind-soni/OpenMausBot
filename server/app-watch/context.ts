@@ -16,7 +16,7 @@ import type { WatchChatLine } from "./prompts.ts";
 import { nowText } from "./hours.ts";
 import { listenerFor } from "./sift.ts";
 import { createWatchState, errorName, seenKey, type WatchData } from "./state.ts";
-import { FOLLOW_MS, type AppReads, type Card, type Followed, type Happening, type Item, type Listener, type Round, type Sending, type Settles, type Watch, type WatchedApp } from "./types.ts";
+import { FOLLOW_MS, type AppReads, type Card, type Followed, type Happening, type Item, type Listener, type Note, type Round, type Sending, type Settles, type Watch, type WatchedApp } from "./types.ts";
 
 const LIMITS = { decide: 40, write: 15 };
 const LINE_CHARS = 120;
@@ -32,6 +32,8 @@ export interface AppWatchDeps {
   mayFollow(botId: string, threadId: string): boolean;
   /** Whether the bot may use this connected account: with the tools that read it, and with `tool`. */
   mayUse(botId: string, app: string, accountId: string, tool?: string): boolean;
+  /** Whether the rules of this place let bots use the app at all; a bot's own Access comes after that. */
+  appAllowed(app: string): boolean;
   /** The account a call used: the one it named, or the bot's own for this app. Null when there is no telling, undefined while that is not known yet. */
   accountId(botId: string, app: string, named: string | undefined): string | null | undefined;
   reads(botId: string, app: string, accountId: string): AppReads;
@@ -155,6 +157,8 @@ export function createContext(deps: AppWatchDeps) {
     deps, state, now, zone, today, botOf, accountOf, change, there, able, live, open, settle, drop, recover, answeredBy, tellPerson, own, conversation,
     reads: readsOf,
     nowText: () => nowText(now(), zone()),
+    /** Why a bot that may not use this app cannot: only its own Access is the person's to change. */
+    noRight: (app: string): Note => ({ key: deps.appAllowed(app) ? "watch.card.lostAccess" : "watch.card.lostRules", params: { app: appOf({ app }).name(app) } }),
     language(): string {
       try { return new Intl.DisplayNames(["en"], { type: "language" }).of(deps.language() ?? "en") ?? "English"; } catch { return "English"; }
     },

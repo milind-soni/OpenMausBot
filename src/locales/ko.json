@@ -15679,6 +15679,7 @@
   "watch.card.notFollowing": "답장이 와도 알려 드리지 않을게요.",
   "watch.card.over": "이제 여기서는 보낼 수 없어요.",
   "watch.card.lostAccess": "{app}을(를) 읽을 권한이 없어요. 제 접근 권한 설정에서 허용하세요.",
+  "watch.card.lostRules": "조직의 규칙 때문에 봇이 {app}을(를) 사용할 수 없어요.",
   "watch.card.offer": "{app}을(를) 지켜보다가 중요한 일을 알려 드릴게요.",
   "watch.card.offerStart": "지켜보기 시작",
   "watch.card.offerStartOn": "{account} 지켜보기",
@@ -15687,5 +15688,6 @@
   "watch.card.offerOff": "‘나 대신 앱 지켜보기’가 꺼져 있어요. 설정에서 켜세요.",
   "watch.card.offerPaused": "{bot}이(가) 일시 중지되었거나 지금 다른 컴퓨터에서 일하고 있어요.",
   "watch.card.offerNoAccount": "{app} 연결이 끊겼어요. 앱에서 연결하세요.",
+  "watch.card.offerNoChat": "{bot}은(는) 나만의 채팅에서만 알려 줘요. 먼저 채팅을 시작하세요.",
   "watch.card.offerUnchecked": "앱을 확인하지 못했어요. 1분 뒤에 다시 시도하세요."
 }

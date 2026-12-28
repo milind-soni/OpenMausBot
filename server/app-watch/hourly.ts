@@ -52,7 +52,12 @@ export function refreshChecks(ctx: Context): Row[] {
   const { rows, accounts } = listening(ctx), now = ctx.now();
   saveChecks(ctx, accounts.map(({ app, accountId }): Check => {
     const known = ctx.state.get().checks.find((one) => sameAccount(one, { app, accountId }));
-    if (known?.good) return known;
+    if (known?.good) {
+      const watch = rows.find((row) => "state" in row && sameAccount(row, known));
+      if (known.left === undefined || known.page || (watch && !ctx.able(watch))) return known;
+      const { left, ...rest } = known;
+      return { ...rest, good: Math.min(rest.good, left) };
+    }
     const began = known ? now : Math.min(now, ...rows.filter((row) => sameAccount(row, { app, accountId })).map((row) => row.startedAt ?? now));
     return { app, accountId, began, good: began };
   }));

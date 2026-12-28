@@ -15141,6 +15141,7 @@
   "watch.card.notFollowing": "لن أخبرك عندما يصل الرد.",
   "watch.card.over": "لم يعد من الممكن إرسال هذا من هنا.",
   "watch.card.lostAccess": "لا يُسمح لي بقراءة {app}. اسمح بذلك في إعدادات الوصول الخاصة بي.",
+  "watch.card.lostRules": "قواعد مؤسستك لا تسمح للبوتات باستخدام {app}.",
   "watch.card.offer": "سأتابع {app} وأخبرك بما يهم.",
   "watch.card.offerStart": "بدء المتابعة",
   "watch.card.offerStartOn": "متابعة {account}",
@@ -15149,5 +15150,6 @@
   "watch.card.offerOff": "خيار «متابعة التطبيقات نيابةً عني» متوقف. شغّله من الإعدادات.",
   "watch.card.offerPaused": "{bot} متوقف مؤقتًا أو يعمل الآن على جهاز آخر.",
   "watch.card.offerNoAccount": "لم يعد {app} متصلًا. أعد توصيله من التطبيقات.",
+  "watch.card.offerNoChat": "لا يخبرك {bot} إلا في محادثة خاصة بك وحدك. ابدأ واحدة أولًا.",
   "watch.card.offerUnchecked": "تعذّر التحقق من تطبيقاتك. حاول مرة أخرى بعد دقيقة."
 }

@@ -5940,6 +5940,7 @@
   "watch.card.notFollowing": "जवाब आने पर आपको नहीं बताया जाएगा।",
   "watch.card.over": "इसे अब यहाँ से नहीं भेजा जा सकता।",
   "watch.card.lostAccess": "आपका {app} पढ़ने की अनुमति नहीं है। मेरी ऐक्सेस सेटिंग में अनुमति दें।",
+  "watch.card.lostRules": "आपके संगठन के नियम बॉट को {app} इस्तेमाल करने की अनुमति नहीं देते।",
   "watch.card.offer": "आपके {app} पर नज़र रखकर ज़रूरी बातें आपको बताई जाएँगी।",
   "watch.card.offerStart": "नज़र रखना शुरू करें",
   "watch.card.offerStartOn": "{account} पर नज़र रखें",
@@ -5948,5 +5949,6 @@
   "watch.card.offerOff": "“मेरे लिए ऐप पर नज़र रखें” बंद है। इसे सेटिंग्स में चालू करें।",
   "watch.card.offerPaused": "{bot} रुका हुआ है या अब किसी और कंप्यूटर पर काम करता है।",
   "watch.card.offerNoAccount": "{app} अब जुड़ा नहीं है। उसे ऐप में जोड़ें।",
+  "watch.card.offerNoChat": "{bot} आपको केवल उसी चैट में बताता है जो सिर्फ़ आपकी हो। पहले एक शुरू करें।",
   "watch.card.offerUnchecked": "आपके ऐप जाँचे नहीं जा सके। एक मिनट में फिर से कोशिश करें।"
 }

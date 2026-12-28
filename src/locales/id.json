@@ -15289,6 +15289,7 @@
   "watch.card.notFollowing": "Saya tidak akan mengabari saat ada balasan.",
   "watch.card.over": "Ini tidak bisa dikirim dari sini lagi.",
   "watch.card.lostAccess": "Saya tidak boleh membaca {app} Anda. Izinkan di pengaturan Akses saya.",
+  "watch.card.lostRules": "Aturan organisasi Anda tidak mengizinkan bot memakai {app}.",
   "watch.card.offer": "Saya akan memantau {app} Anda dan mengabari hal yang penting.",
   "watch.card.offerStart": "Mulai memantau",
   "watch.card.offerStartOn": "Pantau {account}",
@@ -15297,5 +15298,6 @@
   "watch.card.offerOff": "Pantau aplikasi untuk saya sedang mati. Nyalakan di Pengaturan.",
   "watch.card.offerPaused": "{bot} sedang dijeda atau kini bekerja di komputer lain.",
   "watch.card.offerNoAccount": "{app} tidak lagi terhubung. Hubungkan di Aplikasi.",
+  "watch.card.offerNoChat": "{bot} hanya memberi tahu di chat milik Anda sendiri. Mulai satu dulu.",
   "watch.card.offerUnchecked": "Aplikasi Anda tidak dapat diperiksa. Coba lagi dalam satu menit."
 }

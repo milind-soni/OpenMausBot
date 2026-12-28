@@ -44,7 +44,11 @@ export function createOffers(ctx: Context, begin: () => void) {
 
   /** The connected accounts of these apps, with the names a person knows them by. Throws while they are not known. */
   async function accountsOf(botId: string, apps: readonly string[], which: (account: Omit<Account, "name">) => boolean = () => true): Promise<Account[]> {
-    const lists = await Promise.all(apps.map(async (app) => (await deps.connected(app)).accounts.map(({ id, name }) => ({ app, accountId: id, name }))));
+    const lists = await Promise.all(apps.map(async (app) => {
+      const { accounts, whole } = await deps.connected(app);
+      if (!whole && !accounts.length) throw new Error("the accounts are not known");
+      return accounts.map(({ id, name }) => ({ app, accountId: id, name }));
+    }));
     const all = lists.flat().filter(which);
     const names = await Promise.all(all.map(async (one) => (await ctx.own({ ...one, botId, threadId: "" }).catch(() => []))[0] ?? one.name ?? watchedApp(one.app)!.name(one.app)));
     return all.map((one, i) => ({ ...one, name: names.indexOf(names[i]!) === names.lastIndexOf(names[i]!) ? names[i]! : `${names[i]} ${names.slice(0, i + 1).filter((name) => name === names[i]).length}` }));
@@ -63,6 +67,10 @@ export function createOffers(ctx: Context, begin: () => void) {
     const updated = createAgentCard({ store, bot, threadId: offer.threadId, input: { tool: "update_widget", widget_id: message.id, widget: card(offer, buttons).card }, serverCard: true });
     if (!updated.ok) console.warn("app watch: an offer was refused");
     deps.wrote(bot, offer.threadId);
+  }
+  /** Who watches this account changed: every offer that names it says so. */
+  function showAgain(account: Omit<Account, "name">): void {
+    for (const offer of state.get().offers) if (offer.accounts.some((one) => sameAccount(one, account))) show(offer);
   }
   function update(id: string, next: (offer: Offer) => Offer): void {
     ctx.change((data) => ({ ...data, offers: data.offers.map((one) => (one.id === id ? next(one) : one)) }));
@@ -89,8 +97,8 @@ export function createOffers(ctx: Context, begin: () => void) {
     const bot = botName(place.botId);
     if (!deps.on()) return { key: "watch.card.offerOff" };
     if (deps.paused(place.botId)) return { key: "watch.card.offerPaused", params: { bot } };
-    if (!deps.mayUse(place.botId, place.app, place.accountId)) return { key: "watch.card.lostAccess", params: { app: watchedApp(place.app)!.name(place.app) } };
-    return ctx.able(place) ? null : { key: "watch.card.offerUnchecked" };
+    if (!deps.mayUse(place.botId, place.app, place.accountId)) return ctx.noRight(place.app);
+    return ctx.able(place) ? null : { key: "watch.card.offerNoChat", params: { bot } };
   }
 
   /** Security invariant: only a person's press comes here, on the message or in the settings, never a bot's call. Null: it
@@ -99,7 +107,8 @@ export function createOffers(ctx: Context, begin: () => void) {
     const bot = ctx.botOf(botId), unchecked: Note = { key: "watch.card.offerUnchecked" };
     if (!deps.on()) return { key: "watch.card.offerOff" };
     const chat = threadId ?? (bot && [deps.mainThread(bot), ...(bot.tasks ?? []).map((one) => one.threadId)].find((id) => id !== undefined && deps.mayFollow(botId, id)));
-    if (!bot || !chat || !watchedApp(app)) return unchecked;
+    if (!bot || !watchedApp(app)) return unchecked;
+    if (!chat) return { key: "watch.card.offerNoChat", params: { bot: bot.name } };
     const place = { botId, threadId: chat, app, accountId }, early = refusal(place);
     if (early) return early;
     try {
@@ -118,7 +127,7 @@ export function createOffers(ctx: Context, begin: () => void) {
     const holder = state.set({ ...state.get(), watches: [...watches.filter((one) => one !== mine), watch] });
     if (holder !== undefined) return { key: "watch.card.offerTaken", params: { bot: botName(holder), account: await nameOf(watch) } };
     begin();
-    for (const offer of state.get().offers) if (offer.botId === botId && !offer.closed && offer.accounts.some((one) => sameAccount(one, place))) show(offer);
+    showAgain(place);
     return null;
   }
 
@@ -129,7 +138,7 @@ export function createOffers(ctx: Context, begin: () => void) {
   }
 
   return {
-    start, nameOf, accountsOf, holderOf, mayOffer, post,
+    start, nameOf, accountsOf, holderOf, mayOffer, post, showAgain,
 
     /** The person's own turn with this bot is over: the one moment an offer comes by itself, once per bot and app. */
     turnDone(botId: string, threadId: string): void {
@@ -163,12 +172,13 @@ export function createOffers(ctx: Context, begin: () => void) {
     async list(): Promise<WatchList> {
       if (!deps.on()) return { watches: [], canWatch: [] };
       const row = (botId: string, { app, accountId, name }: Account): WatchRow => ({ botId, app, appName: watchedApp(app)!.name(app), accountId, account: name });
+      let unchecked = false;
       const [watches, canWatch] = await Promise.all([
         Promise.all(ctx.live().watches.filter((one) => one.state === "on").map(async (one) => ({ id: one.id, ...row(one.botId, { ...one, name: await nameOf(one) }) }))),
         Promise.all(store.bots.filter((bot) => !deps.paused(bot.id)).map(async (bot) =>
-          (await accountsOf(bot.id, appOfBot(bot), (one) => !holderOf(one)).catch(() => [])).map((one) => row(bot.id, one)))),
+          (await accountsOf(bot.id, appOfBot(bot), (one) => !holderOf(one)).catch(() => { unchecked = true; return []; })).map((one) => row(bot.id, one)))),
       ]);
-      return { watches, canWatch: canWatch.flat() };
+      return { watches, canWatch: canWatch.flat(), ...(unchecked ? { unchecked } : {}) };
     },
   };
 }

@@ -6080,6 +6080,7 @@
   "watch.card.notFollowing": "Je ne vous préviendrai pas quand une réponse arrivera.",
   "watch.card.over": "Ceci ne peut plus être envoyé d'ici.",
   "watch.card.lostAccess": "Je n'ai pas le droit de lire votre {app}. Autorisez-le dans mes réglages Accès.",
+  "watch.card.lostRules": "Les règles de votre organisation ne permettent pas aux bots d'utiliser {app}.",
   "watch.card.offer": "Je surveille votre {app} et je vous dis ce qui compte.",
   "watch.card.offerStart": "Commencer à surveiller",
   "watch.card.offerStartOn": "Surveiller {account}",
@@ -6088,5 +6089,6 @@
   "watch.card.offerOff": "Surveiller des apps pour moi est désactivé. Activez-le dans les Paramètres.",
   "watch.card.offerPaused": "{bot} est en pause ou travaille maintenant sur un autre ordinateur.",
   "watch.card.offerNoAccount": "{app} n'est plus connecté. Connectez-le dans Apps.",
+  "watch.card.offerNoChat": "{bot} vous prévient seulement dans une discussion qui n'est qu'à vous. Commencez par en ouvrir une.",
   "watch.card.offerUnchecked": "Vos apps n'ont pas pu être vérifiées. Réessayez dans une minute."
 }

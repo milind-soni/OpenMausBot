@@ -14475,6 +14475,7 @@
   "watch.card.notFollowing": "Non ti avviserò quando arriva una risposta.",
   "watch.card.over": "Non si può più inviare da qui.",
   "watch.card.lostAccess": "Non posso leggere {app}. Consentilo nelle mie impostazioni di Accesso.",
+  "watch.card.lostRules": "Le regole della tua organizzazione non permettono ai bot di usare {app}.",
   "watch.card.offer": "Terrò d'occhio {app} e ti dirò ciò che conta.",
   "watch.card.offerStart": "Inizia a tenere d'occhio",
   "watch.card.offerStartOn": "Tieni d'occhio {account}",
@@ -14483,5 +14484,6 @@
   "watch.card.offerOff": "Tieni d'occhio le app per me è disattivato. Attivalo in Impostazioni.",
   "watch.card.offerPaused": "{bot} è in pausa o ora lavora su un altro computer.",
   "watch.card.offerNoAccount": "{app} non è più connesso. Connettilo in App.",
+  "watch.card.offerNoChat": "{bot} ti avvisa solo in una chat che è soltanto tua. Prima avviane una.",
   "watch.card.offerUnchecked": "Non è stato possibile controllare le tue app. Riprova tra un minuto."
 }

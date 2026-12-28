@@ -563,7 +563,7 @@ describe("the offer to watch", () => {
 
   it("starts in the bot's main chat from the settings, only for a bot with all the rights the app needs, that has not moved", async () => {
     const start = (w: ReturnType<typeof setup>) => w.host.start({ botId: scout.id, app: "gmail", accountId: "ca_1" });
-    expect(await start(setup({ appAllowed: () => false }))).toMatchObject({ key: "watch.card.lostAccess", params: { app: "Gmail" } });
+    expect(await start(setup({ appAllowed: () => false }))).toMatchObject({ key: "watch.card.lostRules", params: { app: "Gmail" } });
     store.patchBot(scout.id, { connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] } } } as Partial<BotRecord>);
     expect(await start(setup())).toMatchObject({ key: "watch.card.lostAccess" });
     store.patchBot(scout.id, { connectorTools: undefined, movedTo: { place: "cloud" } } as unknown as Partial<BotRecord>);

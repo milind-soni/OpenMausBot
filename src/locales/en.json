@@ -16100,6 +16100,7 @@
   "watch.card.notFollowing": "I won't tell you when they answer.",
   "watch.card.over": "This can't be sent from here any more.",
   "watch.card.lostAccess": "I may not read your {app}. Allow it in my Access settings.",
+  "watch.card.lostRules": "Your organization's rules don't let bots use {app}.",
   "watch.card.offer": "I'll watch your {app} and tell you what matters.",
   "watch.card.offerStart": "Start watching",
   "watch.card.offerStartOn": "Watch {account}",
@@ -16108,5 +16109,6 @@
   "watch.card.offerOff": "Watch apps for me is off. Turn it on in Settings.",
   "watch.card.offerPaused": "{bot} is paused or works on another computer now.",
   "watch.card.offerNoAccount": "{app} is not connected any more. Connect it in Apps.",
+  "watch.card.offerNoChat": "{bot} tells you only in a chat that is yours alone. Start one first.",
   "watch.card.offerUnchecked": "Your apps could not be checked. Try again in a minute."
 }

@@ -59,7 +59,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
 
   const w = {
     dir, bots, zone: options.zone ?? "Europe/Berlin", on: true,
-    paused: new Set<string>(), forbidden: new Set<string>(), noAccess: new Set<string>(), mute: new Set<string>(),
+    paused: new Set<string>(), forbidden: new Set<string>(), noAccess: new Set<string>(), /** Apps the place's rules forbid. */ ruledOut: new Set<string>(), mute: new Set<string>(),
     /** The account behind a name a bot used; null: that cannot be looked up now. */
     accounts: new Map<string, string | null>(),
     /** The connected accounts by app; `whole`: false while some may be missing. A throw: the list cannot be read. */
@@ -316,6 +316,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     paused: (botId) => w.paused.has(botId),
     mayFollow: (_botId, threadId) => !w.forbidden.has(threadId),
     mayUse: (botId, _app, _accountId, tool) => !w.noAccess.has(botId) && !(tool !== undefined && w.lacks.get(botId) === tool),
+    appAllowed: (app) => !w.ruledOut.has(app),
     accountId: (_botId, _app, named) => {
       const id = named && w.accounts.get(named);
       return id === null ? undefined : id || (named ?? null);

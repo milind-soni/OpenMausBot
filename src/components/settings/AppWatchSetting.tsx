@@ -23,17 +23,21 @@ export function AppWatchSetting() {
   const bots = useStoreSelector((s) => s.bots);
   const dispatch = useStoreDispatch();
   const [list, setList] = useState<WatchList | null>(null);
+  /** Why the list could not be read. */
+  const [unread, setUnread] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   /** `at`: the row it belongs to; "" is the switch. */
   const [failed, setFailed] = useState<{ at: string; text: string } | null>(null);
   const on = value === "on";
   useEffect(() => {
     setList(null);
+    setUnread(null);
     if (!on) return;
     let gone = false;
-    api<WatchList>("/api/app-watch").then((next) => { if (!gone) setList(next); }, (cause) => { if (!gone) setFailed({ at: "", text: refusal(cause) }); });
+    api<WatchList>("/api/app-watch").then((next) => { if (!gone) setList(next); }, (cause) => { if (!gone) setUnread(refusal(cause)); });
     return () => { gone = true; };
-  }, [on]);
+  }, [on, attempt]);
   if (value === undefined) return null;
 
   const send = async (at: string, work: () => Promise<void>) => {
@@ -43,7 +47,10 @@ export function AppWatchSetting() {
     try {
       await work();
     } catch (cause) {
-      setFailed({ at, text: refusal(cause) });
+      // Refused, so the list was out of date; its row may be gone, but not why.
+      const next = cause instanceof ApiError && cause.status === 409 ? await api<WatchList>("/api/app-watch").catch(() => null) : null;
+      if (next) setList(next);
+      setFailed({ at: next && ![...next.watches, ...next.canWatch].some((one) => keyOf(one) === at) ? "" : at, text: refusal(cause) });
     } finally {
       setSaving(false);
     }
@@ -53,8 +60,8 @@ export function AppWatchSetting() {
     dispatch({ type: "configStatus", config });
   });
   const said = (at: string) => (failed?.at === at ? <p role="alert" className="text-danger">{failed.text}</p> : null);
-  const row = (one: WatchRow, id?: string) => {
-    const bot = bots.find((bot) => bot.id === one.botId), at = keyOf(one);
+  const row = (one: WatchRow & { id?: string }) => {
+    const { id } = one, bot = bots.find((bot) => bot.id === one.botId), at = keyOf(one);
     if (!bot) return null;
     const label = t(id ? "settings.features.appWatchStop" : "settings.features.appWatchStart", { bot: bot.name, account: one.account }), Icon = id ? Square : Play;
     const press = () => send(at, async () => setList(await api<WatchList>(id ? `/api/app-watch/${id}/stop` : "/api/app-watch",
@@ -62,22 +69,28 @@ export function AppWatchSetting() {
     return (
       <SettingRow key={at} title={bot.name} leading={<BotAvatar bot={bot} size={32} />} message={said(at)}
         subtitle={t(id ? "settings.features.appWatchOn" : "settings.features.appWatchCan", { account: one.account })}>
-        <button type="button" className="ui-icon-button ui-button-ghost shrink-0 touch:min-h-10 touch:min-w-10" aria-label={label} title={label} disabled={saving} onClick={() => void press()}><Icon size={16} aria-hidden="true" /></button>
+        {/* Not disabled meanwhile: that would take the keyboard focus away. */}
+        <button type="button" className="ui-icon-button ui-button-ghost shrink-0 aria-disabled:cursor-wait aria-disabled:opacity-50 touch:min-h-10 touch:min-w-10" aria-label={label} title={label} aria-disabled={saving || undefined} onClick={() => void press()}><Icon size={16} aria-hidden="true" /></button>
       </SettingRow>
     );
   };
+  const problem = unread ?? (list?.unchecked ? t("watch.card.offerUnchecked") : null);
   return (
     <>
       <SettingRow title={t("settings.features.appWatch")} subtitle={t("settings.features.appWatchLine")} message={said("")}>
         <Switch checked={on} aria-label={t("settings.features.appWatch")} disabled={saving} onClick={() => void flip()} className="disabled:cursor-wait disabled:opacity-50" />
       </SettingRow>
-      {on && list && (
-        <>
-          {list.watches.map((one) => row(one, one.id))}
-          {list.canWatch.map((one) => row(one))}
-          {!list.watches.length && !list.canWatch.length && <SettingsEmptyRow>{t("settings.features.appWatchEmpty")}</SettingsEmptyRow>}
-        </>
+      {on && !list && !unread && <SettingsEmptyRow><span role="status">{t("home.loading")}</span></SettingsEmptyRow>}
+      {on && list && [...list.watches, ...list.canWatch].map(row)}
+      {on && problem && (
+        <SettingsEmptyRow>
+          <span className="flex w-full flex-wrap items-center justify-between gap-3">
+            <span role="alert" className="min-w-0 flex-1 text-danger">{problem}</span>
+            <button type="button" className="ui-button ui-button-sm" onClick={() => setAttempt((count) => count + 1)}>{t("common.tryAgain")}</button>
+          </span>
+        </SettingsEmptyRow>
       )}
+      {on && list && !problem && !list.watches.length && !list.canWatch.length && <SettingsEmptyRow>{t("settings.features.appWatchEmpty")}</SettingsEmptyRow>}
     </>
   );
 }

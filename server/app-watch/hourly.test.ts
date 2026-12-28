@@ -112,6 +112,22 @@ describe("the hourly check", () => {
     expect(titles()).toEqual(["About While paused", "About While stopped"]);
   });
 
+  it("takes nothing for a paused bot when another's check reads the account, and reads it for that bot when it is back", async () => {
+    w.watcher();
+    w.bot("scout");
+    await w.send("scout", "scout-main", "t1");
+    w.paused.add("mailer");
+    w.mail("While paused", { at: at("10:20") });
+    await w.until("13:30");
+    expect([w.saved().items, w.saved().seen]).toEqual([[], []]);
+    w.paused.clear();
+    await w.until("13:32");
+    expect(titles()).toEqual(["About While paused"]);
+    const read = lists().length;
+    await w.until("14:20");
+    expect([titles(), lists().length]).toEqual([["About While paused"], read]);
+  });
+
   it("does not stop when the clock was set back", async () => {
     w.watcher();
     await w.until("12:00");

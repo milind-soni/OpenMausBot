@@ -8185,6 +8185,7 @@
   "watch.card.notFollowing": "Tôi sẽ không báo cho bạn khi có trả lời.",
   "watch.card.over": "Không thể gửi từ đây nữa.",
   "watch.card.lostAccess": "Tôi không được phép đọc {app} của bạn. Hãy cho phép trong cài đặt Quyền truy cập của tôi.",
+  "watch.card.lostRules": "Quy tắc của tổ chức bạn không cho phép bot dùng {app}.",
   "watch.card.offer": "Tôi sẽ theo dõi {app} của bạn và báo cho bạn điều quan trọng.",
   "watch.card.offerStart": "Bắt đầu theo dõi",
   "watch.card.offerStartOn": "Theo dõi {account}",
@@ -8193,5 +8194,6 @@
   "watch.card.offerOff": "Theo dõi ứng dụng giúp tôi đang tắt. Hãy bật trong Cài đặt.",
   "watch.card.offerPaused": "{bot} đang tạm dừng hoặc hiện làm việc trên máy tính khác.",
   "watch.card.offerNoAccount": "{app} không còn được kết nối. Hãy kết nối trong Ứng dụng.",
+  "watch.card.offerNoChat": "{bot} chỉ báo cho bạn trong cuộc trò chuyện của riêng bạn. Hãy bắt đầu một cuộc trước.",
   "watch.card.offerUnchecked": "Không thể kiểm tra ứng dụng của bạn. Hãy thử lại sau một phút."
 }

@@ -15076,6 +15076,7 @@
   "watch.card.notFollowing": "對方回覆後我不會告訴你。",
   "watch.card.over": "這裡已經無法再傳送了。",
   "watch.card.lostAccess": "我不能讀取你的 {app}。請在我的「存取權限」設定中允許。",
+  "watch.card.lostRules": "你組織的規則不允許機器人使用 {app}。",
   "watch.card.offer": "我會關注你的 {app}，並告訴你重要的事。",
   "watch.card.offerStart": "開始關注",
   "watch.card.offerStartOn": "關注 {account}",
@@ -15084,5 +15085,6 @@
   "watch.card.offerOff": "「幫我關注應用程式」已關閉。請在設定中開啟。",
   "watch.card.offerPaused": "{bot} 已暫停，或目前在另一台電腦上工作。",
   "watch.card.offerNoAccount": "{app} 已中斷連線。請在「應用程式」中連接。",
+  "watch.card.offerNoChat": "{bot} 只會在專屬於你的聊天中告訴你。請先開始一個。",
   "watch.card.offerUnchecked": "無法檢查你的應用程式。請一分鐘後再試一次。"
 }

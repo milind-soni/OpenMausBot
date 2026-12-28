@@ -9161,6 +9161,7 @@
   "watch.card.notFollowing": "Nie dam Ci znać, gdy przyjdzie odpowiedź.",
   "watch.card.over": "Nie można już tego stąd wysłać.",
   "watch.card.lostAccess": "Nie mam dostępu do odczytu {app}. Zezwól na to w moich ustawieniach Dostęp.",
+  "watch.card.lostRules": "Zasady Twojej organizacji nie pozwalają botom używać {app}.",
   "watch.card.offer": "Będę śledzić {app} i dam Ci znać o tym, co ważne.",
   "watch.card.offerStart": "Zacznij śledzić",
   "watch.card.offerStartOn": "Śledź {account}",
@@ -9169,5 +9170,6 @@
   "watch.card.offerOff": "Opcja „Śledź aplikacje za mnie” jest wyłączona. Włącz ją w Ustawieniach.",
   "watch.card.offerPaused": "{bot} jest wstrzymany lub działa teraz na innym komputerze.",
   "watch.card.offerNoAccount": "Aplikacja {app} nie jest już połączona. Połącz ją w sekcji Aplikacje.",
+  "watch.card.offerNoChat": "{bot} informuje tylko na czacie, który należy wyłącznie do Ciebie. Najpierw go rozpocznij.",
   "watch.card.offerUnchecked": "Nie udało się sprawdzić Twoich aplikacji. Spróbuj ponownie za minutę."
 }

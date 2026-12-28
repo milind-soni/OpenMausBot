@@ -66,7 +66,7 @@ const stateSchema: z.ZodType<WatchData, unknown> = z.object({
     }),
     stage: z.enum(["waiting", "held", "roundup"]), since: z.number(), due: z.number().optional(), tries: z.number().optional(), failedAt: z.number().optional(), busy: z.literal(true).optional(),
   })),
-  checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), page: z.object({ until: z.number(), startedAt: z.number() }).optional() })),
+  checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), left: z.number().optional(), page: z.object({ until: z.number(), startedAt: z.number() }).optional() })),
   sending: z.object({ id: z.string(), botId: z.string(), threadId: z.string(), title: z.string(), urgent: z.boolean(), items: keys, answered: keys, offered: keys }).optional(),
   cards: z.array(z.object({
     id: z.string(), botId: z.string(), threadId: z.string(), postedAt: z.number(), language: z.string().optional(), title: z.string().optional(), text: z.string().optional(), line: note.optional(),

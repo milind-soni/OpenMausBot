@@ -14299,6 +14299,7 @@
   "watch.card.notFollowing": "返信が来てもお知らせしません。",
   "watch.card.over": "ここからはもう送信できません。",
   "watch.card.lostAccess": "{app} を読む許可がありません。私の「アクセス」設定で許可してください。",
+  "watch.card.lostRules": "組織のルールにより、ボットは{app}を使えません。",
   "watch.card.offer": "{app} を見守り、大事なことをお知らせします。",
   "watch.card.offerStart": "見守りを始める",
   "watch.card.offerStartOn": "{account} を見守る",
@@ -14307,5 +14308,6 @@
   "watch.card.offerOff": "「アプリを見守ってもらう」がオフです。設定でオンにしてください。",
   "watch.card.offerPaused": "{bot} は一時停止中か、今は別のコンピューターで動いています。",
   "watch.card.offerNoAccount": "{app} の接続が切れています。「アプリ」で接続してください。",
+  "watch.card.offerNoChat": "{bot}は、あなただけのチャットでのみお知らせします。先にチャットを始めてください。",
   "watch.card.offerUnchecked": "アプリを確認できませんでした。1分後にもう一度お試しください。"
 }

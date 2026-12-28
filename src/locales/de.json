@@ -6713,6 +6713,7 @@
   "watch.card.notFollowing": "Ich sage dir nicht Bescheid, wenn eine Antwort kommt.",
   "watch.card.over": "Das kann von hier aus nicht mehr gesendet werden.",
   "watch.card.lostAccess": "Ich darf {app} nicht lesen. Erlaube es in meinen Zugriff-Einstellungen.",
+  "watch.card.lostRules": "Die Regeln deiner Organisation erlauben Bots {app} nicht.",
   "watch.card.offer": "Ich behalte {app} im Blick und sage dir, was wichtig ist.",
   "watch.card.offerStart": "Im Blick behalten",
   "watch.card.offerStartOn": "{account} im Blick behalten",
@@ -6721,5 +6722,6 @@
   "watch.card.offerOff": "„Apps für mich im Blick behalten“ ist aus. Schalte es in den Einstellungen ein.",
   "watch.card.offerPaused": "{bot} ist pausiert oder arbeitet jetzt auf einem anderen Computer.",
   "watch.card.offerNoAccount": "{app} ist nicht mehr verbunden. Verbinde es in Apps.",
+  "watch.card.offerNoChat": "{bot} meldet sich nur in einem Chat, der dir allein gehört. Beginne zuerst einen.",
   "watch.card.offerUnchecked": "Deine Apps ließen sich nicht prüfen. Versuch es in einer Minute noch einmal."
 }

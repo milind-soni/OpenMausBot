@@ -100,7 +100,7 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   }
 
   const engine = createAppWatch({
-    store, dataDir: place.dataDir, on, timeZone: place.timeZone, language: place.language, mayUse,
+    store, dataDir: place.dataDir, on, timeZone: place.timeZone, language: place.language, mayUse, appAllowed: deps.appAllowed,
     paused: (botId) => stopped() || moved(botId) || !deps.workingBots().some((bot) => bot.id === botId),
     mayFollow: (botId, threadId) => !place.confines(threadId) && ownChat(botId, threadId),
     accountId(_botId, app, named) {

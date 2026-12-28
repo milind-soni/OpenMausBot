@@ -36,7 +36,7 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   stopFollowing(threadId: string, id: string): void;
   /** Once a minute. */
   tick(): Promise<void>;
-  /** Since when a bot tells this account's news itself, and up to when it has: null while none does, or can. */
+  /** Since when a bot tells this account's news itself (Infinity: none can now), and up to when no news waits to be told: null when neither is so. */
   watched(app: string, accountId: string): { since: number; done: number } | null;
   /** The person wants this watch no more; false when there is none. */
   stop(id: string): boolean;
@@ -100,13 +100,19 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   /** The one way in, for events and for the hourly check: throws, with nothing stored, when it cannot be saved. */
   function take(found: readonly Happening[], checked?: Check): void {
     const live = ctx.live(), keys: string[] = [], items: Item[] = [];
+    let left = checked?.left;
     for (const raw of found) {
       const happening = { ...raw, at: raw.at || now(), from: clip(raw.from, WORDS_MAX), title: clip(raw.title, WORDS_MAX) };
       const key = seenKey(happening), listener = listenerFor(live, happening);
       if (!listener || state.seen(happening) || keys.includes(key)) continue;
       const row = rowOf(listener);
-      // An event for a bot that may not work now is left to the hourly check, which goes on from where it stopped.
-      if (happening.at < floor(listener) || (!checked && !ctx.able(row))) continue;
+      if (happening.at < floor(listener)) continue;
+      // A bot that may not work now is left to the hourly check, which goes on from here once it may. Another bot's check
+      // takes nothing for its watch either: the inbox check has that mail meanwhile.
+      if ((!checked || "watch" in listener) && !ctx.able(row)) {
+        left = Math.min(left ?? Infinity, happening.at);
+        continue;
+      }
       keys.push(key);
       if ("watch" in listener && deps.toldElsewhere(happening)) continue;
       if (!appOf(row).neverNews(happening, ctx.knownOwn(row), "followed" in listener)) items.push({ happening, stage: "waiting", since: now() });
@@ -115,7 +121,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     ctx.change((data) => ({
       ...data, items: [...data.items, ...items], seen: [...data.seen, ...keys],
       watches: checked ? data.watches.map(({ lost, ...one }) => (lost && !sameAccount(one, checked) ? { ...one, lost } : one)) : data.watches,
-      checks: checked ? data.checks.map((one) => (one.app === checked.app && one.accountId === checked.accountId ? checked : one)) : data.checks,
+      checks: checked ? data.checks.map((one) => (one.app === checked.app && one.accountId === checked.accountId ? { ...checked, ...(left === undefined ? {} : { left }) } : one)) : data.checks,
     }));
     if (items.length) arm();
   }
@@ -189,7 +195,8 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   }
 
   function sayLost(row: Row): void {
-    const line = serverLine(deps.language(), deps.mayUse(row.botId, row.app, row.accountId) ? "watch.card.lost" : "watch.card.lostAccess", { app: appOf(row).name(row.app) });
+    const { key, params } = deps.mayUse(row.botId, row.app, row.accountId) ? { key: "watch.card.lost" as const, params: { app: appOf(row).name(row.app) } } : ctx.noRight(row.app);
+    const line = serverLine(deps.language(), key, params);
     deps.store.appendMessage(row.threadId, { role: "bot", kind: "text", text: line });
     ctx.tellPerson(ctx.botOf(row.botId)!, row.threadId, line, false);
   }
@@ -348,8 +355,11 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     }
   };
 
+  const switchedOn = (id: string) => state.get().watches.find((one) => one.id === id && one.state === "on");
+
   /** What waited for it is not told by it; the inbox check may. */
   function switchOff(id: string): void {
+    const watch = switchedOn(id);
     const waits = unsaved.findIndex((one) => one.id === id);
     if (waits >= 0) unsaved.splice(waits, 1);
     ctx.change((data) => {
@@ -366,10 +376,11 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       return { ...rest, ...(goesOn ? { sending } : {}), watches, followed, items, seen: data.seen.filter((key) => !untold.includes(key)), sent: data.sent.filter((one) => one.id !== id), lost: data.lost.filter((accountId) => on.some((one) => one.accountId === accountId)) };
     });
     changed();
+    if (watch) offers.showAgain(watch);
   }
 
   function stop(id: string): boolean {
-    if (!state.get().watches.some((one) => one.id === id && one.state === "on")) return false;
+    if (!switchedOn(id)) return false;
     switchOff(id);
     return true;
   }
@@ -409,11 +420,11 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     serverPress: (bot, threadId, messageId, action, auth) => offers.press(bot, threadId, messageId, action, auth) ?? presses.serverPress(bot, threadId, messageId, action, auth),
     start: offers.start, turnDone: offers.turnDone, list: offers.list, stop, tool,
     watched(app, accountId) {
-      const watch = offers.holderOf({ app, accountId });
-      if (!watch || watch.lost || !ctx.able(watch)) return null;
-      const since = floor({ watch }), check = state.get().checks.find((one) => sameAccount(one, watch));
-      const waits = state.get().items.filter((item) => sameAccount(item.happening, watch)).map((item) => item.happening.at);
-      return { since, done: Math.max(since, Math.min((check?.good ?? 0) - OVERLAP_MS, ...waits)) };
+      const account = { app, accountId }, watch = offers.holderOf(account);
+      const waits = Math.min(...state.get().items.filter((item) => sameAccount(item.happening, account)).map((item) => item.happening.at));
+      if (!watch || watch.lost || !ctx.able(watch)) return waits < Infinity ? { since: Infinity, done: waits } : null;
+      const since = floor({ watch }), check = state.get().checks.find((one) => sameAccount(one, account));
+      return { since, done: Math.min(Math.max(since, Math.min(check?.good ?? 0, check?.left ?? Infinity) - OVERLAP_MS), waits) };
     },
     working: () => presses.working() || deps.on() && (running !== undefined || lanes.size > 0 || unsaved.some((one) => now() - one.at < UNSAVED_AWAKE_MS) || groups().size > 0),
     nextWakeAt() {

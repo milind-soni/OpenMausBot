@@ -8,6 +8,8 @@ import { GUEST, world, type World } from "./testing/world.ts";
 
 const OFFER = "I'll watch your Gmail and tell you what matters.";
 const ON = "I'm watching me@x.com now. Tell me when to stop.";
+const RULES = "Your organization's rules don't let bots use Gmail.";
+const NO_CHAT = "Mailer tells you only in a chat that is yours alone. Start one first.";
 let w: World;
 beforeEach(() => { w = world(); w.bot("mailer"); Object.assign(w.bots[0]!, { name: "Mailer", title: "Looks after my inbox", description: "" }); });
 afterEach(() => { w.end(); });
@@ -125,6 +127,29 @@ describe("the offer", () => {
     expect(on()).toEqual([["mailer", "ca_1", "mailer-main"], ["second", "ca_2", "second-main"]]);
   });
 
+  it("no longer says it watches once that is stopped, in no bot's chat, and can start again", async () => {
+    second();
+    await w.turn("mailer");
+    await w.turn("second");
+    await press("Start watching");
+    expect([w.said("mailer-main"), w.said("second-main")]).toEqual([[`${OFFER}\n\n${ON}`], [`${OFFER}\n\nMailer already watches me@x.com.`]]);
+    w.engine.stop(w.engine.state.get().watches[0]!.id);
+    expect([w.said("mailer-main"), w.said("second-main")]).toEqual([[OFFER], [OFFER]]);
+    await press("Start watching");
+    expect(on()).toHaveLength(1);
+  });
+
+  it("no longer says it watches either where the person left the other account alone", async () => {
+    w.connected.gmail = [{ id: "ca_1" }, { id: "ca_2" }];
+    w.addresses.set("ca_2", "shop@x.com");
+    await w.turn("mailer");
+    await press("Watch me@x.com");
+    await press("Not now");
+    expect(w.said("mailer-main")[0]).toContain(ON);
+    w.engine.stop(w.engine.state.get().watches[0]!.id);
+    expect([w.said("mailer-main")[0]!.includes(ON), w.buttons("mailer-main")]).toEqual([false, []]);
+  });
+
   it("is still the person's to press after a restart, and is gone with its bot", async () => {
     await w.turn("mailer");
     w.restart();
@@ -164,6 +189,12 @@ describe("what a press on Start watching checks", () => {
     w.noAccess.clear();
     await press("Start watching");
     expect([on().length, w.said("mailer-main")]).toEqual([1, [`${OFFER}\n\n${ON}`]]);
+  });
+  it("the rules of the place, which its Access cannot change", async () => {
+    expect(await refused(() => { w.noAccess.add("mailer"); w.ruledOut.add("gmail"); })).toEqual(["handled", RULES, AGAIN]);
+  });
+  it("that the chat is still the person's own", async () => {
+    expect(await refused(() => { w.forbidden.add("mailer-main"); })).toEqual(["handled", NO_CHAT, AGAIN]);
   });
   it("that the account is still connected, or may be", async () => {
     expect(await refused(() => { w.connected.gmail = []; })).toEqual(["handled", "Gmail is not connected any more. Connect it in Apps.", AGAIN]);
@@ -262,6 +293,14 @@ describe("lost rights or a lost account", () => {
     w.noAccess.add("mailer");
     await w.until("18:00");
     expect(w.said("mailer-main")).toEqual([RIGHTS, RIGHTS]);
+  });
+
+  it("names the rules of the place where those forbid the app", async () => {
+    w.watcher("mailer");
+    w.noAccess.add("mailer");
+    w.ruledOut.add("gmail");
+    await w.until("12:00");
+    expect(w.said("mailer-main")).toEqual([RULES]);
   });
 
   it("is found out for an account the service tells nothing of", async () => {
@@ -413,6 +452,21 @@ describe("the list in the settings", () => {
     expect(await w.engine.start({ botId: "mailer", app: "slack", accountId: "ca_1" })).not.toBeNull();
     expect(await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_1" })).toBeNull();
     expect(on()).toEqual([["mailer", "ca_1", "mailer-main"]]);
+  });
+
+  it("says that the accounts are not known, instead of that there are none", async () => {
+    w.onList = () => { throw new Error("offline"); };
+    expect(await w.engine.list()).toEqual({ watches: [], canWatch: [], unchecked: true });
+    w.onList = () => {};
+    Object.assign(w, { whole: false, connected: { gmail: [] } });
+    expect(await w.engine.list()).toEqual({ watches: [], canWatch: [], unchecked: true });
+    w.whole = true;
+    expect(await w.engine.list()).toEqual({ watches: [], canWatch: [] });
+  });
+
+  it("says that a bot has no chat to watch from", async () => {
+    w.forbidden.add("mailer-main");
+    expect(await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_1" })).toEqual({ key: "watch.card.offerNoChat", params: { bot: "Mailer" } });
   });
 
   it("a start there settles the offer in the chat", async () => {

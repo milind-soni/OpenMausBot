@@ -13847,6 +13847,7 @@
   "watch.card.notFollowing": "จะไม่บอกคุณเมื่อมีคำตอบ",
   "watch.card.over": "ส่งจากตรงนี้ไม่ได้แล้ว",
   "watch.card.lostAccess": "ไม่ได้รับอนุญาตให้อ่าน {app} ของคุณ อนุญาตได้ในการตั้งค่าการเข้าถึงของบอตนี้",
+  "watch.card.lostRules": "กฎขององค์กรคุณไม่อนุญาตให้บอตใช้ {app}",
   "watch.card.offer": "จะติดตาม {app} ของคุณและบอกเรื่องที่สำคัญ",
   "watch.card.offerStart": "เริ่มติดตาม",
   "watch.card.offerStartOn": "ติดตาม {account}",
@@ -13855,5 +13856,6 @@
   "watch.card.offerOff": "“ติดตามแอปให้ฉัน” ปิดอยู่ เปิดได้ในการตั้งค่า",
   "watch.card.offerPaused": "{bot} หยุดชั่วคราวหรือตอนนี้ทำงานบนคอมพิวเตอร์เครื่องอื่น",
   "watch.card.offerNoAccount": "{app} ไม่ได้เชื่อมต่อแล้ว เชื่อมต่อได้ในแอป",
+  "watch.card.offerNoChat": "{bot} จะแจ้งคุณเฉพาะในแชทที่เป็นของคุณคนเดียว เริ่มแชทก่อน",
   "watch.card.offerUnchecked": "ตรวจสอบแอปของคุณไม่ได้ ลองอีกครั้งในหนึ่งนาที"
 }

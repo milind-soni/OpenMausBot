@@ -8526,6 +8526,7 @@
   "watch.card.notFollowing": "No te avisaré cuando respondan.",
   "watch.card.over": "Esto ya no se puede enviar desde aquí.",
   "watch.card.lostAccess": "No puedo leer tu {app}. Permítelo en mis ajustes de Acceso.",
+  "watch.card.lostRules": "Las reglas de tu organización no permiten que los bots usen {app}.",
   "watch.card.offer": "Estaré pendiente de tu {app} y te diré lo que importa.",
   "watch.card.offerStart": "Empezar a vigilar",
   "watch.card.offerStartOn": "Vigilar {account}",
@@ -8534,5 +8535,6 @@
   "watch.card.offerOff": "Vigilar apps por mí está desactivado. Actívalo en Ajustes.",
   "watch.card.offerPaused": "{bot} está en pausa o ahora trabaja en otro ordenador.",
   "watch.card.offerNoAccount": "{app} ya no está conectado. Conéctalo en Apps.",
+  "watch.card.offerNoChat": "{bot} te avisa solo en un chat que sea únicamente tuyo. Inicia uno primero.",
   "watch.card.offerUnchecked": "No se han podido comprobar tus apps. Inténtalo de nuevo en un minuto."
 }
