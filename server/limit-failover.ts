@@ -84,6 +84,8 @@ export interface LimitFailover {
   why?: "signed-out";
   /** Only the usage meter held the engine, not a refusal: the conversation goes back once the meter no longer holds it. */
   meter?: true;
+  /** A retry saved a thread pin. Following the bot default supersedes that retry. */
+  requiresPin?: true;
 }
 
 /** With no reset time known, a conversation tries its own engine again no sooner than this. */
@@ -111,7 +113,7 @@ export interface LimitFailoverDeps {
   /** When this engine's model hold expires, so an extended hold still wakes the restore timer. */
   modelHeldUntil?: (engine: string, model: string) => number | null;
   /** The thread's model now, or null when the thread is gone. */
-  threadModel: (botId: string, threadId: string) => ModelSelection | null;
+  threadModel: (botId: string, threadId: string, pinOnly: boolean) => ModelSelection | null;
   /** Switches the thread back; false when that is not allowed now (a busy thread, a permission change). */
   switchBack: (failover: LimitFailover) => boolean;
   /** One plain line in the conversation. */
@@ -156,10 +158,12 @@ export class LimitFailovers {
     this.save();
   }
 
-  retarget(botId: string, threadId: string, current: ModelSelection, next: ModelSelection): void {
+  retarget(botId: string, threadId: string, current: ModelSelection, next: ModelSelection, pinned = false): void {
     const row = this.rows.find(entry => entry.botId === botId && entry.threadId === threadId);
     if (!row || !sameModelSelection(row.to, current)) return;
     row.to = next;
+    if (pinned) row.requiresPin = true;
+    else delete row.requiresPin;
     this.save();
   }
 
@@ -170,7 +174,7 @@ export class LimitFailovers {
     const row = this.rows.find((candidate) => candidate.threadId === threadId && candidate.botId === botId);
     if (!row) return false;
     const now = this.deps.now?.() ?? Date.now();
-    const current = this.deps.threadModel(botId, threadId);
+    const current = this.deps.threadModel(botId, threadId, row.requiresPin === true);
     if (!current || !sameModelSelection(current, row.to)) return this.forget(threadId);
     const held = row.held ?? row.from;
     const blocked = this.deps.blockedUntil(held.instanceId, held.model) !== null;

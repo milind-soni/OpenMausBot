@@ -114,6 +114,18 @@ describe("LimitFailovers", () => {
     expect(f.switched).toEqual([]);
   });
 
+  it.each([true, false])("checks the saved thread pin after restart when the retry was pinned: %s", pinned => {
+    const f = fixture();
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
+    const next = { instanceId: "third", model: "other" };
+    f.failovers.retarget("scout", "t", to, next, pinned);
+    f.at(NOW + HOUR + 1);
+    // The thread now follows the bot, but the restore file still contains the retry.
+    const restarted = new LimitFailovers({ ...f.deps, threadModel: (_bot, _thread, pinOnly) => pinOnly ? null : next });
+    expect(restarted.restore("scout", "t")).toBe(!pinned);
+    expect(restarted.list()).toEqual([]);
+  });
+
   it("restores the original engine after a generic startup retry and restart", () => {
     const f = fixture();
     f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });

@@ -74,6 +74,8 @@ it("advances past an unavailable backup when thread healing returns to the faili
   const backups = [unavailable, healthy];
   const [selected] = untriedBackups(backups, primary);
   expect(threadModelFallback(selected, primary, engine)).toBe("unavailable");
+  const givesWay = (candidate: typeof primary) => threadModelFallback(candidate, primary, engine);
+  expect(untriedBackups(backups, primary, [], givesWay)).toEqual([healthy]);
   const attempts = recoveryAttempts(undefined, primary, selected);
   expect(untriedBackups(backups, primary, attempts)).toEqual([healthy]);
 });
