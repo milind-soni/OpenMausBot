@@ -240,9 +240,9 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
       await Promise.all([health.prepare(bot.id, started(onEngine)), urls.prepare(keyReady(onEngine), onEngine)]);
       moveGrants(bot, onEngine);
     },
-    /** A turn of the bot's ended: the URL servers its AI could not start, or all of them when the person stopped it, which
-     * may be because nothing came, have their addresses tried. */
-    turnEnded(bot: Bot, stopped: boolean, failed: readonly string[] = []): void { urls.engineFailed(stopped ? started(bot) : failed, bot); },
+    /** A turn of the bot's ended: the URL servers its AI could not start, or all it could start when the person stopped it,
+     * which may be because nothing came, have their addresses tried. */
+    turnEnded(bot: Bot, stopped: boolean, failed: readonly string[] = []): void { urls.engineFailed(stopped ? keyReady(bot) : failed, bot); },
     off: (bot: Bot): McpServerOff[] => [...health.off(bot.id, started(bot)), ...urls.off(bot, keyReady(bot)), ...keyed(bot).off.filter(({ name }) => canUseMcpServer(bot.toolScope, name))],
     listing: <T extends { name: string }>(server: T): T & { offFor?: string[]; unreachable?: true; keyOff?: true } => {
       const urlOff = urls.offFor(server.name), away = urls.unreachable(server.name);
