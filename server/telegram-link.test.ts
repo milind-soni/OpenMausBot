@@ -36,7 +36,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function fixture({ chats = 1, text = "done" } = {}) {
+function fixture({ chats = 1, text = "done", result = { state: "ended", text } as ReturnType<TelegramChat["result"]> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-telegram-link-"));
   const disk = telegramStore(dir);
   const pending = (id: number) => [{ id: `ask-${id}`, person: "owner" }];
@@ -83,7 +83,7 @@ function fixture({ chats = 1, text = "done" } = {}) {
     team: false, manager: () => true, choices: () => [], allowed: () => true,
     voice: { canHear: () => false, canSpeak: () => false, hear: vi.fn(), speak: vi.fn() },
     available: () => true, bot: () => "bot", thread: () => "task-0", submit: vi.fn(),
-    result: () => ({ state: "ended", text }),
+    result: () => result,
   };
   const telegram = createTelegram(chat, disk, request);
   cleanup.push(() => { telegram.stop(); rmSync(dir, { recursive: true, force: true }); });
@@ -407,4 +407,16 @@ it("sends nothing with the old token after another one was connected", async () 
   await at(120_000);
   expect(sends.map(send => send.token)).toEqual([token]);
   expect(telegram.status().state).toBe("pairing");
+});
+
+it("shows no delivery problem any more once the notice that the bot needs an answer went out", async () => {
+  const { telegram, link, sends, at } = fixture({ result: { state: "waiting" } });
+  link.send = refused;
+  telegram.start();
+  await at(1_000);
+  expect(telegram.status().issue).toBe("delivery");
+  link.send = () => ok(true);
+  await at(60_000);
+  expect(sends.map(send => send.text)).toEqual([expect.stringMatching(/needs your input/), expect.stringMatching(/needs your input/)]);
+  expect(telegram.status().issue).toBeUndefined();
 });
