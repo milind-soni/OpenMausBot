@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { unlessRefused } from "@/lib/admin-scope";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -13,9 +13,22 @@ export const COSTS_RETRY_MS = [2_000, 8_000];
 
 const ROUTE = "/api/routine-costs";
 
-/** Loads what routines and their runs cost in Advanced mode, and again after a snapshot, a routine's edit or a run's end. */
+let capsSaves = 0;
+const capsListeners = new Set<() => void>();
+const onCapsSaved = (listener: () => void) => { capsListeners.add(listener); return () => { capsListeners.delete(listener); }; };
+const capsSavesNow = () => capsSaves;
+
+/** Saved usage caps decide which projections warn, so the costs load again. */
+export function usageCapsSaved(): void {
+  capsSaves += 1;
+  for (const listener of capsListeners) listener();
+}
+
+/** Loads what routines and their runs cost in Advanced mode, and again after a snapshot, a routine's edit, a run's end or
+ * a save of the usage caps. */
 export function useRoutineCosts(state: AppState, dispatch: (action: Action) => void): void {
   const advanced = useAdvancedMode();
+  const caps = useSyncExternalStore(onCapsSaved, capsSavesNow, capsSavesNow);
   const { routines, routineRuns, routineRunsSince } = state;
   const ready = advanced && state.routinesLoadState === "ready";
   const edits = useMemo(() => routines.map((routine) => `${routine.id}:${routine.updatedAt}`).join(), [routines]);
@@ -35,5 +48,5 @@ export function useRoutineCosts(state: AppState, dispatch: (action: Action) => v
     }, again);
     timer = setTimeout(load, COSTS_SETTLE_MS);
     return () => { live = false; clearTimeout(timer); };
-  }, [ready, edits, last.id, last.at, routineRunsSince, dispatch]);
+  }, [ready, edits, last.id, last.at, routineRunsSince, caps, dispatch]);
 }

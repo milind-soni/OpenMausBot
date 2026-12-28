@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { api } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
+import { usageCapsSaved } from "@/state/routine-costs";
 import { cn } from "@/lib/cn";
 import { activeLocale, documentLanguage, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
@@ -154,6 +155,7 @@ function CapsForm({ view, onSaved }: { view: UsageCapView; onSaved?: () => void 
     setError(null);
     try {
       await api("/api/usage/caps", { method: "PUT", body: JSON.stringify(capsToSave(view, stops, serverLimits, Object.fromEntries(botLimits) as Record<string, CapLimits>)) });
+      usageCapsSaved();
       onSaved?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

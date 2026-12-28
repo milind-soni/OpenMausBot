@@ -40,8 +40,8 @@ describe("runUsage", () => {
       row({ input: 500, cachedInput: 0, output: 100, costUsd: 0.05 }),
       row({ trigger: { kind: "routine", routineId: "brief", runId: "run-2" }, costUsd: null }),
     ]);
-    expect(runs.get("run-1")).toEqual({ routineId: "brief", tokens: 800 + 600, costUsd: expect.closeTo(0.15, 10) });
-    expect(runs.get("run-2")).toEqual({ routineId: "brief", tokens: 800, costUsd: null });
+    expect(runs.get("run-1")).toEqual({ routineId: "brief", botId: "scout", tokens: 800 + 600, costUsd: expect.closeTo(0.15, 10) });
+    expect(runs.get("run-2")).toEqual({ routineId: "brief", botId: "scout", tokens: 800, costUsd: null });
   });
 
   it("leaves out turns that are not a routine run's", () => {
@@ -69,6 +69,25 @@ describe("runsPerMonth", () => {
     // Tuesday 9:30: 30 minutes of the first hour are gone, and the window ends on a Thursday at 9:30.
     expect(cron("* 9-17 * * 1-5", "UTC", NOW + 9.5 * HOUR)).toBe(22 * 9 * 60);
     expect(runsPerMonth(routine({ schedule: { type: "interval", everyMinutes: 5, anchorAt: NOW } }), NOW)).toBe(30 * 24 * 12);
+  });
+
+  it("counts again once a run leaves or enters the window", () => {
+    const weekdays930 = routine({ schedule: { type: "cron", expression: "30 9 * * 1-5", timeZone: "UTC" } });
+    const at = (when: string) => runsPerMonth(weekdays930, Date.parse(`2026-12-${when}Z`));
+    // From a Sunday, a Tuesday run enters at 9:30; from a Friday, that Friday's run leaves and nothing enters.
+    expect([at("06T09:29:00"), at("06T09:31:00"), at("06T09:32:00")]).toEqual([21, 22, 22]);
+    expect([at("11T09:29:00"), at("11T09:31:00")]).toEqual([21, 20]);
+  });
+
+  it("counts a busy cron's real runs on the days the clocks change", () => {
+    const cron = (expression: string, at: string, timeZone = "America/New_York") => runsPerMonth(routine({ schedule: { type: "cron", expression, timeZone } }), Date.parse(at));
+    // Each count is what nextCronRuns lists one by one.
+    expect(cron("*/5 * * * *", "2027-03-01T05:00:00Z")).toBe(8_640);
+    expect(cron("* * * * *", "2027-03-14T06:30:00Z")).toBe(43_200);
+    expect(cron("* 2 * * *", "2027-03-01T05:00:00Z")).toBe(1_800);
+    expect(cron("*/5 2-3 * * *", "2027-03-14T07:15:00Z")).toBe(720);
+    expect(cron("*/5 1 * * *", "2027-11-07T06:10:00Z")).toBe(351);
+    expect(cron("*/3 * * * *", "2027-04-03T13:00:00Z", "Australia/Lord_Howe")).toBe(14_390);
   });
 
   it("counts a run for each bot a routine runs for", () => {
@@ -121,7 +140,18 @@ describe("routineCostSummary", () => {
     expect(routineCostSummary(routine(), runs, NOW, { saved: undefined, env: { OMB_USAGE_CAP_MONTHLY_USD: "1" } })?.overCap).toBe(true);
   });
 
-  it("weighs a bot's own cap against that bot's share of the runs", () => {
+  it("weighs each bot's own cap against what that bot's runs cost", () => {
+    const daily = routine({ botIds: ["scout", "writer"], schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" } });
+    const runs = [{ botId: "scout", tokens: 1, costUsd: 0.9 }, { botId: "writer", tokens: 1, costUsd: 0.1 }];
+    const summary = (bots: Record<string, { monthlyUsd: number }>, server?: number) =>
+      routineCostSummary(daily, runs, NOW, { saved: { bots, ...(server ? { server: { monthlyUsd: server } } : {}) }, env: {} });
+    expect(summary({ scout: { monthlyUsd: 20 } })).toEqual({ runs: 2, perRunUsd: expect.closeTo(0.5, 10), monthlyUsd: expect.closeTo(30, 10), overCap: true });
+    expect(summary({ scout: { monthlyUsd: 28 }, writer: { monthlyUsd: 4 } })?.overCap).toBeUndefined();
+    expect(summary({ writer: { monthlyUsd: 2 } })?.overCap).toBe(true);
+    expect(summary({}, 29)?.overCap).toBe(true);
+  });
+
+  it("projects a bot without priced runs at the routine's average", () => {
     const runs = [{ tokens: 1, costUsd: 0.2 }];
     expect(routineCostSummary(routine(), runs, NOW, { saved: { bots: { scout: { monthlyUsd: 4 } } }, env: {} })?.overCap).toBe(true);
     expect(routineCostSummary(routine(), runs, NOW, { saved: { bots: { other: { monthlyUsd: 1 } } }, env: {} })?.overCap).toBeUndefined();
@@ -142,7 +172,7 @@ describe("routineCosts", () => {
       row({ trigger: { kind: "routine", routineId: "brief", runId: "run-2" }, costUsd: 0.3 }),
       row({ trigger: { kind: "routine", routineId: "hidden", runId: "run-3" } }),
       row({ trigger: { kind: "routine", routineId: "brief", runId: "run-4" }, input: 0, cachedInput: 0, output: 0, costUsd: null }),
-    ], [routine(), routine({ id: "fresh" })], NOW);
+    ], [routine(), routine({ id: "fresh" })], [], NOW);
     expect(costs.runs).toEqual({ "run-1": { tokens: 800, costUsd: 0.1 }, "run-2": { tokens: 800, costUsd: 0.3 } });
     expect(costs.routines).toEqual({ brief: { runs: 2, perRunUsd: expect.closeTo(0.2, 10), monthlyUsd: expect.closeTo(4.4, 10) } });
   });
@@ -150,16 +180,35 @@ describe("routineCosts", () => {
   it("gives a kept run older than 30 days its usage, and leaves it out of the average", async () => {
     const dir = mkdtempSync(join(tmpdir(), "routine-cost-"));
     try {
-      const old = NOW - 31 * 24 * HOUR;
+      const old = NOW - 40 * 24 * HOUR;
       await appendUsage(dir, row());
       await appendUsage(dir, row({ at: new Date(old + HOUR).toISOString(), trigger: { kind: "routine", routineId: "brief", runId: "old" }, costUsd: 9 }));
-      const costs = async (kept: { scheduledFor: number }[]) => routineCosts(await readRoutineUsage(dir, NOW, kept), [routine()], NOW);
+      const costs = async (kept: { id: string; scheduledFor: number }[]) => routineCosts(await readRoutineUsage(dir, NOW, kept), [routine()], kept, NOW);
       expect((await costs([])).runs.old).toBeUndefined();
-      const kept = await costs([{ scheduledFor: old }]);
+      const kept = await costs([{ id: "old", scheduledFor: old }]);
       expect(kept.runs.old).toEqual({ tokens: 800, costUsd: 9 });
       expect(kept.routines.brief).toMatchObject({ runs: 1, perRunUsd: 0.1 });
     } finally {
       await removeTempDir(dir);
     }
+  });
+
+  it("gives a listed run its usage after its routine is deleted", () => {
+    const gone = row({ trigger: { kind: "routine", routineId: "deleted", runId: "kept" }, costUsd: 0.4 });
+    const hidden = row({ trigger: { kind: "routine", routineId: "deleted", runId: "other" } });
+    const costs = routineCosts([gone, hidden], [routine()], [{ id: "kept" }], NOW);
+    expect(costs.runs).toEqual({ kept: { tokens: 800, costUsd: 0.4 } });
+    expect(costs.routines).toEqual({});
+  });
+
+  it("averages the whole cost of a run that booked a turn in the window", () => {
+    const early = new Date(NOW - 30 * 24 * HOUR - HOUR).toISOString();
+    const costs = routineCosts([
+      row({ at: early, costUsd: 1 }),
+      row({ costUsd: 0.1 }),
+      row({ at: early, trigger: { kind: "routine", routineId: "brief", runId: "before" }, costUsd: 5 }),
+    ], [routine()], [], NOW);
+    expect(costs.routines.brief).toMatchObject({ runs: 1, perRunUsd: expect.closeTo(1.1, 10) });
+    expect(costs.runs["run-1"]).toEqual({ tokens: 1_600, costUsd: expect.closeTo(1.1, 10) });
   });
 });

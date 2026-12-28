@@ -941,8 +941,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       return action.updates.reduce(reducer, reducer(state, action.snapshot));
     case "routinesHydrated":
       return { ...state, routines: action.routines, routineRuns: trimRoutineRuns(action.runs), routineRunsSince: action.since ?? null, routinesLoadState: "ready", routineRunLimits: action.runLimits };
-    case "routineCostsLoaded": return { ...state, routineCosts: action.costs };
-    case "routinesLoadFailed":
+    case "routineCostsLoaded": return { ...state, routineCosts: action.costs }; case "routinesLoadFailed":
       return { ...state, routinesLoadState: "error" };
     case "routinePatched": {
       const existing = state.routines.find((routine) => routine.id === action.routine.id);

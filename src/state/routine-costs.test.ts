@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { setAdvancedMode } from "@/lib/interface-mode";
 import type { Routine, RoutineRun } from "@/lib/routines";
-import { COSTS_RETRY_MS, COSTS_SETTLE_MS, useRoutineCosts } from "./routine-costs";
+import { COSTS_RETRY_MS, COSTS_SETTLE_MS, usageCapsSaved, useRoutineCosts } from "./routine-costs";
 import type { AppState } from "./store";
 
 const routine = { id: "brief", updatedAt: 1 } as Routine;
@@ -71,9 +71,19 @@ it("gives up on a run that never books a cost", async () => {
   expect(asked).toBe(1 + COSTS_RETRY_MS.length);
 });
 
+it("loads costs again after the usage caps are saved", async () => {
+  show();
+  await wait(COSTS_SETTLE_MS);
+  expect(asked).toBe(1);
+  flushSync(() => usageCapsSaved());
+  await wait(COSTS_SETTLE_MS);
+  expect(asked).toBe(2);
+});
+
 it("loads nothing in Simple mode", async () => {
   setAdvancedMode(false);
   show();
+  flushSync(() => usageCapsSaved());
   await wait(60_000);
   expect(asked).toBe(0);
 });
