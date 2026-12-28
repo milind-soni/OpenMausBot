@@ -295,7 +295,6 @@ describe("check-backs", () => {
     const queued = queueSteeredMessage("scout", "t1", "one more thing");
     try {
       h.busy.clear();
-      manager.botChanged();
       await manager.tick();
       expect(h.started).toEqual([]);
       cancelSteeredMessage("scout", queued.id);
