@@ -40,3 +40,11 @@ export function recoveryCapabilityError(from: Engine, to: Engine): string | unde
   }
   if (problem === "tools") return "This backup can't continue work: it lacks this AI's tools or attachments.";
 }
+
+/** Eligibility is recomputed after each refusal, so positions in the previous list may now belong to other providers. */
+export function untriedBackups(backups: Backup[], current: Backup, failed: Backup[] = []): Backup[] {
+  const tried = [...failed, current];
+  return backups.filter(candidate => !tried.some(
+    attempt => attempt.instanceId === candidate.instanceId && attempt.model === candidate.model,
+  ));
+}
