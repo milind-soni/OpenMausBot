@@ -73,7 +73,7 @@ export function PlanPage({ groupId }: { groupId: string }) {
     return (
       <div data-room-plan-open={slug}>
         <button type="button" data-room-plan-back="" onClick={() => setSlug(null)} className="mb-3 text-[13px] text-ink-secondary hover:text-ink">
-          {t("room.panel.plan.back")}
+          {t("botPanel.backTo", { page: t("room.panel.plan") })}
         </button>
         {pageFailed ? (
           <p role="alert" className="text-[13px] text-danger">{t("room.panel.plan.failed")}</p>

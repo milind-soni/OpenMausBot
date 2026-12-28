@@ -6685,7 +6685,6 @@
   "room.panel.plan.handoffs": "Handoffs",
   "room.panel.plan.failed": "Couldn't load the plan.",
   "room.panel.plan.retry": "Try again",
-  "room.panel.plan.back": "Plan",
   "room.panel.turnLimit": "Time per turn",
   "room.panel.minutes": "{minutes} min",
   "room.panel.hour": "1 hour",
