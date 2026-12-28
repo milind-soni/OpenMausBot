@@ -60,7 +60,7 @@ it("keeps a valid receipt across the group frame caused by creating Work",async(
   await mount();await edit();
   const rows=[{destinationId:"product",status:"created",kind:"room",threadId:"new"}];
   api.mockImplementationOnce(async()=>{events.frame({kind:"group",group:{id:"product"}});return {deliveries:rows}})
-     .mockResolvedValueOnce({...preview,deliveries:rows});
+     .mockResolvedValueOnce({...preview,destinations:[{...room,allowed:false}],deliveries:rows});
   await click("Create follow-up");
   expect(node.textContent).toContain("Done");
   expect(node.querySelector("[role=alert]")).toBeNull();

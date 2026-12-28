@@ -59,7 +59,7 @@ function Editor({origin,onClose}:Props){
       if(token!==seq.current || seen.current!==update)return;
       if((ready && next.fingerprint!==view.fingerprint) ||
           receipts?.some(row=>row.threadId && !next.deliveries?.some(d=>d.threadId===row.threadId)) ||
-          selected.some(id=>!next.destinations.some(d=>d.id===id && d.allowed)))clear();
+          (!receipts && selected.some(id=>!next.destinations.some(d=>d.id===id && d.allowed))))clear();
       else setView(next);
     }).catch(clear);
   },[busy,job,update,view]);

@@ -15,7 +15,7 @@ export function FindingReceipt({row,title}:{row:FindingDelivery;title?:string}){
     openThread(store.dispatch,{botId:destinationId,threadId},store.state(),threads);
   }
   return <div className="flex flex-wrap items-center gap-2" role="status">
-    {title} · {t(row.status==="blocked"?"finding.blocked":row.draftable && row.status!=="blocked"?"finding.created":"finding.existing")}
+    {title} · {t(row.status==="blocked"?"finding.blocked":row.status==="created"?"finding.created":"finding.existing")}
     {threadId && row.status!=="blocked" && <button type="button" className="min-h-10 rounded-lg px-2 hover:bg-raised" onClick={jump}>{t("finding.view")}</button>}
   </div>;
 }
