@@ -137,6 +137,19 @@ describe("recall from memory files", () => {
     expect(memoryPassages(BOT, "suggest a restaurant for tonight").map((p) => p.label)).toEqual(["memory/dining.md"]);
   });
 
+  it("matches words written with vowel signs or combining accents", () => {
+    writeMemoryTopic(BOT, "travel.md", "मेरी दिल्ली यात्रा सोमवार को है\n");
+    writeMemoryTopic(BOT, "weather.md", "कल बारिश होगी\n");
+    writeMemoryTopic(BOT, "health.md", "นัดหมอฟัน วันจันทร์ ที่โรงพยาบาล\n");
+    writeMemoryTopic(BOT, "friends.md", `Meet Ana at the ${"café".normalize("NFD")}\n`);
+    const labels = (query: string) => memoryPassages(BOT, query).map((p) => p.label);
+    // "है" ("is") is one letter and its sign: on its own it would match that letter in any note.
+    expect(labels("दिल्ली यात्रा कब है")).toEqual(["memory/travel.md"]);
+    expect(labels("ขอดู วันจันทร์ หน่อย")).toEqual(["memory/health.md"]);
+    expect(labels(`which ${"café".normalize("NFD")} was it`)).toEqual(["memory/friends.md"]);
+    expect(recallMatchTerm("है")).toBeNull();
+  });
+
   it("recalls a topic by its name, title or alias even when its text never says the word", () => {
     writeMemoryTopic(BOT, "Dining.md", "# Dining\n\n---\naliases: [Bhel, Irani Cafe]\n---\n- Loves pasta\n");
     writeMemoryTopic(BOT, "family.md", "---\ntitle: Family\n---\n- Sister Asha lives in Delhi\n");
