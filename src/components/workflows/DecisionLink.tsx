@@ -5,8 +5,8 @@ import {useStoreRef} from "@/state/store-ref";
 import {openThread} from "@/state/thread-navigation";
 import {ResultSources} from "./JobMemory";
 
-export function DecisionLink(row:DecisionRow){
-  if(row.kind==="source" && row.workflowId) return <><span className="block text-ink">{row.title}</span><ResultSources id={row.workflowId}/></>;
+export function DecisionLink(row:DecisionRow & {onResolved:()=>void}){
+  if(row.kind==="source" && row.workflowId) return <><span className="block text-ink">{row.title}</span><ResultSources id={row.workflowId} onResolved={row.onResolved}/></>;
   return <Open {...row}/>;
 }
 function Open(row:DecisionRow){

@@ -56,7 +56,7 @@ export function Decisions(){
     <h3 className="font-medium text-ink">{t("decisions.title")}</h3>
     {failed && <p role="alert">{t("decisions.error")}</p>}
     {items.map(row=><div key={row.id+row.version} className="border-b border-hairline py-1">
-      <DecisionLink {...row}/>
+      <DecisionLink {...row} onResolved={()=>void refresh()}/>
       <div className="flex flex-wrap items-center justify-between gap-x-1">
         <span>{[t(row.blocked?"decisions.blocked":labels[row.kind]),row.owner,row.backup && t("decisions.backup")+" "+row.backup,
           row.dueAt && new Date(row.dueAt).toLocaleString(intlLocale(),{dateStyle:"short",timeStyle:"short"})].filter(Boolean).join(" · ")}</span>

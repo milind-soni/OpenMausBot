@@ -17,8 +17,8 @@ export function JobMemory(target:Target & {reload?:()=>void}){
   const query=new URLSearchParams(filter).toString();
   return <Panel key={query} query={query} reload={target.reload}/>;
 }
-export function ResultSources({id}:{id:string}){
-  return <Panel key={id} direct={id} query=""/>;
+export function ResultSources({id,onResolved}:{id:string;onResolved?:()=>void}){
+  return <Panel key={id} direct={id} query="" reload={onResolved}/>;
 }
 function Panel({query,reload,direct}:{direct?:string;query:string;reload?:()=>void}){
   const [jobs,setJobs]=useState<JobChoice[]>();

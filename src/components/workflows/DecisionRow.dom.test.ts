@@ -8,7 +8,7 @@ const open=vi.hoisted(()=>vi.fn());
 const live=vi.hoisted(()=>({frame:vi.fn()}));
 vi.mock("@/state/api",()=>({api}));
 vi.mock("@/lib/live-events",()=>({listenLiveFrames:({onFrame}:{onFrame:typeof live.frame})=>{live.frame=onFrame;return ()=>{}}}));
-vi.mock("./DecisionLink",()=>({DecisionLink:({title}:{title:string})=>createElement("button",{onClick:()=>open(title)},title)}));
+vi.mock("./DecisionLink",()=>({DecisionLink:({title,onResolved}:{title:string;onResolved:()=>void})=>createElement("button",{onClick:()=>{open(title);onResolved()}},title)}));
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
 afterAll(()=>vi.unstubAllGlobals());
 const node=document.createElement("div");
@@ -47,4 +47,11 @@ it("names a missing reviewer without offering an approval action",async()=>{
   expect(node.textContent).toContain("Choose a reviewer");
   expect(node.textContent).not.toContain("Review delivery");
   expect(node.textContent).not.toContain("Approve");
+});
+
+it("removes a resolved decision immediately when the editor reports success",async()=>{
+  await mount([{...row,kind:"source",workflowId:"quote"}]);
+  api.mockResolvedValueOnce({decisions:[]});
+  await click(row.title);
+  expect(node.textContent).toBe("");
 });
