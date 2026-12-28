@@ -19,3 +19,26 @@ export interface WorkflowResults {results:WorkflowResult[];summary:WorkflowSumma
 export interface WorkflowView extends WorkflowResults {
   id:string; revision:number; canEdit:boolean; origin:WorkflowOrigin;
 }
+
+export interface RuleDraft {
+  when: string;
+  doThis: string;
+  except?: string;
+  reason: string;
+}
+export interface LessonInput {
+  draft: RuleDraft;
+  mode: "preview" | "save" | "once";
+  shared?: boolean;
+}
+export interface LessonView {
+  id?: string;
+  draft: RuleDraft;
+  status: "preview" | "suggested" | "saved" | "once" | "discarded";
+  audience: WorkflowAudience;
+  canApply: boolean;
+  baseDigest: string;
+  revision: number;
+  warnings: string[];
+  destination?: string;
+}
