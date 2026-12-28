@@ -66,6 +66,7 @@ describe("the plain sentence", () => {
     expect(doesPhrase("Compare Node.js 22.4 with my version: be brief")).toBe("compares Node.js 22.4 with your version");
     expect(doesPhrase("Check my.中国 for updates")).toBe("checks my.中国 for updates");
     expect(doesPhrase("Notify me/my team when the build fails")).toBe("notifies you/your team when the build fails");
+    expect(doesPhrase("Check the inbox... then post a summary"), "a run of dots ends it like one").toBe("checks the inbox");
   });
 
   it("keeps a first word that is a name or an acronym as it is: no lowercase letter put in, no verb made of it", () => {
