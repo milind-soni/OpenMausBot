@@ -44,6 +44,7 @@ import { NOTICES } from "../../src/lib/notices.ts";
 import { waitForExit } from "../../server/testing/cleanup.ts";
 import type { CloudSendFixture } from "./cloud-send-fixture.ts";
 import { REPO_ROOT } from "./preview-fixture.ts";
+import { NO_SEARCH_ICON } from "../../server/browser/chrome/flags.ts";
 
 const PRELOAD = readFileSync(join(REPO_ROOT, "electron", "preload.cjs"), "utf8");
 const MAIN = readFileSync(join(REPO_ROOT, "electron", "main.mjs"), "utf8").replace(/\r\n/g, "\n");
@@ -456,7 +457,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   // Chrome, its two tabs' worth of windows.
   const profile = mkdtempSync(join(tmpdir(), "omb-one-workspace-chrome-"));
   cleanup.push(() => rmSync(profile, { recursive: true, force: true }));
-  const browser: ChildProcess = spawn(chrome, ["--headless=new", "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+  const browser: ChildProcess = spawn(chrome, ["--headless=new", NO_SEARCH_ICON, "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
     "--password-store=basic", "--use-mock-keychain", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
     env: { PATH: process.env.PATH, HOME: profile, USERPROFILE: profile }, stdio: "ignore",
   });
