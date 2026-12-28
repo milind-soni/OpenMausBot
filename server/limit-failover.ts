@@ -33,7 +33,7 @@ export function recoveryPolicy(previous: RecoveryLimit[] = [], failed: Engine, s
   configs: Record<string, InstanceConfig | undefined>) {
   const limits = !scope || scope === "signed-out" ? previous
     : [...previous, { instanceId: failed.instanceId, driverKind: failed.driverKind, engineWide: scope === "engine" }];
-  const allows = (target: Engine | undefined) => Boolean(target && !(scope === "signed-out" && target.instanceId === failed.instanceId)
+  const allows = (target: Engine | null) => Boolean(target && !(scope === "signed-out" && target.instanceId === failed.instanceId)
     && limits.every(source => source.instanceId === target.instanceId
       ? !source.engineWide
       : limitBackupAllowed(source, target, configs[target.instanceId], configs[source.instanceId])));
