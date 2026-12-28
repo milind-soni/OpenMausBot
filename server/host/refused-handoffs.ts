@@ -1,7 +1,8 @@
 // A routine's run that tried to hand work to a bot it may not reach. coordinate_bots refuses while the turn runs, and the
 // model may say anything after, so the run keeps who it was refused and ends saying so plainly, instead of "completed":
 // nothing arrived. The person who wrote the routine reads it in their inbox, whoever else the bot's failures reach.
-import { namesTeammate, refusalReason, unreachableTeammate, type RosterMember } from "../peer-roster.ts";
+import type { PeerDeliveryReceipt } from "../peer-delivery.ts";
+import { refusalReason, unreachableTeammate, type RosterMember } from "../peer-roster.ts";
 import { serverLine } from "../server-lines.ts";
 import type { RoutineRunStatus } from "../../shared/routines.ts";
 import type { Delivery } from "./person-inbox.ts";
@@ -53,7 +54,7 @@ export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
 
   return {
     /** A coordinate_bots call came back: shows each bot it could not reach, and for a run remembers them, forgetting one it has reached since. */
-    settled(threadId: string, from: RosterMember, named: readonly string[], status: number, run: Run | undefined): void {
+    settled(threadId: string, from: RosterMember, named: readonly string[], status: number, run: Run | undefined, receipts: readonly Pick<PeerDeliveryReceipt, "botId" | "outcome">[] = []): void {
       if (status >= 400 && deps.showRefused) {
         for (const raw of named) {
           const target = unreachableTeammate(deps.bots(), from, raw, (bot) => deps.hides?.(from, bot) === true);
@@ -68,10 +69,15 @@ export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
       // id and conversation and can, so it does. The run that made this call keeps its own either way.
       for (const id of byRun.keys()) if (id !== run.id && !canSpeak(deps.statusOf(id))) byRun.delete(id);
       const mine = byRun.get(run.id) ?? new Map<string, Refused>();
-      for (const raw of named) {
-        const target = status >= 400 ? unreachableTeammate(deps.bots(), from, raw, (bot) => deps.hides?.(from, bot) === true) : null;
-        if (target) mine.set(target.id, { target, from });
-        if (status < 400) for (const [id, was] of mine) if (namesTeammate(was.target, raw)) mine.delete(id);
+      if (status >= 400) {
+        for (const raw of named) {
+          const target = unreachableTeammate(deps.bots(), from, raw, (bot) => deps.hides?.(from, bot) === true);
+          if (target) mine.set(target.id, { target, from });
+        }
+      } else {
+        for (const receipt of receipts) {
+          if (receipt.outcome === "queued" || receipt.outcome === "injected") mine.delete(receipt.botId);
+        }
       }
       if (mine.size) byRun.set(run.id, mine);
       else byRun.delete(run.id);
