@@ -601,7 +601,7 @@ export function cliVersionReader(cli: string): (err: Error | null, stdout: strin
 }
 
 /** Node reports a missing cwd as the CLI's own ENOENT, so pass `cwd` to tell a moved folder from a missing CLI. */
-type SpawnFailure = { message: string; setup: boolean; text?: ReturnType<typeof noticeFailure>["text"] };
+export type SpawnFailure = { message: string; setup: boolean; text?: ReturnType<typeof noticeFailure>["text"] };
 
 export function describeSpawnFailure(err: NodeJS.ErrnoException, cli: string, cwd?: string): SpawnFailure {
   const shortage = shortageCode(err);
@@ -613,6 +613,11 @@ export function describeSpawnFailure(err: NodeJS.ErrnoException, cli: string, cw
   }
   if (err.code === "EACCES" || err.code === "EPERM")
     return { message: `\`${cli}\` isn't executable — check its file permissions`, setup: true };
+  if (err.code === "E2BIG")
+    return {
+      message: `\`${cli}\` could not start: this chat's tools and skills come with more settings than this computer lets one program have (E2BIG). Turn off a tool server with very long arguments, or some skills, and try again.`,
+      setup: false,
+    };
   if (err.code === "ENAMETOOLONG")
     return {
       message: `\`${cli}\` received too much launch data for Windows; update this provider or pass its prompt through stdin/a file`,
