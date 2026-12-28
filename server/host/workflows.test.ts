@@ -36,14 +36,14 @@ import type { BoardItem } from "../../shared/board.ts";
 
 async function exercise(origin: WorkflowOrigin, check: (f: {
   before: ReturnType<typeof workflowState>["beforeTurn"];
-  state: { shared: string; owner: string | null; botIds?: string[]; actor: string };
+  state: { branch?: string; shared: string; owner: string | null; botIds?: string[]; actor: string };
   lines: Message[];
   item: BoardItem;
   read: () => ReturnType<typeof callRoute>;
 }) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "workflow-turn-"));
   const host = workflowState(dir, true);
-  const state: { shared: string; owner: string | null; botIds?: string[]; actor: string } =
+  const state: { branch?: string; shared: string; owner: string | null; botIds?: string[]; actor: string } =
     { shared: "", owner: "me", actor: "me" };
   const lines: Message[] = [
     { id: "answer", role: "bot", kind: "text", at: Date.now() },
@@ -57,7 +57,8 @@ async function exercise(origin: WorkflowOrigin, check: (f: {
   let calls = 0;
   const routes = host.routes({
     board: { get: () => item, onChange: () => () => {} },
-    store: { activePath: () => lines, botByThread: () => ({ id: "bot" }),
+    store: { activePath: () => state.branch ? lines.filter(line => line.id === "answer" || line.id === state.branch) : lines,
+      messagesFor: () => lines, botByThread: () => ({ id: "bot" }),
       group: () => ({ id: "room", memberIds: ["bot"] }), groupTaskByThread: () => ({}) },
     routines: () => ({ listRoutines: () => [{ id: "daily", botId: "bot", target: "bot", resultsThreadId: "result",
       botIds: state.botIds }], listRuns: () => [run], runById: () => run }),
@@ -107,6 +108,10 @@ it("loads a private correction for its owner only and stops before sending if th
     expect((await read()).body.results).toHaveLength(1);
     lines[1].requestPending = false;
     lines.push({ id: "reply", requestMessageId: "question", role: "bot", kind: "text", at: Date.now() + 1, turnTerminal: true });
+    expect((await read()).body.results).toMatchObject([{ messageId: "reply", evidence: { status: "available" } }, {}]);
+    state.branch = "other";
+    expect((await read()).body.results).toMatchObject([{ messageId: "answer" }]);
+    state.branch = undefined;
     expect((await read()).body.results).toMatchObject([{ messageId: "reply", evidence: { status: "available" } }, {}]);
     state.actor = "admin";
     expect((await read()).status).toBe(404);

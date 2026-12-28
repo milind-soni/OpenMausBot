@@ -180,8 +180,13 @@ export function workflowState(dataDir:string, team:boolean) {
       }
       const replies = [...terminal].flatMap(([requestMessageId, row]) => row.turnSucceeded === false ? [] :
         [{ requestMessageId, messageId: row.id, at: row.at, turnId: row.turnId }]);
+      let existing: Set<string> | undefined;
+      const messageExists = (id: string) => {
+        existing ??= new Set(deps.store.messagesFor(origin.threadId).map(message => message.id));
+        return existing.has(id);
+      };
       if (access) return {...access,teaching,evidenceAllowed,seesUsage,botId:origin.botId,
-        source:{kind:"message",at:line.at,turnId:line.turnId,replies}};
+        source:{kind:"message",at:line.at,turnId:line.turnId,replies,messageExists}};
     };
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
       recover(auth,scope,binding) {

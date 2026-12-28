@@ -82,7 +82,9 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
             if (!found || access.evidenceAllowed === false || access.source.kind !== "message") continue;
             const reply = access.source.replies?.find(line => line.messageId === message);
             if (!reply || !store.db.prepare(`SELECT 1 FROM workflow_uses u JOIN workflow_rules r USING(workflowId,revision,lessonId)
-              WHERE u.workflowId=? AND u.attempt=? AND u.threadId=?`).get(ref, reply.requestMessageId, thread)) continue;
+              LEFT JOIN workflow_results result ON result.id=u.resultId AND result.workflowId=u.workflowId
+              WHERE u.workflowId=? AND u.attempt=? AND u.threadId=? AND (u.resultId IS NULL OR result.messageId=?)`)
+              .get(ref, reply.requestMessageId, thread, message)) continue;
           }
           if (found && skipped++ >= offset) workflows.push({id:ref,revision:found.revision,origin:source,canEdit:access.canEdit});
           if (workflows.length === limit) break;
@@ -119,12 +121,14 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
           : discardLesson(store,teacher,binding,discard.parse(raw));
         return json(res,200,result);
       }
-      reconcile(store,scope,binding,access.source);
+      const visible = reconcile(store,scope,binding,access.source);
       deps.recover?.(auth,scope,binding);
       const usage = access.seesUsage ? rows.filter(access.seesUsage) : [];
       if (action === "outcomes") {
         if (!canEdit || source.kind === "work") throw new WorkflowError(403,"Review this result in Work");
-        recordOutcome(store,scope,binding,outcome.parse(raw));
+        const review = outcome.parse(raw);
+        if (!visible.has(review.input.resultId)) missing();
+        recordOutcome(store,scope,binding,review);
       }
       const view:WorkflowView = {id:binding.id,origin:binding.origin,revision:binding.revision,canEdit,
         ...(teacher && !action && {
@@ -132,7 +136,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
           lessons: listLessons(store,teacher,binding.id),
           ...(canEdit && { rule: ruleVersion(store,teacher,binding.id) }),
         }),
-        ...readOutcomes(store,scope,binding,usage,offset,limit,message)};
+        ...readOutcomes(store,scope,binding,usage,offset,limit,message,visible)};
       if (access.evidenceAllowed !== false) for (const result of view.results) {
         const evidence = explainResult(store, access, binding.id, result.id, teacher?.teaching.botId,
           origin => origin.kind !== "work" || (access.source.kind === "work" &&

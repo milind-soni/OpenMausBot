@@ -13,7 +13,8 @@ export type OutcomeSource =
   | { kind: "routine"; runs: readonly Attempt[]; partial?: boolean }
   | { kind: "work"; item: BoardItem }
   | { kind: "message"; at: number; turnId?: string;
-      replies?: { requestMessageId: string; messageId: string; at: number; turnId?: string }[] };
+      messageExists?(messageId: string): boolean;
+      replies?: readonly { requestMessageId: string; messageId: string; at: number; turnId?: string }[] };
 
 type Delivery = {
   attempt?: string; sourceKey: string; status: "failed" | "completed"; version: number; at: number;
@@ -71,7 +72,7 @@ function deliveries({ origin }: WorkflowBinding, source: OutcomeSource): Deliver
   });
 }
 
-function saveDeliveries(sql: DatabaseSync, binding: WorkflowBinding, rows: readonly Delivery[], cutoff: number, partial: boolean) {
+function saveDeliveries(sql: DatabaseSync, binding: WorkflowBinding, source: OutcomeSource, cutoff: number) {
   const insert = sql.prepare(`INSERT INTO workflow_results
     (id,workflowId,revision,runId,deliveryAt,version,sourceKey,threadId,messageId,turnId,botId,previousResultId,status,at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -81,15 +82,17 @@ function saveDeliveries(sql: DatabaseSync, binding: WorkflowBinding, rows: reado
     RETURNING id`);
   const review = sql.prepare(`INSERT INTO workflow_outcomes(resultId,sourceEvent,verdict,at) VALUES(?,?,?,?)
     ON CONFLICT(resultId,sourceEvent) DO NOTHING`);
-  const uses = new Map(sql.prepare("SELECT attempt,revision,resultId,botId FROM workflow_uses WHERE workflowId=?")
+  const uses = new Map(sql.prepare(`SELECT u.attempt,u.revision,u.resultId,r.messageId FROM workflow_uses u
+      LEFT JOIN workflow_results r ON r.id=u.resultId AND r.workflowId=u.workflowId WHERE u.workflowId=?`)
     .all(binding.id).map(row => [String(row.attempt), row]));
   const attach = sql.prepare("UPDATE workflow_uses SET resultId=? WHERE workflowId=? AND attempt=? AND resultId IS NULL");
   const retained = new Set<string>();
   let previous: string | null = null;
   let gap = false;
-  for (const row of rows) {
+  for (const row of deliveries(binding, source)) {
     const use = row.attempt ? uses.get(row.attempt) : undefined;
-    if (binding.origin.kind === "message" && row.attempt && !use) continue;
+    if (binding.origin.kind === "message" && row.attempt &&
+        (!use || (use.resultId != null && use.messageId !== row.messageId))) continue;
     if (row.at < cutoff) {
       gap = true;
       continue;
@@ -105,26 +108,31 @@ function saveDeliveries(sql: DatabaseSync, binding: WorkflowBinding, rows: reado
     if (row.reversed) review.run(id, "work:reopen", "reversed", row.reviewedAt ?? row.at);
   }
   const remove = sql.prepare("DELETE FROM workflow_results WHERE workflowId=? AND id=?");
-  for (const row of sql.prepare("SELECT id,at FROM workflow_results WHERE workflowId=?").all(binding.id)) {
-    if (!retained.has(String(row.id)) && (!partial || Number(row.at) < cutoff)) {
-      remove.run(binding.id, String(row.id));
-      gap = true;
+  for (const row of sql.prepare("SELECT id,at,messageId FROM workflow_results WHERE workflowId=?").all(binding.id)) {
+    if (retained.has(String(row.id))) continue;
+    if (Number(row.at) >= cutoff) {
+      if (source.kind === "routine" && source.partial) continue;
+      if (source.kind === "message" && source.messageExists?.(String(row.messageId)) !== false) continue;
     }
+    remove.run(binding.id, String(row.id));
+    gap = true;
   }
   if (gap) sql.prepare("UPDATE workflows SET hasGaps=1 WHERE id=?").run(binding.id);
+  return retained;
 }
 
 export function reconcile(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding, source: OutcomeSource) {
-  store.transaction((sql, time) => {
+  return store.transaction((sql, time) => {
     const current = store.requireBinding(scope, binding.id);
     sql.prepare("DELETE FROM workflow_uses WHERE workflowId=? AND createdAt<?").run(current.id, time - retention);
-    saveDeliveries(sql, current, deliveries(current, source), time - retention, source.kind === "routine" && !!source.partial);
+    const visible = saveDeliveries(sql, current, source, time - retention);
     if (source.kind === "work") {
       const { item } = source;
       sql.prepare(`DELETE FROM workflow_uses WHERE workflowId=? AND resultId IS NULL
         AND (holderSince IS NOT ? OR botId IS NOT ?)`)
         .run(current.id, item.holder?.since ?? null, item.holder?.botId ?? null);
     }
+    return visible;
   });
 }
 
@@ -223,13 +231,14 @@ function view(row: HistoryRow): WorkflowResult {
 }
 
 export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding,
-  usage: readonly UsageRow[] = [], offset = 0, limit = 50, messageId?: string): WorkflowResults {
+  usage: readonly UsageRow[] = [], offset = 0, limit = 50, messageId?: string, visible?: ReadonlySet<string>): WorkflowResults {
   const { current, rows, hasGaps } = store.transaction((sql, time) => {
     const current = store.requireBinding(scope, binding.id);
     const expired = sql.prepare("DELETE FROM workflow_results WHERE workflowId=? AND at<?").run(binding.id, time - retention);
     if (expired.changes) sql.prepare("UPDATE workflows SET hasGaps=1 WHERE id=?").run(binding.id);
     const hasGaps = !!sql.prepare("SELECT hasGaps FROM workflows WHERE id=?").get(current.id)?.hasGaps;
-    return { current, rows: history(sql, current.id), hasGaps };
+    const rows = history(sql, current.id);
+    return { current, rows: visible ? rows.filter(row => visible.has(row.id)) : rows, hasGaps };
   });
   const summary: WorkflowSummary & { hasGaps?: boolean } = {
     ...(hasGaps ? { hasGaps } : {}),

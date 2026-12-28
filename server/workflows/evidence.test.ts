@@ -51,7 +51,7 @@ async function fixture(origin: WorkflowOrigin = routine, source: OutcomeSource =
     const reply = await callRoute(route, { method: "GET", auth, path });
     return { ...reply, body: reply.body as unknown as WorkflowView & { workflows: unknown[] } };
   };
-  return { store, scope, binding, state, prepare, get, lessonId, undo: () => post("undo-lesson", { lessonId }, "undo", 2) };
+  return { store, scope, binding, state, prepare, get, post, lessonId, undo: () => post("undo-lesson", { lessonId }, "undo", 2) };
 }
 
 it("reports availability only after dispatch, and a check failure never implies change", async () => {
@@ -154,4 +154,38 @@ it("shows only a shared approved rule to another room member, and only for the b
   expect(page.results[0].evidence?.source).toBeUndefined();
   expect(page.results[1].evidence).toBeUndefined();
   expect(JSON.stringify(page)).not.toContain("private");
+});
+
+it("retains an inactive branch's receipt and review without exposing it on the active branch", async () => {
+  const origin = { kind: "message", botId: "bot", threadId: "execution", messageId: "original" } as const;
+  const reply = { requestMessageId: "question", messageId: "answer", at: Date.now() + 1 };
+  const branch = { kind: "message", at: Date.now(), replies: [reply] } as const;
+  const f = await fixture(origin, branch);
+  f.prepare("question").dispatch();
+  const path = "/api/workflows/" + f.binding.id + "/results?messageId=answer";
+  const index = "/api/workflows?threadId=execution&messageId=answer";
+  const receipt = (await f.get(path)).body.results[0];
+  const review = { resultId: receipt.id, version: receipt.version, verdict: "accepted" };
+  expect((await f.post("outcomes", review, "review", 2)).status).toBe(200);
+
+  f.state.source = { ...branch, replies: [], messageExists: () => true };
+  expect((await f.get()).body).toMatchObject({ total: 1, summary: { accepted: 0, reviewed: 0 } });
+  expect((await f.get(index)).body.workflows).toEqual([]);
+  expect((await f.get(path)).body.results).toEqual([]);
+  const replay = await f.post("outcomes", review, "review", 2);
+  f.state.source = { ...branch, replies: [{ ...reply, messageId: "other" }], messageExists: () => true };
+  expect((await f.get(index.replace("answer", "other"))).body.workflows).toEqual([]);
+  expect((await f.get()).body.total).toBe(1);
+  f.store.close();
+  f.state.source = branch;
+  expect((await f.get(path)).body.results).toMatchObject([
+    { id: receipt.id, evidence: { rule, revision: 2 }, verdict: "accepted" },
+  ]);
+  expect((await f.get(index)).body.workflows).toHaveLength(1);
+  expect(replay.status).toBe(404);
+
+  f.state.source = { ...branch, replies: [], messageExists: () => false };
+  await f.get();
+  expect(f.store.db.prepare("SELECT count(*) n FROM workflow_uses").get()?.n).toBe(0);
+  expect(f.store.db.prepare("SELECT count(*) n FROM workflow_outcomes").get()?.n).toBe(0);
 });
