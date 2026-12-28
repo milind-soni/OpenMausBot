@@ -1,3 +1,4 @@
+import {WeeklyResults} from "@/components/workflows/WeeklyResults";
 import { FileText, Laptop, Loader2, Repeat2 } from "lucide-react";
 import { showBotLimit } from "@/lib/bot-limit";
 import { cn } from "@/lib/cn";
@@ -26,6 +27,7 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
 }) {
   const sorted = [...routines].sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity) || a.name.localeCompare(b.name));
   return <div className="space-y-3" aria-label={t("routines.list")}>
+    {!!routines.length && !loading && !unreadable && !error && <WeeklyResults ids={routines.map(r=>r.id)}/>}
     {error && <div role="alert" className="rounded-lg bg-danger/10 p-3 text-[12px] text-danger">{t("routines.loadError")}</div>}
     {unreadable && <div role="alert" className="rounded-lg bg-danger/10 p-3 text-[12px] leading-relaxed text-danger" data-routines-unreadable="">{t("routines.unreadable")}</div>}
     {loading && <p role="status" className="flex items-center gap-2 p-3 text-[12px] text-ink-secondary"><Loader2 size={14} className="animate-spin" />{t("routines.loading")}</p>}

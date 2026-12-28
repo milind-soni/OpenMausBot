@@ -1,3 +1,4 @@
+import {WeeklyResults} from "@/components/workflows/WeeklyResults";
 import {WorkflowCopy} from "@/components/workflows/WorkflowCopy";
 import { ExampleRun } from "@/components/workflows/ExampleRun";
 import { useCallback, useEffect, useState } from "react";
@@ -80,6 +81,7 @@ export function AutomationsPage({ all, actions }: { all: readonly Automation[]; 
       <div ref={focused.list} className="flex flex-1 flex-col">
         {!waiting && !unreadable && <ExampleRun team/>}
         {!waiting && !unreadable && <WorkflowCopy/>}
+        {rows>0 && !waiting && !unreadable && <WeeklyResults/>}
         <FailedLine failure={unreadable} className="pb-4" />
         {actions.error && !list.some((one) => actions.errorFor?.endsWith(`:${one.id}`)) && <FailedLine failure={{ text: actions.error }} className="pb-4" />}
         {waiting && <LoadingRows label={t("routines.loading")} />}

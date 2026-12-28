@@ -1,3 +1,4 @@
+import {WeeklyResults} from "@/components/workflows/WeeklyResults";
 import {Decisions} from "../workflows/DecisionRow";
 import { AtSign, CheckCircle2, CircleAlert, UserCheck } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -54,6 +55,7 @@ export function MyWorkList({
   return (
     <div data-inbox-my-work className="flex min-h-0 flex-1 flex-col px-1.5 pb-1.5">
       {activeDept==="all" && <Decisions/>}
+      {activeDept==="all" && <WeeklyResults/>}
       {departments.length > 1 && (
         <div className="mb-1.5 px-[7px]">
           <Select variant="quiet" size="sm" className="w-full" data-my-work-dept-filter aria-label={t("inbox.myWork.departments")}
