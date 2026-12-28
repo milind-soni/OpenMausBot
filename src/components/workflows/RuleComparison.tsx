@@ -1,3 +1,4 @@
+import { Select } from "../Select";
 import { useRef, useState } from "react";
 import { workflowReviewCases, type CaseLabel, type Comparison, type ReviewCase, type RuleVersion, type WorkflowView } from "../../../shared/workflows";
 import { t, intlLocale } from "@/lib/i18n";
@@ -65,11 +66,11 @@ export function RuleComparison({job,lessonId,onRule,onLost}:Props) {
             {shared?<p className="text-ink">{row.input}</p>:<>
               <textarea rows={2} className="w-full rounded-lg bg-inset p-2 text-ink" maxLength={1000} value={row.input}
                 aria-label={t("compare.example",{number:index+1})} onChange={e=>update({input:e.target.value})} />
-              <select aria-label={t("compare.expected")} className="max-w-full rounded-lg bg-inset p-2" value={row.expected??""}
+              <Select aria-label={t("compare.expected")} className="max-w-full" value={row.expected??""}
                 onChange={e=>update({expected:(e.target.value||undefined) as CaseLabel|undefined})}>
                 <option value="">{t("compare.unlabelled")}</option>
                 {labels.map(choice=><option key={choice} value={choice}>{label(choice)}</option>)}
-              </select>
+              </Select>
               {cases.length>1 && <button type="button" className={option} onClick={()=>revise(cases.filter(c=>c!==row))}>{t("compare.remove")}</button>}
             </>}
             {result && <div className="flex flex-wrap gap-x-3">

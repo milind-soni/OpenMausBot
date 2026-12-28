@@ -1,3 +1,4 @@
+import { Select } from "../Select";
 import {WorkRoomSelect} from "../team/WorkRoomSelect";
 import {useEffect,useRef,useState} from "react";
 import type {FindingDelivery,FindingInput,FindingPreview as Preview,WorkflowOrigin,WorkflowView} from "../../../shared/workflows";
@@ -107,8 +108,8 @@ function Editor({origin,onClose}:Props){
       <p>{t(origin.kind==="work"?"finding.work":"finding.private")}</p>
       {ready?<p className="whitespace-pre-wrap text-ink">{input.excerpt}</p>:
         <textarea className="min-h-24 w-full rounded-lg border border-hairline bg-inset p-2 text-ink" aria-label={t("finding.text")} placeholder={t("finding.text")} maxLength={1000} value={text} disabled={busy} onChange={e=>setText(e.target.value)}/>}
-      {view && !ready && !!view.reasons?.length && <select className="w-full bg-inset p-2" aria-label={t("finding.reason")} disabled={busy} value={reason} onChange={e=>choose(e.target.value)}>
-        <option value="">{t("finding.reason")}</option>{view.reasons.map(code=><option key={code}>{code}</option>)}</select>}
+      {view && !ready && !!view.reasons?.length && <Select className="w-full" aria-label={t("finding.reason")} disabled={busy} value={reason} onChange={e=>choose(e.target.value)}>
+        <option value="">{t("finding.reason")}</option>{view.reasons.map(code=><option key={code}>{code}</option>)}</Select>}
       {view && <fieldset className="min-w-0" disabled={busy}>
         <legend>{t("finding.destination")}</legend>
         {!view.destinations.length && <p>{t("finding.none")}</p>}

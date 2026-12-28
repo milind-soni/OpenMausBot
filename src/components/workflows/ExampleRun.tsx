@@ -1,3 +1,4 @@
+import { Select } from "../Select";
 import {useEffect,useRef,useState} from "react";
 import {leadSample,sampleRoles,type SampleRule,type SampleView,type SampleRole,type ExampleReceipt,type ExampleInstall} from "../../../shared/workflows";
 import {t} from "@/lib/i18n";
@@ -54,8 +55,8 @@ function Demo({team,botId,close}:Props & {close:()=>void}){
 }
 type Option={id:string;name:string};
 export function Pick({label,value,options,choose}:{label:string;value:string;options:Option[];choose:(id:string)=>void}){
-  return <label className="grid min-w-0 gap-1">{label}<select value={value} onChange={event=>choose(event.target.value)} className="min-h-10 min-w-0 rounded-lg border border-hairline bg-inset p-2 text-ink">
-    {!value && <option value="">—</option>}{options.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>;
+  return <label className="grid min-w-0 gap-1">{label}<Select value={value} onChange={event=>choose(event.target.value)} className="w-full">
+    {!value && <option value="">—</option>}{options.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</Select></label>;
 }
 function Install({view:initial,botId,rule,failed}:{view:SampleView;botId?:string;rule:SampleRule;failed:()=>void}){
   const [view,setView]=useState(initial);
