@@ -24,6 +24,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
 import { BOT_ID_KEYS, CLOUD_PLACE, idsNamed, intoPlace, isPlaceKey, outOfPlace, ownId, placeKeyOf, placeOfBotsPath, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
+import { messageFileDisposition } from "../message-file.ts";
 import { desktopParent } from "../parent-port.ts";
 import { fromOwnPage } from "../request-auth.ts";
 import { userError, type UserErrorKey } from "../user-errors.ts";
@@ -128,6 +129,12 @@ function learnThreads(bot: Record<string, unknown>, threads: Set<string>): void 
 const INLINE_IMAGE = /^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i;
 const INLINE_AUDIO = /^audio\//i;
 
+/** The name in a header's `filename*`, never one spelled inside its quoted `filename`; null when it is not valid. */
+function encodedFileName(disposition: string): string | null {
+  const encoded = /;\s*filename\*=UTF-8''([\w%.~-]{1,3000})\s*(?:;|$)/i.exec(disposition.replace(/"(?:\\.|[^"\\])*"/g, '""'))?.[1];
+  try { return encoded ? decodeURIComponent(encoded) : null; } catch { return null; }
+}
+
 /** The headers My Cloud's bytes are served with on this server's own (trusted) origin: never sniffed, never run, and
  * anything but a raster picture or a sound is a download, whatever My Cloud said it was. */
 export function servedFileHeaders(upstream: Pick<Response, "headers">): Record<string, string> {
@@ -145,9 +152,8 @@ export function servedFileHeaders(upstream: Pick<Response, "headers">): Record<s
     const disposition = upstream.headers.get("content-disposition") ?? "";
     const named = /filename\*?=(?:UTF-8'')?"?([^";]{1,200})"?/i.exec(disposition)?.[1];
     const safe = named ? named.replace(/[^\w .()-]/g, "_") : "";
-    // Percent-encoded ASCII only, so a name from My Cloud can add nothing else to this header.
-    const encoded = /;\s*filename\*=(UTF-8''[\w%.~-]{1,3000})(?:;|$)/i.exec(disposition)?.[1];
-    headers["content-disposition"] = `attachment${safe ? `; filename="${safe}"` : ""}${encoded ? `; filename*=${encoded}` : ""}`;
+    const encoded = encodedFileName(disposition);
+    headers["content-disposition"] = encoded ? messageFileDisposition(encoded) : safe ? `attachment; filename="${safe}"` : "attachment";
   }
   return headers;
 }
