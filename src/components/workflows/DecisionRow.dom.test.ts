@@ -42,3 +42,9 @@ it("snoozes one version for the viewer and refreshes the list",async()=>{
   expect(JSON.parse(api.mock.calls[1]![1].body)).toMatchObject({input:{id:row.id,version:row.version}});
   expect(node.textContent).toBe("");
 });
+it("names a missing reviewer without offering an approval action",async()=>{
+  await mount([{...row,kind:"review",blocked:true,title:"New campaign"}]);
+  expect(node.textContent).toContain("Choose a reviewer");
+  expect(node.textContent).not.toContain("Review delivery");
+  expect(node.textContent).not.toContain("Approve");
+});

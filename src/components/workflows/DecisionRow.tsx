@@ -58,7 +58,7 @@ export function Decisions(){
     {items.map(row=><div key={row.id+row.version} className="border-b border-hairline py-1">
       <DecisionLink {...row}/>
       <div className="flex flex-wrap items-center justify-between gap-x-1">
-        <span>{[t(labels[row.kind]),row.owner,row.backup && t("decisions.backup")+" "+row.backup,
+        <span>{[t(row.blocked?"decisions.blocked":labels[row.kind]),row.owner,row.backup && t("decisions.backup")+" "+row.backup,
           row.dueAt && new Date(row.dueAt).toLocaleString(intlLocale(),{dateStyle:"short",timeStyle:"short"})].filter(Boolean).join(" · ")}</span>
         <button type="button" disabled={busy} onClick={()=>void refresh(row)} className="min-h-10 rounded-lg px-2 hover:bg-raised">{t("decisions.snooze")}</button>
       </div>

@@ -1,4 +1,5 @@
 {
+  "decisions.blocked": "Choose a reviewer",
   "brief.card.decisions": "Needs your decision",
   "brief.row.questionDecision": "Answer question",
   "brief.row.sourceDecision": "Choose a source",
