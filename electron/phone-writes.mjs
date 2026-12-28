@@ -209,7 +209,8 @@ export function isPhoneSettingsPatch(body) {
 }
 
 /** Security: true when `body` may cross Wi-Fi in the clear: nothing but listed settings, none of them a key. The computer
- * answers `GET /api/config` with the same values on the same connection. */
+ * already answers a phone's reads with these values on the same connection (`GET /api/config`, `/api/bot-defaults` and
+ * `/api/attachment-storage`). Who may write them is the paired phone's token, as for chats and approvals there. */
 export function isPlainPhoneSettings(body) {
   return isPhoneSettingsPatch(body) && !Object.keys(body).some((section) => PHONE_CONFIG[section].secret);
 }

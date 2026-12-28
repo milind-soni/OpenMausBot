@@ -172,7 +172,7 @@ describe("AI behaviour from a paired phone", () => {
 
 describe("what a phone may save without an encrypted connection", () => {
   it("is every listed setting but the ones that hold a key", () => {
-    // A new section belongs here only when `GET /api/config` answers with its value anyway.
+    // A new section belongs here only when a phone can read its value on the same connection anyway.
     expect(Object.keys(PHONE_CONFIG).filter((section) => !PHONE_CONFIG[section].secret).sort()).toEqual([
       "attachmentsMaxBytes", "automaticRecovery", "cacheKeepWarm", "computerName", "decider", "everyBotRules", "features", "hindsight", "imageGen",
       "mcp", "newBotDefaults", "newBots", "privacy", "profile", "rooms", "teammateSkills", "threads", "tts", "videoGen",
