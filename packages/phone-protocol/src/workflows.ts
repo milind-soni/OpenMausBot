@@ -197,7 +197,7 @@ export interface FindingDestination {
   id:string; title:string; audience:string; kind:"bot"|"room"; allowed:boolean;
 }
 export interface FindingPreview {
-  destinations:FindingDestination[]; fingerprint:string; canShare:boolean; reasons?:string[];
+  destinations:FindingDestination[]; fingerprint:string; canShare:boolean; reasons?:string[]; deliveries?:FindingDelivery[];
 }
 export interface FindingDelivery {
   destinationId:string; threadId?:string; kind:"bot"|"room"; status:"created"|"blocked"|"existing";
