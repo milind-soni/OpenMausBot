@@ -189,7 +189,7 @@ function StepFlow({ query, setQuery, matches, searching, setSearching }: { query
                   if (event.key === "Escape") { event.stopPropagation(); setQuery(""); setSearching(false); }
                   if (event.key === "Enter" && matches[0]) void flow.fitView({ nodes: [{ id: matches[0] }], duration: moveMs(200), maxZoom: 1.2 });
                 }}
-                className="w-40 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary" data-canvas-search="" />
+                className="w-40 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary [&::-webkit-search-cancel-button]:hidden" data-canvas-search="" />
               <button type="button" aria-label={t("automations.canvas.closeSearch")} onClick={() => { setQuery(""); setSearching(false); }} className="text-ink-tertiary hover:text-ink"><X size={14} aria-hidden="true" /></button>
             </label>
           ) : <ToolButton label={t("automations.canvas.search")} onClick={() => setSearching(true)}><Search size={16} aria-hidden="true" /></ToolButton>}

@@ -104,23 +104,27 @@ type App = Awaited<ReturnType<typeof openApp>>;
       return response.json();
     };
     const bot = (await api("GET", "/api/bots?messages=0")).bots[0];
+    await api("PATCH", `/api/bots/${bot.id}`, { welcomed: true });
     writeFileSync(server.planPath, JSON.stringify({ [bot.id]: { script: [{ key: "news", match: ["Collect the morning news."], repeat: true, steps: [], reply: "**Three stories today**\n\n- Zebra crossings get new lights" }] } }));
     const { routine } = await api("POST", "/api/routines", { name: "Morning news", prompt: "Collect the morning news.", botId: bot.id, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
     const { run } = await api("POST", `/api/routines/${routine.id}/run`);
     await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((candidate: { id: string }) => candidate.id === run.id)?.status, { timeout: 30_000 }).toBe("completed");
 
     app = await openApp(server, { shots: join(SHOTS, "canvas"), bots: { [bot.name]: bot.id } });
-    const { evaluate, screenshot, openAutomations, openRow, panel, browser, noOverflow } = app;
+    const { evaluate, screenshot, openAutomations, openRow, rowText, panel, browser, noOverflow } = app;
     const count = (selector: string) => evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`) as Promise<number>;
+    const openAutomation = async () => {
+      await openAutomations();
+      await expect.poll(() => rowText(routine.name)).toContain(routine.name);
+      await openRow(routine.name);
+    };
     const press = (selector: string) => evaluate(`(() => { const button = document.querySelector(${JSON.stringify(selector)}); button?.click(); return Boolean(button); })()`);
-    await openAutomations();
-    await openRow(routine.name);
+    await openAutomation();
     await expect.poll(panel).toContain("Three stories today");
     expect(await count("[data-automation-canvas-open]")).toBe(0);
-    await api("PATCH", "/api/config", { features: { automationCanvas: true } });
+    await api("PATCH", "/api/config", { features: { automationCanvas: true, promotions: false } });
     await app.reload();
-    await openAutomations();
-    await openRow(routine.name);
+    await openAutomation();
     await expect.poll(() => count("[data-automation-canvas-open]")).toBe(1);
     expect(await press("[data-automation-canvas-open]")).toBe(true);
 
@@ -146,6 +150,9 @@ type App = Awaited<ReturnType<typeof openApp>>;
       await screenshot(`search-${width}-canvas-${await canvasWidth()}`);
     }
     expect(await evaluate('document.querySelector("[data-automation-canvas]")?.dataset.automationCanvas')).toBe("flow");
+    await browser("set", "viewport", "1280", "800");
+    await evaluate("__ombApplySkin('daylight'); true");
+    await screenshot("search-daylight");
 
     await browser("set", "viewport", "390", "800");
     await expect.poll(() => evaluate('document.querySelector("[data-automation-canvas]")?.dataset.automationCanvas')).toBe("stack");
@@ -199,7 +206,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
   const card = (sentence: string) => `[...document.querySelectorAll("[data-trigger-card]")].find((item) => item.innerText.includes(${JSON.stringify(sentence)}))`;
   const cardText = (sentence: string) => evaluate(`${card(sentence)}?.innerText ?? ""`) as Promise<string>;
   const clickCard = (sentence: string, label: string) => evaluate(`(() => { const button = [...(${card(sentence)}?.querySelectorAll("button") ?? [])].find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)}); button?.click(); return Boolean(button); })()`);
-  const reload = async () => { await evaluate("location.reload(); true"); await expect.poll(() => evaluate("Boolean(document.querySelector('nav'))"), { timeout: 30_000 }).toBe(true); };
+  const reload = async () => { await evaluate("window.__beforeReload = true; location.reload(); true"); await expect.poll(() => evaluate("!window.__beforeReload && Boolean(document.querySelector('main'))"), { timeout: 30_000 }).toBe(true); };
   const openAutomations = async () => {
     // A narrow window keeps the sidebar behind its menu button.
     await evaluate(`document.querySelector('button[aria-label="Open bot list"]')?.click(); true`);
