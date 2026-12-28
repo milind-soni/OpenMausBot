@@ -511,7 +511,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   if (!layoutKnown) return <div data-look="app" aria-busy="true" className="h-full bg-app" />;
   const splitScreen = useSplitScreenStore();
   return (
-    <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
+    <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined} inert={splitScreen.isActive()}>
       {/* The team layout counts Skills Finder with the other open dialogs. */}
       <PhoneBack enabled={phoneLayout || (shell && touchScreen)} layered={shell} steps={(phoneLayout ? phoneBackSteps(backPlace) : 0) + (skillsFinder && !shell ? 1 : 0)} onBack={stepBack} />
       <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
@@ -672,6 +672,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       />
       {splitScreen.isActive() && (
         <SplitScreenView
+          inert={false}
           left={splitScreen.left}
           right={splitScreen.right}
           onClose={() => splitScreen.clear()}
