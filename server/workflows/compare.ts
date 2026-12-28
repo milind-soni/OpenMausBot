@@ -5,7 +5,7 @@ import { workflowReviewCases, type CaseLabel, type Comparison, type ReviewCase, 
   type RuleVersion, type WorkflowMutation } from "../../shared/workflows.ts";
 import { checkDraft, parseMustList } from "../skill-ownership/must-check.ts";
 import { hashText } from "../skill-ownership/sections.ts";
-import { findLesson, rejectCredentials, type Access } from "./lessons.ts";
+import { findLesson, matchLessonSkill, rejectCredentials, type Access } from "./lessons.ts";
 import { REVIEW_RETENTION_MS, WorkflowError, type WorkflowStore } from "./store.ts";
 
 export interface ComparisonModel {
@@ -44,14 +44,14 @@ function candidate(ctx: Context, lessonId: string, access: Access) {
   const { returned } = access.teaching;
   if (row.status === "discarded" || row.revision !== current.revision || (current.botId && current.botId !== botId) ||
       (row.deliveryAt !== null && row.deliveryAt !== returned?.at)) stale();
-  const skill = row.destination ? access.teaching.skills().find(s => s.name === row.destination) : undefined;
-  if (row.destination && skill?.sha256 !== row.baseDigest) stale();
+  const draft = JSON.parse(String(row.draft)) as RuleDraft;
+  const skill = matchLessonSkill(access, draft);
+  if (row.status === "saved" && ((skill?.name ?? null) !== row.destination || (skill && skill.sha256 !== row.baseDigest))) stale();
   const model = ctx.model?.(botId);
   if (!model) throw new WorkflowError(503, "Comparison model unavailable");
-  const draft = JSON.parse(String(row.draft)) as RuleDraft;
   const must = skill?.mustList ?? [];
   const snapshot = hashText(JSON.stringify([id, current.revision, current.ruleFingerprint, botId, lessonId, draft,
-    row.destination, row.baseDigest, must, returned, model.fingerprint]));
+    skill?.name, skill?.sha256 ?? row.baseDigest, must, returned, model.fingerprint]));
   return { current, draft, botId, model, snapshot, must };
 }
 

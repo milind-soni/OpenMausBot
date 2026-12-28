@@ -16,10 +16,10 @@ afterEach(() => {
   while (cleanups.length) cleanups.pop()!();
 });
 
-async function fixture(shared = false) {
+async function fixture(shared = false, edit = true) {
   const dir = mkdtempSync(join(tmpdir(), "workflow-compare-"));
   const path = join(dir, "workflows.sqlite");
-  const state = { actor: "me", model: "test-model", visible: true, edit: true, time: Date.now(), updatedAt: 20 };
+  const state = { actor: "me", model: "test-model", visible: true, edit, time: Date.now(), updatedAt: 20 };
   const store = createWorkflowStore(path, () => state.time);
   cleanups.push(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
   const scope: WorkflowScope = { tenant: "t", actor: "me", audience: shared ?
@@ -236,4 +236,27 @@ it("cannot restore a forgotten draft through undo of another editor's later rule
   const undo = await f.post("undo-lesson", { lessonId }, "undo", 3);
   expect(undo.body).toEqual({ revision: 4, activeLessonId: null });
   expect(f.store.rule(f.scope, f.id, 2).draft).toBeNull();
+});
+
+it("matches reviewer suggestions under editor authority and pins the full skill digest without sending its rules", async () => {
+  const f = await fixture(true, false);
+  expect(f.store.db.prepare("SELECT status,destination FROM workflow_lessons WHERE id=?").get(f.lessonId))
+    .toEqual({ status: "suggested", destination: null });
+  f.state.actor = "editor";
+  f.state.edit = true;
+  f.skill.mustList = ["never use downrank"];
+  const blocked = await f.compare();
+  expect(blocked.body).toMatchObject({ complete: true, canApply: false });
+  expect((await f.apply(blocked.body.id)).status).toBe(409);
+  for (const [prompt] of f.generate.mock.calls) expect(prompt).not.toContain("never use downrank");
+  f.skill.mustList = [];
+  const allowed = await f.compare(undefined, "retry");
+  expect(allowed.body.canApply).toBe(true);
+  f.skill.sha256 = "a".repeat(63) + "b";
+  expect((await f.apply(allowed.body.id)).status).toBe(409);
+  f.skill.name = "another-agency";
+  f.skill.sha256 = "a".repeat(64);
+  expect((await f.apply(allowed.body.id)).status).toBe(409);
+  f.skill.name = "agency-leads";
+  expect((await f.apply(allowed.body.id)).status).toBe(200);
 });

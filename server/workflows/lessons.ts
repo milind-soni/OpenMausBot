@@ -77,6 +77,11 @@ export function listLessons(store: WorkflowStore, access: Access, workflowId: st
     .map(row => view(access, row));
 }
 
+export function matchLessonSkill(access: Access, draft: RuleDraft) {
+  if (!access.canEdit) return;
+  return routeLesson(Object.values(draft).join(" "), undefined, access.teaching.skills());
+}
+
 export function proposeLesson(store: WorkflowStore, access: Access, binding: WorkflowBinding,
   mutation: WorkflowMutation<LessonInput>): LessonView {
   const { scope, canEdit, teaching } = access;
@@ -95,7 +100,7 @@ export function proposeLesson(store: WorkflowStore, access: Access, binding: Wor
   if (JSON.stringify(draft) !== JSON.stringify(input.draft)) warnings.push("redacted");
   if (shared && !input.shared) warnings.push("confirm-sharing");
   const once = input.mode === "once";
-  const match = canEdit && !once ? routeLesson(Object.values(draft).join(" "), undefined, teaching.skills()) : undefined;
+  const match = once ? undefined : matchLessonSkill(access, draft);
   const baseDigest = match?.sha256 ?? createHash("sha256").update(JSON.stringify([id, revision])).digest("hex");
   const previewToken = createHmac("sha256", previewKey).update(JSON.stringify([
     scope, id, revision, teaching.botId, teaching.returned, canEdit, draft, baseDigest, match?.name,
