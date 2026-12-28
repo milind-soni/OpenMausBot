@@ -59,7 +59,7 @@ export { toWireTask, toWireGroupTask, taskWireProjectionIsExact, type TaskWireDe
 export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
-export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
+export type Message = WireMessage & { /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
 
 export interface GroupPackageStamp {
   installId: string;
@@ -87,11 +87,11 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   handedMessages?: Record<string, HandedState>;
   appliedCompactionId?: string;
   contextFloor?: number;
-  lastContextModel?: string;
+  lastContextModel?: string; incidentRetryFor?: string;
   /** Absent (legacy) may be a person's choice: only an "auto" pin yields to a Works on change. */
   surfaceSource?: "user" | "auto";
   /** Epoch ms a person last wrote here: never a teammate, routine, webhook, the bot itself or a Slack relay. */
-  askedAt?: number;
+  askedAt?: number; replacementApplied?: ModelSelection;
   botApiRoot?: { messageId: string; id: string; verifiedReply?: string; failed?: true; previous?: Array<{ messageId: string; id: string; verifiedReply?: string; failed?: true }> };
 }
 
@@ -102,7 +102,7 @@ const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow:
 const TASK_PATCH_FIELDS = [
   "title", "titleMode", "projectId", "modelSelection", "approvalMode", "autoApprove", "alwaysAllow",
   "unread", "heldUnread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
-  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "botApiRoot", "botApiPlatform", "outside", "quiet",
+  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "incidentRetryFor", "usage", "setupRequest", "botApi", "botApiAsOwner", "botApiRoot", "botApiPlatform", "outside", "quiet",
 ] as const satisfies readonly (keyof TaskRecord)[];
 export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number] | "archiveReadId">>;
 
@@ -2091,11 +2091,11 @@ export class Store {
   }
 
   createTask(botId: string, title?: string, activate = true, projectId?: string, openedBy?: TaskOpenedBy, approvalMode?: NewThreadLevel,
-    modelSelection?: ModelSelection, cwd?: string, beforeShown?: (task: TaskRecord) => void, creationKey?: string): TaskRecord | null {
+    modelSelection?: ModelSelection, cwd?: string, beforeShown?: (task: TaskRecord) => void, creationKey?: string, replacementApplied = false): TaskRecord | null {
     const bot = this.own(botId);
     if (!bot) return null;
     if (projectId !== undefined && !this.project(botId, projectId)) return null;
-    const task = buildTask(bot, title, projectId, openedBy, approvalMode, modelSelection, cwd, creationKey);
+    const task = buildTask(bot, title, projectId, openedBy, approvalMode, modelSelection, cwd, creationKey, replacementApplied);
     this.commitBotChange(bot, "the new thread", threadAdded(task), () => {
       bot.tasks = [task, ...(bot.tasks ?? [])];
       if (activate) this.mirrorActiveTask(bot, task);

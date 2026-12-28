@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -309,6 +309,8 @@ describe("usage ledger reads", () => {
     await readUsage(dataDir, september);
     const written = readFileSync(file(), "utf8");
     writeFileSync(file(), written.replace('"botId":"b1"', '"botId":"c1"'));
+    // Windows steps a file's time by some 16 ms, so two quick writes of one size can carry the same one.
+    utimesSync(file(), new Date(), new Date(Date.now() + 1_000));
     expect(await botsIn(september)).toEqual(["c1", "b2"]);
     writeFileSync(file(), written.replace('"botId":"b1"', '"botId":"longer-name"') + line("b5"));
     expect(await botsIn(september)).toEqual(["longer-name", "b2", "b5"]);

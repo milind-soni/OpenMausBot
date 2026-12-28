@@ -33,6 +33,12 @@ export function providerMcpTool(name: string): ProviderMcpTool | null {
   return { server: parts[1], tool: parts.slice(2).join("__") };
 }
 
+/** Whether `name` sends something through a server that will not hold it back, as the app's own bridges do for themselves. */
+export function sendsUnguarded(name: string): boolean {
+  const call = providerMcpTool(name);
+  return call !== null && !BUILTIN_SERVERS.has(call.server) && isOutboundMcpTool(call.server, call.tool);
+}
+
 /** The MCP tool a request names, including a generic ACP ask that names it only in its summary ("Run mcp_<server>_<tool>")
  * or reports the flattened name directly. A flattened name is resolved only when exactly one of `servers` and the
  * built-in bridges fits it: `servers` must name everything the turn could mount — member-personal and lent servers

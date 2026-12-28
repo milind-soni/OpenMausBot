@@ -5,6 +5,7 @@ import { botBox } from "./bot-box/box.ts";
 import { DATA_DIR, PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "./config.ts";
 import { clientInstall } from "./contracts.ts";
 import { cliOutsideBoxMounts, engineInstallRoots } from "./engine-roots.ts";
+import { INSTALLED_COPY_ENV } from "./engine-versions.ts";
 import type { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { notThisCli, notThisCliCode } from "./drivers/acp/version-probe.ts";
 import { augmentedPath } from "./env-path.ts";
@@ -105,7 +106,7 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
 
 /** Only PATH: never hand inherited credentials to an arbitrary wrapper selected through Settings. */
 export function cliProbeEnvironment(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath() };
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath(), ...INSTALLED_COPY_ENV };
   stripWorkspaceCredentialEnv(env);
   stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
   return env;

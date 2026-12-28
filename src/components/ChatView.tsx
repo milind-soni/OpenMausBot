@@ -69,7 +69,7 @@ import { CompactionChip, DigestChip } from "./DigestChip";
 import { ChatHeadRole, chiefOfStaffBadge } from "./BotRole"; import { MemoryLimitMark, useMemoryLimitLabel } from "./MemoryLimitMark";
 import { BotActivityPicker } from "./TaskPicker"; import { ChatHeadPill, type HeadAvatar } from "./ChatHeadPill"; import { HeaderShare } from "./bot-access/HeaderShare"; import { isPlaceId } from "@/lib/place-chat"; import { PlacedModelPill } from "./PlacedBotMenu"; import { ThreadPresenceFaces } from "./TeamPresence"; import { useStoreRef } from "@/state/store-ref"; import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { sameDrawnBots } from "@/lib/drawn-bots"; import { ChatActivityControls, chatActivityMessages, useChatActivity } from "./ChatActivity"; import { useSubagentsFor } from "@/lib/subagent-rows";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated"; import { NewThreadHeaderButton } from "./NewThreadHeaderButton"; import { HeaderThreadTabs, useThreadTabsShown } from "./HeaderThreadTabs";
-import { ModelPicker } from "./ModelPicker"; import { UpgradeCardSlot } from "./UpgradeCard"; import { CloudSignInLine } from "./CloudSignInLine";
+import { ResultSuggestion } from "./CloudSuggestion"; import { ModelPicker } from "./ModelPicker"; import { UpgradeCardSlot } from "./UpgradeCard"; import { CloudSignInLine } from "./CloudSignInLine";
 import { useHeaderFade } from "@/lib/use-header-fade"; import { ChatHeaderMenu, ChatMoreMenu } from "./ChatMoreMenu"; import { sharedDepartmentName, TeamOwnHelperHeader, TeamPrivateFirstLine, TeamPrivateHeader, TeamSharedHeader } from "./TeamPrivateChatsLine"; import { ownChatStarted } from "@/state/team-chats"; import { teamsBot } from "@/state/team-side"; import { isNewChatThread } from "@/state/new-chat"; import { NewChatUnsent } from "./NewChatUnsent";
 import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { CitationSelectionToolbar, SentCitations } from "./CitationUI";
@@ -588,6 +588,7 @@ const MessagesList = memo(function MessagesList({
             {divider}
             {said(voiceOf(m, { viewer: speakerViewer, bots, bot: { id: botId, name: botName } }), newDay || Boolean(divider), <>{m.automation && prev?.automation?.runId !== m.automation.runId && <AutomationCaption message={m} line={m.automation} botId={botId} />}{m.inbox && <InboxCaption message={m} botId={botId} />}
             <StreamingReplyContext value={isLiveReply(m)}>{row}</StreamingReplyContext>{m.role === "bot" && m.kind === "text" && <PublishedSiteCards message={m} />}{m.inbox?.answers && <InboxAnswers message={m} />}{m.inbox && <InboxCardSlot threadId={threadId} messageId={m.id} />}{m.setupOffer && !shell && <SetupOffer botId={botId} threadId={threadId} message={m} transcript={transcript} />}{m.savedSteps && <SavedStepsChip botId={botId} message={m} />}</>)}
+            {!shell && !busy && m.id === newestMessageId && (m.automation || m.routineRun) && <ResultSuggestion key={m.id} message={m} botId={botId} />}
           </div>
         );
       })}
@@ -785,13 +786,13 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           simpleHead ? "px-5 pt-2.5 pb-2.5 max-md:pl-14 max-md:pr-3" : "px-5 py-3 pl-11 md:pl-5 max-md:pl-14 max-md:pr-3",
         )}
       >
-        <div data-chathead-row className={cn("flex items-center justify-between", phone ? advanced ? "gap-1" : "gap-2" : cn("grid grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]", !headTabs && "gap-x-6", advanced && "@max-2xl/chathead:gap-x-1"))}>{advanced && !inForkPanel && <ChatActivityControls key={bot.threadId} activity={activity} botId={bot.id} style={headerNoDragStyle} />}
+        <div data-chathead-row className={cn("flex items-center justify-between has-[[data-chathead-stacked]]:items-start", phone ? advanced ? "gap-1" : "gap-2" : cn("grid grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]", !headTabs && "gap-x-6", advanced && "@max-2xl/chathead:gap-x-1"))}>{advanced && !inForkPanel && <ChatActivityControls key={bot.threadId} activity={activity} botId={bot.id} style={headerNoDragStyle} />}
         <div data-chathead-identity className={cn("flex min-w-0 items-center gap-2", phone ? "flex-1" : "col-start-2", simpleHead && phone ? "justify-center" : "justify-center-safe")} style={headerNoDragStyle}>{headTabs && <HeaderThreadTabs bot={bot} />}
           {/* One pill everywhere: Advanced keeps its rename pencil, its memory mark that opens Memory and the Chief badge
               beside it, where a button may sit that could not sit inside the pill's own button. */}
           <ChatHeadPill
             allowPhoneHandoff={!isNewChatThread(bot.threadId) && simpleDesktop && !remoteClient && messages.length > 0 && !bot.switchingTo && !isPlaceId(bot.id)}
-            bot={bot} switcher={!inForkPanel} memoryAlert={advanced ? null : memoryAlert} activityDot={simpleHead}
+            bot={bot} switcher={!inForkPanel} memoryAlert={advanced ? null : memoryAlert} activityDot={simpleHead} stacked={simpleHead && phone && Boolean(bot.chiefOfStaff) && !headTabs && !inForkPanel && !sharedChat && !awayFromMainThread(bot, false)}
             avatar={headAvatar}
             privacy={!simpleHead ? null : privateChat ? { kind: "private" } : ownHelper ? { kind: "ownHelper" } : sharedChat && team ? { kind: "shared", team: team.name, onlyPeopleAdded: bot.onlyPeopleAdded, department: sharedDepartmentName(bot), plusPeople: bot.departmentPlusPeople, sharedWith: currentTask?.sharedWith?.name } : null}
             onToggle={() => { const open = !state.settingsOpen; dispatch({ type: "toggleSettings", open, section: open && memoryAlert ? "memory" : undefined }); }}
@@ -960,7 +961,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           />{presenceVisible && sharedRun.line}{isNewChatThread(bot.threadId) && <NewChatUnsent botId={bot.id} />}
         </div>
       </div>
-
       <TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
       <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} />
 

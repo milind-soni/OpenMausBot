@@ -76,6 +76,9 @@
           "answers": {
             "type": "string"
           },
+          "amend": {
+            "type": "boolean"
+          },
           "files": {
             "type": "array",
             "items": {
@@ -356,6 +359,9 @@
                 "type": "string"
               },
               "effort": {
+                "type": "string"
+              },
+              "variant": {
                 "type": "string"
               }
             },

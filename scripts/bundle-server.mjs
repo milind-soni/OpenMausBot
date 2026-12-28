@@ -67,6 +67,7 @@ const ENTRY_POINTS = [
   "text-changes.worker.ts",
   "lending-memory.worker.ts",
   "pictures/small-picture-process.ts",
+  "host/name-lookup-process.ts",
   // Files' walks of many folders (cloud-sync-walk-thread.ts)
   "cloud-sync-walk.worker.ts",
   // the `openmausbot` command
@@ -95,7 +96,9 @@ const ENTRY_POINTS = [
   "vps-container-mcp.ts",
   "connector-proxy.ts",
   "mcp-gate.ts",
+  "mcp-env-launcher.ts",
   "mcp-remote-proxy.ts",
+  "mcp-start.ts",
   "harness-mcp-proxy.ts",
   "drivers/agents-proxy.ts",
   "drivers/dweb-proxy.ts",
@@ -103,6 +106,8 @@ const ENTRY_POINTS = [
   "drivers/chatgpt-plan-token-command.ts",
   // Grok Build's engine process: it loads @cursor/sdk from the native module tree at run time
   "drivers/grok-build/bridge.ts",
+  // GitHub Copilot's engine process, on @microsoft/copilot-sdk
+  "drivers/copilot/bridge.ts",
   // the bot box self-check run by hand or installer
   "bot-box/box-check.ts",
 ];
@@ -127,6 +132,8 @@ await build({
   bundle: true,
   splitting: true,
   chunkNames: "[name]-[hash]",
+  // @microsoft/copilot-sdk loads it only to run Copilot inside its own process, which the app never does.
+  external: ["koffi"],
   platform: "node",
   target: "node20",
   format: "esm",

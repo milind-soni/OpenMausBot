@@ -131,9 +131,10 @@ describe("the GitHub row in Apps", () => {
     expect(timers).toEqual([]);
   });
 
-  it("the person's own GitHub CLI: no Disconnect, and one line on how to sign out of it there", async () => {
+  it("the person's own GitHub CLI: scope and sign-out guidance without Disconnect", async () => {
     await show({ "/api/github/sign-in": [{ state: "signed-in", login: "octo", source: "cli", scopes: [], checkedAt: null }] });
     expect(card()!.textContent).toContain("Using your GitHub CLI");
+    expect(host.querySelector("[data-github-cli-reason]")!.textContent).toContain("A bot running gh may need a separate sign-in.");
     expect(host.querySelector("[data-github-cli-reason]")!.textContent).toContain("gh auth logout");
     expect(button("Disconnect")).toBeUndefined();
   });
@@ -144,6 +145,7 @@ describe("the GitHub row in Apps", () => {
       "/api/github/sign-in/sign-out": [SIGNED_OUT],
     });
     expect(card()!.textContent).toContain("Using a token you pasted");
+    expect(host.querySelector("[data-github-cli-reason]")).toBeNull();
     expect(host.querySelector("a[href='https://github.com/settings/personal-access-tokens']")).toBeTruthy();
     await click(button("Disconnect"));
     expect(calls.at(-1)!.path).toBe("/api/github/sign-in/sign-out");

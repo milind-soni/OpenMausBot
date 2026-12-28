@@ -163,11 +163,11 @@ Settings → Activity.
 
 ## A limit for one SDK customer
 
-On servers after 0.1.219, a customer (tenant) of [the SDK](platform.md) can
+From server version 0.1.220, a customer (tenant) of [the SDK](platform.md) can
 have the same four limits, for all its bots together. Settings has no field
 for them:
 
-- **SDK** after 0.2.0-rc.4: `admin.usage.setLimits(tenant, limits)` and
+- **SDK** from 0.2.0-rc.5: `admin.usage.setLimits(tenant, limits)` and
   `admin.usage.limits()`
   ([example](platform-operators.md#limit-what-a-tenant-uses)).
 - **API**, for the owner: `PUT /api/usage/caps/customers` with

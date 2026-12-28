@@ -54,6 +54,8 @@ export function systemdUnit(spec: ServiceSpec): string {
     // 78: a start that needs a person's choice (registry-stop.ts) is not started again in a loop.
     "RestartPreventExitStatus=78",
     "RestartSec=3",
+    // A child killed under memory pressure should not take the server and other bots down with it.
+    "OOMPolicy=continue",
     "KillMode=mixed",
     "TimeoutStopSec=30",
   ];

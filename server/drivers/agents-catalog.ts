@@ -191,7 +191,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "coordinate_bots",
-    description: "Use for work a teammate owns. The one way to hand work on: ask existing OpenMausBot teammates a question or assign them concrete work. Give 1-4 bot_ids from list_bots; they see only what you send, so include constraints and done_when, and pass files they need in files. In a room it goes to this room; elsewhere to your standing work thread with each teammate. Results return here and resume you, so end your turn after sending; on return, verify the outcome and send fixes with rework true. Never target whoever assigned you this work or anyone above it: end your turn and your reply reaches them. Never thank a finished teammate or repeat a refused call unchanged.",
+    description: "Use for work a teammate owns. Ask or assign 1-4 teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. Results return here; end your turn after sending. Check the result against done_when and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them; don't send thanks as work or repeat a refused call unchanged. To amend a job, use its exact thread ID; do not create a new job.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Another room, from list_room_targets." },
       bot_ids: { type: "array", items: { type: "string", description: "A teammate's name, preferred, or its id from list_bots; an id's first 8 characters or more work too." }, minItems: 1, maxItems: 4, uniqueItems: true },
@@ -204,6 +204,7 @@ const TOOL_DEFINITIONS = [
       consult: { type: "boolean", description: "True for a question answered from what they know, acting on nothing." },
       done_when: { type: "string", maxLength: HANDOFF_DONE_WHEN_MAX, description: `Required outcome, up to ${HANDOFF_DONE_WHEN_MAX} characters.` },
       answers: { type: "string", description: "Only to answer a teammate's question: the assignment id its note names; message is the answer." },
+      amend: { type: "boolean", description: "Amend the named assignment; Chief only." },
       files: { type: "array", items: { type: "string" }, maxItems: 5, description: "Paths as for attach_file, 100 MB together: copied into each teammate's inbox. Files a teammate attaches with attach_file come back with its result." },
     }, required: ["bot_ids", "message"] },
   },
@@ -291,9 +292,9 @@ const TOOL_DEFINITIONS = [
         model_selection: {
           type: "object",
           additionalProperties: false,
-          properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 }, effort: { type: "string", minLength: 1 } },
+          properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 }, effort: { type: "string", minLength: 1 }, variant: { type: "string", minLength: 1 } },
           required: ["instanceId", "model"],
-          description: "Optional: ids (and effort) exactly as list_models gives them. Default: this conversation's model.",
+          description: "Optional: ids (and effort or variant) exactly as list_models gives them. Default: this conversation's model.",
         },
         report_back: { type: "boolean", description: "True: its result resumes you here; end your turn. Not in a room." },
         helper: { type: "boolean", description: "With report_back: a temporary helper. Its thread folds under Helpers while it works and is archived once its result is back." },
@@ -317,7 +318,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_models",
-    description: "The ids start_thread's model_selection takes, a short list per engine; current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
+    description: "The ids start_thread's model_selection takes, a short list per engine; some models list variants. current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -630,7 +631,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "trigger_info",
     description:
-      "List this bot's routines (schedules), app events and webhooks with ids, timing, status, problems and authoritative time and timezone. Give trigger_id for the last 10 fires. Use include_address only to configure the sending app. Before reporting completion, inspect related monitors and verify enabled=false and nextRunAt=null after stopping them with trigger. Use events before app_event for apps, accounts and events. Use script for the JavaScript API.",
+      "Bot routines, app events and webhooks with IDs, timing, status, errors and current time/zone. trigger_id lists 10 latest fires. include_address only for sender setup. Before reporting completion, stop temporary monitors via trigger and verify enabled=false and nextRunAt=null. Use events before app_event and script for the JS API.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -662,7 +663,7 @@ const TOOL_DEFINITIONS = [
         account: { type: "string", description: "Only for multiple accounts." },
         engine: { type: "string", description: "limit_reset: e.g. claude or codex; omit for your own." },
         repeat: { type: "string", enum: ["once", "every_reset"] },
-        bot_ids: { type: "array", items: { type: "string" }, description: "Schedule create/update: replace bot IDs (max 10 including owner, always first). [] for owner only." },
+        bot_ids: { type: "array", items: { type: "string" }, description: "Schedule create/update: replace bot IDs (max 10, owner first). [] for owner only." },
         for_bot_id: { type: "string", description: "Another bot in your section from list_bots, with its own permissions." },
       },
       required: ["action"],

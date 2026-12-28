@@ -11,6 +11,7 @@ import { TEAM_SESSION_MAX_MS } from "./cloud-team.ts";
 import { audienceHome, homedSpawn } from "./engine-homes/layout.ts";
 import { personKey } from "./person-key.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const TOKEN = `ops_fake-team-${randomBytes(8).toString("hex")}`;
@@ -64,6 +65,7 @@ async function turn(token: string, threadId: string, text: string, room?: string
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(async () => await idle(token) && ((await messages(token, threadId)).body.messages as Array<{ role: string; kind: string }>).length >= before + 2 && existsSync(join(team.home, "dump.json")),
     { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns(((await messages(token, threadId)).body.messages as Array<{ role: string; kind: string }>).slice(before))).toEqual([]);
   return dump();
 }
 const newThread = async (token: string, title: string) => {

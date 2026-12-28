@@ -43,12 +43,12 @@ function instructionsOf(text: string, full = false, botId?: string) {
   };
 }
 
-function agentSchedule(schedule: Routine["schedule"]) {
+function agentSchedule(schedule: Routine["schedule"], resetWarning?: string) {
   if (schedule.type === "event") return { type: "event" as const };
   if (schedule.type === "once") return { type: "once" as const, at: new Date(schedule.at).toISOString() };
   if (schedule.type === "cron") return { ...schedule };
   if (schedule.type === "limit_reset") {
-    return { type: "limit_reset" as const, engine: schedule.engine, repeat: schedule.repeat, at: schedule.at === null ? "not known yet; it runs once the engine reports its reset" : new Date(schedule.at).toISOString() };
+    return { type: "limit_reset" as const, engine: schedule.engine, repeat: schedule.repeat, at: resetWarning ?? (schedule.at === null ? "not known yet; it runs once the engine reports its reset" : new Date(schedule.at).toISOString()) };
   }
   if (schedule.type === "interval") {
     return {
@@ -108,7 +108,7 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: s
     durationMinutes: routine.durationMinutes,
     ...(routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
     ...(routine.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: routine.maxAiRunsPerDay }),
-    schedule: agentSchedule(routine.schedule),
+    schedule: agentSchedule(routine.schedule, routine.resetWarning),
     nextRunAt: timestamp(routine.nextRunAt),
     ...agentScript(routine, full, botId),
     latestRun: latestRun ? agentRun(latestRun, botId) : null,
