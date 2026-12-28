@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Chcesz uruchamiać to zadanie przy wyłączonym komputerze? Możesz przenieść tego bota i jego procedury do Cloud.",
+  "cloudSuggestion.phone": "Telefon łączy się z tym komputerem. Dzięki Cloud możesz korzystać z botów nawet wtedy, gdy komputer jest wyłączony.",
   "server.routines.personalReset": "Team Cloud nie wykrywa momentu odnowienia Twojego osobistego limitu Claude. Wybierz godzinę.",
   "settings.remoteShortcut.unavailable": "Na tym Macu nie można zmienić tego skrótu przy obecnym połączeniu.",
   "native.update.restartDeferred": "Wstrzymano ponowne uruchomienie. Poczekaj na zakończenie czatów, a potem uruchom aplikację ponownie i spróbuj jeszcze raz.",

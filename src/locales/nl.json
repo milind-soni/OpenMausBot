@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Wil je dat dit ook werkt als je computer uitstaat? Je kunt deze bot en zijn routines naar de Cloud verplaatsen.",
+  "cloudSuggestion.phone": "Je telefoon maakt verbinding met deze computer. Met de Cloud kun je je bots ook gebruiken als deze computer uitstaat.",
   "server.routines.personalReset": "Team Cloud kan niet zien wanneer je persoonlijke Claude-limiet wordt gereset. Kies een tijdstip.",
   "settings.remoteShortcut.unavailable": "Op deze Mac kun je deze sneltoets niet wijzigen via de huidige verbinding.",
   "native.update.restartDeferred": "Opnieuw starten is uitgesteld. Wacht tot de chats klaar zijn en start de app dan opnieuw om het nog eens te proberen.",
