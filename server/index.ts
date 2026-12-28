@@ -4497,8 +4497,8 @@ const DEFAULT_PAGE = 50;
 
 function guardedRequestSnapshot(botId: string, threadId: string, sendId: string) {
   if (!store.taskByThread(botId, threadId)) throw requestConflict("No such conversation for this bot");
-  return buildGuardedRequestSnapshot(store.messagesFor(threadId), store.activeLeaf(threadId), sendId,
-    () => ({ owner: directRequestOwners.get(threadId), busy: threadBusy(botId, threadId) }), () => directRootPending(threadId));
+  const pending = directRootPending(threadId);
+  return buildGuardedRequestSnapshot(store.messagesFor(threadId), store.activeLeaf(threadId), sendId, () => ({ owner: directRequestOwners.get(threadId), busy: threadBusy(botId, threadId) }), () => pending);
 }
 
 function settleTrackedRequest(threadId: string, incoming: ReadonlySet<string> = new Set()): void {

@@ -11,9 +11,10 @@ import type { Decider } from "../decider/index.ts";
 import type { Assignment } from "../runtime/types.ts";
 import type { Message, Store } from "../store.ts";
 import { previewIsPartial } from "../tool-summary.ts";
+import { trackedRequestCompletion } from "./direct-request-result.ts";
 
 type Read = { key: string; file: string; value?: string };
-type Context = { cwd?: string; scope: unknown; messages: Message[] };
+type Context = { cwd?: string; scope: unknown; messages: Message[]; patch?: (id: string, fields: Partial<Message>) => Message | null };
 type Tool = NonNullable<Message["tool"]>;
 
 function readOf(tool: Tool, context: Context, source: Message): Read | undefined {
@@ -35,30 +36,33 @@ export const READ_AGAIN = "Resume the original request once. Retry only the fail
 
 export function checkedReadEvents(verify: (text: string, tool: Tool) => boolean) {
   return (publish: RuntimeEventListener): RuntimeEventListener => {
-    const tools: RuntimeEvent[] = [];
+    const tools: RuntimeEvent[] = [], activity: RuntimeEvent[] = [];
     let reply: Extract<RuntimeEvent, { type: "item.completed"; itemType: "assistant_text" }> | undefined;
     let ended = false;
     return event => {
       if (ended) return;
+      if (event.type === "turn.started") return publish(event);
       if ((event.type === "item.started" || event.type === "item.completed") && event.itemType === "tool" && tools.length < 3) tools.push(event);
       if (event.type === "item.completed" && event.itemType === "assistant_text") { reply = event; return; }
       if (event.type.startsWith("item.") || event.type.startsWith("subagent.") || event.type === "content.delta" || event.type === "turn.progress") return;
-      if (event.type === "turn.completed") {
-        ended = true;
-        if (event.ok) {
-          const [start, finish] = tools;
-          let valid = false;
-          try {
-            valid = tools.length === 2 && start?.type === "item.started" && finish?.type === "item.completed" && finish.itemType === "tool" &&
-              start.itemId === finish.itemId && !!reply && !isClientCancellation(reply.text) &&
-              [start, finish, reply].every(row => row.threadId === event.threadId && row.turnId === event.turnId) &&
-              verify(reply.text, { name: start.title ?? "", input: start.input, itemId: start.itemId, ok: finish.ok, output: finish.output });
-          } catch {}
-          if (!valid || !reply) return publish({ ...event, ok: false, stopReason: "The retry did not produce a verified read." });
-          tools.forEach(publish);
-          publish(reply);
-        }
+      if (event.type !== "turn.completed") {
+        if (activity.length < 16) activity.push(event);
+        return;
       }
+      ended = true;
+      if (!event.ok) return publish(event.stopReason === "interrupted" ? event : { ...event, stopReason: "The read retry failed." });
+      const [start, finish] = tools;
+      let valid = false;
+      try {
+        valid = tools.length === 2 && start?.type === "item.started" && finish?.type === "item.completed" && finish.itemType === "tool" &&
+          start.itemId === finish.itemId && !!reply && !isClientCancellation(reply.text) &&
+          [start, finish, reply].every(row => row.threadId === event.threadId && row.turnId === event.turnId) &&
+          verify(reply.text, { name: start.title ?? "", input: start.input, itemId: start.itemId, ok: finish.ok, output: finish.output });
+      } catch {}
+      if (!valid || !reply) return publish({ ...event, ok: false, stopReason: "The retry did not produce a verified read." });
+      activity.forEach(publish);
+      tools.forEach(publish);
+      publish(reply);
       publish(event);
     };
   };
@@ -84,7 +88,7 @@ export function readRecovery(contextFor: (assignment: Assignment) => Context | u
       const since = assignment.startedAt ?? assignment.createdAt;
       const rows = context.messages.slice(context.messages.indexOf(source) + 1).filter(row => !phase || (phase === "retry" ? row.at >= since : row.at < since));
       if (rows.some(row => row.requestMessageId !== source.id || row.card || row.attachments?.length || row.from ||
-          !["activity", "text", "digest"].includes(row.kind))) return;
+          !(row.kind === "compaction" && row.engineCompaction) && !["activity", "text", "digest"].includes(row.kind))) return;
       const reads: Read[] = [];
       if (staged) {
         const read = readOf(staged, context, source);
@@ -151,11 +155,21 @@ export function readRecovery(contextFor: (assignment: Assignment) => Context | u
     },
     published(assignment: Assignment) {
       try {
-        const rows = contextFor(assignment)?.messages.filter(row => row.at >= assignment.startedAt! && row.requestMessageId === assignment.sourceMessageId);
-        const reply = rows?.findLast(row => row.role === "bot" && row.kind === "text");
-        if (!reply?.turnId || !reply.text || !rows?.some(row => row.turnId === reply.turnId && row.tool?.ok && row.tool.itemId)) return;
+        const context = contextFor(assignment);
+        if (!context?.patch || !assignment.startedAt) return;
+        const { messages, patch } = context;
+        const rows = messages.filter(row => row.at >= assignment.startedAt! && row.requestMessageId === assignment.sourceMessageId);
+        const reply = rows.findLast(row => row.role === "bot" && row.kind === "text");
+        if (!reply?.turnId || !reply.text || reply.turnSucceeded === false || !rows.some(row => row.turnId === reply.turnId && row.tool?.ok && row.tool.itemId)) return;
         const result = { ok: true, text: reply.text, evidence: { toolCalls: 1, okToolCalls: 1 } };
-        if (this.verified(assignment, result, undefined, true)) return result;
+        if (!this.verified(assignment, result, undefined, true)) return;
+        const source = messages.find(row => row.id === assignment.sourceMessageId);
+        if (source?.requestPending === false && reply.turnTerminal && reply.turnSucceeded) return result;
+        const terminal = { turnTerminal: true, turnSucceeded: true, turnCompletedAt: reply.turnCompletedAt ?? reply.at };
+        const path = messages.map(row => row === reply ? { ...row, ...terminal } : row);
+        const receipt = trackedRequestCompletion(path, new Set(), { messageId: assignment.sourceMessageId, turnId: reply.turnId });
+        if (receipt?.terminal.id !== reply.id || !patch(reply.id, terminal)) return;
+        if (patch(receipt.source.id, { requestPending: false })) return result;
       } catch { return; }
     },
   };
@@ -170,9 +184,9 @@ export function localReadRecovery(store: Store, isCodex: (instance: string) => b
     if (!bots.has(botId)) return;
     const bot = store.projectBotForTask(botId, threadId);
     const task = store.taskByThread(botId, threadId);
-    if (!bot || !task || bot.checkWork || task.archivedAt || (task.botApi && !task.botApiAsOwner) || task.outside ||
+    if (!bot || !task || bot.approvalMode === "custom" || bot.checkWork || task.archivedAt || (task.botApi && !task.botApiAsOwner) || task.outside ||
         task.closedBy || narrowsNativeTools(bot.toolScope) || !isCodex(bot.modelSelection.instanceId)) return;
-    return { cwd: task.cwd ?? bot.cwd ?? undefined, messages: store.activePath(threadId),
+    return { cwd: task.cwd ?? bot.cwd ?? undefined, messages: store.activePath(threadId), patch: (id, fields) => store.patchMessage(threadId, id, fields),
       scope: [botId, threadId, bot.modelSelection, bot.approvalMode, bot.toolScope, task.projectId, task.botApiAsOwner] };
   }, process.env.OMB_RECOVER_READS_ADVICE === "1" ? advisor : undefined);
 }

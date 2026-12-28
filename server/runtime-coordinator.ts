@@ -229,6 +229,7 @@ export class RuntimeCoordinator implements Coordinator {
     }
     if (this.readRecovery) for (const root of this.store.all({ nonTerminal: true, roots: true })) {
       if (!root.evidence?.pendingRead || root.status !== "running" || root.executions !== 2) continue;
+      if (this.store.hasOtherRootInThreadSince(root.assignee.destination.threadId, root.createdAt, root.id) || this.host.validate(view(root))) continue;
       const saved = this.readRecovery.published(root);
       if (saved) this.runtime.end(root.id, saved);
     }

@@ -12,6 +12,7 @@ import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-u
 // `turn/completed`, approvals arrive as server→client requests, resumeCursor is the codex thread id.
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { aborted } from "node:util";
 import { join } from "node:path"; import { homedir } from "node:os";
 import { codexConfigMcp, codexConfigRunsServer, codexMcpDisableArgs, mountedMcpServerName } from "./codex-mcp-names.ts";
 
@@ -373,7 +374,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const { threadId } = turn;
       const approvalMode: ApprovalMode = turn.approvalMode ?? (config.fullAuto ? "full" : "ask");
       turn = perTurnCustomMcp(turn);
-      const autoAcceptPermissions = !turn.retryRead && approvalMode === "full";
+      if (turn.retryRead && approvalMode === "custom") throw new Error("A read retry cannot replace custom permissions.");
       const chatgptTurn = ownLogin &&
         decodeCodexSelection(turn.model || models.default).modelProvider === OFFICIAL_CODEX_PROVIDER;
       const route: CodexRoute = plan ? "plan" : chatgptTurn ? "own" : "other";
@@ -395,7 +396,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         active.set(threadId, waiting);
         if (attempt === 0 && !announced) emit({ ...base(threadId, turnId), type: "turn.started" });
         announced = true;
-        if (turn.retryRead) await warm.close(threadId, "read-only retry");
+        if (turn.retryRead) await Promise.race([warm.close(threadId, "read-only retry"), aborted(stopSignal.signal, waiting)]).catch(() => stopSignal.abort());
         else emit({ ...base(threadId, turnId), type: "runtime.notice", message: `Waiting for a free Codex slot: ${codexLaunchesStarting()} Codex runs are starting on this computer. This one starts on its own.` });
         const slot = await codexLaunchSlot(stopSignal.signal);
         if (slot && !stopRequested) return slot;
@@ -560,7 +561,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
       const send = (obj: unknown) => {
         connection.write(obj);
-        appendNative(threadId, {
+        if (!turn.retryRead) appendNative(threadId, {
           dir: "out",
           source: "codex.app-server",
           msg: codexNativeLogMessage(obj),
@@ -772,7 +773,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               ? { permissions: allow ? grantedPermissions(params.permissions) : {}, scope: "turn" }
               : { decision: allow ? (legacy ? "approved" : "accept") : legacy ? "denied" : "decline" };
         const shell = method === "execCommandApproval" || method === "item/commandExecution/requestApproval" ? params.command : undefined;
-        if (isPermission && mayAnswerAlone({ approvalMode: autoAcceptPermissions ? "full" : undefined, command: shell })) {
+        if (isPermission && mayAnswerAlone({ approvalMode: approvalMode === "full" ? "full" : undefined, command: shell })) {
           return send({
             jsonrpc: "2.0",
             id: msg.id,
@@ -1097,8 +1098,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
       const message = (msg: any) => {
         if (abandoned || state.settled) return;
-        const loggedMessage = codexNativeIncomingLogMessage(msg, connection.sensitiveResponseIds);
-        appendNative(threadId, { dir: "in", source: "codex.app-server", msg: loggedMessage });
+        if (!turn.retryRead) appendNative(threadId, { dir: "in", source: "codex.app-server", msg: codexNativeIncomingLogMessage(msg, connection.sensitiveResponseIds) });
         if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined)) {
           const pend = rpcPending.get(msg.id);
           if (pend) {
@@ -1216,6 +1216,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const { stable: stableInstructions, layout, additionalContext, legacySkills } = codexTurnInstructions(turn, initialized?.userAgent);
         if (reused && reused.carried.legacySkills !== legacySkills) return relaunch("", "Codex skills changed", "rpc_error", true);
         const promptSplit = stableInstructions !== null;
+        if (turn.retryRead && turn.approvalModeNow?.() === "custom") throw new Error("Custom permissions require a new request.");
         let approvalParams: CodexApprovalParams = turn.retryRead ? customApprovalParams({ sandbox_mode: "read-only", approval_policy: "never" })
           : approvalMode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(approvalMode, codexInSeccompBox());
         const instructionsFor = (params: CodexApprovalParams) => codexDeveloperInstructions(effectiveConfig, stableInstructions ?? turn.system ?? "", shellOff(turn) ? "" : codexSandboxNote(params));
@@ -1292,7 +1293,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
         if (!codexThreadId) throw new Error("Codex did not return a native thread id");
         const { deliverVolatile, hadVolatile, deliverRoster, hadRoster, commitVolatile, resetSession } = await syncCodexInstructions(threadId, codexThreadId, instructionsFor(approvalParams),
-          promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()), { roster: promptSplit ? turn.systemRoster ?? "" : "", configUpdated: !reused, layout, limit: codexInstructionLimit(loginMark() !== null, selection.modelProvider), log: (msg) => appendNative(threadId, { dir: "out", source: "codex.instructions", msg }) });
+          promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()), { roster: promptSplit ? turn.systemRoster ?? "" : "", configUpdated: !reused, layout, limit: codexInstructionLimit(loginMark() !== null, selection.modelProvider), log: (msg) => { if (!turn.retryRead) appendNative(threadId, { dir: "out", source: "codex.instructions", msg }); } });
         if (resetSession) { droppedSession = resetSession; return relaunch(resetSession.replace("-", "_"), "Codex did not shut down while moving this conversation to a fresh session", "rpc_error"); }
         if (deliverVolatile) promptText = withContextNote(volatileContextNote(promptSplit ? turn.systemVolatile ?? "" : "", hadVolatile), promptText);
         if (deliverRoster) promptText = withContextNote(rosterContextNote(promptSplit ? turn.systemRoster ?? "" : "", hadRoster), promptText);

@@ -13,6 +13,7 @@ import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/ty
 import { createHandedClose, type HandedCloseDeps, STOP_GRACE_MS, SYSTEM_STOP } from "./host/finished-work.ts";
 import type { Message, TaskRecord } from "./store.ts";
 import { checkedReadEvents, readRecovery } from "./host/read-recovery.ts";
+import { buildGuardedRequestSnapshot } from "./host/direct-request-result.ts";
 import { toolDetailPreview } from "./tool-summary.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -112,7 +113,8 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
     const source: Message = { role: "user", id: "request", text: `Read ${file}`, kind: "text", at: 1, requestPending: true };
     const messages = [source];
     const host = fakeHost(() => "hold");
-    const open = () => new RuntimeCoordinator({ dataDir: cwd, host, readRecovery: readRecovery(() => ({ cwd, scope: "same", messages }), advisor) });
+    const patch = (id: string, fields: Partial<Message>) => Object.assign(messages.find(row => row.id === id)!, fields);
+    const open = () => new RuntimeCoordinator({ dataDir: cwd, host, readRecovery: readRecovery(() => ({ cwd, scope: "same", messages, patch }), advisor) });
     const coordinator = open();
     coordinator.beginTurn({ id: "root", address: chief, brief: source.text!, level: "ask", origin: userOrigin, sourceMessageId: source.id });
     function read(ok: boolean, output = ok ? "42" : `cat: ${file}: No such file or directory`, target = file) {
@@ -143,6 +145,8 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
   it.each([true, false])("publishes a retry reply and success only after verification: %s", accepted => {
     const publish = vi.fn(), emit = checkedReadEvents(() => accepted)(publish);
     const event = { provider: "codex", threadId: "chat", turnId: "retry", eventId: "1", itemId: "read", createdAt: "" } as const;
+    emit({ ...event, type: "runtime.notice", message: "notice" });
+    emit({ ...event, type: "context.compacted" });
     emit({ ...event, type: "item.started", itemType: "tool", title: "cat /work/result" });
     emit({ ...event, type: "item.output", itemType: "tool", text: "42" });
     emit({ ...event, type: "item.completed", itemType: "tool", ok: true, output: "42" });
@@ -151,7 +155,8 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
     expect(publish).not.toHaveBeenCalled();
     emit({ ...event, type: "turn.completed", ok: true });
     emit({ ...event, type: "turn.completed", ok: true });
-    expect(publish.mock.calls.map(([row]) => row.text ?? row.output ?? row.title ?? row.ok)).toEqual(accepted ? ["cat /work/result", "42", "42", true] : [false]);
+    expect(publish.mock.calls.map(([row]) => row.message ?? row.text ?? row.output ?? row.title ?? row.ok ?? row.type))
+      .toEqual(accepted ? ["notice", "context.compacted", "cat /work/result", "42", "42", true] : [false]);
   });
 
   it.each(["answer", "wrong answer", "redacted", "partial", "duplicate", "cancel", "replaced", "interrupted", "published", "downgrade"])("rechecks one queued read after restart: %s", async scenario => {
@@ -180,10 +185,13 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
           read(true);
           messages.at(-1)!.turnId = "retry";
           messages.push({ role: "bot", kind: "text", id: "reply", requestMessageId: "request", turnId: "retry", text: "42", at: Date.now() });
+          messages[0].sendId = "send";
+          messages.forEach((row, index) => { if (index) row.parentId = messages[index - 1].id; });
         }
         after.close();
         const next = open();
         expect(next.node("root")?.outcome).toBe(scenario === "published" ? "done" : "interrupted");
+        if (scenario === "published") expect(buildGuardedRequestSnapshot(messages, "reply", "send", () => ({ busy: false }), () => false).phase).toBe("settled");
         next.close();
       } else {
         if (scenario === "replaced") {
