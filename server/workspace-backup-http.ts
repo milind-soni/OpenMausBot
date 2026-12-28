@@ -1,18 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, createWriteStream, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
-import { WORKSPACE_BUSY_CODE, type WorkspaceBackupExportStatus, type WorkspaceBackupPreviewStatus, type WorkspaceBusyReason } from "../shared/workspace-backup.ts";
+import { WORKSPACE_BUSY_CODE, type WorkspaceBackupExportStatus, type WorkspaceBackupPreviewProgress, type WorkspaceBackupPreviewStatus, type WorkspaceBackupSummary, type WorkspaceBusyReason } from "../shared/workspace-backup.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
+import { writeFileAtomic } from "./atomic.ts";
 import {
   createWorkspaceBackup, commitPendingWorkspaceRestore,
   MAX_WORKSPACE_BACKUP_UPLOAD_BYTES,
   removeWorkspaceBackupJob,
-  type WorkspaceBackupSummary,
 } from "./workspace-backup.ts";
+import { backupRoot, folder, privateJson, UUID_V4 } from "./workspace-backup-common.ts";
+import { WorkspaceBackupJobManager } from "./workspace-backup-jobs.ts";
+import { sendVirtualArchive } from "./workspace-backup-v2-format.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { diskErrorText, freeBytes, NO_ROOM_TEXT, noRoomText, sendFile, stageWorkspaceBackupInWorker, UPLOAD_ROOM_FACTOR, uploadPartOf, writeUploadPart } from "./workspace-backup-transfer.ts";
 import { userErrorFields } from "./user-errors.ts";
@@ -41,7 +44,8 @@ export const EXPORT_MAX_MS = 6 * 60 * 60_000;
 /** How often an export job looks whether the session that started it is still signed in. */
 const SESSION_CHECK_MS = 30_000;
 const passwordSchema = z.string().min(12, "Use a password of at least 12 characters.").max(1024);
-const exportSchema = z.object({ password: passwordSchema, clientState: z.record(z.string(), z.string()).default({}) });
+const exportSchema = z.object({ password: passwordSchema, clientState: z.record(z.string(), z.string()).default({}), coreOnly: z.boolean().optional(), strictQuiesce: z.boolean().optional() });
+const resumeSchema = z.object({ password: passwordSchema.optional(), automatic: z.boolean().optional() }).default({});
 const failure = (message: string, status = 400) => Object.assign(new Error(message), { status });
 /** `uploading`: a backup file arriving in parts (`received` of `total` bytes so far); it is an `upload` once whole. */
 /** `writing`: a part is being written into its file; `opening`: the check is reading its file. While either goes on the
@@ -100,10 +104,27 @@ export function createWorkspaceBackupRoutes(options: {
   freeBytes?: (directory: string) => number | null;
   /** Writes one part of an upload, unless given. */
   writeUploadPart?: typeof writeUploadPart;
+  /** Use the persistent, batched, background V2 export job engine (default true). */
+  resumableExports?: boolean;
+  /** Chunk sizing and TTL overrides for V2 background jobs (tests). */
+  chunkMaxEntries?: number;
+  chunkMaxBytes?: number;
+  pausedTtlMs?: number;
 }) {
   const artifacts = new Map<string, Artifact>();
   const exportJobs = new Map<string, ExportJob>();
   const previewJobs = new Map<string, WorkspaceBackupPreviewStatus>();
+  const previewControllers = new Map<string, AbortController>();
+  const jobs = options.resumableExports === false ? null : new WorkspaceBackupJobManager({
+    dataDir: options.dataDir,
+    appVersion: options.appVersion,
+    exportMaxMs: options.exportMaxMs,
+    sessionCheckMs: options.sessionCheckMs,
+    chunkMaxEntries: options.chunkMaxEntries,
+    chunkMaxBytes: options.chunkMaxBytes,
+    pausedTtlMs: options.pausedTtlMs,
+    freeBytes: options.freeBytes ?? freeBytes,
+  });
   let operating = false;
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -116,12 +137,64 @@ export function createWorkspaceBackupRoutes(options: {
   };
   /** Files of the single-request upload still arriving: held by no artifact yet. */
   const arriving = new Set<string>();
+  const uploadStateFile = (id: string) => join(options.dataDir, ".backups", "upload-state", `${id}.json`);
+  function saveUploadState(id: string, artifact: Artifact) {
+    if (artifact.kind !== "uploading" && artifact.kind !== "upload") return;
+    folder(join(backupRoot(options.dataDir), "upload-state"));
+    writeFileAtomic(uploadStateFile(id), JSON.stringify({
+      id, owner: artifact.owner, kind: artifact.kind, received: artifact.received ?? 0,
+      total: artifact.total ?? 0, expires: artifact.expires, active: artifact.active ?? Date.now(),
+    }), { mode: 0o600 });
+  }
+  function dropUploadState(id: string) {
+    try { unlinkSync(uploadStateFile(id)); } catch {}
+  }
+  function recoverUploads() {
+    const dir = join(options.dataDir, ".backups", "upload-state");
+    const uploads = join(options.dataDir, ".backups", "uploads");
+    if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) return;
+    const now = Date.now();
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+      const metaPath = join(dir, entry.name);
+      const id = entry.name.slice(0, -".json".length);
+      if (!UUID_V4.test(id)) continue;
+      const file = join(uploads, `${id}.ombbackup`);
+      let restored = false;
+      try {
+        const meta = privateJson(metaPath, 16 * 1024) as {
+          id?: string; owner?: string; kind?: string; received?: number; total?: number; expires?: number; active?: number;
+        };
+        if (meta.id === id && typeof meta.owner === "string" && (meta.kind === "uploading" || meta.kind === "upload") &&
+          Number.isSafeInteger(meta.received) && Number.isSafeInteger(meta.total) && meta.received! >= 0 && meta.total! > 0 &&
+          meta.total! <= MAX_UPLOAD_BYTES && meta.received! <= meta.total! && typeof meta.expires === "number" && meta.expires > now && existsSync(file)) {
+          const stat = lstatSync(file);
+          const sizeOk = meta.kind === "upload" ? stat.size === meta.total! : stat.size >= meta.received!;
+          if (stat.isFile() && !stat.isSymbolicLink() && sizeOk) {
+            if (meta.kind === "uploading" && stat.size > meta.received!) {
+              const fd = openSync(file, constants.O_RDWR | constants.O_NOFOLLOW);
+              try {
+                if (fstatSync(fd).isFile()) ftruncateSync(fd, meta.received!);
+              } finally { closeSync(fd); }
+            }
+            artifacts.set(id, {
+              owner: meta.owner, kind: meta.kind, path: file, expires: meta.expires,
+              received: meta.received, total: meta.total, active: meta.active ?? now,
+            });
+            restored = true;
+          }
+        }
+      } catch {}
+      if (!restored) { try { unlinkSync(metaPath); } catch {} }
+    }
+  }
   function remove(id: string, artifact: Artifact) {
     if (artifacts.get(id) === artifact) artifacts.delete(id);
     // A file being written or read is removed by whoever is doing that, once done (`settle`).
     if (artifact.writing || artifact.opening) { artifact.gone = true; artifact.stop?.abort(); return; }
     // Unless an upload begun since under the same id holds the file now.
     if (artifact.path && ![...artifacts.values()].some((held) => held.path === artifact.path)) { try { unlinkSync(artifact.path); } catch {} }
+    if (artifact.kind === "upload" || artifact.kind === "uploading") dropUploadState(id);
     if (artifact.kind !== "upload" && artifact.kind !== "uploading") { try { removeWorkspaceBackupJob(options.dataDir, id); } catch {} }
   }
   /** The writing or reading of an upload's file has ended: it is removed now if that was asked meanwhile. */
@@ -155,7 +228,7 @@ export function createWorkspaceBackupRoutes(options: {
       if (!held.has(file)) { try { unlinkSync(file); } catch {} }
     }
   }
-  try { reclaimAbandoned(); } catch {}
+  try { reclaimAbandoned(); recoverUploads(); } catch {}
   function expire() {
     for (const [id, artifact] of artifacts) {
       if (artifact.expires > Date.now() || artifact.writing || artifact.opening) continue;
@@ -163,7 +236,7 @@ export function createWorkspaceBackupRoutes(options: {
     }
   }
   // On a timer, not only when a later request happens to arrive: what is left of an upload holds the disk meanwhile.
-  const sweep = () => { try { expire(); reclaimUploads(); } catch {} };
+  const sweep = () => { try { expire(); reclaimUploads(); jobs?.sweep(); } catch {} };
   sweep();
   setInterval(sweep, options.sweepMs ?? SWEEP_MS).unref();
   function replacePrevious(auth: RequestAuth, kinds: Artifact["kind"][]) {
@@ -199,7 +272,7 @@ export function createWorkspaceBackupRoutes(options: {
     return artifact;
   };
   async function operate<T>(work: () => Promise<T>): Promise<T> {
-    if (operating) throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
+    if (operating || jobs?.hasActiveWork()) throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
     operating = true;
     try { return await work(); } finally { operating = false; }
   }
@@ -207,7 +280,7 @@ export function createWorkspaceBackupRoutes(options: {
     const body = exportSchema.parse(await options.readBody(req, MAX_CLIENT_STATE_BYTES + 8 * 1024));
     if (Buffer.byteLength(JSON.stringify(body.clientState)) > MAX_CLIENT_STATE_BYTES) throw failure("Saved drafts exceed the 2 MB backup preference limit.", 413);
     const clientState = Object.fromEntries(Object.entries(body.clientState).filter(([key]) => WORKSPACE_BACKUP_CLIENT_KEYS.includes(key as typeof WORKSPACE_BACKUP_CLIENT_KEYS[number])));
-    return { password: body.password, clientState };
+    return { password: body.password, clientState, ...(body.coreOnly ? { coreOnly: true } : {}), strictQuiesce: body.strictQuiesce };
   }
   /** `stop`: the export is abandoned, as when the client of one that answers only once it is made hangs up. */
   function runExport(req: IncomingMessage, auth: RequestAuth, input: z.infer<typeof exportSchema>, keepUntilExpiry = false, stop?: AbortSignal) {
@@ -245,12 +318,25 @@ export function createWorkspaceBackupRoutes(options: {
     setTimeout(forget, EXPIRES_MS).unref();
   }
   /** An uploaded backup, opened and checked; what `/preview` answers. */
-  async function stagePreview(req: IncomingMessage, auth: RequestAuth, body: { id: string; password: string }) {
+  async function stagePreview(
+    req: IncomingMessage,
+    auth: RequestAuth,
+    body: { id: string; password: string },
+    onProgress?: (progress: WorkspaceBackupPreviewProgress) => void,
+    signal?: AbortSignal,
+  ) {
     const artifact = get(body.id, auth, "upload");
     if (artifact.opening) throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
     let result: { id: string; summary: WorkspaceBackupSummary };
     try {
-      result = await operate(() => { artifact.opening = true; return stageWorkspaceBackupInWorker(options.dataDir, artifact.path!, { password: body.password, currentAppVersion: options.appVersion }); });
+      result = await operate(() => {
+        artifact.opening = true;
+        return stageWorkspaceBackupInWorker(options.dataDir, artifact.path!, {
+          password: body.password, currentAppVersion: options.appVersion,
+          ...(onProgress ? { onProgress } : {}),
+          ...(signal ? { signal } : {}),
+        });
+      });
     } catch (error) {
       // No room to open it: its file is not left holding what room there was.
       if (noRoomText(error)) artifact.gone = true;
@@ -262,6 +348,7 @@ export function createWorkspaceBackupRoutes(options: {
       if (artifacts.get(body.id) !== artifact) throw failure("This backup has expired or belongs to another session. Select the file again.", 404);
     } catch (error) { removeWorkspaceBackupJob(options.dataDir, result.id); throw error; }
     try { unlinkSync(artifact.path!); } catch {}
+    dropUploadState(body.id);
     artifacts.delete(body.id);
     artifacts.set(result.id, { owner: owner(auth), kind: "staged", summary: result.summary, expires: Date.now() + EXPIRES_MS });
     return { id: result.id, summary: result.summary };
@@ -276,21 +363,29 @@ export function createWorkspaceBackupRoutes(options: {
     if (lstatSync(directory).isSymbolicLink()) throw failure("Backup storage must not be a symbolic link.");
     return directory;
   }
-  return async (req: IncomingMessage, res: ServerResponse, path: string, auth: RequestAuth): Promise<boolean> => {
+  const handler = async (req: IncomingMessage, res: ServerResponse, path: string, auth: RequestAuth): Promise<boolean> => {
     if (!path.startsWith(`${PREFIX}/`)) return false;
     res.setHeader("cache-control", "no-store");
     const method = req.method;
     try {
       check(req, auth);
       if (method === "GET" && path === `${PREFIX}/status`) {
+        const activeExport = jobs?.getActiveForOwner(owner(auth), seesFor(auth)) ?? null;
+        const baseStatus = options.status();
         json(res, 200, {
-          ...options.status(),
+          ...baseStatus,
+          busy: baseStatus.busy || (Boolean(jobs?.hasActiveWork()) && !activeExport),
           // A field of its own: older clients read `busy` as a backup already running.
           ...(options.busy ? { reasons: busyReasonsSeenBy(options.busy.reasons(), seesFor(auth)) } : {}),
           ...(options.restart ? { restarts: true } : {}),
+          ...(activeExport ? { activeExport } : {}),
           lastRestoreId: options.restored.restored ? options.restored.id : null,
           safetyCopyPath: options.restored.safetyCopyPath ?? null,
         });
+        return true;
+      }
+      if (method === "GET" && path === `${PREFIX}/export-jobs`) {
+        json(res, 200, { active: jobs?.getActiveForOwner(owner(auth), seesFor(auth)) ?? null });
         return true;
       }
       if (method === "POST" && path === `${PREFIX}/client-state`) {
@@ -308,12 +403,51 @@ export function createWorkspaceBackupRoutes(options: {
         json(res, 200, { id, filename, bytes, summary });
         return true;
       }
+      const exportAction = /^\/api\/workspace-backup\/export-jobs\/([\w-]+)\/(pause|resume)$/.exec(path);
+      if (exportAction && method === "POST" && jobs) {
+        const id = z.string().uuid().parse(exportAction[1]).toLowerCase();
+        const action = exportAction[2];
+        if (action === "pause") {
+          json(res, 200, await jobs.pause(owner(auth), id, seesFor(auth)));
+          return true;
+        }
+        const body = resumeSchema.parse(await options.readBody(req));
+        check(req, auth);
+        const { busy, pendingRestore } = options.status();
+        if (operating || busy || pendingRestore || jobs?.hasActiveWork()) {
+          throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
+        }
+        const stillAuthorized = auth.kind === "session" ? () => options.authorized(req, auth) : undefined;
+        json(res, 202, await jobs.resume({
+          owner: owner(auth),
+          requestId: id,
+          password: body.password,
+          automatic: body.automatic === true,
+          exclusive: (work) => options.exclusive(async () => { check(req, auth); return work(); }),
+          stillAuthorized,
+          sees: seesFor(auth),
+        }));
+        return true;
+      }
       const exportJob = /^\/api\/workspace-backup\/export-jobs\/([\w-]+)$/.exec(path);
-      if (exportJob && (method === "GET" || method === "POST")) {
+      if (exportJob && (method === "GET" || method === "POST" || method === "DELETE")) {
         const id = z.string().uuid().parse(exportJob[1]).toLowerCase();
+        const key = `${owner(auth)}/${id}`;
+        if (method === "DELETE") {
+          if (jobs) await jobs.cancel(owner(auth), id);
+          exportJobs.delete(key);
+          json(res, 200, { state: "cancelled" });
+          return true;
+        }
         const input = method === "POST" ? await readExport(req) : null;
         check(req, auth);
-        const key = `${owner(auth)}/${id}`;
+        if (jobs) {
+          const persisted = jobs.getStatus(owner(auth), id, seesFor(auth));
+          if (persisted) {
+            json(res, input ? 202 : 200, persisted);
+            return true;
+          }
+        }
         const existing = exportJobs.get(key);
         if (existing) {
           const status: WorkspaceBackupExportStatus = existing.state === "ready"
@@ -323,9 +457,34 @@ export function createWorkspaceBackupRoutes(options: {
           json(res, input ? 202 : 200, status);
           return true;
         }
+        if (jobs && !input?.coreOnly) {
+          if (!input) throw failure("This backup export is no longer available. Start another export.", 404);
+          const { busy, pendingRestore } = options.status();
+          if (operating || busy || pendingRestore || jobs.hasActiveWork()) {
+            throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
+          }
+          const running: WorkspaceBackupExportStatus = { state: "running", resumable: true };
+          exportJobs.set(key, running);
+          const stillAuthorized = auth.kind === "session" ? () => options.authorized(req, auth) : undefined;
+          void jobs.start({
+            requestId: id,
+            owner: owner(auth),
+            password: input.password,
+            clientState: input.clientState,
+            strictQuiesce: input.strictQuiesce,
+            exclusive: (work) => options.exclusive(async () => { check(req, auth); return work(); }),
+            stillAuthorized,
+            sees: seesFor(auth),
+          }).then(
+            () => { exportJobs.delete(key); },
+            (error: unknown) => finishExport(key, { state: "failed", ...backupError(error, seesFor(auth)) }),
+          );
+          json(res, 202, running);
+          return true;
+        }
         if (!input) throw failure("This backup export is no longer available. Start another export.", 404);
         const { busy, pendingRestore } = options.status();
-        if (operating || busy || pendingRestore) {
+        if (operating || busy || pendingRestore || jobs?.hasActiveWork()) {
           throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
         }
         const running = { state: "running" } as const;
@@ -344,6 +503,23 @@ export function createWorkspaceBackupRoutes(options: {
       }
       const download = /^\/api\/workspace-backup\/download\/([\w-]+)$/.exec(path);
       if (method === "GET" && download) {
+        const v2Download = jobs?.getDownload(download[1], owner(auth)) ?? null;
+        if (v2Download) {
+          v2Download.touchExpiry();
+          const holding = setInterval(() => v2Download.touchExpiry(), 60_000);
+          holding.unref();
+          try {
+            await sendVirtualArchive(req, res, v2Download.segments, v2Download.etag, {
+              "content-type": "application/octet-stream",
+              "content-disposition": `attachment; filename="${v2Download.filename}"`,
+              "x-content-type-options": "nosniff",
+            });
+          } finally {
+            clearInterval(holding);
+            v2Download.release();
+          }
+          return true;
+        }
         const artifact = get(download[1], auth, "download");
         // A large backup takes longer to download than a file is kept: while it is being sent, and for as long again
         // after (a download that was cut continues from where it stopped), it stays.
@@ -407,6 +583,7 @@ export function createWorkspaceBackupRoutes(options: {
           artifact.active = Date.now();
           if (artifact.received === total) artifact.kind = "upload";
           artifact.expires = Date.now() + (artifact.kind === "upload" ? EXPIRES_MS : options.uploadIdleMs ?? UPLOAD_IDLE_MS);
+          saveUploadState(id, artifact);
         } catch (error) {
           // Kept for another try only when the part just stopped arriving. A full disk, a file that is gone, a session
           // that ended: sending it again cures none of them, and what was kept would hold the disk for nothing.
@@ -449,19 +626,39 @@ export function createWorkspaceBackupRoutes(options: {
       }
       // The same, as a job asked after: opening a large backup takes longer than a request is left open on the way here.
       const previewJob = /^\/api\/workspace-backup\/preview-jobs\/([\w-]+)$/.exec(path);
-      if (previewJob && (method === "GET" || method === "POST")) {
+      if (previewJob && (method === "GET" || method === "POST" || method === "DELETE")) {
         const key = `${owner(auth)}/${z.string().uuid().parse(previewJob[1]).toLowerCase()}`;
+        if (method === "DELETE") {
+          previewControllers.get(key)?.abort();
+          previewControllers.delete(key);
+          previewJobs.delete(key);
+          json(res, 200, { cancelled: true });
+          return true;
+        }
         const body = method === "POST" ? z.object({ id: z.string().uuid(), password: passwordSchema }).parse(await options.readBody(req)) : null;
         check(req, auth);
         const existing = previewJobs.get(key);
         if (existing) { json(res, body ? 202 : 200, existing); return true; }
         if (!body) throw failure("This backup check is no longer available. Validate the backup again.", 404);
         get(body.id, auth, "upload");
-        if (operating) throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
-        const running = { state: "running" } as const;
+        if (operating || jobs?.hasActiveWork()) throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
+        const running: WorkspaceBackupPreviewStatus = { state: "running" };
         previewJobs.set(key, running);
-        const finish = (status: WorkspaceBackupPreviewStatus) => { previewJobs.set(key, status); setTimeout(() => previewJobs.delete(key), EXPIRES_MS).unref(); };
-        void stagePreview(req, auth, body).then((staged) => finish({ state: "ready", ...staged }), (error: unknown) => finish({ state: "failed", ...backupError(error) }));
+        const controller = new AbortController();
+        previewControllers.set(key, controller);
+        const finish = (status: WorkspaceBackupPreviewStatus) => {
+          previewControllers.delete(key);
+          if (controller.signal.aborted) return;
+          previewJobs.set(key, status);
+          setTimeout(() => previewJobs.delete(key), EXPIRES_MS).unref();
+        };
+        const onProgress = (progress: WorkspaceBackupPreviewProgress) => {
+          if (previewJobs.get(key)?.state === "running") previewJobs.set(key, { state: "running", progress });
+        };
+        void stagePreview(req, auth, body, onProgress, controller.signal).then(
+          (staged) => finish({ state: "ready", ...staged }),
+          (error: unknown) => finish({ state: "failed", ...backupError(error) }),
+        );
         json(res, 202, running);
         return true;
       }
@@ -482,8 +679,13 @@ export function createWorkspaceBackupRoutes(options: {
       json(res, 404, { error: "Unknown backup operation." });
     } catch (error) {
       if (res.headersSent) { res.destroy(); return true; }
-      json(res, error instanceof z.ZodError ? 400 : (error as { status?: number }).status ?? 400, backupError(error, seesFor(auth)));
+      const userPaused = (error as { code?: unknown }).code === "user-paused" ? { code: "user-paused" as const, pauseReason: "user" as const } : {};
+      json(res, error instanceof z.ZodError ? 400 : (error as { status?: number }).status ?? 400, { ...backupError(error, seesFor(auth)), ...userPaused });
     }
     return true;
   };
+  return Object.assign(handler, {
+    hasActiveWork: () => Boolean(jobs?.hasActiveWork()),
+    shutdown: () => jobs?.shutdown() ?? Promise.resolve(),
+  });
 }

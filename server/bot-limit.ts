@@ -1,7 +1,9 @@
-/** What a workspace at its bot limit answers: the limit, and what the person can do about it. */
-export const botLimitRefusal = (max: number): string =>
+/** What a workspace at its bot limit answers: the limit, and what the person can do about it. `raisable`: the server has an
+ * operator who can set OMB_MAX_WORKSPACE_BOTS. */
+export const botLimitRefusal = (max: number, raisable = false): string =>
   `This workspace already has ${max} bots, the most one workspace holds (bots in the archive count too). ` +
-  "To add another, delete a bot you no longer need, or create the new bots in another workspace.";
+  "To add another, delete a bot you no longer need, or create the new bots in another workspace." +
+  (raisable && max < MAX_WORKSPACE_BOTS_CEILING ? " The server's operator can raise the limit with OMB_MAX_WORKSPACE_BOTS." : "");
 
 /** The most bots one workspace holds: every Cloud plan's limit, and a self-hosted server's unless its operator raises
  * it with OMB_MAX_WORKSPACE_BOTS. The ceiling keeps a typo from inviting unbounded resource use. */

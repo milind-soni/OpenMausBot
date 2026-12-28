@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { readBotActivity } from "../activity.ts";
 import { activityCsv, activityEntries, flushAdminActivity, parseActivityWhat, readAdminActivityRange } from "../admin-activity.ts";
 import { loadBrand } from "../brand.ts";
@@ -11,6 +13,7 @@ import { editionForMembers, editionStatus, entitled } from "../enterprise.ts";
 import { reportableServerVersion } from "../environment.ts";
 import { fleetAvailable, fleetRequest, fleetSocketPath } from "../fleet-client.ts";
 import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
+import { livePlanAccounts } from "../plan-usage-cache.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { LimitTakeover } from "../host/limit-takeover.ts";
 import { loadPlanUsage, planAccountsFromInstances, type PlanUsageCli, type PlanUsageDeps, type PlanUsageReport } from "../plan-usage.ts";
@@ -24,6 +27,8 @@ import type { ConfigStatus } from "./config.ts";
 import type { PrivateRecords } from "../host/private-records.ts";
 import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+
+const LOG_WAIT_MS = 1_000;
 
 /** A manual Refresh's check of a Claude account known signed out: one whose CLI reads its plan again is signed in. */
 export function claudeRefreshHooks(
@@ -79,7 +84,7 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
       // The data checks of this version's first start (server/doctor/start.ts): counts and check names only.
       const doctor = doctorSummary();
       return json(res, 200, { app: "openmausbot", ...(version ? { version } : {}), pid: process.pid, static: Boolean(STATIC_DIR), capabilities: {
-        guardedMessages: 1, guardedRequests: 1, guardedFullAccess: 1, guardedOnBehalfOf: 1,
+        guardedMessages: 1, guardedRequests: 1, guardedFullAccess: 1, guardedOnBehalfOf: 1, tagAnswers: 1,
         ...(sharedWorkspaceFullAccessEnabled() ? { sharedWorkspaceFullAccess: 1 } : {}),
       }, ...(deps.boxOn ? { box: deps.boxOn() ? "on" : "off" } : {}), ...(deps.eventLogDrops ? { eventLogDrops: deps.eventLogDrops() } : {}), ...(doctor ? { doctor } : {}) });
     }
@@ -152,21 +157,26 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
         return json(res, 400, { error: "limit must be a positive whole number" });
       }
       const limit = parsedLimit;
-      flushNativeLog(threadId);
+      // A log whose disk does not answer is not read: the read below would hold up the whole server.
+      const written = await Promise.race([flushNativeLog(threadId).then(() => true), sleep(LOG_WAIT_MS, false, { ref: false })]);
+      if (!written) return json(res, 503, { error: "this conversation's log cannot be read now: a disk does not answer" });
       return json(res, 200, readThreadEvents({ eventsDir: EVENTS_DIR, nativeDir: NATIVE_DIR, threadId, limit }));
     }
 
     // Subscription windows (5-hour and weekly). Unlisted, so it stays admin.
     if (method === "GET" && path === "/api/plan-usage") {
       res.setHeader("cache-control", "no-store");
+      const grokOnly = url.searchParams.get("grok") === "1";
+      const accounts = livePlanAccounts(() => planAccountsFromInstances(instanceConfigs(cfg)));
       const report = await loadPlanUsage({
-        accounts: planAccountsFromInstances(instanceConfigs(cfg)),
+        waitForGrok: grokOnly,
+        accounts: grokOnly ? accounts.filter(account => account.driver === "grok") : accounts,
         refresh: url.searchParams.get("refresh") === "1",
         cli: deps.planUsageCli,
         signIn: url.searchParams.get("manual") === "1" ? deps.claudeRefresh : undefined,
       });
-      deps.planUsageRead?.(report);
-      return json(res, 200, report);
+      if (!grokOnly) deps.planUsageRead?.(report);
+      return json(res, 200, { ...report, providers: report.providers.filter(row => row.driver !== "grok" || row.ok) });
     }
 
     // One read-only request from this server; the verdict never carries the key.

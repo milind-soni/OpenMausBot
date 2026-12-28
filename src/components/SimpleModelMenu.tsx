@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Lightbulb, Loader2, LogIn, RefreshCw, Search, Settings, Sparkles, Star, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, EyeOff, Lightbulb, Loader2, LogIn, RefreshCw, Search, Settings, Sparkles, Star, X } from "lucide-react";
 import type { Bot, InstanceInfo } from "@/state/store";
 import type { EffortLevel } from "../../shared/wire";
 import { nameBesideMark, type MenuGroup, type MenuModelRow, type SimpleMenu } from "@/lib/simple-model-menu";
 import { FavoriteStar } from "./FavoriteStar";
+import { HideModelButton } from "./HideModelButton";
 import { modelOptionLabel } from "@/lib/model-label";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -15,7 +16,7 @@ import { effortLabel } from "./ModelPicker";
 
 export type SimpleThinking =
   | { levels: readonly EffortLevel[]; current?: EffortLevel; onPick: (level: EffortLevel) => void; onReset: () => void }
-  | { variants: ReactNode };
+  | { variants: readonly { id: string; label: string }[]; current?: string; hint?: string; onPick: (id: string) => void; onReset: () => void };
 
 export interface SimpleMenuActions {
   onQuery: (query: string) => void;
@@ -77,7 +78,7 @@ function MenuModel({ instance, row, onPick }: { instance: InstanceInfo; row: Men
       title={[modelOptionLabel(option), option.provider, row.detail, reason].filter(Boolean).join(" · ")}
       tabIndex={-1}
       onClick={() => onPick(instance, row.model ?? option.id, row.variant)}
-      className={cn(SIMPLE_MENU_ROW, "peer/row pe-8")}
+      className={cn(SIMPLE_MENU_ROW, "peer/row pe-14")}
     >
       <Gutter />
       <RowLines label={row.label}>
@@ -88,6 +89,7 @@ function MenuModel({ instance, row, onPick }: { instance: InstanceInfo; row: Men
       {row.current && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
     </button>
     <FavoriteStar instanceId={instance.instanceId} model={option.id} name={modelOptionLabel(option)} />
+    <HideModelButton instanceId={instance.instanceId} model={row.option.nativeModel ?? option.id} name={modelOptionLabel(option)} current={row.current} />
     </div>
   );
 }
@@ -172,19 +174,55 @@ function GroupBody({ group, props }: { group: MenuGroup; props: SimpleModelListP
 
 /** Thinking shows its steps at once, under a plain label: a row that folded them away read as a dropdown nobody opened. */
 function Thinking({ thinking, labelId }: { thinking: SimpleThinking; labelId: string }) {
-  if ("variants" in thinking) return <div data-simple-thinking>{thinking.variants}</div>;
-  const levels = thinking;
-  const auto = levels.current === undefined;
   const pill = (pressed: boolean) => cn(
     "h-8 min-w-0 truncate rounded-full px-1.5 text-[13px] leading-4 transition-colors",
     pressed ? "bg-ink/[0.1] font-medium text-ink" : "text-ink-secondary hover:text-ink",
   );
+  const heading = (
+    <div className={cn(MENU_LINE, "text-ink")}>
+      <Gutter><Lightbulb size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
+      <span id={labelId} className="min-w-0 flex-1 truncate">{t("botSettings.simple.thinking")}</span>
+    </div>
+  );
+  if ("variants" in thinking) {
+    const unset = thinking.current === undefined || !thinking.variants.some((option) => option.id === thinking.current);
+    return (
+      <div data-simple-thinking className="flex flex-col">
+        {heading}
+        <div>
+          <div data-simple-effort role="group" aria-labelledby={labelId} className="m-1 flex flex-wrap gap-1 rounded-[18px] bg-ink/[0.05] p-[3px]">
+            <button type="button" data-effort-pill data-effort-auto aria-pressed={thinking.current === undefined} tabIndex={unset ? 0 : -1}
+              title={t("model.variant.clearHint")} onClick={thinking.onReset} className={pill(thinking.current === undefined)}>
+              {t("model.variant.session")}
+            </button>
+            {thinking.variants.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                data-effort-pill
+                data-variant-pill={option.id}
+                aria-pressed={thinking.current === option.id}
+                tabIndex={thinking.current === option.id ? 0 : -1}
+                title={t("model.variant.use", { variant: option.label })}
+                onClick={() => thinking.onPick(option.id)}
+                className={pill(thinking.current === option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          {thinking.hint && (
+            <p className="px-2 pb-1 text-[12px] leading-4 text-ink-tertiary">{thinking.hint}</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+  const levels = thinking;
+  const auto = levels.current === undefined;
   return (
     <div data-simple-thinking className="flex flex-col">
-      <div className={cn(MENU_LINE, "text-ink")}>
-        <Gutter><Lightbulb size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
-        <span id={labelId} className="min-w-0 flex-1 truncate">{t("botSettings.simple.thinking")}</span>
-      </div>
+      {heading}
       <div>
         <div data-simple-effort role="group" aria-labelledby={labelId} className="m-1 grid rounded-full bg-ink/[0.05] p-[3px]"
           style={{ gridTemplateColumns: `repeat(${levels.levels.length + 1}, auto)` }}>
@@ -218,6 +256,7 @@ function Thinking({ thinking, labelId }: { thinking: SimpleThinking; labelId: st
 /** Every listed AI's models in one list: the selected model on top, then each AI's under its heading. */
 export function SimpleModelList(props: SimpleModelListProps) {
   const { menu, query, idPrefix, headings = true } = props;
+  const [showHidden, setShowHidden] = useState(false);
   const current = menu.current;
   const top = Boolean(current || menu.follow);
   return (
@@ -321,6 +360,19 @@ export function SimpleModelList(props: SimpleModelListProps) {
           )}
           {menu.empty === "none" && <p className={cn(MENU_NOTE, !top && "pt-2")}>{t("model.noProviders")}</p>}
           {menu.results === 0 && <p className={cn(MENU_NOTE, "py-2")}>{t("model.noMatch", { query: menu.query })}</p>}
+          {menu.hidden.length > 0 && (
+            <div data-model-hidden className="mt-1 flex flex-col gap-0.5">
+              <button type="button" data-menu-row data-simple-hidden-toggle aria-expanded={showHidden}
+                onClick={() => setShowHidden((shown) => !shown)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
+                <Gutter><EyeOff size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
+                <span className="min-w-0 flex-1 truncate">{t("model.hidden", { count: menu.hidden.length })}</span>
+                {showHidden ? <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" /> : <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />}
+              </button>
+              {showHidden && menu.hidden.map(({ instance, row }) => (
+                <MenuModel key={`${instance.instanceId}\n${row.option.id}`} instance={instance} row={row} onPick={props.onPick} />
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -430,7 +482,7 @@ function ModelPage(props: SimpleModelMenuProps) {
   return (
     <>
       <PageHead title={ai ? t("model.simple.modelsOf", { name: ai.label }) : t("model.simple.model")} onPage={props.onPage} />
-      <SimpleModelList {...props} menu={{ ...menu, groups, favorites: [], results, empty: null }} headings={false} thinking={null} onResetVariant={undefined} onManage={undefined} />
+      <SimpleModelList {...props} menu={{ ...menu, groups, favorites: [], hidden: menu.hidden.filter(({ instance }) => instance === ai?.instance), results, empty: null }} headings={false} thinking={null} onResetVariant={undefined} onManage={undefined} />
     </>
   );
 }

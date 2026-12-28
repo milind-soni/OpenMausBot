@@ -10,8 +10,6 @@ import { openKeySettings } from "./keys/key-focus";
 import { LinkButton, NoticeCard, NotNowButton, PRIMARY_BUTTON } from "./NoticeCard";
 import { ClaudeMark, CodexMark, CopilotMark, DeepSeekMark, GreenferenceMark, GrokMark, KimiMark, KiroMark, ModelgoMark, type IconProps } from "./ProviderIcons";
 
-export type AnnouncementButton = "primary" | "secondary";
-
 export const KIND_ICON: Record<AnnouncementKind, ComponentType<IconProps>> = { sponsor: Sparkles, product: Megaphone, tip: Lightbulb };
 export const MARK: Record<AnnouncementMark, ComponentType<IconProps>> = {
   claude: ClaudeMark, codex: CodexMark, grok: GrokMark, kimi: KimiMark, modelgo: ModelgoMark, greenference: GreenferenceMark,

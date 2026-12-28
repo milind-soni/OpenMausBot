@@ -47,8 +47,8 @@ describe("paired desktop voice preferences", () => {
     expect(remoteVoiceProvider()).toBe("system");
     expect(localSystemVoiceActive()).toBe(true);
     expect(listLocalSystemVoices()).toEqual([
-      { id: "com.apple.voice.samantha", label: "Samantha", description: "en-US" },
-      { id: "com.apple.voice.daniel", label: "Daniel", description: "en-GB" },
+      { id: "com.apple.voice.samantha", label: "Samantha", locale: "en-US", description: "en-US" },
+      { id: "com.apple.voice.daniel", label: "Daniel", locale: "en-GB", description: "en-GB" },
     ]);
   });
 

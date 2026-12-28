@@ -5,6 +5,7 @@ import { MENU_ITEM_SEPARATOR, MENU_ROW, MENU_SHEET } from "./menu-recipe";
 import { cn } from "@/lib/cn";
 import { Switch } from "./SettingsPrimitives";
 import { t } from "@/lib/i18n";
+import { isPlaceId } from "@/lib/place-chat";
 import type { Message } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
 
@@ -89,10 +90,12 @@ export function ChatActivityControls({ activity, botId, style }: { activity: Cha
           {t("chat.automation.showTools")}
           <Switch compact aria-label={t("chat.automation.showTools")} checked={activity.tools} onClick={activity.toggleTools} />
         </label>
-        <div className={MENU_ITEM_SEPARATOR} />
-        <button type="button" className={MENU_ROW} onClick={() => { setOpen(false); dispatch({ type: "showRoutines", section: "logs", botId }); }}>
-          <History size={16} aria-hidden="true" />{t("chat.automation.openLogs")}
-        </button>
+        {!isPlaceId(botId) && <>
+          <div className={MENU_ITEM_SEPARATOR} />
+          <button type="button" className={MENU_ROW} onClick={() => { setOpen(false); dispatch({ type: "showRoutines", section: "history", botId }); }}>
+            <History size={16} aria-hidden="true" />{t("chat.automation.openLogs")}
+          </button>
+        </>}
       </div>
     </section>
   );

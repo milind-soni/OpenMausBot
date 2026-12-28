@@ -62,9 +62,11 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
    * teammate's own, replaces it unless that is higher, and says so. */
   function apply(from: BotRecord, fromThreadId: string, fromNodeId: string | undefined, target: BotRecord, threadId: string, opened = false): void {
     const parentId = fromNodeId ? deps.node(fromNodeId)?.parentId : undefined;
-    const own = deps.turnLevel(opened ? target : store.projectBotForTask(target.id, threadId) ?? target, false, threadId);
-    const passed = handedDown({ botId: from.id, threadId: fromThreadId, ...(parentId ? { parentId } : {}) }, target, own);
-    const saved = store.taskByThread(target.id, threadId)?.approvalMode;
+    const task = store.taskByThread(target.id, threadId);
+    const recipient = opened && task?.modelSelection ? { ...target, modelSelection: task.modelSelection } : target;
+    const own = deps.turnLevel(opened ? recipient : store.projectBotForTask(target.id, threadId) ?? target, false, threadId);
+    const passed = handedDown({ botId: from.id, threadId: fromThreadId, ...(parentId ? { parentId } : {}) }, recipient, own);
+    const saved = task?.approvalMode;
     if (!passed || (opened ? approvalModeWidens(passed.level, saved ?? own) : saved === passed.level)) return;
     store.patchTask(target.id, threadId, { approvalMode: passed.level, autoApprove: false, alwaysAllow: [] });
     const name = NAMES[passed.level] ?? passed.level;

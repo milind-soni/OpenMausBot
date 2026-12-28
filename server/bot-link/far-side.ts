@@ -256,5 +256,3 @@ export function createLinkLimits(deps: LinkLimitsDeps) {
     commandsLent: () => commandsLent,
   };
 }
-
-export type LinkLimits = ReturnType<typeof createLinkLimits>;

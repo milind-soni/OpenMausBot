@@ -7,6 +7,7 @@
 // Tools Inc. (full text in third_party/t3-code/LICENSE); modified: the CDP driver instead of Playwright, a real window
 // resize instead of an emulated viewport, one control for the whole profile, a watching viewer may size the page, and
 // input held by a viewer that leaves is released at once.
+import { configureScreencast } from "./screencast.ts";
 import { randomUUID } from "node:crypto";
 
 import type { PointerReporter } from "../cdp/actions.ts";
@@ -19,7 +20,7 @@ import type { OpenFileChooser } from "../cdp/files.ts";
 import { keyDescription, US_KEYBOARD, viewerEditingCommands } from "../cdp/keyboard.ts";
 import type { ProfileControl, TakeResult } from "../control.ts";
 import { personUrl } from "../dispatch.ts";
-import { extensionInput, type InstalledExtension } from "../extensions.ts";
+import { extensionInput, type ExtensionsOptions, type InstalledExtension } from "../extensions.ts";
 import type { HoldLimits } from "../hold.ts";
 import type { Tab } from "../tabs.ts";
 import { ACCEPT_OF, chooseOption, cursorAt, editableAt, selectAt, type SelectPopup } from "./popups.ts";
@@ -34,7 +35,6 @@ export const SETTLE_MS = 200;
 /** Only scrolling sends reduced frames; an animation stays sharp. */
 const MOTION_FRAMES = 4;
 const MOTION_WINDOW_MS = 300;
-const MOTION_QUALITY = 50;
 /** The largest frame a viewer may ask for, in device pixels. */
 export const FRAME_CAP_LIMITS = { maxWidth: 7680, maxHeight: 4320 } as const;
 const AGENT_CURSOR_MOVE_MS = 160;
@@ -113,8 +113,8 @@ export interface HubHost {
   closeTab(tab: Tab): Promise<void>;
   showTab(tab: Tab): Promise<void>;
   download(id: string): Download | undefined;
-  extensions(): InstalledExtension[]; // installed in this browser's profile with a page to open; empty where OMB keeps none
-  desktop?(): boolean; // its window fills a display the person sees as it is, so no viewer sizes it
+  extensions(options?: ExtensionsOptions): Promise<InstalledExtension[]>; // installed in this browser's profile with a page to open; empty where OMB keeps none
+  pinExtension(id: string, pinned: boolean, allowed?: () => boolean): Promise<void>; desktop?(): boolean; // toolbar pins, kept in the profile's folder; desktop: its window fills a display the person sees as it is, so no viewer sizes it
 }
 
 const num = (value: unknown, fallback = 0) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
@@ -144,6 +144,7 @@ export class Viewer {
   #recent: number[] = [];
   #settle: ReturnType<typeof setTimeout> | null = null;
   #frameSeen = false;
+  #casting = false;
   #paused = 0;
   #hidden = false;
   scrolledAt = 0;
@@ -221,6 +222,7 @@ export class Viewer {
     this.#settle = null;
     this.#motion = false;
     this.#recent = [];
+    this.#casting = false;
     if (!session || session.detached) return;
     await session.send("Page.stopScreencast").catch(() => {});
     await this.#hub.host.browser()?.detachSession(session);
@@ -231,13 +233,8 @@ export class Viewer {
     const session = this.#session;
     this.#params = this.#params.then(async () => {
       if (!session || session !== this.#session || session.detached || this.#paused > 0 || this.#hidden || this.closed || !this.options.frames) return;
-      await session.send("Page.stopScreencast").catch(() => {});
-      await session.send("Page.startScreencast", {
-        format: "jpeg",
-        quality: scale < 1 ? Math.min(this.options.quality, MOTION_QUALITY) : this.options.quality,
-        maxWidth: Math.max(1, Math.round(this.options.maxWidth * scale)),
-        maxHeight: Math.max(1, Math.round(this.options.maxHeight * scale)),
-      }).catch(() => {});
+      const started = await configureScreencast(session, this.#casting, this.options, scale);
+      if (session === this.#session && !this.#paused && !this.#hidden && !this.closed) this.#casting = started;
     });
     return this.#params;
   }
@@ -245,6 +242,7 @@ export class Viewer {
   /** Stops the screencast while a scaled capture renders: it would show up in it. */
   pause(): Promise<void> {
     this.#paused++;
+    this.#casting = false;
     const session = this.#session;
     this.#params = this.#params.then(() => session?.send("Page.stopScreencast").then(() => undefined, () => undefined));
     return this.#params;
@@ -260,6 +258,7 @@ export class Viewer {
     if (hidden === this.#hidden) return;
     this.#hidden = hidden;
     if (hidden) {
+      this.#casting = false;
       const session = this.#session;
       this.#params = this.#params.then(() => session?.send("Page.stopScreencast").then(() => undefined, () => undefined));
       await this.#params;
@@ -271,6 +270,12 @@ export class Viewer {
 
   #frame(session: CdpSession, params: Params): void {
     if (session !== this.#session) {
+      void session.send("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
+      return;
+    }
+    // A held-away viewer must not see new page pictures even while a pending reconfiguration or in-flight Chromium
+    // frames keep arriving: acknowledge them without pushing instead of relying on the stop to land first.
+    if (this.#hidden) {
       void session.send("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
       return;
     }
@@ -823,12 +828,13 @@ export class ViewerHub {
         return;
     }
     const tab = this.host.active();
-    if (!tab || !this.#hold.controls(viewer)) {
-      this.broadcastControl();
-      return;
-    }
+    if (!tab || !this.#hold.controls(viewer)) return this.broadcastControl();
     this.#hold.used();
     switch (message.type) {
+      // No page session, so a rebinding viewer still lists extensions and changes a pin.
+      case "extensions": case "pinExtension": return extensionInput(message, this.host, viewer, tab, () => this.#hold.controls(viewer));
+      // No page session either, so a pinned icon still opens its popup while the viewer rebinds after a tab switch.
+      case "openExtension": return void await control.human(viewer.options.person, tab, () => extensionInput(message, this.host, viewer, tab, () => this.#hold.controls(viewer)));
       case "dialog":
         if (typeof message.accept === "boolean") await tab.page.answerDialog({ accept: message.accept, ...(typeof message.promptText === "string" ? { promptText: message.promptText.slice(0, 4_000) } : {}) });
         this.broadcastControl();
@@ -962,7 +968,6 @@ export class ViewerHub {
         if (url) await tab.page.navigate(url, { readiness: "none", timeoutMs: 15_000 });
         return;
       }
-      case "extensions": case "openExtension": return extensionInput(message, this.host.extensions(), viewer, tab.page);
       case "history":
         await (num(message.delta) < 0 ? tab.page.back({ readiness: "none" }) : tab.page.forward({ readiness: "none" }));
         return;

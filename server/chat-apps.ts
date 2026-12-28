@@ -45,9 +45,10 @@ export function appOrigin(payload: AppPayload): string {
   return "a page you made with show_html";
 }
 
-function scrubbed(html: string, title: string): { html: string; title: string; masked: boolean } {
-  const cleanHtml = redactSecretsInText(html);
-  const cleanTitle = oneLine(redactSecretsInText(title)).slice(0, APP_LIMITS.title) || "Page";
+/** `botId`: whose page it is, so a word kept to other bots stays readable in it. */
+function scrubbed(html: string, title: string, botId?: string): { html: string; title: string; masked: boolean } {
+  const cleanHtml = redactSecretsInText(html, botId);
+  const cleanTitle = oneLine(redactSecretsInText(title, botId)).slice(0, APP_LIMITS.title) || "Page";
   return { html: cleanHtml, title: cleanTitle, masked: cleanHtml !== html || cleanTitle !== title };
 }
 
@@ -57,19 +58,19 @@ type PageText = { html: string; format?: "jsx"; files?: PageFile[]; folder?: str
 type MadePage = { ok: true; page: PageText; title: string; masked: boolean; leftOut?: string };
 
 /** The page's text, scrubbed; a jsx page is transpiled first, so one that cannot run is refused with where. */
-function pageText(value: { html?: string; jsx?: string }, title: string): MadePage | { ok: false; error: string } {
+function pageText(value: { html?: string; jsx?: string }, title: string, botId: string): MadePage | { ok: false; error: string } {
   if (value.jsx !== undefined) {
     const compiled = compileJsxPage(value.jsx);
     if (!compiled.ok) return compiled;
   }
-  const page = scrubbed(value.jsx ?? value.html ?? "", title);
+  const page = scrubbed(value.jsx ?? value.html ?? "", title, botId);
   return { ok: true, page: { html: page.html, ...(value.jsx !== undefined ? { format: "jsx" as const } : {}) }, title: page.title, masked: page.masked };
 }
 
 type NotAPage = { ok: false; error: string; refusal: PageRefusal };
 
 /** A folder page from a bundle: its index.html is the page, scrubbed like any other, and the rest are its files. */
-export function bundlePage(bundle: PageBundle, title: string): MadePage | NotAPage {
+export function bundlePage(bundle: PageBundle, title: string, botId?: string): MadePage | NotAPage {
   const index = bundle.files.find((file) => file.path === "index.html");
   if (!index) return { ok: false, refusal: "no-index", error: "The folder needs an index.html at its top." };
   const html = index.data.toString("utf8");
@@ -78,16 +79,16 @@ export function bundlePage(bundle: PageBundle, title: string): MadePage | NotAPa
     return { ok: false, refusal: "page-too-large", error: `index.html is ${bytes} bytes, over the ${APP_LIMITS.pageIndexBytes}-byte limit for a page's index.html. `
       + "Keep the data out of it: save it in files beside index.html and fetch them from the page by relative path." };
   }
-  const page = scrubbed(html, title);
+  const page = scrubbed(html, title, botId);
   const videos = bundle.videos && Object.keys(bundle.videos).length ? { videos: bundle.videos } : {};
   const leftOut = skippedNote(bundle.skipped);
   return { ok: true, page: { html: page.html, files: bundle.files.filter((file) => file !== index), folder: bundle.source, ...videos }, title: page.title, masked: page.masked,
     ...(leftOut ? { leftOut } : {}) };
 }
 
-async function folderPage(path: string, title: string, folders: BotFolders): Promise<MadePage | { ok: false; status: 400 | 403 | 404; error: string }> {
+async function folderPage(path: string, title: string, folders: BotFolders, botId: string): Promise<MadePage | { ok: false; status: 400 | 403 | 404; error: string }> {
   try {
-    const made = bundlePage(await readBotPageBundle(path, folders), title);
+    const made = bundlePage(await readBotPageBundle(path, folders), title, botId);
     return made.ok ? made : { ok: false, status: 400, error: `path: ${made.error}` };
   } catch (error) {
     if (!(error instanceof PageBundleError)) throw error;
@@ -105,8 +106,8 @@ function storePage(docs: AppDocs, page: PageText): AppDocPut {
 const pageBytes = (page: PageText) => Buffer.byteLength(page.html) + (page.files ?? []).reduce((sum, file) => sum + file.data.byteLength, 0) +
   Object.values(page.videos ?? {}).reduce((sum, video) => sum + video.bytes, 0);
 
-const pageFallback = (title: string, page: PageText, given?: string) =>
-  redactSecretsInText(htmlFallbackText(title, page.format === "jsx" ? "" : page.html, given));
+const pageFallback = (title: string, page: PageText, given: string | undefined, botId: string | undefined) =>
+  redactSecretsInText(htmlFallbackText(title, page.format === "jsx" ? "" : page.html, given), botId);
 
 /** The route has already checked that the conversation is the calling bot's own. A page from a folder (`path`) is read
  * from the bot's own folders only, so it answers asynchronously. */
@@ -128,12 +129,12 @@ export function createAppCard(args: {
   const existing = "appId" in parsed.value ? appRow(store, threadId, parsed.value.appId) : undefined;
   const title = parsed.value.title ?? existing?.app.title ?? "Page";
   if (parsed.value.path === undefined) {
-    const made = pageText(parsed.value, title);
+    const made = pageText(parsed.value, title, args.bot.id);
     return made.ok ? placePage(args, parsed.value, made) : { ok: false, status: 400, error: made.error };
   }
   const folders = args.folders;
   if (!folders) return { ok: false, status: 400, error: "path: a page from a folder can't be shown here; send html instead." };
-  return folderPage(parsed.value.path, title, folders).then((made) => (made.ok ? placePage(args, parsed.value, made) : made));
+  return folderPage(parsed.value.path, title, folders, args.bot.id).then((made) => (made.ok ? placePage(args, parsed.value, made) : made));
 }
 
 function placePage(
@@ -156,7 +157,7 @@ function placePage(
       network: { connect: [...BOT_HTML_NETWORK.connect], resources: [...BOT_HTML_NETWORK.resources] },
       ...(stored.ok ? {} : { blocked: "too-large" as const }),
     };
-    const message = store.appendMessage(threadId, { role: "bot", kind: "app", text: pageFallback(made.title, page, value.fallbackText), app: payload, ...speakerIn(store, threadId, bot) });
+    const message = store.appendMessage(threadId, { role: "bot", kind: "app", text: pageFallback(made.title, page, value.fallbackText, bot.id), app: payload, ...speakerIn(store, threadId, bot) });
     args.authored?.(message.id);
     return { ok: true, messageId: message.id, ...(made.masked ? { masked: true as const } : {}), ...(made.leftOut ? { leftOut: made.leftOut } : {}) };
   }
@@ -202,7 +203,7 @@ function replacePage(
     ...(page.format ? { format: page.format } : {}),
     ...(stored.ok ? {} : { blocked: "too-large" as const }),
   };
-  return store.patchMessage(threadId, existing.id, { text: pageFallback(made.title, page), app: payload });
+  return store.patchMessage(threadId, existing.id, { text: pageFallback(made.title, page, undefined, existing.from?.botId), app: payload });
 }
 
 export type McpAppAccess = (row: Message & { app: AppPayload }, threadId: string) => { can: AppCan; blocked?: AppDocument["blocked"] };
@@ -298,7 +299,7 @@ export function showPublishedPage(args: {
 }): string | null {
   const { store, docs, threadId, card, bundle } = args;
   if (card.state !== "live") return null;
-  const made = bundlePage(bundle, card.title);
+  const made = bundlePage(bundle, card.title, args.bot.id);
   if (!made.ok) return null;
   const speaker = speakerIn(store, threadId, args.bot);
   const shown = store.messagesFor(threadId).filter((message): message is Message & { app: AppPayload } =>
@@ -316,7 +317,7 @@ export function showPublishedPage(args: {
     v: 1, source: "html", title: made.title, doc: stored.doc, rev: 0, bytes: pageBytes(made.page), border: true,
     network: { connect: [...BOT_HTML_NETWORK.connect], resources: [...BOT_HTML_NETWORK.resources] },
   };
-  return store.appendMessage(threadId, { role: "bot", kind: "app", text: pageFallback(made.title, made.page), app: payload, publishedPage: card, ...speaker }).id;
+  return store.appendMessage(threadId, { role: "bot", kind: "app", text: pageFallback(made.title, made.page, undefined, args.bot.id), app: payload, publishedPage: card, ...speaker }).id;
 }
 
 export type AppRouteResult = { ok: true } | { ok: false; status: 400 | 404 | 409 | 429; error: string };
@@ -338,14 +339,14 @@ export function appContextText(content: unknown, structuredContent: unknown): st
 
 export function setAppContext(
   store: Pick<AgentCardStore, "messagesFor" | "patchMessage">,
-  args: { threadId: string; messageId: string; content?: unknown; structuredContent?: unknown; now?: number },
+  args: { threadId: string; messageId: string; botId?: string; content?: unknown; structuredContent?: unknown; now?: number },
 ): AppRouteResult {
   if ((args.content !== undefined && !Array.isArray(args.content)) || (args.structuredContent !== undefined && !isRecord(args.structuredContent))) {
     return { ok: false, status: 400, error: "context takes {threadId, content?, structuredContent?}." };
   }
   const row = appRow(store, args.threadId, args.messageId);
   if (!row) return { ok: false, status: 404, error: "That app is not in this conversation." };
-  const text = redactSecretsInText(appContextText(args.content, args.structuredContent));
+  const text = redactSecretsInText(appContextText(args.content, args.structuredContent), args.botId);
   const { context: _previous, ...rest } = row.app;
   const app: AppPayload = text ? { ...rest, context: { text, at: args.now ?? Date.now(), delivered: false } } : rest;
   return store.patchMessage(args.threadId, row.id, { app }) ? { ok: true } : { ok: false, status: 404, error: "That app is not in this conversation." };
@@ -486,7 +487,7 @@ export interface ChatApps {
   showPublishedPage(args: { threadId: string; card: PublishedPage; bundle: PageBundle; bot: { id: string; name: string; color: MausColor } }): string | null;
   /** The folder pages' files route, ahead of the sign-in gate: true when the request was its own. */
   serveFile(req: IncomingMessage, res: ServerResponse, path: string, method: string): boolean;
-  setAppContext(args: { threadId: string; messageId: string; content?: unknown; structuredContent?: unknown }): AppRouteResult;
+  setAppContext(args: { threadId: string; messageId: string; botId?: string; content?: unknown; structuredContent?: unknown }): AppRouteResult;
   withAppContext(text: string, threadId: string): { text: string; deliver(): void };
   mcpAccess?: McpAppAccess;
   recordMcpAppCall?(args: { bot: { id: string; name: string }; threadId: string; input: Record<string, unknown>; authored?(messageId: string): void }): Promise<AgentCardResult>;
@@ -655,7 +656,7 @@ export function createChatApps(deps: {
       // The row may have been replaced, renamed or turned off while the folder was read.
       const now = appRow(deps.store, entry.threadId, entry.messageId);
       if (!now?.app.live || now.app.doc !== row.app.doc) return;
-      const made = bundlePage(bundle, now.app.title);
+      const made = bundlePage(bundle, now.app.title, now.from?.botId);
       if (!made.ok) throw new PageBundleError(made.error, 400, made.refusal);
       // A backup or restore began while the folder was read: nothing is written; the folder is read again after it.
       if (deps.paused?.()) { entry.signature = undefined; return "paused"; }

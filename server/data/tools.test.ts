@@ -253,6 +253,86 @@ describe("sources", () => {
     expect(planLoad({ source: join(dir, "notes.foo"), kind: "csv" })[0]!.kind).toBe("csv");
   });
 
+  // Security: a source DuckDB fetches itself is read with the server's own network, and a bot's turn chooses it. The
+  // browser's and the bot box's egress gates check a destination before they connect; this reader has none, so a turn
+  // could reach this machine's loopback routes, the local network or a cloud's metadata service and read the answer back
+  // as a table. A public address stays loadable.
+  it("refuses a URL whose host is this machine, a private network or a cloud's metadata service", () => {
+    for (const source of [
+      "http://127.0.0.1:8799/api/health.csv",
+      "https://127.0.0.1/api/health.csv",
+      "http://localhost:8799/api/health.csv",
+      "http://[::1]:8799/api/health.csv",
+      "http://[::ffff:127.0.0.1]/x.csv",
+      "http://10.1.2.3/x.csv",
+      "http://192.168.1.1/x.csv",
+      "http://172.16.0.1/x.csv",
+      "http://169.254.169.254/latest/meta-data",
+      "http://100.100.100.200/latest/meta-data",
+      "http://0.0.0.0/x.csv",
+      "http://[fd00:ec2::254]/x.csv",
+      "https://169.254.169.254/latest/meta-data",
+      "http://metadata.google.internal/x.csv",
+      // The same host spelled so the URL parser folds it: decimal, octal and a trailing dot.
+      "http://2130706433/x.csv",
+      "http://0177.0.0.1/x.csv",
+      "http://127.0.0.1./x.csv",
+      // A database connection string opens a socket to its host as surely as a URL is downloaded from one.
+      "postgres://127.0.0.1:5432/shop",
+      "postgresql://10.0.0.1/shop",
+      "mysql://192.168.1.1/db",
+      // A host a resolver reads as a number, which is not an address literal here: `postgresql:` is not a special
+      // scheme, so the parser leaves it whole.
+      "postgresql://2130706433/shop",
+      "mysql://2130706433/db",
+      "http://localhost./x.csv",
+      // The driver may take its destination from somewhere other than the authority: a libpq host list, and the `host`
+      // and `hostaddr` parameters that replace it.
+      "postgresql://93.184.216.34/shop?hostaddr=127.0.0.1",
+      "postgresql://93.184.216.34/shop?host=127.0.0.1",
+      "postgresql://93.184.216.34,127.0.0.1/shop",
+      // A name that is not an address is resolved by the reader, so it cannot be judged here and stays loadable.
+    ]) {
+      expect(() => planLoad({ source }), source).toThrow(expect.objectContaining({ error: expect.objectContaining({ code: "source_unsupported" }) }));
+    }
+    // A public address is still loadable, and a host the server cannot classify from the literal stays loadable too.
+    expect(planLoad({ source: "https://example.com/data.csv" })[0]!.kind).toBe("url");
+    expect(planLoad({ source: "https://93.184.216.34/data.csv" })[0]!.kind).toBe("url");
+    expect(planLoad({ source: "s3://bucket/part-*.parquet" })[0]!.kind).toBe("url");
+    expect(planLoad({ source: "postgresql://bob:hunter2@db.example.com:5432/shop", sheet: "public.orders" })[0]!.kind).toBe("postgres");
+    expect(planLoad({ source: "mysql://u:p@db.example.com/db" })[0]!.kind).toBe("mysql");
+    // A numeric spelling that folds to a public address stays loadable.
+    expect(planLoad({ source: "http://134744072/x.csv" })[0]!.kind).toBe("url");
+  });
+
+  // A keyword connection string names no scheme, so the URL form's check never ran on it and the string reached ATTACH
+  // unchanged. The destination it names is judged the same way.
+  it("requires an explicit destination and keeps invalid connection details private", () => {
+    for (const source of ["dbname=shop password=sentinel", "postgresql://user:sentinel@db.example.com:invalid/shop"]) {
+      expect(() => planLoad({ source, kind: "postgres" })).toThrow("explicit, public network host");
+    }
+  });
+
+  it("refuses a keyword connection string that names this machine or a private network", () => {
+    for (const [source, kind] of [
+      ["host=127.0.0.1 dbname=shop", "postgres"],
+      ["host=127.0.0.1 dbname=shop", "mysql"],
+      ["hostaddr=10.0.0.1 dbname=shop", "postgres"],
+      ["host=db.example.com port=5432 hostaddr=192.168.1.1 dbname=shop", "postgres"],
+    ] as const) {
+      expect(() => planLoad({ source, kind }), `${kind}: ${source}`).toThrow(expect.objectContaining({ error: expect.objectContaining({ code: "source_unsupported" }) }));
+    }
+    expect(planLoad({ source: "host=db.example.com dbname=shop", kind: "postgres" })[0]!.kind).toBe("postgres");
+    expect(planLoad({ source: "host=db.example.com dbname=shop", kind: "mysql" })[0]!.kind).toBe("mysql");
+  });
+
+  it("refuses a source whose kind names a network reader, whatever branch would have served it", () => {
+    for (const kind of ["url", "csv", "auto", "folder", "gsheet"] as const) {
+      expect(() => planLoad({ source: "http://127.0.0.1:8799/x.csv", kind }), kind).toThrow(expect.objectContaining({ error: expect.objectContaining({ code: "source_unsupported" }) }));
+    }
+    expect(() => planLoad({ source: "HTTP://127.0.0.1:8799/x.csv" })).toThrow(expect.objectContaining({ error: expect.objectContaining({ code: "source_unsupported" }) }));
+  });
+
   it("names the remote filesystem and workbook extensions the reader needs", () => {
     expect(planLoad({ source: "https://example.com/data.csv" })[0]!.extensions).toEqual(["httpfs"]);
     expect(planLoad({ source: "s3://bucket/data.parquet" })[0]!.extensions).toEqual(["httpfs"]);

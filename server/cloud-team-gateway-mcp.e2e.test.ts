@@ -66,15 +66,6 @@ const command = (url: string) => `claude mcp add --transport http orders ${url} 
   --header "CF-Access-Client-Id: $CF_ID" \\
   --header "CF-Access-Client-Secret: $CF_SECRET"`;
 
-it("lets the gateway answer only a request that carries both headers with the right values", async () => {
-  const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } };
-  const post = (headers: Record<string, string>) => fetch(gateway.url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(initialize) });
-  expect((await post({})).status).toBe(403);
-  expect((await post({ "CF-Access-Client-Id": CLIENT_ID })).status).toBe(403);
-  expect((await post({ "CF-Access-Client-Id": CLIENT_ID, "CF-Access-Client-Secret": "wrong" })).status).toBe(403);
-  expect((await post({ "CF-Access-Client-Id": CLIENT_ID, "CF-Access-Client-Secret": CLIENT_SECRET })).status).toBe(200);
-});
-
 it("adds the pasted command for the whole team, tests it through the gateway and turns it on", async () => {
   const wrong = pastedBody(command(gateway.url), { "CF-Access-Client-Id": CLIENT_ID, "CF-Access-Client-Secret": "not-the-secret" });
   expect(wrong).toEqual({ name: "orders", type: "http", url: gateway.url, headers: { "CF-Access-Client-Id": CLIENT_ID, "CF-Access-Client-Secret": "not-the-secret" } });

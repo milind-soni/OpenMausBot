@@ -58,7 +58,7 @@ function mainRule() {
     ipcMain: { handle: () => {}, on: (channel, listener) => listeners.set(channel, listener) },
     senderIsLocal: localOriginModule.isLocalSender, workspaceSenderAllowed: environments.workspaceSenderAllowed, cloudPageSenderAllowed, myCloudOrigin, otherOwnClouds,
     activeEnvironment: environments.activeEnvironment, rendererOrigin: () => LOCAL, desktopRemoteAccess: false,
-    mainWindow: window,
+    mainWindow: window, chromeRail: { accountChanged: vi.fn() },
     environmentsState: { environments: [], activeId: environments.LOCAL_ID },
     cloudAccount: { homeTarget: () => ({ origin: CLOUD }), state: () => ({ status: "connected", account: { id: "a1" } }), isOwnCloud: () => false },
     ownHome: { home: () => ({ id: "homelab", origin: HOMELAB }) }, rememberedHome: null, savedCloudHomeOrigin, cloudSignInRestored: true,
@@ -67,7 +67,7 @@ function mainRule() {
     path: { join: (...parts) => parts.join("/") }, os: { hostname: () => "mac" }, shell: {}, safeStorage: {},
     createCloudAccountStore: () => ({}), cloudEncryption: {}, cloudAccountStore: () => ({}), cloudSync: { accountChanged: () => {} }, talk: { placeChanged: () => {} }, accounts: { tell: () => {} }, rememberCloudHome: () => {}, rememberedCloudHome, computerSharing: null, updatesConsent: null, botLink,
     sendUpdaterState: () => {}, refreshCloudMenus: () => {}, announceCloudReady: () => {}, installCloudPlanIpc: () => {}, slog: () => {},
-    includedX: { onState: async () => {} }, includedPages: { onState: async () => {} }, cloudPower: { changed: () => {}, awaiting: () => false }, cloudLogins: { kick: () => {} },
+    includedX: { onState: async () => {} }, includedMeeting: { onState: async () => {} }, includedPages: { onState: async () => {} }, cloudPower: { changed: () => {}, awaiting: () => false }, cloudLogins: { kick: () => {} },
     createCloudAccountClient: (options) => {
       signIn.options = options;
       return {
@@ -212,11 +212,13 @@ it("another server's page never gets the update bridge; My Cloud's does, even wh
   expect(has(OTHER, "vps")).toBe(false);
 
   rule.signedIn({ status: "signed-out" });
+  expect(rule.context.chromeRail.accountChanged).toHaveBeenLastCalledWith(null);
   expect(has(CLOUD, "cloud")).toBe(false);
   expect(rule.botLink.look, "a change of the sign-in is told to the bot link").toHaveBeenCalledTimes(1);
 
   rule.signedIn({ status: "connected", account: { id: "a1" }, machine: { origin: CLOUD, status: "ready" } });
   expect(has(CLOUD, "cloud")).toBe(true);
+  expect(rule.context.chromeRail.accountChanged).toHaveBeenLastCalledWith("a1");
   rule.context.desktopRemoteAccess = { endpoint: "https://companion.example.test" };
   expect(has(CLOUD, "cloud")).toBe(false);
   rule.context.cloudSignInRestored = false;

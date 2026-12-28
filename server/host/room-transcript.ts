@@ -1,4 +1,5 @@
 import { DRAIN_COALESCE_MAX_ITEMS } from "../admission.ts";
+import { reportedQueueFailure } from "../channel-queue.ts";
 import { digestPromptLine } from "../digest.ts";
 import { escapeNotes, peerProvenanceNote, webhookPostNote } from "../peer-provenance.ts";
 import { lineNote } from "../provenance-label.ts";
@@ -9,6 +10,9 @@ import { roomTurnNarrationIds } from "../room-reply.ts";
 import type { Message, Store } from "../store.ts";
 
 export const GROUP_CONTEXT_MESSAGES = DRAIN_COALESCE_MAX_ITEMS;
+
+/** A card answer whose queued start failed stays visible, but the card reopened, so the reader must not count it as an answer. */
+const UNSENT_ANSWER_NOTE = "[this answer never reached a bot: it could not start, so the card took a new answer]";
 
 export interface RoomLine {
   id: string;
@@ -59,7 +63,8 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
         const person = speakerOf(userName, m);
         const felt = readerBotId && m.from?.botId === readerBotId ? "" : roomReactionNote(m, userName, botIds);
         const speaker = m.role === "user" ? person : m.from ? peerName(m.from.name) : "Bot";
-        const body = escapeNotes(transcriptText(rendered, messagesById, userName));
+        const unsent = m.widgetPress && m.queueId && reportedQueueFailure(messages, m.queueId) ? `${UNSENT_ANSWER_NOTE}\n` : "";
+        const body = escapeNotes(`${unsent}${transcriptText(rendered, messagesById, userName)}`);
         // An outside app chose these words: the bot it is shown as reads the note too, and one JSON string cannot start a line of its own.
         if (m.webhookPost && m.role === "bot") return `${webhookPostNote(m.from?.name ?? "Bot")}\n${speaker}: ${JSON.stringify(body)}`;
         const note = lineNote(m, { shared: false, name: () => person });

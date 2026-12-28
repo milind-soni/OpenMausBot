@@ -35,6 +35,19 @@ afterEach(() => {
 });
 
 describe("desktop capability cache", () => {
+  it("keeps the frame and disables missing capabilities on startup and refresh", async () => {
+    vi.stubGlobal("window", { ogb: { platform: "darwin", getCapabilities: async () => ({ windowChrome: "mac-inset" }) } });
+    const desktop = await import("./desktop");
+    const unavailable = {
+      windowChrome: "mac-inset", host: { platform: "darwin" },
+      dictation: { available: false, reasonCode: "desktop-app-required" },
+      screenPreview: { available: false }, localComputer: { available: false },
+    };
+    expect(await desktop.loadDesktopCapabilities()).toMatchObject(unavailable);
+    desktop.cacheDesktopCapabilities(capabilities("ready"));
+    expect(desktop.cacheDesktopCapabilities({ windowChrome: "mac-inset" } as DesktopCapabilities)).toMatchObject(unavailable);
+  });
+
   it("does not let an older initial query replace a newer IPC update", async () => {
     let resolveInitial!: (value: DesktopCapabilities) => void;
     const initial = new Promise<DesktopCapabilities>((resolve) => {

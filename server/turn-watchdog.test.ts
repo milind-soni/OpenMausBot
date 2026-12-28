@@ -19,6 +19,8 @@ const base = { eventId: "e1", provider: "claudeAgent", threadId: "t1", createdAt
 const text: RuntimeEvent = { ...base, type: "content.delta", streamKind: "assistant_text", delta: "working" };
 const toolStarted = (itemId: string): RuntimeEvent => ({ ...base, type: "item.started", itemType: "tool", itemId });
 const shellStarted = (itemId: string, summary: string): RuntimeEvent => ({ ...base, type: "item.started", itemType: "tool", itemId, title: "Bash", summary });
+const opened = (requestId: string, threadId = "t1"): RuntimeEvent => ({ ...base, threadId, type: "request.opened", requestId, requestType: "permission", tool: "Bash", summary: "ls" });
+const resolved = (requestId: string, threadId = "t1"): RuntimeEvent => ({ ...base, threadId, type: "request.resolved", requestId, behavior: "allow", source: "user" });
 const toolEnded = (itemId: string): RuntimeEvent => ({ ...base, type: "item.completed", itemType: "tool", itemId, ok: true });
 
 function rig(extra: Partial<TurnWatchdogOptions> = {}) {
@@ -101,11 +103,11 @@ describe("TurnWatchdog", () => {
       if (adapter) adapters.set("t1", adapter);
       alive.add(ENGINE_PID);
       dog.watch("t1", "bot1");
-      dog.setWaitingOnHuman("t1", true);
+      dog.noteWait(opened("a", "t1"));
       tick(PARKED_STALL * 2);
       dog.sweep();
       expect(stalls, name).toHaveLength(0);
-      dog.setWaitingOnHuman("t1", false);
+      dog.noteWait(resolved("a", "t1"));
       tick(STALL - 1);
       dog.sweep();
       expect(stalls, name).toHaveLength(0);
@@ -115,13 +117,70 @@ describe("TurnWatchdog", () => {
     }
   });
 
+  it("never stalls a turn with a request still open after another was answered, and does once the last one settles", () => {
+    const { dog, stalls, tick } = rig();
+    dog.watch("t1", "bot1");
+    dog.observe(toolStarted("i1"));
+    dog.noteWait(opened("a"));
+    dog.noteWait(opened("b"));
+    dog.noteWait(resolved("a"));
+    expect(dog.waiting("t1")).toBe(true);
+    tick(TOOL_STALL * 2);
+    dog.sweep();
+    expect(stalls).toHaveLength(0);
+    dog.noteWait(resolved("b"));
+    tick(TOOL_STALL - 1);
+    dog.sweep();
+    expect(stalls).toHaveLength(0);
+    tick(1);
+    dog.sweep();
+    expect(stalls).toHaveLength(1);
+  });
+
+  it("still stalls a turn whose engine works on beside its question, and never lets that question end another wait", () => {
+    const { dog, stalls, tick } = rig();
+    dog.watch("t1", "bot1");
+    const question: RuntimeEvent = { ...base, type: "request.opened", requestId: "q", requestType: "question", blocking: false, tool: "ask_user", summary: "Which?" };
+    expect(dog.noteWait(question), "an ordinary event of a working turn").toBe(false);
+    expect(dog.waiting("t1")).toBe(false);
+    dog.noteWait(opened("a"));
+    dog.noteWait({ ...base, type: "request.resolved", requestId: "q", blocking: false, behavior: "answer", source: "user" });
+    expect(dog.waiting("t1")).toBe(true);
+    dog.noteWait(resolved("a"));
+    dog.noteWait(question);
+    tick(STALL);
+    dog.sweep();
+    expect(stalls).toHaveLength(1);
+  });
+
+  it("is not held by a request sent twice, one that can't be answered, or one an earlier turn left open", () => {
+    const { dog, stalls, tick } = rig();
+    dog.watch("t1", "bot1");
+    dog.noteWait(opened("a"));
+    dog.noteWait(opened("a"));
+    dog.noteWait(resolved("a"));
+    expect(dog.waiting("t1")).toBe(false);
+    dog.noteWait(opened("b"));
+    dog.requestSettled("t1", "b");
+    expect(dog.waiting("t1")).toBe(false);
+    dog.noteWait(opened("c"));
+    dog.settle("t1");
+    dog.watch("t1", "bot1");
+    expect(dog.waiting("t1")).toBe(false);
+    tick(STALL - 1);
+    dog.noteWait(resolved("c"));
+    tick(1);
+    dog.sweep();
+    expect(stalls).toHaveLength(1);
+  });
+
   it("stops a parked turn whose engine is known to be gone, once it has been silent past the parked limit", () => {
     for (const park of ["human", "computer"] as const) {
       for (const [name, adapter] of [["no process tracked for the turn", tracked(undefined)], ["its process exited", tracked(ENGINE_PID)]] as const) {
         const { dog, stalls, limits, adapters, tick } = rig();
         adapters.set("t1", adapter);
         dog.watch("t1", "bot1");
-        if (park === "human") dog.setWaitingOnHuman("t1", true);
+        if (park === "human") dog.noteWait(opened("a", "t1"));
         else dog.setWaitingOnComputer("t1", true);
         tick(PARKED_STALL - 1);
         dog.sweep();
@@ -141,7 +200,7 @@ describe("TurnWatchdog", () => {
     adapters.set("t1", tracked(ENGINE_PID));
     alive.add(ENGINE_PID);
     dog.watch("t1", "bot1");
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     tick(PARKED_STALL * 3);
     dog.sweep();
     expect(stalls).toHaveLength(0);
@@ -254,14 +313,14 @@ describe("TurnWatchdog", () => {
     expect(dog.waiting("t1")).toBe(false);
     dog.watch("t1", "bot1");
     expect(dog.waiting("t1")).toBe(false);
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     expect(dog.waiting("t1")).toBe(true);
     dog.setWaitingOnComputer("t1", true);
-    dog.setWaitingOnHuman("t1", false);
+    dog.noteWait(resolved("a", "t1"));
     expect(dog.waiting("t1")).toBe(true);
     dog.setWaitingOnComputer("t1", false);
     expect(dog.waiting("t1")).toBe(false);
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     dog.settle("t1");
     expect(dog.waiting("t1")).toBe(false);
   });
@@ -273,7 +332,7 @@ describe("TurnWatchdog", () => {
     tick(STALL * 100);
     dog.sweep();
     expect(stalls).toHaveLength(0);
-    dog.setWaitingOnHuman("t1", false);
+    dog.noteWait(resolved("a", "t1"));
     tick(STALL * 100);
     dog.sweep();
     expect(stalls).toHaveLength(0);
@@ -399,7 +458,7 @@ describe("TurnWatchdog", () => {
     dog.watch("t1", "bot1");
     dog.watch("t2", "bot2");
     expect(dog.answering("bot1")).toBe(true);
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     expect(dog.answering("bot1"), "paused on the person's approval").toBe(false);
     dog.watch("t3", "bot1");
     expect(dog.answering("bot1"), "its other conversation answers").toBe(true);
@@ -431,7 +490,7 @@ describe("TurnWatchdog", () => {
     const { dog, working, freed, tick } = rig();
     dog.watch("t1", "bot1");
     working.push({ threadId: "t1", botId: "bot1" });
-    dog.setWaitingOnHuman("t1", true);
+    dog.noteWait(opened("a", "t1"));
     dog.sweep();
     tick(STALL * 3);
     dog.sweep();
@@ -622,7 +681,7 @@ describe("the stall handler", () => {
       RoomTurnStallRegistry: class { stall() {} },
       TurnStops, stoppedTurnOutcome, reportsToRequester: () => true, stallLimitMs, ENGINE_EXIT_STALL_MS,
       TurnWatchdog: class { options: unknown; constructor(options: { onStall: (turn: WatchedTurn) => void }) { this.options = options; } },
-      store: { messagesFor: () => messages, activePath: () => messages, appendMessage() {} },
+      store: { messagesFor: () => messages, activePath: () => messages, appendMessage: () => ({ id: "stall-row" }) },
       turnResourceOwners: new Map(), directTurnGenerationByThread: new Map([["t1", "gen-1"]]), directRequestOwners: new Map(),
       localVmThreadTargets: new Map(), liveTurnByThread: new Map([["t1", "turn-1"]]), turnUsage: new Map(), turnContext: new Map(),
       cancelDirectTurnDispatch() {}, revokeInternalCapabilitiesForThread() {}, repeats: { settle() {} },
@@ -635,8 +694,27 @@ describe("the stall handler", () => {
       engineMemory,
     });
     vm.runInContext(code, context, { filename: "index.ts (stall handler fixture)" });
+    context.turnMountedMcp = { release: vi.fn() };
     return { context, settled, delegations };
   }
+
+  it.each([false, true])("releases only the stalled engine after interruption (replacement %s)", (replaced) => {
+    const { context } = load();
+    let release!: () => void;
+    context.setTimeout = (callback: () => void) => { release = callback; return {}; };
+    context.runningTurnEngines = new Map([["t1", "gateway"]]);
+    context.goalTurns = { hasUnboundDiscarded: () => false };
+    context.store.groupByThread = () => undefined;
+    context.store.bot = () => undefined;
+    context.groupSpeakers = new Map();
+    context.forgetTurnCheckpoint = () => {};
+    context.releaseTurnResources = () => {};
+    context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 20 * 60_000, "silent");
+    expect(context.runningTurnEngines.get("t1")).toBe("gateway");
+    if (replaced) context.directTurnGenerationByThread.set("t1", "gen-2");
+    release();
+    expect(context.runningTurnEngines.has("t1")).toBe(replaced);
+  });
 
   it("tells a stalled turn's requester why it stopped and what it did", () => {
     const { context, settled, delegations } = load();
@@ -650,6 +728,21 @@ describe("the stall handler", () => {
     const { context, settled } = load();
     context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 120 * 60_000, "silent");
     expect(settled[0]!.text).toMatch(/^No activity for 120 minutes — the turn was stopped\. Before it stopped/);
+  });
+
+  it.each([
+    { name: "no pending work", changes: {}, eligible: true },
+    { name: "a running tool", changes: { runningTools: new Map([["tool", { startedAt: 1 }]]) }, eligible: false },
+    { name: "a pending approval", changes: { openRequests: new Set(["a"]) }, eligible: false },
+    { name: "a computer wait", changes: { waitingOnComputer: true }, eligible: false },
+    { name: "missing tool state", changes: { runningTools: undefined }, eligible: false },
+  ])("checks for $name before considering engine recovery", ({ changes, eligible }) => {
+    const { context } = load();
+    const settle = vi.fn();
+    context.settleDirectFollowup = settle;
+    const turn = { threadId: "t1", botId: "eli", runningTools: new Map(), openRequests: new Set(), waitingOnComputer: false, ...changes };
+    context.watchdog.options.onStall(turn, ENGINE_EXIT_STALL_MS, "engine-exited");
+    expect(settle).toHaveBeenCalledWith("gen-1", expect.objectContaining({ cleanEngineExit: eligible, stallNoticeId: "stall-row" }));
   });
 
   it("says the engine's process ended when the turn was stopped for that", () => {
@@ -706,7 +799,9 @@ describe("a Stop that wins against a provider dispatch", () => {
       section("\nfunction cancelDirectTurnDispatch", "\nconst {") + "\nglobalThis.cancelDirectTurnDispatch = cancelDirectTurnDispatch;",
     { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
     const quarantined: string[] = [];
+    const restores: number[] = [];
     const context = vm.createContext({
+      scheduleFailoverRestore: (delay: number) => restores.push(delay),
       watchdog,
       pendingCancelledProviderHandshakes: { mark: (threadId: string) => quarantined.push(threadId) },
       store: { bot: () => undefined },
@@ -714,17 +809,18 @@ describe("a Stop that wins against a provider dispatch", () => {
       compactionControllers: new Map(), directTurnGenerationByThread: new Map([["t1", "gen-1"]]), clearTurnDigestState() {},
     });
     vm.runInContext(code, context, { filename: "index.ts (dispatch cancel fixture)" });
-    return { cancel: (threadId: string) => context.cancelDirectTurnDispatch("bot1", threadId), quarantined };
+    return { cancel: (threadId: string) => context.cancelDirectTurnDispatch("bot1", threadId), quarantined, restores };
   }
 
   it("gives the stopped turn the silence limit, since its quarantined tool can never report its end", () => {
     const r = rig();
-    const { cancel, quarantined } = load(r.dog);
+    const { cancel, quarantined, restores } = load(r.dog);
     r.dog.watch("t1", "bot1");
     r.dog.observe(toolStarted("tool-1"));
     r.tick(STALL * 2);
     cancel("t1");
     expect(quarantined).toEqual(["t1"]);
+    expect(restores).toEqual([0]);
     r.tick(STALL - 1);
     r.dog.sweep();
     expect(r.stalls).toHaveLength(0);
@@ -749,5 +845,25 @@ describe("a turn the crash guard stops", () => {
     expect(dog.fail("never")).toBe(false);
     expect(stalls).toEqual([["t1", "server-error"]]);
     expect(dog.watching("t2")).toBe(true);
+  });
+});
+
+describe("room engine cleanup without a terminal event", () => {
+  it.each(["current", "replacement", "setup"])("releases only the dispatched owner's engine (%s)", (state) => {
+    const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+    const start = source.indexOf("const releaseRoomVmLease =");
+    const end = source.indexOf("let roomOutcome:", start);
+    const instance = { instanceId: "gateway" };
+    const runningTurnEngines = new Map([["room", instance]]);
+    const resourceOwner = { generation: "original" };
+    const turnResourceOwners = new Map([["room", state === "replacement" ? { generation: "next" } : resourceOwner]]);
+    const code = ts.transpileModule(source.slice(start, end) + "\nreleaseRoomVmLease();",
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    vm.runInNewContext(code, {
+      threadId: "room", instance, resourceOwner, turnResourceOwners, runningTurnEngines,
+      roomVmTarget: null, roomScreenBotId: null, roomVpsBotId: null,
+      providerDispatched: state !== "setup", releaseTurnResources: vi.fn(),
+    });
+    expect(runningTurnEngines.has("room")).toBe(state !== "current");
   });
 });

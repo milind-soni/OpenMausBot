@@ -6,12 +6,14 @@ import type { AppState, Bot } from "@/state/store";
 import type { MapComputer } from "../../shared/map-computer";
 
 const fixture = vi.hoisted(() => {
-  let value: { state: AppState; dispatch: () => void } | null = null;
+  let value: { state: AppState; dispatch: (action: unknown) => void } | null = null;
+  const actions: unknown[] = [];
   const listeners = new Set<() => void>();
   return {
     get value() { return value!; },
-    set(state: AppState) { value = { state, dispatch: () => {} }; for (const listener of listeners) listener(); },
+    set(state: AppState) { value = { state, dispatch: (action) => { actions.push(action); } }; for (const listener of listeners) listener(); },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    actions,
     computers: [] as MapComputer[],
     computersAnswer: true,
     teamMap: { collaborations: [], queued: [], running: [] } as object,
@@ -130,6 +132,29 @@ it("keeps a fitted map in view when the window narrows", async () => {
   expect(scale()).toBeLessThan(wide);
 });
 
+it("shows the whole map again once a bot's settings close", async () => {
+  fixture.computers = [];
+  const bots = team(false);
+  fixture.set({ ...initialState, bots, sections: ["Sales", "Ops"] });
+  root.render(createElement(TeamMapPage));
+  await watch(200, []);
+  const canvas = container.querySelector<HTMLElement>("[data-team-canvas]")!;
+  const resize = async (width: number) => {
+    canvas.getBoundingClientRect = () => new DOMRect(0, 0, width, 800);
+    for (const callback of resizeCallbacks) callback();
+    await watch(10, []);
+  };
+  const fitted = look();
+  fixture.set({ ...fixture.value.state, selectedId: "cy", settingsOpen: true });
+  await watch(10, []);
+  await resize(700);
+  expect(look()).not.toBe(fitted);
+  fixture.set({ ...fixture.value.state, settingsOpen: false });
+  await watch(10, []);
+  await resize(1200);
+  expect(look()).toBe(fitted);
+});
+
 it("a bot working in the background remounts no card and moves nothing on the canvas", async () => {
   fixture.computers = [{ id: "chief", kind: "bot", name: "chief", botIds: ["chief"], state: "idle" }];
   fixture.set({ ...initialState, bots: team(true), sections: ["Sales", "Ops"] });
@@ -175,4 +200,58 @@ it("draws a line between bots that hand work to each other, labelled with what t
   expect(lines.every((line) => /^M [\d.]+ [\d.]+ C /.test(line.getAttribute("d") ?? ""))).toBe(true);
   expect([...world.querySelectorAll("[data-handoff-label]")].map((label) => label.textContent)).toEqual(["Sales → Ops · Working"]);
   expect(world.querySelectorAll("[data-handoff-arrow]")).toHaveLength(1);
+});
+
+const chain = () => [
+  bot("gia", "", { chiefOfStaff: true, managedSections: ["Sales"] }), bot("chief", "Sales", { chiefOfStaff: true }), bot("ana", "Sales"), bot("cy", "Ops"),
+];
+const saved = () => fixture.actions.flatMap((action) => (action as { type: string }).type === "updateBot" ? [(action as { patch: unknown }).patch] : []);
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+it("draws who is in charge of whom, and takes a Chief off a department with a way back", async () => {
+  fixture.computers = [];
+  fixture.actions.length = 0;
+  localStorage.setItem("omb-team-canvas:fixture", "{}");
+  fixture.set({ ...initialState, bots: chain(), sections: ["Sales", "Ops"] });
+  root.render(createElement(TeamMapPage));
+  await watch(200, []);
+  expect([...container.querySelectorAll<SVGElement>("[data-chief-line]")].map((line) => line.dataset.chiefLine)).toEqual(["gia:Sales"]);
+  const top = (key: string) => parseFloat(container.querySelector<HTMLElement>(`[data-team-key="${key}"]`)!.style.top);
+  expect(top("")).toBeLessThan(top("Sales"));
+  expect(top("Ops")).toBe(top("Sales"));
+  container.querySelector<HTMLButtonElement>('button[aria-label="Take gia off Sales"]')!.click();
+  await settle();
+  expect(saved()).toEqual([{ managedSections: [], acknowledgePeerScope: true }]);
+  const toast = [...document.querySelectorAll<HTMLElement>('[role="status"]')].find((node) => node.textContent?.includes("no longer in charge of Sales"))!;
+  toast.querySelector("button")!.click();
+  expect(saved().at(-1)).toEqual({ managedSections: ["Sales"], acknowledgePeerScope: true });
+});
+
+it("puts a Chief in charge of the department its handle is dropped on, and never of its own", async () => {
+  fixture.computers = [];
+  fixture.actions.length = 0;
+  fixture.set({ ...initialState, bots: chain(), sections: ["Sales", "Ops"] });
+  root.render(createElement(TeamMapPage));
+  await watch(200, []);
+  expect([...container.querySelectorAll<HTMLElement>("[data-lead-handle]")].map((handle) => handle.dataset.leadHandle)).toEqual(["gia", "chief"]);
+  const canvas = container.querySelector<HTMLElement>("[data-team-canvas]")!;
+  canvas.setPointerCapture = () => {};
+  canvas.hasPointerCapture = () => false;
+  const drop = async (key: string) => {
+    document.elementFromPoint = () => container.querySelector(`[data-team-key="${key}"]`);
+    const send = (type: string, x: number, buttons: number) => container.querySelector('[data-lead-handle="gia"]')!
+      .dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, isPrimary: true, button: 0, buttons, clientX: x, clientY: 10 }));
+    send("pointerdown", 10, 1);
+    send("pointermove", 90, 1);
+    await settle();
+    expect(container.querySelector("[data-lead-drag]")).not.toBeNull();
+    send("pointerup", 90, 0);
+    await settle();
+    expect(container.querySelector("[data-lead-drag]")).toBeNull();
+  };
+  await drop("");
+  await drop("Sales");
+  expect(saved()).toEqual([]);
+  await drop("Ops");
+  expect(saved()).toEqual([{ managedSections: ["Sales", "Ops"], acknowledgePeerScope: true }]);
 });

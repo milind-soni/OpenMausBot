@@ -13,6 +13,7 @@ const READERS = [
   "server/routes/engine-limits.ts",
   "server/drivers/codex-identity.ts",
   "server/drivers/claude-sign-in.ts",
+  "server/drivers/acp/opencode-usage.ts",
 ];
 
 const FORBIDDEN: Array<[string, RegExp]> = [

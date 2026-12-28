@@ -247,4 +247,14 @@ describe("the Higgsfield connection", () => {
     const spec = await backend.spec();
     expect(spec?.headers).toEqual({ "x-other": "1", Authorization: "Bearer token-1" });
   });
+
+  it("says which token was refused, so a sign-in renewed meanwhile is not renewed again", async () => {
+    const tokenRefused = vi.fn(async () => "refreshed" as const);
+    const backend = createHiggsfieldBackend({
+      servers: () => ({ higgsfield: row("https://mcp.higgsfield.ai/mcp") }),
+      oauth: { ...oauth() as object, tokenRefused } as never,
+    });
+    expect(await backend.refused!((await backend.spec())!)).toBe("refreshed");
+    expect(tokenRefused).toHaveBeenCalledWith("higgsfield", "https://mcp.higgsfield.ai/mcp", "token-1");
+  });
 });

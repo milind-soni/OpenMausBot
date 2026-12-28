@@ -14,6 +14,7 @@ import { APP_SETTINGS_TOOL_DEFINITION } from "./agents-app-settings-tool.ts";
 import { THREAD_POST_TOOL_DEFINITION } from "./agents-thread-post-tool.ts";
 import { REACTION_TOOL_DEFINITION } from "./agents-reaction-tool.ts";
 import { ROOM_PLAN_TOOL_DEFINITION, ROOM_PLAN_TOOL_NAMES } from "./agents-room-plan-tool.ts";
+import { MEETING_WORK_TOOL_DEFINITION, MEETING_WORK_TOOL_NAMES } from "./agents-meeting-work-tool.ts";
 import { RENAME_THREAD_TOOL_DEFINITION } from "./agents-thread-title-tool.ts";
 import { CHAT_FOLDERS_TOOL_DEFINITION } from "./agents-chat-folders-tool.ts";
 import { SET_MAIN_THREAD_TOOL_DEFINITION } from "./agents-main-thread-tool.ts";
@@ -25,6 +26,7 @@ import { VIDEO_TOOL_DEFINITIONS, VIDEO_TOOL_NAMES } from "./agents-video-tools.t
 import { SPEECH_TOOL_DEFINITIONS, SPEECH_TOOL_NAMES } from "./agents-speech-tools.ts";
 import { HOSTING_TOOL_DEFINITIONS, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { MEETING_TOOL_DEFINITIONS, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
+import { HINDSIGHT_TOOL_DEFINITIONS, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts"; import { CALL_PHONE_TOOL_DEFINITIONS, CALL_PHONE_TOOL_NAMES } from "./agents-call-phone-tool.ts";
 import { MAUSBOT_TOOL_DEFINITIONS } from "./agents-mausbot-tools.ts";
 import { PERSON_TOOL_DEFINITIONS } from "./agents-person-tools.ts";
 import { RESEARCH_TOOL_DEFINITIONS, RESEARCH_TOOL_NAMES, X_TOOL_NAMES } from "./agents-research-tools.ts";
@@ -111,6 +113,7 @@ const TRIGGER_FIELDS_SCHEMA = {
     description: "maus (default) uses configured computer INCLUDING a self-hosted VPS, box uses cloud.",
   },
   timeout_minutes: { type: "integer", minimum: 5, maximum: 240, description: "Run limit, 5 to 240." },
+  max_ai_runs_per_day: { type: "integer", minimum: 1, maximum: 1_440, description: "Daily cap on the AI runs its checks start, 1 to 1,440." },
   clear_timeout: { type: "boolean", description: "Remove the limit." },
   same_conversation: { type: "boolean", description: "Continue the last chat. Defaults on for repeating schedules only." },
   continuity: { type: "boolean", description: "Pass the previous report." },
@@ -156,7 +159,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "tool_result_read",
-    description: "Read a missing portion of an oversized agents-tool result using the saved id and next offset from its notice. Returns at most 16,000 characters, only from this bot in this conversation. Use only when the preview is insufficient; do not load every page by default. Results expire after one hour, on app restart, or under cache pressure. This never reruns the original action.",
+    description: "Read up to 16,000 more characters of this bot’s result in this conversation using the saved id and next offset. Only page when the preview is insufficient. Expires after one hour, restart or cache eviction. Never reruns the action.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
@@ -183,12 +186,12 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_room_targets",
-    description: "Discover actual OpenMausBot teammates you can reach, in every department, and rooms. Works in a normal bot conversation too; no room is required. Returns bot and room IDs, roles and working folders, never other conversations' history. Use these bots, not native coding helpers with similar names, when the user asks their team to work together.",
+    description: "OpenMausBot teammates you can reach, in every department, and rooms, from any conversation: bot and room IDs, roles and working folders, never other conversations' history. Use these bots, not native coding helpers with similar names, when the user asks their team to work together.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: "coordinate_bots",
-    description: "Use for work a teammate owns. The one way to hand work on: ask existing OpenMausBot teammates a question or assign them concrete work. Give 1-4 bot_ids from list_bots; they see only what you send, so include constraints and done_when, and pass files they need in files. In a room it goes to this room; elsewhere to your standing work thread with each teammate. Results return here and resume you, so end your turn after sending; on return, verify the outcome and send fixes with rework true. Never target whoever assigned you this work or anyone above it: end your turn and your reply reaches them. Never thank a finished teammate or repeat a refused call unchanged.",
+    description: "Use for work a teammate owns. Ask or assign 1-4 teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. Results return here; end your turn after sending. Check the result against done_when and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them; don't send thanks as work or repeat a refused call unchanged. To amend a job, use its exact thread ID; do not create a new job. Outside a room, handoff stops or continues one.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Another room, from list_room_targets." },
       bot_ids: { type: "array", items: { type: "string", description: "A teammate's name, preferred, or its id from list_bots; an id's first 8 characters or more work too." }, minItems: 1, maxItems: 4, uniqueItems: true },
@@ -201,28 +204,38 @@ const TOOL_DEFINITIONS = [
       consult: { type: "boolean", description: "True for a question answered from what they know, acting on nothing." },
       done_when: { type: "string", maxLength: HANDOFF_DONE_WHEN_MAX, description: `Required outcome, up to ${HANDOFF_DONE_WHEN_MAX} characters.` },
       answers: { type: "string", description: "Only to answer a teammate's question: the assignment id its note names; message is the answer." },
+      amend: { type: "boolean", description: "Amend the named assignment; Chief only." },
       files: { type: "array", items: { type: "string" }, maxItems: 5, description: "Paths as for attach_file, 100 MB together: copied into each teammate's inbox. Files a teammate attaches with attach_file come back with its result." },
     }, required: ["bot_ids", "message"] },
   },
   {
     name: "assignment_status",
-    description: "Read-only: one assignment's status, outcome and result (give its id from a coordinate_bots receipt or a list_threads row), or, with no id, everything this conversation still waits on plus a bounded summary of recently settled assignments and result previews. Use it in a later turn to recover a completion even if its wake was missed, or when the person asks how a hand-off is going. A result normally resumes you on its own, so a bot in a turn never needs this to wait. A standing external runtime long-polls it with wait_ms instead of being resumed. It starts nothing and changes nothing.",
+    description: "Read-only. How a hand-off is going: give an id from coordinate_bots or list_threads, or omit it for pending and recent work here. Results resume the bot automatically, so a bot never needs this to wait. Only external runtimes should long-poll with wait_ms.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      id: { type: "string", description: "The assignment id (a coordinate_bots receipt's requestId, or a delegation id from list_threads). Omit to list outstanding and recently settled assignments of this conversation." },
+      id: { type: "string", description: "A coordinate_bots receipt's requestId, or a delegation id from list_threads. Omit for this conversation's open and recently settled work." },
       wait_ms: { type: "integer", minimum: 0, description: "Only for a standing external runtime: hold the answer up to this many milliseconds (at most 240000) for the assignment to settle. Omit inside a turn." },
     } },
   },
   {
+    name: "handoff",
+    description: "Stop or continue a hand-off when asked. Only a stopped or finished one continues, with follow_up.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      action: { type: "string", enum: ["stop", "continue"] },
+      id: { type: "string", description: "requestId from the coordinate_bots receipt." },
+      follow_up: { type: "string", description: "For continue: what the teammate does next." },
+    }, required: ["action", "id"] },
+  },
+  {
     name: "list_bots",
     description:
-      "List every other bot (agent) you can contact, in every department, with its department, model and current status. Call this to discover exact teammate IDs before assigning work or asking advice with coordinate_bots.",
+      "List every other bot you can contact, in every department, with its id, department, model and current status. Call this before assigning work or asking advice with coordinate_bots.",
     inputSchema: { type: "object", properties: {} },
   },
   USAGE_LIMITS_TOOL_DEFINITION,
   {
     name: "list_rooms",
     description:
-      "List the shared rooms (team channels) you belong to, with the other members of each. Call this before post_to_room. One-to-one bot channels are never listed; discover individual teammates with list_bots. A room you are in but cannot post into is named without an id, together with the reason, so you can tell the user why.",
+      "The shared rooms (team channels) you belong to, with their other members. Call this before post_to_room. One-to-one channels are never listed; find teammates with list_bots. A room you are in but cannot post into comes without an id, with the reason to tell the user.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
@@ -254,18 +267,19 @@ const TOOL_DEFINITIONS = [
       "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. A bounded summary of recently settled assignments includes their completion state, finish time and short result preview, so missed wakes remain discoverable. Use it to check how the threads you started are going before reporting to the person; write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other. This is a read: it starts nothing and changes nothing.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       page: { type: "integer", minimum: 1, description: "100 per page; default 1." },
+      group_id: { type: "string", description: "A room's id: list its threads." },
     } },
   },
   {
     name: "close_thread",
     description:
-      "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If refused, do not retry it.",
+      "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends; a thread_id from list_threads(group_id) closes it now. If refused, do not retry it.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         thread_id: { type: "string", description: "The thread id from list_threads or start_thread." },
-        archive: { type: "boolean", description: "Also archive it, even if closed. Not rooms or pinned." },
+        archive: { type: "boolean", description: "Also archive it, even if closed. Not pinned." },
       },
     },
   },
@@ -287,9 +301,9 @@ const TOOL_DEFINITIONS = [
         model_selection: {
           type: "object",
           additionalProperties: false,
-          properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 }, effort: { type: "string", minLength: 1 } },
+          properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 }, effort: { type: "string", minLength: 1 }, variant: { type: "string", minLength: 1 } },
           required: ["instanceId", "model"],
-          description: "Optional: ids (and effort) exactly as list_models gives them. Default: this conversation's model.",
+          description: "Optional: ids (and effort or variant) exactly as list_models gives them. Default: this conversation's model.",
         },
         report_back: { type: "boolean", description: "True: its result resumes you here; end your turn. Not in a room." },
         helper: { type: "boolean", description: "With report_back: a temporary helper. Its thread folds under Helpers while it works and is archived once its result is back." },
@@ -313,7 +327,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_models",
-    description: "The ids start_thread's model_selection takes, a short list per engine; current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
+    description: "The ids start_thread's model_selection takes, a short list per engine; some models list variants. current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -359,6 +373,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         group_id: { type: "string", description: "The room's id, copied exactly from list_rooms." },
         message: { type: "string", description: "The complete message to post, written for the room to read as it stands." },
+        thread_id: { type: "string", description: "A thread id from post_to_room or list_threads(group_id)." },
         attach_voice_note: { type: "boolean", description: "True to attach this turn's send_voice_note recording; the message is its caption. Call send_voice_note first." },
         mention_ids: { type: "array", items: { type: "string" }, description: "Ids of the bots a shared @name in message means." },
       },
@@ -367,6 +382,7 @@ const TOOL_DEFINITIONS = [
   },
   REACTION_TOOL_DEFINITION,
   ROOM_PLAN_TOOL_DEFINITION,
+  MEETING_WORK_TOOL_DEFINITION,
   THREAD_POST_TOOL_DEFINITION,
   {
     name: "create_bot",
@@ -394,7 +410,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_team_setup",
-    description: "Chief of Staff only: list authorized teams, teammate IDs, and exact engine/model choices for team setup. Call before proposing configuration; never invent model IDs. Existing thread models are independent of bot defaults.",
+    description: "Chief of Staff only: list authorized teams, teammate IDs, exact engine/model choices, and each bot's ordered backup AIs for team setup. Call before proposing configuration; never invent model IDs. Existing thread models are independent of bot defaults.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
@@ -404,33 +420,37 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "propose_team_setup",
-    description: "Chief of Staff only: create specialists and change bots' profiles, models, Chiefs and teams as the person asked, all in ONE plan, with exact ids from list_team_setup. One operation per bot, at most 40 (8 new). A new team goes in newTeams with a specialist in this plan; teams you are not authorized for cannot be included. Models change defaults for new threads; mcpServers sets an existing bot's MCP servers; no other execution permission changes." + APPLIES_AT_ONCE,
+    description: "Chief of Staff only: update/create bots (max 40, 8 new; ids from list_team_setup) and authorized teams (newTeams, renameTeams, deleteEmptyTeams, sectionOrder) as the person asked, in ONE plan. New teams need a specialist. Models set new-thread defaults; fallback sets max 5 backup AIs; mcpServers sets an existing bot's MCP servers; no other execution permission changes." + APPLIES_AT_ONCE,
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
         reason: { type: "string", minLength: 1, maxLength: 500 },
         newTeams: { type: "array", maxItems: 8, items: { type: "string", minLength: 1, maxLength: 60 } },
-        operations: { type: "array", minItems: 1, maxItems: 40, items: {
+        renameTeams: { type: "array", maxItems: 20, description: "Rename authorized teams ({from,to}).", items: { type: "object", additionalProperties: false, properties: { from: { type: "string", minLength: 1, maxLength: 60 }, to: { type: "string", minLength: 1, maxLength: 60 } }, required: ["from", "to"] } },
+        deleteEmptyTeams: { type: "array", maxItems: 40, description: "Delete authorized teams empty after operations.", items: { type: "string", minLength: 1, maxLength: 60 } },
+        sectionOrder: { type: "array", minItems: 1, maxItems: 100, description: "Sidebar order for authorized teams.", items: { type: "string", minLength: 1, maxLength: 60 } },
+        operations: { type: "array", maxItems: 40, items: {
           type: "object", additionalProperties: false,
           properties: {
             action: { type: "string", enum: ["create", "update"] },
-            key: { type: "string", description: "create: your short name for the new bot." },
-            botId: { type: "string", description: "update: the bot's id from list_team_setup." },
+            key: { type: "string", description: "create: short name." },
+            botId: { type: "string", description: "update: bot id from list_team_setup." },
             fields: { type: "object", additionalProperties: false, properties: {
               name: { type: "string", maxLength: 100 }, title: { type: "string", maxLength: 200 },
-              chiefOfStaff: { type: "boolean", description: "Appoint or remove the team's Chief; one per team, so demote the current one in this plan. Grants no other access." },
-              description: { type: "string", maxLength: 4000 }, soul: { type: "string", description: "Standing instructions; a new bot needs name, title, soul and modelSelection." },
-              soulAppend: { type: "string", description: "update, instead of soul: text to append." },
-              cwd: { type: "string", maxLength: 1024, description: "create: an existing absolute folder; omit for a private workspace." },
-              section: { type: "string", maxLength: 60, description: "An authorized team or one in newTeams; \"\" = General." },
+              chiefOfStaff: { type: "boolean", description: "Set/remove team Chief (one per team; demote current in this plan)." },
+              description: { type: "string", maxLength: 4000 }, soul: { type: "string", description: "Instructions; create needs name, title, soul, modelSelection." },
+              soulAppend: { type: "string", description: "update: text to append to soul." },
+              cwd: { type: "string", maxLength: 1024, description: "create: existing absolute folder; omit for private workspace." },
+              section: { type: "string", maxLength: 60, description: "Authorized team or newTeams; \"\" = General." },
               modelSelection: { type: "object", additionalProperties: false, properties: {
                 instanceId: { type: "string" }, model: { type: "string" }, effort: { type: "string" }, variant: { type: "string" },
               }, required: ["instanceId", "model"] },
-              mcpServers: { type: "array", maxItems: MAX_MCP_SERVERS_TOTAL, items: { type: "string" }, description: "update: the bot's full MCP server list by name." },
+              fallback: { type: "array", maxItems: 5, description: "update: backup AIs (ids from list_team_setup); [] clears.", items: { type: "object", additionalProperties: false, properties: { instanceId: { type: "string" }, model: { type: "string" } }, required: ["instanceId", "model"] } },
+              mcpServers: { type: "array", maxItems: MAX_MCP_SERVERS_TOTAL, items: { type: "string" }, description: "update: bot's MCP server names." },
             } },
           }, required: ["action", "fields"],
         } },
-      }, required: ["reason", "operations"],
+      }, required: ["reason"],
     },
   },
   {
@@ -543,7 +563,7 @@ const TOOL_DEFINITIONS = [
       required: ["text"],
     },
   },
-  ...RESEARCH_TOOL_DEFINITIONS, ...HELPER_TOOL_DEFINITIONS, WHAT_CHANGED_TOOL_DEFINITION, ...IMAGE_TOOL_DEFINITIONS, ...VIDEO_TOOL_DEFINITIONS, ...SPEECH_TOOL_DEFINITIONS, ...MEETING_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...HOSTING_TOOL_DEFINITIONS, ...SHARE_TOOL_DEFINITIONS,
+  ...RESEARCH_TOOL_DEFINITIONS, ...HELPER_TOOL_DEFINITIONS, WHAT_CHANGED_TOOL_DEFINITION, ...IMAGE_TOOL_DEFINITIONS, ...VIDEO_TOOL_DEFINITIONS, ...SPEECH_TOOL_DEFINITIONS, ...MEETING_TOOL_DEFINITIONS, ...HINDSIGHT_TOOL_DEFINITIONS, ...CALL_PHONE_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...HOSTING_TOOL_DEFINITIONS, ...SHARE_TOOL_DEFINITIONS,
   {
     name: "memory_update",
     description:
@@ -895,7 +915,7 @@ const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
 
 const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec"]);
 /** Refused in a room's thread (routes/waits.ts), and list_waits, since a room holds no wait. */
-const ROOM_REFUSED_TOOL_NAMES = new Set([...WAIT_TOOL_NAMES, ...CHECK_BACK_TOOL_NAMES, "swarm", "set_main_thread", "chat_folders"]);
+const ROOM_REFUSED_TOOL_NAMES = new Set([...WAIT_TOOL_NAMES, ...CHECK_BACK_TOOL_NAMES, "swarm", "set_main_thread", "chat_folders", "handoff"]);
 const CLOUD_HOME_SURFACE = {
   type: "string", enum: ["auto", "cloud", "browser"],
   description: "auto = suitable configured computer, cloud = the bot's cloud computer, browser = built-in browser. Omit to list. This server runs in the cloud: the user's own computer and a Local VM are not places here.",
@@ -934,8 +954,9 @@ function catalogTools(profile: CatalogProfile) {
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log" && tool.name !== "propose_team_memory")) &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&
-    (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room === true || !ROOM_PLAN_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
+    (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room === true || !ROOM_PLAN_TOOL_NAMES.has(tool.name)) && (profile.roomMeeting === true || !MEETING_WORK_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.videoGeneration === true || !VIDEO_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&
+    (profile.hindsight === true || !HINDSIGHT_TOOL_NAMES.has(tool.name)) && (profile.callPhone === true || !CALL_PHONE_TOOL_NAMES.has(tool.name)) &&
     (profile.meetings === true || (!MEETING_TOOL_NAMES.has(tool.name) && tool.name !== "reset_cloud_computer")) &&
     (profile.skillBurger !== false || !WORKFLOW_TOOL_NAMES.has(tool.name)));
   const AUTHORING_TOOLS = profile.skillAuthoring

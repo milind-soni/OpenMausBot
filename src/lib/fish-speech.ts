@@ -1,7 +1,10 @@
 // Take turns and dictation where the Mac's speech helper does not exist: the page records the mic, trims silence, and
 // the harness sends each clip to Fish Audio. It speaks the same five-method contract as window.ogb's speech bridge.
 import { api, ApiError } from "@/state/api";
+import { RECORDING_MAX_MS } from "../../shared/ogg-opus";
 import { t } from "./i18n";
+import { chosenMicrophoneMissing, openMicrophone } from "./microphone";
+import { encodeOggOpus } from "./opus-recording";
 import { createScreenWake } from "./screen-wake";
 
 /** `maxMs`: the longest one manual recording runs before it is heard; call turns keep their own cap. */
@@ -20,7 +23,6 @@ const SPEECH_FRAMES = 3;
 const LEAD_MS = 400;
 const TAIL_MS = 400;
 const CALL_TURN_MAX_MS = 60_000;
-const MANUAL_MAX_MS = 5 * 60_000;
 const UPLOAD_TIMEOUT_MS = 70_000;
 
 export function rms(frame: Float32Array): number {
@@ -32,7 +34,7 @@ export function rms(frame: Float32Array): number {
 export type Heard = "waiting" | "speaking" | "done" | "empty";
 
 /** `endpointMs` set: quiet that long after speech ends the turn. Unset: only the cap ends it. */
-export function createEndpointer(endpointMs: number | undefined, frameMs = FRAME_MS, manualMaxMs = MANUAL_MAX_MS) {
+export function createEndpointer(endpointMs: number | undefined, frameMs = FRAME_MS, manualMaxMs = RECORDING_MAX_MS) {
   const cap = endpointMs === undefined ? manualMaxMs : CALL_TURN_MAX_MS;
   let loud = 0;
   let quiet = 0;
@@ -147,20 +149,38 @@ function teardown() {
 
 function micFailure(error: unknown): End {
   const name = (error as { name?: string } | null)?.name;
+  if (chosenMicrophoneMissing(error)) return { code: 1, reason: "microphone-missing", message: t("voice.microphone.missing") };
   if (name === "NotAllowedError") return { code: 1, reason: "microphone-blocked", message: t("call.live.micBlocked") };
   if (name === "NotFoundError") return { code: 1, reason: "microphone-missing", message: t("call.live.micMissing") };
   return { code: 1, reason: "microphone-failed" };
 }
 
+const transcribe = (body: Uint8Array<ArrayBuffer>, type: "audio/ogg" | "audio/wav", signal: AbortSignal) =>
+  api<{ text?: string }>("/api/tts/transcribe", { method: "POST", body, headers: { "content-type": type }, signal, timeoutMs: UPLOAD_TIMEOUT_MS });
+
+/** What a server answers to a compressed recording it cannot read, and a server older than Ogg Opus to any. */
+const NOT_COMPRESSED = ["invalid_ogg_opus", "content-type must be audio/wav"];
+const refusedCompressed = (error: unknown) =>
+  error instanceof ApiError && error.status === 400 && NOT_COMPRESSED.includes(String(error.body?.error));
+
+/** Compressed where the browser can and the server takes it, else as WAV. */
+async function transcribeSmallest(frames: Float32Array[], signal: AbortSignal) {
+  const compressed = await encodeOggOpus(frames, SAMPLE_RATE);
+  signal.throwIfAborted();
+  if (compressed) {
+    try {
+      return await transcribe(compressed, "audio/ogg", signal);
+    } catch (error) {
+      if (!refusedCompressed(error)) throw error;
+      signal.throwIfAborted();
+    }
+  }
+  return transcribe(encodeWav(frames), "audio/wav", signal);
+}
+
 async function upload(gen: number, frames: Float32Array[], abort: AbortController) {
   try {
-    const { text } = await api<{ text?: string }>("/api/tts/transcribe", {
-      method: "POST",
-      body: encodeWav(frames),
-      headers: { "content-type": "audio/wav" },
-      signal: abort.signal,
-      timeoutMs: UPLOAD_TIMEOUT_MS,
-    });
+    const { text } = await transcribeSmallest(frames, abort.signal);
     if (gen !== generation) return;
     session = { phase: "idle" };
     screenWake.release();
@@ -197,9 +217,7 @@ export const fishSpeech: SpeechBridge = {
     let stream: MediaStream | undefined;
     let mic: Mic;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      stream = await openMicrophone((audio) => navigator.mediaDevices.getUserMedia({ audio }));
       const context = new AudioContext({ sampleRate: SAMPLE_RATE });
       mic = { stream, context, source: context.createMediaStreamSource(stream), processor: context.createScriptProcessor(FRAME_SAMPLES, 1, 1) };
     } catch (error) {

@@ -24,10 +24,14 @@
 //   FAKE_APP_LOG=<file>   append every frame received, one JSON per line
 //   FAKE_APP_HTML_BYTES   pad the view's HTML to this many bytes
 //   FAKE_APP_MIME         answer resources/read with this mime type
+//   FAKE_APP_AUDIO        base64 served at fake-app://audio/board.mp3 (a
+//                         voice-note style resource_link target)
+//   FAKE_APP_AUDIO_MIME   that resource's mime type (default audio/mpeg)
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const APP_MIME = "text/html;profile=mcp-app";
+const AUDIO_URI = "fake-app://audio/board.mp3";
 const EXTENSION = "io.modelcontextprotocol/ui";
 const BOARD_URI = "ui://fake-app/board.html";
 
@@ -118,6 +122,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "resources/list":
       return answer(frame.id, { resources: [{ uri: BOARD_URI, name: "Board", mimeType: APP_MIME }] });
     case "resources/read":
+      if (params.uri === AUDIO_URI && process.env.FAKE_APP_AUDIO !== undefined) {
+        return answer(frame.id, { contents: [{ uri: AUDIO_URI, mimeType: process.env.FAKE_APP_AUDIO_MIME ?? "audio/mpeg", blob: process.env.FAKE_APP_AUDIO }] });
+      }
       if (params.uri !== BOARD_URI) return refuse(frame.id, -32002, "Resource not found");
       return answer(frame.id, { contents: [{
         uri: BOARD_URI, mimeType: process.env.FAKE_APP_MIME ?? APP_MIME, text: boardHtml(),

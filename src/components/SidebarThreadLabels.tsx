@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ChevronRight, Clock3, Loader2, Pin, Plus, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { nextRename } from "@/lib/rename";
+import { imeComposing } from "@/lib/send-key";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { setThreadsUnfolded, useThreadsUnfolded } from "@/lib/thread-fold-preferences";
 import { useThreadsChosenOn } from "@/lib/thread-preferences";
@@ -12,6 +13,9 @@ import { canUnfold, openThreadPinned, threadLabels, type LabelRow } from "./side
 import { isWorking } from "./SidebarThreadRow";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { reducedMotion } from "./MenuMotion";
+import { MENU_ICON } from "./menu-recipe";
+import { canRenameBotThread } from "./thread-rename";
+import { contextMenuFromKey, contextMenuFromMouse, renameMenuItem, ThreadContextMenu, type ContextMenuAt, type ContextMenuItem } from "./ThreadContextMenu";
 import { UndoToast, useUndoToast } from "./UndoToast";
 import { MainThreadMark } from "./SidebarRowMarkers";
 
@@ -78,6 +82,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
   const { rows, more, runningMore } = threadLabels(bot, pendingQueued, { unfolded, current, rowThreadId, now: Date.now() });
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [menu, setMenu] = useState<{ threadId: string; at: ContextMenuAt } | null>(null);
   const [toast, setToast] = useUndoToast();
   const [focusAt, setFocusAt] = useState<number | null>(null);
   const finishing = useRef(false);
@@ -98,32 +103,60 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
     return () => window.clearTimeout(timer);
   }, [unfolded, pins]);
   useLayoutEffect(() => { shown.current = { unfolded, rows, more }; });
+  const canWrite = bot.yourAccess !== "view" && bot.yourAccess !== "none";
+  const hideable = (row: LabelRow) => canWrite && !row.main && !row.task.sharedChat && !isWorking(row.task);
+  const activeMenuRow = menu ? rows.find((row) => row.task.threadId === menu.threadId) : undefined;
+  const activeMenuHasItems = Boolean(activeMenuRow && (canRenameBotThread(bot, activeMenuRow.task) || hideable(activeMenuRow)));
+  const renamingValid = !renaming || rows.some((row) => row.task.threadId === renaming && canRenameBotThread(bot, row.task));
+  useEffect(() => {
+    if (menu && !activeMenuHasItems) setMenu(null);
+  }, [menu, activeMenuHasItems]);
+  useEffect(() => {
+    if (!renamingValid) setRenaming(null);
+  }, [renamingValid]);
   if (!rows.length && !more && !runningMore && !toast && !leaving) return null;
 
   const items = () => Array.from(tree.current?.querySelectorAll<HTMLElement>("[role=treeitem]") ?? []);
   const focusItem = (index: number) => { setFocusAt(index); items()[index]?.focus(); };
   const open = (threadId: string) => dispatch({ type: "switchTask", botId: bot.id, threadId });
   const openPanel = () => openBotSettings(dispatch, "overview", { botId: bot.id, page: "threads" });
-  const hideable = (row: LabelRow) => !row.main && !row.task.sharedChat && !isWorking(row.task);
-  const hide = (row: LabelRow) => {
+  const focusLabel = (threadId: string) =>
+    requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-thread-label="${CSS.escape(threadId)}"]`)?.focus());
+  const focusAfterHide = (threadId: string | undefined) => {
+    requestAnimationFrame(() => {
+      const target = (threadId ? tree.current?.querySelector<HTMLElement>(`[data-thread-label="${CSS.escape(threadId)}"]:not([inert])`) : null)
+        ?? tree.current?.querySelector<HTMLElement>("[role=treeitem]:not([inert])")
+        ?? document.querySelector<HTMLElement>(`[data-sidebar-bot-row="${CSS.escape(bot.id)}"]`);
+      target?.focus();
+    });
+  };
+  const hide = (row: LabelRow, refocus = false) => {
     if (!hideable(row)) return;
+    const index = rows.findIndex((candidate) => candidate.task.threadId === row.task.threadId);
+    const next = refocus ? (rows[index + 1] ?? rows[index - 1])?.task.threadId : undefined;
     if (row.current) open(botOpensTo(bot, false));
     dispatch({ type: "updateTask", botId: bot.id, threadId: row.task.threadId, patch: { archivedAt: Date.now() } });
     setToast({ text: t("sidebar.threads.hidden"), undo: () => dispatch({ type: "updateTask", botId: bot.id, threadId: row.task.threadId, patch: { archivedAt: null } }) });
+    if (refocus) focusAfterHide(next);
   };
   const startRename = (row: LabelRow) => {
-    if (row.task.sharedChat) return;
+    if (!canRenameBotThread(bot, row.task)) return;
+    setMenu(null);
     finishing.current = false;
     setDraft(row.task.title);
     setRenaming(row.task.threadId);
   };
+  const menuItemsFor = (row: LabelRow): ContextMenuItem[] => [
+    ...(canRenameBotThread(bot, row.task) ? [renameMenuItem(() => startRename(row))] : []),
+    ...(hideable(row) ? [{ key: "hide", label: t("sidebar.threads.hideShort"), icon: <X size={16} aria-hidden="true" className={MENU_ICON} />, onSelect: () => hide(row, true) }] : []),
+  ];
   const finishRename = (row: LabelRow, save: boolean, refocus: boolean) => {
     if (finishing.current) return;
     finishing.current = true;
     const title = save ? nextRename(row.task.title, draft) : null;
     setRenaming(null);
     if (title) dispatch({ type: "renameTask", botId: bot.id, threadId: row.task.threadId, title });
-    if (refocus) requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-thread-label="${CSS.escape(row.task.threadId)}"]`)?.focus());
+    if (refocus) focusLabel(row.task.threadId);
   };
   const onKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (renaming || event.target instanceof HTMLInputElement) return;
@@ -139,11 +172,18 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
       document.querySelector<HTMLElement>(`[data-bot-threads-fold="${CSS.escape(bot.id)}"]`)?.focus();
       return;
     }
-    const row = rows[at];
+    const id = list[at]?.dataset.threadLabel;
+    const row = id ? rows.find((candidate) => candidate.task.threadId === id) : undefined;
     if (!row) return;
     if (event.key === "F2") { event.preventDefault(); startRename(row); }
-    else if (event.key === "Delete") { event.preventDefault(); hide(row); }
+    else if (event.key === "Delete") { event.preventDefault(); hide(row, true); }
+    else if (menuItemsFor(row).length > 0) {
+      const keyMenu = contextMenuFromKey(event, list[at] ?? null);
+      if (keyMenu) setMenu({ threadId: row.task.threadId, at: keyMenu });
+    }
   };
+  const activeMenuItems = activeMenuRow ? menuItemsFor(activeMenuRow) : [];
+  const activeMenuTitle = activeMenuRow ? localizedTaskTitle(activeMenuRow.task.title) : "";
   const stop = Math.min(focusAt ?? Math.max(0, rows.findIndex((row) => row.current)), rows.length + Number(more > 0) + Number(runningMore > 0) - 1);
   const roving = (index: number) => (index === stop ? 0 : -1);
   const stagger = (index: number) => ({ animationDelay: `${Math.min(index, STAGGER_STEPS) * STAGGER_MS}ms` });
@@ -161,6 +201,10 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
             data-thread-label={row.task.threadId} data-sidebar-activity-row={row.task.threadId} tabIndex={roving(index)} title={title}
             onClick={() => { if (renaming !== row.task.threadId) open(row.task.threadId); }}
             onDoubleClick={() => startRename(row)} onFocus={() => setFocusAt(index)} style={stagger(index)}
+            onContextMenu={(event) => {
+              if (gone || renaming === row.task.threadId || event.target instanceof HTMLInputElement || menuItemsFor(row).length === 0) return;
+              setMenu({ threadId: row.task.threadId, at: contextMenuFromMouse(event) });
+            }}
             className={cn(ROW, gone ? FOLDING : "animate-msg-in cursor-default [animation-fill-mode:backwards] motion-reduce:animate-none",
               row.current ? "bg-raised font-medium text-ink" : "text-ink-secondary hover:bg-ink/[0.06] hover:text-ink",
               row.status === "waiting" && !row.current && "text-warning")}>
@@ -169,7 +213,8 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
                 onFocus={(event) => event.currentTarget.select()} onChange={(event) => setDraft(event.target.value)}
                 onBlur={() => finishRename(row, true, false)} onClick={(event) => event.stopPropagation()}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); finishRename(row, true, true); }
+                  if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
+                  if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); finishRename(row, true, true); }
                   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finishRename(row, false, true); }
                 }}
                 className="-ms-1.5 h-7 min-w-0 flex-1 rounded-md border border-focus bg-transparent px-1.5 text-[13px] text-ink outline-none" />
@@ -210,6 +255,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
         </div>
       )}
     </div>
+    <ThreadContextMenu menu={activeMenuRow ? menu?.at ?? null : null} label={t("task.actions", { title: activeMenuTitle })} items={activeMenuItems} onClose={() => setMenu(null)} />
     <UndoToast toast={toast} onDone={() => setToast(null)} />
   </>;
 }

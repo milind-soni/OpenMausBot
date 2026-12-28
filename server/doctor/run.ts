@@ -12,6 +12,7 @@ import { engineRunsCheck } from "./checks/engine-runs.ts";
 import { foldersCheck } from "./checks/folders.ts";
 import { leaseCheck } from "./checks/lease.ts";
 import { messagesDbCheck } from "./checks/messages-db.ts";
+import { orphanSkillsCheck } from "./checks/orphan-skills.ts";
 import { registryDbCheck } from "./checks/registry-db.ts";
 import { REGISTRY_STOP_CHECK, registryStopCheck } from "./checks/registry-stop.ts";
 import { registryCheck } from "./checks/registry.ts";
@@ -24,7 +25,7 @@ import type { CheckResult, DoctorCheck, DoctorContext, DoctorReport, Finding } f
 
 /** In this order: the registry looks at temp files before they are moved aside, since one may be its only whole copy. */
 export function defaultChecks(recover?: RegistryRecoveryChoiceId): DoctorCheck[] {
-  return [dataFormatCheck(), leaseCheck(), foldersCheck(), registryCheck(), tempFilesCheck(), engineRunsCheck(), messagesDbCheck(), registryDbCheck(), registryStopCheck(recover), secretModesCheck(), settingsFileCheck()];
+  return [dataFormatCheck(), leaseCheck(), foldersCheck(), registryCheck(), tempFilesCheck(), engineRunsCheck(), messagesDbCheck(), registryDbCheck(), registryStopCheck(recover), secretModesCheck(), settingsFileCheck(), orphanSkillsCheck()];
 }
 
 export interface RunDoctorOptions {

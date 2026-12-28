@@ -39,6 +39,10 @@ pnpm control:omb doctor --url http://127.0.0.1:PORT
 Mutating commands refuse silent port discovery. This prevents a verification
 recipe from sending messages to the user's running app by accident.
 
+Run `pnpm demo:team` for a disposable two-bot handoff and approved inventory check. Pass a Playwright Chromium browser to `runTeam` in `examples/embedded-team.mjs` to use a local test page instead of the in-memory handler.
+
+For the headless platform, run `pnpm demo:platform` from the repository root. It launches and closes its own fixture, simulates user approval and verifies a two-step workflow with a local MCP server. Run `pnpm demo:recovery` to include the packaged backup, verification and restore drill.
+
 ## Drive
 
 Use only mapped, tested commands:
@@ -87,6 +91,7 @@ Use only mapped, tested commands:
 - [Channels](channels.md)
 - [Automatic thread titles](thread-titles.md)
 - [In-chat team coordination](room-coordination.md)
+- [Room meetings](room-meetings.md)
 - [Scheduled room messages](room-message-routines.md)
 - [Question cards: a teammate's question, in its chat and the person's inbox](question-cards.md)
 - [Chief authority over additional departments](team-access.md)
@@ -114,6 +119,7 @@ Use only mapped, tested commands:
 - [Shared-workspace trust: loopback, card answerers, decision log](shared-workspace-trust.md)
 - [Shared-workspace governance: bot visibility and admin activity](shared-workspace-governance.md)
 - [Who can see, chat with and change each team bot](team-bot-access.md)
+- [The team layout](team-layout.md)
 - [The Team Board with a real model](team-board.md)
 - [Usage ledger](usage-ledger.md)
 - [Bounded built-in tool results](tool-results.md)
@@ -294,9 +300,9 @@ The [custom ACP model fixture](custom-acp-models.md) checks native model and
 thinking choices, independent bot defaults and thread overrides, and retained
 settings and catalogs after restart with an offline ACP engine.
 
-The [GitHub Copilot engine checks](copilot-engine.md) cover its ACP catalog,
-model and effort selection, sign-in detection, and moving a bot or conversation
-between Claude, Copilot and a custom ACP agent with fake engines.
+The [GitHub Copilot engine checks](copilot-engine.md) cover its models, account,
+sign-in, approvals and turns on a stand-in for Copilot's SDK, and moving a bot or
+conversation between Claude, Copilot and a custom ACP agent with fake engines.
 
 The [mobile generated-image checks](mobile-generated-images.md) cover native image
 attachments and message-scoped download authorization using isolated fixtures.

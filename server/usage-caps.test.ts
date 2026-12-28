@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "./testing/cleanup.ts";
-import { capsFromEnv, capStates, capTokens, effectiveCaps, noteUsage, periodEnd, personWaiting, personWaitingInRoom, reachedCap, resetUsageTotalsForTests, usageCapsSchema, usageTotals, type ThreadStanding } from "./usage-caps.ts";
+import { capsFromEnv, capStates, capTokens, customerCapsSchema, customerCapStates, effectiveCaps, noteUsage, periodEnd, personWaiting, personWaitingInRoom, reachedCap, resetUsageTotalsForTests, usageCapsSchema, usageTotals, type ThreadStanding } from "./usage-caps.ts";
 import { appendUsage, flushUsageLedger, usageFileFor } from "./usage-ledger.ts";
 
 const NO_ENV = {};
@@ -123,6 +123,57 @@ describe("what has been used", () => {
     expect(reachedCap({ ...caps, stops: "everything" }, dataDir, { botId: "a", personWaiting: true }, now, NO_ENV)).toMatchObject({ id: "server:day:usd" });
     // The cap is raised: the work starts again without anything else being done.
     expect(reachedCap({ server: { dailyUsd: 10 } }, dataDir, { botId: "a", personWaiting: false }, now, NO_ENV)).toBeNull();
+  });
+});
+
+describe("an SDK customer's own caps", () => {
+  let dataDir: string;
+  const now = new Date("2026-09-15T12:00:00Z");
+  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), "omb-caps-")); resetUsageTotalsForTests(); });
+  afterEach(async () => { await removeTempDir(dataDir); });
+  const reached = (caps: Parameters<typeof customerCapStates>[0], tenant?: string) => customerCapStates(caps, tenant, () => usageTotals(dataDir, now), now).filter((state) => state.reached).map((state) => state.id);
+
+  it("add up every turn that ran for the customer, whichever bot did it, at once and from the file", async () => {
+    appendUsage(dataDir, { ...row("2026-09-14T08:00:00.000Z", "a", 1), tenant: "north" });
+    appendUsage(dataDir, { ...row("2026-09-15T08:00:00.000Z", "b", 2), tenant: "north" });
+    appendUsage(dataDir, { ...row("2026-09-15T08:00:01.000Z", "a", 4), tenant: "south" });
+    appendUsage(dataDir, row("2026-09-15T08:00:02.000Z", "a", 8));
+    await flushUsageLedger(dataDir);
+    const north = () => usageTotals(dataDir, now).customers.get("north");
+    expect(north()).toEqual({ day: { usd: 2, tokens: 1_500 }, month: { usd: 3, tokens: 3_000 } });
+    expect(["south", "west"].map((tenant) => usageTotals(dataDir, now).customers.get(tenant).month.usd)).toEqual([4, 0]);
+
+    const caps = { north: { monthlyUsd: 3.5 }, south: { monthlyUsd: 5 } };
+    expect(reached(caps, "north")).toEqual([]);
+    // Booked, and not in the file yet: each row counts for its own bot and customer, and one of last month for nobody.
+    const booked = [
+      { ...row("2026-09-15T11:59:00.000Z", "helper", 0.5), tenant: "north" },
+      { ...row("2026-09-15T11:59:01.000Z", "b", 0.25), tenant: "south" },
+      { ...row("2026-08-31T23:59:59.000Z", "helper", 16), tenant: "north" },
+    ];
+    for (const one of booked) noteUsage(dataDir, one, appendUsage(dataDir, one));
+    for (const look of ["first", "second"]) {
+      const { server, bots, customers } = usageTotals(dataDir, now);
+      expect([server, bots.get("helper"), bots.get("b"), customers.get("north"), customers.get("south")].map(({ month }) => month.usd), `${look} look`).toEqual([15.75, 0.5, 2.25, 3.5, 4.25]);
+    }
+    expect(reached(caps, "north")).toEqual(["customer:north:month:usd"]);
+    await flushUsageLedger(dataDir);
+    resetUsageTotalsForTests();
+    // In the file before its append is known to have landed: counted once.
+    noteUsage(dataDir, booked[0]!, new Promise(() => {}));
+    expect([reached(caps, "north"), reached(caps, "south"), reached(caps, "west"), reached(caps), reached(undefined, "north")]).toEqual([["customer:north:month:usd"], [], [], [], []]);
+    expect(north().month).toEqual({ usd: 3.5, tokens: 4_500 });
+  });
+
+  it("read no customer's caps from a name every object has", () => {
+    for (const tenant of ["constructor", "__proto__", "toString"]) expect(customerCapStates({ north: { dailyUsd: 1 } }, tenant, () => usageTotals(dataDir, now), now)).toEqual([]);
+  });
+
+  it("take in config.json what a tenant ID can be, and the four amounts", () => {
+    expect(customerCapsSchema.safeParse({ north: { monthlyUsd: 50 }, "dealer_41-b": { dailyTokens: 5 } }).success).toBe(true);
+    for (const bad of [{ "north sales": { dailyUsd: 1 } }, { ["n".repeat(97)]: { dailyUsd: 1 } }, { north: { weeklyUsd: 1 } }, { north: { dailyUsd: -1 } }, { north: 5 }]) {
+      expect(customerCapsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
   });
 });
 

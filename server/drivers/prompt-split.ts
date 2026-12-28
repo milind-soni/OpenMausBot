@@ -85,9 +85,11 @@ export function writePromptSplitReceipt(scope: string, key: string, receipt: Pro
 }
 
 export function deletePromptSplitReceipt(scope: string, key: string): void {
-  try {
-    rmSync(receiptPath(scope, key));
-  } catch {}
+  try { removePromptSplitReceipt(scope, key); } catch {}
+}
+
+export function removePromptSplitReceipt(scope: string, key: string): void {
+  rmSync(receiptPath(scope, key), { force: true });
 }
 
 interface SplitTurn {

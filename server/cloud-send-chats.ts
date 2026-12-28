@@ -3,15 +3,14 @@
 // /api/cloud-send/chats/rows); My Cloud adds them as Bring newer chats adds a copy's (cloud-chat-merge.ts): only what it
 // lacks, never replacing or deleting anything. A conversation's history therefore goes once, and then only what is new.
 // Admin scope (request-auth's default) on both sides.
-import { createReadStream } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
 import type { ApprovalMode } from "../shared/approval-mode.ts";
 import type { BotVisibility, ModelSelection } from "../shared/wire.ts";
-import { ATTACHMENTS_DIR, FILE_MAX_BYTES, saveNamedAttachment } from "./attachments.ts";
+import { ATTACHMENTS_DIR, FILE_MAX_BYTES, hasContainedAttachment, openNamedAttachmentStream, saveNamedAttachment } from "./attachments.ts";
 import { audienceEquals, narrowestAudience } from "./bot-visibility.ts";
 import { addSentChats, attachmentNames, ATTACHMENT_NAME, type ChatStore, type SentConversation, type SentRoom } from "./cloud-chat-merge.ts";
 import { threadHeads, threadRowNumbers, threadRowsFrom } from "./message-db.ts";
@@ -412,13 +411,12 @@ export async function cloudSendChatsRoute(deps: CloudSendChatsDeps, { req, res, 
   const named = /^\/api\/cloud-send\/chats\/attachment\/([^/]+)$/u.exec(path)?.[1];
   if (named !== undefined) {
     if (!ATTACHMENT_NAME.test(named)) { json(res, 404, { error: "no such attachment" }); return true; }
-    const file = join(ATTACHMENTS_DIR, named);
     if (method === "GET") {
-      const stat = await lstat(file).catch(() => null);
-      if (!stat?.isFile() || stat.size > FILE_MAX_BYTES) { json(res, 404, { error: "no such attachment" }); return true; }
-      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(stat.size) });
+      const stored = await openNamedAttachmentStream(named, FILE_MAX_BYTES);
+      if (!stored) { json(res, 404, { error: "no such attachment" }); return true; }
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(stored.size) });
       // Streamed, never read whole: a stored file may be as large as FILE_MAX_BYTES.
-      await pipeline(createReadStream(file, { start: 0, end: Math.max(0, stat.size - 1) }), res).catch(() => res.destroy());
+      await pipeline(stored.stream(), res).catch(() => res.destroy());
       return true;
     }
     // My Cloud's side: an attachment a sent row names, kept under its own name; one already here is the same upload.
@@ -444,8 +442,7 @@ export async function cloudSendChatsRoute(deps: CloudSendChatsDeps, { req, res, 
     const missing: string[] = [];
     for (const name of new Set(body.data.names)) {
       if (!ATTACHMENT_NAME.test(name)) continue;
-      const handle = await open(join(ATTACHMENTS_DIR, name), "r").catch(() => null);
-      if (handle) await handle.close(); else missing.push(name);
+      if (!await hasContainedAttachment(name)) missing.push(name);
     }
     json(res, 200, { missing });
     return true;

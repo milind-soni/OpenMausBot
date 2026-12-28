@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { intlLocale, loadLocale, setLocale } from "@/lib/i18n";
 
 const calls: Array<{ path: string; background: boolean }> = [];
+let grokPending = false;
 let used = 32;
 let reset: string | null = null;
 let expired = false;
@@ -31,8 +32,10 @@ vi.mock("@/state/store", async (actual) => ({
     if (asleep && init?.background) throw new Error("My Cloud is asleep");
     if (failing) throw new Error("Could not read the limits.");
     if (cutShort) return {};
+    if (path.endsWith("?grok=1")) return new Promise(resolve => { answer = resolve; });
     if (path.includes("refresh=1")) await new Promise((resolve) => { answer = resolve; });
     return {
+      grokPending,
       fetchedAt: new Date().toISOString(),
       providers: [{
         id: driver, name: driver === "codex" ? "ChatGPT plan" : driver === "antigravity" ? "Antigravity" : "Claude", driver, plan: driver === "antigravity" ? null : "Pro", ok: !expired, error: expired ? "claude_access_expired" : null, extra: [],
@@ -64,6 +67,7 @@ const meter = () => host.querySelector('[role="meter"]')?.getAttribute("aria-val
 const refreshButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]');
 
 beforeEach(() => {
+  grokPending = false;
   expired = false;
   vi.useFakeTimers();
   setLocale("en");
@@ -288,6 +292,32 @@ it("ignores the Codex credit flag on other providers", async () => {
   codexCredits = true;
   await mount();
   expect(host.textContent).not.toContain("Credits available");
+});
+
+it("keeps Claude visible while the separate Grok reading completes", async () => {
+  grokPending = true;
+  await mount();
+  expect(host.textContent).toContain("Claude");
+  expect(calls.at(-1)?.path).toBe("/api/plan-usage?grok=1");
+  const weekly = { available: true, remainingPercent: 60, usedPercent: 40, resetsAt: null };
+  await act(async () => answer?.({ providers: [{ id: "g", name: "SuperGrok", driver: "grok", ok: true, extra: [],
+    fiveHour: { available: false }, weekly }] }));
+  expect(host.textContent).toContain("Claude");
+  expect(host.textContent).toContain("SuperGrok");
+});
+
+it("ignores a Grok result from before a newer account refresh", async () => {
+  grokPending = true;
+  await mount();
+  const previous = answer;
+  expect(previous).toBeTypeOf("function");
+  grokPending = false;
+  driver = "codex";
+  await act(async () => { refreshButton()!.click(); });
+  await act(async () => { answer?.(null); });
+  await act(async () => { previous?.({ providers: [] }); });
+  expect(host.textContent).toContain("ChatGPT");
+  expect(host.textContent).not.toContain("Claude");
 });
 
 it("draws separate rings per Antigravity model group and zeroes 5-hour when weekly is out", async () => {

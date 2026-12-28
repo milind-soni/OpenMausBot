@@ -455,8 +455,8 @@ describe("composeEnvelope at Full access: nothing a bot can settle waits on the 
   it("says to work it out the cheapest way first, take the default and say so, hand a real choice to the requester, and ask the person only what only they can do", () => {
     const envelope = composeEnvelope(full, { ...names, askTool: "mcp__ogb__ask_user" });
     expect(envelope).toContain("Your level for this is Full access, passed down from the Chief: nothing it allows needs confirmation. At this level do not stop to ask Milind: "
-      + "use what you know, a connected app, the web, a signed-in browser, then the computer; take the sensible default for any choice left, carry on, and say in one plain line what you chose. "
-      + "If you truly cannot, end with `NEEDS INPUT:`, the question and `Default:` your pick, and @Chief decides. "
+      + "use what you know, a connected app, the web, a signed-in browser, then the computer; take sensible defaults, carry on, and say what you chose in one line. "
+      + "For unresolved choices, skip show_widget and end with `NEEDS INPUT:`, the question and `Default:` your pick, and @Chief decides. "
       + "Ask Milind only what only they can do (sign in, pay, a secret, their own account), after the rest: request_sign_in, request_credential or `NEEDS INPUT:`.");
     expect(envelope).not.toContain("mcp__ogb__ask_user");
     expect(envelope).not.toContain("a decision only they can make");
@@ -577,6 +577,24 @@ describe("composeResume", () => {
     const woken = composeResume(base, names, reports, [], [], [{ who: "Builder", wakes: true }, { who: "Builder" }]).split("\n")[0]!;
     expect(woken).toContain("not on the work: @Builder. ");
     expect(woken).toContain("otherwise this conversation picks it up again by itself once that limit resets, so tell Milind plainly that it waits until then.");
+  });
+
+  it("keeps a refused pickup separate from another teammate’s scheduled wake", () => {
+    const refused = { who: "Writer", resetsAt: "3 PM", wakes: false };
+    for (const others of [[], [{ who: "Builder", wakes: true }]]) {
+      const body = composeResume(base, names, reports, [], [], [refused, ...others]);
+      expect(body).toContain("@Writer (resets 3 PM). No automatic pickup was scheduled");
+      expect(body).toContain("choose a time");
+      expect(body.includes("picks it up again by itself")).toBe(others.length > 0);
+    }
+  });
+
+  it("names every teammate with no pickup in one line, and still says not to send the work back to them", () => {
+    const paragraph = composeResume(base, names, reports, [], [], [{ who: "Writer", resetsAt: "3 PM", wakes: false }, { who: "Builder", wakes: false }]).split("\n")[0]!;
+    expect(paragraph).toContain("not on the work: @Writer (resets 3 PM), @Builder. No automatic pickup was scheduled for this work. " +
+      "Sent to that teammate again before its limit resets, it is refused the same way. If a teammate on another AI can do it, hand them the rest with coordinate_bots " +
+      "and say what is already done; otherwise tell Milind to choose a time to continue.");
+    expect(paragraph.split("AI usage limit")).toHaveLength(2);
   });
 
   it("keeps the usage-limit line when another teammate stopped on a question", () => {

@@ -6,6 +6,7 @@
 /out
 /build
 /public/app-icon.svg
+/public/apple-touch-icon.png
 /public/screenshots
 *.tsbuildinfo
 .DS_Store

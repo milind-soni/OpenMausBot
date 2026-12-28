@@ -18,7 +18,8 @@ export function startedBadge({ tier, trial, credit }: CloudStarted, received: bo
   return credit ? t("cloudBuy.setup.badgeCredit", { plan, credit: usd(credit.grantedUsd) }) : t("cloudBuy.setup.badgeTrial", { plan });
 }
 
-export function SetupScreen({ started, received, step, slow, ready, sleeps = false, name, typed, color, counting, busy, openFailed, onName, onColor, onOpen, onNotNow }: {
+export function SetupScreen({ started, move, received, step, slow, ready, sleeps = false, name, typed, color, counting, busy, openFailed, onName, onColor, onOpen, onNotNow }: {
+  move?: { name: string; review(): void };
   started: CloudStarted; received: boolean; step: CloudSetupStep | null; slow: boolean; ready: boolean;
   /** Its plan sleeps when idle, so the switcher will say so rather than always on. */
   sleeps?: boolean;
@@ -79,6 +80,7 @@ export function SetupScreen({ started, received, step, slow, ready, sleeps = fal
     </div>
     {ready && counting === null && <p className="text-[13px] leading-[18px] text-ink-tertiary">{t("cloudBuy.ready.hint", { name })}</p>}
     <div className={ACTIONS}>
+      {ready && move && <button type="button" className={QUIET} disabled={busy} onClick={move.review}>{t("cloudSend.botMove.confirmTitle", { bot: move.name })}</button>}
       {counting !== null && <span role="status" className="me-1 text-[13px] text-ink-secondary">{t("cloudBuy.setup.openingIn", { seconds: counting })}</span>}
       {counting !== null && <button type="button" className={QUIET} onClick={onNotNow}>{t("notice.notNow")}</button>}
       <button type="button" className={PRIMARY} disabled={!ready || busy} onClick={onOpen}>{t("cloudBuy.setup.open", { name })}</button>

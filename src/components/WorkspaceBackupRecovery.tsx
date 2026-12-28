@@ -3,10 +3,17 @@ import { Loader2 } from "lucide-react";
 import { api } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { applyWorkspaceClientState, WORKSPACE_RESTORE_MARKER } from "@/lib/workspace-backup-client";
-import type { WorkspaceBusyReason } from "../../shared/workspace-backup";
+import type { WorkspaceBackupActiveExport, WorkspaceBusyReason } from "../../shared/workspace-backup";
 
 /** `reasons`: what keeps the workspace from being quiet enough for a backup; absent from an older server. */
-export type BackupStatus = { busy: boolean; pendingRestore?: boolean; restarts?: boolean; lastRestoreId?: string; reasons?: WorkspaceBusyReason[] };
+export type BackupStatus = {
+  busy: boolean;
+  pendingRestore?: boolean;
+  restarts?: boolean;
+  lastRestoreId?: string;
+  reasons?: WorkspaceBusyReason[];
+  activeExport?: WorkspaceBackupActiveExport;
+};
 const buttonClass = "cursor-pointer inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-medium text-accent-ink disabled:opacity-40";
 
 /** A renderer reload cannot apply a restore; the owning server must restart. A server that restarts itself (My Cloud)

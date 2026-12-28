@@ -1,3 +1,4 @@
+import { createAdminClient } from "../../packages/mausbot-sdk/src/index.ts";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,12 +6,12 @@ import { z } from "zod";
 
 const boatMock = vi.hoisted(() => ({
   MAX_REMOTE_COMMAND_LENGTH: 100,
-  boatStatus: vi.fn(async () => ({ configured: true, box: { id: "bx_1", state: "running" } })),
-  provisionBoat: vi.fn(async () => ({ id: "bx_1", status: "provisioned" })),
+  boatStatus: vi.fn(async () => ({ configured: true, box: { boxId: "bx_1", state: "running" } })),
+  provisionBoat: vi.fn(async () => ({ boxId: "bx_1", state: "ready", reused: false, joinUrl: "private" })),
   joinBoat: vi.fn(async () => ({ joinUrl: "https://box.example/join" })),
   joinReadyBoat: vi.fn(async () => ({ joinUrl: "https://box.example/ready" })),
   sleepBoat: vi.fn(async () => ({ ok: true })),
-  execOnBoat: vi.fn(async (_cfg: unknown, _id: string, command: string) => ({ stdout: command })),
+  execOnBoat: vi.fn(async (_cfg: unknown, _id: string, command: string) => ({ stdout: command, exitCode: 0 })),
   screenshotBoat: vi.fn(async () => ({ image: "png-bytes" })),
 }));
 
@@ -42,12 +43,12 @@ const servers: Server[] = [];
 
 beforeEach(() => {
   vi.clearAllMocks();
-  boatMock.boatStatus.mockResolvedValue({ configured: true, box: { id: "bx_1", state: "running" } });
-  boatMock.provisionBoat.mockResolvedValue({ id: "bx_1", status: "provisioned" });
+  boatMock.boatStatus.mockResolvedValue({ configured: true, box: { boxId: "bx_1", state: "running" } });
+  boatMock.provisionBoat.mockResolvedValue({ boxId: "bx_1", state: "ready", reused: false, joinUrl: "private" });
   boatMock.joinBoat.mockResolvedValue({ joinUrl: "https://box.example/join" });
   boatMock.joinReadyBoat.mockResolvedValue({ joinUrl: "https://box.example/ready" });
   boatMock.sleepBoat.mockResolvedValue({ ok: true });
-  boatMock.execOnBoat.mockImplementation(async (_cfg, _id, command) => ({ stdout: command }));
+  boatMock.execOnBoat.mockImplementation(async (_cfg, _id, command) => ({ stdout: command, exitCode: 0 }));
   boatMock.screenshotBoat.mockResolvedValue({ image: "png-bytes" });
   vpsMock.vpsComputerStatus.mockResolvedValue({ daemonUp: true, container: "running", desktopReady: true, ready: true });
   vpsMock.vpsComputerAction.mockResolvedValue({ container: "running" });
@@ -126,6 +127,7 @@ async function serve(
       holdKey: (bot) => bot.id,
       takeRefusal: () => null,
       armed: () => false,
+      computerKind: () => "vm",
     },
     computerControl: {
       snapshot: () => ({ held: false, helpReason: null, heldSinceMs: null }),
@@ -183,6 +185,20 @@ const post = (url: string, body: unknown = {}, contentType = "application/json")
   fetch(url, { method: "POST", headers: { "content-type": contentType }, body: JSON.stringify(body) });
 
 describe("bot cloud computer routes", () => {
+  it("runs an approved fixed Boat job through the SDK without forwarding user commands or desktop links", async () => {
+    const { base } = await serve();
+    const { computers } = createAdminClient({ endpoint: new URL(base).origin, local: true });
+    expect(await computers.provisionBoat("bot-1")).toEqual({ boxId: "bx_1", state: "ready", reused: false });
+    const action = computers.boatAction({ botId: "bot-1", command: "run-report", authorize: async () => true });
+    expect(await action.execute({
+      subject: "rep", resource: "case", tenant: "north", installation: "install", step: 0, runId: "run",
+      action: { name: "report", version: "v1", input: { command: "ignored" } },
+      idempotencyKey: "run:0", signal: AbortSignal.timeout(5000),
+    })).toEqual({ outcome: "completed", receipt: "boat:run:0" });
+    expect(boatMock.execOnBoat).toHaveBeenCalledWith(expect.anything(), "bot-1", "run-report");
+    await computers.sleep("bot-1");
+  });
+
   it("passes unrelated paths to later handlers", async () => {
     const { base } = await serve();
     expect(await (await fetch(`${base}/bot-1/computer/recovery`)).json()).toEqual({ passed: true });
@@ -230,6 +246,7 @@ describe("bot cloud computer routes", () => {
         holdKey: (bot) => bot.id,
         takeRefusal: () => null,
         armed: (_auth, _bot, _threadId, _key, target) => target === "local:shared",
+        computerKind: () => "vm",
       },
     });
     expect(await (await fetch(`${base}/bot-1/computer/control`)).json()).toEqual({ held: false, helpReason: null, heldSinceMs: null });
@@ -403,6 +420,7 @@ describe("bot cloud computer routes", () => {
         holdKey: () => "other-bot",
         takeRefusal: () => null,
         armed: () => false,
+        computerKind: () => "vm",
       },
     }, { auth: memberAuth });
     expect((await post(`${crossKey.base}/bot-1/computer/control`, { action: "take" })).status).toBe(403);

@@ -102,7 +102,7 @@ function install(target: Record<string, unknown> = {}, extra: Record<string, unk
   const log = (name: string) => (existsSync(join(fake, `${name}.log`)) ? readFileSync(join(fake, `${name}.log`), "utf8").trim().split("\n") : []);
   const copies = () => readdirSync(join(fake, "volumes")).filter((name) => name.includes("-before-update-")).sort();
   return {
-    data, run, log, copies, fake,
+    data, run, log, copies, fake, home,
     state: () => JSON.parse(readFileSync(join(fake, "state.json"), "utf8")),
     env: () => readFileSync(join(home, ".env"), "utf8"),
     unit: () => readFileSync(unit, "utf8"),
@@ -123,7 +123,7 @@ describe.skipIf(!posix)("deploy/update.sh on a Podman install", () => {
       "Waiting for it to answer and to be able to start bots…",
       "Updated from 0.1.150 to 0.1.151.",
       `The data from before the update is kept in the Podman volume ${box.copies()[0]} until the next update.`,
-      "To go back to it: ./update.sh --rollback",
+      `To go back to it: ${box.home}/update.sh --rollback`,
     ]);
     expect(box.env()).toBe(`OMB_IMAGE=${NEW.refs[0]}\n`);
     expect(box.unit()).toBe(unitText(NEW.refs[0]!));
@@ -193,7 +193,7 @@ describe.skipIf(!posix)("deploy/update.sh on a Podman install", () => {
     writeFileSync(join(stuck.fake, "stop-fails-on-new"), "");
     const kept = stuck.run([], { OMB_UPDATE_WAIT_S: "2" });
     expect(kept.status).toBe(2);
-    expect(kept.said.at(-1)).toContain("run ./update.sh --rollback again once systemctl --user stop openmausbot works.");
+    expect(kept.said.at(-1)).toContain(`run ${stuck.home}/update.sh --rollback again once systemctl --user stop openmausbot works.`);
   });
 
   it("says when the user's services stop at logout (linger off), and goes on", () => {

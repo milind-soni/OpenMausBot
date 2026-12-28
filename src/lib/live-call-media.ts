@@ -12,6 +12,7 @@ import { callVoice } from "./live-call-voice";
 import { spokenReplyStream } from "./spoken-reply-stream";
 import { listenLiveFrames } from "./live-events";
 import { t } from "./i18n";
+import { chosenMicrophoneMissing, openMicrophone } from "./microphone";
 
 export type LiveMediaPhase = "idle" | "starting" | "live" | "ending" | "ended" | "failed";
 
@@ -214,7 +215,7 @@ export async function startLiveCall(target: { botId: string; threadId: string; p
   startCall(target.botId);
   try {
     if (target.provider === "fish" || target.provider === "gemini" || target.provider === "elevenlabs") return await startFishCall(target, mine);
-    const stream = await deps.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const stream = await openMicrophone((audio) => deps.getUserMedia({ audio }));
     if (mine !== generation) return void stream.getTracks().forEach((track) => track.stop());
     microphone = stream;
     for (const track of stream.getAudioTracks()) track.enabled = !state.muted;
@@ -289,6 +290,7 @@ export async function startLiveCall(target: { botId: string; threadId: string; p
     if (body?.needsKey) return set({ ...IDLE, needsKey: true, ...where });
     if (body?.activeCall) return set({ ...IDLE, phase: "failed", ...where, busyWith: body.activeCall, notice: busyText(body.activeCall) });
     const failed = { ...IDLE, phase: "failed" as const, ...where };
+    if (chosenMicrophoneMissing(error)) return set({ ...failed, notice: t("voice.microphone.missing"), action: "retry" });
     if (error instanceof DOMException && error.name === "NotFoundError") return set({ ...failed, notice: t("call.live.micMissing"), action: "retry" });
     if ((error instanceof DOMException && error.name === "NotAllowedError") || isFishMicDenied(error)) {
       const pageMic = await deps.pageMicrophone();
@@ -355,6 +357,8 @@ async function startFishCall(target: { botId: string; threadId: string; provider
   const call = transport.type === "gemini" ? new FishCall(transport, hooks, deps.startGemini)
     : transport.type === "elevenlabs" ? new FishCall(transport, hooks, deps.startElevenLabs) : new FishCall(transport, hooks, deps.startFish);
   fishCall = call;
+  // A mute made while the session was being set up reaches the call before it opens the microphone.
+  if (state.muted) call.setMuted(true);
   if (transport.type === "gemini" && transport.verbatim) {
     callVoice.start({ botId: target.botId, threadId: target.threadId, ...wish }, {
       speaking: (on) => call.voiceSpeaking(on),
@@ -367,7 +371,6 @@ async function startFishCall(target: { botId: string; threadId: string; provider
   // Started only now: the SDK's start includes the microphone prompt, which may take the person a while.
   await call.start();
   if (mine !== generation) return;
-  if (state.muted) call.setMuted(true);
   if (!fishConnected) {
     connectTimer = setTimeout(() => {
       if (mine === generation) void dropped(t("call.live.droppedNoAudio"));

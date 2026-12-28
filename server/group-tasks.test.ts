@@ -117,6 +117,7 @@ describe("channel tasks", () => {
     const rename = async (from: typeof chief) => {
       let status = 0;
       const route = createInternalThreadRoutes({
+    roomFeedsBot: () => true,
         store, coordinator: {} as never, from, fromThreadId: threadId, ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
         threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({ title: "Launch plan · waiting on design" }),
       });
@@ -274,6 +275,7 @@ describe("channel tasks", () => {
     expect(store.group(channel.id)!.threadId).toBe(d.threadId);
     expect(events.filter((e) => e.type === "group")).toHaveLength(1);
     expect(events.filter((e) => e.type === "thread.deleted").map((e) => e.threadId)).toEqual([b.threadId, c.threadId]);
+    expect(events.filter((e) => e.type === "threads.deleted")).toEqual([{ type: "threads.deleted", threadIds: [b.threadId, c.threadId] }]);
   });
 
   it("deleteGroupTasks moves the active conversation to a survivor and refuses to delete every task", async () => {

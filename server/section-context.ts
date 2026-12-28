@@ -25,7 +25,7 @@ import {
 import { isMausColor, type MausColor } from "../shared/wire.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { renamePublishedTeam } from "./published-teams.ts";
+import { readPublishedTeam, renamePublishedTeam, restorePublishedTeam } from "./published-teams.ts";
 import { teamCoordinationRules } from "./team-coordination-rules.ts";
 
 export const SECTION_CONTEXT_MAX_BYTES = 24_000;
@@ -34,6 +34,25 @@ export const SECTION_CONTEXTS_FILE = join(DATA_DIR, "section-contexts.json");
 export interface SectionContextRecord {
   text: string;
   updatedAt: number;
+}
+
+/** Server-only snapshot of a deleted department's metadata, stable memory identity, and pause state for Undo. */
+export interface DeletedDepartmentSnapshot {
+  name: string;
+  memoryKey?: string;
+  context?: { text: string; updatedAt: number };
+  members?: DepartmentPerson[];
+  defaults?: DepartmentBotDefaults;
+  color?: MausColor;
+  noteReview?: true;
+  coordinationLinks?: Array<[string, string]>;
+  publishedTeam?: {
+    packageId: string;
+    lastRelease: string;
+    keys: { bots: Record<string, string>; rooms: Record<string, string>; routines: Record<string, string> };
+  };
+  /** True when the department was paused before deletion (bot-holds.ts). */
+  paused?: true;
 }
 
 interface SectionContextFile {
@@ -52,6 +71,8 @@ interface SectionContextFile {
   defaults?: Record<string, DepartmentBotDefaults>;
   /** Each coloured department's colour, a bot palette name (keyed by department name). */
   colors?: Record<string, MausColor>;
+  /** Departments, by their stable memory key, whose bot notes wait for a person before they are shared. */
+  noteReview?: Record<string, true>;
   /** The team deleted its "Everyone" room; cleared when it is opened again. */
   everyoneRemoved?: true;
 }
@@ -91,6 +112,7 @@ const sectionContextFileSchema = z.object({
   defaults: z.record(z.string(), departmentBotDefaultsSchema).optional(),
   // Any string loads: a colour this build does not know is dropped below, not a reason to refuse the whole file.
   colors: z.record(z.string(), z.string()).optional(),
+  noteReview: z.record(z.string(), z.literal(true)).optional(),
   everyoneRemoved: z.literal(true).optional(),
   contexts: z.record(
     z.string(),
@@ -165,9 +187,12 @@ function loadFile(forWrite = false): SectionContextFile {
     ].map(sectionContextKey).filter(Boolean))];
     const colors: Record<string, MausColor> = Object.create(null);
     for (const [name, color] of Object.entries(candidate.data.colors ?? {})) if (sections.includes(name) && isMausColor(color)) colors[name] = color;
+    const noteReview: Record<string, true> = Object.create(null);
+    for (const [key, on] of Object.entries(candidate.data.noteReview ?? {})) if (on === true) noteReview[key] = true;
     const data: SectionContextFile = {
       version: 1,
       memoryKeys,
+      ...(Object.keys(noteReview).length > 0 ? { noteReview } : {}),
       ...(candidate.data.ordered ? { ordered: true } : {}),
       ...(Object.keys(members).length > 0 ? { members } : {}),
       ...(coordination ? { coordination } : {}),
@@ -217,6 +242,23 @@ export function ensureSectionMemoryKey(section?: string | null): string {
   }
   return data.memoryKeys[name] ?? name;
 }
+/** Whether bot notes for this department wait for a person before they are shared. */
+export function readNoteReview(section?: string | null): boolean {
+  return loadFile(true).noteReview?.[sectionMemoryKey(section)] === true;
+}
+
+export function writeNoteReview(section: string | null | undefined, on: boolean): boolean {
+  const key = ensureSectionMemoryKey(section);
+  const data = loadFile(true);
+  const noteReview: Record<string, true> = Object.assign(Object.create(null), data.noteReview ?? {});
+  if (on) noteReview[key] = true;
+  else delete noteReview[key];
+  if (Object.keys(noteReview).length > 0) data.noteReview = noteReview;
+  else delete data.noteReview;
+  saveFile(data);
+  return on;
+}
+
 /** Registers any of `names` that are not departments yet; the ones it added. */
 export function ensureSections(names: (string | undefined)[]): string[] {
   const data = loadFile(true);
@@ -292,6 +334,100 @@ export function changeEmptySection(name: string, nextName: string | null): void 
   } catch (error) {
     console.warn(`[teams] Could not move the shared-package record for this team: ${(error as Error).message}`);
   }
+}
+
+/** Captures a department's full metadata and stable memory identity before deletion so Undo can restore it faithfully. */
+export function snapshotSection(section: string | null | undefined): DeletedDepartmentSnapshot | null {
+  const key = sectionContextKey(section);
+  if (!key) return null;
+  const data = loadFile(true);
+  if (!data.sections.includes(key)) return null;
+  const memoryKey = data.memoryKeys[key] ?? key;
+  const context = data.contexts[key] ? { ...data.contexts[key] } : undefined;
+  const members = data.members?.[key]?.length ? structuredClone(data.members[key]) : undefined;
+  const defaults = data.defaults?.[key] ? structuredClone(data.defaults[key]) : undefined;
+  const color = data.colors?.[key];
+  const noteReview = data.noteReview?.[memoryKey] === true ? true as const : undefined;
+  const coordinationLinks = data.coordination?.links?.filter(([left, right]) => left === key || right === key)
+    .map(([left, right]) => [left, right] as [string, string]);
+  const publishedTeam = readPublishedTeam(key) ?? undefined;
+  return {
+    name: key,
+    ...(memoryKey ? { memoryKey } : {}),
+    ...(context ? { context } : {}),
+    ...(members ? { members } : {}),
+    ...(defaults ? { defaults } : {}),
+    ...(color ? { color } : {}),
+    ...(noteReview ? { noteReview } : {}),
+    ...(coordinationLinks?.length ? { coordinationLinks } : {}),
+    ...(publishedTeam ? { publishedTeam } : {}),
+  };
+}
+
+/** Restores previously snapshotted departments (identity, instructions, members, defaults, color, noteReview, links, package key). */
+export function restoreSections(snapshots: readonly DeletedDepartmentSnapshot[]): string[] {
+  const data = loadFile(true);
+  const restored: Array<{ key: string; snapshot: DeletedDepartmentSnapshot }> = [];
+  for (const snapshot of snapshots) {
+    const key = sectionContextKey(snapshot.name);
+    if (!key || data.sections.includes(key)) continue;
+    data.sections.push(key);
+    const memoryKey = snapshot.memoryKey?.trim() || `team:${randomUUID()}`;
+    data.memoryKeys[key] = memoryKey;
+    if (snapshot.context && Buffer.byteLength(snapshot.context.text, "utf8") <= SECTION_CONTEXT_MAX_BYTES) {
+      data.contexts[key] = { text: snapshot.context.text, updatedAt: snapshot.context.updatedAt };
+    }
+    if (snapshot.members?.length) {
+      const cleaned = normalizeDepartmentPeople(snapshot.members);
+      if (cleaned.length) {
+        data.members ??= Object.create(null);
+        data.members![key] = cleaned;
+      }
+    }
+    if (snapshot.defaults) {
+      const cleaned = normalizeDepartmentBotDefaults(snapshot.defaults);
+      if (cleaned) {
+        data.defaults ??= Object.create(null);
+        data.defaults![key] = cleaned;
+      }
+    }
+    if (snapshot.color && isMausColor(snapshot.color)) {
+      data.colors ??= Object.create(null);
+      data.colors![key] = snapshot.color;
+    }
+    if (snapshot.noteReview === true) {
+      data.noteReview ??= Object.create(null);
+      data.noteReview![memoryKey] = true;
+    }
+    restored.push({ key, snapshot });
+  }
+  if (!restored.length) return [];
+  const sectionSet = new Set(data.sections);
+  const restoredLinks: Array<[string, string]> = [];
+  for (const { snapshot } of restored) {
+    for (const [left, right] of snapshot.coordinationLinks ?? []) {
+      if ((left === "" || sectionSet.has(left)) && (right === "" || sectionSet.has(right))) {
+        restoredLinks.push([left, right]);
+      }
+    }
+  }
+  if (restoredLinks.length) {
+    const base = data.coordination ?? DEFAULT_DEPARTMENT_COORDINATION;
+    data.coordination = normalizeDepartmentCoordination({
+      ...base,
+      links: [...(base.links ?? []), ...restoredLinks],
+    });
+  }
+  saveFile(data);
+  for (const { key, snapshot } of restored) {
+    if (!snapshot.publishedTeam) continue;
+    try {
+      restorePublishedTeam(key, snapshot.publishedTeam);
+    } catch (error) {
+      console.warn(`[teams] Could not restore the shared-package record for this team: ${(error as Error).message}`);
+    }
+  }
+  return restored.map((entry) => entry.key);
 }
 
 export function readSectionContext(section?: string | null): SectionContextRecord | null {

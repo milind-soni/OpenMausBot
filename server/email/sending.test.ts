@@ -4,7 +4,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import SMTPConnection from "nodemailer/lib/smtp-connection";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { startFakeSmtp, testCertificate, trustTestCertificate, type FakeSmtp, type FakeSmtpOptions } from "../testing/fake-smtp.ts";
 import { testSending, type EmailGuard } from "./client.ts";
@@ -84,10 +85,21 @@ describe.skipIf(!certificate)("an outgoing server, over the wire", () => {
 
   it("STARTTLS on a port that starts in TLS: the greeting never comes, and that is said as the mix-up too", async () => {
     const smtp = await fake({ security: "tls" });
-    await expect(testSending({ username: ADDRESS, password: PASSWORD }, { host: HOST, port: smtp.port, secure: false }, guard))
-      .rejects.toMatchObject({ fault: "wrong-security", message: expect.stringContaining("expects SSL/TLS from the first byte") });
+    // It waits ten seconds for a greeting. None ever comes, so a tenth of one ends the same.
+    const { connect } = SMTPConnection.prototype;
+    const waits: unknown[] = [];
+    const shortened = vi.spyOn(SMTPConnection.prototype, "connect").mockImplementation(function (this: SMTPConnection, done) {
+      waits.push(this.options.greetingTimeout);
+      this.options.greetingTimeout = 100;
+      connect.call(this, done);
+    });
+    try {
+      await expect(testSending({ username: ADDRESS, password: PASSWORD }, { host: HOST, port: smtp.port, secure: false }, guard))
+        .rejects.toMatchObject({ fault: "wrong-security", message: expect.stringContaining("expects SSL/TLS from the first byte") });
+    } finally { shortened.mockRestore(); }
+    expect(waits).toEqual([10_000]);
     expect(smtp.signIns).toEqual([]);
-  }, 30_000);
+  }, 20_000);
 });
 
 describe.skipIf(!certificate)("connecting, checking and sending through the fake", () => {

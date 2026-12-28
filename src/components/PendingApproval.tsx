@@ -1,4 +1,5 @@
 import { memo, useState, type ReactNode } from "react";
+import { useTeamShell } from "@/lib/team-shell";
 import { useStoreDispatch } from "@/state/store-select";
 import { ChevronDown, Monitor, Send, ShieldCheck, TriangleAlert } from "lucide-react";
 import { type Bot, type Message } from "@/state/store";
@@ -8,11 +9,12 @@ import type { LocaleKey } from "@/locales";
 import { SkillRequestPreview } from "@/components/SkillRequestPreview";
 import { SkillBatchPreview } from "@/components/SkillBatchPreview";
 import { titledCard, titledCardAction, toolLabel } from "./ApprovalCard";
-import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskHeader, AskKickerRow, askPrimary, type Asker } from "./AskCard";
+import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskError, AskHeader, AskKickerRow, returnFocusToComposer, useAnswerFailed, useAskerPaused, useAskPrimary, type Asker } from "./AskCard";
 import { approvalDetailText, outboundSummary } from "@/lib/approval-summary";
 import { reviewedSkillSha256 } from "../../shared/skill-request";
 import { awaitsScriptApproval } from "../../shared/routine-request";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { TOUCH_SCREEN } from "@/lib/use-media-query";
 import { useInboxOrigin } from "./InboxLine";
 import { yourComputerAsk } from "@/lib/your-computer";
 import { computerAskWords } from "@/lib/computer-ask";
@@ -30,6 +32,7 @@ export interface Pending {
   tool: string;
   allowKey?: string;
   allowSession?: boolean;
+  allowTurn?: boolean;
   commandAllowlist?: { command: string; cwd: string; providerInstanceId: string };
   detail: string;
   held?: string;
@@ -61,6 +64,7 @@ export function pendingApprovals(messages: Message[]): Pending[] {
       tool: m.card!.tool!,
       allowKey: m.card!.allowKey,
       allowSession: m.card!.allowSession,
+      allowTurn: m.card!.allowTurn,
       commandAllowlist: m.card!.commandAllowlist,
       detail: approvalDetailText(m.card!),
       held: m.card!.held,
@@ -186,6 +190,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
   const skill = pending.message.card?.skillRequest;
   const batch = pending.message.card?.skillBatch;
   const placeCard = Boolean(pending.message.card?.computerAsk);
+  const plain = useTeamShell() && !placeCard && !pending.message.inbox?.origin;
   return (
     <div
       role="region"
@@ -203,8 +208,13 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
     >
       <div className="flex min-w-0 items-center gap-2" aria-live="polite">
         <div className="min-w-0 flex-1">
-          {!placeCard && <h3 data-approval-title className="mb-1 text-[14px] font-medium leading-5 text-ink">{t("approval.required")}</h3>}
-          {placeCard ? <AskKickerRow kicker={{ icon: <Monitor />, label: line }} /> : asker ? pending.message.inbox?.origin ? <CopyHeader message={pending.message} asker={asker} line={line} /> : <AskHeader asker={asker} line={line} /> : (
+          {plain ? (
+            <>
+              {asker && !line.includes(asker.name) && <div className="mb-1.5"><AskHeader asker={asker} line={asker.name} /></div>}
+              <h3 data-approval-title className="break-words text-[15px] font-medium leading-[22px] text-ink">{line}</h3>
+            </>
+          ) : !placeCard && <h3 data-approval-title className="mb-1 text-[14px] font-medium leading-5 text-ink">{t("approval.required")}</h3>}
+          {placeCard ? <AskKickerRow kicker={{ icon: <Monitor />, label: line }} /> : plain ? null : asker ? pending.message.inbox?.origin ? <CopyHeader message={pending.message} asker={asker} line={line} /> : <AskHeader asker={asker} line={line} /> : (
             <div className="flex items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary">
               <ShieldCheck size={15} className="shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">{line}</span>
             </div>
@@ -229,7 +239,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
           </button>
         )}
       </div>
-      {summary && <p dir="auto" className={cn("break-words text-[15px] leading-[22px] text-ink", placeCard ? "mt-2 font-semibold" : "mt-1.5 font-medium")}>{summary}</p>}
+      {summary && <p dir="auto" className={cn("break-words", plain ? "mt-0.5 text-[14px] leading-5 text-ink-secondary" : cn("text-[15px] leading-[22px] text-ink", placeCard ? "mt-2 font-semibold" : "mt-1.5 font-medium"))}>{summary}</p>}
       {pending.message.card?.lendingLift?.memoryToken && (
         <p className="mt-2 break-words text-[13px] leading-[18px] text-ink-secondary">
           {t("approval.lendingLift.why")}{" "}
@@ -243,7 +253,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
           <Send size={13} aria-hidden="true" className="shrink-0" />
           <span className="min-w-0 break-words" title={appTool ? undefined : heldNote}>{appTool
             ? t(outbound.opaque ? "approval.alwaysCode" : "approval.alwaysFile", { tool: appTool })
-            : t("approval.compact.maySend")}</span>
+            : t(pending.heldCode === "approval.held.fileLink" ? "approval.fileOnce" : "approval.compact.maySend")}</span>
         </p>
       ) : (
         <p className="mt-2 flex items-start gap-1.5 text-[13px] leading-[18px] text-warning">
@@ -251,7 +261,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
           <span>{heldNote}</span>
         </p>
       ))}
-      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">{actions}</div>
+      <div data-ask-actions="" className="mt-3 flex flex-wrap items-center justify-end gap-2">{actions}</div>
       <div id={detailsId} hidden={!open} className="mt-3 space-y-2">
         {hidden && (
           <pre tabIndex={0} aria-label={t("approval.aria.reviewDetails")}
@@ -285,6 +295,7 @@ export function PendingApprovalActions({
 }) {
   const dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
+  const allow = useAskPrimary(bot?.color), shell = useTeamShell(), paused = useAskerPaused(threadId, bot);
   const isRoutineRequest = isRoutineApproval(pending);
   const isSkillRequest = isSkillApproval(pending);
   const isProfileRequest = isProfileApproval(pending);
@@ -300,11 +311,13 @@ export function PendingApprovalActions({
     return sha256 ? [[item.stagedId, sha256]] : [];
   })) : undefined;
   // One answer per request: every answer is off from the click until the card settles, and back on if sending failed.
-  const [sent, setSent] = useState<string>();
+  const [sent, setSent] = useState<string>(), [failed, setFailed] = useState<{ requestId: string; why: string }>(), answerFailed = useAnswerFailed();
   const sending = sent === pending.requestId;
-  const decide = (behavior: "allow" | "deny", always = false, rememberCommand = false) => {
+  const decide = (behavior: "allow" | "deny", always = false, rememberCommand = false, allowTurn = false) => {
     if (sending) return;
     setSent(pending.requestId);
+    setFailed(undefined);
+    if (shell && !window.matchMedia?.(TOUCH_SCREEN).matches) returnFocusToComposer();
     dispatch({
       type: "decideRequest",
       threadId,
@@ -319,19 +332,25 @@ export function PendingApprovalActions({
       alwaysAllow: always && bot && pending.allowKey ? { botId: bot.id, key: pending.allowKey } : undefined,
       always: always && !pending.allowKey && pending.allowSession ? true : undefined,
       rememberCommand: rememberCommand || undefined,
-      onError: () => setSent(undefined),
+      allowTurn: allowTurn && behavior === "allow" && pending.allowTurn ? true : undefined,
+      onError: (reason) => {
+        setSent(undefined);
+        if (shell) setFailed({ requestId: pending.requestId, why: answerFailed(reason) });
+      },
     });
   };
 
-  const allow = askPrimary(bot?.color);
+  if (paused) return null;
   const marked = (action: string) => (tag ? { [`data-${tag}-action`]: action } : {});
   const showPrimary = part !== "more";
   const showMore = part !== "primary";
+  const why = failed?.requestId === pending.requestId && <AskError key="failed" className="me-auto mt-0">{failed.why}</AskError>;
   const turnOn = computerAskWords(pending.message.card, bot?.name ?? t("approval.someone"));
   if (turnOn) {
     if (!showPrimary) return null;
     return (
       <>
+        {why}
         {turnOn.getApp && (
           <a key="get" {...marked("get-app")} href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" className={ASK_SECONDARY_BUTTON}>{turnOn.getApp}</a>
         )}
@@ -355,12 +374,30 @@ export function PendingApprovalActions({
           // Nothing is saved for this one: it lasts while the AI's session does, and the button says so.
           ? { label: t("approval.action.allowSession"), name: t("approval.action.allowSession"), hint: t("approval.action.alwaysAllowSessionHint"), run: () => decide("allow", true) }
           : null;
+  const allowTurn = !durableRequest && !(appGrant && !ownerOrAdmin) && pending.allowTurn
+    ? { label: t("approval.action.allowTurn"), name: t("approval.action.allowTurn"), hint: t("approval.action.allowTurnHint"), run: () => decide("allow", false, false, true) }
+    : null;
   const more = showMore && !durableRequest ? [
     <button key="cancel" type="button" onClick={onCancelTurn} className={ASK_QUIET_ANSWER}>
       {t("approval.action.cancelTurn")}
     </button>,
   ] : [];
   const primary = showPrimary ? [
+    why,
+    allowTurn && (
+      <button
+        key="allow-turn"
+        {...marked("allow-turn")}
+        type="button"
+        onClick={allowTurn.run}
+        disabled={sending}
+        aria-label={allowTurn.name}
+        title={shell ? undefined : allowTurn.hint}
+        className={ASK_QUIET_ANSWER}
+      >
+        {allowTurn.label}
+      </button>
+    ),
     always && (
       <button
         key="always"
@@ -368,41 +405,41 @@ export function PendingApprovalActions({
         onClick={always.run}
         disabled={sending}
         aria-label={always.name}
-        title={always.hint}
+        title={shell ? undefined : always.hint}
         className={ASK_QUIET_ANSWER}
       >
         {always.label}
       </button>
     ),
-    <button
-      key="deny"
-      {...marked("deny")}
-      type="button"
-      onClick={() => decide("deny")}
-      disabled={sending}
-      autoFocus={titled}
-      className={ASK_SECONDARY_BUTTON}
-    >
-      {pending.message.card?.lendingLift ? pending.message.card.options[1] : isRoutineRequest || isProfileRequest || titled ? t("approval.action.cancel") : t("approval.action.deny")}
-    </button>,
-    <button
-      key="allow"
-      {...marked("allow")}
-      type="button"
-      onClick={() => decide("allow")}
-      disabled={sending || (batch ? batch.items.some((item) => item.status === "pending" && !reviewedSkillSha256(item)) : isSkillRequest && !reviewedSha256)}
-      aria-busy={sending || undefined}
-      className={allow.className}
-      style={allow.style}
-    >
-      {titled && pending.message.card ? titledCardAction(pending.message.card) : batch ? t("approval.action.confirm") : isSkillRequest
-        ? pending.message.card?.skillRequest?.action === "update"
-          ? t("approval.action.update")
-          : t("approval.action.enable")
-        : isRoutineRequest || isProfileRequest
-          ? t("approval.action.confirm")
-          : t("approval.action.allowOnce")}
-    </button>,
+    <div key="answer" className={shell ? "flex shrink-0 items-center gap-2" : "contents"}>
+      <button
+        {...marked("deny")}
+        type="button"
+        onClick={() => decide("deny")}
+        disabled={sending}
+        autoFocus={titled}
+        className={ASK_SECONDARY_BUTTON}
+      >
+        {pending.message.card?.lendingLift ? pending.message.card.options[1] : isRoutineRequest || isProfileRequest || titled ? t("approval.action.cancel") : t("approval.action.deny")}
+      </button>
+      <button
+        {...marked("allow")}
+        type="button"
+        onClick={() => decide("allow")}
+        disabled={sending || (batch ? batch.items.some((item) => item.status === "pending" && !reviewedSkillSha256(item)) : isSkillRequest && !reviewedSha256)}
+        aria-busy={sending || undefined}
+        className={allow.className}
+        style={allow.style}
+      >
+        {titled && pending.message.card ? titledCardAction(pending.message.card) : batch ? t("approval.action.confirm") : isSkillRequest
+          ? pending.message.card?.skillRequest?.action === "update"
+            ? t("approval.action.update")
+            : t("approval.action.enable")
+          : isRoutineRequest || isProfileRequest
+            ? t("approval.action.confirm")
+            : t("approval.action.allowOnce")}
+      </button>
+    </div>,
   ].filter(Boolean) : [];
   if (part === "primary") return <>{primary}</>;
   if (part === "more") return more.length ? <div className="flex flex-wrap items-center gap-2">{more}</div> : null;

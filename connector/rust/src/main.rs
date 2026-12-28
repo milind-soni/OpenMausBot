@@ -65,31 +65,60 @@ fn default_config_path() -> PathBuf {
 }
 
 fn write_config_0600(path: &Path, config: &ConnectorConfig) -> Result<(), String> {
+    use std::io::Write;
     let json = serde_json::to_string_pretty(config)
         .map_err(|e| format!("Failed to serialize config: {e}"))?;
     let payload = format!("{json}\n");
+    // A new file beside the target holds the secret from the start (0600 on Unix), then replaces the path in one rename:
+    // an older file's mode never covers the secret, and a link at the path is replaced, not written through.
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("network-connector.json");
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut tmp = None;
+    for attempt in 0..16 {
+        let candidate = dir.join(format!(".{name}.{}.{attempt}.tmp", process::id()));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&candidate) {
+            Ok(file) => {
+                tmp = Some((candidate, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Failed to write {}: {e}", path.display())),
+        }
+    }
+    let Some((tmp_path, mut file)) = tmp else {
+        return Err(format!(
+            "Failed to write {}: no temporary file could be made",
+            path.display()
+        ));
+    };
+    let written = (|| -> std::io::Result<()> {
+        file.write_all(payload.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp_path, path)
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to write {}: {e}", path.display()));
+    }
     #[cfg(unix)]
     {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-        f.write_all(payload.as_bytes())
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-        // `mode` applies only to a new file: one that was already there is narrowed too, since
-        // it now holds the secret.
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))
             .map_err(|e| format!("Failed to restrict {}: {e}", path.display()))?;
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, payload).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
     }
     Ok(())
 }
@@ -213,6 +242,37 @@ mod tests {
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         let saved = fs::read_to_string(&path).unwrap();
         fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(mode, 0o600);
+        assert!(saved.contains("fresh-secret"));
+    }
+
+    #[test]
+    fn replaces_a_link_at_the_config_path_without_writing_through_it() {
+        use std::os::unix::fs::symlink;
+        let dir = env::temp_dir().join(format!("omb-connector-link-{}", process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("victim.txt");
+        fs::write(&victim, "untouched").unwrap();
+        let path = dir.join("network-connector.json");
+        symlink(&victim, &path).unwrap();
+        let config = ConnectorConfig {
+            cloud: "https://cloud.example".into(),
+            id: "nc_aaaaaaaaaaaa".into(),
+            secret: "fresh-secret".into(),
+            name: "Head office".into(),
+            allow: vec![],
+        };
+        write_config_0600(&path, &config).unwrap();
+        let link_meta = fs::symlink_metadata(&path).unwrap();
+        let victim_text = fs::read_to_string(&victim).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        let mode = link_meta.permissions().mode() & 0o777;
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            link_meta.file_type().is_file(),
+            "the link is replaced by a regular file"
+        );
+        assert_eq!(victim_text, "untouched");
         assert_eq!(mode, 0o600);
         assert!(saved.contains("fresh-secret"));
     }

@@ -111,7 +111,7 @@ describe("an automation's line in the chat", () => {
 
       dispatch.mockClear();
       flushSync(() => button(t("chat.automation.openLogs")).click());
-      expect(dispatch).toHaveBeenCalledWith({ type: "showRoutines", section: "logs", botId: "pepper" });
+      expect(dispatch).toHaveBeenCalledWith({ type: "showRoutines", section: "history", botId: "pepper" });
       expect(trigger.getAttribute("aria-expanded")).toBe("false");
       flushSync(() => trigger.click());
       expect(trigger.getAttribute("aria-expanded")).toBe("true");

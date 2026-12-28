@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { CONTINUATION_HEADER, USER_MESSAGE_HEADER } from "../turn-context.ts";
 import { waitForExit } from "./cleanup.ts";
+import { jsonLines } from "./json-lines.ts";
 
 type AgentsIntegration = { command: string; args: string[]; env: Record<string, string> };
 
@@ -152,12 +153,12 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   const system = volatileNote && typeof launchSystem === "string" ? `${launchSystem}\n\n${volatileNote}` : launchSystem;
   // Claude snapshots the launch-time system prompt; later instructions arrive in the user message.
   const turnContext = `${system}\n${JSON.stringify(prompt)}`;
-  const resumed = turnContext.includes("Your downstream room requests have settled.");
+  const resumed = /Your downstream room requests have settled\.|A background result is ready to review\.|The remaining background results are ready to review\./.test(turnContext);
   // `byPrompt` [{ promptIncludes, plan }] picks a plan by what the turn was sent; first match wins.
   const botPlan = JSON.parse(readFileSync(planPath, "utf8"))[botId] ?? {};
   const basePlan = (botPlan.byPrompt as Array<{ promptIncludes: string; plan: any }> | undefined)
     ?.find(rule => turnContext.includes(rule.promptIncludes))?.plan ?? botPlan;
-  const previous = existsSync(`${planPath}.evidence.jsonl`) ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+  const previous = jsonLines(`${planPath}.evidence.jsonl`);
   const turnIndex = previous.filter(p => p.botId === botId).length;
   // `script`: an unscripted turn fails loudly, and one-shot entries win over `repeat` ones.
   const script = botPlan.script as ScriptEntry[] | undefined;

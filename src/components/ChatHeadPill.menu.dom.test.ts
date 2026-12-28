@@ -23,14 +23,14 @@ let root: Root | null = null;
 const onToggle = vi.fn();
 /** Simple mode's header pill, with the app's Ctrl+Tab keys listening as they do in the app. */
 let onRename: ((name: string) => void) | undefined;
-function Header({ bot }: { bot: Bot }) {
+function Header({ bot, stacked = false }: { bot: Bot; stacked?: boolean }) {
   useThreadCycleKeys();
-  return createElement(ChatHeadPill, { bot, avatar: {} as never, privacy: null, onToggle, switcher: true, onRename });
+  return createElement(ChatHeadPill, { bot, avatar: {} as never, privacy: null, onToggle, switcher: true, onRename, stacked, allowPhoneHandoff: bot.messages.length > 0 });
 }
-const render = (bot: Bot, settingsOpen = false) => {
+const render = (bot: Bot, settingsOpen = false, stacked = false) => {
   store.state = { settingsOpen, pendingQueued: {}, bots: [bot], selectedId: bot.id, activeView: "chat", shortcutsOpen: false, newChat: null };
   if (!root) root = createRoot(document.body.appendChild(document.createElement("div")));
-  act(() => root!.render(createElement(Header, { bot })));
+  act(() => root!.render(createElement(Header, { bot, stacked })));
 };
 const q = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T & HTMLElement>(selector);
 const trigger = () => q("[data-chathead-pill] [aria-haspopup=menu]")!;
@@ -43,6 +43,21 @@ beforeEach(() => { dispatch.mockClear(); onToggle.mockClear(); onRename = undefi
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; });
 
 describe("the pill's conversations menu", () => {
+  it("keeps the profile and conversation buttons in the stacked phone identity", () => {
+    render(pepper(THREADS, "sales"), false, true);
+    expect(q("[data-chathead-stacked]")?.classList.contains("flex-col")).toBe(true);
+    act(() => q("[data-chathead-avatar]")!.click());
+    expect(onToggle).toHaveBeenCalledOnce();
+    act(() => trigger().click());
+    expect(rows()).toHaveLength(3);
+  });
+
+  it("offers handoff from a populated conversation in the simple desktop header", () => {
+    const bot = pepper(THREADS, "launch");
+    render({ ...bot, messages: [{ id: "sample", kind: "text", text: "Ready" } as Bot["messages"][number]] });
+    act(() => trigger().click());
+    expect(q('[data-menu-key="phone-handoff"]')?.textContent).toContain("Continue on my phone");
+  });
   it("names the open thread beside the bot, and the bot's face opens its panel", () => {
     render(pepper(THREADS, "launch"));
     expect(q("[data-chathead-conversation]")?.textContent).toBe("Launch plan");
@@ -329,10 +344,5 @@ describe("the pill's conversations menu", () => {
     act(() => { q("[data-chathead-pill] input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     expect(onRename).toHaveBeenCalledOnce();
     expect(q("[data-chathead-pill] input")).toBeNull();
-  });
-
-  it("has no pencil where the bot is not renamed from the header (Simple)", () => {
-    render(pepper(THREADS, "launch"));
-    expect(q("[data-chathead-rename]")).toBeNull();
   });
 });

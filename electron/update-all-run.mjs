@@ -62,7 +62,7 @@ function serverClient(origin, fetchImpl, timeoutMs) {
         const response = await send(HOLD, { method: release ? "DELETE" : "POST", body: JSON.stringify({ by: "update-all" }), headers: { "content-type": "application/json" } });
         if (response.status === 404 || response.status === 405) return { unsupported: true };
         const body = await readJson(response);
-        if (response.ok && typeof body?.held === "boolean") return { held: body.held };
+        if (response.ok && typeof body?.held === "boolean") return { held: body.held, until: body.until };
         if (response.status === 409 && typeof body?.busy === "number") return { busy: body.busy };
         if (response.status === 409 && typeof body?.heldBy === "string") return { heldBy: body.heldBy };
         return null;
@@ -288,7 +288,7 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
     return typeof status?.activeTurns === "number" ? status.activeTurns : null;
   }
 
-  /** True only once `origin` confirms no chat answers there and holds its restart, so no new chat starts before it; false
+  /** The hold once `origin` confirms no chat answers there and holds its restart, so no new chat starts before it; false
    * when it cannot say, or is still busy after `waitMs`. `"no-hold"`: a server older than the hold, which cannot keep a new
    * chat from starting; with `anyway` (the person chose to go ahead) its count of zero is enough, as before the hold. */
   async function chatsDone(id, origin, anyway = false) {
@@ -299,7 +299,7 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
       let turns = await activeTurnsAt(server, id === "app");
       if (turns === 0) {
         const hold = await server.hold();
-        if (hold?.held) return true;
+        if (hold?.held) return hold;
         if (hold?.unsupported) return anyway ? true : "no-hold";
         turns = hold?.busy ?? (hold?.heldBy ? 1 : null);
       }
@@ -357,9 +357,10 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
     if (!WANTED_APP.has(app.state()?.status)) await app.check();
     const ready = await appStateWhere((state) => state.status !== "downloading" && state.status !== "preparing" && state.status !== "checking");
     if (ready.status !== "downloaded") return fail("app", { why: "download" });
-    if ((await chatsDone("app", local)) !== true) return fail("app", { why: "chats" });
+    const hold = await chatsDone("app", local);
+    if (!hold?.held || !Number.isFinite(hold.until) || hold.until <= now()) return fail("app", { why: "chats" });
     set("app", { phase: "restarting", latest: ready.version ?? undefined, turns: undefined });
-    app.install();
+    app.install(hold.until);
     const after = await appStateWhere((state) => state.status === "error" || state.status === "handed-off" || state.status === "downloaded");
     if (after.status === "handed-off") return set("app", { phase: "handed-off" });
     fail("app", { why: "install" });

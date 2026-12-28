@@ -89,6 +89,13 @@ function compose(rest) {
   }
   if (verb === "up") return composeUp();
   if (verb === "logs") return out(image(omb?.image ?? state.lastImage)?.lastWords ?? "");
+  // `run --no-deps … caddy caddy validate`: the mounted file is refused as Caddy refuses a matcher defined twice.
+  if (verb === "run" && more.includes("validate")) {
+    if (!more.includes("--no-deps")) fail("fake docker: Caddy's check would start the server with it", 64);
+    const text = readFileSync(more[more.indexOf("-v") + 1].split(":")[0], "utf8");
+    if ((text.match(/^\s*@platform_admin\s/gm) ?? []).length > 1) fail("Error: adapting config using caddyfile: matcher is defined more than once: @platform_admin");
+    return out("Valid configuration");
+  }
   if (more.includes("doctor") && more.includes("--fix")) return doctor(verb, omb);
   if (verb === "exec") {
     // As the real one does: `docker compose exec` forwards its standard input to the container, so it takes whatever is

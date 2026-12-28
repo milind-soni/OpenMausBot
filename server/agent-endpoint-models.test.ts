@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { InstanceConfig } from "./contracts.ts";
-import { discoverAgentEndpointModels, officialModels } from "./agent-endpoint-models.ts";
+import { discoverAgentEndpointModels, isGatewayEndpoint, officialModels } from "./agent-endpoint-models.ts";
 
 function endpoint(codex: boolean, url = "https://gateway.example/v1"): InstanceConfig {
   return codex
@@ -111,4 +111,35 @@ it("keeps the context window a Claude gateway reports for each model", async () 
   expect((entry.config as any).endpointContextWindows).toEqual({ "workbuddy/deepseek-v4.1-flash[1m]": 1_000_000 });
   await discoverAgentEndpointModels(entry, vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [{ id: "plain" }] })));
   expect(entry.config).not.toHaveProperty("endpointContextWindows");
+});
+
+it.each([
+  [true, "https://api.openai.com/v1/"],
+  [true, "  https://api.openai.com/v1  "],
+  [true, "https://API.OPENAI.COM/v1"],
+  [true, "https://api.openai.com:443/v1"],
+  [false, "https://api.anthropic.com/"],
+  [false, "  https://API.ANTHROPIC.COM:443/  "],
+])("treats another spelling of the official address as official (Codex=%s, %s)", async (codex, url) => {
+  const entry = endpoint(codex as boolean, url as string);
+  const request = vi.fn<typeof fetch>();
+  expect(isGatewayEndpoint(entry)).toBe(false);
+  await discoverAgentEndpointModels(entry, request);
+  expect(request).not.toHaveBeenCalled();
+  const models = codex ? (entry.config as any).endpoint.models : (entry.config as any).endpointModels;
+  expect(models).toEqual(officialModels(codex as boolean));
+});
+it.each([
+  [true, "https://gateway.example/v1"],
+  [true, "http://api.openai.com/v1"],
+  [true, "https://api.openai.com:8443/v1"],
+  [true, "https://api.openai.com/v1/models"],
+  [false, "https://api.anthropic.com/v1"],
+  [true, "https://api.openai.com/v1?"],
+  [true, "https://api.openai.com/v1#"],
+  [false, "https://api.anthropic.com?"],
+  [false, "https://api.anthropic.com#"],
+  [true, "not a url"],
+])("still treats a non-official address as a gateway (Codex=%s, %s)", (codex, url) => {
+  expect(isGatewayEndpoint(endpoint(codex as boolean, url as string))).toBe(true);
 });

@@ -5,6 +5,8 @@ import { X } from "lucide-react";
 import type { CloudColor } from "../../electron/cloud-buy.mjs";
 import type { CloudAccountState, CloudCheckoutOutcome } from "../../electron/cloud-account.mjs";
 import type { CloudOffer } from "../../electron/cloud-home.mjs";
+import { movableRoutine } from "@/lib/cloud-suggestion";
+import { useMoveToMyCloud } from "./MoveToMyCloud";
 import { track } from "@/lib/analytics";
 import { cloudAccountBridge } from "@/lib/cloud-add-web";
 import { createCloudFunnel } from "@/lib/cloud-funnel";
@@ -49,6 +51,7 @@ export interface CloudAddActions {
   name(value: string): void;
   color(value: CloudColor): void;
   openCloud(): void;
+  move?: { name: string; review(): void };
   /** A Team or Business plan's Cloud: the team's, opened as the switcher opens it. */
   openTeam(teamId: string): void;
   notNow(): void;
@@ -88,7 +91,7 @@ export function CloudAddPanel({ view, ui, actions }: { view: CloudAddView; ui: C
       busy={ui.busy} copied={ui.copied} failed={ui.payFailed} onReopen={actions.reopenCheckout} onCopy={actions.copyLink} onChangePlan={actions.changePlan} />;
     case "starting": case "ready": return <SetupScreen started={view} received={view.kind === "starting" && view.received} step={view.kind === "starting" ? view.step : null}
       slow={view.kind === "starting" && view.slow} ready={view.kind === "ready"} sleeps={startedSleeps(view, ui.offerShown)} name={ui.look.name} typed={ui.look.typed} color={ui.look.color}
-      counting={ui.counting} busy={ui.busy} openFailed={ui.openFailed} onName={actions.name} onColor={actions.color} onOpen={actions.openCloud} onNotNow={actions.notNow} />;
+      counting={ui.counting} busy={ui.busy} openFailed={ui.openFailed} onName={actions.name} onColor={actions.color} onOpen={actions.openCloud} move={actions.move} onNotNow={actions.notNow} />;
     case "has-cloud": return <OneCloudScreen name={ui.look.name} color={ui.look.color} busy={ui.busy} interest={ui.interest} openFailed={ui.openFailed}
       onInterest={actions.interest} onOpen={actions.openCloud} />;
     case "team-starting": return <TeamSetupScreen team={view.team} step={view.step} slow={view.slow} />;
@@ -238,10 +241,14 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     const timer = setTimeout(() => { void bridge.setLook?.(shownLook.name, look.color).catch(() => {}); }, 400);
     return () => clearTimeout(timer);
   }, [look?.typed, look?.color]);
+  const cue = request?.cue;
+  const bot = useStoreSelector(s => kind === "ready" && cue?.kind === "chat_result" && !s.config?.team && !s.config?.cloudHome
+    ? movableRoutine(s, cue.botId, cue.routineId) : undefined);
+  const move = useMoveToMyCloud(Boolean(bot));
   // Ready while this sheet is open in the focused window: "Opening in 3…", then the Cloud opens; Not now stops it.
   useEffect(() => {
     if (kind !== "ready" || auto !== null) return;
-    setAuto(!overWelcome && typeof document.hasFocus === "function" && document.hasFocus() ? 3 : "off");
+    setAuto(cue?.kind !== "chat_result" && !overWelcome && typeof document.hasFocus === "function" && document.hasFocus() ? 3 : "off");
   }, [kind]);
   const resendAt = signIn?.step === "code" ? signIn.resendAt : 0;
   useEffect(() => {
@@ -286,7 +293,7 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     window.addEventListener("blur", stop);
     return () => window.removeEventListener("blur", stop);
   }, [counting]);
-  if (!open || !view || !request || !bridge || view.kind === "settings") return null;
+  if (!open || !view || !request || !bridge || view.kind === "settings") return move.dialog;
   if (view.kind === "has-cloud" && account?.status === "connected" && account.clouds && window.ogb?.cloudAdd
     && (account.addCloud?.canAdd !== false || (account.adding && !account.adding.done))) {
     return <CloudAddSheet kind={extraWide ? "offer" : "has-cloud"} staging={account.staging === true} onClose={close}>
@@ -407,6 +414,11 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     name: value => setLook({ typed: value, color: shownLook.color, dirty: true }),
     color: value => setLook({ typed: shownLook.typed, color: value, dirty: true }),
     openCloud,
+    move: bot && move.can(bot) ? { name: bot.name, review: () => {
+      track("cloud_suggestion", { source: request.source, placement: "chat_result", action: "review_move" });
+      move.ask(bot);
+      close();
+    } } : undefined,
     openTeam,
     notNow: () => setAuto("off"),
     interest: () => {

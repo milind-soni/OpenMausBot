@@ -70,6 +70,27 @@ describe("pausing a bot or a department", () => {
   });
 });
 
+describe("a paused bot on a team", () => {
+  it("is said to be paused in the same words whatever paused it, and that an admin can resume it", () => {
+    const { bots } = setup();
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-bot-holds-"));
+    dirs.push(dataDir);
+    let team = true;
+    const holds = createBotHolds({ dataDir, bots: () => bots, changed: () => {}, teamLayout: () => team, line: (_language, key, params) => `${key}:${params.bot}` });
+    expect(holds.roomLine("ada")).toBeNull();
+    for (const [kind, id] of [["bot", "ada"], ["department", "Sales"], ["all", ""]] as const) {
+      holds.set(kind, id, true);
+      expect([holds.text("ada"), holds.roomLine("ada")]).toEqual(["server.pausedBotAsk:Ada", "server.pausedBot:Ada"]);
+      expect(holds.handoff("ada")).toContain("an admin can resume it");
+      expect(holds.handoff("ada")).not.toMatch(/sidebar|department|every bot/);
+      holds.set(kind, id, false);
+    }
+    team = false;
+    holds.set("bot", "ada", true);
+    expect([holds.text("ada"), holds.roomLine("ada")]).toEqual(["server.botHeld:Ada", null]);
+  });
+});
+
 describe("pausing every bot", () => {
   it("holds every bot, says so, survives a restart, and ending it leaves the earlier pauses in place", () => {
     const { make, dataDir, bots } = setup();

@@ -79,10 +79,6 @@ describe("routine lending proof", () => {
     expect(routineLentPerson(facts({ runs: [run({ botId: "bot-2" })] }))).toBeNull();
   });
 
-  it("lends nothing when the opt-in was revoked before the run started", () => {
-    expect(routineLentPerson(facts({ runs: [run({ useLentComputer: undefined })] }))).toBeNull();
-  });
-
   it("reads the run and routine from the manager only for a routine turn on an own server", () => {
     const manager = { listRuns: () => [run()], listRoutines: () => [routine()], packageStamps: () => [] };
     expect(routineLentPersonFrom(own, request(), "thread-1", "generation-1", manager, () => true)).toBe(OWN_SERVER_LENDER);

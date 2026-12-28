@@ -143,19 +143,9 @@ function nodeFromLive(turn: LiveTurnView, bot: LiveBot | null): TurnNode {
   };
 }
 
-/** Every turn as a node, linked under its parent when the parent is among them. Returns the roots. */
-export function linkTurns(rows: readonly UsageRow[], live: readonly LiveTurnView[], liveBot: (threadId: string) => LiveBot | null): TurnNode[] {
+/** Collects a period's turns from its rows and links each under its parent when the parent is among them. */
+export function createTurnTree() {
   const nodes = new Map<string, TurnNode>();
-  for (const row of rows) {
-    const node = nodeFromRow(row);
-    const existing = nodes.get(node.key);
-    if (existing) mergeRow(existing, row);
-    else nodes.set(node.key, node);
-  }
-  for (const turn of live) {
-    const key = turnKey(turn.threadId, turn.turnId);
-    if (!nodes.has(key)) nodes.set(key, nodeFromLive(turn, liveBot(turn.threadId)));
-  }
   const parentOf = (node: TurnNode) => node.parent ? nodes.get(turnKey(node.parent.threadId, node.parent.turnId)) : undefined;
   const loops = (node: TurnNode) => {
     for (let ancestor = parentOf(node), hops = 0; ancestor; ancestor = parentOf(ancestor), hops += 1) {
@@ -163,14 +153,29 @@ export function linkTurns(rows: readonly UsageRow[], live: readonly LiveTurnView
     }
     return false;
   };
-  const roots: TurnNode[] = [];
-  for (const node of nodes.values()) {
-    const parent = parentOf(node);
-    if (parent && !loops(node)) parent.children.push(node);
-    else roots.push(node);
-  }
-  for (const node of nodes.values()) node.children.sort((a, b) => a.startedAt - b.startedAt);
-  return roots;
+  return {
+    add(row: UsageRow): void {
+      const node = nodeFromRow(row);
+      const existing = nodes.get(node.key);
+      if (existing) mergeRow(existing, row);
+      else nodes.set(node.key, node);
+    },
+    /** To be called once, when every row is in. */
+    roots(live: readonly LiveTurnView[], liveBot: (threadId: string) => LiveBot | null): TurnNode[] {
+      for (const turn of live) {
+        const key = turnKey(turn.threadId, turn.turnId);
+        if (!nodes.has(key)) nodes.set(key, nodeFromLive(turn, liveBot(turn.threadId)));
+      }
+      const roots: TurnNode[] = [];
+      for (const node of nodes.values()) {
+        const parent = parentOf(node);
+        if (parent && !loops(node)) parent.children.push(node);
+        else roots.push(node);
+      }
+      for (const node of nodes.values()) node.children.sort((a, b) => a.startedAt - b.startedAt);
+      return roots;
+    },
+  };
 }
 
 export function subtree(root: TurnNode): TurnNode[] {

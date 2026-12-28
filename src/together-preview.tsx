@@ -9,12 +9,12 @@
 // ?other=asleep|waking|offline|signin (the other place lists no rows and says why), and ?arranged=1 (the person dragged
 // Scout under Git Tasks and Atlas into Finance).
 import { StrictMode, useEffect } from "react";
+import { PlacesRail } from "@/components/PlacesRail";
 import { createRoot } from "react-dom/client";
 import type { CloudAccountState } from "../electron/cloud-account.mjs";
 import type { CloudOffer } from "../electron/cloud-home.mjs";
 import type { RailState } from "../electron/cloud-rail.mjs";
 import type { BotHome, PlaceBotRow, PlacesTogetherState } from "../electron/places-together.mjs";
-import { PlacesRail } from "@/components/PlacesRail";
 import { Sidebar } from "@/components/Sidebar";
 import { TogetherNotice } from "@/components/TogetherNotice";
 import { WhatsNewPopup } from "@/components/whats-new/WhatsNewPopup";
@@ -82,7 +82,10 @@ Object.assign(window, { ogb: {
     newBotChoice: async () => null, newBot: async () => true, onNewBot: () => () => {}, noticeShown: async () => true, noticeDone: async () => {}, setCommands: async (on: boolean) => on,
   },
   workspaces: { places: async () => rail, state: async () => ({ local: true, name: "This computer" }), menu: async () => {}, open: async () => {}, add: async () => {}, together: async (on: boolean) => on, onChanged: () => () => {} },
-  rail: { expand: async () => {}, onSkin: () => () => {} },
+  rail: { expand: async () => {}, onTabs: (tell: (room: unknown) => void) => {
+    tell({ x: 80, width: Math.max(120, window.innerWidth - 200), height: 40 });
+    return () => {};
+  } },
 } });
 
 const OFFER: CloudOffer = { recommended: "pro", refundDays: 14, plans: [
@@ -125,16 +128,17 @@ function Gallery() {
     if (!view.startsWith("rail-")) return;
     const id = view === "rail-cloud-home" ? "profile:default" : "local";
     const timer = setInterval(() => {
-      const circle = document.querySelector(`[data-rail-place="${id}"]`);
-      if (!circle || document.querySelector("[data-rail-menu]")) return;
-      circle.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      const tab = document.querySelector(`[data-place-tab="${id}"]`);
+      if (!tab) return;
+      clearInterval(timer);
+      tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     }, 100);
     return () => clearInterval(timer);
   }, []);
   return (
     <StoreContext.Provider value={value}>
+      {view.startsWith("rail-") && <div className="relative z-10"><PlacesRail /></div>}
       <div className="flex h-dvh w-full overflow-hidden bg-app text-ink" data-preview={view}>
-        <div className="relative flex w-[44px] shrink-0 flex-col items-center border-e border-hairline/60 bg-sidebar pt-3 max-sm:hidden"><PlacesRail chrome /></div>
         <div className="flex h-full w-[280px] shrink-0 max-sm:w-full"><Sidebar open onClose={() => {}} /></div>
         <div className="min-w-0 flex-1 bg-canvas max-sm:hidden" />
         {view.startsWith("notice") && <TogetherNotice onClose={() => {}} />}

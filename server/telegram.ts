@@ -8,6 +8,9 @@ import type { TelegramAccount, TelegramMember, TelegramRoute, telegramStore } fr
 import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, type telegramVoice } from "./telegram-voice.ts";
 
 const lifetime = 10 * 60_000;
+const LONGEST_POLL_WAIT_MS = 60_000;
+const FRESH_DROP_MS = 60_000;
+const FRESH_DROP_POLL_WAIT_MS = 5_000;
 const challenge = () => ({ nonce: randomBytes(24).toString("base64url"), expiresAt: Date.now() + lifetime });
 type Pair = ReturnType<typeof challenge> & {
   attempts: number; candidate?: { chatId: number; account: string; code: string };
@@ -29,7 +32,7 @@ export interface TelegramChat {
   allowed(member: TelegramMember, route: TelegramRoute): boolean;
   thread(member: TelegramMember, route: TelegramRoute): string | undefined;
   submit(member: TelegramMember, route: TelegramRoute, id: string, text: string, photo?: Buffer): Promise<void>;
-  result(botId: string, threadId: string, id: string, pending: readonly { id: string }[]): { state: "joined" | "working" | "unsettled" | "waiting" | "ended"; text?: string };
+  result(botId: string, threadId: string, id: string, pending: readonly { id: string }[]): { state: "joined" | "working" | "unsettled" | "waiting" | "ended"; text?: string; preview?: string; delegated?: boolean };
 }
 
 export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof telegramStore>, request = fetch) {
@@ -188,7 +191,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     lane.starting = id;
     pending.add(route);
     save(s);
-    void s.api.typing(dest.id, topic).catch(() => {});
+    void s.delivery.flush(route);
     try {
       await chat.submit(actor, route, id, input, image);
     } catch {
@@ -203,21 +206,29 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
   }
 
   async function listen(s: Session) {
-    let failures = 0;
+    let failures = 0, failingSince = 0, probing = false;
     while (live(s)) {
       try {
         // Telegram can choose a random, smaller update_id after a week without new updates.
         if (Date.now() - s.state.lastUpdate >= 6 * 86400_000) s.state.offset = 0;
-        const updates = await s.api.poll(s.state.offset);
+        const updates = await s.api.poll(s.state.offset, probing ? 0 : 30);
         if (s.issue === "network") s.issue = undefined;
-        failures = 0;
+        if (probing) s.delivery.linkBack();
+        // A proxy or firewall can answer short polls and still cut every held one, so an empty probe proves too little.
+        if (!probing || updates.length) failures = 0;
+        probing = false;
         for (const update of updates) await receive(s, update);
         if (!updates.length) await wait(200, undefined, { signal: s.abort.signal, ref: false });
       } catch (error) {
         if (!live(s)) break;
         s.issue = error instanceof TelegramError ? error.issue : "network";
         if (s.issue === "token" || s.issue === "conflict" || s.issue === "unavailable") break;
-        const delay = error instanceof TelegramError && error.retryMs || Math.min(60_000, 1000 * 2 ** Math.min(failures++, 6));
+        if (!failures) failingSince = performance.now();
+        const fault = error instanceof TelegramError ? error.noAnswer : undefined;
+        const freshDrop = (fault === "neverSent" || fault === "brokeOff") && performance.now() - failingSince < FRESH_DROP_MS;
+        const longest = freshDrop ? FRESH_DROP_POLL_WAIT_MS : LONGEST_POLL_WAIT_MS;
+        const delay = error instanceof TelegramError && error.retryMs || Math.min(longest, 1000 * 2 ** Math.min(failures++, 6));
+        probing = failures > 0;
         await wait(delay, undefined, { signal: s.abort.signal, ref: false }).catch(() => {});
       }
     }
@@ -257,6 +268,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     save(s);
     for (const group of s.state.groups) if (group.pending.length) void s.delivery.flush(group);
   }
+  const heldValues = (): string[] => active ? [active.state.token, ...[...active.pairs.values(), ...active.links.values()].map(({ nonce }) => nonce)] : [];
   function disconnect() {
     stop();
     try { disk.clear(); problem = undefined; }
@@ -265,11 +277,9 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
   return {
     start, stop, status, disconnect, forgetPerson,
     scrub(text: string) {
-      if (!active) return text;
-      let clean = text.replaceAll(active.state.token, "[redacted]");
-      for (const { nonce } of [...active.pairs.values(), ...active.links.values()]) clean = clean.replaceAll(nonce, "[redacted]");
-      return clean;
+      return heldValues().reduce((clean, value) => clean.replaceAll(value, "[redacted]"), text);
     },
+    heldCount: () => heldValues().length,
     pending(threadId?: string) {
       for (const route of pending) {
         if (!route.pending.length) pending.delete(route);

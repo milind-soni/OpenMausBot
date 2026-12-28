@@ -97,5 +97,3 @@ export function createCloudSignInRows(deps: CloudSignInRowsDeps) {
     },
   };
 }
-
-export type CloudSignInRows = ReturnType<typeof createCloudSignInRows>;

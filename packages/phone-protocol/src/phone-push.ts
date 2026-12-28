@@ -25,6 +25,7 @@ export const PHONE_PUSH_RELAY_PATHS = {
   register: "/v1/installations/self/push/register",
   unregister: "/v1/installations/self/push/unregister",
   send: "/v1/installations/self/push/send",
+  ring: "/v1/installations/self/push/ring",
 } as const;
 
 export const PUSH_PLATFORMS = ["apns", "fcm"] as const;
@@ -52,6 +53,9 @@ export const PUSH_TITLE_MAX = 200;
  * Everything else reaches the phone only while it is connected. */
 export const PUSH_KINDS = ["approval", "question", "sign-in", "done"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
+/** What a registration's `kinds` may list: the alert kinds, and `call`, the phone's Let bots call me (see `PhoneRing`). */
+export const PUSH_REGISTRATION_KINDS = [...PUSH_KINDS, "call"] as const;
+export type PushRegistrationKind = (typeof PUSH_REGISTRATION_KINDS)[number];
 
 /** `PUT /api/push/device`, from the phone. */
 export interface PhonePushRegistration {
@@ -60,9 +64,12 @@ export interface PhonePushRegistration {
   /** APNs only: `sandbox` for a development build. */
   environment?: ApnsEnvironment;
   pairing?: string;
-  /** The kinds this phone wants pushed, from its own notification switches. Absent: all of `PUSH_KINDS`. Empty: none,
-   * the registration is kept. */
-  kinds?: PushKind[];
+  /** The kinds this phone wants pushed, from its own notification switches. Absent: all of `PUSH_KINDS`. Empty: no listed kinds,
+   * the registration is kept. `call`: bots may ring this phone (never part of the default). */
+  kinds?: PushRegistrationKind[];
+  /** APNs only: the app's PushKit VoIP token (hex), sent only while Let bots call me is on and `call` is in `kinds`. The
+   * server registers it with the relay as purpose `call`. Android rings through `token`. */
+  ringToken?: string;
   /** FCM only: the bots (ids) that have a notification channel of their own on this phone, `bot_messages.<botId>`.
    * A push for one of them is sent on it, so the person can give that bot its own sound. Absent: none. */
   botChannels?: string[];
@@ -72,6 +79,9 @@ export interface PhonePushRegistration {
   /** `false`: no push for a scheduled routine run's report (a `done` the server marks `routine`), while replies in a
    * chat still follow `kinds`. Absent: true. Send it only to a computer whose readback lists `routineReports`. */
   routineReports?: boolean;
+  /** Explicit opt-in to scheduled reports even without `done` in kinds. Only send to a computer whose device
+   * readback lists this field. Never infer consent from routineReports. A false routineReports still wins. */
+  reportsWithoutChat?: boolean;
 }
 
 /** Whether pushes can leave this server at all: `off` until the owner switches phone push on, `no-account` while it
@@ -83,7 +93,10 @@ export interface PublicPushDevice {
   platform: PushPlatform;
   environment: ApnsEnvironment;
   pairing?: string;
-  kinds: PushKind[];
+  kinds: PushRegistrationKind[];
+  /** Whether this computer can ring this phone now (it took `call` and, on iPhone, the ring token). A computer that
+   * rings always lists it. */
+  ring?: boolean;
   /** FCM only: the bots registered with a channel of their own. A computer that takes `botChannels` always lists it
    * (maybe empty), so a phone sends its list only to one that answers with it. */
   botChannels?: string[];
@@ -93,6 +106,8 @@ export interface PublicPushDevice {
   /** Whether scheduled routine run reports are pushed. A computer that takes `routineReports` always lists it, so a phone
    * sends it only to one that answers with it. */
   routineReports?: boolean;
+  /** Present when this computer supports a separate opt-in for reports while chat replies are muted. */
+  reportsWithoutChat?: boolean;
   updatedAt: number;
 }
 
@@ -176,6 +191,25 @@ export interface ActivityStatuses {
 }
 export type ActivityEvent = "start" | "update" | "end";
 
+/** The most choices a pushed activity carries, and the longest: the island draws short pills, and an APNs payload is 4 KB. */
+export const ACTIVITY_ANSWERS_MAX = 3;
+export const ACTIVITY_ANSWER_MAX = 60;
+
+/** The card a pushed activity's choices answer. */
+export interface ActivityRequest {
+  threadId: string;
+  requestId: string;
+  /** A tool permission: a choice allows or denies it. Otherwise the choice's own words are the answer. */
+  permission: boolean;
+}
+
+/** One of the waiting card's own options, as a button on the pushed activity. */
+export interface ActivityAnswer {
+  label: string;
+  /** It turns the ask down: the phone draws it quiet. */
+  refusal: boolean;
+}
+
 /** How the phone draws a bot: its colour, body gradient and mascot body, as its own widgets do. */
 export interface ActivityVisual {
   color: string;
@@ -203,6 +237,9 @@ export interface PhoneActivityRegistration {
   /** The status words for content state version 1. A phone that registers them draws version 1, and a pushed
    * activity is sent in it; without them the earlier shape (`headline`) is sent. */
   statuses?: ActivityStatuses;
+  /** The phone answers a card from the buttons of a pushed activity: with `statuses`, a pushed ask carries its
+   * `request` and `answers`. */
+  answers?: boolean;
 }
 
 /** What the server sends the relay for one activity change. */
@@ -225,5 +262,48 @@ export interface PushRelayActivityRequest {
     ask?: ActivityAsk;
     status?: string;
     waiting?: number;
+    /** Version 1 `needsYou` only, for a phone that registered `answers`: the waiting card and its choices, both or
+     * neither. The choices are the card's own option labels, never the question or any other message text. */
+    request?: ActivityRequest;
+    answers?: ActivityAnswer[];
   } & ActivityVisual;
+}
+
+/** A bot rings its owner's phone for a Live call (docs/phone-push.md "Rings"). A ring lasts this long. */
+export const RING_MS = 30_000;
+/** The phone's answer, `POST /api/live/ring/:id`. An unknown, expired or other phone's ring answers 404. */
+export const PHONE_RING_ROUTE = /^\/api\/live\/ring\/([\w-]{1,120})$/;
+export const RING_ANSWERS = ["answered", "declined", "missed"] as const;
+export type RingAnswer = (typeof RING_ANSWERS)[number];
+/** What the bot is told: the phone's answer, or `unavailable` (no ring-capable phone, a limit, the relay refused). */
+export type RingOutcome = RingAnswer | "unavailable";
+
+/** `POST /api/live/ring/:id`, from the phone. `answered` is followed by its ordinary `POST /api/live/session`. */
+export interface PhoneRingAnswerBody {
+  answer: RingAnswer;
+}
+
+/** One ring as the relay carries it: names and ids only, never the bot's reason or any message text. */
+export interface PhoneRing {
+  id: string;
+  botId: string;
+  botName: string;
+  threadId: string;
+  pairing?: string;
+  /** When the ring is over (epoch ms). */
+  expiresAt: number;
+}
+
+/** What the server sends the relay for one ring (`PHONE_PUSH_RELAY_PATHS.ring`). */
+export interface PushRelayRingRequest {
+  v: typeof PHONE_PUSH_WIRE_VERSION;
+  token: string;
+  platform: PushPlatform;
+  ring: PhoneRing;
+}
+
+/** What the phone reads: APNs `omb` (a PushKit VoIP push), or FCM `body` as JSON beside `type: "call"`. */
+export interface PhoneRingData extends PhoneRing {
+  v: typeof PHONE_PUSH_WIRE_VERSION;
+  kind: "call";
 }

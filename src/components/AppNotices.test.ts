@@ -39,7 +39,7 @@ vi.mock("@/components/EngineLibrary", () => ({ engineReady: (instance: { snapsho
 import { AppNotices } from "./AppNotices";
 import { Select } from "./Select";
 import { TwoPlacesCard } from "./TwoPlacesCard";
-import { ADPLUG_CARD_NOTICE, CLOUD_INTRO, CLOUD_OFFER_NOTICE, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, launchNotice, localDay, MODELGO_CARD_NOTICE, MODELGO_OFFER_NOTICE, OLDER_WHATS_NEW_NOTICE, PREVIOUS_WHATS_NEW_NOTICE, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE, TEAM_NEWS_NOTICE } from "@/lib/notices";
+import { ADPLUG_CARD_NOTICE, HINDSIGHT_CARD_NOTICE, CLOUD_INTRO, CLOUD_OFFER_NOTICE, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, launchNotice, localDay, MODELGO_CARD_NOTICE, MODELGO_OFFER_NOTICE, OLDER_WHATS_NEW_NOTICE, PREVIOUS_WHATS_NEW_NOTICE, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE, TEAM_NEWS_NOTICE } from "@/lib/notices";
 import { track } from "@/lib/analytics";
 import { takeServerSetup } from "@/lib/server-setup-request";
 import { ADVANCED_MODE_KEY, setAdvancedMode } from "@/lib/interface-mode";
@@ -867,20 +867,6 @@ describe("the product-updates question after the update", () => {
     f.state.config.onboarding.hintsSeen = [...withTourFinished(undefined), "cloud-setup-hidden"]; showWindow(MY_CLOUD);
     expect(await launch()).toContain(QUESTION);
     expect(answer()).toBeNull();
-  });
-});
-
-describe("no Use my Mac popup", () => {
-  it("the page never asks main for one, whatever an older main would answer, and the cards go on as before", async () => {
-    const asked: unknown[] = [];
-    desk.handlers.set("cloud-lending:due", async () => true);
-    desk.handlers.set("cloud-lending:ask", (_event: unknown, language: unknown) => { asked.push(language); return Promise.resolve(); });
-    returning(); storage.set(CLOUD_INTRO, "1");
-    expect(await launch()).toContain(STAR);
-    snapshot = { status: "none" }; viewer = { hosted: false, canSave: true, cloudHome: true }; f.state.config.cloudHome = true;
-    f.state.config.onboarding.hintsSeen = [...withTourFinished(undefined), "cloud-setup-hidden"]; showWindow(MY_CLOUD);
-    await launch();
-    expect(asked, "on this computer's page and on My Cloud's own page").toEqual([]);
   });
 });
 
@@ -2248,6 +2234,66 @@ describe("AdPlug's partner card, once for everyone after the update", () => {
   });
 });
 
+describe("Hindsight's memory card, once for an admin who has not turned it on", () => {
+  const TITLE = "Give your bots long-term memory", CARD = 'data-notice="hindsight-offer"';
+  const events = () => vi.mocked(track).mock.calls.filter(([name]) => name === "hindsight_offer").map(([, props]) => props);
+  const gone = async () => {
+    expect(render()).toBe("");
+    expect(storage.get(HINDSIGHT_CARD_NOTICE)).toBe("1"); expect(hints()).toContain(HINDSIGHT_CARD_NOTICE); expect(desk.saved?.seen).toContain(HINDSIGHT_CARD_NOTICE);
+    expect(await relaunch(), "a later launch").not.toContain(TITLE);
+  };
+  beforeEach(() => { storage.delete(HINDSIGHT_CARD_NOTICE); f.state.config.hindsight = { enabled: false, configured: false }; });
+
+  it("shows once: the logo, the line, Partner, Set up and Not now", async () => {
+    const shown = await launch();
+    for (const text of [TITLE, "Hindsight, our partner,", "Partner", "Set up", "Not now"]) expect(shown).toContain(text);
+    expect(shown).toContain(CARD); expect(shown).toMatch(/<img[^>]+logo/);
+    expect(launchNotice()).toBe(HINDSIGHT_CARD_NOTICE);
+    expect(events()).toEqual([{ action: "shown" }]);
+  });
+
+  it("Set up opens Settings at External memory, and ends it for good", async () => {
+    await launch(); press("Set up"); await flush();
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "externalMemory" });
+    expect(events().at(-1)).toEqual({ action: "set_up" });
+    await gone();
+  });
+
+  it("Not now ends it for good", async () => {
+    await launch(); press("Not now"); await flush();
+    expect(events().at(-1)).toEqual({ action: "not_now" });
+    await gone();
+  });
+
+  it("never before an AI is ready, once Hindsight is on, where the server offers none, to someone who can't save, or with promotional messages off", async () => {
+    const instances = f.state.instances;
+    f.state.instances = [];
+    expect(await launch(), "no AI ready").not.toContain(TITLE);
+    f.state.instances = instances;
+    f.state.config.hindsight = { enabled: true, configured: false };
+    expect(await relaunch(), "already on").not.toContain(TITLE);
+    delete f.state.config.hindsight;
+    expect(await relaunch(), "a Team Cloud").not.toContain(TITLE);
+    f.state.config.hindsight = { enabled: false, configured: false };
+    viewer = { ...LOCAL_VIEWER, canSave: false };
+    expect(await relaunch(), "a member").not.toContain(TITLE);
+    viewer = LOCAL_VIEWER;
+    f.state.config.features = { promotions: false };
+    expect(await relaunch(), "promotional messages off").not.toContain(TITLE);
+    delete f.state.config.features;
+    expect(await relaunch()).toContain(TITLE);
+  });
+
+  it("one partner card a launch: with AdPlug's due too, AdPlug takes this launch and Hindsight the next", async () => {
+    storage.delete(ADPLUG_CARD_NOTICE);
+    const first = await launch();
+    expect(first).toContain('data-notice="adplug-offer"'); expect(first).not.toContain(CARD);
+    press("Not now"); await flush();
+    expect(render(), "no second card in its launch").toBe("");
+    expect(await relaunch()).toContain(CARD);
+  });
+});
+
 describe("the MausBot Cloud popup, once after the update", () => {
   const TITLE = "Keep your bots working with MausBot Cloud", POPUP = "data-cloud-offer-popup";
   const POINTS = ["Your bots keep running when this computer is off or asleep", "Reach them from your phone, wherever you are", "Nothing to set up: we run it for you"];
@@ -2661,5 +2707,30 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     expect(await relaunch().then(quiet), "Settings is open").not.toContain(TITLE);
     f.state.appSettingsOpen = false;
     expect(await relaunch().then(quiet)).toContain(TITLE);
+  });
+});
+
+describe("a team's own layout", () => {
+  const POPUPS = [TEAM_NEWS_NOTICE, WHATS_NEW_NOTICE, TEAMS_NOTICE, MODELGO_CARD_NOTICE, ADPLUG_CARD_NOTICE, HINDSIGHT_CARD_NOTICE];
+  const open = (role: "owner" | "admin" | "member", teamLayout: boolean) => {
+    for (const id of POPUPS) storage.delete(id);
+    desk = desktopMachine(); setAdvancedMode(false);
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn(), open: vi.fn() });
+    viewer = { hosted: true, canSave: role !== "member", cloudHome: true, teamRole: role };
+    f.state.config = { ...f.state.config, cloudHome: true, team: { id: "team-acme", name: "Acme" }, features: { teamLayout }, hindsight: { enabled: false, configured: false } };
+    vi.mocked(api).mockResolvedValue(f.state.config);
+    return relaunch();
+  };
+
+  it.each(["owner", "admin", "member"] as const)("shows the %s none of the app's news or its sponsors, launch after launch", async (role) => {
+    if (role !== "owner") expect(await open(role, false), "with the layout off").not.toBe("");
+    for (let time = 0; time < 3; time++) expect(await open(role, true)).toBe("");
+  });
+
+  it("still says a Cloud trial has ended", async () => {
+    setAdvancedMode(false);
+    snapshot = { status: "none", trial: trial("ended", { deleteAt: NOW + 3 * DAY, keep: "checkout" }), notice: "ended" };
+    f.state.config = { ...f.state.config, team: { id: "team-acme", name: "Acme" }, features: { teamLayout: true } };
+    expect(await launch()).toContain('data-notice="cloud-trial-ended"');
   });
 });

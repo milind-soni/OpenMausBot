@@ -261,7 +261,7 @@ describe("editing under pressure", () => {
       await new Promise((resolve) => setTimeout(resolve));
     };
   };
-  const enter = () => flushSync(() => field("Detail")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  const enter = () => flushSync(() => field("Detail")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true })));
 
   it("ignores a second Enter while the save is running", async () => {
     const release = held();
@@ -328,4 +328,40 @@ describe("editing under pressure", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("already exists"));
     expect(document.body.textContent).toContain("It now reads");
   });
+});
+
+const radio = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((node) => node.textContent?.trim() === label);
+const puts = () => request.mock.calls.filter(([, init]) => init?.method === "PUT");
+
+it("says whether bot notes wait for the person, and offers the choice", async () => {
+  request.mockResolvedValue({ entries: [entry], loadedIds: [], review: true });
+  await render();
+  expect(radio("Ask me first")!.getAttribute("aria-checked")).toBe("true");
+  expect(document.body.textContent).toContain("Bot notes wait for your approval before they are shared.");
+  expect(document.body.textContent).not.toContain("Bot notes are shared at once");
+});
+
+it("saves the choice and describes it", async () => {
+  request.mockImplementation(async (_path: string, init?: { method?: string }) => init?.method === "PUT"
+    ? { review: true } : { entries: [entry], loadedIds: [], review: false });
+  await render();
+  expect(radio("Share at once")!.getAttribute("aria-checked")).toBe("true");
+  expect(document.body.textContent).toContain("Bot notes are shared at once, with Undo in the chat.");
+  flushSync(() => radio("Ask me first")!.click());
+  await vi.waitFor(() => expect(radio("Ask me first")!.getAttribute("aria-checked")).toBe("true"));
+  expect(puts().map(([path, init]) => [path, JSON.parse(init.body)])).toEqual([["/api/team-memory/review?section=Editing", { review: true }]]);
+  expect(document.body.textContent).toContain("Bot notes wait for your approval before they are shared.");
+});
+
+it("shows no choice against a server that does not offer it", async () => {
+  request.mockResolvedValue({ entries: [entry], loadedIds: [] });
+  await render();
+  expect(radio("Ask me first")).toBeUndefined();
+});
+
+it("claims neither rule about bot notes until it knows the setting", async () => {
+  request.mockReturnValue(new Promise(() => {}));
+  flushSync(() => root.render(createElement(TeamMemoryDialog, { section: "Editing", label: "Editing", onClose: () => undefined })));
+  expect(document.body.textContent).not.toContain("Bot notes are shared at once");
+  expect(document.body.textContent).not.toContain("Bot notes wait for your approval");
 });

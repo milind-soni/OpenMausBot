@@ -8,15 +8,17 @@ const agents = new Map<number, Agent>();
 let undici: typeof import("undici")["default"] | null | undefined;
 
 /** fetch whose answer may take up to `quietMs` to start and between its parts. Should undici not load, Node's own fetch
- * still carries the call, with its 300 s limit, rather than every app call failing. */
+ * still carries the call, with its 300 s limit, rather than every app call failing. Never follows a redirect: the request
+ * carries the turn's bearer, so a 3xx must not send it to whatever address it names. */
 export async function relayFetch(url: string, init: RequestInit, quietMs: number): Promise<Response> {
+  const request: RequestInit = { ...init, redirect: "error" };
   if (undici === undefined) undici = await import("undici").then((loaded) => loaded.default, () => null);
-  if (!undici) return fetch(url, init);
+  if (!undici) return fetch(url, request);
   const { Agent: UndiciAgent, fetch: undiciFetch } = undici;
   let agent = agents.get(quietMs);
   if (!agent) {
     agent = new UndiciAgent({ headersTimeout: quietMs, bodyTimeout: quietMs });
     agents.set(quietMs, agent);
   }
-  return undiciFetch(url, { ...init, dispatcher: agent } as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>;
+  return undiciFetch(url, { ...request, dispatcher: agent } as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>;
 }

@@ -1,53 +1,57 @@
 ---
-title: MausBot documentation
-description: Build a team of AI agents that can talk, use tools, operate computers, and keep working on a schedule.
-icon: BookOpen
+title: Overview
+description: How to use MausBot, a team of AI agents you talk to like people.
+full: true
 ---
 
-<span className="omb-kicker">Local-first agent workspace</span>
+<Hero />
 
-MausBot turns agent CLIs into a familiar desktop chat app. Each bot can have its own model, instructions, working folder, connected apps, computer, and recurring work.
+<HomeDemo />
 
-<div className="omb-stat-row">
-  <div className="omb-stat"><strong>Many engines</strong><span>Claude, Codex, Grok Build, local models, and more</span></div>
-  <div className="omb-stat"><strong>Real tools</strong><span>Apps, files, terminals, browsers, VMs, and cloud desktops</span></div>
-  <div className="omb-stat"><strong>Your machine</strong><span>Local data and bring-your-own agent subscriptions</span></div>
-</div>
+## Start here
 
-<ProductScreenshot name="docs-fresh-bot" alt="A new MausBot bot named Bramble asking what it should help with" caption="A clean first-run bot. Each conversation belongs to a real agent process, not a simulated contact." />
-
-<Cards>
-  <Card title="Install MausBot" href="/docs/getting-started/installation" description="Download a signed build or run the app from source." />
-  <Card title="Create your first bot" href="/docs/getting-started/first-bot" description="Choose an engine, give it a working folder, and send a task." />
-  <Card title="Connect apps" href="/docs/connected-apps" description="Authorize Gmail, GitHub, Slack, Notion, and hundreds more." />
-  <Card title="Give it a computer" href="/docs/computers" description="Use your desktop, an isolated local VM, Boat, or your own VPS." />
+<Cards columns={3}>
+  <Card title="Install MausBot" description="Mac, Windows or Linux. Free, with the AI plan you already have." href="/docs/getting-started/installation" step={1} colour="orange" />
+  <Card title="Your first ten minutes" description="Give a bot a real job, watch it work, put it on a schedule." href="/docs/getting-started/quickstart" step={2} colour="pink" />
+  <Card title="How MausBot works" description="Seven words that explain the rest." href="/docs/getting-started/how-it-works" step={3} colour="blue" />
 </Cards>
 
-## How the pieces fit
+## Copy a job that works
 
-| Layer | What it does | Where to configure it |
-|---|---|---|
-| **Bot** | Holds the identity, conversation, memory, and defaults | Bot settings |
-| **Agent engine** | Runs the reasoning loop and tools | Model picker and App settings |
-| **Working folder** | Gives the bot project context and a safe place to work | Bot settings |
-| **Connected apps** | Authorizes services such as Gmail or GitHub | Connected apps |
-| **Computer** | Gives visual control of a desktop environment | Screen panel |
-| **Automation** | Runs a task later, on a schedule, or from a webhook | Automations |
+<Cards columns={3}>
+  <Card title="A morning brief" description="The mail and meetings that matter, at 8:00." href="/docs/examples/morning-brief" face="inbox" />
+  <Card title="A report with sources" description="A question in, a short report you can check out." href="/docs/examples/research-report" face="scout" />
+  <Card title="Weekly numbers, charted" description="A spreadsheet becomes a chart and a next step." href="/docs/examples/weekly-numbers" face="sigma" />
+  <Card title="A writer and a checker" description="One bot writes, another catches the mistakes." href="/docs/examples/writer-and-checker" face="nib" and="vera" />
+  <Card title="Build a small app" description="Describe a tool. Use it a minute later." href="/docs/examples/small-app" face="mausbot" />
+  <Card title="Fix a bug" description="A tested change, ready for you to review." href="/docs/examples/fix-a-bug" face="dev" />
+</Cards>
 
-## Choose your path
+[See all examples](/docs/examples)
 
-| I want to… | Start here |
-|---|---|
-| Understand the app in five minutes | [Quick tour](./getting-started/quick-tour.mdx) |
-| Pick Claude, Codex, Grok Build, or a local model | [Agent engines](./providers/index.mdx) |
-| Organize bots, threads, rooms, and delegations | [Bots, folders, and threads](./features/bots-and-tasks.mdx) |
-| Control a browser or desktop | [Computers](./computers/index.mdx) |
-| Run work every morning | [Automations](./features/automation.mdx) |
-| Reach my bots from an iPhone | [iOS companion](./mobile/ios-companion.mdx) |
-| Move my Bots from Grok Bot | [Move from Grok Bot](./getting-started/move-from-grok-bot.mdx) |
-| Back up or move my data | [Data and backups](./self-hosting/data-and-backups.mdx) |
-| Build from source or contribute | [Contributing](./contributing/index.mdx) |
+## Look something up
 
-<Callout type="info" title="Docs track released behavior">
-  MausBot moves quickly. The changelog records shipped releases; proposed or unfinished work stays on GitHub until it lands.
-</Callout>
+<Links>
+
+- Bots
+  - [Create a bot](/docs/bots/create)
+  - [Bots that work together](/docs/bots/together)
+  - [Approvals and undo](/docs/bots/approvals)
+  - [Memory](/docs/bots/memory)
+- Work that runs itself
+  - [Automations](/docs/automations)
+  - [Start from an event](/docs/automations/triggers)
+  - [Connect your apps](/docs/connected-apps)
+  - [Inbox and notifications](/docs/automations/inbox)
+- Where it runs
+  - [Choose an AI](/docs/providers)
+  - [Where bots work](/docs/computers)
+  - [MausBot Cloud](/docs/cloud)
+  - [Your phone](/docs/mobile)
+- When you need more
+  - [MausBot for teams](/docs/teams)
+  - [Host it yourself](/docs/self-hosting)
+  - [Build with MausBot](/docs/developers)
+  - [Fix a problem](/docs/troubleshooting)
+
+</Links>

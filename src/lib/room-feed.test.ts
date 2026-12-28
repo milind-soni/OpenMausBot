@@ -99,6 +99,14 @@ describe("what the feed counts as read and on screen", () => {
     expect(posted).toEqual(["current"]);
   });
 
+  it("keeps a manual mark when the panel is already visible", () => {
+    const group = room({ tasks: [{ threadId: "other", title: "", createdAt: 1, unread: true, manualUnread: true }] });
+    const post = vi.fn();
+    markVisibleGroupThreadsRead(state(on, { forkPanel: { kind: "group", ownerId: "room", threadId: "other" } as AppState["forkPanel"] }), group, true, post);
+    expect(post).not.toHaveBeenCalled();
+    expect(group.tasks![0]!.unread).toBe(true);
+  });
+
   it("reads a thread opened beside another chat", () => {
     const posted: string[] = [];
     markVisibleGroupThreadsRead(state(on, { selectedId: "kiwi", forkPanel: { kind: "group", ownerId: "room", threadId: "other" } as AppState["forkPanel"] }),
@@ -151,6 +159,7 @@ describe("a room thread's mark", () => {
 describe("unread marks from before the feed", () => {
   const tasks = [
     { threadId: "old-unread", title: "", createdAt: 1, updatedAt: 50, unread: true },
+    { threadId: "manual", title: "", createdAt: 1, unread: true, manualUnread: true },
     { threadId: "old-read", title: "", createdAt: 2, updatedAt: 60, unread: false },
     { threadId: "new-unread", title: "", createdAt: 3, updatedAt: 150, unread: true },
     { threadId: "no-stamp", title: "", createdAt: 40, unread: true },

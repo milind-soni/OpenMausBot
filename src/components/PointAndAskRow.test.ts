@@ -74,3 +74,30 @@ describe("PointAndAskRow", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Could not change this. Try again.");
   });
 });
+
+it("lets the paired Mac opt in without automatically enabling capture", async () => {
+  current = { ...current, enabled: false, paired: true };
+  await show();
+  expect(toggle()?.getAttribute("aria-checked")).toBe("false");
+  expect(bridge.set).not.toHaveBeenCalled();
+});
+
+it("keeps the original selection across repeated Show and tell changes", async () => {
+  const pointScope = "b".repeat(64);
+  current = { ...current, paired: true, pointScope };
+  await show();
+  await act(async () => { toggle().click(); });
+  await act(async () => { toggle().click(); });
+  expect(bridge.set.mock.calls).toEqual([[false, pointScope], [true, pointScope]]);
+});
+
+it.each(["missing", "unavailable", "rejected"])("keeps the remote Mac row read-only when the bridge is %s", async (condition) => {
+  if (condition === "missing") (window as unknown as { ogb: unknown }).ogb = {};
+  if (condition === "unavailable") current = { ...current, available: false };
+  if (condition === "rejected") bridge.state.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => { root.render(createElement(PointAndAskRow, { remoteMac: true })); });
+  expect(host.textContent).toContain("Show and tell");
+  expect(host.textContent).toContain("This Mac can’t change this shortcut over the current connection.");
+  expect(host.querySelector("button, select")).toBeNull();
+  expect(bridge.set).not.toHaveBeenCalled();
+});

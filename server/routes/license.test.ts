@@ -78,7 +78,7 @@ describe("GET /api/license", () => {
     expect(await (await fetch(`${base}/api/license`)).json()).toEqual({
       valid: false, source: null, customer: null, plan: null, seats: null, features: [],
       expiresAt: null, expiresInDays: null, graceEndsAt: null, graceDaysLeft: null, notice: null,
-      seatsUsed: null, seatDomains: [], files: false, connected: false, shown: false,
+      seatsUsed: null, seatDomains: [], tenants: null, tenantsUsed: null, files: false, connected: false, shown: false,
     });
   });
 

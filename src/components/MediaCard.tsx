@@ -2,8 +2,9 @@ import { Clapperboard, Download, Image as ImageIcon, ImageOff, Pencil, VideoOff 
 import { use, useContext, useEffect, useMemo, useState } from "react";
 
 import { messageVideoLink, VideoAttachment } from "@/components/AttachmentGallery";
+import { AttachmentPreviewDialog } from "@/components/AttachmentPreviewDialog";
 import {
-  AttachmentPreviewDialog, AttachmentThumbnail, previewImage, saveFailureText, useLocalFileSave,
+  AttachmentThumbnail, previewImage, saveFailureText, useLocalFileSave,
   type MessageAttachmentContext, type PreviewImage,
 } from "@/components/AttachmentPreview";
 import { BOT_BUBBLE_FINISH } from "@/components/chat-bubble";
@@ -121,7 +122,7 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
     <figure data-look="media-card" data-media-phase={phase} className={cn("w-full overflow-hidden rounded-4xl bg-card text-ink", BOT_BUBBLE_FINISH, cardWidth(ratio))}>
       <div style={{ aspectRatio: String(ratio) }} className={cn("relative flex items-center justify-center overflow-hidden", TILE_GROUND)}>
         {image && imageQueue ? (
-          <AttachmentThumbnail key={image.src} image={image} eager
+          <AttachmentThumbnail key={image.src} image={image} eager shortSide={346}
             onPreview={(opener, full) => { if (!besideChat({ kind: "image", image: imageQueue.images[imageQueue.initialIndex] ?? image, images: imageQueue.images, initialIndex: imageQueue.initialIndex, message: context }, opener, full)) setDialogQueue(imageQueue); }} fullButton
             className="absolute inset-0 size-full rounded-none border-0 bg-transparent" />
         ) : file ? (
@@ -220,7 +221,7 @@ export function WorkingFileStrip({ messages, threadId }: { messages: readonly Ro
           return (
             <li key={id} title={title} data-media-phase={phase} className={cn(THUMB, TILE_GROUND)}>
               {image ? (
-                <AttachmentThumbnail key={image.src} image={image} onPreview={(opener) => open(id, image, opener)} className="absolute inset-0 size-full rounded-none border-0 bg-transparent" />
+                <AttachmentThumbnail key={image.src} image={image} onPreview={(opener) => open(id, image, opener)} shortSide={56} className="absolute inset-0 size-full rounded-none border-0 bg-transparent" />
               ) : (
                 <>
                   <Icon size={16} className={cn("text-ink-tertiary", phase === "making" && "animate-status-pulse motion-reduce:animate-none")} aria-hidden="true" />

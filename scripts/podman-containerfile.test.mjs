@@ -12,4 +12,13 @@ describe("Podman image build", () => {
     expect(buildCopies(server)).toContain("/src/skills ./skills");
     expect(buildCopies(read("../deploy/podman/Containerfile"))).toContain("/src/skills ./skills");
   });
+
+  it("copies the prepare hook before pnpm install, as the Docker build does", () => {
+    const containerfile = read("../deploy/podman/Containerfile");
+    const install = containerfile.indexOf("RUN pnpm install");
+    const hook = containerfile.indexOf("COPY scripts/install-git-hooks.mjs");
+    expect(install).toBeGreaterThan(-1);
+    expect(hook).toBeGreaterThan(-1);
+    expect(hook).toBeLessThan(install);
+  });
 });

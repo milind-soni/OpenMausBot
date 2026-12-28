@@ -29,6 +29,27 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(fx.recorder.events.filter((e) => e.type === "runtime.notice").map((e) => (e as { message: string }).message)).toEqual([TEAM_TOOLS_FAILED]);
   });
 
+  it("says at the turn's end which of the person's servers it could not start, by their own names", async () => {
+    const wiki = { type: "http" as const, url: "http://127.0.0.1:9/mcp", headers: {} };
+    for (const [failed, mcpFailed] of [["wiki", ["wiki"]], ["agents", undefined]] as const) {
+      await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_FAILED: failed } });
+      await fx.instance.adapter.sendTurn({ threadId: `failed-${failed}`, text: "Fixture", integrations: { custom: { wiki } } });
+      const done = await fx.recorder.until((event) => event.type === "turn.completed");
+      expect(done).toMatchObject({ ok: true });
+      expect((done as { mcpFailed?: string[] }).mcpFailed).toEqual(mcpFailed);
+    }
+  });
+
+  it("names the right server when one was moved aside to a name another one has", async () => {
+    const wiki = { type: "http" as const, url: "http://127.0.0.1:9/mcp", headers: {} };
+    const codexHome = join(fx.scratch, ".codex");
+    mkdirSync(codexHome, { recursive: true });
+    writeFileSync(join(codexHome, "config.toml"), '[mcp_servers.wiki]\ncommand = "wiki-of-codex"\n');
+    await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: codexHome, FAKE_CODEX_MCP_FAILED: "wiki_openmausbot" } });
+    await fx.instance.adapter.sendTurn({ threadId: "failed-moved", text: "Fixture", integrations: { custom: { wiki, wiki_openmausbot: wiki } } });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true, mcpFailed: ["wiki"] });
+  });
+
   const startupMounts = {
     composio: { command: process.execPath, args: ["connector-proxy.js"], env: {} },
     agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} },
@@ -64,6 +85,15 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(seen.mcpReadyAtTurnStart).toBe(true);
   });
 
+  it("resumes a thread without asking Codex for its past turns", async () => {
+    const dump = join(fx.scratch, "resume-exclude-turns.json"); process.env.FAKE_CODEX_DUMP = dump;
+    await fx.create({ mode: "resume", environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex") } });
+    await fx.instance.adapter.sendTurn({ threadId: "resume-exclude-turns", text: "Continue", resumeCursor: "codex-thread-1" });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.calls.find((call: { method: string }) => call.method === "thread/resume").params.excludeTurns).toBe(true);
+  });
+
   it("stops a turn still waiting for its MCP servers without starting it", async () => {
     mkdirSync(NATIVE_DIR, { recursive: true });
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_READY_MS: "600000" } });
@@ -72,7 +102,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     await fx.instance.adapter.interruptTurn("mcp-stop");
     await fx.recorder.until((event) => event.type === "turn.completed");
     expect(fx.recorder.events.find((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "interrupted" });
-    flushNativeLog("mcp-stop");
+    await flushNativeLog("mcp-stop");
     const sent = readFileSync(join(NATIVE_DIR, "mcp-stop.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line))
       .filter((entry) => entry.dir === "out").map((entry) => entry.msg?.method);
     expect(sent).toContain("thread/start");

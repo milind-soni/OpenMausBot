@@ -65,6 +65,7 @@ describe("new-bot templates", () => {
       .newBotDefaults?.profile).toEqual({ notifications: false, computer: "off", mcpServers: [] });
     for (const profile of [
       { notifications: "false" }, { name: "one\ntwo" }, { cloudBackend: "made-up" },
+      { modelSelection: { instanceId: "codex", model: "astra", effort: "persistent" } },
       { modelSelection: { instanceId: "codex", model: "model", effort: "low", variant: "fast" } },
       { soul: "\u00e9".repeat(12_001) }, { avatarUrl: "https://external.test/avatar.png" },
     ]) expect(newBotDefaultsSchema.safeParse({ profile }).success).toBe(false);

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import type { ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -65,6 +66,16 @@ describe("PiDriver kept processes (fake CLI)", () => {
     expect(rows().some((row) => "setModel" in row || row.rpc)).toBe(false);
   });
 
+  it("says at the turn's end which of the person's servers it could not start", async () => {
+    await instance.dispose();
+    recorder.stop();
+    instance = await PiDriver.create({ instanceId: INSTANCE, displayName: undefined, enabled: true, environment: { FAKE_PI_DUMP: dump, FAKE_PI_MCP_FAILED: "wiki" }, config: { cli: FAKE_CLI, fullAuto: false } });
+    recorder = recordEvents(instance.adapter);
+    const wiki = { type: "http" as const, url: "http://127.0.0.1:9/mcp", headers: {} };
+    expect((await turn({ threadId: "failed-" + randomUUID(), text: "hi", integrations: { custom: { wiki, notes: wiki } } })).done, "a server that only lists a bad tool did start").toMatchObject({ ok: true, mcpFailed: ["wiki"] });
+    expect((await turn({ threadId: "failed-" + randomUUID(), text: "hi" })).done).not.toHaveProperty("mcpFailed");
+  });
+
   it.each([
     ["the model", { model: "ollama-cloud/glm-5.2" }],
     ["the thinking level", { effort: "low" as const }],
@@ -81,6 +92,7 @@ describe("PiDriver kept processes (fake CLI)", () => {
     expect(rows().filter((row) => row.rpc)).toEqual([{ rpc: "launch-session", sessionPath: first.cursor }]);
     // The first process ended before the second opened the session.
     expect(() => process.kill(launches()[0]!.pid!, 0)).toThrow();
+    await flushNativeLog(threadId);
     const log = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8");
     expect(log).toContain('"close":"launch contract changed","contractChanged":[');
   });

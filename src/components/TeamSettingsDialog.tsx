@@ -23,7 +23,7 @@ import {
 import { api, desktopApprovalBridge, persistBotUpdate } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
-import { EFFORT_LEVELS, type EffortLevel } from "../../shared/wire";
+import { GLOBAL_EFFORT_LEVELS, type EffortLevel } from "../../shared/wire";
 import { saveAccess } from "./bot-access/access";
 import { useTeamName } from "./bot-access/ShareBotButton";
 import { approvalModeOptions } from "./ApprovalModeSelector";
@@ -80,7 +80,7 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
   const latestBots = useRef(state.bots);
   latestBots.current = state.bots;
   const models = useMemo(() => teamModelChoices(bots, state.instances), [bots, state.instances]);
-  const efforts = useMemo(() => teamEffortChoices(bots, state.instances, EFFORT_LEVELS), [bots, state.instances]);
+  const efforts = useMemo(() => teamEffortChoices(bots, state.instances, GLOBAL_EFFORT_LEVELS), [bots, state.instances]);
   const change: TeamChange | null = tab === "approval"
     ? mode ? { kind: "approval", mode } : null
     : tab === "access" ? everyone === KEEP && person === KEEP ? null

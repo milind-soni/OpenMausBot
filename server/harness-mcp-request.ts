@@ -7,12 +7,14 @@ import { PHONE_INSTRUCTIONS, PHONE_RECOVERY } from "./phones/instructions.ts";
 import { HARNESS_PROXY_TIMEOUT_MS, HARNESS_PROXY_TIMEOUTS_MS } from "./harness-budget.ts";
 import { capToolListResult } from "./tool-count-limit.ts";
 import { toolsListResultForShareProfile } from "./tool-list-budget.ts";
+import { parseHarnessMcpKind, type HarnessMcpKind } from "./harness-mcp-token.ts";
 import { withoutResultImages } from "./mcp-text-only.ts";
+
+export { parseHarnessMcpKind, type HarnessMcpKind };
 
 export const MAX_INPUT_BYTES = 1_048_576;
 export const MAX_OUTPUT_BYTES = 16_777_216;
 export type RpcId = string | number | null;
-export type HarnessMcpKind = "browser" | "computer" | "data" | "email" | "device" | "icloudcalendar";
 
 const NAMES: Record<HarnessMcpKind, string> = { browser: "Browser", computer: "Cloud computer", data: "Data", email: "Email", device: "Phone", icloudcalendar: "iCloud Calendar" };
 const INSTRUCTIONS: Partial<Record<HarnessMcpKind, string>> = { data: DATA_INSTRUCTIONS, email: EMAIL_INSTRUCTIONS, device: PHONE_INSTRUCTIONS, icloudcalendar: ICLOUD_CALENDAR_INSTRUCTIONS };
@@ -24,10 +26,6 @@ const RECOVERY: Record<HarnessMcpKind, string> = {
   device: PHONE_RECOVERY,
   icloudcalendar: " Reading a calendar changes nothing, so try a read once more; an event being added or changed may already be saved, so list the events before trying that again, then tell the person what failed.",
 };
-
-export function parseHarnessMcpKind(value: unknown): HarnessMcpKind | null {
-  return value === "browser" || value === "computer" || value === "data" || value === "email" || value === "device" || value === "icloudcalendar" ? value : null;
-}
 
 /** Node's fetch (undici) rejects with the socket error as its `cause`: refused before anything was sent, reset or closed after. */
 function unansweredText(error: unknown, name: string, timeoutMs: number): string {

@@ -31,7 +31,7 @@ function world({ version = "0.1.121", target = "0.1.130", record = file(), ...si
     ...signals,
   };
   w.quiet = createQuietInstall({
-    updater: { installable: () => (w.target ? { version: w.target } : null), install: () => { if (w.installError) throw w.installError; w.installs.push(w.target); w.target = null; } },
+    updater: { installable: () => (w.target ? { version: w.target } : null), install: (until) => { w.until = until; if (w.installError) throw w.installError; w.installs.push(w.target); w.target = null; } },
     signals: { locked: () => w.locked, idleMs: () => w.idleMs, typedAt: () => w.typedAt, shown: () => w.shown, busy: () => w.busy, work: () => w.work(), ...(w.hold ? { hold: () => w.hold() } : {}),
       ...(w.release ? { release: () => w.release() } : {}) },
     record, version, now: () => clock,
@@ -304,5 +304,34 @@ test("Linux hand-off and password installs never install by themselves", async (
     await coordinator.check();
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(coordinator.installable(), null);
+  }
+});
+
+test("quiet install passes the server's restart deadline and refuses expired or missing deadlines", async () => {
+  const until = Date.now() + 600000;
+  for (const deadline of [until, Date.now() - 1, undefined]) {
+    const signals = quietSignals({ local: async () => Response.json({ held: true, until: deadline }) });
+    const w = world({ hold: signals.hold });
+    assert.equal(await w.quiet.look(), deadline === until);
+    assert.equal(w.until, deadline === until ? until : undefined);
+  }
+});
+
+test("activity or a different download during the restart hold cancels a quiet install", async () => {
+  for (const change of ["typing", "download"]) {
+    let releases = 0;
+    const w = world({
+      hold: async () => {
+        if (change === "typing") w.typedAt = w.clock();
+        else w.target = "0.1.131";
+        return true;
+      },
+      release: async () => { releases++; },
+    });
+    assert.equal(await w.quiet.look(), false);
+    assert.deepEqual(w.installs, []);
+    assert.equal(w.record.read(), null);
+    w.quiet.failed();
+    assert.equal(releases, 1);
   }
 });

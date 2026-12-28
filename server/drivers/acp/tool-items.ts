@@ -92,6 +92,11 @@ export type AcpToolEndEvent = { type: "item.completed" } & (
   | { itemType: "assistant_image"; data: string; alt: string }
 );
 
+function toolResultImages(update: { content?: unknown; rawOutput?: unknown }) {
+  const fromContent = extractMcpImages(update.content);
+  return fromContent.length ? fromContent : extractMcpImages(update.rawOutput);
+}
+
 /**
  * The events that end a finished tool item: its completion, then any images its result carries. An item already in
  * `ended` gets none, and an item that ends here joins it: ACP v1 lets an update name a tool call that already finished.
@@ -111,10 +116,11 @@ export function acpToolEndEvents(
   }
   const ownScreen = (itemId !== undefined && own.ids.delete(itemId)) || isOwnScreenToolName(update.title, own.servers);
   const madeImages = update.status === "failed" ? [] : made?.(update) ?? [];
+  const imageEvents: AcpToolEndEvent[] = madeImages.length
+    ? madeImages.map((data) => ({ type: "item.completed", itemType: "assistant_image", data, alt: "Generated image" }))
+    : (ownScreen ? [] : toolResultImages(update)).map((img) => ({ type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true }));
   return [
     { type: "item.completed", itemType: "tool", itemId, ok: update.status !== "failed", output: toolDetailPreview(update.rawOutput ?? update.content) },
-    ...madeImages.length
-      ? madeImages.map((data): AcpToolEndEvent => ({ type: "item.completed", itemType: "assistant_image", data, alt: "Generated image" }))
-      : (ownScreen ? [] : extractMcpImages(update.content ?? update.rawOutput)).map((img): AcpToolEndEvent => ({ type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true })),
+    ...imageEvents,
   ];
 }

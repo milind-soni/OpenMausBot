@@ -51,10 +51,12 @@ import { BOTS_SECTION_ID, CHANNELS_SECTION_ID, userSectionId } from "@/lib/sideb
 import { SIDEBAR_DENSITY_KEY } from "@/lib/sidebar-preferences";
 import { PHONE_LAYOUT } from "@/lib/use-media-query";
 import { BotContextMenu, BotListItem, Sidebar, TeamMenuItems } from "./Sidebar";
+import { TeamContextMenu, type TeamMenuState } from "./SidebarTeamMenu";
 const drawSidebar = (Sidebar as unknown as { type: (props: import("react").ComponentProps<typeof Sidebar>) => import("react").ReactNode }).type;
 import { NEW_DEPARTMENT } from "./SidebarBotDrag";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { RemoveEmptyDepartmentsItem } from "./RemoveEmptyDepartmentsItem";
 import { TeamDialog } from "./lazy-screens";
 
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
@@ -421,7 +423,9 @@ describe("a department's menu in Simple", () => {
   const openMenu = (name: string) => {
     const button = { getBoundingClientRect: () => ({ right: 280, bottom: 300 }), focus: vi.fn(), isConnected: true } as unknown as HTMLButtonElement;
     header(name).onMenu!(button);
-    return render().find((node) => node.type === TeamMenuItems)!.props as unknown as Parameters<typeof TeamMenuItems>[0];
+    const host = render().find((node) => node.type === TeamContextMenu)!;
+    const items = (host.props.children as unknown as (shown: TeamMenuState) => ReactElement<Parameters<typeof TeamMenuItems>[0]>)(host.props.menu as TeamMenuState);
+    return items.props as unknown as Parameters<typeof TeamMenuItems>[0];
   };
 
   it("renames it in place", async () => {
@@ -454,7 +458,8 @@ describe("a department's menu in Simple", () => {
     const button = { getBoundingClientRect: () => ({ right: 280, bottom: 300 }), focus: vi.fn(), isConnected: true } as unknown as HTMLButtonElement;
     const work = render().find((node) => node.type === SidebarSectionHeader && (node.props as unknown as HeaderProps).name === "Work")!.props as unknown as HeaderProps;
     work.onContextMenu!({ preventDefault: () => {}, clientX: 10, clientY: 10, currentTarget: { querySelector: () => button } } as never);
-    (render().find((node) => node.type === TeamMenuItems)!.props as unknown as Parameters<typeof TeamMenuItems>[0]).onRename!();
+    const host = render().find((node) => node.type === TeamContextMenu)!;
+    ((host.props.children as unknown as (shown: TeamMenuState) => ReactElement<Parameters<typeof TeamMenuItems>[0]>)(host.props.menu as TeamMenuState).props).onRename!();
     expect(render().some((node) => node.type === TeamDialog)).toBe(true);
     expect(header("Work").naming).toBeUndefined();
   });
@@ -548,5 +553,34 @@ describe("deleting a Chief of Staff", () => {
     const dialog = openDialog()!;
     expect(dialog.props.confirmLabel).toBe("Delete bot");
     expect(dialog.props.alternative).toBeUndefined();
+  });
+});
+
+describe("Remove empty departments in the + menu", () => {
+  const openPlus = () => {
+    const trigger = render().find((node) => node.props["aria-haspopup"] === "menu" && node.props["aria-label"] === "New or share")!;
+    (trigger.props.onClick as () => void)();
+    return render();
+  };
+
+  it("appears only in Advanced mode for admins/owners, never in Simple mode or for Team Cloud members", () => {
+    fixture.state = { ...fixture.state, sections: ["Work", "EmptyDept"] };
+
+    // Simple mode: absent even for admins.
+    fixture.advanced = false;
+    fixture.admin = true;
+    expect(openPlus().some((node) => node.type === RemoveEmptyDepartmentsItem)).toBe(false);
+
+    // Advanced mode as member: absent.
+    fixture.values = [];
+    fixture.advanced = true;
+    fixture.admin = false;
+    expect(openPlus().some((node) => node.type === RemoveEmptyDepartmentsItem)).toBe(false);
+
+    // Advanced mode as admin: present.
+    fixture.values = [];
+    fixture.advanced = true;
+    fixture.admin = true;
+    expect(openPlus().some((node) => node.type === RemoveEmptyDepartmentsItem)).toBe(true);
   });
 });

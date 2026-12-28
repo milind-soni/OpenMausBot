@@ -24,6 +24,8 @@ export interface InboxItem {
   answers?: Array<{ by: "person" | "assistant"; text: string; at: number }>;
   /** Why it is here, when the line itself can't tell: a mention, a reply to the person, a share, or a bot's question. */
   reason?: InboxSaidReason;
+  /** It only tells the person that a piece of work is theirs, which the team's list of work says too. */
+  work?: true;
 }
 
 /** A task's fields on a team's server when it is a person's inbox, sent to that person alone. */

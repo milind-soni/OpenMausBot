@@ -67,14 +67,17 @@ export function SettingsPageHeader({ page, ctx, place, narrow, missing, peek = f
   action?: ReactNode;
 }) {
   // A browser has no updates of its own, so its This app intro leaves them out.
-  const intro = page.id !== "app" ? INTRO[page.id]
+  const intro = ctx.teamLayout ? page.id === "vault" ? INTRO.vault : undefined
+    : page.id !== "app" ? INTRO[page.id]
     : !ctx.desktop ? ctx.advanced ? "settings.app.introBrowserAdvanced" : "settings.app.introBrowser"
     : ctx.advanced ? INTRO.app : "settings.app.introSimple";
-  const title = page.id === "account" ? t("settings.page.account") : pageLabel(page, place, ctx.desktop);
+  const title = pageLabel(page, place, ctx);
+  const scope = ctx.teamLayout ? null : <ScopeLine page={page} ctx={ctx} place={place} />;
   const shownAction = action && !sub ? <span data-settings-header-action="" className={cn("ms-auto flex shrink-0 items-center", !narrow && "pe-4")}>{action}</span> : null;
+  const empty = narrow && !scope && !shownAction && !intro && !missing && !peek;
   return (
     // No fill and not sticky: on a glass skin any opaque fill reads as a white block over the sheet.
-    <header data-settings-header="" className={cn("flex flex-col gap-1 pb-5", narrow ? "px-8 pt-1" : "ps-4 pt-4")}>
+    <header data-settings-header="" className={cn("flex flex-col gap-1", empty ? "pb-2" : "pb-5", narrow ? "px-8" : "ps-4 pt-4", narrow && !empty && "pt-1")}>
       {!narrow && sub && (
         <button type="button" data-settings-sub-back="" onClick={sub.onBack}
           className="-ms-1.5 -mt-1 mb-0.5 inline-flex h-7 w-fit cursor-pointer items-center gap-0.5 rounded-full pe-2 ps-1 text-[13px] font-medium leading-5 text-ink-secondary hover:bg-ink/[0.05] hover:text-ink">
@@ -90,8 +93,8 @@ export function SettingsPageHeader({ page, ctx, place, narrow, missing, peek = f
       )}
       {narrow && peek && <div className="flex"><AdvancedSettingTag /></div>}
       {narrow && shownAction
-        ? <div className="flex min-w-0 items-center gap-3"><ScopeLine page={page} ctx={ctx} place={place} />{shownAction}</div>
-        : <ScopeLine page={page} ctx={ctx} place={place} />}
+        ? <div className="flex min-w-0 items-center gap-3">{scope}{shownAction}</div>
+        : scope}
       {intro && <p data-settings-intro={intro} className="text-[13px] leading-[18px] text-ink-secondary">{t(intro, { place: place.name, app: productName() })}</p>}
       {missing && <p role="status" className="text-[13px] leading-[18px] text-ink-secondary">{t("settings.missingHere", { page: missing, place: place.name })}</p>}
     </header>

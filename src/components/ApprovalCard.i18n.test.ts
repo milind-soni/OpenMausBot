@@ -71,11 +71,11 @@ describe("German approval cards", () => {
     setLocale("de");
     const { pending } = commandApproval();
 
-    const markup = renderToStaticMarkup(createElement(PendingApprovalPanel, {
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(PendingApprovalPanel, {
       pending,
       count: 3,
       index: 1,
-    }));
+    })));
 
     expect(markup).toContain('aria-label="Ausstehende Freigabe"');
     expect(markup).toContain("Ausstehende Freigabe");
@@ -182,11 +182,11 @@ describe("Brazilian Portuguese approval cards", () => {
     setLocale("pt-BR");
     const { pending } = commandApproval();
 
-    const markup = renderToStaticMarkup(createElement(PendingApprovalPanel, {
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(PendingApprovalPanel, {
       pending,
       count: 3,
       index: 1,
-    }));
+    })));
 
     expect(markup).toContain('aria-label="Aprovação pendente"');
     expect(markup).toContain("Aprovação pendente");

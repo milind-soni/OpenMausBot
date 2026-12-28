@@ -1,0 +1,75 @@
+---
+title: Apps and pages
+description: Ask for a dashboard, tool or web page, then open or publish it.
+---
+
+Describe a tool, a dashboard or a web page, and a bot builds it in the chat. You can use it at once, change it by asking, and share it with a link.
+
+## Ask for one
+
+<Prompts>
+<Prompt>Make a price calculator: clay, glaze, firing and hours in, price out.</Prompt>
+<Prompt>Turn this spreadsheet into a dashboard I can filter by month.</Prompt>
+<Prompt>Make a page for the spring workshop with the date, the price and how to get there.</Prompt>
+</Prompts>
+
+The page appears in the chat. **Open page** shows it larger, above the message box.
+
+<Shot name="bot-app" alt="A price calculator that Sigma made, open above the message box" />
+
+A page can’t see your files, your other chats, or the rest of the app.
+
+## Change it
+
+Say what should be different. For one part of the page, press **Point**, click that part, and write.
+
+<Prompt>Make the total bigger, and add 10% off for members.</Prompt>
+
+Every change is a new version. The arrows above the page step through them.
+
+## Keep it as an app
+
+Press **Save as app**. To open it later, click your picture at the bottom left, then **Published apps**. There it can also get its own window, or a place on your computer like any other app.
+
+## Share a page
+
+<Steps>
+<Step>
+Open the page. The button above it says who may see it: **Anyone with the link**. Click it to change that to **Only you**.
+</Step>
+<Step>
+Press **Share**. The first time, sign in with a free MausBot account.
+</Step>
+<Step>
+Press **Copy link**.
+</Step>
+</Steps>
+
+<Shot name="publish" alt="A shared page. Above it are its link and the buttons Copy link, Update link and Unpublish" />
+
+People keep seeing the version you shared until you press **Update link**. **Unpublish** closes the link for everyone.
+
+A free account can share a few pages. [MausBot Cloud](/docs/cloud) plans have room for more.
+
+## Put a whole site online
+
+A shared page suits one page or a small tool. For a website, or a form that saves its answers, ask the bot to put it online.
+
+<Prompt to="Dev" face="dev">Build a sign-up page for the workshop that saves names and emails, and put it online.</Prompt>
+
+It goes to your own Netlify account, where a free one is enough for a plain site. The bot asks for a Netlify access token on a secure card and keeps it in the [Vault](/docs/security/passwords). If your MausBot Cloud plan includes hosting, the bot uses that instead. Either way, anyone with the address can open the site.
+
+Everything your bots put online is listed in **Published apps**. Open it, ask for a change, or delete it there. A deleted site can’t be brought back.
+
+<Accordions>
+<Accordion title="Get a Netlify token">
+
+In Netlify, open **User settings** → **Applications** → **Personal access tokens** and create one. Paste it into the bot’s card, never into the chat.
+
+</Accordion>
+<Accordion title="Visitors are asked to log in to Netlify">
+
+New Netlify accounts show sites only to your own Netlify team. Tell the bot to open the site to everyone, or change it in the site’s access settings on Netlify.
+
+</Accordion>
+</Accordions>

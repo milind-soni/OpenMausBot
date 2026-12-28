@@ -11,6 +11,7 @@ import { dispatchRoutes } from "./table.ts";
 const servers: Server[] = [];
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
@@ -159,6 +160,28 @@ describe("auth session and pairing management routes", () => {
     const delMissing = await fetch(`${base}/api/auth/pairing/unknown`, { method: "DELETE" });
     expect(delMissing.status).toBe(404);
     expect(await delMissing.json()).toEqual({ error: "no such pairing code" });
+  });
+
+  it("adds a link to the named admin origin to a code that may change tenants, beside the public one", async () => {
+    let auth: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+    const { base } = await serveAuthRoutes(makeDeps(), () => auth);
+    const links = async (body: object = {}, headers: Record<string, string> = {}) => {
+      const { url, adminUrl } = await (await fetch(`${base}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })).json() as { url: string; adminUrl?: string };
+      return { url, adminUrl };
+    };
+    const url = "https://maus.example/pair#code=I234-5678";
+    expect(await links()).toEqual({ url, adminUrl: undefined });
+    vi.stubEnv("OMB_PLATFORM_ADMIN_ORIGIN", "https://admin.example.test/");
+    expect(await links()).toEqual({ url, adminUrl: "https://admin.example.test/pair?connect=customers#code=I234-5678" });
+    expect(await links({ scopes: ["client"] })).toEqual({ url, adminUrl: undefined });
+    auth = { kind: "session", via: "bearer", scopes: ["admin", "client"], session: { id: "s-1", label: "Script" } as SessionRecord };
+    const edge = { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" };
+    expect(await links({}, edge), "asked for away from the server and its admin origin").toEqual({ url, adminUrl: undefined });
+    vi.stubEnv("OMB_PLATFORM_ADMIN_ORIGIN", base.replace("http:", "https:"));
+    expect(await links({}, edge), "asked for on the admin origin").toEqual({ url, adminUrl: `${base.replace("http:", "https:")}/pair?connect=customers#code=I234-5678` });
+    vi.stubEnv("OMB_PLATFORM_ADMIN_ORIGIN", "http://admin.internal:8798");
+    auth = { kind: "loopback", scopes: ["admin", "client"] };
+    expect(await links(), "never a link whose cookie a bot's program could be sent").toEqual({ url, adminUrl: undefined });
   });
 
   it("lists sessions and clears cookie only when revoking the current session", async () => {

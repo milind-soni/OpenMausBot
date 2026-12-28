@@ -163,4 +163,3 @@ export function createBurgerDesk(deps: { enabled(): boolean; replayToken?(token:
     },
   };
 }
-export type BurgerDesk = ReturnType<typeof createBurgerDesk>;
