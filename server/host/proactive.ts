@@ -79,6 +79,7 @@ export interface ProactiveDeps {
   notify(notification: Notification | null): void;
   engineName(instanceId: string): string;
   needsYou(): NeedsYouItem[];
+  decisions?: BriefDeps["decisions"];
   hostTimeZone(): string | undefined;
   decide(row: Omit<DecisionRow, "at">): void;
   stale(event: RequestOpened): boolean;
@@ -164,7 +165,7 @@ export function createProactive(deps: ProactiveDeps) {
 
   const brief = createBrief({
     store, dataDir: deps.dataDir, hosted: deps.team, watching, mainThread: deps.mainThread, threadBusy: deps.threadBusy, runs,
-    needsYou: deps.needsYou, engineName: deps.engineName, hostTimeZone: deps.hostTimeZone, language: () => cfg.language,
+    decisions: deps.decisions, needsYou: deps.needsYou, engineName: deps.engineName, hostTimeZone: deps.hostTimeZone, language: () => cfg.language,
     notify: (bot, threadId, detail) => deps.notify(briefNotification(bot, threadId, detail)),
     // The brief reads back what its routine's checks found, from the same accounts.
     session: () => {

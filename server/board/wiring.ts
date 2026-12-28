@@ -49,6 +49,7 @@ export interface TeamBoardDeps {
   departments?(): readonly string[];
   /** A teammate by name or address who can see the room, or why not (team-messages.ts `personFor`). */
   candidates?(groupId: string): Array<{ email: string; key: string; name: string }>;
+  reviewReminders?(now:number,send?:(threadId:string,key:string,title:string)=>void):number|null;
   notifyWork?(threadId: string, key: string, title: string): void;
   teammate?(raw: string, groupId: string): { key: string; name: string } | { error: string };
   /** Multiplies the dispatcher's waits and a later's minute; only tests set it (OMB_BOARD_TIME_SCALE, up to 1,000). */
@@ -100,6 +101,8 @@ export function createTeamBoard(deps: TeamBoardDeps) {
 
   const dispatcher = createBoardDispatcher({
     board, on, timeScale: scale,
+    reviewReminders: (at,send) => deps.reviewReminders?.(at,send && deps.notifyWork
+      ? (thread,key,title)=>deps.notifyWork?.(thread,key,line(thread,"server.board.review",{title})) : undefined) ?? null,
     roomBots: memberBots,
     departmentOf: (botId) => store.bot(botId)?.section ?? "",
     botFree: deps.botFree,

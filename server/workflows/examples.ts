@@ -75,6 +75,7 @@ export function installExample(store: WorkflowStore, access: ExampleAccess,
   const job = "groupId" in input ? JSON.stringify(template.job(input)) : null;
   const {id, pending} = store.transaction((sql, now) => {
     const key = [tenant, actor, requestId] as const;
+    if (sql.prepare("SELECT 1 FROM workflow_snoozes WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
     if (sql.prepare("SELECT 1 FROM workflow_commands WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
     const prior = sql.prepare("SELECT exampleId FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?")
       .get(...key);

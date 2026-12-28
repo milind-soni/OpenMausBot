@@ -3,6 +3,7 @@ import type { WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { UsageRow } from "../usage-ledger.ts";
 import type { WorkflowAccess } from "../workflows/access.ts";
+import { decisionsFor, snoozeDecision, type DecisionAccess } from "../workflows/decisions.ts";
 import { changeSource } from "../workflows/authority.ts";
 import { buildContext, changeMemory, choice } from "../workflows/context.ts";
 import type { MemoryAccess } from "../workflows/context-facts.ts";
@@ -16,6 +17,7 @@ import { WorkflowError, type WorkflowStore, type WorkflowBinding, type WorkflowS
 import { PASS, type RouteHandler } from "./table.ts";
 
 const key = z.string().min(1).max(256);
+const snooze = z.strictObject({requestId:key,input:z.strictObject({id:key,version:key,until:z.number().int().positive().max(8.64e15)})});
 const origin = z.discriminatedUnion("kind", [
   z.strictObject({kind:z.literal("routine"), routineId:key, runId:key.optional()}),
   z.strictObject({kind:z.literal("work"), groupId:key, threadId:key, deliveryAt:z.number().int().optional()}),
@@ -76,6 +78,7 @@ type Resolved = WorkflowAccess & {memory?:MemoryAccess;setup?:SetupTarget;source
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
+  decisions?(auth:RequestAuth,now:number): DecisionAccess | undefined;
   examples?(auth:RequestAuth): ExampleAccess | undefined;
   existing?(): WorkflowStore | undefined;
   compareModel?(botId:string): ComparisonModel | undefined;
@@ -91,14 +94,26 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
+    const decision=!action && (id==="decisions" || id==="snooze-decision");
+    if (decision && (id==="decisions" ? method!=="GET" : !post)) return PASS;
     const sample = !action && (id === "try-example" || id === "install-example");
     const teaching = action === "lessons" || action === "discard-lesson" ||
       action === "compare" || action === "apply-lesson" || action === "undo-lesson";
     const settingUp = action === "draft-setup" || action === "try-setup" || action === "activate";
     const choosing = action === "resolve-source" || action === "clear-source";
-    if (post ? (id && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample) : sample || method !== "GET" || (action && action !== "results" && action !== "context")) return PASS;
+    if (post ? (id && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !decision) : sample || method !== "GET" || (action && action !== "results" && action !== "context")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
+      if (decision) {
+        const now=Date.now();
+        const command=post ? snooze.parse(raw) : undefined;
+        const thread=key.optional().parse(url.searchParams.get("threadId") ?? undefined);
+        if ([...url.searchParams.keys()].some(name=>post || name!=="threadId") || url.searchParams.getAll("threadId").length>1)
+          throw new WorkflowError(422,"Invalid decision filter");
+        const access=deps.decisions?.(auth,now) ?? missing();
+        if (!command) return json(res,200,{decisions:decisionsFor(access,now,thread)});
+        return json(res,200,snoozeDecision(deps.store(),access,command.requestId,command.input));
+      }
       if (sample) {
         const access = deps.examples?.(auth) ?? missing();
         if (id === "try-example") {

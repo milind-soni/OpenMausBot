@@ -13,6 +13,7 @@ import type { GroupRecord, Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { noInstruction, prepareExecution, type Execution } from "../workflows/evidence.ts";
 import { executionFor, privateRoutine, privateThread, type ExecutionHost, type Turn } from "./workflow-execution.ts";
+import { decisionHost, type DecisionHost } from "./workflow-decisions.ts";
 import { exampleAccess, type ExampleHost } from "./workflow-examples.ts";
 import { setupTarget, type SetupHost } from "./workflow-setup.ts";
 import { workflowAccess } from "../workflows/access.ts";
@@ -20,7 +21,7 @@ import type { LessonSkill } from "../workflows/lessons.ts";
 import { reconcile, recordDownstream } from "../workflows/outcomes.ts";
 import { createWorkflowStore, WorkflowError, type WorkflowScope, type WorkflowStore, type WorkflowBinding } from "../workflows/store.ts";
 
-type WorkflowHost = ExampleHost & { groupMadeBy?(actor:string,group:GroupRecord):boolean };
+type WorkflowHost = ExampleHost & Pick<DecisionHost,"parked"|"askedPerson"> & { groupMadeBy?(actor:string,group:GroupRecord):boolean };
 
 function humanSession(auth: RequestAuth) {
   if (auth.kind === "loopback") return !auth.trust && Boolean(auth.desktopViewer || auth.companionDevice);
@@ -171,6 +172,15 @@ export function workflowState(dataDir:string, team:boolean) {
   }
   function allowReport(run:RoutineRun) {
     return !run.threadId || allowDelivery({threadId:run.threadId,botId:run.botId,runId:run.id},run.id);
+  }
+  let decisions: ReturnType<typeof decisionHost> | undefined;
+  function briefDecisions(...args:Parameters<ReturnType<typeof decisionHost>["brief"]>) {
+    try { return decisions?.brief(...args); }
+    catch { return undefined; }
+  }
+  function reviewReminders(...args:Parameters<ReturnType<typeof decisionHost>["reminders"]>) {
+    try { return decisions?.reminders(...args) ?? null; }
+    catch { return null; }
   }
   function routes(deps:WorkflowHost & Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
@@ -323,13 +333,20 @@ export function workflowState(dataDir:string, team:boolean) {
       if (access) return {...access,memory,setup,teaching,evidenceAllowed,seesUsage,botId:origin.botId,
         source:{kind:"message",at:line.at,turnId:line.turnId,replies,messageExists}};
     };
+    const existing = () => existsSync(file) ? store : undefined;
+    decisions=decisionHost(deps,team,tenant,store,existing,resolve);
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
+      decisions(auth,now) {
+        const actor=deps.actor(auth);
+        if (!actor || !humanSession(auth) || (auth.kind==="session" && auth.session.installation)) return;
+        return decisions?.access(auth,actor,now);
+      },
       examples(auth) {
         const actor = deps.actor(auth);
         if (!actor || !humanSession(auth)) return;
         return exampleAccess(deps,auth,deps.visible(auth),actor,tenant,team);
       },
-      existing: () => existsSync(file) ? store : undefined,
+      existing,
       recover(auth,scope,binding) {
         const visible=deps.visible(auth);
         recoverReplies(store,scope,binding,id=>visible.thread(id)?deps.store.activePath(id):[]);
@@ -337,6 +354,6 @@ export function workflowState(dataDir:string, team:boolean) {
       from:new Date(Date.now()-90*86400000),to:new Date(),
     }).catch(()=>[])});
   }
-  return {forget,emitted,routes,reply,beforeTurn,allowReport,allowOutput,endTurn:(threadId:string)=>guards.delete(threadId),
+  return {forget,emitted,routes,reply,briefDecisions,reviewReminders,beforeTurn,allowReport,allowOutput,endTurn:(threadId:string)=>guards.delete(threadId),
     close(){guards.clear();store.close();}};
 }

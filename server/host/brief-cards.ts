@@ -1,3 +1,4 @@
+import type { DecisionRow } from "../../shared/workflows.ts";
 import type { ServerText } from "../../shared/server-text.ts";
 import { inboxNoteWords } from "./inbox-words.ts";
 // The server-built cards of the brief: the daily brief itself, meeting prep and the 10-minute reminder. Each is a widget
@@ -148,6 +149,7 @@ export interface BriefFacts {
   intro: boolean;
   /** Things only the person can fix: failed routines, clashes, a read that failed, a signed-out AI, a question waiting. */
   needs: NeedRow[];
+  decisions?: DecisionRow[];
   /** null: no calendar is read, so Your day is left out. */
   meetings: BriefMeeting[] | null;
   emails: BriefEmail[];
@@ -224,6 +226,12 @@ export function briefCard(facts: BriefFacts): BuiltCard {
   const senders = facts.emails.map((email) => sender(email, BRIEF_TEXT.label, w));
   const place = (index: number): number | undefined => (new Set(senders).size < senders.length ? index + 1 : undefined);
   const needRows = [...replies.map((email, index) => emailRow(email, w, place(index))), ...facts.needs.map((row) => rowBeside(row.text, row.note, openButton(row.open, w), row.said))];
+  const decisions = (facts.decisions ?? []).slice(0,3).flatMap(row=>{
+    if (!row.botId || !row.threadId || row.kind==="review") return [];
+    const label = row.kind==="source" ? "Choose a source" : row.kind==="dependency" ? "Check failed run" : "Answer question";
+    return [rowBeside(row.title,label,openButton({botId:row.botId,threadId:row.threadId},w),
+      {note:words(`brief.row.${row.kind}Decision`)})];
+  });
   const meetings = [...(facts.meetings ?? [])].sort((a, b) => a.start - b.start);
   const meetingRows = meetings.map((meeting) => rowBeside(`${clockTime(meeting.start, zone, language)} · ${meeting.title}`, "", joinButton(meeting, w.join),
     { text: words("brief.card.meetingLine", { time: moment(meeting.start, "clock", zone), title: meeting.title }) }));
@@ -235,14 +243,15 @@ export function briefCard(facts: BriefFacts): BuiltCard {
   const children: Node[] = [
     ...(facts.overnight ? [{ type: "Text", value: clip(facts.overnight, BRIEF_TEXT.note * 2), weight: "medium" }] : []),
     ...(facts.intro ? [caption(w.intro, words("brief.card.intro"))] : []),
-    ...section([w.needsYou, "brief.card.needsYou"], needRows, w, [w.nothingNeedsYou, "brief.card.nothingNeedsYou"]),
+    ...(decisions.length ? section(["Needs your decision", "brief.card.decisions"], decisions, w) : []),
+    ...(decisions.length && !needRows.length ? [] : section([w.needsYou, "brief.card.needsYou"], needRows, w, [w.nothingNeedsYou, "brief.card.nothingNeedsYou"])),
     ...(facts.meetings === null ? [] : section([w.yourDay, "brief.card.yourDay"], meetingRows, w, [w.noMoreMeetings, "brief.card.noMeetings"])),
     ...(importantRows.length || waitingNotice.length ? section([w.importantEmails, "brief.card.importantEmails"], importantRows, w, undefined, waitingNotice) : []),
     ...(routineRows.length ? section([w.routines, "brief.card.routines"], routineRows, w) : []),
     ...(ideaRows.length ? section([w.ideas, "brief.card.ideas"], ideaRows, w) : []),
   ];
   const parts = [
-    needRows.length && w.summary.needs(needRows.length),
+    (needRows.length + decisions.length) && w.summary.needs(needRows.length + decisions.length),
     facts.meetings && facts.meetings.length && w.summary.meetings(facts.meetings.length),
     important.length && w.summary.emails(important.length),
     facts.routines.length && w.summary.routines(facts.routines.length),

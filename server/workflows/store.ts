@@ -148,6 +148,20 @@ const authoritySchema = `
   PRAGMA user_version = 9;
 `;
 
+const decisionSchema = `
+  CREATE TABLE workflow_snoozes (
+    tenant TEXT NOT NULL, actor TEXT NOT NULL, requestId TEXT NOT NULL,
+    decision TEXT NOT NULL, version TEXT NOT NULL, until INTEGER NOT NULL,
+    PRIMARY KEY(tenant, actor, requestId)
+  );
+  CREATE INDEX snoozed_decisions ON workflow_snoozes(tenant,actor,decision,version,until);
+  CREATE TABLE workflow_reminders (
+    tenant TEXT NOT NULL, decision TEXT NOT NULL, version TEXT NOT NULL, sentAt INTEGER NOT NULL,
+    PRIMARY KEY(tenant,decision,version)
+  );
+  PRAGMA user_version = 10;
+`;
+
 export const SETUP_RETENTION_MS = 7 * 86_400_000;
 
 function atomic<T>(db: DatabaseSync, action: () => T): T {
@@ -206,10 +220,12 @@ function open(path: string, now: number) {
           PRAGMA user_version = 8`);
       }
       if (typeof version === "number" && version >= 0 && version < 9) db.exec(authoritySchema);
-      else if (version !== 9) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (typeof version === "number" && version >= 0 && version < 10) db.exec(decisionSchema);
+      else if (version !== 10) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;
+      db.prepare("DELETE FROM workflow_snoozes WHERE until<?").run(cutoff);
       db.prepare("DELETE FROM workflow_source_uses WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_uses WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_comparisons WHERE createdAt<?").run(cutoff);
@@ -320,8 +336,9 @@ export function createWorkflowStore(path: string, now = Date.now) {
       return prior.status === "complete" ? { status: "complete", resultRef: String(prior.resultRef) } : { status: "pending" };
     }
     if (!create || binding.revision !== expectedRevision || db().prepare(
-      "SELECT 1 FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?"
-    ).get(tenant, actor, requestId)) conflict();
+      `SELECT 1 FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?
+       UNION ALL SELECT 1 FROM workflow_snoozes WHERE tenant=? AND actor=? AND requestId=?`
+    ).get(tenant, actor, requestId, tenant, actor, requestId)) conflict();
     db().prepare(`INSERT INTO workflow_commands
       (tenant,actor,audience,workflowId,requestId,operation,digest,status,createdAt) VALUES (?,?,?,?,?,?,?,'pending',?)`)
       .run(tenant, actor, audience, id, requestId, operation, digest, time);
@@ -384,6 +401,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
   function forget(tenant: string, source: Source) {
     transaction((sql, time) => {
       if ("personKey" in source) {
+        sql.prepare("DELETE FROM workflow_snoozes WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare("DELETE FROM workflow_example_requests WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare(`UPDATE workflow_examples AS e SET actor=COALESCE((
           SELECT r.actor FROM workflow_example_requests r WHERE r.tenant=e.tenant AND r.exampleId=e.id
