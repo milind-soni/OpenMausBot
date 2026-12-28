@@ -662,6 +662,7 @@ describe("agents-proxy MCP surface", () => {
       "rename_thread",
       "set_main_thread",
       "chat_folders",
+      "goal",
       "run_workflow",
       "workflow_edit",
       "start_thread",

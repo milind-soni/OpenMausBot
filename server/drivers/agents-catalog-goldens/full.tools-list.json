@@ -425,6 +425,35 @@
       }
     },
     {
+      "name": "goal",
+      "description": "create, update or complete this goal.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update",
+              "complete"
+            ]
+          },
+          "goal": {
+            "type": "string",
+            "description": "create or update: what to finish."
+          },
+          "detail": {
+            "type": "string",
+            "description": "complete: short note of what is done."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
       "name": "run_workflow",
       "description": "Run a saved Skill Burger exactly, not by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps needing your judgement; do them, then call again with resume and response. Also runs a skill whose references/script.md holds a program; see script-burgers.",
       "inputSchema": {
