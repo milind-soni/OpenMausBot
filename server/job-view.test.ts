@@ -88,6 +88,17 @@ describe("the job of a conversation", () => {
     }
   });
 
+  it("tells a bot's requests to its own threads apart, and follows a teammate's rework into another thread", () => {
+    const sent = (id: string, botId: string, threadId: string, patch: Partial<Assignment> = {}) =>
+      child(id, botId, { brief: "Build CSV", assignee: { botId, destination: { kind: "work_thread", threadId } }, ...patch });
+    const own = [root({ status: "completed" }), sent("a1", "lead", "lead-a", { status: "failed" }),
+      sent("b1", "lead", "lead-b", { status: "failed" }), sent("a2", "lead", "lead-a", { status: "completed", rework: true })];
+    expect(view(own).delegatedWork).toEqual({ outcome: "failed", failed: ["b1"] });
+    const moved = [root({ status: "completed" }), sent("a1", "priya", "priya-work", { status: "failed" }),
+      sent("a2", "priya", "priya-new", { status: "completed", rework: true })];
+    expect(view(moved).delegatedWork).toEqual({ outcome: "satisfied", failed: [] });
+  });
+
   it("goes by the latest rework when it failed too, and leaves a hidden one out of the list", () => {
     const rows = [root({ status: "completed" }), child("a1", "priya", { status: "failed", brief: "Build CSV" }),
       child("a2", "priya", { status: "failed", brief: "Build CSV", rework: true, createdAt: 3_000 })];

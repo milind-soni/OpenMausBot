@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { ownThread } from "./runtime/tree.ts";
 import type { Assignment } from "./runtime/types.ts";
 
 export type JobScope = "job" | "turn";
@@ -83,12 +84,14 @@ const names = (rows: readonly Assignment[], label: (row: Assignment) => string) 
   return unique.length > 3 ? `${unique.slice(0, 3).join(", ")} and ${unique.length - 3} more` : unique.join(", ");
 };
 
-function replacedByRework(rows: readonly Assignment[]): Set<string> {
+function replacedByRework(rows: readonly Assignment[], byId: ReadonlyMap<string, Assignment>): Set<string> {
   const latest = new Map<string, string>();
   const replaced = new Set<string>();
   for (const row of rows) {
     const { botId, destination } = row.assignee;
-    const request = JSON.stringify([row.parentId, botId, destination.groupId, row.mode, row.brief]);
+    const parent = row.parentId ? byId.get(row.parentId) : undefined;
+    const ownThreadId = parent && ownThread([parent], row.assignee, true) ? destination.threadId : undefined;
+    const request = JSON.stringify([row.parentId, botId, destination.groupId, ownThreadId, row.mode, row.brief]);
     const earlier = latest.get(request);
     if (row.rework && earlier) replaced.add(earlier);
     latest.set(request, row.id);
@@ -113,7 +116,7 @@ export function jobView(input: JobInput): JobView {
     awaited.set(row.id, result);
     return result;
   };
-  const replaced = replacedByRework(input.rows);
+  const replaced = replacedByRework(input.rows, byId);
   const stands = (row: Assignment): boolean => {
     const parent = row.parentId ? byId.get(row.parentId) : undefined;
     return !replaced.has(row.id) && (parent === undefined || stands(parent));
