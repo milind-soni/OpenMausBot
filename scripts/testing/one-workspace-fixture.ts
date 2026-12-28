@@ -304,9 +304,22 @@ async function vite(cacheDir: string, port: number, host: string, plugin: (serve
   return server;
 }
 
-export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEveryMs = 1_000, quietMs = 1_500, profiles = false }: {
+interface HomeWorldOptions {
   chrome: string; versionEveryMs?: number; quietMs?: number; profiles?: boolean;
-}): Promise<HomeWorld> {
+}
+
+type CleanupStep = () => Promise<unknown> | unknown;
+
+const runCleanup = async (steps: CleanupStep[]) => { for (const step of steps) await Promise.resolve().then(step).catch(() => {}); };
+
+/** A launch that fails partway has no world to close, so what it already started is closed here. */
+export async function launchHomeWorld(fx: CloudSendFixture, options: HomeWorldOptions): Promise<HomeWorld> {
+  const cleanup: CleanupStep[] = [];
+  try { return await openHomeWorld(fx, options, cleanup); }
+  catch (error) { await runCleanup(cleanup); throw error; }
+}
+
+async function openHomeWorld(fx: CloudSendFixture, { chrome, versionEveryMs = 1_000, quietMs = 1_500, profiles = false }: HomeWorldOptions, cleanup: CleanupStep[]): Promise<HomeWorld> {
   const [cloudPort, localPort, ipcPort, teamPort] = await Promise.all([
     freePortBlock([0, 1], 19_616, 768),
     freePortBlock([0, 1], 20_384, 768),
@@ -330,7 +343,6 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
       machine: { status: "ready", origin: cloudOrigin } },
     power: null, wakeMs: 1_500, wakes: 0, signIns: [],
   };
-  const cleanup: Array<() => Promise<unknown> | unknown> = [];
   let windowRef: TabWindow | null = null, homeRef: ReturnType<typeof createHomeWindow> | null = null, responded: ((details: any) => void) | null = null;
   let railRef: TabWindow | null = null, railHandlers: ReturnType<typeof installCloudRail> | null = null;
   let railCovers = false;
@@ -742,7 +754,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
     },
     openLink: (link) => linkContext.queueChatLink(link),
     async cloudCookies() { return (await cdp.request("Network.getCookies", { urls: [cloudOrigin] }, win.sessionId)).cookies; },
-    async close() { for (const step of cleanup) await Promise.resolve().then(step).catch(() => {}); },
+    close: () => runCleanup(cleanup),
   };
 }
 
