@@ -89,6 +89,20 @@ const ruleSchema = `
   PRAGMA user_version = 3;
 `;
 
+const evidenceSchema = `
+  CREATE INDEX workflows_by_thread ON workflows(tenant, audience, json_extract(origin, '$.threadId'));
+  CREATE TABLE workflow_uses (
+    workflowId TEXT NOT NULL, revision INTEGER NOT NULL, attempt TEXT NOT NULL,
+    botId TEXT NOT NULL, threadId TEXT NOT NULL, holderSince INTEGER, lessonId TEXT, createdAt INTEGER NOT NULL,
+    resultId TEXT UNIQUE REFERENCES workflow_results(id) ON DELETE CASCADE,
+    checked INTEGER, beforeDigest TEXT, afterDigest TEXT,
+    PRIMARY KEY(workflowId, attempt),
+    FOREIGN KEY(workflowId, revision) REFERENCES workflow_revisions(workflowId, revision) ON DELETE CASCADE
+  );
+  CREATE INDEX workflow_uses_expiry ON workflow_uses(createdAt);
+  PRAGMA user_version = 4;
+`;
+
 function atomic<T>(db: DatabaseSync, action: () => T): T {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -128,9 +142,11 @@ function open(path: string, now: number) {
       if (version === 0) db.exec(schema);
       if (version === 0 || version === 1) db.exec(lessonSchema);
       if (version === 0 || version === 1 || version === 2) db.exec(ruleSchema);
-      else if (version !== 3) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (version === 0 || version === 1 || version === 2 || version === 3) db.exec(evidenceSchema);
+      else if (version !== 4) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       const cutoff = now - REVIEW_RETENTION_MS;
+      db.prepare("DELETE FROM workflow_uses WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_comparisons WHERE createdAt<?").run(cutoff);
       db.prepare("UPDATE workflows SET hasGaps=1 WHERE id IN (SELECT workflowId FROM workflow_results WHERE at<?)").run(cutoff);
       db.prepare("DELETE FROM workflow_results WHERE at<?").run(cutoff);
@@ -193,6 +209,15 @@ export function createWorkflowStore(path: string, now = Date.now) {
     const row = db().prepare("SELECT id FROM workflows WHERE tenant=? AND audience=? AND origin=?")
       .get(scope.tenant, canonical(scope.audience), originKey(origin));
     return row && get(scope, String(row.id));
+  }
+
+  function messageRules(scope: WorkflowScope, botId: string, threadId: string) {
+    if (!inScope(scope) || scope.audience.kind !== "private") return new Map<string, string>();
+    const rows = db().prepare(`SELECT id,json_extract(origin,'$.messageId') messageId FROM workflows
+      WHERE tenant=? AND audience=? AND json_extract(origin,'$.threadId')=? AND botId=?
+      AND json_extract(origin,'$.kind')='message' AND revision>1`)
+      .all(scope.tenant, canonical(scope.audience), threadId, botId);
+    return new Map(rows.map(row => [String(row.messageId), String(row.id)]));
   }
 
   function requireBinding(scope: WorkflowScope, id: string) {
@@ -316,6 +341,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
           (SELECT workflowId FROM workflow_rules WHERE botId=?)`).run(tenant, id);
         if (bot) sql.prepare("DELETE FROM workflow_lessons WHERE botId=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
           .run(id, tenant);
+        sql.prepare(`DELETE FROM workflow_uses WHERE ${bot ? "botId" : "threadId"}=?
+          AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(id, tenant);
         sql.prepare(`DELETE FROM workflow_results WHERE ${bot ? "botId" : "threadId"}=?
           AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(id, tenant);
       }
@@ -324,7 +351,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
 
   return {
     get db() { return db(); },
-    lookupOrigin, get, requireBinding, rule, find, bind, forget, transaction, command, beginEffect, completeEffect,
+    lookupOrigin, get, requireBinding, rule, messageRules, find, bind, forget, transaction, command, beginEffect, completeEffect,
     close() { connection?.close(); connection = undefined; },
   };
 }

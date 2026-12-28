@@ -12,10 +12,11 @@ type Attempt = Pick<RoutineRun, "id" | "routineId" | "status" | "createdAt" | "f
 export type OutcomeSource =
   | { kind: "routine"; runs: readonly Attempt[]; partial?: boolean }
   | { kind: "work"; item: BoardItem }
-  | { kind: "message"; at: number; turnId?: string };
+  | { kind: "message"; at: number; turnId?: string;
+      replies?: { requestMessageId: string; messageId: string; at: number; turnId?: string }[] };
 
 type Delivery = {
-  sourceKey: string; status: "failed" | "completed"; version: number; at: number;
+  attempt?: string; sourceKey: string; status: "failed" | "completed"; version: number; at: number;
   botId?: string; threadId?: string; messageId?: string; turnId?: string; runId?: string;
   deliveryAt?: number; verdict?: Verdict; reversed?: boolean; reviewedAt?: number;
 };
@@ -37,7 +38,7 @@ function deliveries({ origin }: WorkflowBinding, source: OutcomeSource): Deliver
       if (run.status !== "completed" && run.status !== "failed") continue;
       const report = run.report?.state === "posted" ? run.report : undefined;
       attempts.push({
-        sourceKey: JSON.stringify([origin.routineId, run.id]), runId: run.id,
+        sourceKey: JSON.stringify([origin.routineId, run.id]), runId: run.id, attempt: run.id,
         at: run.finishedAt ?? run.createdAt, version: 1, status: run.status, botId: run.botId,
         threadId: report?.threadId, messageId: report?.messageId,
       });
@@ -45,11 +46,12 @@ function deliveries({ origin }: WorkflowBinding, source: OutcomeSource): Deliver
     return attempts;
   }
   if (source.kind === "message" && origin.kind === "message") {
-    return [{
-      sourceKey: JSON.stringify([origin.botId, origin.threadId, origin.messageId]),
-      version: 1, at: source.at, status: "completed", botId: origin.botId, threadId: origin.threadId,
-      messageId: origin.messageId, turnId: source.turnId,
-    }];
+    const message = (messageId: string, at: number, turnId?: string, attempt?: string): Delivery => ({
+      sourceKey: JSON.stringify([origin.botId, origin.threadId, messageId]),
+      version: 1, at, status: "completed", botId: origin.botId, threadId: origin.threadId, messageId, turnId, attempt,
+    });
+    return [message(origin.messageId, source.at, source.turnId), ...(source.replies ?? []).map(reply =>
+      message(reply.messageId, reply.at, reply.turnId, reply.requestMessageId))];
   }
   if (source.kind !== "work" || origin.kind !== "work") unavailable();
   const { item } = source;
@@ -59,6 +61,7 @@ function deliveries({ origin }: WorkflowBinding, source: OutcomeSource): Deliver
     const current = index === history.length - 1;
     const approved = entry.reviewer != null && entry.feedback == null;
     return {
+      attempt: JSON.stringify([index + 1, entry.by]),
       sourceKey: JSON.stringify([origin.groupId, origin.threadId, entry.at, index]),
       at: entry.at, version: index + 1, deliveryAt: entry.at, threadId: origin.threadId, status: "completed",
       verdict: entry.feedback != null ? "changes" : approved ? "accepted" : undefined,
@@ -78,18 +81,24 @@ function saveDeliveries(sql: DatabaseSync, binding: WorkflowBinding, rows: reado
     RETURNING id`);
   const review = sql.prepare(`INSERT INTO workflow_outcomes(resultId,sourceEvent,verdict,at) VALUES(?,?,?,?)
     ON CONFLICT(resultId,sourceEvent) DO NOTHING`);
+  const uses = new Map(sql.prepare("SELECT attempt,revision,resultId,botId FROM workflow_uses WHERE workflowId=?")
+    .all(binding.id).map(row => [String(row.attempt), row]));
+  const attach = sql.prepare("UPDATE workflow_uses SET resultId=? WHERE workflowId=? AND attempt=? AND resultId IS NULL");
   const retained = new Set<string>();
   let previous: string | null = null;
   let gap = false;
   for (const row of rows) {
+    const use = row.attempt ? uses.get(row.attempt) : undefined;
+    if (binding.origin.kind === "message" && row.attempt && !use) continue;
     if (row.at < cutoff) {
       gap = true;
       continue;
     }
-    const result = insert.get(randomUUID(), binding.id, binding.revision, row.runId ?? null, row.deliveryAt ?? null,
+    const result = insert.get(randomUUID(), binding.id, use?.revision ?? binding.revision, row.runId ?? null, row.deliveryAt ?? null,
       row.version, row.sourceKey, row.threadId ?? null, row.messageId ?? null, row.turnId ?? null,
       row.botId ?? null, previous, row.status, row.at)!;
     const id: string = String(result.id);
+    if (use && row.attempt && use.resultId == null) attach.run(id, binding.id, row.attempt);
     retained.add(id);
     if (row.deliveryAt != null) previous = id;
     if (row.verdict) review.run(id, "work:review", row.verdict, row.reviewedAt ?? row.at);
@@ -108,7 +117,14 @@ function saveDeliveries(sql: DatabaseSync, binding: WorkflowBinding, rows: reado
 export function reconcile(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding, source: OutcomeSource) {
   store.transaction((sql, time) => {
     const current = store.requireBinding(scope, binding.id);
+    sql.prepare("DELETE FROM workflow_uses WHERE workflowId=? AND createdAt<?").run(current.id, time - retention);
     saveDeliveries(sql, current, deliveries(current, source), time - retention, source.kind === "routine" && !!source.partial);
+    if (source.kind === "work") {
+      const { item } = source;
+      sql.prepare(`DELETE FROM workflow_uses WHERE workflowId=? AND resultId IS NULL
+        AND (holderSince IS NOT ? OR botId IS NOT ?)`)
+        .run(current.id, item.holder?.since ?? null, item.holder?.botId ?? null);
+    }
   });
 }
 
@@ -117,7 +133,7 @@ const reviewVersion = `r.version + (SELECT count(*) FROM workflow_outcomes
 
 function history(sql: DatabaseSync, id: string): HistoryRow[] {
   return sql.prepare(`SELECT r.id, ${reviewVersion}, r.status, r.at, r.revision, r.previousResultId, r.runId, r.deliveryAt,
-      r.threadId,r.turnId, v.verdict, v.reasonCode,
+      r.threadId,r.turnId,r.messageId, v.verdict, v.reasonCode,
       (SELECT SUM(activeMs) FROM workflow_outcomes WHERE resultId=r.id) activeMs,
       (SELECT downstream FROM workflow_outcomes WHERE resultId=r.id AND downstream IS NOT NULL ORDER BY at DESC,seq DESC LIMIT 1) downstream
     FROM workflow_results r LEFT JOIN workflow_outcomes v ON v.seq=(
@@ -126,6 +142,7 @@ function history(sql: DatabaseSync, id: string): HistoryRow[] {
       id: String(row.id), version: Number(row.version), status: String(row.status), at: Number(row.at),
       revision: Number(row.revision), costUsd: null,
       threadId: row.threadId as string | null, turnId: row.turnId as string | null,
+      ...(row.messageId != null && row.runId == null ? { messageId: String(row.messageId) } : {}),
       ...(row.previousResultId != null ? { previousResultId: String(row.previousResultId) } : {}),
       ...(row.runId != null ? { runId: String(row.runId) } : {}),
       ...(row.deliveryAt != null ? { deliveryAt: Number(row.deliveryAt) } : {}),
@@ -206,7 +223,7 @@ function view(row: HistoryRow): WorkflowResult {
 }
 
 export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding,
-  usage: readonly UsageRow[] = [], offset = 0, limit = 50): WorkflowResults {
+  usage: readonly UsageRow[] = [], offset = 0, limit = 50, messageId?: string): WorkflowResults {
   const { current, rows, hasGaps } = store.transaction((sql, time) => {
     const current = store.requireBinding(scope, binding.id);
     const expired = sql.prepare("DELETE FROM workflow_results WHERE workflowId=? AND at<?").run(binding.id, time - retention);
@@ -235,7 +252,8 @@ export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding
     }
   }
   const start = Math.max(0, offset);
-  return { total: rows.length, summary, results: rows.slice(start, start + Math.max(0, Math.min(50, limit))).map(view) };
+  const selected = messageId ? rows.filter(row => row.messageId === messageId) : rows;
+  return { total: selected.length, summary, results: selected.slice(start, start + Math.max(0, Math.min(50, limit))).map(view) };
 }
 
 function checkResult(sql: DatabaseSync, workflowId: string, resultId: string, time: number) {

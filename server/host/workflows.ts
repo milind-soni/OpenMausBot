@@ -7,6 +7,8 @@ import { createWorkflowRoutes, type WorkflowDeps } from "../routes/workflows.ts"
 import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
 import type { Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
+import { noInstruction, prepareExecution } from "../workflows/evidence.ts";
+import { executionFor, privateRoutine, privateThread, type ExecutionHost, type Turn } from "./workflow-execution.ts";
 import { workflowAccess } from "../workflows/access.ts";
 import type { LessonSkill } from "../workflows/lessons.ts";
 import { reconcile, recordDownstream } from "../workflows/outcomes.ts";
@@ -87,14 +89,22 @@ export function workflowState(dataDir:string, team:boolean) {
       }
     });
   }
+  let host: ExecutionHost | undefined;
+  function beforeTurn(turn: Turn) {
+    const current = host;
+    if (!current || (!turn.runId && !turn.requestMessageId && !turn.groupId) || !existsSync(file)) return noInstruction;
+    return prepareExecution(store, () => executionFor(current, store, team, turn));
+  }
   function routes(deps:{
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
     visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
     privateTo(threadId:string):string|null;
+    shared(threadId:string):boolean;
     confined(threadId:string):boolean;
     compareModel?:WorkflowDeps["compareModel"];
     lessonSkills(botId:string):readonly LessonSkill[];
   }) {
+    host = deps;
     deps.board.onChange(({threadId,groupId,item})=>{
       if (!item) return forget({threadId});
       project(()=>{
@@ -118,7 +128,11 @@ export function workflowState(dataDir:string, team:boolean) {
         const runs=deps.routines().listRuns().filter(run=>run.routineId===routine.id);
         // An incomplete history must never reveal cached outcomes from another audience.
         if (runs.some(run=>!routineRunVisible(run,visible)) || (origin.runId && !runs.some(run=>run.id===origin.runId))) return;
-        return {...access,botId:routine.botId,seesUsage,source:{kind:"routine",runs}};
+        const evidenceAllowed = privateRoutine(deps, team, routine, actor) && humanSession(auth);
+        const teaching = evidenceAllowed && access.canEdit && ["edit", "chat"].includes(visible.level(routine.botId)) ? {
+          botId: routine.botId, skills: () => team ? [] : deps.lessonSkills(routine.botId),
+        } : undefined;
+        return {...access,botId:routine.botId,teaching,evidenceAllowed,seesUsage,source:{kind:"routine",runs}};
       }
       if (!visible.thread(origin.threadId)) return;
       const human = humanSession(auth) && !deps.confined(origin.threadId);
@@ -143,19 +157,31 @@ export function workflowState(dataDir:string, team:boolean) {
         const teaching = human && (editable || (reviewer && writable)) ? {
           botId, returned, skills: () => editable && botId ? deps.lessonSkills(botId) : [],
         } : undefined;
-        if (access) return {...access,teaching,seesUsage,source:{kind:"work",item}};
+        if (access) return {...access,teaching,evidenceAllowed:human,seesUsage,source:{kind:"work",item}};
         return;
       }
       if (!visible.bot(origin.botId) || deps.store.botByThread(origin.threadId)?.id!==origin.botId) return;
-      const line=deps.store.activePath(origin.threadId).find(row=>row.id===origin.messageId);
+      const lines = deps.store.activePath(origin.threadId);
+      const line=lines.find(row=>row.id===origin.messageId);
       if (!line || line.role!=="bot" || line.kind!=="text") return;
       const access=workflowAccess({...base,privateOwner:team?deps.privateTo(origin.threadId):null,
         editable:["edit","chat"].includes(visible.level(origin.botId))});
       // A private Team correction has no route to a common skill, even for its owner.
-      const teaching = human && access?.canEdit ? {
+      const evidenceAllowed = human && privateThread(deps, team, origin.threadId, actor);
+      const teaching = evidenceAllowed && access?.canEdit ? {
         botId: origin.botId, skills: () => team ? [] : deps.lessonSkills(origin.botId),
       } : undefined;
-      if (access) return {...access,teaching,seesUsage,botId:origin.botId,source:{kind:"message",at:line.at,turnId:line.turnId}};
+      const requests = new Set(lines.filter(row => row.role === "user" && !row.requestCancelled && !row.requestPending)
+        .map(row => row.id));
+      const terminal = new Map<string, Message>();
+      for (const row of lines) {
+        if (row.role === "bot" && row.kind === "text" && row.requestMessageId && row.turnTerminal &&
+            requests.has(row.requestMessageId)) terminal.set(row.requestMessageId, row);
+      }
+      const replies = [...terminal].flatMap(([requestMessageId, row]) => row.turnSucceeded === false ? [] :
+        [{ requestMessageId, messageId: row.id, at: row.at, turnId: row.turnId }]);
+      if (access) return {...access,teaching,evidenceAllowed,seesUsage,botId:origin.botId,
+        source:{kind:"message",at:line.at,turnId:line.turnId,replies}};
     };
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
       recover(auth,scope,binding) {
@@ -165,5 +191,5 @@ export function workflowState(dataDir:string, team:boolean) {
       from:new Date(Date.now()-90*86400000),to:new Date(),
     }).catch(()=>[])});
   }
-  return {forget,emitted,routes,reply,close:store.close};
+  return {forget,emitted,routes,reply,beforeTurn,close:store.close};
 }

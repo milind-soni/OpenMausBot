@@ -4,6 +4,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { UsageRow } from "../usage-ledger.ts";
 import type { WorkflowAccess } from "../workflows/access.ts";
 import { applyLesson, compareRules, ruleVersion, undoLesson, type ComparisonModel } from "../workflows/compare.ts";
+import { explainResult } from "../workflows/evidence.ts";
 import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
 import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
 import { WorkflowError, type WorkflowStore, type WorkflowBinding, type WorkflowScope } from "../workflows/store.ts";
@@ -36,7 +37,7 @@ const compare = mutation(z.strictObject({
   })).min(1).max(20),
 }));
 const apply = mutation(z.strictObject({ lessonId: key, comparisonId: key }));
-type Resolved = WorkflowAccess & {source:OutcomeSource; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
+type Resolved = WorkflowAccess & {source:OutcomeSource; evidenceAllowed?:boolean; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
@@ -61,9 +62,10 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       const request = !id && post ? bind.parse(raw) : undefined;
       const offset = z.coerce.number().int().nonnegative().max(100000).parse(url.searchParams.get("offset") ?? 0);
       const limit = z.coerce.number().int().min(1).max(50).parse(url.searchParams.get("limit") ?? 50);
+      const message = key.optional().parse(url.searchParams.get("messageId") ?? undefined);
       if (!id && !post) {
         const routine = url.searchParams.get("routineId"), thread = url.searchParams.get("threadId");
-        if (!!routine === !!thread) throw new WorkflowError(422,"Choose one source");
+        if (!!routine === !!thread || (message && !thread)) throw new WorkflowError(422,"Choose one source");
         const field = routine ? "routineId" : "threadId";
         const store = deps.store();
         const refs = store.db.prepare("SELECT id FROM workflows WHERE tenant=? AND json_extract(origin,?)=? ORDER BY createdAt DESC")
@@ -76,6 +78,12 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
           const access = source && deps.resolve(auth,source);
           if (!access) continue;
           const found = store.get(access.scope,ref);
+          if (message) {
+            if (!found || access.evidenceAllowed === false || access.source.kind !== "message") continue;
+            const reply = access.source.replies?.find(line => line.messageId === message);
+            if (!reply || !store.db.prepare(`SELECT 1 FROM workflow_uses u JOIN workflow_rules r USING(workflowId,revision,lessonId)
+              WHERE u.workflowId=? AND u.attempt=? AND u.threadId=?`).get(ref, reply.requestMessageId, thread)) continue;
+          }
           if (found && skipped++ >= offset) workflows.push({id:ref,revision:found.revision,origin:source,canEdit:access.canEdit});
           if (workflows.length === limit) break;
         }
@@ -124,7 +132,13 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
           lessons: listLessons(store,teacher,binding.id),
           ...(canEdit && { rule: ruleVersion(store,teacher,binding.id) }),
         }),
-        ...readOutcomes(store,scope,binding,usage,offset,limit)};
+        ...readOutcomes(store,scope,binding,usage,offset,limit,message)};
+      if (access.evidenceAllowed !== false) for (const result of view.results) {
+        const evidence = explainResult(store, access, binding.id, result.id, teacher?.teaching.botId,
+          origin => origin.kind !== "work" || (access.source.kind === "work" &&
+            access.source.item.handoff?.deliveries.some(entry => entry.at === origin.deliveryAt) === true));
+        if (evidence) result.evidence = evidence;
+      }
       return json(res,200,view);
     } catch (error) {
       if (error instanceof z.ZodError) return json(res,422,{error:"Invalid workflow request"});

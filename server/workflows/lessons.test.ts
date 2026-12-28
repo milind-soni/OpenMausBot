@@ -48,7 +48,7 @@ async function fixture(team = false, origin: typeof message | typeof work = mess
       group: () => ({ id: "room", memberIds: ["bot"] }), groupTaskByThread: () => ({}),
       botByThread: () => ({ id: "bot" }), activePath: () => [{ id: "answer", role: "bot", kind: "text", at: Date.now() }],
     },
-    actor: () => state.actor, privateTo: () => "me", confined: () => state.confined,
+    actor: () => state.actor, shared: () => false, privateTo: () => "me", confined: () => state.confined,
     visible: () => ({ member: team, bot: () => true, group: () => true, thread: () => state.visible, level: () => state.level }),
     lessonSkills: () => { state.loads++; return [state.skill]; },
   } as unknown as Parameters<typeof host.routes>[0]);
