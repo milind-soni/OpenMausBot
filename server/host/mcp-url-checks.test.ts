@@ -270,6 +270,23 @@ it("sends nothing to a server no bot starts when its address is back", async () 
   expect(probed).toEqual(["wiki"]);
 });
 
+it("checks the server of the turn that found its address back, though no bot's saved AI starts it", async () => {
+  const answer: UrlAnswer = { ok: false, status: 405 };
+  const { checks, down, message, tick } = addressesOf({ answer, startedBy: () => false });
+  checks.changed(["wiki"]);
+  await checks.settled();
+  expect(await message()).toEqual([]);
+  tick(RECHECK_AFTER_ENGINE_MS);
+  down.add(HOST);
+  checks.engineFailed(["wiki"], PAUL);
+  await checks.settled();
+  down.clear();
+  Object.assign(answer, { ok: true });
+  await message();
+  await checks.settled();
+  expect(Object.keys(checks.usable(PAUL, { ...WIKI }))).toEqual(["wiki"]);
+});
+
 it("takes no name for a URL server that isn't one, not even one every object has", async () => {
   const { checks, tries, told } = addressesOf();
   expect(checks.offFor("constructor")).toEqual([]);
