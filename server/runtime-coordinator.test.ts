@@ -126,7 +126,7 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
     return { coordinator, open, host, source, file, read };
   }
 
-  it.each([["head", '{"answer": 42}'], ["tail", "[1,2]"]])("waits for an empty file and verifies literal GNU %s output", async (program, text) => {
+  it.each([["head", '{"2": 1.0,"1":"\\u0041"}'], ["tail", "[1,2]"]])("waits for an empty file and verifies literal GNU %s output", async (program, text) => {
     const cwd = mkdtempSync(join(tmpdir(), "read-"));
     const { coordinator, file, read, host } = fixture(cwd, undefined, program);
     try {
@@ -140,7 +140,7 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
     } finally { coordinator.close(); await removeTempDir(cwd); }
   });
 
-  it.each(["answer", "wrong answer", "redacted", "partial", "cancel", "interrupted"])("rechecks one queued read after restart: %s", async scenario => {
+  it.each(["answer", "wrong answer", "redacted", "partial", "duplicate", "cancel", "interrupted"])("rechecks one queued read after restart: %s", async scenario => {
     const cwd = mkdtempSync(join(tmpdir(), "read-"));
     const { coordinator, open, host, file, read } = fixture(cwd);
     coordinator.endTurn("root", read(false));
@@ -160,7 +160,8 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
       } else {
         if (scenario === "cancel") after.cancelDirect(chief.threadId);
         else {
-          const text = scenario === "redacted" ? '{"token":"private"}' : scenario === "partial" ? JSON.stringify(Array(41).fill(1)) : "42";
+          const invalid = new Map([["redacted", '{"token":"private"}'], ["partial", JSON.stringify(Array(41).fill(1))], ["duplicate", '{"item":"hidden","item":42}']]);
+          const text = invalid.get(scenario) ?? "42";
           await host.release("root", { ...read(true, scenario === "wrong answer" ? "41" : text), text });
         }
         after.tick();

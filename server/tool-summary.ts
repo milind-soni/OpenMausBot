@@ -86,8 +86,9 @@ export function toolDetailPreview(value: unknown, literalOutput = false): string
   if (literalOutput) {
     const raw = fieldsOf(value)?.output, fields = fieldsOf(safe);
     if (typeof raw === "string" && raw.length <= 6_000 && fields?.output && typeof fields.output === "object") {
-      const compact = raw.replace(/"(?:[^"\\]|\\.)*"|\s+/g, token => token.startsWith('"') ? token : "");
-      if (compact === JSON.stringify(fields.output)) fields.output = redactSecretsInText(raw);
+      const fieldCount = (json: string) => json.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length - 1;
+      const preview = JSON.stringify(fields.output);
+      if (JSON.stringify(JSON.parse(raw)) === preview && fieldCount(raw) === fieldCount(preview)) fields.output = redactSecretsInText(raw);
     }
   }
   const text = typeof safe === "string" ? safe : JSON.stringify(safe, null, 2);
