@@ -38,7 +38,7 @@ import { useFeedThreadFull } from "@/components/room-feed/feed-fit";
 import { PHONE_LAYOUT, SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TOUCH_SCREEN, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { anySidePanel, panelsMovingSidebar, sidebarFoldsForPanel, sidePanelFloats, type OpenSidePanels } from "@/lib/sidebar-fold";
 import { useSplitScreenStore } from "@/lib/split-screen-store";
-import { openThread } from "@/state/thread-navigation";
+import { openExactThread } from "@/state/thread-navigation";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
   ActivityPanel, AnnouncementsPage, BotSettingsDialog, CloudAddDialog, ComputerPanel, FilesView, InboxPanel, InspectorPanel, KeyboardShortcutsModal, LocalVmWorkspace,
@@ -682,7 +682,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         onSwap={() => splitScreen.setBoth(splitScreen.right, splitScreen.left)}
         onOpenThread={(thread) => {
           splitScreen.clear();
-          openThread(dispatch, thread, store.state(), showThreads);
+          openExactThread(dispatch, thread, store.state(), showThreads);
         }}
       />
     )}

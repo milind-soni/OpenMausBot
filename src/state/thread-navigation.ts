@@ -229,6 +229,39 @@ export function openThread(
   return false;
 }
 
+/** Opens the exact thread a split-screen pane expands to without pre-selecting an owner's other current thread (which
+ * would clear its unread mark before the target switch succeeds). */
+export function openExactThread(
+  dispatch: (action: Action) => void,
+  target: ThreadTarget,
+  state: ThreadOpeningState,
+  threadsShown: boolean,
+): boolean {
+  const owns = (owner: NotificationThreadOwner) =>
+    owner.threadId === target.threadId || (owner.tasks ?? []).some((task) => task.threadId === target.threadId);
+  const named = state.bots.find((candidate) => candidate.id === target.botId);
+  const group = state.groups.find(owns), owner = group ? undefined : state.bots.find(owns) ?? (leavesRunsOut(named) ? named : undefined);
+  if (group) {
+    if (roomFeedShows(state.config, group)) {
+      dispatch({ type: "select", id: group.id });
+      dispatch(openFeedThread(group.id, target.threadId));
+    } else if (group.threadId === target.threadId) {
+      dispatch({ type: "select", id: group.id });
+    } else {
+      dispatch({ type: "switchGroupTask", groupId: group.id, threadId: target.threadId, selectOnSuccess: true });
+    }
+  } else if (owner) {
+    if (owner.threadId === target.threadId) dispatch({ type: "select", id: owner.id });
+    else dispatch({ type: "switchTask", botId: owner.id, threadId: target.threadId });
+  } else if (named) {
+    openBot(dispatch, named, threadsShown);
+  }
+  dispatch({ type: "revealThread", threadId: target.threadId });
+  if (group || owner) return true;
+  dispatch({ type: "notice", notice: { kind: "thread-gone", botName: named?.name ?? null } });
+  return false;
+}
+
 type NotificationTray = Pick<AppState, "notificationsOpen" | "notificationsPinned">;
 
 export function closeUnpinnedTray<T extends NotificationTray>(state: T): T {
