@@ -462,14 +462,6 @@ describe("agents proxy tools/list golden", () => {
     }
   });
 
-  it("points from coordinate_bots to handoff only where that tool is listed", () => {
-    for (const name of Object.keys(PROFILES)) {
-      const tools = toolsOf(wires[name]!) as Array<Tool & { description: string }>;
-      const coordinate = tools.find((tool) => tool.name === "coordinate_bots");
-      if (coordinate) expect(/\bhandoff\b/.test(coordinate.description), name).toBe(tools.some((tool) => tool.name === "handoff"));
-    }
-  });
-
   it("shows the X and research tools only where research is on, and adds nothing else", () => {
     for (const [name, profile] of Object.entries(PROFILES)) {
       const names = toolsOf(wires[name]!).map((tool) => tool.name);

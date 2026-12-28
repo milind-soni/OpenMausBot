@@ -37,14 +37,12 @@ function world(script: Script = () => undefined) {
   coordinator.beginTurn({ id: "gen-1", address: chief, brief: "Ship the CSV export", level: "ask", origin: { kind: "user", request: "Ship the CSV export" } });
   const followUps: CoordinateBotsCall[] = [];
   let generation = "gen-1";
-  const outsideThreads = new Set<string>();
   let handle = createHandoffControl();
   let afterEnqueue: ((requestId: string) => HandoffControlAnswer | undefined) | undefined;
   let beforeEnqueue: (() => void) | undefined;
   let onTheWay = (text: string) => text;
   const askedByAnother = new Map<string, string>(), elsewhere = new Set<string>();
   const deps = () => ({
-    outside: (threadId: string) => outsideThreads.has(threadId) ? "outside work stays here" : undefined,
     node: (id: string) => coordinator.node(id),
     name: (botId: string) => botId === "builder" ? "Builder" : undefined,
     notTheirs: (_fromThreadId: string, request: HandoffView | undefined) => request && askedByAnother.get(request.id),
@@ -73,7 +71,7 @@ function world(script: Script = () => undefined) {
     coordinator.beginTurn({ id, address: chief, brief: text, level: "ask", origin: { kind: "user", request: text } });
     generation = id;
   };
-  return { coordinator, runs, held, followUps, send, control, asChief, personAsks, markOutside: (threadId: string) => outsideThreads.add(threadId),
+  return { coordinator, runs, held, followUps, send, control, asChief, personAsks,
     restartControl: () => { handle = createHandoffControl(); },
     askedByAnother: (requestId: string, refusal: string) => askedByAnother.set(requestId, refusal),
     runsElsewhere: (botId: string) => elsewhere.add(botId),
@@ -152,18 +150,6 @@ describe("handoff control: stop", () => {
     w.coordinator.tick();
     expect((await w.asChief("stop", started.id)).body).toEqual({ outcome: "stopped", status: "cancelled", goesOnElsewhere: true });
     expect((await w.asChief("stop", started.id)).body).toEqual({ outcome: "already-ended", status: "cancelled" });
-  });
-
-  it("refuses every action from a conversation an outside event drove, before it reads the hand-off", async () => {
-    const w = world(() => "hold");
-    const b = w.send(builder, "Build it");
-    w.coordinator.tick();
-    w.markOutside(chief.threadId);
-    for (const action of ["stop", "continue"] as const) {
-      expect(await w.asChief(action, b.id, "Drop it")).toEqual({ status: 403, body: { error: "outside work stays here" } });
-    }
-    expect(w.coordinator.node(b.id)?.status).toBe("running");
-    expect(w.followUps).toEqual([]);
   });
 });
 

@@ -17,9 +17,6 @@ export interface HandoffControlRequest {
 export interface HandoffControlAnswer { status: number; body: Record<string, unknown> }
 
 export interface HandoffControlDeps {
-  /** Security invariant: a turn an outside event (a webhook, an email, a guest) drove may not stop or continue a
-   * hand-off; its refusal reason, or undefined when the conversation is the person's own. */
-  outside(threadId: string): string | undefined;
   node(id: string): HandoffView | undefined;
   name(botId: string): string | undefined;
   /** Security invariant: where several people write, work `request` handed on is stopped only for the person who asked
@@ -54,8 +51,6 @@ export function startedBy(node: HandoffView | undefined, parent: HandoffView | u
 export function createHandoffControl() {
   const sending = new Set<string>();
   return async (deps: HandoffControlDeps, req: HandoffControlRequest): Promise<HandoffControlAnswer> => {
-    const outside = deps.outside(req.fromThreadId);
-    if (outside) return { status: 403, body: { error: outside } };
     const node = deps.node(req.id);
     if (!startedBy(node, node?.parentId ? deps.node(node.parentId) : undefined, req.senderId, req.fromThreadId)) {
       return { status: 404, body: { error: "no hand-off with that id was started by this conversation; take the id from your coordinate_bots receipt" } };

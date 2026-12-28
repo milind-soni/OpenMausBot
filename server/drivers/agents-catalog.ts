@@ -131,7 +131,6 @@ const HANDOFF_DONE_WHEN_MAX = 1_000;
 const CHIEF_PROFILE_TARGET = " A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section.";
 const CHIEF_SKILL_ACTION = "teammates";
 const CHIEF_SKILLS_TARGET = " A Chief of Staff may switch teammates' skills in one go (action teammates).";
-const HANDOFF_POINTER = " To stop or continue one, use handoff.";
 const APPLIES_AT_ONCE = " It applies at once, with an Undo where possible: read the result before saying it did.";
 const APPLIES_OUTCOME = APPLIES_AT_ONCE + " It never raises another bot's execution permissions.";
 
@@ -192,7 +191,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "coordinate_bots",
-    description: "Use for work a teammate owns. Ask or assign 1-4 teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. Results return here; end your turn after sending. Check the result against done_when and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them; don't send thanks as work or repeat a refused call unchanged. To amend a job, use its exact thread ID; do not create a new job." + HANDOFF_POINTER,
+    description: "Use for work a teammate owns. Ask or assign 1-4 teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. Results return here; end your turn after sending. Check the result against done_when and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them; don't send thanks as work or repeat a refused call unchanged. To amend a job, use its exact thread ID; do not create a new job. Outside a room, handoff stops or continues one.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Another room, from list_room_targets." },
       bot_ids: { type: "array", items: { type: "string", description: "A teammate's name, preferred, or its id from list_bots; an id's first 8 characters or more work too." }, minItems: 1, maxItems: 4, uniqueItems: true },
@@ -211,19 +210,19 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "assignment_status",
-    description: "Read-only. Check how a hand-off is going. Give an id from coordinate_bots or list_threads for status and results. Omit it for pending and recent work here. Results resume the bot automatically. A bot never needs this to wait. Only external runtimes should long-poll with wait_ms.",
+    description: "Read-only. How a hand-off is going: give an id from coordinate_bots or list_threads, or omit it for pending and recent work here. Results resume the bot automatically, so a bot never needs this to wait. Only external runtimes should long-poll with wait_ms.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      id: { type: "string", description: "The assignment id (a coordinate_bots receipt's requestId, or a delegation id from list_threads). Omit to list outstanding and recently settled assignments of this conversation." },
+      id: { type: "string", description: "A coordinate_bots receipt's requestId, or a delegation id from list_threads. Omit for this conversation's open and recently settled work." },
       wait_ms: { type: "integer", minimum: 0, description: "Only for a standing external runtime: hold the answer up to this many milliseconds (at most 240000) for the assignment to settle. Omit inside a turn." },
     } },
   },
   {
     name: "handoff",
-    description: "When asked, stop a hand-off (id from coordinate_bots), or continue a stopped or finished one with follow_up.",
+    description: "Stop or continue a hand-off when asked. Only a stopped or finished one continues, with follow_up.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       action: { type: "string", enum: ["stop", "continue"] },
-      id: { type: "string", description: "The assignment id: a coordinate_bots receipt's requestId." },
-      follow_up: { type: "string", description: "Required for continue: what the teammate does next." },
+      id: { type: "string", description: "requestId from the coordinate_bots receipt." },
+      follow_up: { type: "string", description: "For continue: what the teammate does next." },
     }, required: ["action", "id"] },
   },
   {
@@ -236,7 +235,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "list_rooms",
     description:
-      "The shared rooms (team channels) you belong to, with their other members. Call this before post_to_room. One-to-one channels are never listed; find teammates with list_bots. A room you are in but cannot post into comes without an id, with the reason, so you can tell the user why.",
+      "The shared rooms (team channels) you belong to, with their other members. Call this before post_to_room. One-to-one channels are never listed; find teammates with list_bots. A room you are in but cannot post into comes without an id, with the reason to tell the user.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
@@ -960,12 +959,9 @@ function catalogTools(profile: CatalogProfile) {
     (profile.hindsight === true || !HINDSIGHT_TOOL_NAMES.has(tool.name)) && (profile.callPhone === true || !CALL_PHONE_TOOL_NAMES.has(tool.name)) &&
     (profile.meetings === true || (!MEETING_TOOL_NAMES.has(tool.name) && tool.name !== "reset_cloud_computer")) &&
     (profile.skillBurger !== false || !WORKFLOW_TOOL_NAMES.has(tool.name)));
-  const PLACED_TOOLS = profile.room === true
-    ? BOT_SCOPED_TOOLS.map((tool) => ({ ...tool, description: tool.description.replace(HANDOFF_POINTER, "") }))
-    : BOT_SCOPED_TOOLS;
   const AUTHORING_TOOLS = profile.skillAuthoring
-    ? PLACED_TOOLS
-    : PLACED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));
+    ? BOT_SCOPED_TOOLS
+    : BOT_SCOPED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));
   const SHAREABLE_TOOLS = (profile.sharedComputers
     ? AUTHORING_TOOLS
     : AUTHORING_TOOLS.filter((tool) => !SHARED_COMPUTER_TOOL_NAMES.has(tool.name)))
