@@ -70,7 +70,7 @@ function Panel({query,reload}:{query:string;reload?:()=>void}){
   }
   if(!jobs && !job && !busy && !error) return <button type="button" className={button+" self-start text-ink-secondary"} onClick={()=>void show()}>{t("job.open")}</button>;
   const empty=job && !job.always.length && !job.lessons.length && !job.previous.length;
-  const fact=(item:JobFact)=><Fact key={item.id+item.revision} item={item} change={change=>void show(job!.id,submitted,change)}/>;
+  const fact=(item:JobFact)=><Fact shared={job?.audience.kind==="room"} key={item.id+item.revision} item={item} change={change=>void show(job!.id,submitted,change)}/>;
   return <section className="grid min-w-0 gap-2 text-[13px] text-ink-secondary [overflow-wrap:anywhere]" aria-busy={busy}>
     <div className="flex flex-wrap items-center justify-between"><strong className="text-ink">{job?.title??t("job.choose")}</strong>
       <button type="button" className={button} onClick={reset}>{t("lesson.close")}</button></div>
@@ -100,11 +100,11 @@ function Panel({query,reload}:{query:string;reload?:()=>void}){
     </>}
   </section>;
 }
-function Fact({item,change}:{item:JobFact;change:(input:JobMemoryChange)=>void}){
+function Fact({item,change,shared}:{shared:boolean;item:JobFact;change:(input:JobMemoryChange)=>void}){
   const [mode,setMode]=useState<JobMemoryChange["action"]>();
   const [value,setValue]=useState(item.text);
   return <div className="rounded-lg bg-inset px-3 py-2">
-    <p>{[t(labels[item.kind]),item.section,item.document,item.at && new Date(item.at).toLocaleDateString(intlLocale())].filter(Boolean).join(" · ")}</p>
+    <p>{[t(shared && item.kind==="note"?"job.room":labels[item.kind]),item.section,item.document,item.at && new Date(item.at).toLocaleDateString(intlLocale())].filter(Boolean).join(" · ")}</p>
     {mode==="correct"?<textarea aria-label={t("job.correct")} className={field+" w-full"} rows={3} value={value} onChange={e=>setValue(e.target.value)}/>:<p className="whitespace-pre-wrap text-ink">{item.text}</p>}
     {mode==="forget" && <p>{t("job.warning")}</p>}
     <div className="flex flex-wrap gap-1">{mode?<><button type="button" className={button} disabled={mode==="correct" && !value.trim()}
