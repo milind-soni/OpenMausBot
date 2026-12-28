@@ -44,7 +44,7 @@ it("snoozes one version for the viewer and refreshes the list",async()=>{
 });
 it("names a missing reviewer without offering an approval action",async()=>{
   await mount([{...row,kind:"review",blocked:true,title:"New campaign"}]);
-  expect(node.textContent).toContain("Choose a reviewer");
+  expect(node.textContent).toContain("Ask a team admin to restore reviewer access");
   expect(node.textContent).not.toContain("Review delivery");
   expect(node.textContent).not.toContain("Approve");
 });

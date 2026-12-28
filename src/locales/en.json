@@ -1,5 +1,5 @@
 {
-  "decisions.blocked": "Choose a reviewer",
+  "decisions.blocked": "Ask a team admin to restore reviewer access",
   "brief.card.decisions": "Needs your decision",
   "brief.row.questionDecision": "Answer question",
   "brief.row.sourceDecision": "Choose a source",
