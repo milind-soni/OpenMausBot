@@ -9,6 +9,8 @@ import { redactSecretsInText } from "../redact.ts";
 export function codexLaunchFailure(thrown: unknown, cli: string, cwd: string): SpawnFailure {
   const error = (thrown instanceof Error ? thrown : new Error(String(thrown))) as NodeJS.ErrnoException;
   if (error.syscall?.startsWith("spawn") || shortageCode(error)) return describeSpawnFailure(error, cli, cwd);
+  // Node's own words quote the start of the value, which may be a tool's key.
+  if (error.code === "ERR_INVALID_ARG_VALUE") return { message: "Codex could not start: one of its arguments or variables has a value no program can be given, such as one with a NUL byte.", setup: false };
   return { message: `Codex could not start: ${redactSecretsInText(error.message)}`, setup: false };
 }
 

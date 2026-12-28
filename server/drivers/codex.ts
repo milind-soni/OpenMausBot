@@ -846,15 +846,15 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const mark = loginMark();
         if (!mark || (!missing && mark[1] === launchedLogin)) return false;
         loginRaceRetried = true;
-        void relaunch("auth", raw, "auth_required").catch(() => {});
+        void relaunch("auth", raw, "auth_required").catch(launchFailed);
         return true;
       };
       const noteInvalidEncrypted = (session: string | null) => { state.invalidEncrypted = true; if (session) state.invalidatedSessionId = session; };
       const turnError = (error: { message?: unknown; codexErrorInfo?: unknown; additionalDetails?: unknown }) => {
         if (codexInvalidEncryptedContent(error)) noteInvalidEncrypted(resumedNativeThread ? codexThreadId : null);
         const raw = String(error.message);
-        if (config.endpoint && webSearchSent && codexWebSearchRefused(raw)) { endpointWebSearchOff = true; if (!state.streamed && !stopRequested) { void relaunch("web_search_unsupported", raw, "rpc_error").catch(() => {}); return; } }
-        if (!droppedSession && resumedNativeThread && !state.streamed && !stopRequested && turn.recoveryText?.trim() && codexPlanUnsupportedInput(raw, route)) { droppedSession = "unsupported-input"; void relaunch("unsupported_input", raw, "rpc_error").catch(() => {}); return; }
+        if (config.endpoint && webSearchSent && codexWebSearchRefused(raw)) { endpointWebSearchOff = true; if (!state.streamed && !stopRequested) { void relaunch("web_search_unsupported", raw, "rpc_error").catch(launchFailed); return; } }
+        if (!droppedSession && resumedNativeThread && !state.streamed && !stopRequested && turn.recoveryText?.trim() && codexPlanUnsupportedInput(raw, route)) { droppedSession = "unsupported-input"; void relaunch("unsupported_input", raw, "rpc_error").catch(launchFailed); return; }
         const refused = chatgptTurn && loginMark() !== null && (codexSignInRefused(error) ||
           (state.authRecovery && !/\b403\b|forbidden/i.test(raw) && /\b401\b|unauthorized/i.test(raw)));
         if (retryLoginRace(raw, refused)) return;
@@ -1125,7 +1125,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }`;
         // Relaunch only when turn/start was never acknowledged: a replay could re-run tools the user saw.
         if (!stopRequested && codexTurnId === null && earlyNotifications.length === 0 && (reused || (verdict.transient && attempt < RETRY_MAX_ATTEMPTS - 1))) {
-          void relaunch(verdict.reason, exitMessage, "exit_before_result", Boolean(reused)).catch(() => {});
+          void relaunch(verdict.reason, exitMessage, "exit_before_result", Boolean(reused)).catch(launchFailed);
           return;
         }
         emit({ ...base(threadId, turnId), type: "runtime.error", message: exitMessage });

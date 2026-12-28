@@ -1,5 +1,5 @@
 // A Codex turn whose process never starts: it ends with the reason, and the conversation's next turn runs.
-import { ChildProcess } from "node:child_process";
+import { ChildProcess, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { useCodexTurns } from "../testing/codex-driver-turns.ts";
 import { longArgsTool, longProgramTool, refusedArgumentTool } from "../testing/long-args-tool.ts";
 import { codexLaunchFailure, codexTurnStart } from "./codex-launch-failed.ts";
 import { codexLaunchesStarting } from "./codex-process.ts";
+import * as retry from "./retry.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -67,6 +68,17 @@ describe("a Codex launch that throws", () => {
     expect(done).toMatchObject({ ok: false, stopReason: "spawn_error" });
   });
 
+  it("ends the turn, once, when starting it again throws before the launch", async () => {
+    await fx.create({ mode: "happy", environment: { FAKE_CODEX_LAUNCH_CRASHES: "1", FAKE_CODEX_STATE: join(fx.scratch, "state.json") } });
+    vi.spyOn(retry, "interruptibleDelay").mockImplementationOnce(() => { throw new Error("no timer"); });
+    const { done } = await run();
+    expect(done).toMatchObject({ ok: false, stopReason: "spawn_error" });
+    expect((await run()).done).toMatchObject({ ok: true });
+    const first = fx.recorder.events.filter((event) => event.turnId === done.turnId);
+    expect(types(first)).toEqual(["turn.started", "session.started", "turn.retrying", "runtime.error", "turn.completed"]);
+    expect(first[3]).toMatchObject({ message: "Codex could not start: no timer" });
+  });
+
   it("starts a bot with a tool selection and a tool with 200,000 characters of arguments", async () => {
     await fx.create({ mode: "happy", environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "dump.json");
@@ -101,6 +113,15 @@ describe("a Codex launch that throws", () => {
 });
 
 describe("codexLaunchFailure", () => {
+  it("repeats nothing of a value with a NUL byte", () => {
+    for (const [args, env] of [[["key-1234\0"], {}], [[], { KEY: "key-1234\0" }]] as const) {
+      let thrown: unknown;
+      try { spawn(process.execPath, args, { env }); } catch (error) { thrown = error; }
+      expect(String(thrown)).toContain("key-1234");
+      expect(codexLaunchFailure(thrown, "codex", process.cwd())).toEqual({ message: expect.stringMatching(/^Codex could not start: (?!.*key-1234).*NUL byte\.$/), setup: false });
+    }
+  });
+
   it("never calls Codex missing over another file", () => {
     const open = Object.assign(new Error("ENOENT: no such file or directory, open '/data/box/seccomp.bpf'"), { code: "ENOENT", syscall: "open" });
     expect(codexLaunchFailure(open, "codex", process.cwd())).toEqual({ message: `Codex could not start: ${open.message}`, setup: false });

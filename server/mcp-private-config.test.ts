@@ -1,9 +1,9 @@
 // A tool whose configuration is longer than one environment variable may be: it reaches the gate, and leaves nothing behind.
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { boxEnvironment } from "./bot-box/env.ts";
@@ -100,6 +100,19 @@ describe("configurations in files", () => {
     expect(existsSync(moved.files[0]!)).toBe(false);
   });
 
+  // A file-size limit stops the write halfway, as a full disk does.
+  it.skipIf(process.platform === "win32")("leaves no half file for the next launch when the write stops partway", () => {
+    const script = `import { readdirSync } from "node:fs";
+      import { dirname } from "node:path";
+      const { movePrivateConfigs } = await import(${JSON.stringify(pathToFileURL(join(dirname(GATE), "mcp-private-config.ts")).href)});
+      const moved = movePrivateConfigs({ ${name("a")}: JSON.stringify({ a: "x".repeat(40_000) }) });
+      const launches = [1, 2].map(() => { try { moved.heldBy(() => { throw new Error("launched"); }); } catch (error) { return error.code ?? error.message; } });
+      console.log(JSON.stringify({ launches, left: readdirSync(dirname(moved.files[0])) }));`;
+    const { stdout, stderr } = spawnSync("/bin/sh", ["-c", 'ulimit -S -f 8 && exec "$0" "$@"', process.execPath, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script], { encoding: "utf8" });
+    expect(stderr).toBe("");
+    expect(JSON.parse(stdout)).toEqual({ launches: ["EFBIG", "EFBIG"], left: [] });
+  });
+
   it("works on after a cleaner took the folder", () => {
     const folder = dirname(movePrivateConfigs({ [name("a")]: long }).files[0]!);
     const again = mkdtempSync(join(scratch, "other-"));
@@ -167,5 +180,12 @@ describe("a tool with 200,000 characters of arguments behind the gate", () => {
     // One line with the system's own code: no stack, and none of the argument.
     expect(refused).toMatch(/^ended with 1: mcp-gate\(long\): could not start .*: Error: spawn [A-Z0-9]+\n$/);
     expect(refused).not.toContain("xxx");
+  });
+
+  it("repeats nothing of a value with a NUL byte", async () => {
+    const server = { command: process.execPath, args: ["tool.js", "key-1234\0"], env: {} };
+    const refused = await listedTools(start(gate(gateServer({ ...input, server })!))).then(() => "", (error: Error) => error.message);
+    expect(refused).toMatch(/^ended with 1: mcp-gate\(long\): could not start the server: [^\n]*NUL byte\n$/);
+    expect(refused).not.toContain("key-1234");
   });
 });
