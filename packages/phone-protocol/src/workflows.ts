@@ -211,6 +211,8 @@ export type PrepareCopyInput={routineId:string;purpose:CopyPurpose;selected:Copy
 export interface PortableDraft{
   version:1;packet:string;digest:string;purpose:CopyPurpose;instructions:string;
   examples:string[];criteria:string[];schedule?:string;omitted:string[];
-  groups:SampleView["groups"];bots:SampleView["bots"];canInstall:boolean;installed?:ExampleReceipt;
+  groups:SampleView["groups"];bots:SampleView["bots"];canInstall:boolean;installed?:ExampleReceipt;installs?:ExampleReceipt[];
+  audiences:Record<string,string>;readers:Record<string,string[]>;
 }
-export type ImportCopyInput={packet:string;digest:string}&ExampleTeam;
+export interface CopyCheck{passed:boolean;cases:number;steps:number;missing:string[];outputs:string[]}
+export type ImportCopyInput={packet:string;digest:string;audience:string}&ExampleTeam;
