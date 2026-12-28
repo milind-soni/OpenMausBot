@@ -19,9 +19,11 @@ function folder(kind: "project" | "plain"): string {
   return dir;
 }
 
+const caughtUp = () => new Promise<void>((done) => { setImmediate(done); });
+
 type Read = { botId: string; cwd: string; signal: AbortSignal; end: () => void };
 
-function setup(options: { bots?: SeedBot[]; chatOnly?: string[]; ownRoots?: string[]; notReady?: string[] } = {}) {
+function setup(options: { bots?: SeedBot[]; chatOnly?: string[]; ownRoots?: string[]; notReady?: string[]; mayReadPlain?: (cwd: string, signal: AbortSignal) => Promise<boolean> } = {}) {
   const bots = new Map((options.bots ?? []).map((bot) => [bot.id, bot]));
   const reads: Read[] = [];
   const clock = 1_000_000_000_000;
@@ -33,6 +35,7 @@ function setup(options: { bots?: SeedBot[]; chatOnly?: string[]; ownRoots?: stri
     worksInFolders: (bot) => !(options.chatOnly ?? []).includes(bot.id),
     refusal: refusalReason,
     ready: (cwd) => !(options.notReady ?? []).includes(cwd),
+    mayReadPlain: options.mayReadPlain ?? (async () => true),
     prime: (botId, cwd, signal) => new Promise<void>((end) => {
       const read = { botId, cwd, signal, end };
       reads.push(read);
@@ -84,12 +87,11 @@ describe("checkpoint seeds", () => {
     expect(read(host.reads)).toEqual([`bob:${project}`]);
   });
 
-  it("never reads a folder without a repository, a refused folder, one of the app's own, or for a bot whose engine has no folder", () => {
+  it("never reads a refused folder, one of the app's own, or for a bot whose engine has no folder", async () => {
     const plain = folder("plain");
     const project = folder("project");
     const own = folder("project");
     const host = setup({ chatOnly: ["chatty"], ownRoots: [own] });
-    host.set({ id: "bob", cwd: plain });
     host.set({ id: "home", cwd: homedir() });
     host.set({ id: "docs", cwd: join(homedir(), "Documents") });
     host.set({ id: "relative", cwd: "some/project" });
@@ -98,7 +100,36 @@ describe("checkpoint seeds", () => {
     host.set({ id: "private", cwd: own });
     host.set({ id: "nested", cwd: join(own, ".git") });
     host.set({ id: "none" });
+    await host.seeds.settled();
     expect(host.reads).toEqual([]);
+  });
+
+  it("reads a chosen folder without a repository only once it is found to be an ordinary one", async () => {
+    const plain = folder("plain"), cloud = folder("plain");
+    const host = setup({ mayReadPlain: async (cwd) => cwd !== cloud });
+    host.set({ id: "amy", cwd: cloud });
+    host.set({ id: "bob", cwd: plain });
+    await caughtUp();
+    expect(read(host.reads)).toEqual([`bob:${plain}`]);
+  });
+
+  it("does not start reading a folder that was left while it was looked over", async () => {
+    let found = (_ordinary: boolean) => {};
+    const host = setup({ mayReadPlain: (_cwd, signal) => new Promise((done) => { found = (ordinary) => done(ordinary && !signal.aborted); }) });
+    host.set({ id: "bob", cwd: folder("plain") });
+    host.set({ id: "bob" });
+    found(true);
+    await host.seeds.settled();
+    expect(host.reads).toEqual([]);
+  });
+
+  it("stops reading for a bot whose engine no longer works in a folder", () => {
+    const project = folder("project"), chatOnly: string[] = [];
+    const host = setup({ chatOnly });
+    host.set({ id: "bob", cwd: project });
+    chatOnly.push("bob");
+    host.set({ id: "bob", cwd: project });
+    expect(host.reads[0]!.signal.aborted).toBe(true);
   });
 
   it("reads nothing because something else about a bot changed: not for bots already on their folders at start-up, not for a conversation pinned to its bot's folder", async () => {
@@ -116,8 +147,7 @@ describe("checkpoint seeds", () => {
     host.set({ id: "amy", cwd: project });
     expect(read(host.reads)).toEqual([`bob:${other}`]);
     host.reads[0]!.end();
-    await Promise.resolve();
-    await Promise.resolve();
+    await caughtUp();
     expect(read(host.reads)).toEqual([`bob:${other}`, `amy:${project}`]);
     host.reads[1]!.end();
     await host.seeds.settled();
@@ -141,12 +171,10 @@ describe("checkpoint seeds", () => {
     host.set({ id: "c", cwd: third });
     expect(read(host.reads)).toEqual([`a:${first}`]);
     host.reads[0]!.end();
-    await Promise.resolve();
-    await Promise.resolve();
+    await caughtUp();
     expect(read(host.reads)).toEqual([`a:${first}`, `b:${second}`]);
     host.reads[1]!.end();
-    await Promise.resolve();
-    await Promise.resolve();
+    await caughtUp();
     host.reads[2]!.end();
     await host.seeds.settled();
     expect(read(host.reads)).toEqual([`a:${first}`, `b:${second}`, `c:${third}`]);
@@ -159,8 +187,7 @@ describe("checkpoint seeds", () => {
     host.set({ id: "bob", cwd: old });
     host.set({ id: "bob", cwd: next });
     expect(host.reads[0]!.signal.aborted).toBe(true);
-    await Promise.resolve();
-    await Promise.resolve();
+    await caughtUp();
     expect(read(host.reads)).toEqual([`bob:${old}`, `bob:${next}`]);
     expect(host.reads[1]!.signal.aborted).toBe(false);
     host.reads[1]!.end();
@@ -200,8 +227,7 @@ describe("checkpoint seeds", () => {
     host.runStartUp();
     for (let n = 0; n < STARTUP_FOLDERS + 4; n += 1) {
       host.reads[n]?.end();
-      await Promise.resolve();
-      await Promise.resolve();
+      await caughtUp();
     }
     await host.seeds.settled();
     // "plain" took one of the places and was turned away for having no repository.
