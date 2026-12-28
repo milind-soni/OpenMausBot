@@ -1,3 +1,4 @@
+import {WorkflowCopy} from "@/components/workflows/WorkflowCopy";
 import { ExampleRun } from "@/components/workflows/ExampleRun";
 import { useEffect, useId, useRef, useState } from "react";
 import { useStoreDispatch } from "@/state/store-select";
@@ -151,6 +152,7 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
             event.currentTarget.value = "";
           }} />
           {team && <TeamTemplateList team={team} disabled={busy !== null} onOpen={(slug) => void preview({ library: slug })} />}
+          {team && <WorkflowCopy/>}
         </form>
       )}
       {error && <p role="alert" dir="auto" className="mt-3 text-[13px] text-danger">{error}</p>}

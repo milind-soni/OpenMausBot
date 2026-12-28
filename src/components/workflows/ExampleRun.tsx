@@ -5,7 +5,7 @@ import {workflowPost} from "@/lib/workflows";
 import {copyText} from "@/lib/copy-text";
 
 const button="min-h-10 rounded-lg px-3 py-2 text-[13px] font-medium hover:bg-raised aria-pressed:bg-raised aria-pressed:text-ink disabled:opacity-50";
-const roleKeys={researcher:"sample.researcher",qualifier:"sample.qualifier",writer:"sample.writer",reviewer:"sample.reviewer"} as const;
+export const roleKeys={researcher:"sample.researcher",qualifier:"sample.qualifier",writer:"sample.writer",reviewer:"sample.reviewer"} as const;
 const reasonKeys={agency:"sample.whyAgent",ambiguous:"sample.whyUnknown",direct:"sample.whyBuyer",excluded:"sample.whyExcluded",matched:"sample.whyMatch"} as const;
 const labels={keep:"compare.keep",downrank:"compare.downrank",ask:"compare.ask",exclude:"compare.exclude"} as const;
 const info={slug:"lead-shortlist",version:1} as const;
@@ -53,7 +53,7 @@ function Demo({team,botId,close}:Props & {close:()=>void}){
   </section>;
 }
 type Option={id:string;name:string};
-function Pick({label,value,options,choose}:{label:string;value:string;options:Option[];choose:(id:string)=>void}){
+export function Pick({label,value,options,choose}:{label:string;value:string;options:Option[];choose:(id:string)=>void}){
   return <label className="grid min-w-0 gap-1">{label}<select value={value} onChange={event=>choose(event.target.value)} className="min-h-10 min-w-0 rounded-lg border border-hairline bg-inset p-2 text-ink">
     {!value && <option value="">—</option>}{options.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>;
 }

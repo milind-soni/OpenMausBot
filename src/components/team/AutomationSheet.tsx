@@ -1,3 +1,4 @@
+import {WorkflowCopy} from "@/components/workflows/WorkflowCopy";
 import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -92,6 +93,7 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
           {automation.schedule && <WhenFields draft={draft} kept={automation.schedule} onChange={setDraft} />}
         </> : <p dir="auto" className="whitespace-pre-wrap px-2 text-[15px] leading-[22px] text-ink [overflow-wrap:anywhere]">{automation.instructions.trim()}</p>}
         {routine && !routine.groupId && <RoutineAudience team={config?.team} bot={bot} value={routine.resultsThreadId} madeIn={routine.sourceThreadId} className={AUDIENCE} />}
+        {routine && <WorkflowCopy routineId={routine.id}/> }
         <Problem>{schedule === null ? t("teamAutomations.past") : problem}</Problem>
         {runs.length > 0 && <section aria-label={t("automations.panel.recent")}>
           <h3 className={cn(FIELD_LABEL, "font-normal")}>{t("automations.panel.recent")}</h3>

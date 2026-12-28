@@ -1,3 +1,4 @@
+import {WorkflowCopy} from "@/components/workflows/WorkflowCopy";
 import { ExampleRun } from "@/components/workflows/ExampleRun";
 import { useState, type ReactNode } from "react";
 import { Clock, Plus } from "lucide-react";
@@ -122,6 +123,7 @@ export function RoutinesPage({ bot, derived, adding = false, onAdding }: {
   return (
     <>
       <ExampleRun team={!!state.config?.team} botId={bot.id}/>
+      <WorkflowCopy routines={routines.map(({id,name})=>({id,name}))}/>
       {routines.length === 0 && !loading && !failed
         ? <RoutinesSurface><NoteRow>{t("botPanel.routines.emptyHint")}</NoteRow></RoutinesSurface>
         : <RoutineList
