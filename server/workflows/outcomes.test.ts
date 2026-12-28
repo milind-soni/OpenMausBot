@@ -83,7 +83,7 @@ it("recovers a return and approval from Work once, then reverses on reopening wi
   item.updatedAt++;
   sync();
   sync();
-  expect(readOutcomes(store, team, binding)).toMatchObject({ summary: { accepted: 0 }, results: [{ verdict: "reversed" }, {}] });
+  expect(readOutcomes(store, team, binding)).toMatchObject({ summary: { accepted: 0, reviewed: 1, unreviewed: 0 }, results: [{ verdict: "reversed" }, {}] });
   expect(store.db.prepare("SELECT count(*) n FROM workflow_outcomes").get()).toEqual({ n: 3 });
 });
 
@@ -208,6 +208,7 @@ it("lets an owner re-rate after Undo without reviving a stale phone decision or 
   expect(send(1, "useful", "accepted").summary.firstPass).toBe(1);
   const undone = send(1, "undo", "reversed");
   expect(undone.results[0]).toMatchObject({ version: 2, verdict: "reversed" });
+  expect(undone.summary).toMatchObject({ reviewed: 0, unreviewed: 1, firstPass: 0, accepted: 0 });
   expect(send(1, "undo", "reversed")).toEqual(undone);
   expect(() => send(1, "phone", "changes")).toThrow(expect.objectContaining({ status: 409 }));
   expect(send(2, "changed", "changes").results[0].verdict).toBe("changes");

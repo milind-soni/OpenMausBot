@@ -227,7 +227,7 @@ export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding
       continue;
     }
     if (row.status !== "completed") continue;
-    if (!row.verdict) summary.unreviewed++;
+    if (!row.verdict || (row.verdict === "reversed" && current.origin.kind !== "work")) summary.unreviewed++;
     else summary.reviewed++;
     if (row.verdict === "accepted") {
       summary.accepted++;
