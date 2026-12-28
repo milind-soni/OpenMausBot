@@ -381,7 +381,10 @@ The waiting is done by the server: each request is held until the job
 changes, so a long wait costs one request at a time, not a poll loop. The
 same answer is available to anyone: `GET /api/threads/:id/job` (add
 `wait=MS&version=V` to hold it until the job changes from the version you
-have).
+have). Its `state` says how the conversation's own work ended;
+`delegatedWork.outcome` (`satisfied`, `failed` or `pending`) says whether the
+work required of teammates arrived, counting a reworked request by its latest
+attempt, and `delegatedWork.failed` names the rows that did not.
 
 ## export
 

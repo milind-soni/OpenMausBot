@@ -1,4 +1,5 @@
 {
+  "server.routines.personalReset": "لا يمكن لـ Team Cloud معرفة موعد تجدد حد Claude الشخصي. اختر وقتًا بدلاً من ذلك.",
   "settings.remoteShortcut.unavailable": "لا يمكن تغيير هذا الاختصار على هذا الـ Mac عبر الاتصال الحالي.",
   "native.update.restartDeferred": "تم إيقاف إعادة التشغيل مؤقتًا. انتظر انتهاء المحادثات قبل إعادة تشغيل التطبيق للمحاولة مجددًا.",
   "connectedWorkspaces.localTitle": "البيئات على هذا الكمبيوتر",
@@ -13973,7 +13974,7 @@
   "githubSignIn.source.token": "يستخدم رمزًا مميزًا لصقته",
   "githubSignIn.orgs": "المؤسسات: {orgs}",
   "githubSignIn.manage": "الإدارة على GitHub",
-  "githubSignIn.cliReason": "هذا هو تسجيل دخولك الخاص في GitHub CLI. سجّل الخروج منه في الطرفية باستخدام gh auth logout.",
+  "githubSignIn.cliReason": "هذا هو تسجيل دخولك الخاص في GitHub CLI. سجّل الخروج منه في الطرفية باستخدام gh auth logout. قد يحتاج البوت الذي يشغّل gh إلى تسجيل دخول منفصل.",
   "githubSignIn.invalid": "توقف تسجيل الدخول إلى GitHub عن العمل. لن تتمكن البوتات من الدفع حتى تعيد الربط.",
   "githubSignIn.refused": "لا يمكن بدء تسجيل دخول جديد إلى GitHub هنا.",
   "githubSignIn.pasteInstead": "لصق رمز مميز بدلًا من ذلك",

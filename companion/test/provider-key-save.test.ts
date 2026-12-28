@@ -163,6 +163,39 @@ describe("a provider key on the plain LAN listener", () => {
   });
 });
 
+describe("settings on the plain LAN listener", () => {
+  const settings = [{ features: { threadTabs: true } }, { privacy: { usageData: false } }, { everyBotRules: "Be brief" }, { hindsight: { enabled: false } }, { tts: { voice: "Kore" } }];
+
+  for (const [name, save] of [["the desktop's companion", async () => ({ status: 500, body: { error: "no key here" } })], ["the standalone companion", undefined]] as const) {
+    it(`are saved through ${name}: a computer nobody signed in to has no encrypted connection`, async () => {
+      const { harness, send, closeE2E } = await companion(save, "lan");
+      for (const patch of settings) expect(await send("PUT", "/api/config", JSON.stringify(patch)), JSON.stringify(patch)).toEqual({ status: 200, body: { from: "harness" } });
+      expect(harness.map((call) => JSON.parse(call.body))).toEqual(settings);
+      closeE2E();
+    });
+  }
+
+  it("are refused with a key among them, with anything a phone may not set, and unread", async () => {
+    const saved: unknown[] = [];
+    const { harness, send, closeE2E } = await companion(async (patch) => { saved.push(patch); return { status: 200, body: {} }; }, "lan");
+    const refused = [
+      { opencodeGo: { providerKeys: { A_API_KEY: "k1" } } }, { features: { threadTabs: true }, mistral: { key: "k1" } },
+      { hindsight: { enabled: true, key: "k1" } }, { hindsight: { key: "k1" } }, { tts: { voice: "Kore", key: "k1" } },
+      { decider: { enabled: true, customKey: "k1" } }, { signIn: { secret: "k1" } }, {}, [],
+    ];
+    for (const body of refused) {
+      const reply = await send("PUT", "/api/config", JSON.stringify(body));
+      expect(reply.status, JSON.stringify(body)).toBe(403);
+      expect(JSON.stringify(reply.body)).not.toContain("k1");
+    }
+    expect((await send("PUT", "/api/config", "{")).status).toBe(400);
+    expect((await send("PUT", "/api/config", JSON.stringify(settings[0]), "not-paired")).status).toBe(401);
+    expect(saved).toEqual([]);
+    expect(harness).toEqual([]);
+    closeE2E();
+  });
+});
+
 describe("a Vault secret, password or connection's secret on the plain LAN listener", () => {
   const secret = JSON.stringify({ name: "GitHub token", value: "v1" });
   const writes: Array<[string, string]> = [
@@ -177,6 +210,7 @@ describe("a Vault secret, password or connection's secret on the plain LAN liste
     ["PUT", "/api/mcp/google"],
     ["POST", "/api/mcp/servers"],
     ["PUT", "/api/mcp/servers/warehouse"],
+    ["POST", "/api/bots/bot_123/secret-cards/msg_2/save"],
   ];
 
   it("is refused outside an encrypted session and never reaches the harness", async () => {

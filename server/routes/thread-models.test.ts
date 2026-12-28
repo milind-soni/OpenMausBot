@@ -22,11 +22,12 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
-async function serve(store: Store, options: { busy?: Set<string>; owner?: boolean } = {}): Promise<string> {
+async function serve(store: Store, options: { busy?: Set<string>; owner?: boolean; forgotten?: string[] } = {}): Promise<string> {
   const routes = [createThreadModelRoutes({
     bot: (id) => store.bot(id),
     busy: (_botId, threadId) => options.busy?.has(threadId) ?? false,
     follow: (botId, threadIds) => store.followBotModel(botId, threadIds),
+    forgetRestores: (ids) => { options.forgotten?.push(...ids); },
     mayChangeModel: () => options.owner !== false,
     reply: (botId) => ({ id: botId, tasks: store.tasks(botId).map((task) => ({ threadId: task.threadId, modelSelection: task.modelSelection })) }),
   })];
@@ -74,10 +75,12 @@ describe("Switch them too", () => {
     const { store, bot, follower, onCodex, onOpus, running } = fixture();
     // Its own pick that later became the bot's model: not "different".
     store.patchBot(bot.id, { modelSelection: opus });
-    const base = await serve(store, { busy: new Set([running]) });
+    const forgotten: string[] = [];
+    const base = await serve(store, { busy: new Set([running]), forgotten });
     const response = await post(base, bot.id);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ switched: 1, busy: 1 });
+    expect(forgotten).toEqual([onCodex]);
     expect(store.taskByThread(bot.id, onCodex)?.modelSelection).toBeUndefined();
     expect(store.taskByThread(bot.id, running)?.modelSelection).toEqual(codex);
     expect(store.taskByThread(bot.id, onOpus)?.modelSelection).toEqual(opus);

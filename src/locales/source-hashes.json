@@ -4606,7 +4606,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -6646,7 +6646,8 @@
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -13422,7 +13423,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -15106,7 +15107,8 @@
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -19303,7 +19305,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -21120,7 +21122,8 @@
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -25177,7 +25180,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -26994,7 +26997,8 @@
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -39637,7 +39641,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -41229,7 +41233,8 @@
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -54014,7 +54019,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -56302,7 +56307,8 @@
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
       "settings.ai.noModels": "155f78889168cdfdd6f33907851a0ff4b5c54e4d363a44db156bdb1823ad99eb",
       "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
-      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7"
+      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -68559,7 +68565,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -70427,7 +70433,8 @@
       "composer.chip.chatSummary.other": "d7b79bfdb6b9e53598a786daa82879bc1a8c82494bcbc04cbab5083d35a0ca9d",
       "composer.chip.removeChat": "2de49f7e9cf050fa27fc6607a4b5c0b02b16eb04fad7a28c997f9bf1ff023dce",
       "composer.placeholder.quietThread": "19c533f3ec073ff7df2075b4f6fea7afc50c23d126010dacd0702911df3a4fda",
-      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7"
+      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -81002,7 +81009,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -85439,7 +85446,8 @@
       "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
       "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
-      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7"
+      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -89909,7 +89917,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -91701,7 +91709,8 @@
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -98147,7 +98156,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -99820,7 +99829,8 @@
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -106089,7 +106099,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -114437,7 +114447,8 @@
       "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
       "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
-      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7"
+      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -121902,7 +121913,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -123532,7 +123543,8 @@
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -131044,7 +131056,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -132677,7 +132689,8 @@
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -145005,7 +145018,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -147088,7 +147101,8 @@
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -155062,7 +155076,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -162703,7 +162717,8 @@
       "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
       "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
-      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7"
+      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -175002,7 +175017,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -176486,7 +176501,8 @@
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -178467,7 +178483,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -180404,7 +180420,8 @@
       "teamAutomations.stopRun": "d4af24be40496439408155cc8482db393e7b5814a8587503ad8fe2392ffb5996",
       "teamAutomations.waits": "b3fabd6ded845d4f4d5f399d7aaa49d86bb991756539273b6ab663638a973d7b",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
-      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433"
+      "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -193074,7 +193091,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -195629,7 +195646,8 @@
       "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
       "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
-      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7"
+      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "nl": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -209481,7 +209499,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -210706,7 +210724,8 @@
       "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
       "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
-      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7"
+      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     },
     "ar": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -224575,7 +224594,7 @@
       "githubSignIn.source.token": "9300b4b4927c80391e1ef9db5ae296ec05e47b61196472d28c8930e9eed0bd4d",
       "githubSignIn.orgs": "cbe3a214a24a2f78780bce5211d7a6c15fae8575de258796d1b00f352de5b4e7",
       "githubSignIn.manage": "03298bf58cdbfd26df3330682fda4861eb1bed23ae48bd3b226fd552693f33d0",
-      "githubSignIn.cliReason": "6fcea9a5f3514d7b44d034a3a4ca5b5cd3be29a0c6186f57d24f4d11120c219e",
+      "githubSignIn.cliReason": "5d2e016c6fd52fab654dafe1848c24a523f02c7089e93d429c9d0ed68c0eef05",
       "githubSignIn.invalid": "3da2f6831a034b693a199a54f66d3c459fc65e156d5057c7b8c3ab84c2b86b3e",
       "githubSignIn.refused": "12fe3476c223075aea34a76943023f7a5ea22b396d71b171df7589308edbedcc",
       "githubSignIn.pasteInstead": "e066e2b6a0910dd92418a4a1e9aba54af109d06e57ba2fc354ea77a0260d32f1",
@@ -225783,7 +225802,8 @@
       "routines.server.part.capCustomer": "4c05dad1fa2b4c17a0625bbc9ae19d56c37093ec8530c2cc0fa800e27d0ec3c0",
       "customers.locked.runApp": "22ed22e892f8db25b4f25577831db7b6e381f1ed71ff88c86ab5772e748404af",
       "settings.remoteShortcut.unavailable": "eacde4277d989ae641a71dc9061b724a107bf4bef059383686b9b5655b53c433",
-      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7"
+      "pdf.print": "df0fe79898ef413ea686b3c25368cff678815b14862c796aa366ca40bdb547c7",
+      "server.routines.personalReset": "d51d151d159c6a9106c2b6333d6371bd1af2ef30e6cb26f59b3b9d4a329037b5"
     }
   }
 }

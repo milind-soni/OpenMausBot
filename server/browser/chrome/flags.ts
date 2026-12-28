@@ -22,6 +22,10 @@ export interface ScreenSpec {
 /** Servers declare a display the way Xvfb's -screen does. */
 export const SERVER_SCREEN: ScreenSpec = { width: 1920, height: 1080, deviceScaleFactor: 1 };
 
+/** Chrome for Testing 157 and later puts a search icon in the macOS menu bar and the Windows tray for each running browser,
+ * headless ones too: the field-trial config it runs with turns on a feature that is off by default in Chromium. */
+export const NO_SEARCH_ICON = "--disable-features=OmniboxEverywhere";
+
 /** New headless reserves this much of a window's height on macOS and Linux; the driver fits other platforms' windows. */
 const HEADLESS_CHROME_HEIGHT = 143;
 
@@ -122,7 +126,7 @@ export function chromeArgs(input: ChromeFlagsInput): string[] {
   }
   // Chrome for Testing 155 keeps a --top-chrome-webui renderer for the omnibox popups and the WebUI reload button, which
   // headless never shows: about 50 MB per browser.
-  if (headless) args.push("--mute-audio", "--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton");
+  if (headless) args.push("--mute-audio", `${NO_SEARCH_ICON},WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton`);
   if (input.host !== "desktop") args.push("--disk-cache-size=52428800");
   if (input.host === "container" || input.smallShm) args.push("--disable-dev-shm-usage");
   if (input.sandbox === false) args.push("--no-sandbox");

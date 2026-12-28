@@ -69,7 +69,7 @@ person.
 2. **The phone gives the token to its computer or Cloud,** over the link it
    already uses and with the credential it already has:
    `PUT /api/push/device {platform, token, environment?, pairing, kinds,
-   botChannels?, mutedBots?, routineReports?}`. The
+   botChannels?, mutedBots?, routineReports?, reportsWithoutChat?}`. The
    server knows which phone is asking from what authenticated the request (the
    phone's paired session, or the device the desktop's companion vouched for),
    never from the body. The phone does this after it connects, whenever the
@@ -439,6 +439,11 @@ start themselves, in the chat the bot rang from.
   on, so older phones are unchanged. The answer's `device` always lists
   `routineReports` on a computer that takes the field, and the phone sends it
   only to a computer that answers with it.
+- When chat replies are muted (`done` absent), scheduled reports stay silent
+  unless the person explicitly opts in. A phone may send `reportsWithoutChat: true`
+  only when the device readback lists that field. Never derive it from a saved
+  or default `routineReports: true`. Bot mutes and `routineReports: false`
+  still take precedence. Omitting the opt-in on registration clears it.
 - The categories (Allow and Deny on an approval, Answer on a question) are the
   ones the app registers today.
 
