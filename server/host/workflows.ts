@@ -92,6 +92,7 @@ export function workflowState(dataDir:string, team:boolean) {
     visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
     privateTo(threadId:string):string|null;
     confined(threadId:string):boolean;
+    compareModel?:WorkflowDeps["compareModel"];
     lessonSkills(botId:string):readonly LessonSkill[];
   }) {
     deps.board.onChange(({threadId,groupId,item})=>{
@@ -156,7 +157,7 @@ export function workflowState(dataDir:string, team:boolean) {
       } : undefined;
       if (access) return {...access,teaching,seesUsage,botId:origin.botId,source:{kind:"message",at:line.at,turnId:line.turnId}};
     };
-    return createWorkflowRoutes({resolve,tenant,store:()=>store,
+    return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
       recover(auth,scope,binding) {
         const visible=deps.visible(auth);
         recoverReplies(store,scope,binding,id=>visible.thread(id)?deps.store.activePath(id):[]);

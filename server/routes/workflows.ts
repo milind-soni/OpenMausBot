@@ -3,6 +3,7 @@ import type { WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { UsageRow } from "../usage-ledger.ts";
 import type { WorkflowAccess } from "../workflows/access.ts";
+import { applyLesson, compareRules, ruleVersion, undoLesson, type ComparisonModel } from "../workflows/compare.ts";
 import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
 import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
 import { WorkflowError, type WorkflowStore, type WorkflowBinding, type WorkflowScope } from "../workflows/store.ts";
@@ -29,10 +30,17 @@ const lesson = mutation(z.strictObject({
   mode: z.enum(["preview", "save", "once"]), shared: z.boolean().optional(), deliveryAt: z.number().int().positive().optional(),
 }));
 const discard = mutation(z.strictObject({ lessonId: key }));
+const compare = mutation(z.strictObject({
+  lessonId: key, cases: z.array(z.strictObject({
+    id: key, input: field, expected: z.enum(["keep", "downrank", "ask", "exclude"]).optional(),
+  })).min(1).max(20),
+}));
+const apply = mutation(z.strictObject({ lessonId: key, comparisonId: key }));
 type Resolved = WorkflowAccess & {source:OutcomeSource; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
+  compareModel?(botId:string): ComparisonModel | undefined;
   recover?(auth:RequestAuth,scope:WorkflowScope,binding:WorkflowBinding):void;
   tenant:string;
   usage():Promise<readonly UsageRow[]>;
@@ -41,11 +49,12 @@ function missing():never { throw new WorkflowError(404, "Workflow unavailable");
 
 export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
   return async ({req,res,path,url,method,auth,readBody,json}) => {
-    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(results|outcomes|lessons|discard-lesson))?)?$/.exec(path);
+    const match = /^\/api\/workflows(?:\/([\w-]+)(?:\/(results|outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson))?)?$/.exec(path);
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
-    const teaching = action === "lessons" || action === "discard-lesson";
+    const teaching = action === "lessons" || action === "discard-lesson" ||
+      action === "compare" || action === "apply-lesson" || action === "undo-lesson";
     if (post ? (id && action !== "outcomes" && !teaching) : method !== "GET" || (action && action !== "results")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
@@ -86,6 +95,17 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       const teacher = access.teaching && {scope,canEdit,teaching:access.teaching};
       if (teaching) {
         if (!teacher) throw new WorkflowError(403, "Teaching unavailable");
+        const ctx = { store, id: binding.id, access: teacher, model: deps.compareModel, refresh() {
+          const next = deps.resolve(auth,source) ?? missing();
+          if (!next.teaching) throw new WorkflowError(403, "Teaching unavailable");
+          return { scope: next.scope, canEdit: next.canEdit, teaching: next.teaching };
+        } };
+        if (action === "compare") {
+          const result = await compareRules(ctx,compare.parse(raw));
+          return json(res,200,spend ? result : { ...result, costUsd: null });
+        }
+        if (action === "apply-lesson") return json(res,200,applyLesson(ctx,apply.parse(raw)));
+        if (action === "undo-lesson") return json(res,200,undoLesson(ctx,discard.parse(raw)));
         const result = action === "lessons"
           ? proposeLesson(store,teacher,binding,lesson.parse(raw))
           : discardLesson(store,teacher,binding,discard.parse(raw));
@@ -102,6 +122,7 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
         ...(teacher && !action && {
           teaching: source.kind === "work" && !teacher.teaching.returned ? "history" : canEdit ? "edit" : "suggest",
           lessons: listLessons(store,teacher,binding.id),
+          ...(canEdit && { rule: ruleVersion(store,teacher,binding.id) }),
         }),
         ...readOutcomes(store,scope,binding,usage,offset,limit)};
       return json(res,200,view);

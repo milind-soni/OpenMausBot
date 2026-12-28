@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import type { WorkflowAudience, WorkflowMutation, WorkflowOrigin } from "../../shared/workflows.ts";
+import type { RuleDraft, WorkflowAudience, WorkflowMutation, WorkflowOrigin } from "../../shared/workflows.ts";
 
 export type WorkflowScope = { tenant: string; actor: string; audience: WorkflowAudience };
 export type WorkflowBinding = { id: string; revision: number; origin: WorkflowOrigin; owner: string | null; botId?: string };
@@ -72,6 +72,23 @@ const lessonSchema = `
   PRAGMA user_version = 2;
 `;
 
+const ruleSchema = `
+  CREATE TABLE workflow_comparisons (
+    id TEXT PRIMARY KEY, workflowId TEXT NOT NULL, actor TEXT NOT NULL,
+    lessonId TEXT NOT NULL REFERENCES workflow_lessons(id) ON DELETE CASCADE,
+    snapshot TEXT NOT NULL, report TEXT NOT NULL, createdAt INTEGER NOT NULL
+  );
+  CREATE INDEX workflow_comparisons_expiry ON workflow_comparisons(createdAt);
+  CREATE INDEX workflow_comparisons_by_lesson ON workflow_comparisons(lessonId);
+  CREATE TABLE workflow_rules (
+    workflowId TEXT NOT NULL, revision INTEGER NOT NULL, lessonId TEXT NOT NULL,
+    draft TEXT NOT NULL, botId TEXT NOT NULL, previousRevision INTEGER NOT NULL,
+    PRIMARY KEY(workflowId, revision),
+    FOREIGN KEY(workflowId, revision) REFERENCES workflow_revisions(workflowId, revision) ON DELETE CASCADE
+  );
+  PRAGMA user_version = 3;
+`;
+
 function atomic<T>(db: DatabaseSync, action: () => T): T {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -93,8 +110,10 @@ function open(path: string, now: number) {
       const version = db.prepare("PRAGMA user_version").get()!.user_version;
       if (version === 0) db.exec(schema);
       if (version === 0 || version === 1) db.exec(lessonSchema);
-      else if (version !== 2) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (version === 0 || version === 1 || version === 2) db.exec(ruleSchema);
+      else if (version !== 3) throw new WorkflowError(503, "Unsupported workflow schema");
       const cutoff = now - REVIEW_RETENTION_MS;
+      db.prepare("DELETE FROM workflow_comparisons WHERE createdAt<?").run(cutoff);
       db.prepare("UPDATE workflows SET hasGaps=1 WHERE id IN (SELECT workflowId FROM workflow_results WHERE at<?)").run(cutoff);
       db.prepare("DELETE FROM workflow_results WHERE at<?").run(cutoff);
     });
@@ -164,6 +183,21 @@ export function createWorkflowStore(path: string, now = Date.now) {
     return binding;
   }
 
+  function rule(scope: WorkflowScope, id: string, revision?: number) {
+    const current = requireBinding(scope, id);
+    const row = db().prepare(`SELECT v.revision, v.ruleFingerprint, v.modelFingerprint, r.draft,
+      r.botId, r.lessonId, r.previousRevision FROM workflow_revisions v
+      LEFT JOIN workflow_rules r USING(workflowId,revision) WHERE v.workflowId=? AND v.revision=?`)
+      .get(id, revision ?? current.revision);
+    if (!row || (row.ruleFingerprint && !row.draft)) throw new WorkflowError(409, "Rule unavailable");
+    return {
+      revision: Number(row.revision), activeLessonId: row.lessonId as string | null,
+      draft: row.draft ? JSON.parse(String(row.draft)) as RuleDraft : null, botId: row.botId as string | null,
+      previousRevision: row.previousRevision as number | null, ruleFingerprint: row.ruleFingerprint as string | null,
+      modelFingerprint: row.modelFingerprint as string | null,
+    };
+  }
+
   function intent(time: number, create: boolean, [scope, id, operation, mutation]: Intent): Receipt {
     const binding = requireBinding(scope, id);
     const { tenant, actor } = scope;
@@ -195,10 +229,11 @@ export function createWorkflowStore(path: string, now = Date.now) {
     return transaction((_, time) => intent(time, true, args));
   }
 
-  function completeEffect(...[scope, id, operation, mutation, ref]: [...Intent, string]) {
+  function completeEffect(...[scope, id, operation, mutation, ref, persist]: [...Intent, string, Write?]) {
     return transaction((_, time) => {
       const prior = intent(time, false, [scope, id, operation, mutation]);
       if (prior.status === "complete") return prior.resultRef === ref ? ref : conflict();
+      if (persist && persist(db(), time, requireBinding(scope, id)) !== ref) conflict();
       return finish(scope, id, mutation.requestId, ref);
     });
   }
@@ -240,6 +275,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
       if ("personKey" in source) {
         sql.prepare("DELETE FROM workflows WHERE tenant=? AND audience=?")
           .run(tenant, canonical({ kind: "private", personKey: source.personKey }));
+        sql.prepare("DELETE FROM workflow_comparisons WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
+          .run(source.personKey, tenant);
         sql.prepare("DELETE FROM workflow_lessons WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
           .run(source.personKey, tenant);
         sql.prepare("UPDATE workflows SET owner=NULL WHERE tenant=? AND owner=?").run(tenant, source.personKey);
@@ -256,6 +293,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
         const bot = "botId" in source;
         const id = bot ? source.botId : source.threadId;
         sql.prepare(`DELETE FROM workflows WHERE tenant=? AND ${bot ? "botId" : "json_extract(origin,'$.threadId')"}=?`).run(tenant, id);
+        if (bot) sql.prepare(`DELETE FROM workflows WHERE tenant=? AND id IN
+          (SELECT workflowId FROM workflow_rules WHERE botId=?)`).run(tenant, id);
         if (bot) sql.prepare("DELETE FROM workflow_lessons WHERE botId=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
           .run(id, tenant);
         sql.prepare(`DELETE FROM workflow_results WHERE ${bot ? "botId" : "threadId"}=?
@@ -266,7 +305,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
 
   return {
     get db() { return db(); },
-    lookupOrigin, get, requireBinding, find, bind, forget, transaction, command, beginEffect, completeEffect,
+    lookupOrigin, get, requireBinding, rule, find, bind, forget, transaction, command, beginEffect, completeEffect,
     close() { connection?.close(); connection = undefined; },
   };
 }

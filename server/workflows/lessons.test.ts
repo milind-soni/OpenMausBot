@@ -144,7 +144,7 @@ it("checks the exact returned delivery and leaves Work committed if saving fails
   const before = structuredClone(item);
   expect((await post({ ...shared, deliveryAt: 9 })).status).toBe(409);
   expect((await post({ ...shared, mode: "apply" })).status).toBe(422);
-  expect((await post(shared, "apply", "apply-lesson")).status).toBe(404);
+  expect((await post(shared, "apply", "apply-lesson")).status).toBe(422);
   store.db.exec("CREATE TRIGGER fail BEFORE INSERT ON workflow_lessons BEGIN SELECT RAISE(ABORT,'full'); END");
   expect((await post(proposal)).status).toBe(503);
   expect(item).toEqual(before);

@@ -14,7 +14,7 @@ export interface Teaching {
   botId?: string;
   returned?: { at: number; feedback: string; personKey?: string; updatedAt: number };
 }
-type Access = WorkflowAccess & { teaching: Teaching };
+export type Access = WorkflowAccess & { teaching: Teaching };
 type LessonRow = Record<string, SQLOutputValue>;
 
 // Restart invalidates uncommitted previews. Completed commands replay from the authorized receipt.
@@ -22,6 +22,14 @@ const previewKey = randomBytes(32);
 
 function stale(): never {
   throw new WorkflowError(409, "This result changed. Refresh and try again.");
+}
+
+export function rejectCredentials(raw: string) {
+  const scrubbed = scrubText(raw);
+  if (scrubbed.counts.secrets || holdsHeldCredential(raw) || redactSecretsInText(raw) !== raw) {
+    throw new WorkflowError(422, "Remove credentials before continuing.");
+  }
+  return scrubbed.text;
 }
 
 function checkDraft(draft: RuleDraft, feedback?: string): RuleDraft {
@@ -34,12 +42,9 @@ function checkDraft(draft: RuleDraft, feedback?: string): RuleDraft {
   for (const field of fields) {
     const raw = draft[field]!;
     if (!raw) continue;
-    const scrubbed = scrubText(raw);
-    if (scrubbed.counts.secrets || holdsHeldCredential(raw) || redactSecretsInText(raw) !== raw) {
-      throw new WorkflowError(422, "Remove credentials from the rule.");
-    }
+    const scrubbed = rejectCredentials(raw);
     if (feedback !== undefined) {
-      clean[field] = scrubNames(scrubbed.text, names).replace(/(^|\s)@[\p{L}\p{N}_.-]+/gu, "$1<name>").trim() || "<private>";
+      clean[field] = scrubNames(scrubbed, names).replace(/(^|\s)@[\p{L}\p{N}_.-]+/gu, "$1<name>").trim() || "<private>";
     }
   }
   return clean;
@@ -56,7 +61,7 @@ function view(access: Access, row: LessonRow): LessonView {
   };
 }
 
-function findLesson(store: WorkflowStore, access: Access, workflowId: string, id: string) {
+export function findLesson(store: WorkflowStore, access: Access, workflowId: string, id: string) {
   store.requireBinding(access.scope, workflowId);
   const row = store.db.prepare("SELECT * FROM workflow_lessons WHERE workflowId=? AND id=?").get(workflowId, id);
   if (!row || (!access.canEdit && row.actor !== access.scope.actor)) throw new WorkflowError(404, "Lesson unavailable");
@@ -126,6 +131,8 @@ export function discardLesson(store: WorkflowStore, access: Access, binding: Wor
   const { id } = binding;
   const lessonId = store.command(access.scope, id, "discard-lesson", mutation, db => {
     const row = findLesson(store, access, id, mutation.input.lessonId);
+    if (db.prepare("SELECT 1 FROM workflow_rules WHERE workflowId=? AND lessonId=?").get(id, row.id)) stale();
+    db.prepare("DELETE FROM workflow_comparisons WHERE workflowId=? AND lessonId=?").run(id, row.id);
     db.prepare("UPDATE workflow_lessons SET status='discarded', draft=NULL, destination=NULL WHERE workflowId=? AND id=?")
       .run(id, row.id);
     return String(row.id);
