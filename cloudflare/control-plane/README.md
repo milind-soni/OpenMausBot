@@ -236,13 +236,19 @@ shape.
 - `activity` `{ "v": 1, "token", "event": "start" | "update" | "end", "alert"?,
   "activity": { "botId", "botName", "kind": "needsYou" | "working", "headline",
   "since", "link", "color", "gradient", "body", "version"?, "ask"?, "status"?,
-  "waiting"? } }` starts, updates or ends a
+  "waiting"?, "request"?, "answers"? } }` starts, updates or ends a
   bot's Live Activity on iPhone, or sends an FCM token the data message the
   Android app turns into its ongoing "working" notification. The schema is as
   strict as `send`'s: `headline` is one line of at most 120 characters (the
   phone's own words, "Scout needs you", with the name filled in), `link` must
   be the app's chat link, colours are `#rrggbb`, and there is no field for a
-  line of text or an answer. `alert` is accepted on a `start` only (`400`
+  line of text. A version 1 `needsYou` may carry the waiting card and its own
+  choices, both or neither: `request` `{ "threadId", "requestId",
+  "permission" }` and `answers`, one to three `{ "label", "refusal" }` with a
+  one-line label of at most 60 characters. Each becomes a button whose target
+  is `{"answer", "t", "choice", "p"}` as JSON, never a URL. Choices that would
+  make the push larger than the 4,096 bytes APNs takes are left out, and the
+  ask is shown without them. `alert` is accepted on a `start` only (`400`
   elsewhere): an alerting update or end lights the screen and expands the
   Dynamic Island. `version: 1` with `ask` (`approval` | `question` | `signIn`
   | `other`), `status` (one line of at most 80, the phone's words without the
@@ -302,8 +308,8 @@ priority 10 for a start and 5 otherwise, a 15-minute expiration, and
 `{ "aps": { "timestamp", "event", "content-state": { "name": "BotActivity",
 "props": <the app's BotActivityProps as JSON: version 1 (`version`, `name`,
 `color`, `body`, `mood`, `kind`, `ask`, `status`, `waiting`, `since`, `link`,
-no answers) when asked for, else the earlier shape with `headline`, an empty
-line and no answers> }, "stale-date" (now + 15 min) | "dismissal-date" (an
+`answers`, empty without choices) when asked for, else the earlier shape with
+`headline`, an empty line and no answers> }, "stale-date" (now + 15 min) | "dismissal-date" (an
 end), and for a start only "attributes-type": "LiveActivityAttributes",
 "attributes": { "url" } and the alert ActivityKit requires to start one
 remotely, "alert": { "title": <headline>, "body": <bot name>, "sound" } } }`.
