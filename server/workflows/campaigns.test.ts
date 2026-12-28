@@ -242,3 +242,33 @@ it("blocks reused command IDs in both directions and clears requests with their 
     expect(store.db.prepare("SELECT * FROM workflow_campaign_requests").all()).toEqual([]);
   } finally { store.close(); }
 });
+
+it.each(["415-555-0123","draft /Users/alex/private","a@example.org"])("rejects private details in campaign labels and mappings: %s",async label=>{
+  const f=fixture(true);
+  const initial=await f.begin();
+  const version=await f.version("invalid");
+  const assignments=[{id:initial.concepts[0].id,creative:label}];
+  expect((await f.call(propose,{...version,assignments})).status).toBe(422);
+  for (const field of ["sprint","first"]) {
+    const response=await f.call(upload,{...valid,...version,spendCsv:spend+line.replace(field,label)});
+    expect(response.status).toBe(422);
+    expect(JSON.stringify(response)).not.toContain(label);
+    expect((await f.call(upload,{...valid,...version,outcomesCsv:customers+"a,"+active.replace(field,label)})).status).toBe(422);
+  }
+  expect(await f.ok(read)).toEqual(initial);
+});
+
+it("ranks only eligible rows after the human shortlist changes",async()=>{
+  const f=fixture();
+  const initial=await f.begin();
+  const spendCsv=spend+[line,line.replace("sprint","other"),line.replace("first","second").replace("300","500")].join("\n");
+  const outcomesCsv=customers+["a,"+active,"b,"+active.replace("sprint","other"),"c,"+active.replace("first","second")].join("\n");
+  const report=await f.ok(upload,{...await f.version("csv"),asOf:valid.asOf,spendCsv,outcomesCsv});
+  expect(report.rows[2].recommendation).toMatch(/hold/i);
+  const assignments=[{id:initial.concepts[0].id,creative:"first"}];
+  const filtered=await f.ok(propose,{...await f.version("map"),assignments});
+  expect(filtered.rows).toMatchObject([{cac:null},{cac:null},{cac:500,recommendation:expect.stringMatching(/test again/i)}]);
+  expect(await f.ok(read)).toEqual(filtered);
+  const restored=await f.ok(propose,{...await f.version("remap"),assignments:[{id:assignments[0].id,creative:"second"}]});
+  expect(restored.rows).toEqual(report.rows);
+});

@@ -67,8 +67,16 @@ function present(report:Snapshot, canEdit:boolean, fingerprint:string):CampaignR
       warnings.push(title+" matches multiple campaigns. Verify the creative ID before comparing.");
     }
   }
-  const rows=report.rows.map(row=>ambiguous.has(row.creative) ?
-    {...row,cac:null,recommendation:"Check which campaign used this creative before deciding."} : row);
+  const rows=report.rows.map(row=>({...row,cac:ambiguous.has(row.creative)?null:row.cac}));
+  const lowest=Math.min(...rows.map(row=>row.cac??Infinity));
+  for (const row of rows) {
+    row.recommendation=ambiguous.has(row.creative) ? "Check which campaign used this creative before deciding." :
+      report.warnings.length ? "Resolve the cohort warnings before deciding." :
+      !row.spend ? "Check spend tracking before comparing costs." :
+      !row.retained ? "Pause and check the path from signup to paid retention." :
+      row.cac===lowest ? "Test again at a fixed budget. Verify the day-30 result in a new cohort." :
+      "Hold this creative. Test the lower retained cost first.";
+  }
   return {...report,rows,warnings,canEdit,fingerprint};
 }
 

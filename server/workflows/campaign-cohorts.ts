@@ -8,8 +8,8 @@ function invalid(message:string):never { throw new WorkflowError(422,message); }
 export function checkLabel(value:string) {
   if (!/^[\p{L}\p{N}_-][\p{L}\p{N} _.,:()/-]{0,127}$/u.test(value))
     invalid("Use short campaign and creative IDs without contact details.");
-  if (scrubText(value).counts.secrets || holdsHeldCredential(value) || redactSecretsInText(value)!==value)
-    invalid("Remove credentials from campaign and creative IDs.");
+  if (scrubText(value).text!==value || holdsHeldCredential(value) || redactSecretsInText(value)!==value)
+    invalid("Remove contact details, private paths and credentials from campaign and creative IDs.");
 }
 
 function* csv(text:string, header:string) {
@@ -82,8 +82,14 @@ function spendGroups(text:string, asOf:string) {
 function acquisitions(text:string, asOf:string) {
   const people=new Map<string,{join:string;activated:boolean;retained:boolean;signup:number}|null>();
   const unknown=new Set<string>();
+  const labels=new Set<string>();
   for (const fields of csv(text,campaignHeaders.outcomesCsv)) {
     const [customer,campaign,creative,date,accepted,paid,retained]=fields;
+    for (const label of [campaign,creative]) {
+      if (!label || labels.has(label)) continue;
+      checkLabel(label);
+      labels.add(label);
+    }
     if (!customer) {
       unknown.add(JSON.stringify(fields));
       continue;
@@ -135,14 +141,6 @@ export function cohortReport(spendCsv:string, outcomesCsv:string, asOf:string, n
   const comparable=warnings.length===0;
   for (const row of rows) {
     if (comparable && row.spend>0 && row.retained) row.cac=row.spend/row.retained;
-  }
-  const lowest=Math.min(...rows.map(row=>row.cac??Infinity));
-  for (const row of rows) {
-    row.recommendation=!comparable ? "Resolve the cohort warnings before deciding." :
-      !row.spend ? "Check spend tracking before comparing costs." :
-      !row.retained ? "Pause and check the path from signup to paid retention." :
-      row.cac===lowest ? "Test again at a fixed budget. Verify the day-30 result in a new cohort." :
-      "Hold this creative. Test the lower retained cost first.";
   }
   return {rows,warnings,coverage,unmatched,multiTouch,immature,asOf};
 }
