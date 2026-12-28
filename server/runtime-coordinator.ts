@@ -374,7 +374,8 @@ export class RuntimeCoordinator implements Coordinator {
       const subtree = start.parentId ? this.subtree(start) : this.store.all({ rootId: start.id });
       for (const a of subtree) rows.set(a.id, a);
     }
-    return { scopes, rows: [...rows.values()].sort((a, b) => a.createdAt - b.createdAt) };
+    const made = new Map([...rows.keys()].map(id => [id, this.store.events(id)[0]?.id ?? 0]));
+    return { scopes, rows: [...rows.values()].sort((a, b) => made.get(a.id)! - made.get(b.id)!) };
   }
 
   requestedFrom(threadId: string, since: number): Assignment[] {
