@@ -142,6 +142,9 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     start,
     tell: deps.tell,
   });
+  /** An AI's own environment can send its turns through a proxy this process doesn't use. */
+  const everyAiConnectsItself = (url: string): boolean => [undefined, ...Object.values(deps.cfg().instances ?? {})]
+    .every((ai) => connectsItself(url, { ...process.env, ...ai?.environment }));
   const urls = createMcpUrlChecks({
     // The organisation's policy first: a server it blocks is never contacted.
     servers: () => {
@@ -166,7 +169,7 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     },
     // Security: a boxed turn's servers are contacted through the broker alone, which has no way to say whether a
     // connection was made, so none of them is judged by its address.
-    connects: async (server, patient) => (deps.botsPath?.() || !connectsItself(server.url) ? undefined : (deps.connects ?? connects)(server.url, patient)),
+    connects: async (server, patient) => (deps.botsPath?.() || !everyAiConnectsItself(server.url) ? undefined : (deps.connects ?? connects)(server.url, patient)),
     tell: deps.tell,
     file: join(deps.dataDir, "mcp-url-checks.json"),
   });

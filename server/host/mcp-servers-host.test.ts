@@ -272,14 +272,16 @@ it("tries every address of a turn the person stopped, which no engine reported o
   expect(host.mounted(PAUL)).toEqual({});
 });
 
-it("never tries the address of a server each person connects themselves, of a boxed turn's server, or of one behind a proxy", async () => {
+it("never tries the address of a server each person connects themselves, of a boxed turn's server, or of one that the app or an AI reaches through a proxy", async () => {
   const url = "https://wiki.example.test/mcp", down = new Set([url]);
   const path = { socketPath: "/nonexistent/broker.sock", broker: { port: 4567, mintForThread: () => ({ token: "tok" }), revokeThread: () => {} } } as unknown as BrokerPath;
-  const cases: Array<[string, Parameters<typeof setup>[0]]> = [["", { personal: ["wiki"] }], ["", { botsPath: () => path }], ["http://proxy.example.test:3128", {}]];
-  for (const [proxy, options] of cases) {
-    vi.stubEnv("HTTPS_PROXY", proxy);
+  const proxy = { HTTPS_PROXY: "http://proxy.example.test:3128" };
+  const cases: Array<Parameters<typeof setup>[0] & { app?: string; ai?: Record<string, string> }> = [{ personal: ["wiki"] }, { botsPath: () => path }, { app: proxy.HTTPS_PROXY }, { ai: proxy }];
+  for (const { app = "", ai, ...options } of cases) {
+    vi.stubEnv("HTTPS_PROXY", app);
     const { cfg, host, tried } = setup({ boxed: false, bots: [PAUL], down, ...options });
     cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+    cfg.instances = { codex: { driver: "codex", ...(ai ? { environment: ai } : {}) } };
     host.boot();
     host.turnEnded(PAUL, true, ["wiki"]);
     await host.prepare(PAUL);
