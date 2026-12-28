@@ -9,6 +9,7 @@ export interface FindingAccess {
   sourceVersion: unknown;
   restricted: readonly string[];
   destinations: { choice: FindingDestination; members: string[] }[];
+  draftable(botId:string,threadId:string,creationKey:string):boolean;
   visible(destination: FindingDestination, threadId: string): boolean;
   open(destination: FindingDestination, excerpt: string, creationKey: string): string;
 }
@@ -30,29 +31,40 @@ function safeExcerpt(text: string, restricted: readonly string[]) {
   });
 }
 
-function approvedTargets(store: WorkflowStore, access: FindingAccess, binding: WorkflowBinding, command: Command) {
+function findingReasons(store: WorkflowStore, binding: WorkflowBinding, results: ReadonlySet<string>) {
+  const work = binding.origin.kind==="work";
+  const choices = store.db.prepare(`WITH current AS (
+    SELECT CASE WHEN ? THEN CASE o.verdict
+      WHEN 'changes' THEN 'returned' WHEN 'accepted' THEN 'accepted' ELSE 'submitted' END
+      ELSE o.reasonCode END AS code, coalesce(o.at,r.at) AS at
+    FROM workflow_results r LEFT JOIN workflow_outcomes o ON o.seq=(
+      SELECT max(seq) FROM workflow_outcomes WHERE resultId=r.id AND verdict IS NOT NULL)
+    WHERE r.workflowId=? AND r.id IN (SELECT value FROM json_each(?)) AND o.verdict IS NOT 'reversed'
+  ) SELECT code FROM current WHERE code IS NOT NULL AND at>=?
+    GROUP BY code ORDER BY count(*) DESC,max(at) DESC,code LIMIT 50`)
+    .all(Number(work),binding.id,JSON.stringify([...results]),store.now()-REVIEW_RETENTION_MS).map(row=>String(row.code));
+  return work && !choices.length ? ["follow_up"] : choices;
+}
+
+function approvedTargets(store: WorkflowStore, access: FindingAccess, binding: WorkflowBinding, command: Command,
+  results: ReadonlySet<string>) {
   if (binding.revision !== command.expectedRevision) stale();
   const { excerpt, destinations, reason } = command.input;
   const targets = new Map(access.destinations.map(target => [target.choice.id,target]));
   const selected = destinations.map(id => targets.get(id));
-  const canShare = destinations.length > 0 && selected.every(target => target?.choice.allowed) &&
+  const reasons = findingReasons(store,binding,results);
+  const canShare = (!reason || reasons.includes(reason)) && destinations.length > 0 && selected.every(target => target?.choice.allowed) &&
     safeExcerpt(excerpt,access.restricted);
   const key = store.db.prepare("SELECT secret FROM workflow_finding_key").get()!.secret as Uint8Array;
   const fingerprint = createHmac("sha256",key).update(JSON.stringify([
     access.scope, binding.id, binding.revision, access.sourceVersion, excerpt, reason, destinations, selected,
   ])).digest("hex");
-  return {canShare,fingerprint,targets};
+  return {canShare,fingerprint,targets,reasons};
 }
 
 export function prepareFinding(store: WorkflowStore, access: FindingAccess, binding: WorkflowBinding, command: Command,
   results: ReadonlySet<string>): FindingPreview {
-  const {canShare,fingerprint,targets} = approvedTargets(store,access,binding,command);
-  const reasons = store.db.prepare(`SELECT o.reasonCode FROM workflow_outcomes o JOIN workflow_results r ON r.id=o.resultId
-    WHERE r.workflowId=? AND r.id IN (SELECT value FROM json_each(?)) AND o.verdict!='reversed'
-      AND o.reasonCode IS NOT NULL AND o.at>=? AND o.seq=(
-      SELECT max(seq) FROM workflow_outcomes WHERE resultId=o.resultId AND verdict IS NOT NULL)
-    GROUP BY o.reasonCode ORDER BY count(*) DESC,max(o.at) DESC LIMIT 50`)
-    .all(binding.id,JSON.stringify([...results]),store.now()-REVIEW_RETENTION_MS).map(row=>String(row.reasonCode));
+  const {canShare,fingerprint,targets,reasons} = approvedTargets(store,access,binding,command,results);
   const deliveries: FindingDelivery[] = [];
   for (const row of store.db.prepare(`SELECT destinationId,threadId FROM workflow_findings
       WHERE workflowId=? AND actor=? AND threadId IS NOT NULL ORDER BY createdAt DESC LIMIT 50`)
@@ -64,8 +76,9 @@ export function prepareFinding(store: WorkflowStore, access: FindingAccess, bind
   return {destinations:access.destinations.map(target=>target.choice),canShare,fingerprint,reasons,deliveries};
 }
 
-export function shareFinding(store: WorkflowStore, access: FindingAccess, binding: WorkflowBinding, command: Command) {
-  const {canShare,fingerprint,targets} = approvedTargets(store,access,binding,command);
+export function shareFinding(store: WorkflowStore, access: FindingAccess, binding: WorkflowBinding, command: Command,
+  results: ReadonlySet<string>) {
+  const {canShare,fingerprint,targets} = approvedTargets(store,access,binding,command,results);
   if (command.input.fingerprint !== fingerprint) stale();
   if (!canShare) throw new WorkflowError(403,"Finding unavailable");
   const {scope} = access;
@@ -94,7 +107,10 @@ export function shareFinding(store: WorkflowStore, access: FindingAccess, bindin
       .run(threadId,binding.id,row.creationKey);
     const created = row.actor===scope.actor && row.requestId===command.requestId;
     if (!access.visible(target,threadId)) deliveries.push({destinationId,kind,status:"blocked"});
-    else deliveries.push({destinationId,kind,threadId,status:created?"created":"existing"});
+    else {
+      const draftable = kind==="bot" && row.actor===scope.actor && access.draftable(destinationId,threadId,String(row.creationKey));
+      deliveries.push({destinationId,kind,threadId,status:created?"created":"existing",...(draftable && {draftable:true})});
+    }
   }
   store.completeEffect(...effect,digest);
   return {deliveries};

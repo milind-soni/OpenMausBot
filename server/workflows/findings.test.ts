@@ -203,3 +203,92 @@ it("suggests only current reason codes for this observation and keeps them out o
   expect((await assess("reversed","wrong_outcome")).status).toBe(200);
   expect((await f.preview()).body.reasons).toEqual([]);
 });
+
+it("rejects Work-only delivery authors, reviewers and feedback even when absent from chat",async()=>{
+  const f=await fixture();
+  const groupId=f.support.group.id;
+  const {threadId}=f.store.createGroupTask(groupId,"Review",false)!;
+  const by="Board Author",reviewer="Board Reviewer",feedback="Correct the billing record.";
+  f.board.create({groupId,threadId,title:"Case",createdBy:{kind:"person",id:"ada",name:"Ada"},
+    handoff:{review:true,phase:"returned",target:{kind:"person",key:"ben",name:by},
+      deliveries:[{at:Date.now(),by,reviewer,feedback,text:"Waiting for next steps."}]}});
+  const workflow=await f.bind({kind:"work",groupId,threadId});
+  expect((await f.preview(f.command(),workflow)).body.canShare).toBe(true);
+  for(const text of [by,reviewer,feedback]) {
+    const input=f.command(undefined,"Follow up with "+text);
+    const {body}=await f.preview(input,workflow);
+    expect(body.canShare).toBe(false);
+    expect((await f.share(body.fingerprint,input,workflow)).status).toBe(403);
+  }
+  expect(f.board.list({groupId:f.product.group.id})).toEqual([]);
+});
+
+it("binds the assignee to the approved audience even when the same members are reordered",async()=>{
+  const f=await fixture();
+  f.product.group.memberIds.push(f.marketing.bot.id);
+  const first=await f.preview();
+  const destination=(body:Record<string,unknown>)=>
+    (body.destinations as FindingDestination[]).find(d=>d.id===f.product.group.id);
+  expect(destination(first.body)).toMatchObject({assignee:f.product.bot.name});
+  f.product.group.memberIds.reverse();
+  expect((await f.share(first.body.fingerprint)).status).toBe(409);
+  const second=await f.preview();
+  expect(destination(second.body)).toMatchObject({assignee:f.marketing.bot.name});
+  const sent=await f.share(second.body.fingerprint);
+  expect(sent.status).toBe(200);
+  const [result]=sent.body.deliveries as FindingDelivery[];
+  expect(result).not.toHaveProperty("draftable");
+  expect(f.board.get(result.threadId!)?.forBotId).toBe(f.marketing.bot.id);
+});
+
+it("offers draft recovery only for a still-empty private thread on an authorized share",async()=>{
+  const f=await fixture();
+  const target=f.command([f.product.bot.id]);
+  const {body}=await f.preview(target,f.chat);
+  const replay=(requestId:string)=>f.share(body.fingerprint,{...target,requestId},f.chat);
+  const created=await replay("original");
+  const [row]=created.body.deliveries as FindingDelivery[];
+  expect(row).toMatchObject({draftable:true,status:"created"});
+  f.host.close();
+  const threadId=row.threadId!;
+  expect((await replay("retry")).body.deliveries).toMatchObject([{threadId,draftable:true,status:"existing"}]);
+  expect(((await f.preview(target,f.chat)).body.deliveries as FindingDelivery[])[0]).not.toHaveProperty("draftable");
+  f.owners.set(threadId,"ben");
+  expect((await replay("original")).body.deliveries).toEqual([{kind:"bot",destinationId:f.product.bot.id,status:"blocked"}]);
+  f.owners.set(threadId,"ada");
+  f.store.appendMessage(threadId,{role:"user",kind:"text",text:excerpt});
+  for(const request of ["original","retry"]) {
+    const [used]=(await replay(request)).body.deliveries as FindingDelivery[];
+    expect(used.threadId).toBe(threadId);
+    expect(used).not.toHaveProperty("draftable");
+  }
+  expect(f.store.tasks(f.product.bot.id)).toHaveLength(2);
+});
+
+it("groups Work reasons by visible review state and will not publish client-invented reasons",async()=>{
+  const f=await fixture();
+  expect((await f.preview()).body.reasons).toEqual(["follow_up"]);
+  const groupId=f.support.group.id;
+  const {threadId}=f.store.createGroupTask(groupId,"Review",false)!;
+  const now=Date.now();
+  f.board.create({groupId,threadId,title:"Review",createdBy:{kind:"person",id:"ada",name:"Ada"},
+    handoff:{review:true,phase:"review",target:{kind:"bot",id:f.support.bot.id},
+      deliveries:[
+        {at:now-2,by:"Author",reviewer:"Reviewer",feedback:"Revise",text:"Attempt one"},
+        {at:now-1,by:"Author",reviewer:"Reviewer",feedback:"Revise again",text:"Attempt two"},
+        {at:now,by:"Author",text:"Attempt three"},
+      ]}});
+  const workflow=await f.bind({kind:"work",groupId,threadId});
+  const base=f.command();
+  const choose=(reason:string)=>({...base,input:{...base.input,reason}});
+  const ready=await f.preview(choose("returned"),workflow);
+  expect(ready.body).toMatchObject({canShare:true,reasons:["returned","submitted"]});
+  const invented=await f.preview(choose("unapproved"),workflow);
+  expect(invented.body.canShare).toBe(false);
+  expect((await f.share(invented.body.fingerprint,choose("unapproved"),workflow)).status).toBe(403);
+  const actor={person:"ada",name:"Ada",admin:false};
+  f.board.patch(threadId,{work:{action:"approve",actor,expectedAt:f.board.get(threadId)!.updatedAt}},
+    {kind:"person",person:"ada"});
+  expect((await f.preview(choose("accepted"),workflow)).body.reasons).toEqual(["returned","accepted"]);
+  expect((await f.share(ready.body.fingerprint,choose("returned"),workflow)).status).toBe(409);
+});

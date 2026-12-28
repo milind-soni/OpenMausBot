@@ -75,6 +75,9 @@ export function findingAccess(host: DecisionHost, ops: FindingHost, auth: Reques
       }
     }
     for (const delivery of item.handoff?.deliveries ?? []) {
+      restricted.push(delivery.by);
+      if (delivery.reviewer) restricted.push(delivery.reviewer);
+      if (delivery.feedback) restricted.push(delivery.feedback);
       if (delivery.file) restricted.push(delivery.file.path.split("/").at(-1)!);
       if (delivery.text.length>=12 && delivery.text.length<=1000) restricted.push(delivery.text);
     }
@@ -86,7 +89,8 @@ export function findingAccess(host: DecisionHost, ops: FindingHost, auth: Reques
       const allowed = roomReady(room) && readers.some(person=>person.id===actor) &&
         bots.every(bot=>senders.every(sender=>sender.id===bot.id || canReach(sender,bot))) && !board.full(room.id);
       const audience = [...bots,...readers].map(member=>member.name).join(", ");
-      destinations.push({choice:{id:room.id,title:room.name,audience,kind:"room",allowed},
+      const assignee = bots.find(bot=>bot.id===room.memberIds[0])?.name;
+      destinations.push({choice:{id:room.id,title:room.name,audience,assignee,kind:"room",allowed},
         members:[...room.memberIds,...readers.map(person=>person.id)]});
     }
   }
@@ -135,5 +139,9 @@ export function findingAccess(host: DecisionHost, ops: FindingHost, auth: Reques
       throw error;
     }
   }
-  return {scope,sourceVersion,restricted,destinations,visible:sees,open};
+  return {scope,sourceVersion,restricted,destinations,visible:sees,open,
+    draftable(botId,threadId,key) {
+      return store.taskByThread(botId,threadId)?.creationKey===key && store.newestMessageId(threadId)===undefined;
+    },
+  };
 }

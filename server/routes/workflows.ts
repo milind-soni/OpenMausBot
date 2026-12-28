@@ -220,9 +220,10 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
         const binding = store.get(access.scope,id!) ?? missing();
         const current = deps.finding?.(auth,access,binding);
         if (!current) throw new WorkflowError(403,"Finding unavailable");
+        const results = reconcile(store,access.scope,binding,access.source);
         return json(res,200,action === "prepare-finding"
-          ? prepareFinding(store,current,binding,command,reconcile(store,access.scope,binding,access.source))
-          : shareFinding(store,current,binding,command));
+          ? prepareFinding(store,current,binding,command,results)
+          : shareFinding(store,current,binding,command,results));
       }
       if (settingUp) {
         const resolve = () => {
